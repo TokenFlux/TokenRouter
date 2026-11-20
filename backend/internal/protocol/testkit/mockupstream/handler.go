@@ -1,0 +1,956 @@
+package mockupstream
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+)
+
+// handler.go implements the scripted upstream HTTP handler, strict request
+// validation gate, turn selector, fault injector, and thread-safe request and
+// violation logs for protocol conversion testing. Gateway route tests (T5) and
+// real client subprocess tests (T6) point upstream provider URLs at Handler to
+// verify converted wire requests and exercise failover, keepalive, and mid-stream
+// disconnects without external network dependencies.
+//
+// Every recognized generation request runs testkit.ValidateRequestRules before
+// turn matching and returns a provider-shaped HTTP 400 error while logging any
+// violation for end-of-test assertion. Turn selection matches conversation
+// history counts rather than a global request counter so client background
+// requests fall through to Script.Default without shifting turn alignment, while
+// identical Match entries advance across retry attempts. Completed records are
+// stored under the handler mutex before response bytes or connection closes are
+// flushed so client goroutines observe updated logs immediately after reading.
+
+const (
+	// Mode constants select whether Handler evaluates declarative Script turns,
+	// replays ordered raw fixtures, or reverse-proxies to a live upstream.
+	ModeScripted    Mode = "scripted"     // match requests by conversation shape against Script
+	ModeReplay      Mode = "replay"       // emit configured replies in arrival order
+	ModeProxyRecord Mode = "proxy-record" // forward to TargetURL and record bidirectional bytes
+)
+
+// utf8BOM marks the optional three-byte UTF-8 byte-order mark stripped from
+// the start of raw SSE streams during content-type and frame-boundary checks.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// Mode identifies the operating mode of a Handler instance.
+type Mode string
+
+// CaptureOptions configures optional persistence of IncomingCapture JSON
+// bundles (*.capture.json) for later sanitization via cmd/corpus import.
+type CaptureOptions struct {
+	Dir        string             // target _incoming directory; empty disables disk capture
+	FilePrefix string             // filename stem prefix; empty uses scenario or "capture"
+	Meta       testkit.CorpusMeta // base capture metadata merged with observed protocol and model
+	// RecordRequests and RecordStreams select which sides of an exchange are
+	// populated in written capture bundles. Leaving both false when Dir is
+	// non-empty records both request bodies and SSE response streams.
+	RecordRequests bool // include raw JSON request body in capture bundle
+	RecordStreams  bool // include raw SSE response stream in capture bundle
+}
+
+// Config bundles execution mode, turn scripts, corpus lookup, strict validation
+// options, proxy target settings, and disk capture settings for NewWithConfig.
+type Config struct {
+	Mode       Mode                             // handler mode; empty defaults to ModeScripted
+	Script     testkit.Script                   // turn matchers, expectations, faults, and Default reply
+	Replay     []testkit.Reply                  // ordered replies for ModeReplay; falls back to Script.Turns
+	Corpus     *testkit.Corpus                  // fixture store for Reply.Raw paths; nil uses DefaultCorpus
+	Validation testkit.RequestValidationOptions // strict wire-request validator flags and dialect rules
+	TargetURL  string                           // upstream base URL required for ModeProxyRecord
+	HTTPClient *http.Client                     // outbound client for ModeProxyRecord; nil uses default client
+	Capture    CaptureOptions                   // optional _incoming capture bundle writer configuration
+}
+
+// ViolationEntry records strict request validation failures or failed Turn
+// expectations observed on one handled request.
+type ViolationEntry struct {
+	RequestIndex   int                     // zero-based position in Handler.Requests
+	Method         string                  // HTTP request method
+	Path           string                  // HTTP request URL path
+	Protocol       string                  // canonical protocol ID, or empty when unrecognized
+	RuleViolations []testkit.RuleViolation // strict wire-request rule violations
+	CheckErrors    []string                // Turn.Expect, unmatched-turn, or reply errors
+}
+
+// RecordedRequest stores a complete snapshot of an incoming HTTP request, its
+// turn-matching classification, any validation errors, and the emitted reply.
+type RecordedRequest struct {
+	Index           int                     // zero-based arrival sequence number
+	Method          string                  // HTTP method such as POST
+	Path            string                  // URL path without query parameters
+	RawQuery        string                  // raw URL query string
+	Headers         http.Header             // cloned incoming HTTP headers
+	Body            []byte                  // cloned incoming request body bytes
+	Protocol        string                  // canonical protocol ID, or empty when unrecognized
+	Summary         RequestSummary          // lightweight wire-JSON conversation summary
+	MatchedTurn     int                     // matched Script.Turns or Replay index, or -1
+	UsedDefault     bool                    // true when Script.Default served the request
+	RuleViolations  []testkit.RuleViolation // strict request validator violations
+	CheckErrors     []string                // failed Expect predicates or reply resolution errors
+	ResponseStatus  int                     // HTTP status code written to the caller, or 0 on cancel
+	ResponseHeaders http.Header             // cloned response headers sent to the caller
+	ResponseBody    []byte                  // cloned response body bytes sent before return
+}
+
+// Handler implements http.Handler as a configurable scripted, replay, or
+// reverse-proxy upstream for protocol conversion tests.
+type Handler struct {
+	cfg Config // immutable resolved configuration
+
+	// mu serializes access to turnHits, replayCursor, captureSeq, requests, and
+	// violations across concurrent HTTP handler goroutines and test assertions.
+	mu           sync.Mutex        // guards all mutable state below
+	turnHits     []int             // invocation counts per Script.Turns index
+	replayCursor int               // next sequential reply index in ModeReplay
+	captureSeq   int               // one-based counter for written capture files
+	requests     []RecordedRequest // chronological log of handled HTTP requests
+	violations   []ViolationEntry  // subset of requests with rule or check errors
+}
+
+// resolvedReply holds the raw wire bytes and HTTP Content-Type resolved from a Reply.
+type resolvedReply struct {
+	data        []byte // verbatim response payload bytes
+	contentType string // HTTP Content-Type header value
+}
+
+// anthropicErrorEnvelope serializes an Anthropic Messages HTTP error payload.
+type anthropicErrorEnvelope struct {
+	Type  string               `json:"type"`  // fixed "error" envelope discriminator
+	Error anthropicErrorDetail `json:"error"` // inner Anthropic error detail object
+}
+
+// anthropicErrorDetail holds the type and message of an Anthropic error response.
+type anthropicErrorDetail struct {
+	Type    string `json:"type"`    // Anthropic error category such as "invalid_request_error"
+	Message string `json:"message"` // human-readable error description
+}
+
+// openAIErrorEnvelope serializes an OpenAI Responses or Chat HTTP error payload.
+type openAIErrorEnvelope struct {
+	Error openAIErrorDetail `json:"error"` // inner OpenAI error detail object
+}
+
+// openAIErrorDetail holds message, type, param, and code fields for OpenAI errors.
+type openAIErrorDetail struct {
+	Message string `json:"message"`        // human-readable error description
+	Type    string `json:"type"`           // OpenAI error type such as "invalid_request_error"
+	Param   string `json:"param,omitzero"` // offending JSON path or parameter name
+	Code    string `json:"code"`           // machine-readable error code
+}
+
+// geminiErrorEnvelope serializes a Google Gemini HTTP error payload.
+type geminiErrorEnvelope struct {
+	Error geminiErrorDetail `json:"error"` // inner Google RPC status detail object
+}
+
+// geminiErrorDetail holds numeric code, message, and canonical status for Gemini errors.
+type geminiErrorDetail struct {
+	Code    int    `json:"code"`    // HTTP status code
+	Message string `json:"message"` // human-readable error description
+	Status  string `json:"status"`  // canonical gRPC status string such as "INVALID_ARGUMENT"
+}
+
+// New constructs a ModeScripted Handler for script backed by
+// testkit.DefaultCorpus and default strict request validation options. Callers
+// needing custom validation dialect rules, alternate corpora, replay mode, or
+// proxy recording should call NewWithConfig instead.
+func New(script testkit.Script) *Handler {
+	return NewWithConfig(Config{Script: script})
+}
+
+// NewWithConfig constructs a Handler from cfg, defaulting Mode to ModeScripted,
+// Corpus to testkit.DefaultCorpus, and HTTPClient to a standard http.Client
+// when ModeProxyRecord is selected. Caller-owned slices inside cfg.Script and
+// cfg.Replay are cloned so subsequent caller edits cannot mutate Handler state.
+func NewWithConfig(cfg Config) *Handler {
+	if cfg.Mode == "" {
+		cfg.Mode = ModeScripted
+	}
+	if cfg.Corpus == nil {
+		cfg.Corpus = testkit.DefaultCorpus()
+	}
+	if cfg.Mode == ModeProxyRecord && cfg.HTTPClient == nil {
+		cfg.HTTPClient = &http.Client{}
+	}
+	cfg.Script.Turns = slices.Clone(cfg.Script.Turns)
+	for i := range cfg.Script.Turns {
+		cfg.Script.Turns[i].Expect = slices.Clone(cfg.Script.Turns[i].Expect)
+	}
+	cfg.Replay = slices.Clone(cfg.Replay)
+	cfg.Validation.DialectRules = slices.Clone(cfg.Validation.DialectRules)
+	return &Handler{
+		cfg:      cfg,
+		turnHits: make([]int, len(cfg.Script.Turns)),
+	}
+}
+
+// ServeHTTP dispatches incoming upstream HTTP requests according to Handler's
+// Mode while recording every exchange in arrival order. Unrecognized paths and
+// non-POST generation calls in ModeScripted or ModeReplay return 404 and 405
+// without recording strict protocol violations.
+//
+// Recognized POST generation requests run strict wire-request validation before
+// turn matching and return a provider-native HTTP 400 payload whenever rules
+// fail. ModeProxyRecord forwards requests directly to Config.TargetURL so live
+// upstream providers perform their own validation and streaming responses.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, readErr := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+
+	baseRec := RecordedRequest{
+		Method:      r.Method,
+		Path:        r.URL.Path,
+		RawQuery:    r.URL.RawQuery,
+		Headers:     r.Header.Clone(),
+		Body:        bytes.Clone(body),
+		MatchedTurn: -1,
+	}
+	endpoint, hasEndpoint := IdentifyEndpoint(r.URL.Path, r.URL.RawQuery)
+	if hasEndpoint {
+		baseRec.Protocol = endpoint.Protocol
+	}
+
+	if readErr != nil {
+		baseRec.CheckErrors = []string{fmt.Sprintf("read request body: %v", readErr)}
+		errProtocol := endpoint.Protocol
+		if errProtocol == "" {
+			errProtocol = protocolOpenAIResponses
+		}
+		respHeaders, respBody := prepareProviderError(errProtocol, http.StatusBadRequest, "$", baseRec.CheckErrors[0])
+		baseRec.ResponseStatus = http.StatusBadRequest
+		baseRec.ResponseHeaders = respHeaders.Clone()
+		baseRec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(baseRec)
+		writePreparedResponse(w, http.StatusBadRequest, respHeaders, respBody)
+		return
+	}
+
+	if h.cfg.Mode == ModeProxyRecord {
+		var summary RequestSummary
+		if hasEndpoint && r.Method == http.MethodPost && len(body) > 0 {
+			// Ignore JSON inspection errors in ModeProxyRecord so malformed payloads
+			// still reach the live target server and return authentic upstream errors.
+			if parsed, err := InspectRequest(endpoint, body); err == nil {
+				summary = parsed
+			}
+		}
+		h.serveProxyRecord(w, r, endpoint, hasEndpoint, body, summary, baseRec)
+		return
+	}
+
+	if !hasEndpoint {
+		respHeaders, respBody := prepareProviderError(protocolAnthropicMessages, http.StatusNotFound, "", fmt.Sprintf("unrecognized upstream path %q", r.URL.Path))
+		baseRec.ResponseStatus = http.StatusNotFound
+		baseRec.ResponseHeaders = respHeaders.Clone()
+		baseRec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(baseRec)
+		writePreparedResponse(w, http.StatusNotFound, respHeaders, respBody)
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusMethodNotAllowed, "", fmt.Sprintf("method %s not allowed on %s", r.Method, r.URL.Path))
+		baseRec.ResponseStatus = http.StatusMethodNotAllowed
+		baseRec.ResponseHeaders = respHeaders.Clone()
+		baseRec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(baseRec)
+		writePreparedResponse(w, http.StatusMethodNotAllowed, respHeaders, respBody)
+		return
+	}
+
+	if violations := h.validateIncomingRequest(endpoint, body); len(violations) > 0 {
+		baseRec.RuleViolations = violations
+		msgs := make([]string, 0, len(violations))
+		for _, v := range violations {
+			msgs = append(msgs, v.String())
+		}
+		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, violations[0].Path, strings.Join(msgs, "; "))
+		baseRec.ResponseStatus = http.StatusBadRequest
+		baseRec.ResponseHeaders = respHeaders.Clone()
+		baseRec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(baseRec)
+		writePreparedResponse(w, http.StatusBadRequest, respHeaders, respBody)
+		return
+	}
+
+	summary, err := InspectRequest(endpoint, body)
+	if err != nil {
+		baseRec.CheckErrors = []string{fmt.Sprintf("inspect request JSON: %v", err)}
+		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, "$", baseRec.CheckErrors[0])
+		baseRec.ResponseStatus = http.StatusBadRequest
+		baseRec.ResponseHeaders = respHeaders.Clone()
+		baseRec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(baseRec)
+		writePreparedResponse(w, http.StatusBadRequest, respHeaders, respBody)
+		return
+	}
+	baseRec.Summary = summary
+
+	if h.cfg.Mode == ModeReplay {
+		h.serveReplay(w, r, endpoint, body, summary, baseRec)
+		return
+	}
+	h.serveScripted(w, r, endpoint, body, summary, baseRec)
+}
+
+// Requests returns deep-cloned snapshots of every HTTP request handled so far
+// in chronological arrival order. Callers may freely mutate the returned
+// slices, headers, and byte buffers without affecting Handler state.
+func (h *Handler) Requests() []RecordedRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]RecordedRequest, len(h.requests))
+	for i, rec := range h.requests {
+		out[i] = cloneRecordedRequest(rec)
+	}
+	return out
+}
+
+// Violations returns deep-cloned snapshots of all recorded strict validation
+// failures, failed Turn.Expect assertions, and unmatched-turn errors. An empty
+// slice indicates every handled request satisfied validation and script checks.
+func (h *Handler) Violations() []ViolationEntry {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]ViolationEntry, len(h.violations))
+	for i, v := range h.violations {
+		out[i] = cloneViolationEntry(v)
+	}
+	return out
+}
+
+// AssertNoViolations fails tb via Fatalf with a formatted per-request
+// diagnostic summary whenever Handler recorded any strict request rule
+// violation or check failure. When Violations is empty, AssertNoViolations
+// returns without side effects.
+func (h *Handler) AssertNoViolations(tb testing.TB) {
+	tb.Helper()
+	entries := h.Violations()
+	if len(entries) == 0 {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "mockupstream recorded %d request violation(s):", len(entries))
+	for _, entry := range entries {
+		fmt.Fprintf(&b, "\n  request[%d] %s %s (%s):", entry.RequestIndex, entry.Method, entry.Path, entry.Protocol)
+		for _, rv := range entry.RuleViolations {
+			fmt.Fprintf(&b, "\n    - %s", rv.String())
+		}
+		for _, ce := range entry.CheckErrors {
+			fmt.Fprintf(&b, "\n    - check failed: %s", ce)
+		}
+	}
+	tb.Fatalf("%s", b.String())
+}
+
+// Reset clears all recorded requests, violations, turn hit counts, capture
+// counters, and replay cursors under Handler's mutex. Configured Script turns,
+// validation rules, and Corpus references remain intact for subsequent subtests.
+func (h *Handler) Reset() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	clear(h.turnHits)
+	h.replayCursor = 0
+	h.captureSeq = 0
+	h.requests = nil
+	h.violations = nil
+}
+
+// serveScripted matches an inspected request against Script.Turns or
+// Script.Default, evaluates Turn.Expect predicates, and delivers the reply.
+// Unmatched requests when Script.Default is empty log a violation and return a
+// provider-shaped HTTP 400 diagnostic.
+func (h *Handler) serveScripted(w http.ResponseWriter, r *http.Request, endpoint Endpoint, body []byte, summary RequestSummary, rec RecordedRequest) {
+	turnIdx, turn, matched := h.selectScriptTurn(summary, body)
+	if !matched {
+		if !hasConfiguredReply(h.cfg.Script.Default) {
+			msg := fmt.Sprintf(
+				"no script turn matched request (assistant_messages=%d, tool_results=%d, model=%q, has_tools=%v) and Script.Default is empty",
+				summary.AssistantMessages,
+				summary.ToolResults,
+				summary.Model,
+				summary.HasTools,
+			)
+			rec.CheckErrors = []string{msg}
+			respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, "$", msg)
+			rec.ResponseStatus = http.StatusBadRequest
+			rec.ResponseHeaders = respHeaders.Clone()
+			rec.ResponseBody = bytes.Clone(respBody)
+			h.recordExchange(rec)
+			writePreparedResponse(w, http.StatusBadRequest, respHeaders, respBody)
+			return
+		}
+		rec.UsedDefault = true
+		h.deliverReply(w, r, endpoint, summary, h.cfg.Script.Default, nil, rec)
+		return
+	}
+
+	rec.MatchedTurn = turnIdx
+	if checkErrs := evaluateChecks(turn.Expect, body); len(checkErrs) > 0 {
+		rec.CheckErrors = checkErrs
+		msg := strings.Join(checkErrs, "; ")
+		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, "$", msg)
+		rec.ResponseStatus = http.StatusBadRequest
+		rec.ResponseHeaders = respHeaders.Clone()
+		rec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(rec)
+		writePreparedResponse(w, http.StatusBadRequest, respHeaders, respBody)
+		return
+	}
+
+	h.deliverReply(w, r, endpoint, summary, turn.Reply, turn.Fault, rec)
+}
+
+// validateIncomingRequest resolves endpoint.Protocol through testkit and runs
+// strict wire-request validation under Handler's configured options. Unknown
+// protocol identifiers return nil without invoking validator rules.
+func (h *Handler) validateIncomingRequest(endpoint Endpoint, body []byte) []testkit.RuleViolation {
+	proto, ok := testkit.ParseProtocolDirName(endpoint.Protocol)
+	if !ok {
+		return nil
+	}
+	return testkit.ValidateRequestRules(proto, body, h.cfg.Validation)
+}
+
+// selectScriptTurn locates the matching Turn in Script.Turns by conversation
+// shape under h.mu and returns its index, Turn value, and whether any turn
+// matched. Unmatched requests leave turnHits unchanged and return false so
+// callers can fall back to Script.Default.
+//
+// Distinct turns normally differ in assistant message or tool result counts, so
+// repeating a turn with a unique Match reuses that turn idempotently. When a
+// Script declares multiple turns with identical Match predicates to model
+// retry-then-succeed sequences on one server, selection advances to the first
+// unused twin and remains on the final twin once every twin has been hit.
+func (h *Handler) selectScriptTurn(summary RequestSummary, rawBody []byte) (int, testkit.Turn, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	firstIdx := -1
+	for i, turn := range h.cfg.Script.Turns {
+		if turn.Match.MatchesObserved(summary.AssistantMessages, summary.ToolResults, summary.Model, summary.HasTools, rawBody) {
+			firstIdx = i
+			break
+		}
+	}
+	if firstIdx < 0 {
+		return -1, testkit.Turn{}, false
+	}
+
+	chosenIdx := firstIdx
+	firstMatch := h.cfg.Script.Turns[firstIdx].Match
+	if h.turnHits[firstIdx] > 0 {
+		for j := firstIdx + 1; j < len(h.cfg.Script.Turns); j++ {
+			if !equalMatch(h.cfg.Script.Turns[j].Match, firstMatch) {
+				continue
+			}
+			chosenIdx = j
+			if h.turnHits[j] == 0 {
+				break
+			}
+		}
+	}
+	h.turnHits[chosenIdx]++
+	return chosenIdx, h.cfg.Script.Turns[chosenIdx], true
+}
+
+// deliverReply executes optional Fault delays, pre-stream HTTP error statuses,
+// Reply.Raw lookup, and frame-level SSE truncation for one matched or default
+// turn. Intentional Fault injections leave Violations unchanged while missing
+// Raw fixtures or unsupported Stage 1 IR synthesis fields record check errors.
+//
+// Request cancellation during DelayMs records the aborted attempt with zero
+// ResponseStatus and returns before writing headers. On completed or truncated
+// replies, deliverReply records rec under Handler's mutex before writing bytes
+// or closing hijacked sockets so client readers observe updated logs immediately.
+func (h *Handler) deliverReply(w http.ResponseWriter, r *http.Request, endpoint Endpoint, summary RequestSummary, reply testkit.Reply, fault *testkit.Fault, rec RecordedRequest) {
+	if fault != nil && fault.DelayMs > 0 {
+		if !waitFaultDelay(r.Context(), fault.DelayMs) {
+			// Record canceled exchanges before returning so tests inspecting
+			// Handler.Requests see the aborted attempt alongside completed turns.
+			h.recordExchange(rec)
+			return
+		}
+	}
+
+	if fault != nil && fault.Status > 0 && fault.Status != http.StatusOK {
+		var respHeaders http.Header
+		var respBody []byte
+		if fault.ErrorBody != "" {
+			respHeaders = make(http.Header)
+			respBody = []byte(fault.ErrorBody)
+			trimmed := strings.TrimSpace(fault.ErrorBody)
+			if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+				respHeaders.Set("Content-Type", "application/json")
+			} else {
+				respHeaders.Set("Content-Type", "text/plain; charset=utf-8")
+			}
+		} else {
+			respHeaders, respBody = prepareProviderError(
+				endpoint.Protocol,
+				fault.Status,
+				"",
+				fmt.Sprintf("injected upstream fault status %d", fault.Status),
+			)
+		}
+		rec.ResponseStatus = fault.Status
+		rec.ResponseHeaders = respHeaders.Clone()
+		rec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(rec)
+		writePreparedResponse(w, fault.Status, respHeaders, respBody)
+		return
+	}
+
+	resolved, err := h.resolveRawReply(reply, summary.Stream)
+	if err != nil {
+		rec.CheckErrors = append(rec.CheckErrors, err.Error())
+		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusNotImplemented, "", err.Error())
+		rec.ResponseStatus = http.StatusNotImplemented
+		rec.ResponseHeaders = respHeaders.Clone()
+		rec.ResponseBody = bytes.Clone(respBody)
+		h.recordExchange(rec)
+		writePreparedResponse(w, http.StatusNotImplemented, respHeaders, respBody)
+		return
+	}
+
+	if fault != nil && fault.TruncateAfterFrames != nil {
+		cutData := truncateRawSSEFrames(resolved.data, *fault.TruncateAfterFrames)
+		respHeaders := make(http.Header)
+		respHeaders.Set("Content-Type", "text/event-stream")
+		respHeaders.Set("Cache-Control", "no-cache")
+		rec.ResponseStatus = http.StatusOK
+		rec.ResponseHeaders = respHeaders.Clone()
+		rec.ResponseBody = bytes.Clone(cutData)
+		// Persist the request log before flushing and closing the hijacked socket
+		// so clients unblocking on ErrUnexpectedEOF see the completed record immediately.
+		h.recordExchange(rec)
+		writeTruncatedSSEResponse(w, respHeaders, cutData)
+		return
+	}
+
+	respHeaders := make(http.Header)
+	respHeaders.Set("Content-Type", resolved.contentType)
+	if resolved.contentType == "text/event-stream" {
+		respHeaders.Set("Cache-Control", "no-cache")
+	}
+	rec.ResponseStatus = http.StatusOK
+	rec.ResponseHeaders = respHeaders.Clone()
+	rec.ResponseBody = bytes.Clone(resolved.data)
+	if capErr := h.maybeWriteCaptureBundle(rec); capErr != nil {
+		rec.CheckErrors = append(rec.CheckErrors, fmt.Sprintf("write capture bundle: %v", capErr))
+	}
+	// Record the completed exchange before writing response bytes so client
+	// goroutines reading the body observe synchronized Handler.Requests state.
+	h.recordExchange(rec)
+	writePreparedResponse(w, http.StatusOK, respHeaders, resolved.data)
+}
+
+// resolveRawReply loads verbatim wire bytes from inline Reply.Raw text or from
+// Handler's Corpus. Stage 0 rejects non-Raw IR synthesis fields explicitly
+// until Stage 1 codecs and convert are wired.
+func (h *Handler) resolveRawReply(reply testkit.Reply, requestStream bool) (resolvedReply, error) {
+	if reply.Raw == "" {
+		if len(reply.Events) > 0 || reply.Response != nil {
+			return resolvedReply{}, errors.New("mockupstream Stage 0 supports Reply.Raw only; Reply.Events and Reply.Response require Stage 1 codecs")
+		}
+		return resolvedReply{}, errors.New("mockupstream Reply has empty Raw payload")
+	}
+
+	if isInlineRawPayload(reply.Raw) {
+		data := []byte(reply.Raw)
+		return resolvedReply{
+			data:        data,
+			contentType: inferRawContentType("", data, requestStream),
+		}, nil
+	}
+
+	data, err := h.cfg.Corpus.ReadFile(reply.Raw)
+	if err != nil {
+		return resolvedReply{}, fmt.Errorf("load Reply.Raw %q from corpus: %w", reply.Raw, err)
+	}
+	return resolvedReply{
+		data:        data,
+		contentType: inferRawContentType(reply.Raw, data, requestStream),
+	}, nil
+}
+
+// recordExchange appends a deep copy of rec to Handler's request log under h.mu
+// and assigns its zero-based arrival Index. Whenever rec carries RuleViolations
+// or CheckErrors, recordExchange also appends a matching ViolationEntry.
+func (h *Handler) recordExchange(rec RecordedRequest) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	idx := len(h.requests)
+	rec.Index = idx
+	h.requests = append(h.requests, cloneRecordedRequest(rec))
+	if len(rec.RuleViolations) > 0 || len(rec.CheckErrors) > 0 {
+		h.violations = append(h.violations, ViolationEntry{
+			RequestIndex:   idx,
+			Method:         rec.Method,
+			Path:           rec.Path,
+			Protocol:       rec.Protocol,
+			RuleViolations: slices.Clone(rec.RuleViolations),
+			CheckErrors:    slices.Clone(rec.CheckErrors),
+		})
+	}
+}
+
+// evaluateChecks runs each configured testkit.Check against raw JSON bytes with
+// a nil Stage 0 IR request and returns formatted descriptions for any failures.
+// Checks with empty Description fields use their "expect[i]" slice position.
+func evaluateChecks(checks []testkit.Check, body []byte) []string {
+	var failures []string
+	for i, chk := range checks {
+		if err := chk.Evaluate(nil, body); err != nil {
+			label := chk.Description
+			if label == "" {
+				label = fmt.Sprintf("expect[%d]", i)
+			}
+			failures = append(failures, fmt.Sprintf("%s: %v", label, err))
+		}
+	}
+	return failures
+}
+
+// cloneRecordedRequest returns an independent deep copy of rec, cloning request
+// and response header maps alongside body, violation, and error slices. Nil
+// header maps remain nil on the returned copy.
+func cloneRecordedRequest(rec RecordedRequest) RecordedRequest {
+	out := rec
+	if rec.Headers != nil {
+		out.Headers = rec.Headers.Clone()
+	}
+	out.Body = bytes.Clone(rec.Body)
+	out.RuleViolations = slices.Clone(rec.RuleViolations)
+	out.CheckErrors = slices.Clone(rec.CheckErrors)
+	if rec.ResponseHeaders != nil {
+		out.ResponseHeaders = rec.ResponseHeaders.Clone()
+	}
+	out.ResponseBody = bytes.Clone(rec.ResponseBody)
+	return out
+}
+
+// cloneViolationEntry returns an independent deep copy of v with cloned
+// RuleViolations and CheckErrors slices. Callers can modify the returned slices
+// without mutating Handler's violation log.
+func cloneViolationEntry(v ViolationEntry) ViolationEntry {
+	out := v
+	out.RuleViolations = slices.Clone(v.RuleViolations)
+	out.CheckErrors = slices.Clone(v.CheckErrors)
+	return out
+}
+
+// equalMatch reports whether two testkit.Match values specify identical turn predicates.
+func equalMatch(a, b testkit.Match) bool {
+	return equalOptionalInt(a.AssistantMessages, b.AssistantMessages) &&
+		equalOptionalInt(a.ToolResults, b.ToolResults) &&
+		a.ModelPrefix == b.ModelPrefix &&
+		a.ContainsText == b.ContainsText &&
+		equalOptionalBool(a.HasTools, b.HasTools)
+}
+
+// equalOptionalInt reports whether two optional int pointers are both nil or point to equal values.
+func equalOptionalInt(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// equalOptionalBool reports whether two optional bool pointers are both nil or point to equal values.
+func equalOptionalBool(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// hasConfiguredReply reports whether reply defines any Raw or IR reply source.
+func hasConfiguredReply(reply testkit.Reply) bool {
+	return reply.Raw != "" || len(reply.Events) > 0 || reply.Response != nil
+}
+
+// isInlineRawPayload reports whether raw holds literal JSON or SSE content
+// rather than a relative file path inside testkit/testdata. Multiline text,
+// leading JSON delimiters, and SSE field prefixes classify as inline payloads.
+func isInlineRawPayload(raw string) bool {
+	if strings.ContainsAny(raw, "\r\n") {
+		return true
+	}
+	trimmed := strings.TrimSpace(strings.TrimPrefix(raw, string(utf8BOM)))
+	if trimmed == "" {
+		return false
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		return true
+	}
+	return strings.HasPrefix(trimmed, "data:") ||
+		strings.HasPrefix(trimmed, "event:") ||
+		strings.HasPrefix(trimmed, ":")
+}
+
+// inferRawContentType selects text/event-stream or application/json from a
+// corpus path extension, payload prefix, or request stream mode. Explicit .sse
+// and .json extensions take precedence over payload byte inspection.
+func inferRawContentType(rawPath string, data []byte, requestStream bool) string {
+	lowerPath := strings.ToLower(strings.TrimSpace(rawPath))
+	switch {
+	case strings.HasSuffix(lowerPath, ".sse"):
+		return "text/event-stream"
+	case strings.HasSuffix(lowerPath, ".json"):
+		return "application/json"
+	}
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, utf8BOM))
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+		return "application/json"
+	}
+	if bytes.HasPrefix(trimmed, []byte("data:")) ||
+		bytes.HasPrefix(trimmed, []byte("event:")) ||
+		bytes.HasPrefix(trimmed, []byte(":")) {
+		return "text/event-stream"
+	}
+	if requestStream {
+		return "text/event-stream"
+	}
+	return "application/json"
+}
+
+// waitFaultDelay pauses for delayMs milliseconds and returns true once the
+// timer fires. When ctx is canceled first, waitFaultDelay stops the timer and
+// returns false immediately.
+func waitFaultDelay(ctx context.Context, delayMs int) bool {
+	timer := time.NewTimer(time.Duration(delayMs) * time.Millisecond)
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		// Stop the pending timer on request cancellation so aborted fault-delay
+		// turns release timer resources without waiting for delayMs to expire.
+		timer.Stop()
+		return false
+	}
+}
+
+// truncateRawSSEFrames returns a cloned verbatim byte prefix of raw ending
+// immediately after maxFrames dispatched SSE frames. Nonpositive maxFrames or
+// empty raw slices return nil without scanning.
+//
+// Line scanning mirrors sse.Reader's frame boundary rules: an optional UTF-8
+// BOM is stripped on the first physical line, comments and empty single data
+// lines do not dispatch a frame, and original CRLF/LF delimiters stay intact
+// so quirk fixtures replay byte-for-byte up to the cut point.
+func truncateRawSSEFrames(raw []byte, maxFrames int) []byte {
+	if maxFrames <= 0 || len(raw) == 0 {
+		return nil
+	}
+	emitted := 0
+	hasData := false
+	dataLen := 0
+	started := false
+	offset := 0
+
+	for offset < len(raw) {
+		nlRel := bytes.IndexByte(raw[offset:], '\n')
+		var rawLine []byte
+		var nextOffset int
+		terminated := false
+		if nlRel >= 0 {
+			rawLine = raw[offset : offset+nlRel]
+			nextOffset = offset + nlRel + 1
+			terminated = true
+		} else {
+			rawLine = raw[offset:]
+			nextOffset = len(raw)
+		}
+
+		line := rawLine
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		if !started {
+			started = true
+			line = bytes.TrimPrefix(line, utf8BOM)
+		}
+
+		if len(line) == 0 {
+			if terminated && dataLen > 0 {
+				emitted++
+				if emitted >= maxFrames {
+					return bytes.Clone(raw[:nextOffset])
+				}
+			}
+			hasData = false
+			dataLen = 0
+			offset = nextOffset
+			continue
+		}
+
+		if line[0] != ':' {
+			if field, content, hasColon := bytes.Cut(line, []byte(":")); hasColon && string(field) == "data" {
+				content = bytes.TrimPrefix(content, []byte(" "))
+				if hasData {
+					dataLen++
+				}
+				dataLen += len(content)
+				hasData = true
+			}
+		}
+		offset = nextOffset
+	}
+	return bytes.Clone(raw)
+}
+
+// writeTruncatedSSEResponse writes HTTP 200 SSE headers and cutData, flushes the
+// chunked stream, and closes the underlying TCP connection before sending a
+// terminating zero-length chunk when w supports http.Hijacker. In-memory
+// recorders that do not implement Hijacker retain cutData without panicking.
+func writeTruncatedSSEResponse(w http.ResponseWriter, headers http.Header, cutData []byte) {
+	for k, vals := range headers {
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(http.StatusOK)
+	if len(cutData) > 0 {
+		_, _ = w.Write(cutData)
+	}
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	// Hijack and close the raw TCP socket after flushing chunked SSE bytes so
+	// real HTTP clients observe io.ErrUnexpectedEOF mid-stream, while in-memory
+	// httptest.ResponseRecorder callers without Hijacker return without panicking.
+	if hj, ok := w.(http.Hijacker); ok {
+		if conn, rw, err := hj.Hijack(); err == nil {
+			_ = rw.Flush()
+			_ = conn.Close()
+		}
+	}
+}
+
+// writePreparedResponse copies headers onto w, writes status and body, and
+// flushes text/event-stream responses when w implements http.Flusher. Empty
+// body slices write only the status line and headers.
+func writePreparedResponse(w http.ResponseWriter, status int, headers http.Header, body []byte) {
+	for k, vals := range headers {
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(status)
+	if len(body) > 0 {
+		_, _ = w.Write(body)
+	}
+	if flusher, ok := w.(http.Flusher); ok && headers.Get("Content-Type") == "text/event-stream" {
+		flusher.Flush()
+	}
+}
+
+// prepareProviderError constructs an application/json header map and a
+// provider-native JSON error payload matching protocolID and HTTP status.
+// Callers receive independent header and body values ready to record and send.
+func prepareProviderError(protocolID string, status int, param, message string) (http.Header, []byte) {
+	headers := make(http.Header)
+	headers.Set("Content-Type", "application/json")
+	return headers, formatProviderErrorBody(protocolID, status, param, message)
+}
+
+// formatProviderErrorBody serializes status and message using the error JSON
+// envelope native to Anthropic, Gemini, or OpenAI endpoints. Unknown protocol
+// identifiers fall back to the OpenAI error envelope shape.
+func formatProviderErrorBody(protocolID string, status int, param, message string) []byte {
+	switch protocolID {
+	case protocolAnthropicMessages:
+		errType := "invalid_request_error"
+		switch {
+		case status == http.StatusUnauthorized:
+			errType = "authentication_error"
+		case status == http.StatusForbidden:
+			errType = "permission_error"
+		case status == http.StatusNotFound:
+			errType = "not_found_error"
+		case status == http.StatusTooManyRequests:
+			errType = "rate_limit_error"
+		case status == 529:
+			errType = "overloaded_error"
+		case status >= http.StatusInternalServerError:
+			errType = "api_error"
+		}
+		raw, err := json.Marshal(anthropicErrorEnvelope{
+			Type:  "error",
+			Error: anthropicErrorDetail{Type: errType, Message: message},
+		})
+		if err == nil {
+			return raw
+		}
+
+	case protocolGeminiGenerateContent:
+		grpcStatus := "INVALID_ARGUMENT"
+		switch {
+		case status == http.StatusUnauthorized:
+			grpcStatus = "UNAUTHENTICATED"
+		case status == http.StatusForbidden:
+			grpcStatus = "PERMISSION_DENIED"
+		case status == http.StatusNotFound:
+			grpcStatus = "NOT_FOUND"
+		case status == http.StatusTooManyRequests:
+			grpcStatus = "RESOURCE_EXHAUSTED"
+		case status == http.StatusServiceUnavailable || status == 529:
+			grpcStatus = "UNAVAILABLE"
+		case status >= http.StatusInternalServerError:
+			grpcStatus = "INTERNAL"
+		}
+		raw, err := json.Marshal(geminiErrorEnvelope{
+			Error: geminiErrorDetail{Code: status, Message: message, Status: grpcStatus},
+		})
+		if err == nil {
+			return raw
+		}
+
+	default:
+		errType := "invalid_request_error"
+		code := "invalid_request"
+		switch {
+		case status == http.StatusUnauthorized:
+			errType = "authentication_error"
+			code = "invalid_api_key"
+		case status == http.StatusNotFound:
+			errType = "invalid_request_error"
+			code = "not_found"
+		case status == http.StatusTooManyRequests:
+			errType = "rate_limit_error"
+			code = "rate_limit_exceeded"
+		case status >= http.StatusInternalServerError:
+			errType = "server_error"
+			code = "server_error"
+		}
+		raw, err := json.Marshal(openAIErrorEnvelope{
+			Error: openAIErrorDetail{
+				Message: message,
+				Type:    errType,
+				Param:   param,
+				Code:    code,
+			},
+		})
+		if err == nil {
+			return raw
+		}
+	}
+	// Return a static JSON error envelope if struct marshaling fails so HTTP
+	// error responses always carry valid JSON for downstream error parsers.
+	return []byte(`{"error":{"type":"invalid_request_error","message":"mockupstream request error"}}`)
+}
