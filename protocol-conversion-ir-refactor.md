@@ -1765,3 +1765,7 @@ make check-docs
 - 2026-11-21，阶段 0 第 1 步（批次 0.1，提交 `f8b7df313`）：完成 `tools/architecture/` 规则调整、正反例夹具以及 `.gitignore` 和 `.gitattributes` 配置。
   - 局部决策：`tools/architecture/policy.go` 调整 `locate` 中 `fixture` 与 `pure` 的分支顺序时，将原有的单行中文注释改写为英文函数文档注释，说明未登记路径的默认封闭规则以及 `fixture` 优先匹配的原因；`tools/architecture/policy_test.go` 在本批新增包的依赖断言之外，补充了 `*_integration_test.go`、未登记 `internal/protocol/*` 子包和 `internal/protocol/testkit/*` 子目录继承边界的正反例；Project Doc 经评估无需在本步改动，阶段 0 文档改动留待第 11 步随新包与测试层一并落地。
   - 待确认项：无。
+
+- 2026-11-21，阶段 0 第 2 步（批次 0.2，提交 `c27a8c8fd`）：完成 `backend/internal/protocol/sse` 包（`Frame`、`Reader`、`Append`、单元测试与任意切分 fuzz）。
+  - 局部决策：`Frame`、`Append` 与 `Reader` 合入单文件 `sse.go`（配 `sse_test.go`），将 SSE 帧的线格式拆分与写出规则集中在一处维护；`Reader` 提供 `NewReader`、`NewReaderLimit`（非正上限回退到 `DefaultMaxFrameBytes = 500 MiB`，超限返回 `ErrFrameTooLarge`）以及 `Scan`、`Frame`、`Err` 方法，正常 `io.EOF` 时 `Err()` 返回 `nil`，每次派发克隆 `Frame.Data` 供调用方跨轮安全持有；按 WHATWG SSE 规范在首行剥离一次可选 UTF-8 BOM 并剥离 `data:`、`event:` 冒号后至多一个前导空格（兼容无空格，仅在累计 `Data` 非空时派发帧并在空行边界重置 `Event` 与单帧字节计数），`Append` 剥离 `Event` 中的 CR/LF 并将 `Data` 内的 `CRLF`、`LF`、裸 `CR` 统一写成多行 `LF` 的 `data:` 行；断流收尾与单帧上限对齐 `conversion_sse.go` 和 `22235a63c`，非 `EOF` 错误打断无末尾空行的最后一帧时仅在累计 `Data` 通过 `json.Valid` 时交付并在 `Err()` 保留原读取错误；Project Doc 经评估在本步无需改动，留待阶段 0 第 11 步统一更新。
+  - 待确认项：无。
