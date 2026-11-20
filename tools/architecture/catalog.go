@@ -7,10 +7,10 @@ package architecture
 
 // pureStandard permits in-memory parsing, encoding, Unicode validation, and caller-owned
 // streams for pure packages. File and network acquisition require narrower permissions.
-const pureStandard = `bufio bytes context crypto/rand crypto/sha256 encoding/base64 encoding/binary encoding/hex encoding/json errors fmt
-golang.org/x/mod/semver golang.org/x/net/http/httpguts golang.org/x/sync/singleflight io iter maps
-math net/textproto net/url reflect regexp slices sort strconv strings sync testing time unicode unicode/utf8
-unsafe`
+const pureStandard = `bufio bytes context crypto/rand crypto/sha256 encoding/base64 encoding/binary encoding/hex encoding/json
+encoding/json/jsontext encoding/json/v2 errors fmt golang.org/x/mod/semver golang.org/x/net/http/httpguts
+golang.org/x/sync/singleflight io iter maps math net/textproto net/url reflect regexp slices sort strconv strings sync
+testing time unicode unicode/utf8 unsafe`
 
 var (
 	// The dependency tables list supported module collaboration and library choices.
@@ -327,15 +327,20 @@ internal/gateway/requeststate internal/routing internal/upstream`, Tests: ""},
 		"internal/protocol":                 {Production: "internal/protocol", Tests: ""},
 		"internal/protocol/anthropic":       {Production: "internal/protocol internal/protocol/anthropic internal/protocol/wirejson", Tests: "internal/testutil/assertion"},
 		"internal/protocol/bridge": {Production: `internal/protocol internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
-internal/protocol/openai internal/protocol/wirejson`, Tests: ""},
-		"internal/protocol/systemone": {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
-		"internal/protocol/gemini":    {Production: "internal/protocol/gemini", Tests: ""},
-		"internal/protocol/google":    {Production: "internal/protocol/google", Tests: ""},
-		"internal/protocol/grok":      {Production: "internal/protocol/grok", Tests: ""},
-		"internal/protocol/openai":    {Production: "internal/protocol internal/protocol/openai internal/protocol/wirejson", Tests: ""},
-		"internal/protocol/wirejson":  {Production: "internal/protocol/wirejson", Tests: ""},
-		"internal/routing/accessview": {Production: "internal/pkg/locale internal/billing/pricing internal/protocol internal/routing/accessview internal/scheduler/policy", Tests: ""},
-		"internal/routing/capability": {Production: "internal/protocol internal/protocol/openai internal/routing/capability", Tests: ""},
+internal/protocol/openai internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
+		"internal/protocol/gemini":               {Production: "internal/protocol/gemini", Tests: ""},
+		"internal/protocol/google":               {Production: "internal/protocol/google", Tests: ""},
+		"internal/protocol/grok":                 {Production: "internal/protocol/grok", Tests: ""},
+		"internal/protocol/ir":                   {Production: "internal/protocol internal/protocol/ir", Tests: ""},
+		"internal/protocol/openai":               {Production: "internal/protocol internal/protocol/openai internal/protocol/wirejson", Tests: ""},
+		"internal/protocol/sse":                  {Production: "internal/protocol/sse", Tests: ""},
+		"internal/protocol/testkit":              {Production: "internal/protocol internal/protocol/ir internal/protocol/sse internal/protocol/testkit", Tests: ""},
+		"internal/protocol/testkit/cmd/corpus":   {Production: "internal/protocol/testkit internal/protocol/testkit/cmd/corpus", Tests: ""},
+		"internal/protocol/testkit/mockupstream": {Production: "internal/protocol/convert internal/protocol/testkit internal/protocol/testkit/mockupstream", Tests: ""},
+		"internal/protocol/wirejson":             {Production: "internal/protocol/wirejson", Tests: ""},
+		"internal/routing/accessview":            {Production: "internal/pkg/locale internal/billing/pricing internal/protocol internal/routing/accessview internal/scheduler/policy", Tests: ""},
+		"internal/routing/capability":            {Production: "internal/protocol internal/protocol/openai internal/routing/capability", Tests: ""},
 		"internal/routing/httpapi/dto": {Production: `internal/pkg/locale internal/modelcatalog internal/billing/pricing internal/protocol internal/routing internal/routing/httpapi/dto
 internal/scheduler/policy`, Tests: "internal/billing internal/routing/capability"},
 		"internal/routing/modelmap":       {Production: "internal/routing/modelmap", Tests: ""},
