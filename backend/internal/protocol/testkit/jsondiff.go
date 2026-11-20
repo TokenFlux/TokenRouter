@@ -33,7 +33,8 @@ const (
 	DiffChanged      DiffKind = "changed"       // scalar value differs at the same type
 	DiffTypeMismatch DiffKind = "type_mismatch" // JSON value kind differs at path
 
-	// jsonNodeKind tags the active JSON value variant inside jsonNode.
+	// jsonNodeKind constants tag the active decoded JSON scalar or container
+	// category stored inside a lossless jsonNode value.
 	nodeNull jsonNodeKind = iota
 	nodeBool
 	nodeNumber
@@ -83,6 +84,7 @@ type jsonNode struct {
 	strVal  string              // decoded string payload
 	arrVal  []jsonNode          // ordered array elements
 	objVal  map[string]jsonNode // object members keyed by exact decoded name
+	objKeys []string            // object member names in wire scan order
 }
 
 // WithAllowInvalidUTF8 configures JSONDiff to accept invalid UTF-8 bytes inside
@@ -245,6 +247,7 @@ func readNode(dec *jsontext.Decoder) (jsonNode, error) {
 		return jsonNode{kind: nodeArray, arrVal: items}, nil
 	case '{':
 		members := make(map[string]jsonNode)
+		var keys []string
 		for dec.PeekKind() != '}' {
 			keyTok, err := dec.ReadToken()
 			if err != nil {
@@ -259,11 +262,12 @@ func readNode(dec *jsontext.Decoder) (jsonNode, error) {
 				return jsonNode{}, err
 			}
 			members[key] = val
+			keys = append(keys, key)
 		}
 		if _, err := dec.ReadToken(); err != nil {
 			return jsonNode{}, err
 		}
-		return jsonNode{kind: nodeObject, objVal: members}, nil
+		return jsonNode{kind: nodeObject, objVal: members, objKeys: keys}, nil
 	default:
 		return jsonNode{}, fmt.Errorf("unexpected JSON token kind %q", tok.Kind())
 	}
@@ -500,7 +504,8 @@ func renderNodeSummary(n jsonNode) string {
 		return "<invalid>"
 	}
 	s := strings.TrimRight(buf.String(), "\n")
-	// Truncate very long container renderings so a single diff line stays scannable.
+	// Cap rendered container previews at 160 bytes so a single mismatched array or
+	// object does not flood test failure output.
 	if len(s) > 160 {
 		return s[:157] + "..."
 	}

@@ -16,35 +16,101 @@ import (
 // applying those reported losses to the source EssenceDoc must reconcile every
 // difference against the decoded target EssenceDoc.
 //
-// Each LossKind maps to a focused handler in lossDispatch. Pure omissions clear
-// or delete the targeted summary element directly on the source EssenceDoc,
-// while approximation, lowering, relocation, and reordering handlers enforce
-// structural preservation invariants across the source-and-target pair before
-// normalizing the permitted variation to a shared sentinel.
+// Loss evaluation runs in two phases so multi-pass conversions and read-only
+// encoder loops never suffer slice-index drift. Phase one resolves every
+// Loss.Path against stable source slots, recording tombstones and transformation
+// flags without deleting or inserting slice elements. Phase two materializes
+// surviving source elements, executes structural relocations, pairs surviving
+// tools, messages, and parts by live ordinal against the target EssenceDoc to
+// check preconditions, and finally canonicalizes any reordered part slices.
 
 const (
-	// approximatedHashSentinel, loweredToolSentinel, and rewrittenIDSentinel
-	// mark fields whose exact wire representation is allowed to change under an
-	// explicit approximation, lowering, or ID-rewrite Loss after structural
-	// preconditions have been verified.
+	// approximatedHashSentinel, loweredToolSentinel, and loweredArgsSentinel
+	// replace wire-specific hashes, lowered tool names, and wrapped custom tool
+	// inputs after structural preconditions pass on both EssenceDoc values.
 	approximatedHashSentinel = "<approximated_schema>"
 	loweredToolSentinel      = "<lowered_tool>"
 	loweredArgsSentinel      = "<lowered_arguments>"
-	rewrittenIDSentinel      = "<rewritten_id>"
 )
 
-// lossDispatch binds each known ir.LossKind to its pair-aware Essence handler.
+// lossDispatch maps each supported ir.LossKind constant to the phase-one
+// handler that records its effect on a trackedDoc instance.
 var lossDispatch = buildLossDispatch()
 
-// lossPairHandler applies one ir.Loss to src and optionally reconciles matching
-// approximated or relocated state on dst when hasDst is true.
-type lossPairHandler func(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error
+// lossRecordHandler validates and records one ir.Loss against a stable trackedDoc.
+type lossRecordHandler func(doc *trackedDoc, loss ir.Loss) error
 
 // irPathStep represents one segment in an IR path such as "messages[3].parts[1]".
 type irPathStep struct {
 	field    string // member name such as "messages" or "parts"
 	hasIndex bool   // whether an array index suffix [n] was present
 	index    int    // zero-based array index when hasIndex is true
+}
+
+// trackedPart wraps an ir.EssencePart with tombstone and deferred alignment flags
+// so sibling indices stay fixed throughout phase-one loss recording.
+type trackedPart struct {
+	part          ir.EssencePart // current normalized part state
+	nestedContent []trackedPart  // tracked Result.Content slots for tool_result parts
+	dropped       bool           // true when a loss omitted this part
+	inlined       bool           // true after reasoning_text_inlined converted this part
+	toolLowered   bool           // true when tool_lowered targeted this call or result
+	wasCustom     bool           // true when a lowered call originated as ToolCustom
+	idRewritten   bool           // true when id_rewritten targeted this part or call
+	relocateMedia bool           // true when media_relocated targeted this tool_result
+}
+
+// trackedMsg wraps an ir.EssenceMessage with fixed part slots and turn-level flags.
+type trackedMsg struct {
+	role           ir.Role       // conversation turn role
+	id             string        // wire message identifier
+	parts          []trackedPart // fixed-index part slots
+	hasExtra       bool          // whether Message.Extra carried members
+	idRewritten    bool          // true when id_rewritten targeted Message.ID
+	partsReordered bool          // true when parts_reordered targeted this message
+}
+
+// trackedTool wraps an ir.EssenceTool with tombstone, lowering, and schema flags.
+type trackedTool struct {
+	tool               ir.EssenceTool // normalized tool declaration
+	dropped            bool           // true when hosted_tool_dropped or opaque_item_dropped hit
+	lowered            bool           // true when tool_lowered targeted this declaration
+	schemaApproximated bool           // true when schema_approximated targeted this declaration
+}
+
+// trackedDoc holds the fixed-index shadow tree mutated during phase-one loss recording.
+type trackedDoc struct {
+	system                   []trackedPart              // fixed-index System part slots
+	messages                 []trackedMsg               // fixed-index Message slots
+	tools                    []trackedTool              // fixed-index Tool declaration slots
+	toolChoice               *ir.EssenceToolChoice      // normalized tool choice
+	parallelToolCalls        *bool                      // parallel tool-call toggle
+	sampling                 ir.Sampling                // token sampling parameters
+	maxOutputTokens          *int64                     // output token cap
+	stop                     []string                   // custom stop sequences
+	reasoning                *ir.EssenceReasoningConfig // reasoning request controls
+	output                   *ir.EssenceOutputFormat    // structured output settings
+	parts                    []trackedPart              // fixed-index Response.Parts slots
+	finish                   *ir.Finish                 // response finish metadata
+	usage                    *ir.Usage                  // response usage buckets
+	serviceTier              string                     // requested or reported service tier
+	hasExtra                 bool                       // whether root Extra carried members
+	systemRelocated          bool                       // whether system_relocated was reported
+	rootPartsReordered       bool                       // whether parts_reordered targeted response parts
+	outputSchemaApproximated bool                       // whether schema_approximated targeted output
+	toolChoiceApproximated   bool                       // whether tool_choice_approximated was reported
+	outputApproximatedAll    bool                       // whether whole OutputFormat was approximated
+	repairedCallIDs          []string                   // orphan call IDs removed by tool_pairing_repaired
+}
+
+// materializedMsg holds surviving parts of one non-empty turn during phase-two alignment.
+type materializedMsg struct {
+	role           ir.Role       // turn speaker role
+	id             string        // wire message identifier
+	parts          []trackedPart // surviving non-dropped parts in turn order
+	hasExtra       bool          // surviving message extra flag
+	idRewritten    bool          // whether message ID was rewritten
+	partsReordered bool          // whether parts inside this turn may be reordered
 }
 
 // SupportedLossKinds returns all ir.LossKind values handled by ApplyLoss and
@@ -65,11 +131,11 @@ func ApplyLoss(doc ir.EssenceDoc, loss ir.Loss) (ir.EssenceDoc, error) {
 	return ApplyLosses(doc, []ir.Loss{loss})
 }
 
-// ApplyLosses returns an independent copy of doc after sequentially applying
-// every Loss in losses and removing any messages left without parts. Unknown
-// LossKind values or invalid IR paths abort and return an error.
+// ApplyLosses returns an independent copy of doc after recording and
+// materializing every Loss in losses without index drift. Unknown LossKind
+// values, duplicate drops on the same element, or invalid IR paths return an error.
 func ApplyLosses(doc ir.EssenceDoc, losses []ir.Loss) (ir.EssenceDoc, error) {
-	cloned, err := cloneEssenceDoc(doc)
+	td, err := newTrackedDoc(doc)
 	if err != nil {
 		return ir.EssenceDoc{}, err
 	}
@@ -78,27 +144,30 @@ func ApplyLosses(doc ir.EssenceDoc, losses []ir.Loss) (ir.EssenceDoc, error) {
 		if !ok {
 			return ir.EssenceDoc{}, fmt.Errorf("loss[%d]: unsupported LossKind %q", i, loss.Kind)
 		}
-		if err := handler(&cloned, nil, false, loss); err != nil {
+		if err := handler(td, loss); err != nil {
 			return ir.EssenceDoc{}, fmt.Errorf("loss[%d] (%s at %q): %w", i, loss.Kind, loss.Path, err)
 		}
 	}
-	cleanupEmptyMessages(&cloned)
-	return cloned, nil
+	normSrc, err := materializeAndAlign(td, nil, false)
+	if err != nil {
+		return ir.EssenceDoc{}, err
+	}
+	return normSrc, nil
 }
 
 // VerifyEssence reconciles cloned copies of src and dst under encoder-reported
 // losses and returns any remaining unexplained JSON-path differences.
 //
-// Each loss handler mutates only the targeted IR path on the cloned documents.
-// Approximation, lowering, relocation, and reordering handlers verify structural
-// preconditions across both sides (such as non-empty target SchemaHash values
-// on schema_approximated and identical part multisets on parts_reordered)
-// before masking permitted wire differences.
+// Phase one records every Loss against fixed source indices so multi-loss loops
+// and cross-stage pipeline passes never shift neighboring indices. Phase two
+// compacts dropped items, executes system and media relocations, and aligns
+// surviving tools, messages, and parts by live ordinal against dst to check
+// preconditions such as non-empty approximated schemas and preserved part multisets.
 //
 // Precondition failures or unknown LossKind values return a non-nil error,
 // whereas unreported semantic changes appear in the returned JSONDiffItem slice.
 func VerifyEssence(src, dst ir.EssenceDoc, losses []ir.Loss) ([]JSONDiffItem, error) {
-	normSrc, err := cloneEssenceDoc(src)
+	td, err := newTrackedDoc(src)
 	if err != nil {
 		return nil, err
 	}
@@ -111,12 +180,15 @@ func VerifyEssence(src, dst ir.EssenceDoc, losses []ir.Loss) ([]JSONDiffItem, er
 		if !ok {
 			return nil, fmt.Errorf("loss[%d]: unsupported LossKind %q", i, loss.Kind)
 		}
-		if err := handler(&normSrc, &normDst, true, loss); err != nil {
+		if err := handler(td, loss); err != nil {
 			return nil, fmt.Errorf("loss[%d] (%s at %q): %w", i, loss.Kind, loss.Path, err)
 		}
 	}
-	cleanupEmptyMessages(&normSrc)
-	cleanupEmptyMessages(&normDst)
+	normSrc, err := materializeAndAlign(td, &normDst, true)
+	if err != nil {
+		return nil, err
+	}
+	cleanupEmptyCollections(&normDst)
 
 	srcBytes, err := json.Marshal(normSrc, json.Deterministic(true))
 	if err != nil {
@@ -129,36 +201,37 @@ func VerifyEssence(src, dst ir.EssenceDoc, losses []ir.Loss) ([]JSONDiffItem, er
 	return JSONDiff(srcBytes, dstBytes)
 }
 
-// buildLossDispatch constructs the complete table of 22 LossKind handlers.
-func buildLossDispatch() map[ir.LossKind]lossPairHandler {
-	return map[ir.LossKind]lossPairHandler{
-		ir.LossExtraDropped:             applyExtraDropped,
-		ir.LossOpaqueItemDropped:        applyOpaqueItemDropped,
-		ir.LossReplayTokenDropped:       applyReplayTokenDropped,
-		ir.LossReasoningTextDropped:     applyReasoningTextDropped,
-		ir.LossReasoningTextInlined:     applyReasoningTextInlined,
-		ir.LossCacheMarkDropped:         applyCacheMarkDropped,
-		ir.LossMediaUnsupported:         applyMediaUnsupported,
-		ir.LossMediaRelocated:           applyMediaRelocated,
-		ir.LossToolLowered:              applyToolLowered,
-		ir.LossToolChoiceApproximated:   applyToolChoiceApproximated,
-		ir.LossHostedToolDropped:        applyHostedToolDropped,
-		ir.LossSchemaApproximated:       applySchemaApproximated,
-		ir.LossSystemRelocated:          applySystemRelocated,
-		ir.LossPartsReordered:           applyPartsReordered,
-		ir.LossToolPairingRepaired:      applyToolPairingRepaired,
-		ir.LossSamplingDropped:          applySamplingDropped,
-		ir.LossStopDropped:              applyStopDropped,
-		ir.LossAnnotationDropped:        applyAnnotationDropped,
-		ir.LossOutputFormatApproximated: applyOutputFormatApproximated,
-		ir.LossClientMarkerDropped:      applyClientMarkerDropped,
-		ir.LossCandidateCountIgnored:    applyCandidateCountIgnored,
-		ir.LossIDRewritten:              applyIDRewritten,
+// buildLossDispatch constructs the complete dispatch table of 22 LossKind handlers.
+func buildLossDispatch() map[ir.LossKind]lossRecordHandler {
+	return map[ir.LossKind]lossRecordHandler{
+		ir.LossExtraDropped:             recordExtraDropped,
+		ir.LossOpaqueItemDropped:        recordOpaqueItemDropped,
+		ir.LossReplayTokenDropped:       recordReplayTokenDropped,
+		ir.LossReasoningTextDropped:     recordReasoningTextDropped,
+		ir.LossReasoningTextInlined:     recordReasoningTextInlined,
+		ir.LossCacheMarkDropped:         recordCacheMarkDropped,
+		ir.LossMediaUnsupported:         recordMediaUnsupported,
+		ir.LossMediaRelocated:           recordMediaRelocated,
+		ir.LossToolLowered:              recordToolLowered,
+		ir.LossToolChoiceApproximated:   recordToolChoiceApproximated,
+		ir.LossHostedToolDropped:        recordHostedToolDropped,
+		ir.LossSchemaApproximated:       recordSchemaApproximated,
+		ir.LossSystemRelocated:          recordSystemRelocated,
+		ir.LossPartsReordered:           recordPartsReordered,
+		ir.LossToolPairingRepaired:      recordToolPairingRepaired,
+		ir.LossSamplingDropped:          recordSamplingDropped,
+		ir.LossStopDropped:              recordStopDropped,
+		ir.LossAnnotationDropped:        recordAnnotationDropped,
+		ir.LossOutputFormatApproximated: recordOutputFormatApproximated,
+		ir.LossClientMarkerDropped:      recordClientMarkerDropped,
+		ir.LossCandidateCountIgnored:    recordCandidateCountIgnored,
+		ir.LossIDRewritten:              recordIDRewritten,
 	}
 }
 
-// cloneEssenceDoc produces a deep copy of doc via JSON v2 round-trip so loss
-// handlers never mutate caller-owned slices or pointers.
+// cloneEssenceDoc produces an independent deep copy of doc through JSON v2
+// serialization. Loss handlers mutate only the returned copy so caller-owned
+// slices and pointers remain unchanged.
 func cloneEssenceDoc(doc ir.EssenceDoc) (ir.EssenceDoc, error) {
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -169,6 +242,59 @@ func cloneEssenceDoc(doc ir.EssenceDoc) (ir.EssenceDoc, error) {
 		return ir.EssenceDoc{}, err
 	}
 	return copyDoc, nil
+}
+
+// newTrackedDoc clones src and wraps its slices into fixed-index tracked slots.
+func newTrackedDoc(src ir.EssenceDoc) (*trackedDoc, error) {
+	cloned, err := cloneEssenceDoc(src)
+	if err != nil {
+		return nil, err
+	}
+	td := &trackedDoc{
+		system:            wrapTrackedParts(cloned.System),
+		messages:          make([]trackedMsg, len(cloned.Messages)),
+		tools:             make([]trackedTool, len(cloned.Tools)),
+		toolChoice:        cloned.ToolChoice,
+		parallelToolCalls: cloned.ParallelToolCalls,
+		sampling:          cloned.Sampling,
+		maxOutputTokens:   cloned.MaxOutputTokens,
+		stop:              cloned.Stop,
+		reasoning:         cloned.Reasoning,
+		output:            cloned.Output,
+		parts:             wrapTrackedParts(cloned.Parts),
+		finish:            cloned.Finish,
+		usage:             cloned.Usage,
+		serviceTier:       cloned.ServiceTier,
+		hasExtra:          cloned.HasExtra,
+	}
+	for i, m := range cloned.Messages {
+		td.messages[i] = trackedMsg{
+			role:     m.Role,
+			id:       m.ID,
+			parts:    wrapTrackedParts(m.Parts),
+			hasExtra: m.HasExtra,
+		}
+	}
+	for i, t := range cloned.Tools {
+		td.tools[i] = trackedTool{tool: t}
+	}
+	return td, nil
+}
+
+// wrapTrackedParts wraps each EssencePart and any nested tool_result Content parts.
+func wrapTrackedParts(parts []ir.EssencePart) []trackedPart {
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]trackedPart, len(parts))
+	for i, p := range parts {
+		tp := trackedPart{part: p}
+		if p.Result != nil && len(p.Result.Content) > 0 {
+			tp.nestedContent = wrapTrackedParts(p.Result.Content)
+		}
+		out[i] = tp
+	}
+	return out
 }
 
 // parseIRPath splits a dotted/indexed IR path into validated irPathStep tokens.
@@ -206,243 +332,263 @@ func parseIRPath(raw string) ([]irPathStep, error) {
 	return steps, nil
 }
 
-// locatePartSliceAndIndex resolves paths pointing to an EssencePart inside
-// system[i], parts[i], messages[m].parts[i], or messages[m].parts[p].result.content[i].
-func locatePartSliceAndIndex(doc *ir.EssenceDoc, steps []irPathStep) (*[]ir.EssencePart, int, error) {
-	switch {
-	case len(steps) == 1 && steps[0].field == "system" && steps[0].hasIndex:
-		if steps[0].index >= len(doc.System) {
-			return nil, 0, fmt.Errorf("system index %d out of range (%d)", steps[0].index, len(doc.System))
-		}
-		return &doc.System, steps[0].index, nil
-	case len(steps) == 1 && steps[0].field == "parts" && steps[0].hasIndex:
-		if steps[0].index >= len(doc.Parts) {
-			return nil, 0, fmt.Errorf("parts index %d out of range (%d)", steps[0].index, len(doc.Parts))
-		}
-		return &doc.Parts, steps[0].index, nil
-	case len(steps) >= 2 && steps[0].field == "messages" && steps[0].hasIndex && steps[1].field == "parts" && steps[1].hasIndex:
-		mIdx := steps[0].index
-		pIdx := steps[1].index
-		if mIdx >= len(doc.Messages) {
-			return nil, 0, fmt.Errorf("messages index %d out of range (%d)", mIdx, len(doc.Messages))
-		}
-		if pIdx >= len(doc.Messages[mIdx].Parts) {
-			return nil, 0, fmt.Errorf("messages[%d].parts index %d out of range (%d)", mIdx, pIdx, len(doc.Messages[mIdx].Parts))
-		}
-		if len(steps) == 2 {
-			return &doc.Messages[mIdx].Parts, pIdx, nil
-		}
-		if len(steps) == 4 && steps[2].field == "result" && !steps[2].hasIndex && steps[3].field == "content" && steps[3].hasIndex {
-			res := doc.Messages[mIdx].Parts[pIdx].Result
-			if res == nil {
-				return nil, 0, fmt.Errorf("messages[%d].parts[%d] has nil result", mIdx, pIdx)
+// selectPartSlot resolves idx inside slots. Drop operations require the exact
+// original slot to still be alive, whereas non-drop property operations fall
+// back to the idx-th surviving slot when an earlier pipeline pass already
+// deleted slots[idx].
+func selectPartSlot(slots []trackedPart, idx int, forDrop bool) (*trackedPart, error) {
+	if idx < 0 || idx >= len(slots) {
+		return nil, fmt.Errorf("part index %d out of range (%d)", idx, len(slots))
+	}
+	if !slots[idx].dropped {
+		return &slots[idx], nil
+	}
+	if forDrop {
+		return nil, fmt.Errorf("part index %d was already dropped", idx)
+	}
+	alive := 0
+	for i := range slots {
+		if !slots[i].dropped {
+			if alive == idx {
+				return &slots[i], nil
 			}
-			cIdx := steps[3].index
-			if cIdx >= len(res.Content) {
-				return nil, 0, fmt.Errorf("result.content index %d out of range (%d)", cIdx, len(res.Content))
-			}
-			return &res.Content, cIdx, nil
+			alive++
 		}
 	}
-	return nil, 0, fmt.Errorf("path does not address an EssencePart")
+	return nil, fmt.Errorf("part index %d refers to a dropped element", idx)
 }
 
-// applyExtraDropped clears HasExtra on the root document, message, tool,
+// locateTrackedPart resolves steps to a trackedPart inside system[i], parts[i],
+// messages[m].parts[p], or messages[m].parts[p].result.content[c]. Invalid paths
+// or out-of-bounds indices return an error.
+func locateTrackedPart(doc *trackedDoc, steps []irPathStep, forDrop bool) (*trackedPart, error) {
+	switch {
+	case len(steps) == 1 && steps[0].field == "system" && steps[0].hasIndex:
+		return selectPartSlot(doc.system, steps[0].index, forDrop)
+	case len(steps) == 1 && steps[0].field == "parts" && steps[0].hasIndex:
+		return selectPartSlot(doc.parts, steps[0].index, forDrop)
+	case len(steps) >= 2 && steps[0].field == "messages" && steps[0].hasIndex && steps[1].field == "parts" && steps[1].hasIndex:
+		mIdx := steps[0].index
+		if mIdx >= len(doc.messages) {
+			return nil, fmt.Errorf("messages index %d out of range (%d)", mIdx, len(doc.messages))
+		}
+		parent, err := selectPartSlot(doc.messages[mIdx].parts, steps[1].index, len(steps) == 2 && forDrop)
+		if err != nil {
+			return nil, err
+		}
+		if len(steps) == 2 {
+			return parent, nil
+		}
+		if len(steps) == 4 && steps[2].field == "result" && !steps[2].hasIndex && steps[3].field == "content" && steps[3].hasIndex {
+			if parent.part.Result == nil {
+				return nil, fmt.Errorf("messages[%d].parts[%d] has nil result", mIdx, steps[1].index)
+			}
+			return selectPartSlot(parent.nestedContent, steps[3].index, forDrop)
+		}
+	}
+	return nil, fmt.Errorf("path does not address an EssencePart")
+}
+
+// recordExtraDropped clears hasExtra on the root document, message, tool,
 // annotation, or part identified by loss.Path.
-func applyExtraDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+func recordExtraDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
-	if len(steps) > 0 && steps[len(steps)-1].field == "extra" && !steps[len(steps)-1].hasIndex {
-		steps = steps[:len(steps)-1]
-	}
+	steps = trimTrailingFieldSteps(steps, "extra")
 	if len(steps) == 0 {
-		src.HasExtra = false
+		doc.hasExtra = false
 		return nil
 	}
 	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
-		if steps[0].index >= len(src.Messages) {
+		if steps[0].index >= len(doc.messages) {
 			return fmt.Errorf("messages index %d out of range", steps[0].index)
 		}
-		src.Messages[steps[0].index].HasExtra = false
+		doc.messages[steps[0].index].hasExtra = false
 		return nil
 	}
 	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
-		if steps[0].index >= len(src.Tools) {
+		if steps[0].index >= len(doc.tools) {
 			return fmt.Errorf("tools index %d out of range", steps[0].index)
 		}
-		src.Tools[steps[0].index].HasExtra = false
+		doc.tools[steps[0].index].tool.HasExtra = false
 		return nil
 	}
 	if len(steps) >= 2 && steps[len(steps)-1].field == "annotations" && steps[len(steps)-1].hasIndex {
-		partSteps := steps[:len(steps)-1]
-		slicePtr, pIdx, err := locatePartSliceAndIndex(src, partSteps)
+		tp, err := locateTrackedPart(doc, steps[:len(steps)-1], false)
 		if err != nil {
 			return err
 		}
 		aIdx := steps[len(steps)-1].index
-		if aIdx >= len((*slicePtr)[pIdx].Annotations) {
+		if aIdx >= len(tp.part.Annotations) {
 			return fmt.Errorf("annotations index %d out of range", aIdx)
 		}
-		(*slicePtr)[pIdx].Annotations[aIdx].HasExtra = false
+		tp.part.Annotations[aIdx].HasExtra = false
 		return nil
 	}
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
 		return err
 	}
-	(*slicePtr)[idx].HasExtra = false
+	tp.part.HasExtra = false
 	return nil
 }
 
-// applyOpaqueItemDropped removes an opaque part or hosted tool at loss.Path.
-func applyOpaqueItemDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+// recordOpaqueItemDropped tombstones an opaque part or hosted tool at loss.Path.
+func recordOpaqueItemDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
-		if steps[0].index >= len(src.Tools) {
-			return fmt.Errorf("tools index %d out of range", steps[0].index)
+		idx := steps[0].index
+		if idx >= len(doc.tools) {
+			return fmt.Errorf("tools index %d out of range", idx)
 		}
-		src.Tools = slices.Delete(src.Tools, steps[0].index, steps[0].index+1)
+		if doc.tools[idx].dropped {
+			return fmt.Errorf("tools[%d] was already dropped", idx)
+		}
+		doc.tools[idx].dropped = true
 		return nil
 	}
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, true)
 	if err != nil {
 		return err
 	}
-	if (*slicePtr)[idx].Kind != ir.PartOpaque {
-		return fmt.Errorf("part kind is %q, want %q", (*slicePtr)[idx].Kind, ir.PartOpaque)
+	if tp.part.Kind != ir.PartOpaque {
+		return fmt.Errorf("part kind is %q, want %q", tp.part.Kind, ir.PartOpaque)
 	}
-	*slicePtr = slices.Delete(*slicePtr, idx, idx+1)
+	tp.dropped = true
 	return nil
 }
 
-// applyReplayTokenDropped clears Token on a reasoning or tool_call part and
-// deletes empty reasoning parts that carried only a redacted/signature token.
-func applyReplayTokenDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+// recordReplayTokenDropped clears Token on a reasoning or tool_call part.
+// Reasoning parts left with neither visible segments nor inlined text are tombstoned.
+func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	steps = trimTrailingFieldSteps(steps, "token", "reasoning", "call")
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
 		return err
 	}
-	part := &(*slicePtr)[idx]
 	switch {
-	case part.Reasoning != nil:
-		part.Reasoning.Token = nil
-		part.Reasoning.Redacted = false
-		if len(part.Reasoning.Segments) == 0 {
-			*slicePtr = slices.Delete(*slicePtr, idx, idx+1)
+	case tp.part.Reasoning != nil:
+		tp.part.Reasoning.Token = nil
+		tp.part.Reasoning.Redacted = false
+		if len(tp.part.Reasoning.Segments) == 0 {
+			tp.dropped = true
 		}
 		return nil
-	case part.Call != nil:
-		part.Call.Token = nil
+	case tp.inlined:
+		return nil
+	case tp.part.Call != nil:
+		tp.part.Call.Token = nil
 		return nil
 	default:
-		return fmt.Errorf("part kind %q has neither reasoning nor call token", part.Kind)
+		return fmt.Errorf("part kind %q has neither reasoning nor call token", tp.part.Kind)
 	}
 }
 
-// applyReasoningTextDropped clears visible reasoning segments and deletes the
-// reasoning part when no continuity token remains.
-func applyReasoningTextDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+// recordReasoningTextDropped clears visible reasoning segments and tombstones
+// the reasoning part when no continuity token remains.
+func recordReasoningTextDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	steps = trimTrailingFieldSteps(steps, "segments", "reasoning")
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
 		return err
 	}
-	part := &(*slicePtr)[idx]
-	if part.Kind != ir.PartReasoning || part.Reasoning == nil {
-		return fmt.Errorf("part kind is %q, want reasoning", part.Kind)
+	if tp.part.Kind != ir.PartReasoning || tp.part.Reasoning == nil {
+		return fmt.Errorf("part kind is %q, want reasoning", tp.part.Kind)
 	}
-	part.Reasoning.Segments = nil
-	part.Reasoning.Summary = false
-	if part.Reasoning.Token == nil {
-		*slicePtr = slices.Delete(*slicePtr, idx, idx+1)
+	tp.part.Reasoning.Segments = nil
+	tp.part.Reasoning.Summary = false
+	if tp.part.Reasoning.Token == nil {
+		tp.dropped = true
 	}
 	return nil
 }
 
-// applyReasoningTextInlined converts a reasoning part into a visible text part
-// joining its segments, matching targets that inline unsigned historical thinking.
-func applyReasoningTextInlined(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+// recordReasoningTextInlined converts a reasoning part into a visible text part
+// joining its segments. Targets that inline unsigned historical thinking keep
+// the resulting part alive in turn order.
+func recordReasoningTextInlined(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	steps = trimTrailingFieldSteps(steps, "reasoning")
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
 		return err
 	}
-	part := &(*slicePtr)[idx]
-	if part.Kind != ir.PartReasoning || part.Reasoning == nil {
-		return fmt.Errorf("part kind is %q, want reasoning", part.Kind)
+	if tp.part.Kind != ir.PartReasoning || tp.part.Reasoning == nil {
+		return fmt.Errorf("part kind is %q, want reasoning", tp.part.Kind)
 	}
-	joined := strings.Join(part.Reasoning.Segments, "\n")
-	*part = ir.EssencePart{
+	joined := strings.Join(tp.part.Reasoning.Segments, "\n")
+	tp.part = ir.EssencePart{
 		Kind:     ir.PartText,
-		ID:       part.ID,
+		ID:       tp.part.ID,
 		Text:     joined,
-		CacheTTL: part.CacheTTL,
-		HasExtra: part.HasExtra,
+		CacheTTL: tp.part.CacheTTL,
+		HasExtra: tp.part.HasExtra,
 	}
+	tp.inlined = true
+	tp.dropped = false
 	return nil
 }
 
-// applyCacheMarkDropped clears CacheTTL on a part or tool declaration.
-func applyCacheMarkDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+// recordCacheMarkDropped clears CacheTTL on a part or tool declaration.
+func recordCacheMarkDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	steps = trimTrailingFieldSteps(steps, "cache")
 	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
-		if steps[0].index >= len(src.Tools) {
+		if steps[0].index >= len(doc.tools) {
 			return fmt.Errorf("tools index %d out of range", steps[0].index)
 		}
-		src.Tools[steps[0].index].CacheTTL = ""
+		doc.tools[steps[0].index].tool.CacheTTL = ""
 		return nil
 	}
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
 		return err
 	}
-	(*slicePtr)[idx].CacheTTL = ""
+	tp.part.CacheTTL = ""
 	return nil
 }
 
-// applyMediaUnsupported removes an unsupported media part at loss.Path.
-func applyMediaUnsupported(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
+// recordMediaUnsupported tombstones an unsupported media part at loss.Path.
+func recordMediaUnsupported(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	steps = trimTrailingFieldSteps(steps, "media")
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
+	tp, err := locateTrackedPart(doc, steps, true)
 	if err != nil {
 		return err
 	}
-	if (*slicePtr)[idx].Kind != ir.PartMedia {
-		return fmt.Errorf("part kind is %q, want media", (*slicePtr)[idx].Kind)
+	if tp.part.Kind != ir.PartMedia {
+		return fmt.Errorf("part kind is %q, want media", tp.part.Kind)
 	}
-	*slicePtr = slices.Delete(*slicePtr, idx, idx+1)
+	tp.dropped = true
 	return nil
 }
 
-// applyMediaRelocated moves media parts out of a tool_result's Content into the
-// immediately following user message while verifying content-hash preservation.
-func applyMediaRelocated(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
+// recordMediaRelocated marks a tool_result part for media attachment relocation.
+// Phase two moves its media items into the following user turn so phase-one
+// message indices stay fixed.
+func recordMediaRelocated(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
@@ -450,48 +596,739 @@ func applyMediaRelocated(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) err
 	if len(steps) < 2 || steps[0].field != "messages" || !steps[0].hasIndex || steps[1].field != "parts" || !steps[1].hasIndex {
 		return fmt.Errorf("media_relocated requires messages[m].parts[p] path")
 	}
-	mIdx := steps[0].index
-	pIdx := steps[1].index
-	if mIdx >= len(src.Messages) || pIdx >= len(src.Messages[mIdx].Parts) {
-		return fmt.Errorf("path %q out of range", loss.Path)
+	tp, err := locateTrackedPart(doc, steps[:2], false)
+	if err != nil {
+		return err
 	}
-	res := src.Messages[mIdx].Parts[pIdx].Result
-	if res == nil {
-		return fmt.Errorf("messages[%d].parts[%d] is not a tool_result", mIdx, pIdx)
+	if tp.part.Result == nil {
+		return fmt.Errorf("target at %q is not a tool_result", loss.Path)
 	}
-
-	var moved []ir.EssencePart
-	kept := make([]ir.EssencePart, 0, len(res.Content))
-	for _, cPart := range res.Content {
-		if cPart.Kind == ir.PartMedia {
-			moved = append(moved, cPart)
-		} else {
-			kept = append(kept, cPart)
+	hasMedia := false
+	for _, nested := range tp.nestedContent {
+		if !nested.dropped && nested.part.Kind == ir.PartMedia {
+			hasMedia = true
+			break
 		}
 	}
-	if len(moved) == 0 {
+	if !hasMedia {
 		return fmt.Errorf("no media parts to relocate in %q", loss.Path)
 	}
-	res.Content = kept
+	tp.relocateMedia = true
+	return nil
+}
 
-	// Insert or append moved media into the immediately following user turn,
-	// stripping any synthetic attribution text part added on dst alongside them.
-	nextIdx := mIdx + 1
-	if nextIdx < len(src.Messages) && src.Messages[nextIdx].Role == ir.RoleUser {
-		src.Messages[nextIdx].Parts = append(slices.Clone(moved), src.Messages[nextIdx].Parts...)
-	} else {
-		userMsg := ir.EssenceMessage{Role: ir.RoleUser, Parts: moved}
-		src.Messages = slices.Insert(src.Messages, nextIdx, userMsg)
+// recordToolLowered flags a tool declaration or historical call/result slot for
+// phase-two surviving-ordinal lowering alignment.
+func recordToolLowered(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
 	}
-	if hasDst {
-		stripRelocatedMediaAttributionOnDst(dst, moved)
+	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
+		tIdx := steps[0].index
+		if tIdx >= len(doc.tools) {
+			return fmt.Errorf("tools index %d out of range", tIdx)
+		}
+		doc.tools[tIdx].lowered = true
+		return nil
+	}
+	tp, err := locateTrackedPart(doc, steps, false)
+	if err != nil {
+		return err
+	}
+	if tp.part.Call == nil && tp.part.Result == nil {
+		return fmt.Errorf("part at %q is neither tool_call nor tool_result", loss.Path)
+	}
+	tp.toolLowered = true
+	if tp.part.Call != nil && tp.part.Call.Tool.Kind == ir.ToolCustom {
+		tp.wasCustom = true
 	}
 	return nil
 }
 
+// recordToolChoiceApproximated clears ToolChoice on doc and marks it approximated for phase two.
+func recordToolChoiceApproximated(doc *trackedDoc, _ ir.Loss) error {
+	doc.toolChoice = nil
+	doc.toolChoiceApproximated = true
+	return nil
+}
+
+// recordHostedToolDropped tombstones one hosted tool at tools[i] or all hosted
+// tools when loss.Path addresses the entire tools slice.
+func recordHostedToolDropped(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	if len(steps) == 1 && steps[0].field == "tools" {
+		if steps[0].hasIndex {
+			idx := steps[0].index
+			if idx >= len(doc.tools) {
+				return fmt.Errorf("tools index %d out of range", idx)
+			}
+			if doc.tools[idx].dropped {
+				return fmt.Errorf("tools[%d] was already dropped", idx)
+			}
+			if doc.tools[idx].tool.Kind != ir.ToolHosted {
+				return fmt.Errorf("tools[%d] kind is %q, want hosted", idx, doc.tools[idx].tool.Kind)
+			}
+			doc.tools[idx].dropped = true
+			return nil
+		}
+		for i := range doc.tools {
+			if doc.tools[i].tool.Kind == ir.ToolHosted {
+				doc.tools[i].dropped = true
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("hosted_tool_dropped requires tools or tools[i] path")
+}
+
+// recordSchemaApproximated flags tools[i] or output so phase two verifies a
+// non-empty target schema hash on the corresponding surviving element.
+func recordSchemaApproximated(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	steps = trimTrailingFieldSteps(steps, "input_schema", "schema")
+	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
+		idx := steps[0].index
+		if idx >= len(doc.tools) {
+			return fmt.Errorf("tools index %d out of range", idx)
+		}
+		doc.tools[idx].schemaApproximated = true
+		return nil
+	}
+	if len(steps) == 1 && steps[0].field == "output" && !steps[0].hasIndex {
+		if doc.output == nil {
+			return fmt.Errorf("source Output is nil")
+		}
+		doc.outputSchemaApproximated = true
+		return nil
+	}
+	return fmt.Errorf("schema_approximated requires tools[i] or output path")
+}
+
+// recordSystemRelocated enables phase-two folding of system and developer turns.
+func recordSystemRelocated(doc *trackedDoc, _ ir.Loss) error {
+	doc.systemRelocated = true
+	return nil
+}
+
+// recordPartsReordered marks either response parts or messages[i] for phase-two
+// multiset canonicalization after per-kind part alignment completes.
+func recordPartsReordered(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	steps = trimTrailingFieldSteps(steps, "parts")
+	if len(steps) == 0 {
+		doc.rootPartsReordered = true
+		return nil
+	}
+	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
+		idx := steps[0].index
+		if idx >= len(doc.messages) {
+			return fmt.Errorf("messages index %d out of range", idx)
+		}
+		doc.messages[idx].partsReordered = true
+		return nil
+	}
+	return fmt.Errorf("parts_reordered requires root parts or messages[i] path")
+}
+
+// recordToolPairingRepaired tombstones an unmatched tool_call or tool_result at
+// loss.Path. Its CallID is also recorded so phase two removes synthetic repair
+// stubs on dst.
+func recordToolPairingRepaired(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	tp, err := locateTrackedPart(doc, steps, true)
+	if err != nil {
+		return err
+	}
+	if tp.part.Call != nil && tp.part.Call.CallID != "" {
+		doc.repairedCallIDs = append(doc.repairedCallIDs, tp.part.Call.CallID)
+	} else if tp.part.Result != nil && tp.part.Result.CallID != "" {
+		doc.repairedCallIDs = append(doc.repairedCallIDs, tp.part.Result.CallID)
+	}
+	tp.dropped = true
+	return nil
+}
+
+// recordSamplingDropped clears the dropped sampling field named by loss.Path or loss.Detail.
+func recordSamplingDropped(doc *trackedDoc, loss ir.Loss) error {
+	field := strings.TrimSpace(loss.Detail)
+	if field == "" {
+		steps, err := parseIRPath(loss.Path)
+		if err != nil {
+			return err
+		}
+		if len(steps) == 2 && steps[0].field == "sampling" {
+			field = steps[1].field
+		} else if len(steps) == 1 {
+			field = steps[0].field
+		}
+	}
+	switch field {
+	case "sampling", "":
+		doc.sampling = ir.Sampling{CandidateCount: doc.sampling.CandidateCount}
+	case "temperature":
+		doc.sampling.Temperature = nil
+	case "top_p":
+		doc.sampling.TopP = nil
+	case "top_k":
+		doc.sampling.TopK = nil
+	case "seed":
+		doc.sampling.Seed = nil
+	case "frequency_penalty":
+		doc.sampling.FrequencyPenalty = nil
+	case "presence_penalty":
+		doc.sampling.PresencePenalty = nil
+	default:
+		return fmt.Errorf("unrecognized sampling field %q", field)
+	}
+	return nil
+}
+
+// recordStopDropped clears custom Stop sequences on doc when omitted by the target.
+func recordStopDropped(doc *trackedDoc, _ ir.Loss) error {
+	doc.stop = nil
+	return nil
+}
+
+// recordAnnotationDropped clears structured Annotations on the targeted part.
+func recordAnnotationDropped(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	steps = trimTrailingFieldSteps(steps, "annotations")
+	tp, err := locateTrackedPart(doc, steps, false)
+	if err != nil {
+		return err
+	}
+	tp.part.Annotations = nil
+	return nil
+}
+
+// recordOutputFormatApproximated clears approximated OutputFormat subfields or
+// flags the whole OutputFormat for reconciliation on both documents.
+func recordOutputFormatApproximated(doc *trackedDoc, loss ir.Loss) error {
+	if doc.output == nil {
+		return nil
+	}
+	switch strings.TrimSpace(loss.Detail) {
+	case "verbosity":
+		doc.output.Verbosity = ""
+		if *doc.output == (ir.EssenceOutputFormat{}) {
+			doc.output = nil
+		}
+	case "strict":
+		doc.output.Strict = nil
+	default:
+		doc.output = nil
+		doc.outputApproximatedAll = true
+	}
+	return nil
+}
+
+// recordClientMarkerDropped tombstones the client-marker text part at loss.Path.
+func recordClientMarkerDropped(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	tp, err := locateTrackedPart(doc, steps, true)
+	if err != nil {
+		return err
+	}
+	tp.dropped = true
+	return nil
+}
+
+// recordCandidateCountIgnored clears Sampling.CandidateCount on doc when ignored by the target.
+func recordCandidateCountIgnored(doc *trackedDoc, _ ir.Loss) error {
+	doc.sampling.CandidateCount = nil
+	return nil
+}
+
+// recordIDRewritten flags a message or part slot for identifier normalization.
+// Phase two rewrites its wire ID or CallID to a distinct paired sentinel across
+// source and target turns.
+func recordIDRewritten(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	steps = trimTrailingFieldSteps(steps, "id", "call_id")
+	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
+		idx := steps[0].index
+		if idx >= len(doc.messages) {
+			return fmt.Errorf("messages index %d out of range", idx)
+		}
+		doc.messages[idx].idRewritten = true
+		return nil
+	}
+	tp, err := locateTrackedPart(doc, steps, false)
+	if err != nil {
+		return err
+	}
+	tp.idRewritten = true
+	return nil
+}
+
+// materializeAndAlign compacts tombstoned elements, executes system and media
+// relocations, and pairs surviving tools, messages, and parts against dst. Any
+// turns marked with parts_reordered are sorted after ordinal pairing completes.
+func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.EssenceDoc, error) {
+	if hasDst {
+		if td.toolChoiceApproximated {
+			dst.ToolChoice = nil
+		}
+		if td.outputApproximatedAll {
+			dst.Output = nil
+		}
+		for _, callID := range td.repairedCallIDs {
+			removeSyntheticCallIDFromDoc(dst, callID)
+		}
+	}
+
+	survivingTools, err := alignSurvivingTools(td.tools, dst, hasDst)
+	if err != nil {
+		return ir.EssenceDoc{}, err
+	}
+
+	if td.outputSchemaApproximated && td.output != nil {
+		td.output.SchemaHash = approximatedHashSentinel
+		if hasDst {
+			if dst.Output == nil || dst.Output.SchemaHash == "" {
+				return ir.EssenceDoc{}, fmt.Errorf("dst.Output missing schema hash after schema_approximated")
+			}
+			dst.Output.SchemaHash = approximatedHashSentinel
+		}
+	}
+
+	sysParts := compactPlainParts(td.system)
+	survivingMsgs := buildMaterializedMessages(td.messages, dst, hasDst)
+	if td.systemRelocated {
+		sysParts, survivingMsgs = foldTrackedSystemIntoTopLevel(sysParts, survivingMsgs)
+		if hasDst {
+			foldDocSystemIntoTopLevel(dst)
+		}
+	}
+
+	rootParts := compactTrackedParts(td.parts)
+	nextID := 0
+	if err := alignSurvivingMessagesAndParts(survivingMsgs, rootParts, dst, hasDst, &nextID); err != nil {
+		return ir.EssenceDoc{}, err
+	}
+
+	outMsgs := make([]ir.EssenceMessage, len(survivingMsgs))
+	for i, m := range survivingMsgs {
+		plain := unwrapTrackedParts(m.parts)
+		if m.partsReordered {
+			sortPartsDeterministically(plain)
+			if hasDst && i < len(dst.Messages) {
+				sortPartsDeterministically(dst.Messages[i].Parts)
+			}
+		}
+		outMsgs[i] = ir.EssenceMessage{
+			Role:     m.role,
+			ID:       m.id,
+			Parts:    plain,
+			HasExtra: m.hasExtra,
+		}
+	}
+
+	plainRootParts := unwrapTrackedParts(rootParts)
+	if td.rootPartsReordered {
+		sortPartsDeterministically(plainRootParts)
+		if hasDst {
+			sortPartsDeterministically(dst.Parts)
+		}
+	}
+
+	out := ir.EssenceDoc{
+		System:            sysParts,
+		Messages:          outMsgs,
+		Tools:             survivingTools,
+		ToolChoice:        td.toolChoice,
+		ParallelToolCalls: td.parallelToolCalls,
+		Sampling:          td.sampling,
+		MaxOutputTokens:   td.maxOutputTokens,
+		Stop:              td.stop,
+		Reasoning:         td.reasoning,
+		Output:            td.output,
+		Parts:             plainRootParts,
+		Finish:            td.finish,
+		Usage:             td.usage,
+		ServiceTier:       td.serviceTier,
+		HasExtra:          td.hasExtra,
+	}
+	cleanupEmptyCollections(&out)
+	return out, nil
+}
+
+// alignSurvivingTools compacts non-dropped tools and pairs them by surviving
+// ordinal against dst.Tools. Earlier hosted_tool_dropped entries therefore never
+// shift the target index used by later tool_lowered or schema_approximated checks.
+func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) ([]ir.EssenceTool, error) {
+	var out []ir.EssenceTool
+	for _, st := range tools {
+		if st.dropped {
+			continue
+		}
+		sIdx := len(out)
+		t := st.tool
+		switch {
+		case st.lowered:
+			t.Kind = ir.ToolFunction
+			t.Namespace = ""
+			t.Name = loweredToolSentinel
+			t.FormatHash = ""
+			t.SchemaHash = approximatedHashSentinel
+			if hasDst {
+				if sIdx >= len(dst.Tools) {
+					return nil, fmt.Errorf("dst.Tools has %d items, want surviving lowered tool at %d", len(dst.Tools), sIdx)
+				}
+				if dst.Tools[sIdx].Kind != ir.ToolFunction || dst.Tools[sIdx].Name == "" {
+					return nil, fmt.Errorf("dst.Tools[%d] must be a named function tool after tool_lowered", sIdx)
+				}
+				dst.Tools[sIdx].Name = loweredToolSentinel
+				dst.Tools[sIdx].SchemaHash = approximatedHashSentinel
+				// Antigravity schema cleaning appends unsupported constraint hints onto
+				// the target tool description, so align descriptions after schema lowering.
+				dst.Tools[sIdx].Description = t.Description
+			}
+		case st.schemaApproximated:
+			t.SchemaHash = approximatedHashSentinel
+			if hasDst {
+				if sIdx >= len(dst.Tools) || dst.Tools[sIdx].SchemaHash == "" {
+					return nil, fmt.Errorf("dst.Tools[%d] missing schema hash after schema_approximated", sIdx)
+				}
+				dst.Tools[sIdx].SchemaHash = approximatedHashSentinel
+				// Antigravity and Gemini schema approximation may append constraint hints
+				// onto tool descriptions when stripping unsupported validation keywords.
+				dst.Tools[sIdx].Description = t.Description
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// buildMaterializedMessages compacts dropped parts per message and relocates
+// tool_result media attachments into the immediately following user turn.
+func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst bool) []materializedMsg {
+	type pendingMsg struct {
+		msg        materializedMsg // compacted turn before media relocation
+		movedMedia []trackedPart   // media parts extracted from tool_result content
+	}
+	var stage []pendingMsg
+	for _, m := range msgs {
+		var liveParts []trackedPart
+		var moved []trackedPart
+		for _, tp := range m.parts {
+			if tp.dropped {
+				continue
+			}
+			copied := tp
+			if copied.part.Result != nil {
+				var keptContent []ir.EssencePart
+				for _, child := range copied.nestedContent {
+					if child.dropped {
+						continue
+					}
+					if copied.relocateMedia && child.part.Kind == ir.PartMedia {
+						moved = append(moved, trackedPart{part: child.part})
+						continue
+					}
+					keptContent = append(keptContent, child.part)
+				}
+				resCopy := *copied.part.Result
+				resCopy.Content = keptContent
+				copied.part.Result = &resCopy
+			}
+			liveParts = append(liveParts, copied)
+		}
+		if len(liveParts) == 0 && len(moved) == 0 {
+			continue
+		}
+		stage = append(stage, pendingMsg{
+			msg: materializedMsg{
+				role:           m.role,
+				id:             m.id,
+				parts:          liveParts,
+				hasExtra:       m.hasExtra,
+				idRewritten:    m.idRewritten,
+				partsReordered: m.partsReordered,
+			},
+			movedMedia: moved,
+		})
+	}
+
+	var out []materializedMsg
+	for i := range stage {
+		cur := stage[i]
+		if len(cur.msg.parts) > 0 {
+			out = append(out, cur.msg)
+		}
+		if len(cur.movedMedia) == 0 {
+			continue
+		}
+		if hasDst {
+			stripRelocatedMediaAttributionOnDst(dst, unwrapTrackedParts(cur.movedMedia))
+		}
+		if i+1 < len(stage) && stage[i+1].msg.role == ir.RoleUser {
+			stage[i+1].msg.parts = append(slices.Clone(cur.movedMedia), stage[i+1].msg.parts...)
+		} else {
+			out = append(out, materializedMsg{
+				role:  ir.RoleUser,
+				parts: cur.movedMedia,
+			})
+		}
+	}
+	return out
+}
+
+// foldTrackedSystemIntoTopLevel extracts system and developer turns from msgs
+// into sysParts in instruction appearance order. Empty system text slices yield
+// a nil System slice so zero-value JSON serialization stays consistent.
+func foldTrackedSystemIntoTopLevel(sysParts []ir.EssencePart, msgs []materializedMsg) ([]ir.EssencePart, []materializedMsg) {
+	var collected []string
+	for _, p := range sysParts {
+		if p.Text != "" {
+			collected = append(collected, p.Text)
+		}
+	}
+	kept := make([]materializedMsg, 0, len(msgs))
+	for _, m := range msgs {
+		if m.role == ir.RoleSystem || m.role == ir.RoleDeveloper {
+			for _, tp := range m.parts {
+				if tp.part.Text != "" {
+					collected = append(collected, tp.part.Text)
+				}
+			}
+			continue
+		}
+		kept = append(kept, m)
+	}
+	if len(collected) == 0 {
+		return nil, kept
+	}
+	return []ir.EssencePart{{
+		Kind: ir.PartText,
+		Text: strings.Join(collected, "\n"),
+	}}, kept
+}
+
+// foldDocSystemIntoTopLevel folds system and developer turns on dst into dst.System.
+func foldDocSystemIntoTopLevel(dst *ir.EssenceDoc) {
+	var collected []string
+	for _, p := range dst.System {
+		if p.Text != "" {
+			collected = append(collected, p.Text)
+		}
+	}
+	kept := make([]ir.EssenceMessage, 0, len(dst.Messages))
+	for _, m := range dst.Messages {
+		if m.Role == ir.RoleSystem || m.Role == ir.RoleDeveloper {
+			for _, p := range m.Parts {
+				if p.Text != "" {
+					collected = append(collected, p.Text)
+				}
+			}
+			continue
+		}
+		kept = append(kept, m)
+	}
+	dst.Messages = kept
+	if len(collected) == 0 {
+		dst.System = nil
+		return
+	}
+	dst.System = []ir.EssencePart{{
+		Kind: ir.PartText,
+		Text: strings.Join(collected, "\n"),
+	}}
+}
+
+// alignSurvivingMessagesAndParts pairs surviving messages and response parts
+// with dst by surviving turn index and per-kind part ordinal. Lowering and ID
+// sentinels are applied before any parts_reordered sorting runs.
+func alignSurvivingMessagesAndParts(msgs []materializedMsg, rootParts []trackedPart, dst *ir.EssenceDoc, hasDst bool, nextID *int) error {
+	for mIdx := range msgs {
+		if msgs[mIdx].idRewritten {
+			sentinel := fmt.Sprintf("<rewritten_msg_id_%d>", *nextID)
+			*nextID++
+			msgs[mIdx].id = sentinel
+			if hasDst && mIdx < len(dst.Messages) {
+				dst.Messages[mIdx].ID = sentinel
+			}
+		}
+		var dstParts []ir.EssencePart
+		if hasDst && mIdx < len(dst.Messages) {
+			dstParts = dst.Messages[mIdx].Parts
+		}
+		if err := alignPartSlice(msgs[mIdx].parts, msgs, rootParts, dstParts, dst, hasDst, nextID); err != nil {
+			return fmt.Errorf("messages[%d]: %w", mIdx, err)
+		}
+	}
+
+	var dstRoot []ir.EssencePart
+	if hasDst {
+		dstRoot = dst.Parts
+	}
+	return alignPartSlice(rootParts, msgs, rootParts, dstRoot, dst, hasDst, nextID)
+}
+
+// alignPartSlice applies toolLowered and idRewritten flags across one part
+// slice. Per-kind ordinals locate counterparts inside dstParts even when target
+// legalization reordered parts across kinds.
+func alignPartSlice(parts []trackedPart, allMsgs []materializedMsg, allRoot []trackedPart, dstParts []ir.EssencePart, dst *ir.EssenceDoc, hasDst bool, nextID *int) error {
+	kindOrdinals := make(map[ir.PartKind]int)
+	for pIdx := range parts {
+		tp := &parts[pIdx]
+		origKind := tp.part.Kind
+		ord := kindOrdinals[origKind]
+		kindOrdinals[origKind] = ord + 1
+
+		var dPart *ir.EssencePart
+		if hasDst {
+			dPart = findNthPartOfKind(dstParts, origKind, ord)
+		}
+
+		if tp.toolLowered {
+			if tp.part.Call != nil {
+				tp.part.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
+				if tp.wasCustom {
+					tp.part.Call.Arguments = loweredArgsSentinel
+				}
+			}
+			if tp.part.Result != nil && tp.part.Result.Tool.Name != "" {
+				tp.part.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
+			}
+			if hasDst {
+				if dPart == nil {
+					return fmt.Errorf("missing target %s part (ordinal %d) for tool_lowered", origKind, ord)
+				}
+				if dPart.Call != nil {
+					if dPart.Call.Tool.Kind != ir.ToolFunction || dPart.Call.Tool.Name == "" {
+						return fmt.Errorf("target call (ordinal %d) must be a named function call", ord)
+					}
+					dPart.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
+					if tp.wasCustom {
+						dPart.Call.Arguments = loweredArgsSentinel
+					}
+				}
+				if dPart.Result != nil && dPart.Result.Tool.Name != "" {
+					dPart.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
+				}
+			}
+		}
+
+		if tp.idRewritten {
+			sentinel := fmt.Sprintf("<rewritten_id_%d>", *nextID)
+			*nextID++
+			switch {
+			case tp.part.Call != nil:
+				oldSrcID := tp.part.Call.CallID
+				rewriteCallIDInMaterialized(allMsgs, allRoot, oldSrcID, sentinel)
+				if hasDst {
+					if dPart == nil || dPart.Call == nil || dPart.Call.CallID == "" {
+						return fmt.Errorf("target call (ordinal %d) missing rewritten call_id", ord)
+					}
+					rewriteCallIDAcrossDoc(dst, dPart.Call.CallID, sentinel)
+				}
+			case tp.part.Result != nil:
+				tp.part.Result.CallID = sentinel
+				if hasDst && dPart != nil && dPart.Result != nil {
+					dPart.Result.CallID = sentinel
+				}
+			default:
+				tp.part.ID = sentinel
+				if hasDst && dPart != nil {
+					dPart.ID = sentinel
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// findNthPartOfKind returns a pointer to the ordinal-th element of parts with
+// Kind matching wantKind. It returns nil when fewer matching parts exist.
+func findNthPartOfKind(parts []ir.EssencePart, wantKind ir.PartKind, ordinal int) *ir.EssencePart {
+	seen := 0
+	for i := range parts {
+		if parts[i].Kind == wantKind {
+			if seen == ordinal {
+				return &parts[i]
+			}
+			seen++
+		}
+	}
+	return nil
+}
+
+// rewriteCallIDInMaterialized replaces matching tool CallIDs and correlated
+// Result CallIDs across materialized source turns and root response parts.
+func rewriteCallIDInMaterialized(msgs []materializedMsg, rootParts []trackedPart, oldID, newID string) {
+	if oldID == "" {
+		return
+	}
+	for mIdx := range msgs {
+		for pIdx := range msgs[mIdx].parts {
+			p := &msgs[mIdx].parts[pIdx].part
+			if p.Call != nil && p.Call.CallID == oldID {
+				p.Call.CallID = newID
+			}
+			if p.Result != nil && p.Result.CallID == oldID {
+				p.Result.CallID = newID
+			}
+		}
+	}
+	for pIdx := range rootParts {
+		p := &rootParts[pIdx].part
+		if p.Call != nil && p.Call.CallID == oldID {
+			p.Call.CallID = newID
+		}
+	}
+}
+
+// rewriteCallIDAcrossDoc replaces matching tool CallIDs and correlated Result
+// CallIDs across doc so call-to-result pairing stays intact after normalization.
+func rewriteCallIDAcrossDoc(doc *ir.EssenceDoc, oldID, newID string) {
+	if oldID == "" {
+		return
+	}
+	for mIdx := range doc.Messages {
+		for pIdx := range doc.Messages[mIdx].Parts {
+			p := &doc.Messages[mIdx].Parts[pIdx]
+			if p.Call != nil && p.Call.CallID == oldID {
+				p.Call.CallID = newID
+			}
+			if p.Result != nil && p.Result.CallID == oldID {
+				p.Result.CallID = newID
+			}
+		}
+	}
+	for pIdx := range doc.Parts {
+		if doc.Parts[pIdx].Call != nil && doc.Parts[pIdx].Call.CallID == oldID {
+			doc.Parts[pIdx].Call.CallID = newID
+		}
+	}
+}
+
 // stripRelocatedMediaAttributionOnDst removes synthetic "[Tool output image...]"
-// attribution text parts adjacent to relocated media hashes on dst so the media
-// payload itself is compared strictly without tripping on attribution labels.
+// attribution text parts adjacent to relocated media hashes on dst. Only user
+// turns containing at least one relocated media ContentHash are modified.
 func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssencePart) {
 	hashes := make(map[string]bool, len(moved))
 	for _, m := range moved {
@@ -524,260 +1361,6 @@ func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssenceP
 	}
 }
 
-// applyToolLowered normalizes lowered custom, namespaced, or client_search tools
-// and historical tool calls/results to function shape while checking that dst
-// produced a valid non-empty function declaration or invocation.
-func applyToolLowered(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
-		tIdx := steps[0].index
-		if tIdx >= len(src.Tools) {
-			return fmt.Errorf("tools index %d out of range", tIdx)
-		}
-		src.Tools[tIdx].Kind = ir.ToolFunction
-		src.Tools[tIdx].Namespace = ""
-		src.Tools[tIdx].Name = loweredToolSentinel
-		src.Tools[tIdx].FormatHash = ""
-		src.Tools[tIdx].SchemaHash = approximatedHashSentinel
-		if hasDst && tIdx < len(dst.Tools) {
-			if dst.Tools[tIdx].Kind != ir.ToolFunction || dst.Tools[tIdx].Name == "" {
-				return fmt.Errorf("dst.Tools[%d] must be a named function tool after tool_lowered", tIdx)
-			}
-			dst.Tools[tIdx].Name = loweredToolSentinel
-			dst.Tools[tIdx].SchemaHash = approximatedHashSentinel
-			dst.Tools[tIdx].Description = src.Tools[tIdx].Description
-		}
-		return nil
-	}
-
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
-	if err != nil {
-		return err
-	}
-	part := &(*slicePtr)[idx]
-	callOrdinal := countPartKindOrdinal(*slicePtr, idx, ir.PartToolCall)
-	wasCustom := false
-	if part.Call != nil {
-		wasCustom = part.Call.Tool.Kind == ir.ToolCustom
-		part.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
-		if wasCustom {
-			part.Call.Arguments = loweredArgsSentinel
-		}
-	}
-	if part.Result != nil && part.Result.Tool.Name != "" {
-		part.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
-	}
-	if hasDst {
-		if dPart := locateMatchingDstPart(dst, steps, part.Kind, callOrdinal); dPart != nil {
-			if dPart.Call != nil {
-				if dPart.Call.Tool.Kind != ir.ToolFunction || dPart.Call.Tool.Name == "" {
-					return fmt.Errorf("dst call at %q must be a named function call", loss.Path)
-				}
-				dPart.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
-				if wasCustom {
-					dPart.Call.Arguments = loweredArgsSentinel
-				}
-			}
-			if dPart.Result != nil && dPart.Result.Tool.Name != "" {
-				dPart.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
-			}
-		}
-	}
-	return nil
-}
-
-// applyToolChoiceApproximated normalizes ToolChoice when a target protocol
-// approximates allowed_tools or named tool constraints.
-func applyToolChoiceApproximated(src, dst *ir.EssenceDoc, hasDst bool, _ ir.Loss) error {
-	src.ToolChoice = nil
-	if hasDst {
-		dst.ToolChoice = nil
-	}
-	return nil
-}
-
-// applyHostedToolDropped removes hosted tool declarations at loss.Path.
-func applyHostedToolDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	if len(steps) == 1 && steps[0].field == "tools" {
-		if steps[0].hasIndex {
-			if steps[0].index >= len(src.Tools) {
-				return fmt.Errorf("tools index %d out of range", steps[0].index)
-			}
-			if src.Tools[steps[0].index].Kind != ir.ToolHosted {
-				return fmt.Errorf("tools[%d] kind is %q, want hosted", steps[0].index, src.Tools[steps[0].index].Kind)
-			}
-			src.Tools = slices.Delete(src.Tools, steps[0].index, steps[0].index+1)
-			return nil
-		}
-		filtered := make([]ir.EssenceTool, 0, len(src.Tools))
-		for _, t := range src.Tools {
-			if t.Kind != ir.ToolHosted {
-				filtered = append(filtered, t)
-			}
-		}
-		src.Tools = filtered
-		return nil
-	}
-	return fmt.Errorf("hosted_tool_dropped requires tools or tools[i] path")
-}
-
-// applySchemaApproximated masks SchemaHash on the targeted tool or structured
-// output after checking that dst preserved a non-empty schema hash.
-func applySchemaApproximated(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	steps = trimTrailingFieldSteps(steps, "input_schema", "schema")
-	if len(steps) == 1 && steps[0].field == "tools" && steps[0].hasIndex {
-		idx := steps[0].index
-		if idx >= len(src.Tools) {
-			return fmt.Errorf("tools index %d out of range", idx)
-		}
-		src.Tools[idx].SchemaHash = approximatedHashSentinel
-		if hasDst {
-			if idx >= len(dst.Tools) || dst.Tools[idx].SchemaHash == "" {
-				return fmt.Errorf("dst.Tools[%d] missing schema hash after schema_approximated", idx)
-			}
-			dst.Tools[idx].SchemaHash = approximatedHashSentinel
-			// Antigravity/Gemini schema approximation may append constraint hints to description.
-			dst.Tools[idx].Description = src.Tools[idx].Description
-		}
-		return nil
-	}
-	if len(steps) == 1 && steps[0].field == "output" && !steps[0].hasIndex {
-		if src.Output == nil {
-			return fmt.Errorf("src.Output is nil")
-		}
-		src.Output.SchemaHash = approximatedHashSentinel
-		if hasDst {
-			if dst.Output == nil || dst.Output.SchemaHash == "" {
-				return fmt.Errorf("dst.Output missing schema hash after schema_approximated")
-			}
-			dst.Output.SchemaHash = approximatedHashSentinel
-		}
-		return nil
-	}
-	return fmt.Errorf("schema_approximated requires tools[i] or output path")
-}
-
-// applySystemRelocated folds all system and developer messages plus top-level
-// System parts into canonical System text order so cross-protocol system placement
-// differences reconcile only when instruction texts match in order.
-func applySystemRelocated(src, dst *ir.EssenceDoc, hasDst bool, _ ir.Loss) error {
-	foldSystemIntoTopLevel(src)
-	if hasDst {
-		foldSystemIntoTopLevel(dst)
-	}
-	return nil
-}
-
-// foldSystemIntoTopLevel extracts system/developer turns from doc.Messages into
-// doc.System and joins contiguous plain text system parts for role-independent comparison.
-func foldSystemIntoTopLevel(doc *ir.EssenceDoc) {
-	var collected []string
-	for _, p := range doc.System {
-		if p.Text != "" {
-			collected = append(collected, p.Text)
-		}
-	}
-	kept := make([]ir.EssenceMessage, 0, len(doc.Messages))
-	for _, m := range doc.Messages {
-		if m.Role == ir.RoleSystem || m.Role == ir.RoleDeveloper {
-			for _, p := range m.Parts {
-				if p.Text != "" {
-					collected = append(collected, p.Text)
-				}
-			}
-			continue
-		}
-		kept = append(kept, m)
-	}
-	doc.Messages = kept
-	if len(collected) == 0 {
-		doc.System = nil
-		return
-	}
-	doc.System = []ir.EssencePart{{
-		Kind: ir.PartText,
-		Text: strings.Join(collected, "\n"),
-	}}
-}
-
-// applyPartsReordered canonicalizes part ordering inside a message or response
-// so reordering is accepted only when the multiset of parts stays identical.
-func applyPartsReordered(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	steps = trimTrailingFieldSteps(steps, "parts")
-	if len(steps) == 0 {
-		sortPartsDeterministically(src.Parts)
-		if hasDst {
-			sortPartsDeterministically(dst.Parts)
-		}
-		return nil
-	}
-	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
-		idx := steps[0].index
-		if idx >= len(src.Messages) {
-			return fmt.Errorf("messages index %d out of range", idx)
-		}
-		sortPartsDeterministically(src.Messages[idx].Parts)
-		if hasDst && idx < len(dst.Messages) {
-			sortPartsDeterministically(dst.Messages[idx].Parts)
-		}
-		return nil
-	}
-	return fmt.Errorf("parts_reordered requires root parts or messages[i] path")
-}
-
-// sortPartsDeterministically sorts parts by serialized JSON representation so
-// multiset-equal part slices compare identical while any missing/altered part still fails.
-func sortPartsDeterministically(parts []ir.EssencePart) {
-	slices.SortFunc(parts, func(a, b ir.EssencePart) int {
-		ab, _ := json.Marshal(a, json.Deterministic(true))
-		bb, _ := json.Marshal(b, json.Deterministic(true))
-		return strings.Compare(string(ab), string(bb))
-	})
-}
-
-// applyToolPairingRepaired removes an unmatched orphan tool_call or tool_result
-// at loss.Path (and any matching synthetic placeholder on dst).
-func applyToolPairingRepaired(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
-	if err != nil {
-		return err
-	}
-	removed := (*slicePtr)[idx]
-	*slicePtr = slices.Delete(*slicePtr, idx, idx+1)
-
-	if hasDst {
-		callID := ""
-		if removed.Call != nil {
-			callID = removed.Call.CallID
-		} else if removed.Result != nil {
-			callID = removed.Result.CallID
-		}
-		if callID != "" {
-			removeSyntheticCallIDFromDoc(dst, callID)
-		}
-	}
-	return nil
-}
-
 // removeSyntheticCallIDFromDoc removes repaired synthetic tool_call/tool_result
 // entries matching callID when an encoder repaired pairing via stub synthesis.
 func removeSyntheticCallIDFromDoc(doc *ir.EssenceDoc, callID string) {
@@ -796,230 +1379,50 @@ func removeSyntheticCallIDFromDoc(doc *ir.EssenceDoc, callID string) {
 	}
 }
 
-// applySamplingDropped clears the dropped sampling field named by loss.Path or loss.Detail.
-func applySamplingDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
-	field := strings.TrimSpace(loss.Detail)
-	if field == "" {
-		steps, err := parseIRPath(loss.Path)
-		if err != nil {
-			return err
-		}
-		if len(steps) == 2 && steps[0].field == "sampling" {
-			field = steps[1].field
-		} else if len(steps) == 1 {
-			field = steps[0].field
-		}
-	}
-	switch field {
-	case "sampling", "":
-		src.Sampling = ir.Sampling{CandidateCount: src.Sampling.CandidateCount}
-	case "temperature":
-		src.Sampling.Temperature = nil
-	case "top_p":
-		src.Sampling.TopP = nil
-	case "top_k":
-		src.Sampling.TopK = nil
-	case "seed":
-		src.Sampling.Seed = nil
-	case "frequency_penalty":
-		src.Sampling.FrequencyPenalty = nil
-	case "presence_penalty":
-		src.Sampling.PresencePenalty = nil
-	default:
-		return fmt.Errorf("unrecognized sampling field %q", field)
-	}
-	return nil
+// compactPlainParts extracts surviving non-dropped EssencePart values from slots.
+func compactPlainParts(slots []trackedPart) []ir.EssencePart {
+	return unwrapTrackedParts(compactTrackedParts(slots))
 }
 
-// applyStopDropped clears custom Stop sequences on src when omitted by the target.
-func applyStopDropped(src, _ *ir.EssenceDoc, _ bool, _ ir.Loss) error {
-	src.Stop = nil
-	return nil
-}
-
-// applyAnnotationDropped clears structured Annotations on the targeted part.
-func applyAnnotationDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	steps = trimTrailingFieldSteps(steps, "annotations")
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
-	if err != nil {
-		return err
-	}
-	(*slicePtr)[idx].Annotations = nil
-	return nil
-}
-
-// applyOutputFormatApproximated clears approximated OutputFormat subfields or
-// reconciles downgraded structured output settings.
-func applyOutputFormatApproximated(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
-	if src.Output == nil {
+// compactTrackedParts filters slots down to non-dropped trackedPart entries.
+func compactTrackedParts(slots []trackedPart) []trackedPart {
+	if len(slots) == 0 {
 		return nil
 	}
-	switch strings.TrimSpace(loss.Detail) {
-	case "verbosity":
-		src.Output.Verbosity = ""
-		if *src.Output == (ir.EssenceOutputFormat{}) {
-			src.Output = nil
-		}
-	case "strict":
-		src.Output.Strict = nil
-	default:
-		src.Output = nil
-		if hasDst {
-			dst.Output = nil
+	out := make([]trackedPart, 0, len(slots))
+	for _, tp := range slots {
+		if !tp.dropped {
+			out = append(out, tp)
 		}
 	}
-	return nil
+	return out
 }
 
-// applyClientMarkerDropped deletes the stripped client marker text part at loss.Path.
-func applyClientMarkerDropped(src, _ *ir.EssenceDoc, _ bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
-	if err != nil {
-		return err
-	}
-	*slicePtr = slices.Delete(*slicePtr, idx, idx+1)
-	return nil
-}
-
-// applyCandidateCountIgnored clears Sampling.CandidateCount on src when ignored by the target.
-func applyCandidateCountIgnored(src, _ *ir.EssenceDoc, _ bool, _ ir.Loss) error {
-	src.Sampling.CandidateCount = nil
-	return nil
-}
-
-// applyIDRewritten normalizes rewritten item IDs or tool CallIDs while keeping
-// call-to-result pairing indices aligned across src and dst.
-func applyIDRewritten(src, dst *ir.EssenceDoc, hasDst bool, loss ir.Loss) error {
-	steps, err := parseIRPath(loss.Path)
-	if err != nil {
-		return err
-	}
-	steps = trimTrailingFieldSteps(steps, "id", "call_id")
-	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
-		idx := steps[0].index
-		if idx >= len(src.Messages) {
-			return fmt.Errorf("messages index %d out of range", idx)
-		}
-		src.Messages[idx].ID = rewrittenIDSentinel
-		if hasDst && idx < len(dst.Messages) {
-			dst.Messages[idx].ID = rewrittenIDSentinel
-		}
+// unwrapTrackedParts extracts the plain ir.EssencePart slice from slots.
+func unwrapTrackedParts(slots []trackedPart) []ir.EssencePart {
+	if len(slots) == 0 {
 		return nil
 	}
-	slicePtr, idx, err := locatePartSliceAndIndex(src, steps)
-	if err != nil {
-		return err
+	out := make([]ir.EssencePart, len(slots))
+	for i, tp := range slots {
+		out[i] = tp.part
 	}
-	part := &(*slicePtr)[idx]
-	partKind := part.Kind
-	kindOrdinal := countPartKindOrdinal(*slicePtr, idx, partKind)
-	if part.Call != nil {
-		oldID := part.Call.CallID
-		rewriteCallIDAcrossDoc(src, oldID, rewrittenIDSentinel)
-	} else if part.Result != nil {
-		part.Result.CallID = rewrittenIDSentinel
-	} else {
-		part.ID = rewrittenIDSentinel
-	}
-	if hasDst {
-		if dPart := locateMatchingDstPart(dst, steps, partKind, kindOrdinal); dPart != nil {
-			if dPart.Call != nil {
-				if dPart.Call.CallID == "" {
-					return fmt.Errorf("dst call at %q has empty rewritten call_id", loss.Path)
-				}
-				rewriteCallIDAcrossDoc(dst, dPart.Call.CallID, rewrittenIDSentinel)
-			} else if dPart.Result != nil {
-				dPart.Result.CallID = rewrittenIDSentinel
-			} else {
-				dPart.ID = rewrittenIDSentinel
-			}
-		}
-	}
-	return nil
+	return out
 }
 
-// countPartKindOrdinal returns how many parts before idx in parts share kind.
-func countPartKindOrdinal(parts []ir.EssencePart, idx int, kind ir.PartKind) int {
-	ordinal := 0
-	for i := range idx {
-		if parts[i].Kind == kind {
-			ordinal++
-		}
-	}
-	return ordinal
-}
-
-// locateMatchingDstPart resolves steps on dst, falling back to the ordinal-th
-// part of wantKind inside the same part slice when target legalization reordered
-// message parts across kinds.
-func locateMatchingDstPart(dst *ir.EssenceDoc, steps []irPathStep, wantKind ir.PartKind, ordinal int) *ir.EssencePart {
-	if dstSlice, dIdx, dErr := locatePartSliceAndIndex(dst, steps); dErr == nil {
-		if (*dstSlice)[dIdx].Kind == wantKind {
-			return &(*dstSlice)[dIdx]
-		}
-		seen := 0
-		for i := range *dstSlice {
-			if (*dstSlice)[i].Kind == wantKind {
-				if seen == ordinal {
-					return &(*dstSlice)[i]
-				}
-				seen++
-			}
-		}
-	}
-	// If earlier messages were folded by system_relocated, resolve messages[m] from
-	// the trailing non-system offset when possible.
-	if len(steps) == 2 && steps[0].field == "messages" && steps[0].hasIndex && steps[1].field == "parts" && steps[1].hasIndex {
-		if steps[0].index < len(dst.Messages) {
-			parts := dst.Messages[steps[0].index].Parts
-			seen := 0
-			for i := range parts {
-				if parts[i].Kind == wantKind {
-					if seen == ordinal {
-						return &dst.Messages[steps[0].index].Parts[i]
-					}
-					seen++
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// rewriteCallIDAcrossDoc replaces matching tool CallIDs and correlated Result
-// CallIDs across doc so call-to-result pairing stays intact after normalization.
-func rewriteCallIDAcrossDoc(doc *ir.EssenceDoc, oldID, newID string) {
-	if oldID == "" {
-		return
-	}
-	for mIdx := range doc.Messages {
-		for pIdx := range doc.Messages[mIdx].Parts {
-			p := &doc.Messages[mIdx].Parts[pIdx]
-			if p.Call != nil && p.Call.CallID == oldID {
-				p.Call.CallID = newID
-			}
-			if p.Result != nil && p.Result.CallID == oldID {
-				p.Result.CallID = newID
-			}
-		}
-	}
-	for pIdx := range doc.Parts {
-		if doc.Parts[pIdx].Call != nil && doc.Parts[pIdx].Call.CallID == oldID {
-			doc.Parts[pIdx].Call.CallID = newID
-		}
-	}
+// sortPartsDeterministically sorts parts by serialized JSON representation so
+// multiset-equal part slices compare identical while any missing/altered part still fails.
+func sortPartsDeterministically(parts []ir.EssencePart) {
+	slices.SortFunc(parts, func(a, b ir.EssencePart) int {
+		ab, _ := json.Marshal(a, json.Deterministic(true))
+		bb, _ := json.Marshal(b, json.Deterministic(true))
+		return strings.Compare(string(ab), string(bb))
+	})
 }
 
 // trimTrailingFieldSteps strips optional terminal field names such as ".token"
-// or ".input_schema" so callers can report either element paths or leaf field paths.
+// or ".input_schema". Callers can therefore report either element paths or leaf
+// field paths interchangeably.
 func trimTrailingFieldSteps(steps []irPathStep, names ...string) []irPathStep {
 	for len(steps) > 0 && !steps[len(steps)-1].hasIndex && slices.Contains(names, steps[len(steps)-1].field) {
 		steps = steps[:len(steps)-1]
@@ -1027,9 +1430,9 @@ func trimTrailingFieldSteps(steps []irPathStep, names ...string) []irPathStep {
 	return steps
 }
 
-// cleanupEmptyMessages removes messages whose Parts slice became empty after
-// dropping opaque, media, or reasoning parts, and clears empty top-level slices.
-func cleanupEmptyMessages(doc *ir.EssenceDoc) {
+// cleanupEmptyCollections removes messages whose Parts slice became empty and
+// normalizes zero-length top-level slices to nil.
+func cleanupEmptyCollections(doc *ir.EssenceDoc) {
 	if len(doc.System) == 0 {
 		doc.System = nil
 	}

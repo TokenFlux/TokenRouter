@@ -247,8 +247,9 @@ func isThoughtPart(pObj map[string]jsonNode) bool {
 	return ok && v.kind == nodeBool && v.boolVal
 }
 
-// wrapGeminiFunctionResponsePayload parses raw as a JSON object when possible
-// and otherwise wraps it inside {"result": raw} so functionResponse.response is always an object.
+// wrapGeminiFunctionResponsePayload parses raw as a JSON object when valid.
+// Plain text or scalar tool outputs are wrapped inside {"result": raw} so
+// functionResponse.response always satisfies Gemini's object constraint.
 func wrapGeminiFunctionResponsePayload(raw string) jsonNode {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed != "" {

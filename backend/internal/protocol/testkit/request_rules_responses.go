@@ -144,6 +144,7 @@ func validateResponsesTools(root map[string]jsonNode, functionOnly bool, maxName
 // invariants, tool call names/arguments, and function-only dialect items.
 func validateResponsesInputItems(items []jsonNode, functionOnly bool, maxNameLen int, add func(string, string, string)) {
 	calls := make(map[string]*responsesCallRecord)
+	var callOrder []string
 	seenOutputs := make(map[string]int)
 
 	for i, itemNode := range items {
@@ -181,6 +182,7 @@ func validateResponsesInputItems(items []jsonNode, functionOnly bool, maxNameLen
 				add("RSP-CALL-PAIRING", iPath+".call_id", fmt.Sprintf("duplicate call_id %q (already used at input[%d])", callID, prev.index))
 			} else {
 				calls[callID] = &responsesCallRecord{kind: iType, index: i}
+				callOrder = append(callOrder, callID)
 			}
 
 			if iType == "function_call" || iType == "custom_tool_call" {
@@ -225,7 +227,8 @@ func validateResponsesInputItems(items []jsonNode, functionOnly bool, maxNameLen
 		}
 	}
 
-	for callID, rec := range calls {
+	for _, callID := range callOrder {
+		rec := calls[callID]
 		if !rec.matched {
 			add("RSP-CALL-PAIRING", fmt.Sprintf("$.input[%d].call_id", rec.index), fmt.Sprintf("%s with call_id %q has no matching output item in input", rec.kind, callID))
 		}

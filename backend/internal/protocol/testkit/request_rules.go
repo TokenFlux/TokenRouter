@@ -56,12 +56,12 @@ type RequestValidationOptions struct {
 	// StrictTopLevel rejects undocumented top-level JSON members on protocols
 	// such as Anthropic Messages that return 400 on extra inputs.
 	StrictTopLevel bool
-	// DialectRules enables endpoint-specific invariants such as
-	// "deepseek-thinking", "passback", "function-only", "gemini-signature",
-	// "gemini-schema", and "antigravity-schema".
+	// DialectRules enables endpoint-specific validation checks such as
+	// "deepseek-thinking", "passback", "function-only", "gemini-signature", and
+	// "antigravity-schema"; omitted names leave those dialect checks inactive.
 	DialectRules []string
-	// ToolNameMaxBytes overrides the protocol's default maximum tool name length
-	// when positive.
+	// ToolNameMaxBytes tightens the protocol's default maximum tool-name byte
+	// length when positive, while zero or negative values retain the protocol default.
 	ToolNameMaxBytes int
 }
 
@@ -104,17 +104,42 @@ func ValidateRequestRules(proto protocol.ProtocolID, body []byte, opts RequestVa
 	}
 }
 
+// parseRequestJSONRoot decodes body as a single JSON object node preserving both
+// member map lookups and wire member appearance order. Strings containing
+// invalid UTF-8 bytes remain accepted while duplicate object keys fail.
+func parseRequestJSONRoot(body []byte) (jsonNode, error) {
+	node, err := parseJSONNode(body, true)
+	if err != nil {
+		return jsonNode{}, err
+	}
+	if node.kind != nodeObject {
+		return jsonNode{}, fmt.Errorf("request body must be a JSON object")
+	}
+	return node, nil
+}
+
 // parseRequestJSONObject parses body as a single JSON object without duplicate
 // keys while tolerating invalid UTF-8 sequences inside strings.
 func parseRequestJSONObject(body []byte) (map[string]jsonNode, error) {
-	node, err := parseJSONNode(body, true)
+	node, err := parseRequestJSONRoot(body)
 	if err != nil {
 		return nil, err
 	}
-	if node.kind != nodeObject {
-		return nil, fmt.Errorf("request body must be a JSON object")
-	}
 	return node.objVal, nil
+}
+
+// orderedNodeKeys returns n.objKeys in wire appearance order when populated
+// during JSON decoding. Synthesized in-memory nodes fall back to sorted keys.
+func orderedNodeKeys(n jsonNode) []string {
+	if len(n.objKeys) == len(n.objVal) {
+		return n.objKeys
+	}
+	keys := make([]string, 0, len(n.objVal))
+	for k := range n.objVal {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // ruleReference looks up the registered Reference string for ruleID.

@@ -183,6 +183,8 @@ func LoadScenario(name string) (Scenario, error) {
 func (c *Corpus) LoadScenarios() ([]Scenario, error) {
 	entries, err := fs.ReadDir(c.fsys, "scenarios")
 	if err != nil {
+		// Return nil without error when scenarios/ is absent so early test batches
+		// can initialize DefaultCorpus before scenario JSON files are added.
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}

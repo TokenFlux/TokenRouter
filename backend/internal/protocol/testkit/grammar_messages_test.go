@@ -52,4 +52,14 @@ func TestValidateMessagesStream(t *testing.T) {
 	v = ValidateMessagesStream(danglingErr, GrammarOptions{AllowAbnormal: true})
 	require.NotEmpty(t, v)
 	require.Equal(t, "dangling_block_before_error", v[0].Rule)
+
+	// tool_use content_block_start missing an object input field must fail.
+	missingToolInput := append([]sse.Frame(nil), validFrames...)
+	missingToolInput[6] = sse.Frame{
+		Event: "content_block_start",
+		Data:  []byte(`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"run_cmd"}}`),
+	}
+	v = ValidateMessagesStream(missingToolInput, GrammarOptions{})
+	require.NotEmpty(t, v)
+	require.Equal(t, "missing_tool_use_input", v[0].Rule)
 }

@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -19,25 +20,26 @@ import (
 // verifies committed corpus trees against secret leaks, unredacted headers, and
 // size budgets. Raw captures written to testdata/corpus/_incoming can contain
 // live bearer tokens, developer email addresses, local home directory paths,
-// and multi-megabyte inline images that must never enter version control.
+// and multi-megabyte inline attachments that must never enter version control.
 //
-// Import strips raw HTTP headers down to four protocol metadata keys on
-// meta.json, replaces inline base64 media with a tiny valid 1x1 PNG payload,
-// scrubs secret, email, and home-directory patterns across JSON and SSE payloads,
-// and rejects individual files larger than 512 KiB. Verification enforces the
-// same secret and per-file rules plus a 15 MiB total corpus ceiling.
+// Import stages all sanitized payloads in memory first, strips raw HTTP headers
+// down to four protocol metadata keys on meta.json, replaces inline base64
+// images and PDFs with compact MIME-preserving synthetic payloads, and validates
+// per-file 512 KiB and total 15 MiB budgets before writing any file into the
+// destination corpus directory.
 
 const (
-	// MaxCorpusFileBytes caps each sanitized corpus file at 512 KiB so oversized
-	// multi-turn transcripts are trimmed before import.
-	MaxCorpusFileBytes = 512 * 1024
-
-	// MaxCorpusTotalBytes caps the entire committed corpus tree at 15 MiB.
+	// MaxCorpusFileBytes and MaxCorpusTotalBytes bound individual corpus files
+	// at 512 KiB and the entire committed corpus directory at 15 MiB.
+	MaxCorpusFileBytes  = 512 * 1024
 	MaxCorpusTotalBytes = 15 * 1024 * 1024
 
-	// SyntheticPNGDataBase64 is a valid 68-byte 1x1 transparent PNG encoded in
-	// standard base64 used to replace large captured base64 media payloads.
-	SyntheticPNGDataBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	// SyntheticPNGDataBase64, SyntheticPDFDataBase64, and SyntheticBinaryDataBase64
+	// supply compact valid base64 payloads substituted for captured images, PDF
+	// documents, and other binary attachments while preserving wire MIME kinds.
+	SyntheticPNGDataBase64    = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	SyntheticPDFDataBase64    = "JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0NvdW50IDEvS2lkc1szIDAgUl0+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAxIDFdPj4KZW5kb2JqCnhyZWYKMCA0CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDUzIDAwMDAwIG4gCjAwMDAwMDAxMDQgMDAwMDAgbiAKdHJhaWxlcgo8PC9TaXplIDQvUm9vdCAxIDAgUj4+CnN0YXJ0eHJlZgoxNTUKJSVFT0YK"
+	SyntheticBinaryDataBase64 = "dGVzdGtpdC1zeW50aGV0aWMtYmluYXJ5"
 
 	// RedactedKeyPlaceholder, RedactedEmailPlaceholder, and RedactedHomePlaceholder
 	// replace scrubbed secrets, email addresses, and user home directories.
@@ -47,14 +49,13 @@ const (
 )
 
 var (
-	// ErrCorpusFileTooLarge reports that a corpus payload exceeds MaxCorpusFileBytes.
-	ErrCorpusFileTooLarge = errors.New("corpus file exceeds 512 KiB limit; trim conversation history before importing")
-
-	// ErrCorpusTotalTooLarge reports that total committed corpus size exceeds MaxCorpusTotalBytes.
+	// ErrCorpusFileTooLarge and ErrCorpusTotalTooLarge classify single-file 512 KiB
+	// overflows and cumulative 15 MiB corpus directory budget overflows.
+	ErrCorpusFileTooLarge  = errors.New("corpus file exceeds 512 KiB limit; trim conversation history before importing")
 	ErrCorpusTotalTooLarge = errors.New("total corpus size exceeds 15 MB limit")
 
 	// allowlistedMetaHeaders lists the only four lowercase HTTP header names
-	// permitted in CorpusMeta.Headers.
+	// permitted inside CorpusMeta.Headers when persisting capture metadata.
 	allowlistedMetaHeaders = map[string]bool{
 		"user-agent":        true,
 		"anthropic-beta":    true,
@@ -62,18 +63,31 @@ var (
 		"openai-beta":       true,
 	}
 
+	// normalizedCredentialKeys lists lowercase separator-stripped JSON key names
+	// whose string values must always be scrubbed and verified as credentials.
+	normalizedCredentialKeys = map[string]bool{
+		"apikey":        true,
+		"xapikey":       true,
+		"authorization": true,
+		"accesstoken":   true,
+		"refreshtoken":  true,
+		"clientsecret":  true,
+	}
+
 	// secretValuePatterns match live API keys, bearer credentials, cloud access
-	// keys, and private key blocks during both sanitization and verification.
+	// keys, and PEM private key blocks during sanitization and verification.
 	secretValuePatterns = buildSecretValuePatterns()
 
-	// credentialFieldPattern matches JSON string properties whose key names an
-	// authorization header or API secret.
-	credentialFieldPattern = regexp.MustCompile(`(?i)("(?P<k>api[-_]?key|x-api-key|authorization|access[-_]?token|refresh[-_]?token|client[-_]?secret)"\s*:\s*")([^"]+)(")`)
+	// credentialFieldPattern matches JSON string properties in raw SSE or JSON
+	// text whose key names an authorization header or credential secret.
+	credentialFieldPattern = regexp.MustCompile(`(?i)("(?:x[-_]?api[-_]?key|api[-_]?key|authorization|access[-_]?token|refresh[-_]?token|client[-_]?secret)"\s*:\s*")([^"]+)(")`)
 
-	// dataURLBase64Pattern matches inline base64 data URLs inside JSON strings.
+	// dataURLBase64Pattern matches inline base64 data URLs inside JSON strings
+	// and SSE frames while capturing the declared MIME type in submatch one.
 	dataURLBase64Pattern = regexp.MustCompile(`data:([a-zA-Z0-9.+/-]+);base64,[A-Za-z0-9+/=_-]{16,}`)
 
-	// emailPattern matches standard email addresses for deterministic replacement.
+	// emailPattern matches standard RFC-like email addresses in captured text so
+	// sanitization replaces developer addresses with RedactedEmailPlaceholder.
 	emailPattern = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
 
 	// unixHomePattern, winSlashHomePattern, winBackslashHomePattern, and
@@ -107,6 +121,16 @@ type VerifyReport struct {
 	TotalBytes   int64 // cumulative byte size across checked files
 }
 
+// stagedCorpusFile holds one sanitized file buffered in memory before ImportCorpusDir
+// commits validated files to disk.
+type stagedCorpusFile struct {
+	relSlash  string // slash path relative to destCorpusDir
+	destPath  string // filesystem destination path
+	data      []byte // sanitized file contents
+	isMeta    bool   // true for meta.json files
+	isPayload bool   // true for *.request.json and *.stream.sse payloads
+}
+
 // buildSecretValuePatterns compiles the regular expression table for API keys
 // and tokens so package initialization avoids inline function literals.
 func buildSecretValuePatterns() []*regexp.Regexp {
@@ -124,20 +148,47 @@ func buildSecretValuePatterns() []*regexp.Regexp {
 	}
 }
 
+// isCredentialKey reports whether key matches a credential field name after
+// lowercasing and removing '-' and '_' separators. It covers apiKey, api_key,
+// x-api-key, accessToken, refreshToken, clientSecret, and authorization variants.
+func isCredentialKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	var b strings.Builder
+	for i := range len(key) {
+		c := key[i]
+		if c == '-' || c == '_' {
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		_ = b.WriteByte(c)
+	}
+	return normalizedCredentialKeys[b.String()]
+}
+
 // FilterMetaHeaders extracts only user-agent, anthropic-beta, anthropic-version,
 // and openai-beta from rawHeaders in lowercase form with scrubbed values.
-// Empty inputs or maps containing no allowlisted keys return nil.
+// Keys are processed in sorted order and empty results return nil.
 func FilterMetaHeaders(rawHeaders map[string]string) map[string]string {
 	if len(rawHeaders) == 0 {
 		return nil
 	}
+	keys := make([]string, 0, len(rawHeaders))
+	for k := range rawHeaders {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
 	var filtered map[string]string
-	for k, v := range rawHeaders {
+	for _, k := range keys {
 		lower := strings.ToLower(strings.TrimSpace(k))
 		if !allowlistedMetaHeaders[lower] {
 			continue
 		}
-		trimmed := strings.TrimSpace(scrubString(v))
+		trimmed := strings.TrimSpace(scrubString(rawHeaders[k]))
 		if trimmed == "" {
 			continue
 		}
@@ -149,10 +200,10 @@ func FilterMetaHeaders(rawHeaders map[string]string) map[string]string {
 	return filtered
 }
 
-// SanitizeJSONPayload replaces inline base64 attachments with a compact synthetic
-// PNG, scrubs secrets, emails, and home paths across all JSON strings, and
-// enforces MaxCorpusFileBytes. Payloads that exceed 512 KiB after sanitization
-// return ErrCorpusFileTooLarge so callers trim multi-turn history first.
+// SanitizeJSONPayload replaces inline base64 attachments with compact
+// MIME-preserving synthetic payloads, scrubs secrets, emails, and home paths
+// across all JSON strings, and enforces MaxCorpusFileBytes. Payloads exceeding
+// 512 KiB after sanitization return ErrCorpusFileTooLarge.
 func SanitizeJSONPayload(raw []byte) ([]byte, error) {
 	node, err := parseJSONNode(raw, true)
 	if err != nil {
@@ -177,12 +228,13 @@ func SanitizeJSONPayload(raw []byte) ([]byte, error) {
 
 // SanitizeSSEPayload scrubs secrets, emails, home paths, and inline base64 media
 // inside SSE lines while preserving original CRLF or LF line endings and
-// trailing whitespace for quirk fidelity.
+// trailing whitespace. Streams exceeding MaxCorpusFileBytes after sanitization
+// return ErrCorpusFileTooLarge without mutating raw.
 func SanitizeSSEPayload(raw []byte) ([]byte, error) {
 	text := scrubString(string(raw))
-	text = dataURLBase64Pattern.ReplaceAllString(text, "data:image/png;base64,"+SyntheticPNGDataBase64)
-	// Replace inline base64 blobs inside Gemini inlineData or Anthropic image
-	// delta JSON lines without altering line delimiters or non-JSON [DONE] lines.
+	text = replaceDataURLBase64(text)
+	// Replace long base64 payloads inside Gemini inlineData or Anthropic source
+	// JSON lines while keeping surrounding CRLF/LF framing untouched for SSE tests.
 	text = replaceInlineJSONBase64InSSE(text)
 	out := []byte(text)
 	if len(out) > MaxCorpusFileBytes {
@@ -192,7 +244,8 @@ func SanitizeSSEPayload(raw []byte) ([]byte, error) {
 }
 
 // DetectSecretViolations scans content and returns human-readable descriptions
-// of any unredacted secret or credential pattern found.
+// of any unredacted secret value or credential JSON field found. Valid JSON
+// payloads are also walked structurally using isCredentialKey.
 func DetectSecretViolations(content []byte) []string {
 	var findings []string
 	for _, pat := range secretValuePatterns {
@@ -209,13 +262,36 @@ func DetectSecretViolations(content []byte) []string {
 			}
 		}
 	}
+	if node, err := parseJSONNode(content, true); err == nil {
+		detectJSONCredentialViolations(node, "$", &findings)
+	}
 	return findings
 }
 
-// ImportCorpusDir reads raw captures from incomingDir, sanitizes headers,
-// secrets, PII, and base64 media, writes canonical files under destCorpusDir,
-// and runs VerifyCorpusDir over destCorpusDir before returning. Any malformed
-// capture, oversized payload, or residual secret violation aborts with an error.
+// detectJSONCredentialViolations recursively inspects parsed JSON objects with
+// isCredentialKey so camelCase keys or escaped values cannot bypass regex checks.
+func detectJSONCredentialViolations(n jsonNode, path string, findings *[]string) {
+	switch n.kind {
+	case nodeArray:
+		for i, elem := range n.arrVal {
+			detectJSONCredentialViolations(elem, fmt.Sprintf("%s[%d]", path, i), findings)
+		}
+	case nodeObject:
+		for _, k := range n.objKeys {
+			val := n.objVal[k]
+			childPath := appendJSONMemberPath(path, k)
+			if isCredentialKey(k) && val.kind == nodeString && val.strVal != "" && val.strVal != RedactedKeyPlaceholder {
+				*findings = append(*findings, fmt.Sprintf("unredacted credential field at %s", childPath))
+			}
+			detectJSONCredentialViolations(val, childPath, findings)
+		}
+	}
+}
+
+// ImportCorpusDir reads raw captures from incomingDir, stages and verifies all
+// sanitized files and size budgets in memory before touching destCorpusDir, and
+// writes canonical files only after every check succeeds. Any malformed capture,
+// oversized payload, or total-budget overflow aborts with zero partial writes.
 func ImportCorpusDir(incomingDir, destCorpusDir string) (ImportReport, error) {
 	info, err := os.Stat(incomingDir)
 	if err != nil {
@@ -225,7 +301,9 @@ func ImportCorpusDir(incomingDir, destCorpusDir string) (ImportReport, error) {
 		return ImportReport{}, fmt.Errorf("incoming path %s is not a directory", incomingDir)
 	}
 
-	var written []string
+	stagedByRel := make(map[string]stagedCorpusFile)
+	var payloadPaths []string
+
 	err = filepath.WalkDir(incomingDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -239,23 +317,36 @@ func ImportCorpusDir(incomingDir, destCorpusDir string) (ImportReport, error) {
 		name := d.Name()
 		switch {
 		case strings.HasSuffix(name, ".capture.json"):
-			paths, err := importCaptureBundleFile(p, destCorpusDir)
+			files, err := stageCaptureBundleFile(p, destCorpusDir)
 			if err != nil {
 				return fmt.Errorf("import %s: %w", p, err)
 			}
-			written = append(written, paths...)
+			for _, f := range files {
+				stagedByRel[f.relSlash] = f
+				payloadPaths = append(payloadPaths, filepath.ToSlash(f.destPath))
+			}
 		case strings.HasSuffix(name, ".request.json"):
-			outPath, err := importStructuredFile(incomingDir, p, destCorpusDir, true)
+			files, err := stageStructuredFile(incomingDir, p, destCorpusDir, true)
 			if err != nil {
 				return fmt.Errorf("import %s: %w", p, err)
 			}
-			written = append(written, outPath)
+			for _, f := range files {
+				stagedByRel[f.relSlash] = f
+				if f.isPayload {
+					payloadPaths = append(payloadPaths, filepath.ToSlash(f.destPath))
+				}
+			}
 		case strings.HasSuffix(name, ".stream.sse"):
-			outPath, err := importStructuredFile(incomingDir, p, destCorpusDir, false)
+			files, err := stageStructuredFile(incomingDir, p, destCorpusDir, false)
 			if err != nil {
 				return fmt.Errorf("import %s: %w", p, err)
 			}
-			written = append(written, outPath)
+			for _, f := range files {
+				stagedByRel[f.relSlash] = f
+				if f.isPayload {
+					payloadPaths = append(payloadPaths, filepath.ToSlash(f.destPath))
+				}
+			}
 		}
 		return nil
 	})
@@ -263,16 +354,103 @@ func ImportCorpusDir(incomingDir, destCorpusDir string) (ImportReport, error) {
 		return ImportReport{}, err
 	}
 
-	slices.Sort(written)
-	written = slices.Compact(written)
+	if err := validateStagedCorpusWrites(destCorpusDir, stagedByRel); err != nil {
+		return ImportReport{}, err
+	}
+
+	relKeys := make([]string, 0, len(stagedByRel))
+	for k := range stagedByRel {
+		relKeys = append(relKeys, k)
+	}
+	slices.Sort(relKeys)
+	for _, k := range relKeys {
+		item := stagedByRel[k]
+		if err := os.MkdirAll(filepath.Dir(item.destPath), 0o755); err != nil {
+			return ImportReport{}, err
+		}
+		if err := os.WriteFile(item.destPath, item.data, 0o644); err != nil {
+			return ImportReport{}, err
+		}
+	}
+
+	slices.Sort(payloadPaths)
+	payloadPaths = slices.Compact(payloadPaths)
 	verifyRep, err := VerifyCorpusDir(destCorpusDir)
 	if err != nil {
 		return ImportReport{}, err
 	}
 	return ImportReport{
-		ImportedFiles: written,
+		ImportedFiles: payloadPaths,
 		TotalBytes:    verifyRep.TotalBytes,
 	}, nil
+}
+
+// validateStagedCorpusWrites checks every staged file's secret, header, and
+// 512 KiB size invariants before any disk write occurs. It also verifies that
+// non-overwritten files in destCorpusDir plus staged files fit within 15 MiB.
+func validateStagedCorpusWrites(destCorpusDir string, staged map[string]stagedCorpusFile) error {
+	var stagedTotal int64
+	relKeys := make([]string, 0, len(staged))
+	for k := range staged {
+		relKeys = append(relKeys, k)
+	}
+	slices.Sort(relKeys)
+
+	for _, k := range relKeys {
+		f := staged[k]
+		if len(f.data) > MaxCorpusFileBytes {
+			return fmt.Errorf("%s: %w (%d bytes)", f.relSlash, ErrCorpusFileTooLarge, len(f.data))
+		}
+		if findings := DetectSecretViolations(f.data); len(findings) > 0 {
+			return fmt.Errorf("%s: secret check failed: %s", f.relSlash, strings.Join(findings, "; "))
+		}
+		if f.isMeta {
+			if err := verifyMetaBytes(f.data); err != nil {
+				return fmt.Errorf("%s: %w", f.relSlash, err)
+			}
+		}
+		stagedTotal += int64(len(f.data))
+	}
+
+	var existingKeptBytes int64
+	if _, statErr := os.Stat(destCorpusDir); statErr == nil {
+		walkErr := filepath.WalkDir(destCorpusDir, func(p string, d fs.DirEntry, wErr error) error {
+			if wErr != nil {
+				return wErr
+			}
+			if d.IsDir() {
+				if p != destCorpusDir && (d.Name() == "_incoming" || strings.HasPrefix(d.Name(), ".")) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") {
+				return nil
+			}
+			rel, err := filepath.Rel(destCorpusDir, p)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if _, overwritten := staged[relSlash]; overwritten {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			existingKeptBytes += info.Size()
+			return nil
+		})
+		if walkErr != nil {
+			return walkErr
+		}
+	}
+
+	if existingKeptBytes+stagedTotal > MaxCorpusTotalBytes {
+		return fmt.Errorf("%w (%d bytes)", ErrCorpusTotalTooLarge, existingKeptBytes+stagedTotal)
+	}
+	return nil
 }
 
 // VerifyCorpusDir validates that corpusDir contains no .go files, no unredacted
@@ -280,6 +458,8 @@ func ImportCorpusDir(incomingDir, destCorpusDir string) (ImportReport, error) {
 // and no more than 15 MiB in total. Missing corpusDir returns a zero report.
 func VerifyCorpusDir(corpusDir string) (VerifyReport, error) {
 	if _, err := os.Stat(corpusDir); err != nil {
+		// Return an empty report when testdata/corpus has not been created yet so
+		// early verification runs succeed before clientlab captures are imported.
 		if errors.Is(err, os.ErrNotExist) {
 			return VerifyReport{}, nil
 		}
@@ -344,7 +524,12 @@ func VerifyCorpusDir(corpusDir string) (VerifyReport, error) {
 		return report, err
 	}
 
+	dirs := make([]string, 0, len(recordingDirs))
 	for dir := range recordingDirs {
+		dirs = append(dirs, dir)
+	}
+	slices.Sort(dirs)
+	for _, dir := range dirs {
 		metaPath := filepath.Join(dir, "meta.json")
 		if _, err := os.Stat(metaPath); err != nil {
 			relDir, _ := filepath.Rel(corpusDir, dir)
@@ -361,7 +546,8 @@ func VerifyCorpusDir(corpusDir string) (VerifyReport, error) {
 	return report, nil
 }
 
-// verifyMetaBytes checks required fields and header allowlist compliance on meta.json.
+// verifyMetaBytes checks required fields and header allowlist compliance on
+// meta.json bytes. Disallowed or uppercase header keys fail deterministically.
 func verifyMetaBytes(data []byte) error {
 	meta, err := parseCorpusMeta(data)
 	if err != nil {
@@ -373,7 +559,12 @@ func verifyMetaBytes(data []byte) error {
 	if meta.Client == "" && meta.Provider == "" {
 		return errors.New("meta.json must specify client or provider")
 	}
+	headerKeys := make([]string, 0, len(meta.Headers))
 	for k := range meta.Headers {
+		headerKeys = append(headerKeys, k)
+	}
+	slices.Sort(headerKeys)
+	for _, k := range headerKeys {
 		if !allowlistedMetaHeaders[strings.ToLower(k)] || k != strings.ToLower(k) {
 			return fmt.Errorf("disallowed or non-lowercase header %q in meta.json", k)
 		}
@@ -381,8 +572,9 @@ func verifyMetaBytes(data []byte) error {
 	return nil
 }
 
-// importCaptureBundleFile imports one *.capture.json bundle into clients/ or upstreams/.
-func importCaptureBundleFile(bundlePath, destCorpusDir string) ([]string, error) {
+// stageCaptureBundleFile sanitizes one *.capture.json bundle into in-memory
+// stagedCorpusFile entries for clients/ and upstreams/ without writing to disk.
+func stageCaptureBundleFile(bundlePath, destCorpusDir string) ([]stagedCorpusFile, error) {
 	raw, err := os.ReadFile(bundlePath)
 	if err != nil {
 		return nil, err
@@ -398,7 +590,7 @@ func importCaptureBundleFile(bundlePath, destCorpusDir string) ([]string, error)
 	}
 	scenario := cleanPathSegment(meta.Scenario, "default")
 
-	var written []string
+	var out []stagedCorpusFile
 	if len(capBundle.RequestBody) > 0 {
 		client := cleanPathSegment(meta.Client, "unknown-client")
 		version := cleanPathSegment(meta.Version, "0.0.0")
@@ -410,19 +602,27 @@ func importCaptureBundleFile(bundlePath, destCorpusDir string) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		dir := filepath.Join(destCorpusDir, "clients", client, version, scenario)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
-		}
-		reqFile := filepath.Join(dir, fmt.Sprintf("%d.request.json", turn))
-		if err := os.WriteFile(reqFile, sanitizedReq, 0o644); err != nil {
-			return nil, err
-		}
-		metaFile, err := writeCleanMeta(dir, clientMeta)
+		metaBytes, err := MarshalDeterministicIndent(clientMeta)
 		if err != nil {
 			return nil, err
 		}
-		written = append(written, filepath.ToSlash(reqFile), filepath.ToSlash(metaFile))
+		relDir := filepath.ToSlash(filepath.Join("clients", client, version, scenario))
+		reqRel := relDir + fmt.Sprintf("/%d.request.json", turn)
+		metaRel := relDir + "/meta.json"
+		out = append(out,
+			stagedCorpusFile{
+				relSlash:  reqRel,
+				destPath:  filepath.Join(destCorpusDir, filepath.FromSlash(reqRel)),
+				data:      sanitizedReq,
+				isPayload: true,
+			},
+			stagedCorpusFile{
+				relSlash: metaRel,
+				destPath: filepath.Join(destCorpusDir, filepath.FromSlash(metaRel)),
+				data:     metaBytes,
+				isMeta:   true,
+			},
+		)
 	}
 
 	if capBundle.UpstreamSSE != "" {
@@ -437,29 +637,37 @@ func importCaptureBundleFile(bundlePath, destCorpusDir string) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		dir := filepath.Join(destCorpusDir, "upstreams", provider, model, scenario)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
-		}
-		sseFile := filepath.Join(dir, fmt.Sprintf("%d.stream.sse", turn))
-		if err := os.WriteFile(sseFile, sanitizedSSE, 0o644); err != nil {
-			return nil, err
-		}
-		metaFile, err := writeCleanMeta(dir, upMeta)
+		metaBytes, err := MarshalDeterministicIndent(upMeta)
 		if err != nil {
 			return nil, err
 		}
-		written = append(written, filepath.ToSlash(sseFile), filepath.ToSlash(metaFile))
+		relDir := filepath.ToSlash(filepath.Join("upstreams", provider, model, scenario))
+		sseRel := relDir + fmt.Sprintf("/%d.stream.sse", turn)
+		metaRel := relDir + "/meta.json"
+		out = append(out,
+			stagedCorpusFile{
+				relSlash:  sseRel,
+				destPath:  filepath.Join(destCorpusDir, filepath.FromSlash(sseRel)),
+				data:      sanitizedSSE,
+				isPayload: true,
+			},
+			stagedCorpusFile{
+				relSlash: metaRel,
+				destPath: filepath.Join(destCorpusDir, filepath.FromSlash(metaRel)),
+				data:     metaBytes,
+				isMeta:   true,
+			},
+		)
 	}
-	return written, nil
+	return out, nil
 }
 
-// importStructuredFile imports a pre-laid-out clients/.../*.request.json or
-// upstreams/.../*.stream.sse file alongside its sibling meta.json.
-func importStructuredFile(incomingRoot, srcFile, destCorpusDir string, isRequest bool) (string, error) {
+// stageStructuredFile sanitizes a pre-laid-out clients/.../*.request.json or
+// upstreams/.../*.stream.sse file alongside its sibling meta.json in memory.
+func stageStructuredFile(incomingRoot, srcFile, destCorpusDir string, isRequest bool) ([]stagedCorpusFile, error) {
 	rel, err := filepath.Rel(incomingRoot, srcFile)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	relSlash := filepath.ToSlash(rel)
 	parts := strings.Split(relSlash, "/")
@@ -468,17 +676,17 @@ func importStructuredFile(incomingRoot, srcFile, destCorpusDir string, isRequest
 		expectedPrefix = "clients"
 	}
 	if len(parts) != 5 || parts[0] != expectedPrefix {
-		return "", fmt.Errorf("structured file %s must match %s/<owner>/<ver_or_model>/<scenario>/<file>", relSlash, expectedPrefix)
+		return nil, fmt.Errorf("structured file %s must match %s/<owner>/<ver_or_model>/<scenario>/<file>", relSlash, expectedPrefix)
 	}
 
 	metaSrc := filepath.Join(filepath.Dir(srcFile), "meta.json")
 	metaRaw, err := os.ReadFile(metaSrc)
 	if err != nil {
-		return "", fmt.Errorf("read sibling meta.json: %w", err)
+		return nil, fmt.Errorf("read sibling meta.json: %w", err)
 	}
 	var rawMeta CorpusMeta
 	if err := json.Unmarshal(metaRaw, &rawMeta); err != nil {
-		return "", fmt.Errorf("parse sibling meta.json: %w", err)
+		return nil, fmt.Errorf("parse sibling meta.json: %w", err)
 	}
 	cleanMeta := sanitizeMeta(rawMeta, nil)
 	if isRequest {
@@ -502,7 +710,7 @@ func importStructuredFile(incomingRoot, srcFile, destCorpusDir string, isRequest
 
 	rawData, err := os.ReadFile(srcFile)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var sanitized []byte
 	if isRequest {
@@ -511,20 +719,28 @@ func importStructuredFile(incomingRoot, srcFile, destCorpusDir string, isRequest
 		sanitized, err = SanitizeSSEPayload(rawData)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	metaBytes, err := MarshalDeterministicIndent(cleanMeta)
+	if err != nil {
+		return nil, err
 	}
 
-	destFile := filepath.Join(destCorpusDir, filepath.FromSlash(relSlash))
-	if err := os.MkdirAll(filepath.Dir(destFile), 0o755); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(destFile, sanitized, 0o644); err != nil {
-		return "", err
-	}
-	if _, err := writeCleanMeta(filepath.Dir(destFile), cleanMeta); err != nil {
-		return "", err
-	}
-	return filepath.ToSlash(destFile), nil
+	metaRel := strings.Join(parts[:4], "/") + "/meta.json"
+	return []stagedCorpusFile{
+		{
+			relSlash:  relSlash,
+			destPath:  filepath.Join(destCorpusDir, filepath.FromSlash(relSlash)),
+			data:      sanitized,
+			isPayload: true,
+		},
+		{
+			relSlash: metaRel,
+			destPath: filepath.Join(destCorpusDir, filepath.FromSlash(metaRel)),
+			data:     metaBytes,
+			isMeta:   true,
+		},
+	}, nil
 }
 
 // sanitizeMeta canonicalizes protocol IDs, scrubs notes, and filters headers.
@@ -538,19 +754,6 @@ func sanitizeMeta(meta CorpusMeta, extraHeaders map[string]string) CorpusMeta {
 	meta.Headers = FilterMetaHeaders(merged)
 	meta.Notes = scrubString(meta.Notes)
 	return meta
-}
-
-// writeCleanMeta formats and writes meta.json inside dir.
-func writeCleanMeta(dir string, meta CorpusMeta) (string, error) {
-	encoded, err := MarshalDeterministicIndent(meta)
-	if err != nil {
-		return "", err
-	}
-	target := filepath.Join(dir, "meta.json")
-	if err := os.WriteFile(target, encoded, 0o644); err != nil {
-		return "", err
-	}
-	return target, nil
 }
 
 // cleanPathSegment restricts directory components to safe path characters.
@@ -576,16 +779,15 @@ func cleanPathSegment(value, fallback string) string {
 }
 
 // sanitizeJSONNode recursively scrubs string fields and replaces inline base64
-// media objects inside n.
+// media objects inside n using isCredentialKey for credential property matching.
 func sanitizeJSONNode(n *jsonNode, parentKey string) {
 	switch n.kind {
 	case nodeString:
-		lowerKey := strings.ToLower(parentKey)
-		if lowerKey == "api_key" || lowerKey == "x-api-key" || lowerKey == "authorization" || lowerKey == "access_token" || lowerKey == "refresh_token" || lowerKey == "client_secret" {
+		if isCredentialKey(parentKey) {
 			n.strVal = RedactedKeyPlaceholder
 			return
 		}
-		s := dataURLBase64Pattern.ReplaceAllString(n.strVal, "data:image/png;base64,"+SyntheticPNGDataBase64)
+		s := replaceDataURLBase64(n.strVal)
 		n.strVal = scrubString(s)
 	case nodeArray:
 		for i := range n.arrVal {
@@ -600,45 +802,91 @@ func sanitizeJSONNode(n *jsonNode, parentKey string) {
 	}
 }
 
-// replaceObjectBase64Media detects Anthropic source{type:"base64",data:...},
-// Gemini inlineData{mimeType:...,data:...}, and OpenAI input_audio/file base64
-// containers and replaces their payload with SyntheticPNGDataBase64.
+// syntheticReplacementForMIME returns the normalized MIME string and compact
+// valid base64 payload appropriate for origMIME. Image inputs map to a 1x1 PNG,
+// while application/pdf and other explicit MIMEs preserve their declared type.
+func syntheticReplacementForMIME(origMIME string) (string, string) {
+	trimmed := strings.TrimSpace(origMIME)
+	lower := strings.ToLower(trimmed)
+	switch {
+	case lower == "" || strings.HasPrefix(lower, "image/"):
+		return "image/png", SyntheticPNGDataBase64
+	case lower == "application/pdf":
+		return trimmed, SyntheticPDFDataBase64
+	default:
+		return trimmed, SyntheticBinaryDataBase64
+	}
+}
+
+// replaceDataURLBase64 substitutes compact MIME-appropriate synthetic base64
+// payloads into data:<mime>;base64,... URLs while preserving PDF and non-image MIMEs.
+func replaceDataURLBase64(s string) string {
+	return dataURLBase64Pattern.ReplaceAllStringFunc(s, func(match string) string {
+		sub := dataURLBase64Pattern.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return "data:image/png;base64," + SyntheticPNGDataBase64
+		}
+		newMIME, payload := syntheticReplacementForMIME(sub[1])
+		return "data:" + newMIME + ";base64," + payload
+	})
+}
+
+// replaceObjectBase64Media shrinks inline base64 attachments inside Anthropic,
+// Gemini, and OpenAI media objects in place. Image blocks normalize to
+// image/png while PDF documents and audio clips retain valid MIME metadata.
 func replaceObjectBase64Media(obj map[string]jsonNode) {
-	// Anthropic Messages base64 image/document source block.
+	// Anthropic Messages image and document blocks encode inline bytes under
+	// source{type:"base64", media_type, data}; preserve application/pdf on documents.
 	if typ, ok := obj["type"]; ok && typ.kind == nodeString && typ.strVal == "base64" {
 		if dataNode, hasData := obj["data"]; hasData && dataNode.kind == nodeString && dataNode.strVal != "" {
-			obj["data"] = jsonNode{kind: nodeString, strVal: SyntheticPNGDataBase64}
-			if _, hasMT := obj["media_type"]; hasMT {
-				obj["media_type"] = jsonNode{kind: nodeString, strVal: "image/png"}
+			origMIME, hasMT, _ := nodeStringField(obj, "media_type")
+			newMIME, payload := syntheticReplacementForMIME(origMIME)
+			obj["data"] = jsonNode{kind: nodeString, strVal: payload}
+			if hasMT {
+				obj["media_type"] = jsonNode{kind: nodeString, strVal: newMIME}
 			}
 			return
 		}
 	}
-	// Gemini inlineData{mimeType, data} object.
-	if _, hasMime := obj["mimeType"]; hasMime {
+	// Gemini inlineData{mimeType, data} carries images, PDFs, or audio clips;
+	// shrink the base64 blob while preserving non-image mimeType values.
+	if mimeVal, hasMime, okMime := nodeStringField(obj, "mimeType"); hasMime && okMime {
 		if dataNode, hasData := obj["data"]; hasData && dataNode.kind == nodeString && dataNode.strVal != "" {
-			obj["data"] = jsonNode{kind: nodeString, strVal: SyntheticPNGDataBase64}
-			obj["mimeType"] = jsonNode{kind: nodeString, strVal: "image/png"}
+			newMIME, payload := syntheticReplacementForMIME(mimeVal)
+			obj["data"] = jsonNode{kind: nodeString, strVal: payload}
+			obj["mimeType"] = jsonNode{kind: nodeString, strVal: newMIME}
 			return
 		}
 	}
-	// Chat input_audio{data, format} object.
+	// OpenAI Chat input_audio{data, format} embeds raw base64 audio without a
+	// data: prefix; replace long audio clips so fixtures fit the 512 KiB ceiling.
 	if _, hasFmt := obj["format"]; hasFmt {
 		if dataNode, hasData := obj["data"]; hasData && dataNode.kind == nodeString && len(dataNode.strVal) > 64 {
-			obj["data"] = jsonNode{kind: nodeString, strVal: SyntheticPNGDataBase64}
+			obj["data"] = jsonNode{kind: nodeString, strVal: SyntheticBinaryDataBase64}
 		}
 	}
-	// Chat/Responses file_data field when not already a data: URL.
+	// OpenAI Chat and Responses file inputs can pass bare base64 in file_data
+	// instead of a data: URL; replace large payloads with compact valid PDF bytes.
 	if fd, hasFD := obj["file_data"]; hasFD && fd.kind == nodeString && !strings.HasPrefix(fd.strVal, "data:") && len(fd.strVal) > 64 {
-		obj["file_data"] = jsonNode{kind: nodeString, strVal: SyntheticPNGDataBase64}
+		if _, err := base64.StdEncoding.DecodeString(SyntheticPDFDataBase64); err == nil {
+			obj["file_data"] = jsonNode{kind: nodeString, strVal: SyntheticPDFDataBase64}
+		}
 	}
 }
 
-// replaceInlineJSONBase64InSSE replaces long base64 data fields in Gemini and
-// Anthropic JSON SSE data lines without reformatting line breaks.
+// replaceInlineJSONBase64InSSE shrinks base64 data fields inside Gemini and
+// Anthropic SSE JSON events. Non-image application/pdf payloads substitute
+// SyntheticPDFDataBase64 while leaving surrounding line endings unchanged.
 func replaceInlineJSONBase64InSSE(text string) string {
 	inlinePattern := regexp.MustCompile(`("(?:inlineData|source)"\s*:\s*\{[^{}]*?"data"\s*:\s*")([A-Za-z0-9+/=]{96,})(")`)
-	return inlinePattern.ReplaceAllString(text, "${1}"+SyntheticPNGDataBase64+"${3}")
+	return inlinePattern.ReplaceAllStringFunc(text, func(segment string) string {
+		lower := strings.ToLower(segment)
+		replacement := SyntheticPNGDataBase64
+		if strings.Contains(lower, "application/pdf") {
+			replacement = SyntheticPDFDataBase64
+		}
+		return inlinePattern.ReplaceAllString(segment, "${1}"+replacement+"${3}")
+	})
 }
 
 // scrubString applies secret, email, and user-home regex replacements to s.

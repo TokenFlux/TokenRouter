@@ -65,9 +65,15 @@ func TestValidateMessagesRequest(t *testing.T) {
 	require.NotEmpty(t, ValidateMessagesRequest(unsignedThinking, RequestValidationOptions{}))
 	require.Empty(t, ValidateMessagesRequest(unsignedThinking, RequestValidationOptions{DialectRules: []string{"passback"}}))
 
-	// Unknown top-level field rejected under StrictTopLevel.
-	extraTop := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"unknown_param":true,"messages":[{"role":"user","content":"hi"}]}`)
+	// Top-level cache_control is a valid Anthropic Messages field under StrictTopLevel.
+	withTopCacheControl := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"cache_control":{"type":"ephemeral"},"messages":[{"role":"user","content":"hi"}]}`)
+	require.Empty(t, ValidateMessagesRequest(withTopCacheControl, RequestValidationOptions{StrictTopLevel: true}))
+
+	// Unknown top-level fields are rejected in deterministic wire scan order under StrictTopLevel.
+	extraTop := []byte(`{"zeta_extra":1,"model":"claude-sonnet-4-5","max_tokens":100,"alpha_extra":true,"messages":[{"role":"user","content":"hi"}]}`)
 	v = ValidateMessagesRequest(extraTop, RequestValidationOptions{StrictTopLevel: true})
-	require.Len(t, v, 1)
+	require.Len(t, v, 2)
 	require.Equal(t, "MSG-STRICT-TOP-LEVEL", v[0].RuleID)
+	require.Equal(t, "$.zeta_extra", v[0].Path)
+	require.Equal(t, "$.alpha_extra", v[1].Path)
 }

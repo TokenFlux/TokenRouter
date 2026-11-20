@@ -227,7 +227,8 @@ func applyResponsesSimVariant(items []jsonNode, variant ClientSimVariant) []json
 		}
 		copiedObj := make(map[string]jsonNode, len(item.objVal))
 		for k, v := range item.objVal {
-			// Strip response-only status fields that some strict validators ignore or clean.
+			// Omit response-only item status fields such as "completed" when replaying
+			// output items into next-turn input[] so strict upstream schemas accept them.
 			if k == "status" {
 				continue
 			}

@@ -121,8 +121,9 @@ func resolveGoldenPath(baseDir, name string) (string, error) {
 	return joined, nil
 }
 
-// describeGoldenMismatch builds a JSON-path summary when both snapshots are
-// JSON documents and appends a bounded line diff for byte-level formatting mismatches.
+// describeGoldenMismatch builds a JSON-path summary when both snapshots parse
+// as JSON documents. It also appends a bounded line diff so byte formatting or
+// key-order differences remain visible.
 func describeGoldenMismatch(name string, want, got []byte) string {
 	var sections []string
 	if strings.HasSuffix(strings.ToLower(name), ".json") {
@@ -138,8 +139,9 @@ func describeGoldenMismatch(name string, want, got []byte) string {
 	return strings.Join(sections, "\n\n")
 }
 
-// formatBoundedLineDiff compares want and got line by line up to maxGoldenDiffLines
-// mismatched lines so test failures pinpoint the first diverging region.
+// formatBoundedLineDiff compares want and got line by line up to
+// maxGoldenDiffLines mismatched lines. Large snapshot failures stop at that cap
+// with a truncation note.
 func formatBoundedLineDiff(want, got string) string {
 	wantLines := strings.Split(want, "\n")
 	gotLines := strings.Split(got, "\n")

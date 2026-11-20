@@ -1,4 +1,4 @@
-# Protocol Testkit Data Layout
+# Protocol testkit data layout
 
 This directory stores protocol-independent scenarios, hand-written wire fixtures, sanitized traffic recordings, and golden snapshots used by `internal/protocol/testkit`.
 

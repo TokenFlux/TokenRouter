@@ -47,6 +47,8 @@ const (
 )
 
 var (
+	// embeddedTestdata bundles the testdata directory tree into the testkit
+	// binary so pure-package tests can load fixtures without filesystem paths.
 	//go:embed testdata
 	embeddedTestdata embed.FS
 
@@ -323,11 +325,13 @@ func ReadGoProductionSources(dirs ...string) ([]GoSourceFile, error) {
 	return out, nil
 }
 
-// scanWireFixtures walks wire/<protocol>/{request,stream,response}/ inside c.fsys.
+// scanWireFixtures walks hand-written request, stream, and response folders
+// beneath wire/ inside the backing filesystem.
 func (c *Corpus) scanWireFixtures() ([]Fixture, error) {
 	protoEntries, err := fs.ReadDir(c.fsys, "wire")
 	if err != nil {
-		// Absence of wire/ before fixture batches land returns an empty result cleanly.
+		// Return an empty slice when wire/ has not been populated yet so early
+		// refactor stages can query DefaultCorpus without directory-missing errors.
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
@@ -347,6 +351,8 @@ func (c *Corpus) scanWireFixtures() ([]Fixture, error) {
 			kindDir := path.Join("wire", pEntry.Name(), string(kind))
 			files, err := fs.ReadDir(c.fsys, kindDir)
 			if err != nil {
+				// Skip absent per-kind subdirectories so protocols that define only request
+				// or stream fixtures do not require empty placeholder folders.
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
@@ -394,10 +400,13 @@ func (c *Corpus) scanWireFixtures() ([]Fixture, error) {
 	return out, nil
 }
 
-// scanCorpusClients walks corpus/clients/<client>/<version>/<scenario>/<n>.request.json.
+// scanCorpusClients walks recorded client request files and directory metadata
+// beneath corpus/clients inside the backing filesystem.
 func (c *Corpus) scanCorpusClients() ([]Fixture, error) {
 	const root = "corpus/clients"
 	if _, err := fs.Stat(c.fsys, root); err != nil {
+		// Return an empty slice when no client recordings have been imported yet so
+		// law suites run cleanly before clientlab recordings land.
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
@@ -461,10 +470,13 @@ func (c *Corpus) scanCorpusClients() ([]Fixture, error) {
 	return out, err
 }
 
-// scanCorpusUpstreams walks corpus/upstreams/<provider>/<model>/<scenario>/<n>.stream.sse.
+// scanCorpusUpstreams walks recorded upstream SSE stream files and directory
+// metadata beneath corpus/upstreams inside the backing filesystem.
 func (c *Corpus) scanCorpusUpstreams() ([]Fixture, error) {
 	const root = "corpus/upstreams"
 	if _, err := fs.Stat(c.fsys, root); err != nil {
+		// Return an empty slice when no upstream stream recordings exist yet so
+		// corpus queries succeed before live capture imports run.
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}

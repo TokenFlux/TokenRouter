@@ -14,12 +14,12 @@ import (
 // chunks or buffered choices[0].message replies into the next-turn messages
 // array for multi-turn replay verification. OpenAI-compatible SDKs split into
 // clients that preserve reasoning_content on assistant history turns and strict
-// schema-driven clients that discard non-standard fields.
+// schema-driven clients that discard non-standard assistant fields.
 //
 // Chunk reconstruction concatenates content, reasoning_content, refusal, and
 // indexed tool_calls arguments directly from wire JSON without calling codecs.
-// Each assembled tool call then appends a dedicated role="tool" message keyed
-// by tool_call_id before any optional follow-up user prompt.
+// Each assembled tool call then appends a dedicated role="tool" result message
+// keyed by tool_call_id ahead of any optional follow-up user prompt.
 
 // simChatCall holds one assembled assistant tool_call during chunk folding.
 type simChatCall struct {

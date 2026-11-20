@@ -124,7 +124,7 @@ func ValidateChatRequest(body []byte, opts RequestValidationOptions) []RuleViola
 	return violations
 }
 
-// validateChatDeclaredTools checks tools[].function.name and legacy functions[].name.
+// validateChatDeclaredTools checks function name syntax across tools[] and legacy functions[] arrays.
 func validateChatDeclaredTools(root map[string]jsonNode, maxNameLen int, add func(string, string, string)) {
 	if toolsArr, hasTools, okTools := nodeArrayField(root, "tools"); hasTools {
 		if !okTools {

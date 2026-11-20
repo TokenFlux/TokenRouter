@@ -195,8 +195,9 @@ func ValidateChatStream(frames []sse.Frame, opts GrammarOptions) []Violation {
 	return violations
 }
 
-// validateChatToolCallDeltas checks contiguous tool call index creation, non-empty
-// initial IDs and names, and absence of empty-string name overwrites on later deltas.
+// validateChatToolCallDeltas checks contiguous tool_call index creation and
+// non-empty initial IDs and names. Follow-up deltas for an open index must not
+// overwrite function.name with an empty string.
 func validateChatToolCallDeltas(frameIdx int, event string, choicePos int, tcArr []jsonNode, tools *[]*chatToolAcc, add func(int, string, string, string, string)) {
 	for tPos, tcNode := range tcArr {
 		basePath := fmt.Sprintf("$.choices[%d].delta.tool_calls[%d]", choicePos, tPos)

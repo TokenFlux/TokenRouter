@@ -9,9 +9,10 @@ import (
 )
 
 // TestSupportedLossKindsCoversAllIRLosses reconciles a multi-turn EssenceDoc
-// pair across all twenty-two initial ir.LossKind handlers and injects silent
-// text and schema mutations. Reported losses must explain every difference,
-// while unreported edits or missing target schemas must fail verification.
+// pair using original unshifted source paths across all twenty-two initial
+// ir.LossKind handlers and injects silent text and schema mutations. Reported
+// losses must explain every difference without index drift, while unreported
+// edits or missing target schemas must fail verification.
 func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 	expected := []ir.LossKind{
 		ir.LossAnnotationDropped,
@@ -107,8 +108,8 @@ func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 			},
 		},
 		Tools: []ir.EssenceTool{
-			{Kind: ir.ToolCustom, Name: "apply_patch", Description: "patch file", FormatHash: "fmt1"},
 			{Kind: ir.ToolHosted, Name: "web_search", HostedType: "openai_responses:web_search"},
+			{Kind: ir.ToolCustom, Name: "apply_patch", Description: "patch file", FormatHash: "fmt1"},
 		},
 		ToolChoice: &ir.EssenceToolChoice{Mode: ir.ToolChoiceAuto},
 		Sampling:   ir.Sampling{Temperature: &temp, TopK: &topK, CandidateCount: &candCount},
@@ -170,25 +171,27 @@ func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 		Output:   &ir.EssenceOutputFormat{Kind: "json_object"},
 	}
 
+	// Note that all paths use original source coordinates (system[1], messages[1],
+	// messages[1].parts[2], messages[2], messages[3], tools[1] before tools[0]).
 	losses := []ir.Loss{
 		{Kind: ir.LossClientMarkerDropped, Path: "system[0]"},
-		{Kind: ir.LossCacheMarkDropped, Path: "system[0]"},
+		{Kind: ir.LossCacheMarkDropped, Path: "system[1]"},
 		{Kind: ir.LossSystemRelocated, Path: "messages[0]"},
 		{Kind: ir.LossExtraDropped, Path: ""},
-		{Kind: ir.LossExtraDropped, Path: "messages[0]"},
-		{Kind: ir.LossIDRewritten, Path: "messages[0].id"},
-		{Kind: ir.LossAnnotationDropped, Path: "messages[0].parts[0]"},
-		{Kind: ir.LossMediaUnsupported, Path: "messages[0].parts[1]"},
-		{Kind: ir.LossOpaqueItemDropped, Path: "messages[0].parts[1]"},
-		{Kind: ir.LossReplayTokenDropped, Path: "messages[1].parts[1]"},
-		{Kind: ir.LossReasoningTextInlined, Path: "messages[1].parts[1]"},
-		{Kind: ir.LossToolLowered, Path: "messages[1].parts[0]"},
-		{Kind: ir.LossIDRewritten, Path: "messages[1].parts[0].call_id"},
-		{Kind: ir.LossPartsReordered, Path: "messages[1]"},
-		{Kind: ir.LossToolPairingRepaired, Path: "messages[2].parts[1]"},
-		{Kind: ir.LossMediaRelocated, Path: "messages[2].parts[0]"},
-		{Kind: ir.LossHostedToolDropped, Path: "tools[1]"},
-		{Kind: ir.LossToolLowered, Path: "tools[0]"},
+		{Kind: ir.LossExtraDropped, Path: "messages[1]"},
+		{Kind: ir.LossIDRewritten, Path: "messages[1].id"},
+		{Kind: ir.LossAnnotationDropped, Path: "messages[1].parts[0]"},
+		{Kind: ir.LossMediaUnsupported, Path: "messages[1].parts[1]"},
+		{Kind: ir.LossOpaqueItemDropped, Path: "messages[1].parts[2]"},
+		{Kind: ir.LossReplayTokenDropped, Path: "messages[2].parts[1]"},
+		{Kind: ir.LossReasoningTextInlined, Path: "messages[2].parts[1]"},
+		{Kind: ir.LossToolLowered, Path: "messages[2].parts[0]"},
+		{Kind: ir.LossIDRewritten, Path: "messages[2].parts[0].call_id"},
+		{Kind: ir.LossPartsReordered, Path: "messages[2]"},
+		{Kind: ir.LossToolPairingRepaired, Path: "messages[3].parts[1]"},
+		{Kind: ir.LossMediaRelocated, Path: "messages[3].parts[0]"},
+		{Kind: ir.LossToolLowered, Path: "tools[1]"},
+		{Kind: ir.LossHostedToolDropped, Path: "tools[0]"},
 		{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"},
 		{Kind: ir.LossSamplingDropped, Path: "sampling.top_k"},
 		{Kind: ir.LossCandidateCountIgnored, Path: "sampling.candidate_count"},
@@ -201,8 +204,8 @@ func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 	require.Empty(t, diffs, FormatJSONDiff(diffs))
 
 	// Silent mutation of Hello -> Tampered without a Loss must be caught.
-	tampered := dst
-	tampered.Messages = append([]ir.EssenceMessage(nil), dst.Messages...)
+	tampered, err := cloneEssenceDoc(dst)
+	require.NoError(t, err)
 	tampered.Messages[0].Parts = []ir.EssencePart{{Kind: ir.PartText, Text: "Tampered"}}
 	diffs, err = VerifyEssence(src, tampered, losses)
 	require.NoError(t, err)
@@ -212,5 +215,81 @@ func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 	badSchemaSrc := ir.EssenceDoc{Tools: []ir.EssenceTool{{Kind: ir.ToolFunction, Name: "fn", SchemaHash: "h1"}}}
 	badSchemaDst := ir.EssenceDoc{Tools: []ir.EssenceTool{{Kind: ir.ToolFunction, Name: "fn", SchemaHash: ""}}}
 	_, err = VerifyEssence(badSchemaSrc, badSchemaDst, []ir.Loss{{Kind: ir.LossSchemaApproximated, Path: "tools[0].input_schema"}})
+	require.Error(t, err)
+}
+
+// TestEssenceCrossStageIndicesAndConsecutiveDrops exercises pipeline-ordered
+// tool losses (schema_approximated or tool_lowered on tools[1] followed by
+// hosted_tool_dropped on tools[0]) and consecutive opaque/media drops in one
+// message. Surviving ordinals must align without index drift or false errors.
+func TestEssenceCrossStageIndicesAndConsecutiveDrops(t *testing.T) {
+	src := ir.EssenceDoc{
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleUser,
+				Parts: []ir.EssencePart{
+					{Kind: ir.PartOpaque, OpaqueType: "openai_responses:item_1"},
+					{Kind: ir.PartOpaque, OpaqueType: "openai_responses:item_2"},
+					{Kind: ir.PartMedia, Media: &ir.EssenceMedia{Type: ir.MediaVideo, Source: ir.MediaSourceURL, ContentHash: "v1"}},
+					{Kind: ir.PartMedia, Media: &ir.EssenceMedia{Type: ir.MediaAudio, Source: ir.MediaSourceURL, ContentHash: "a1"}},
+					{Kind: ir.PartText, Text: "surviving question"},
+				},
+			},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{Kind: ir.PartReasoning, Reasoning: &ir.EssenceReasoning{Segments: []string{"dropped thought"}}},
+					{Kind: ir.PartText, Text: "final answer"},
+				},
+			},
+		},
+		Tools: []ir.EssenceTool{
+			{Kind: ir.ToolHosted, Name: "web_search", HostedType: "openai_responses:web_search"},
+			{Kind: ir.ToolFunction, Name: "lookup", Description: "search db", SchemaHash: "orig_schema_hash"},
+		},
+	}
+
+	dst := ir.EssenceDoc{
+		Messages: []ir.EssenceMessage{
+			{
+				Role:  ir.RoleUser,
+				Parts: []ir.EssencePart{{Kind: ir.PartText, Text: "surviving question"}},
+			},
+			{
+				Role:  ir.RoleAssistant,
+				Parts: []ir.EssencePart{{Kind: ir.PartText, Text: "final answer"}},
+			},
+		},
+		Tools: []ir.EssenceTool{
+			{Kind: ir.ToolFunction, Name: "lookup", Description: "search db (hint)", SchemaHash: "gemini_cleaned_hash"},
+		},
+	}
+
+	losses := []ir.Loss{
+		{Kind: ir.LossSchemaApproximated, Path: "tools[1].input_schema"},
+		{Kind: ir.LossHostedToolDropped, Path: "tools[0]"},
+		{Kind: ir.LossOpaqueItemDropped, Path: "messages[0].parts[0]"},
+		{Kind: ir.LossOpaqueItemDropped, Path: "messages[0].parts[1]"},
+		{Kind: ir.LossMediaUnsupported, Path: "messages[0].parts[2]"},
+		{Kind: ir.LossMediaUnsupported, Path: "messages[0].parts[3]"},
+		{Kind: ir.LossReasoningTextDropped, Path: "messages[1].parts[0]"},
+	}
+
+	diffs, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+
+	projected, err := ApplyLosses(src, losses)
+	require.NoError(t, err)
+	require.Len(t, projected.Tools, 1)
+	require.Equal(t, "lookup", projected.Tools[0].Name)
+	require.Len(t, projected.Messages[0].Parts, 1)
+	require.Equal(t, "surviving question", projected.Messages[0].Parts[0].Text)
+
+	// Duplicate drop at the same original index must error rather than shifting onto parts[1].
+	_, err = ApplyLosses(src, []ir.Loss{
+		{Kind: ir.LossOpaqueItemDropped, Path: "messages[0].parts[0]"},
+		{Kind: ir.LossOpaqueItemDropped, Path: "messages[0].parts[0]"},
+	})
 	require.Error(t, err)
 }

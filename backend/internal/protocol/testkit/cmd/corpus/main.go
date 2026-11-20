@@ -29,8 +29,9 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run executes the "import" or "verify" corpus subcommand and writes human-readable
-// status or error diagnostics to stdout and stderr, returning an OS exit code.
+// run executes the "import", "verify", or "help" corpus subcommand and writes
+// human-readable summaries or diagnostics to stdout and stderr. It returns exit
+// code 0 on success, 1 on import or verification errors, and 2 on invalid CLI usage.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
@@ -60,8 +61,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// runImport parses flags for the import subcommand, resolves source and
-// destination directories, imports sanitized captures, and prints a summary.
+// runImport parses flags for the import subcommand, imports sanitized captures,
+// and prints a completion summary to stdout. Omitting incoming_dir defaults to
+// testdata/corpus/_incoming, and omitting -dest defaults to the parent directory
+// when incoming_dir is named _incoming.
 func runImport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("corpus import", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -98,7 +101,9 @@ func runImport(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// runVerify parses flags for the verify subcommand and checks all corpus invariants.
+// runVerify parses flags for the verify subcommand and checks all corpus
+// invariants on the target directory. Omitting corpus_dir resolves the default
+// testdata/corpus path from either backend/ or the repository root.
 func runVerify(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("corpus verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -122,8 +127,10 @@ func runVerify(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// resolveDefaultCorpusDir selects defaultBackendCorpusDir when running inside
-// backend/ and falls back to defaultRepoCorpusDir when running from the repo root.
+// resolveDefaultCorpusDir selects defaultBackendCorpusDir when the current
+// working directory is backend/ and falls back to defaultRepoCorpusDir when
+// invoked from the repository root. If neither parent exists on disk, it
+// returns defaultBackendCorpusDir so error messages cite a consistent path.
 func resolveDefaultCorpusDir() string {
 	if _, err := os.Stat(filepath.Dir(defaultBackendCorpusDir)); err == nil {
 		return defaultBackendCorpusDir

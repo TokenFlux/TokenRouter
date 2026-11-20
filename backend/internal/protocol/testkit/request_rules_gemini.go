@@ -88,6 +88,7 @@ func ValidateGeminiRequest(body []byte, opts RequestValidationOptions) []RuleVio
 
 	requireSignature := opts.HasDialect("gemini-signature")
 	var pendingCalls map[string]int
+	var pendingCallOrder []string
 	pendingModelTurn := -1
 
 	for i, cNode := range contents {
@@ -107,15 +108,16 @@ func ValidateGeminiRequest(body []byte, opts RequestValidationOptions) []RuleVio
 			continue
 		}
 
-		calls, responses := inspectGeminiContentParts(i, role, parts, requireSignature, opts, add)
+		calls, callOrder, responses, responseOrder := inspectGeminiContentParts(i, role, parts, requireSignature, opts, add)
 
 		if len(pendingCalls) > 0 {
 			if role != "user" || len(responses) == 0 {
 				add("GEM-FUNC-PAIRING", cPath, fmt.Sprintf("model functionCall in contents[%d] must be followed by a user turn with matching functionResponse parts", pendingModelTurn))
 			} else {
-				verifyGeminiFunctionPairing(pendingModelTurn, i, pendingCalls, responses, add)
+				verifyGeminiFunctionPairing(pendingModelTurn, i, pendingCalls, pendingCallOrder, responses, responseOrder, add)
 			}
 			pendingCalls = nil
+			pendingCallOrder = nil
 			pendingModelTurn = -1
 		} else if len(responses) > 0 {
 			add("GEM-FUNC-PAIRING", cPath+".parts", fmt.Sprintf("user contents[%d] has functionResponse parts with no preceding model functionCall", i))
@@ -123,6 +125,7 @@ func ValidateGeminiRequest(body []byte, opts RequestValidationOptions) []RuleVio
 
 		if role == "model" && len(calls) > 0 {
 			pendingCalls = calls
+			pendingCallOrder = callOrder
 			pendingModelTurn = i
 		}
 	}
@@ -203,7 +206,8 @@ func validateGeminiSchemaNode(path string, n jsonNode, antigravityMode bool, add
 		add("GEM-SCHEMA", path+".type", "Gemini Schema.type must be a single string rather than a JSON Schema type array")
 	}
 
-	for key, val := range n.objVal {
+	for _, key := range orderedNodeKeys(n) {
+		val := n.objVal[key]
 		childPath := appendJSONMemberPath(path, key)
 		if antigravityMode {
 			if !antigravityAllowedSchemaKeys[key] {
@@ -214,7 +218,8 @@ func validateGeminiSchemaNode(path string, n jsonNode, antigravityMode bool, add
 		}
 
 		if key == "properties" && val.kind == nodeObject {
-			for propName, propSchema := range val.objVal {
+			for _, propName := range orderedNodeKeys(val) {
+				propSchema := val.objVal[propName]
 				validateGeminiSchemaNode(appendJSONMemberPath(childPath, propName), propSchema, antigravityMode, add)
 			}
 			continue
@@ -241,15 +246,17 @@ func validateGeminiGenerationConfig(root map[string]jsonNode, add func(string, s
 }
 
 // inspectGeminiContentParts validates parts in contents[turnIdx] and returns
-// call-name and response-name multisets.
-func inspectGeminiContentParts(turnIdx int, role string, parts []jsonNode, requireSig bool, opts RequestValidationOptions, add func(string, string, string)) (map[string]int, map[string]int) {
+// call-name and response-name multisets alongside their first-appearance order.
+func inspectGeminiContentParts(turnIdx int, role string, parts []jsonNode, requireSig bool, opts RequestValidationOptions, add func(string, string, string)) (map[string]int, []string, map[string]int, []string) {
 	maxNameLen := 64
 	if opts.ToolNameMaxBytes > 0 && opts.ToolNameMaxBytes < maxNameLen {
 		maxNameLen = opts.ToolNameMaxBytes
 	}
 
 	calls := make(map[string]int)
+	var callOrder []string
 	responses := make(map[string]int)
+	var responseOrder []string
 	inFunctionStep := false
 
 	for pIdx, pNode := range parts {
@@ -272,6 +279,9 @@ func inspectGeminiContentParts(turnIdx int, role string, parts []jsonNode, requi
 			if !geminiToolNamePattern.MatchString(name) || len(name) > maxNameLen {
 				add("GEM-TOOL-NAME", pPath+".functionCall.name", fmt.Sprintf("functionCall name %q must match ^[a-zA-Z_][a-zA-Z0-9_.:-]{0,%d}$", name, maxNameLen-1))
 			} else {
+				if calls[name] == 0 {
+					callOrder = append(callOrder, name)
+				}
 				calls[name]++
 			}
 			if argsVal, hasArgs := fcObj["args"]; !hasArgs || argsVal.kind != nodeObject {
@@ -300,6 +310,9 @@ func inspectGeminiContentParts(turnIdx int, role string, parts []jsonNode, requi
 			if !geminiToolNamePattern.MatchString(name) || len(name) > maxNameLen {
 				add("GEM-TOOL-NAME", pPath+".functionResponse.name", fmt.Sprintf("functionResponse name %q must match ^[a-zA-Z_][a-zA-Z0-9_.:-]{0,%d}$", name, maxNameLen-1))
 			} else {
+				if responses[name] == 0 {
+					responseOrder = append(responseOrder, name)
+				}
 				responses[name]++
 			}
 			if respVal, hasResp := frObj["response"]; !hasResp || respVal.kind != nodeObject {
@@ -308,19 +321,20 @@ func inspectGeminiContentParts(turnIdx int, role string, parts []jsonNode, requi
 		}
 	}
 
-	return calls, responses
+	return calls, callOrder, responses, responseOrder
 }
 
 // verifyGeminiFunctionPairing checks that functionCall and functionResponse name
-// counts match between contents[modelIdx] and contents[userIdx].
-func verifyGeminiFunctionPairing(modelIdx, userIdx int, calls, responses map[string]int, add func(string, string, string)) {
+// counts match between contents[modelIdx] and contents[userIdx] in scan order.
+func verifyGeminiFunctionPairing(modelIdx, userIdx int, calls map[string]int, callOrder []string, responses map[string]int, responseOrder []string, add func(string, string, string)) {
 	uPath := fmt.Sprintf("$.contents[%d].parts", userIdx)
-	for name, wantCount := range calls {
+	for _, name := range callOrder {
+		wantCount := calls[name]
 		if gotCount := responses[name]; gotCount != wantCount {
 			add("GEM-FUNC-PAIRING", uPath, fmt.Sprintf("functionResponse count for %q = %d, want %d from contents[%d]", name, gotCount, wantCount, modelIdx))
 		}
 	}
-	for name := range responses {
+	for _, name := range responseOrder {
 		if calls[name] == 0 {
 			add("GEM-FUNC-PAIRING", uPath, fmt.Sprintf("unexpected functionResponse for %q not called in contents[%d]", name, modelIdx))
 		}

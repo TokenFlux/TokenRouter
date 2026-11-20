@@ -18,7 +18,7 @@ import (
 func TestCorpusIndexingAndQueries(t *testing.T) {
 	rawReadme, err := ReadTestdataFile("README.md")
 	require.NoError(t, err)
-	require.Contains(t, string(rawReadme), "Protocol Testkit Data Layout")
+	require.Contains(t, string(rawReadme), "Protocol testkit data layout")
 
 	mapFS := fstest.MapFS{
 		"wire/messages/request/tool_single.json": &fstest.MapFile{

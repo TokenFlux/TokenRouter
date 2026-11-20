@@ -371,7 +371,8 @@ func ValidateResponsesStream(frames []sse.Frame, opts GrammarOptions) []Violatio
 }
 
 // lookupOpenResponsesItem resolves output_index against items and checks that
-// the target item is open and matches wantType when wantType is non-empty.
+// the target item is still open. When wantType is non-empty, it also verifies
+// that the open item matches wantType.
 func lookupOpenResponsesItem(frameIdx int, evType string, obj map[string]jsonNode, items []*responsesOpenItem, wantType string, add func(int, string, string, string, string)) *responsesOpenItem {
 	outIdx, hasIdx, okIdx := nodeIntField(obj, "output_index")
 	if !hasIdx || !okIdx || outIdx < 0 || outIdx >= int64(len(items)) {

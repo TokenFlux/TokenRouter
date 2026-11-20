@@ -98,9 +98,10 @@ func SimulateNextTurn(proto protocol.ProtocolID, in TurnInput) ([]byte, error) {
 	}
 }
 
-// resolveToolOutput matches a response tool call against in.ToolOutputs by exact
-// CallID first, then unused Name, then unused positional slot, falling back to a
-// synthetic {"ok":true} payload when SynthesizeMissingOutputs is enabled.
+// resolveToolOutput matches a response tool call against in.ToolOutputs by
+// exact CallID first, then unused Name, then unused positional slot, marking
+// the chosen entry in used. When no candidate matches, SynthesizeMissingOutputs
+// returns a synthetic {"ok":true} output and false returns an error.
 func resolveToolOutput(pos int, callID, name string, in TurnInput, used []bool) (SimulatedToolOutput, error) {
 	if callID != "" {
 		for i, cand := range in.ToolOutputs {

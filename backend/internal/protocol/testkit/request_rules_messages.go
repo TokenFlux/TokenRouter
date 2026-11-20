@@ -24,6 +24,7 @@ var messagesAllowedTopLevelKeys = map[string]bool{
 	"messages":           true,
 	"max_tokens":         true,
 	"system":             true,
+	"cache_control":      true,
 	"metadata":           true,
 	"stop_sequences":     true,
 	"stream":             true,
@@ -64,14 +65,15 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 		})
 	}
 
-	root, err := parseRequestJSONObject(body)
+	rootNode, err := parseRequestJSONRoot(body)
 	if err != nil {
 		add("MSG-JSON", "$", err.Error())
 		return violations
 	}
+	root := rootNode.objVal
 
 	if opts.StrictTopLevel {
-		for k := range root {
+		for _, k := range orderedNodeKeys(rootNode) {
 			if !messagesAllowedTopLevelKeys[k] {
 				add("MSG-STRICT-TOP-LEVEL", appendJSONMemberPath("$", k), fmt.Sprintf("unknown top-level Messages field %q", k))
 			}
@@ -234,7 +236,8 @@ func validateMessagesTools(root map[string]jsonNode, opts RequestValidationOptio
 		tObj := tNode.objVal
 		tType, _, _ := nodeStringField(tObj, "type")
 		if tType != "" && tType != "custom" {
-			// Hosted server tools (e.g. web_search_20250305) carry their own schema shape.
+			// Anthropic server tools such as web_search_20250305 omit user-defined
+			// input_schema objects and carry provider-versioned type tags instead.
 			continue
 		}
 		name, _, _ := nodeStringField(tObj, "name")
@@ -369,7 +372,7 @@ func inspectMessagesContent(msgIdx int, role string, mObj map[string]jsonNode, o
 	return toolUses, toolResults, startsWithThinking
 }
 
-// validateMessagesToolResultInner checks nested text blocks inside tool_result.content.
+// validateMessagesToolResultInner rejects empty text blocks nested inside a tool_result content array.
 func validateMessagesToolResultInner(basePath string, bObj map[string]jsonNode, add func(string, string, string)) {
 	inner, hasInner := bObj["content"]
 	if !hasInner || inner.kind != nodeArray {

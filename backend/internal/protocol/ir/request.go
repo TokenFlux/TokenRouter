@@ -21,7 +21,8 @@ const (
 	RoleAssistant Role = "assistant" // model assistant turn
 	RoleTool      Role = "tool"      // tool execution result turn
 
-	// PartKind values select the active branch on a Part union value.
+	// PartKind values select the active payload branch on a Part union value
+	// across system instructions, conversation messages, and model responses.
 	PartText       PartKind = "text"        // visible plain text content
 	PartReasoning  PartKind = "reasoning"   // model reasoning or summary block
 	PartToolCall   PartKind = "tool_call"   // assistant tool invocation
@@ -37,18 +38,21 @@ const (
 	ToolClientSearch ToolKind = "client_search" // client-executed tool_search declaration
 	ToolHosted       ToolKind = "hosted"        // upstream-hosted server tool
 
-	// MediaType values identify the attachment category carried by a Media part.
+	// MediaType values identify the attachment modality carried by a Media part
+	// so encoders can enforce protocol media support rules.
 	MediaImage    MediaType = "image"    // still or animated image content
 	MediaAudio    MediaType = "audio"    // audio input clip
 	MediaVideo    MediaType = "video"    // video input clip
 	MediaDocument MediaType = "document" // PDF or document attachment
 
-	// MediaSource constants describe how Media.Data encodes the attachment payload.
+	// MediaSource constants describe how Media.Data encodes the attachment
+	// payload across inline bytes, remote URLs, and uploaded file references.
 	MediaSourceBase64 = "base64"  // inline base64-encoded bytes
 	MediaSourceURL    = "url"     // remote or data URL reference
 	MediaSourceFileID = "file_id" // upstream file identifier
 
-	// ToolChoiceMode values describe how the model may select declared tools.
+	// ToolChoiceMode values govern how the model may select among declared
+	// tools on a single generation request.
 	ToolChoiceAuto     ToolChoiceMode = "auto"     // model chooses zero or more tools
 	ToolChoiceNone     ToolChoiceMode = "none"     // tool invocation disabled
 	ToolChoiceRequired ToolChoiceMode = "required" // model must invoke at least one tool
@@ -115,7 +119,7 @@ type Request struct {
 	// upstreams reject stateful conversation bindings deterministically.
 	ConversationSet bool   `json:"conversation_set,omitzero"`
 	Store           *bool  `json:"store,omitzero"`            // upstream response persistence toggle
-	UserID          string `json:"user_id,omitzero"`          // end-user identifier
+	UserID          string `json:"user_id,omitzero"`          // caller end-user account identifier
 	MetadataUserID  string `json:"metadata_user_id,omitzero"` // metadata.user_id when distinct from UserID
 	Extra           Extra  `json:"extra,omitzero"`            // unmodeled top-level request members
 }
@@ -210,7 +214,7 @@ type ToolRef struct {
 
 // ToolResult represents the output returned for a preceding ToolCall.
 type ToolResult struct {
-	CallID  string  `json:"call_id"`           // matching ToolCall.CallID
+	CallID  string  `json:"call_id"`           // correlated tool call identifier
 	Tool    ToolRef `json:"tool,omitzero"`     // resolved tool identity filled by Link
 	Content []Part  `json:"content"`           // text and media result parts
 	IsError bool    `json:"is_error,omitzero"` // whether tool execution failed
@@ -287,8 +291,8 @@ type OutputFormat struct {
 	Verbosity string         `json:"verbosity,omitzero"` // text verbosity preference
 }
 
-// IsZero reports whether e carries no unmodeled JSON object members so
-// json/v2 omitzero omits empty Extra values even when Origin is populated.
+// IsZero reports whether e carries no unmodeled JSON object members. Returning
+// true when Members is empty lets json/v2 omitzero omit Extra even when Origin is set.
 func (e Extra) IsZero() bool {
 	return len(e.Members) == 0
 }

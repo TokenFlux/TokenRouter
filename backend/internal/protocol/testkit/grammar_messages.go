@@ -52,7 +52,6 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 	openIndex := -1
 	openType := ""
 	var openToolPartial strings.Builder
-	openToolHadInitialObject := false
 	nextIndex := 0
 	sawMessageDelta := false
 	terminated := false
@@ -121,7 +120,6 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 				add(i, evType, "missing_block_type", "$.content_block.type", "content_block.type must be a non-empty string")
 			}
 			openToolPartial.Reset()
-			openToolHadInitialObject = false
 			if bType == "tool_use" || bType == "server_tool_use" {
 				idStr, _, _ := nodeStringField(blockObj, "id")
 				nameStr, _, _ := nodeStringField(blockObj, "name")
@@ -131,8 +129,8 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 				if nameStr == "" {
 					add(i, evType, "missing_tool_use_name", "$.content_block.name", "tool_use content_block requires non-empty name")
 				}
-				if inObj, hasIn, okIn := nodeObjectField(blockObj, "input"); hasIn && okIn && len(inObj) > 0 {
-					openToolHadInitialObject = true
+				if _, hasIn, okIn := nodeObjectField(blockObj, "input"); !hasIn || !okIn {
+					add(i, evType, "missing_tool_use_input", "$.content_block.input", fmt.Sprintf("%s content_block requires an object input field", bType))
 				}
 			}
 			openIndex = nextIndex
@@ -164,14 +162,10 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 				add(i, evType, "stop_index_mismatch", "$.index", fmt.Sprintf("content_block_stop index %d does not match open block %d", idxVal, openIndex))
 			}
 			if (openType == "tool_use" || openType == "server_tool_use") && !opts.AllowAbnormal {
-				rawArgs := strings.TrimSpace(openToolPartial.String())
-				if rawArgs != "" {
+				if rawArgs := strings.TrimSpace(openToolPartial.String()); rawArgs != "" {
 					if _, err := parseFrameJSONObject([]byte(rawArgs)); err != nil {
 						add(i, evType, "invalid_tool_input_json", "$.partial_json", fmt.Sprintf("accumulated tool_use input_json_delta is not a valid JSON object: %v", err))
 					}
-				} else if !openToolHadInitialObject {
-					// Empty partial_json with an empty {} initial input is valid zero-arg tool use.
-					_ = openToolHadInitialObject
 				}
 			}
 			openIndex = -1

@@ -41,19 +41,24 @@ type ConvertedResponse struct {
 
 // StreamConverter incrementally converts upstream SSE frames into client SSE frames.
 type StreamConverter interface {
-	// Write converts one upstream SSE frame into zero or more client SSE frames.
+	// Write converts one upstream SSE frame into zero or more client SSE frames
+	// and reports any conversion losses emitted for that step. A non-nil error
+	// aborts further frame writes on this stream session.
 	Write(frame sse.Frame) ([]sse.Frame, []ir.Loss, error)
-	// Close flushes remaining client SSE frames at normal EOF (cause == nil) or
-	// abnormal stream interruption (cause != nil).
+	// Close flushes remaining client SSE frames at normal upstream EOF when
+	// cause is nil. When cause is non-nil, Close closes open blocks and emits a
+	// protocol-appropriate terminal error event.
 	Close(cause error) ([]sse.Frame, []ir.Loss, error)
 }
 
 // Converter abstracts a request/response/stream conversion engine so matrix law
 // suites can drive both legacy bridge adapters and convert.Exchange identically.
 type Converter interface {
-	// ConvertRequest converts clientBody from route.Client into route.Upstream.
+	// ConvertRequest converts clientBody from the client wire protocol into the
+	// upstream wire protocol for route.
 	ConvertRequest(route ConvertRoute, clientBody []byte) (ConvertedRequest, error)
-	// ConvertResponse converts a buffered upstream response body back to route.Client.
+	// ConvertResponse converts a buffered upstream response body back into the
+	// client wire protocol for route.
 	ConvertResponse(route ConvertRoute, req ConvertedRequest, upstreamBody []byte) (ConvertedResponse, error)
 	// NewStream opens a stateful streaming converter for one converted request.
 	NewStream(route ConvertRoute, req ConvertedRequest) (StreamConverter, error)
@@ -98,9 +103,11 @@ func RunStream(sc StreamConverter, upstreamFrames []sse.Frame, cause error) (Str
 	return out, nil
 }
 
-// RunTruncatedStreams executes law S7 across every prefix length 0..len(upstreamFrames)-1,
-// recovering panics so baseline runners can record legacy bridge crashes without
-// aborting the entire test process.
+// RunTruncatedStreams executes law S7 across every prefix length from zero up
+// to len(upstreamFrames)-1 and validates abnormal-termination stream grammar.
+// Adapter panics are recovered into TruncationStep.Panicked so legacy baseline
+// suites can catalog crashes without aborting the test binary, and a nil
+// truncErr defaults to a synthetic truncation error.
 func RunTruncatedStreams(conv Converter, route ConvertRoute, req ConvertedRequest, upstreamFrames []sse.Frame, truncErr error) []TruncationStep {
 	if truncErr == nil {
 		truncErr = fmt.Errorf("simulated upstream stream truncation")

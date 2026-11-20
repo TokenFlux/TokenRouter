@@ -139,7 +139,7 @@ func ValidateGeminiStream(frames []sse.Frame, opts GrammarOptions) []Violation {
 	return violations
 }
 
-// validateGeminiResponsePart checks one element of candidates[0].content.parts.
+// validateGeminiResponsePart checks part union fields and object functionCall arguments inside candidates[0].
 func validateGeminiResponsePart(frameIdx int, event string, partIdx int, pNode jsonNode, add func(int, string, string, string, string)) {
 	basePath := fmt.Sprintf("$.candidates[0].content.parts[%d]", partIdx)
 	if pNode.kind != nodeObject {
