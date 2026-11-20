@@ -1,0 +1,73 @@
+package testkit
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestValidateMessagesRequest feeds valid Anthropic Messages requests alongside
+// misordered tool_result blocks, unsigned thinking blocks, and unknown root
+// fields. Valid requests and passback unsigned thinking must pass, while
+// ordering and strict top-level violations must report their rule IDs.
+func TestValidateMessagesRequest(t *testing.T) {
+	require.NotEmpty(t, RegisteredRequestRules())
+
+	valid := []byte(`{
+		"model": "claude-sonnet-4-5",
+		"max_tokens": 4096,
+		"thinking": {"type": "enabled", "budget_tokens": 1024},
+		"tools": [{"name": "read_file", "input_schema": {"type": "object"}}],
+		"messages": [
+			{"role": "user", "content": "Read go.mod"},
+			{"role": "assistant", "content": [
+				{"type": "thinking", "thinking": "Checking file", "signature": "sig_valid"},
+				{"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "go.mod"}}
+			]},
+			{"role": "user", "content": [
+				{"type": "tool_result", "tool_use_id": "toolu_1", "content": "module example"},
+				{"type": "text", "text": "Now summarize."}
+			]}
+		]
+	}`)
+	require.Empty(t, ValidateMessagesRequest(valid, RequestValidationOptions{StrictTopLevel: true}))
+
+	// tool_result placed after text in user message violates MSG-TOOL-RESULT-ORDER.
+	badOrder := []byte(`{
+		"model": "claude-sonnet-4-5",
+		"max_tokens": 1024,
+		"messages": [
+			{"role": "user", "content": "Read"},
+			{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {}}]},
+			{"role": "user", "content": [
+				{"type": "text", "text": "First text"},
+				{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}
+			]}
+		]
+	}`)
+	v := ValidateMessagesRequest(badOrder, RequestValidationOptions{})
+	require.NotEmpty(t, v)
+	require.Equal(t, "MSG-TOOL-RESULT-ORDER", v[0].RuleID)
+
+	// Unsigned thinking block fails standard Messages but passes passback dialect.
+	unsignedThinking := []byte(`{
+		"model": "deepseek-reasoner",
+		"max_tokens": 1024,
+		"messages": [
+			{"role": "user", "content": "Read"},
+			{"role": "assistant", "content": [
+				{"type": "thinking", "thinking": "step 1"},
+				{"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {}}
+			]},
+			{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}
+		]
+	}`)
+	require.NotEmpty(t, ValidateMessagesRequest(unsignedThinking, RequestValidationOptions{}))
+	require.Empty(t, ValidateMessagesRequest(unsignedThinking, RequestValidationOptions{DialectRules: []string{"passback"}}))
+
+	// Unknown top-level field rejected under StrictTopLevel.
+	extraTop := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"unknown_param":true,"messages":[{"role":"user","content":"hi"}]}`)
+	v = ValidateMessagesRequest(extraTop, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "MSG-STRICT-TOP-LEVEL", v[0].RuleID)
+}
