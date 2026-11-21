@@ -421,6 +421,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.Contains(t, dockerfileText, "TOKENROUTER_CLIENTLAB_CONTAINER=1")
 		require.Contains(t, dockerfileText, "ENTRYPOINT")
 		require.Contains(t, dockerfileText, "USER clientlab")
+		require.Contains(t, dockerfileText, "COPY --chown=clientlab:clientlab .dockerignore ./.dockerignore")
+		require.Contains(t, dockerfileText, "COPY --chown=clientlab:clientlab tools/clientlab/Dockerfile ./tools/clientlab/Dockerfile")
 
 		repoRoot := filepath.Clean(filepath.Join(labRoot, "..", ".."))
 		dockerignoreBytes, err := os.ReadFile(filepath.Join(repoRoot, ".dockerignore"))
@@ -1812,9 +1814,10 @@ func (w *statusCapturingResponseWriter) Flush() {
 	}
 }
 
-// Hijack delegates raw TCP socket hijacking through http.NewResponseController
-// for WebSocket upgrades or simulated stream disconnects. Underlying writers
-// that do not support hijacking return http.ErrNotSupported.
+// Hijack delegates raw TCP socket hijacking to w.ResponseWriter through
+// http.NewResponseController for WebSocket upgrades and simulated mid-stream
+// disconnects. Underlying response writers that do not support hijacking
+// return http.ErrNotSupported without altering recorded status state.
 func (w *statusCapturingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return http.NewResponseController(w.ResponseWriter).Hijack()
 }

@@ -26,6 +26,8 @@ COPY --chown=clientlab:clientlab tools/clientlab/package.json tools/clientlab/pa
 USER clientlab
 RUN cd /workspace/tools/clientlab && npm ci --no-audit --no-fund
 
+COPY --chown=clientlab:clientlab .dockerignore ./.dockerignore
+COPY --chown=clientlab:clientlab tools/clientlab/Dockerfile ./tools/clientlab/Dockerfile
 COPY --chown=clientlab:clientlab tools/clientlab/templates ./tools/clientlab/templates
 COPY --chown=clientlab:clientlab plugin-sdk/go ./plugin-sdk/go
 COPY --chown=clientlab:clientlab backend ./backend
