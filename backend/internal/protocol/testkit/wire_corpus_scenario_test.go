@@ -7,22 +7,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 )
 
 // wire_corpus_scenario_test.go verifies embedded wire fixtures across corpus.go,
 // corpus_import.go, request_rules.go, request_rules_messages.go,
 // request_rules_responses.go, request_rules_chat.go, request_rules_gemini.go,
 // grammar.go, grammar_messages.go, grammar_responses.go, grammar_chat.go,
-// grammar_gemini.go, clientsim.go, and jsondiff.go. Every hand-written fixture
-// under testdata/wire/ is discovered automatically from DefaultCorpus so newly
-// added scenario batches inherit loading, secret scanning, strict request
-// validation, SSE grammar checks, and buffered response envelope verification
-// without manual test registration.
+// grammar_gemini.go, clientsim.go, clientsim_messages.go,
+// clientsim_responses.go, clientsim_chat.go, clientsim_gemini.go, and jsondiff.go.
+// Every hand-written fixture under testdata/wire/ is discovered automatically
+// from DefaultCorpus so scenario batches inherit loading, secret scanning,
+// strict request validation, SSE grammar checks, and buffered response envelope
+// verification without manual test registration.
 
 var (
 	// allWireProtocols lists the four text generation wire protocols under
@@ -89,6 +92,60 @@ var (
 		"refusal",
 	}
 
+	// batch05eFullScenarios lists Batch 0.5e scenarios that populate request,
+	// stream, and buffered response fixtures across all four wire protocols.
+	batch05eFullScenarios = []string{
+		"usage_cache",
+		"upstream_sse_quirks",
+		"empty_response",
+	}
+
+	// batch05eStreamOnlyScenarios lists Batch 0.5e mid-stream fault scenarios
+	// that populate request and SSE stream fixtures across all four wire protocols
+	// while omitting buffered JSON response slots.
+	batch05eStreamOnlyScenarios = []string{
+		"stream_truncated",
+		"stream_error_event",
+	}
+
+	// allSection55Scenarios enumerates all 33 canonical wire scenario slugs
+	// defined in section 5.5 of protocol-conversion-ir-refactor.md.
+	allSection55Scenarios = []string{
+		"text_basic",
+		"text_unicode_split",
+		"system_roles",
+		"tool_single",
+		"tool_parallel",
+		"tool_parallel_interleaved",
+		"tool_args_fragmented",
+		"tool_args_empty",
+		"tool_result_image",
+		"tool_result_error",
+		"tool_ids_missing",
+		"reasoning_summary",
+		"reasoning_tool_replay",
+		"reasoning_token_foreign",
+		"reasoning_carrier_roundtrip",
+		"reasoning_carrier_native",
+		"reasoning_encrypted_only",
+		"legacy_history",
+		"tools_custom",
+		"tools_namespace",
+		"tools_search",
+		"tools_hosted_search",
+		"image_input",
+		"document_input",
+		"structured_output",
+		"stop_sequence",
+		"max_tokens",
+		"refusal",
+		"usage_cache",
+		"stream_truncated",
+		"stream_error_event",
+		"upstream_sse_quirks",
+		"empty_response",
+	}
+
 	// validCarrierSchemes enumerates the six continuity schemes permitted inside
 	// trc1:<scheme>:<payload> envelopes under section 3.10.
 	validCarrierSchemes = []string{
@@ -109,13 +166,69 @@ var (
 		},
 	}
 
-	// expectedUpstreamQuirkStreamRules maps intentional upstream-quirk SSE wire
-	// fixtures to the exact client-grammar rule codes they must trigger so strict
-	// Law S3 validators remain unweakened while envelope errors still fail tests.
+	// expectedUpstreamQuirkStreamRules maps intentional upstream-quirk, truncated,
+	// and mid-stream error SSE wire fixtures to the exact normal-mode client
+	// grammar rule codes they must trigger so strict Law S3 validators remain
+	// unweakened while unexpected framing or envelope bugs still fail tests.
 	expectedUpstreamQuirkStreamRules = map[string][]string{
 		"wire/openai_chat_completions/stream/tool_ids_missing.sse": {
 			"empty_tool_name_delta",
 			"missing_tool_call_id",
+		},
+		"wire/anthropic_messages/stream/stream_truncated.sse": {
+			"unclosed_content_block",
+			"missing_terminal_event",
+		},
+		"wire/openai_responses/stream/stream_truncated.sse": {
+			"missing_terminal_event",
+		},
+		"wire/openai_chat_completions/stream/stream_truncated.sse": {
+			"invalid_tool_arguments_json",
+			"missing_finish_reason",
+			"missing_done_sentinel",
+		},
+		"wire/gemini_generate_content/stream/stream_truncated.sse": {
+			"missing_finish_reason",
+		},
+		"wire/anthropic_messages/stream/stream_error_event.sse": {
+			"unexpected_error_event",
+		},
+		"wire/openai_responses/stream/stream_error_event.sse": {
+			"unexpected_response_failed",
+		},
+		"wire/openai_chat_completions/stream/stream_error_event.sse": {
+			"unexpected_error_frame",
+			"missing_finish_reason",
+			"missing_done_sentinel",
+		},
+		"wire/gemini_generate_content/stream/stream_error_event.sse": {
+			"unexpected_error_frame",
+			"missing_finish_reason",
+		},
+		"wire/openai_responses/stream/upstream_sse_quirks.sse": {
+			"missing_event_type",
+			"invalid_output_index",
+			"event_before_created",
+			"missing_terminal_event",
+		},
+	}
+
+	// expectedAbnormalTruncatedStreamRules maps raw truncated upstream SSE wire
+	// fixtures to the exact grammar rule codes that must still fire under
+	// AllowAbnormal mode because silent EOF lacks a terminal error frame.
+	expectedAbnormalTruncatedStreamRules = map[string][]string{
+		"wire/anthropic_messages/stream/stream_truncated.sse": {
+			"unclosed_content_block",
+			"missing_terminal_event",
+		},
+		"wire/openai_responses/stream/stream_truncated.sse": {
+			"missing_terminal_event",
+		},
+		"wire/openai_chat_completions/stream/stream_truncated.sse": {
+			"missing_terminal_or_error",
+		},
+		"wire/gemini_generate_content/stream/stream_truncated.sse": {
+			"missing_terminal_or_error",
 		},
 	}
 )
@@ -627,6 +740,109 @@ func TestWireBatch05dScenarioCoverageAndReplay(t *testing.T) {
 			t.Run(fmt.Sprintf("replay/%s/%s", proto, scenario), func(t *testing.T) {
 				assertBatch05dNextTurnReplay(t, corpus, proto, scenario)
 			})
+		}
+	}
+}
+
+// TestWireBatch05eScenarioCoverageAndReplay exercises the final five Batch 0.5e
+// wire scenarios (usage_cache, stream_truncated, stream_error_event,
+// upstream_sse_quirks, and empty_response) across all four protocols.
+// Cache token bucket arithmetic, bidirectional AllowAbnormal SSE grammar modes,
+// raw CRLF and multiline framing quirks, empty-body envelopes, and multi-turn
+// client simulation invariants must all hold without weakening strict validators.
+func TestWireBatch05eScenarioCoverageAndReplay(t *testing.T) {
+	corpus := DefaultCorpus()
+
+	for _, scenario := range batch05eFullScenarios {
+		for _, proto := range allWireProtocols {
+			for _, kind := range []FixtureKind{FixtureRequest, FixtureStream, FixtureResponse} {
+				_ = mustSingleWireFixture(t, corpus, proto, kind, scenario)
+			}
+		}
+	}
+
+	for _, scenario := range batch05eStreamOnlyScenarios {
+		for _, proto := range allWireProtocols {
+			_ = mustSingleWireFixture(t, corpus, proto, FixtureRequest, scenario)
+			_ = mustSingleWireFixture(t, corpus, proto, FixtureStream, scenario)
+			assertNoWireFixture(t, corpus, proto, FixtureResponse, scenario)
+		}
+	}
+
+	batch05eAll := append(slices.Clone(batch05eFullScenarios), batch05eStreamOnlyScenarios...)
+	for _, scenario := range batch05eAll {
+		req := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, scenario)
+		v := ValidateGeminiRequest(req.Data, RequestValidationOptions{
+			DialectRules: []string{"gemini-signature", "antigravity-schema"},
+		})
+		require.Empty(t, v, "gemini dialect violations in %s: %v", req.Path, v)
+	}
+
+	assertBatch05eUsageCacheContracts(t, corpus)
+	assertBatch05eAbnormalStreamModes(t, corpus)
+	assertBatch05eUpstreamSSEQuirks(t, corpus)
+	assertBatch05eEmptyResponseContracts(t, corpus)
+}
+
+// TestWireSection55ScenarioCatalogComplete asserts that all 33 canonical
+// scenarios from section 5.5 of protocol-conversion-ir-refactor.md are present
+// on disk under testdata/wire/ with no missing or unrecognized scenario slugs.
+// Every scenario must supply both client request and SSE stream fixtures, and
+// all non-fault scenarios must also supply buffered response fixtures.
+func TestWireSection55ScenarioCatalogComplete(t *testing.T) {
+	require.Len(t, allSection55Scenarios, 33, "section 5.5 defines exactly 33 canonical scenario slugs")
+
+	wantSet := make(map[string]bool, len(allSection55Scenarios))
+	for _, slug := range allSection55Scenarios {
+		require.False(t, wantSet[slug], "duplicate scenario slug %q in allSection55Scenarios", slug)
+		wantSet[slug] = true
+	}
+
+	corpus := DefaultCorpus()
+	allWire, err := corpus.QueryFixtures(FixtureQuery{Source: SourceWire})
+	require.NoError(t, err)
+	require.NotEmpty(t, allWire)
+
+	seenScenarios := make(map[string]bool, len(allSection55Scenarios))
+	seenProtocols := make(map[protocol.ProtocolID]bool, len(allWireProtocols))
+	byScenarioKind := make(map[string]map[FixtureKind]int, len(allSection55Scenarios))
+
+	for _, fix := range allWire {
+		require.True(t, wantSet[fix.Scenario], "unrecognized scenario %q in %s", fix.Scenario, fix.Path)
+		require.Contains(t, allWireProtocols, fix.Protocol, "unexpected wire protocol %q in %s", fix.Protocol, fix.Path)
+		seenScenarios[fix.Scenario] = true
+		seenProtocols[fix.Protocol] = true
+
+		kinds := byScenarioKind[fix.Scenario]
+		if kinds == nil {
+			kinds = make(map[FixtureKind]int, 3)
+			byScenarioKind[fix.Scenario] = kinds
+		}
+		kinds[fix.Kind]++
+	}
+
+	for _, proto := range allWireProtocols {
+		require.True(t, seenProtocols[proto], "missing wire protocol directory for %s", proto)
+	}
+
+	gotSorted := make([]string, 0, len(seenScenarios))
+	for slug := range seenScenarios {
+		gotSorted = append(gotSorted, slug)
+	}
+	slices.Sort(gotSorted)
+
+	wantSorted := slices.Clone(allSection55Scenarios)
+	slices.Sort(wantSorted)
+	require.Equal(t, wantSorted, gotSorted, "on-disk testdata/wire/ scenario set must match all 33 section 5.5 scenarios")
+
+	for _, slug := range allSection55Scenarios {
+		kinds := byScenarioKind[slug]
+		require.Positive(t, kinds[FixtureRequest], "scenario %q must populate at least one request fixture", slug)
+		require.Positive(t, kinds[FixtureStream], "scenario %q must populate at least one stream fixture", slug)
+		if slices.Contains(batch05eStreamOnlyScenarios, slug) {
+			require.Zero(t, kinds[FixtureResponse], "mid-stream fault scenario %q must omit buffered response fixtures", slug)
+		} else {
+			require.Positive(t, kinds[FixtureResponse], "scenario %q must populate at least one buffered response fixture", slug)
 		}
 	}
 }
@@ -1233,6 +1449,366 @@ func assertBatch05dNextTurnReplay(t *testing.T, corpus *Corpus, proto protocol.P
 	}
 	require.Empty(t, ValidateRequestRules(proto, nextFromStream, opts))
 	require.Empty(t, ValidateRequestRules(proto, nextFromResp, opts))
+}
+
+// assertBatch05eUsageCacheContracts verifies prompt cache request controls,
+// disjoint versus inclusive input token bucket totals, 5m/1h and 30m/12h TTL
+// breakdowns, sparse tail usage frames, and next-turn replay equivalence on
+// usage_cache across all four wire protocols.
+func assertBatch05eUsageCacheContracts(t *testing.T, corpus *Corpus) {
+	t.Helper()
+	const (
+		wantFreshInput = int64(120)
+		wantCacheRead  = int64(640)
+		wantCacheWrite = int64(300)
+		wantShortTTL   = int64(180)
+		wantLongTTL    = int64(120)
+		wantOutput     = int64(28)
+		wantInclusive  = wantFreshInput + wantCacheRead + wantCacheWrite
+	)
+
+	// Anthropic Messages: disjoint input_tokens, 5m/1h cache_creation, speed:"fast",
+	// and sparse output-only message_delta usage.
+	msgReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureRequest, "usage_cache").Data)
+	require.NoError(t, err)
+	msgSpeed, _, _ := nodeStringField(msgReq, "speed")
+	require.Equal(t, "fast", msgSpeed)
+	msgSys, _, _ := nodeArrayField(msgReq, "system")
+	require.Len(t, msgSys, 2)
+	cc0, _, _ := nodeObjectField(msgSys[0].objVal, "cache_control")
+	ttl0, _, _ := nodeStringField(cc0, "ttl")
+	require.Equal(t, "1h", ttl0)
+	cc1, _, _ := nodeObjectField(msgSys[1].objVal, "cache_control")
+	ttl1, _, _ := nodeStringField(cc1, "ttl")
+	require.Equal(t, "5m", ttl1)
+
+	msgStream := mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureStream, "usage_cache")
+	msgFrames, err := msgStream.Frames()
+	require.NoError(t, err)
+	msgDeltaObj, err := parseFrameJSONObject(msgFrames[len(msgFrames)-2].Data)
+	require.NoError(t, err)
+	msgDeltaUsage, _, _ := nodeObjectField(msgDeltaObj, "usage")
+	_, deltaHasInput := msgDeltaUsage["input_tokens"]
+	require.False(t, deltaHasInput, "Messages usage_cache message_delta must exercise sparse output-only usage merge")
+
+	msgResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureResponse, "usage_cache").Data)
+	require.NoError(t, err)
+	msgUsage, _, _ := nodeObjectField(msgResp, "usage")
+	msgIn, _, _ := nodeIntField(msgUsage, "input_tokens")
+	msgRead, _, _ := nodeIntField(msgUsage, "cache_read_input_tokens")
+	msgWrite, _, _ := nodeIntField(msgUsage, "cache_creation_input_tokens")
+	msgOut, _, _ := nodeIntField(msgUsage, "output_tokens")
+	msgRespSpeed, _, _ := nodeStringField(msgUsage, "speed")
+	msgCC, _, _ := nodeObjectField(msgUsage, "cache_creation")
+	msg5m, _, _ := nodeIntField(msgCC, "ephemeral_5m_input_tokens")
+	msg1h, _, _ := nodeIntField(msgCC, "ephemeral_1h_input_tokens")
+	require.Equal(t, wantFreshInput, msgIn)
+	require.Equal(t, wantCacheRead, msgRead)
+	require.Equal(t, wantCacheWrite, msgWrite)
+	require.Equal(t, wantShortTTL, msg5m)
+	require.Equal(t, wantLongTTL, msg1h)
+	require.Equal(t, wantOutput, msgOut)
+	require.Equal(t, "fast", msgRespSpeed)
+
+	// OpenAI Responses: inclusive input_tokens and 30m/12h cache_write_tokens_details.
+	rspResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureResponse, "usage_cache").Data)
+	require.NoError(t, err)
+	rspTier, _, _ := nodeStringField(rspResp, "service_tier")
+	require.Equal(t, "priority", rspTier)
+	rspUsage, _, _ := nodeObjectField(rspResp, "usage")
+	rspIn, _, _ := nodeIntField(rspUsage, "input_tokens")
+	rspOut, _, _ := nodeIntField(rspUsage, "output_tokens")
+	rspTot, _, _ := nodeIntField(rspUsage, "total_tokens")
+	rspInDet, _, _ := nodeObjectField(rspUsage, "input_tokens_details")
+	rspCached, _, _ := nodeIntField(rspInDet, "cached_tokens")
+	rspCW, _, _ := nodeIntField(rspInDet, "cache_write_tokens")
+	rspCWDet, _, _ := nodeObjectField(rspInDet, "cache_write_tokens_details")
+	rsp30m, _, _ := nodeIntField(rspCWDet, "ttl_30m_tokens")
+	rsp12h, _, _ := nodeIntField(rspCWDet, "ttl_12h_tokens")
+	require.Equal(t, wantInclusive, rspIn)
+	require.Equal(t, wantCacheRead, rspCached)
+	require.Equal(t, wantCacheWrite, rspCW)
+	require.Equal(t, wantShortTTL, rsp30m)
+	require.Equal(t, wantLongTTL, rsp12h)
+	require.Equal(t, wantOutput, rspOut)
+	require.Equal(t, wantInclusive+wantOutput, rspTot)
+
+	// OpenAI Chat Completions: inclusive prompt_tokens plus audio and prediction details.
+	chatResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureResponse, "usage_cache").Data)
+	require.NoError(t, err)
+	chatUsage, _, _ := nodeObjectField(chatResp, "usage")
+	chatPrompt, _, _ := nodeIntField(chatUsage, "prompt_tokens")
+	chatComp, _, _ := nodeIntField(chatUsage, "completion_tokens")
+	chatTot, _, _ := nodeIntField(chatUsage, "total_tokens")
+	chatPDet, _, _ := nodeObjectField(chatUsage, "prompt_tokens_details")
+	chatCached, _, _ := nodeIntField(chatPDet, "cached_tokens")
+	chatCW, _, _ := nodeIntField(chatPDet, "cache_write_tokens")
+	chatCDet, _, _ := nodeObjectField(chatUsage, "completion_tokens_details")
+	chatAccPred, _, _ := nodeIntField(chatCDet, "accepted_prediction_tokens")
+	chatRejPred, _, _ := nodeIntField(chatCDet, "rejected_prediction_tokens")
+	require.Equal(t, wantInclusive, chatPrompt)
+	require.Equal(t, wantCacheRead, chatCached)
+	require.Equal(t, wantCacheWrite, chatCW)
+	require.Equal(t, wantOutput, chatComp)
+	require.Equal(t, wantInclusive+wantOutput, chatTot)
+	require.Equal(t, int64(4), chatAccPred)
+	require.Equal(t, int64(2), chatRejPred)
+
+	// Gemini GenerateContent: promptTokenCount includes cachedContentTokenCount,
+	// and stream ends with a post-finish usageMetadata-only tail frame.
+	gemStream := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureStream, "usage_cache")
+	gemFrames, err := gemStream.Frames()
+	require.NoError(t, err)
+	require.Len(t, gemFrames, 4)
+	gemTailObj, err := parseFrameJSONObject(gemFrames[len(gemFrames)-1].Data)
+	require.NoError(t, err)
+	_, tailHasCandidates := gemTailObj["candidates"]
+	require.False(t, tailHasCandidates, "Gemini usage_cache final frame must exercise usageMetadata-only tail window")
+
+	gemResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureResponse, "usage_cache").Data)
+	require.NoError(t, err)
+	gemUM, _, _ := nodeObjectField(gemResp, "usageMetadata")
+	gemPrompt, _, _ := nodeIntField(gemUM, "promptTokenCount")
+	gemCached, _, _ := nodeIntField(gemUM, "cachedContentTokenCount")
+	gemCand, _, _ := nodeIntField(gemUM, "candidatesTokenCount")
+	require.Equal(t, wantFreshInput+wantCacheRead, gemPrompt)
+	require.Equal(t, wantCacheRead, gemCached)
+	require.Equal(t, wantOutput, gemCand)
+
+	for _, proto := range allWireProtocols {
+		t.Run(fmt.Sprintf("replay/%s/usage_cache", proto), func(t *testing.T) {
+			assertBatch05dNextTurnReplay(t, corpus, proto, "usage_cache")
+		})
+	}
+}
+
+// assertBatch05eAbnormalStreamModes enforces bidirectional GrammarOptions
+// checks on stream_error_event and stream_truncated across all four protocols.
+// Mid-stream error events must fail normal completion mode and pass
+// AllowAbnormal mode with zero violations, whereas silent EOF truncations must
+// fail both normal and AllowAbnormal modes.
+func assertBatch05eAbnormalStreamModes(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	for _, proto := range allWireProtocols {
+		errFix := mustSingleWireFixture(t, corpus, proto, FixtureStream, "stream_error_event")
+		errFrames, err := errFix.Frames()
+		require.NoError(t, err)
+		assertOneByteSSEFraming(t, errFix.Path, errFix.Data, errFrames)
+
+		normalViolations := ValidateStreamGrammar(proto, errFrames, GrammarOptions{AllowAbnormal: false})
+		assertWireStreamViolations(t, errFix.Path, normalViolations)
+
+		abnormalViolations := ValidateStreamGrammar(proto, errFrames, GrammarOptions{AllowAbnormal: true})
+		require.Empty(t, abnormalViolations, "%s must pass ValidateStreamGrammar under AllowAbnormal=true", errFix.Path)
+
+		truncFix := mustSingleWireFixture(t, corpus, proto, FixtureStream, "stream_truncated")
+		truncFrames, err := truncFix.Frames()
+		require.NoError(t, err)
+		assertOneByteSSEFraming(t, truncFix.Path, truncFix.Data, truncFrames)
+
+		truncNormal := ValidateStreamGrammar(proto, truncFrames, GrammarOptions{AllowAbnormal: false})
+		assertWireStreamViolations(t, truncFix.Path, truncNormal)
+
+		truncAbnormal := ValidateStreamGrammar(proto, truncFrames, GrammarOptions{AllowAbnormal: true})
+		wantAbnRules, ok := expectedAbnormalTruncatedStreamRules[truncFix.Path]
+		require.True(t, ok, "missing expectedAbnormalTruncatedStreamRules entry for %s", truncFix.Path)
+		require.NotEmpty(t, truncAbnormal, "silent EOF truncation in %s must still fail AllowAbnormal=true", truncFix.Path)
+		seen := make(map[string]bool, len(truncAbnormal))
+		for _, v := range truncAbnormal {
+			require.Contains(t, wantAbnRules, v.Rule, "unexpected AllowAbnormal violation in %s: %s", truncFix.Path, v.String())
+			seen[v.Rule] = true
+		}
+		for _, want := range wantAbnRules {
+			require.True(t, seen[want], "%s under AllowAbnormal=true did not trigger expected rule %q", truncFix.Path, want)
+		}
+	}
+}
+
+// assertBatch05eUpstreamSSEQuirks verifies that raw byte-level SSE framing
+// quirks (CRLF line endings, trailing spaces, comment lines, multiline data
+// payloads, missing final blank delimiters, UTF-8 BOM, data-only headers,
+// Responses lifecycle variants, and Gemini cumulative replays) remain intact on
+// disk and normalize cleanly across sse.Reader and client replay simulators.
+func assertBatch05eUpstreamSSEQuirks(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	for _, proto := range allWireProtocols {
+		fix := mustSingleWireFixture(t, corpus, proto, FixtureStream, "upstream_sse_quirks")
+		require.True(t, bytes.Contains(fix.Data, []byte("\r\n")), "%s must retain CRLF line endings via .gitattributes", fix.Path)
+		require.True(t, bytes.Contains(fix.Data, []byte("  \r\n")), "%s must retain trailing horizontal spaces before CRLF", fix.Path)
+		require.True(t, bytes.Contains(fix.Data, []byte(": ")), "%s must include an SSE comment line", fix.Path)
+		lastByte := fix.Data[len(fix.Data)-1]
+		require.NotEqual(t, byte('\n'), lastByte, "%s must omit a trailing LF at EOF", fix.Path)
+		require.NotEqual(t, byte('\r'), lastByte, "%s must omit a trailing CR at EOF", fix.Path)
+
+		frames, err := fix.Frames()
+		require.NoError(t, err)
+		assertOneByteSSEFraming(t, fix.Path, fix.Data, frames)
+	}
+
+	// Messages: every frame is data-only (empty Event header) and includes ping.
+	msgStream := mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureStream, "upstream_sse_quirks")
+	msgFrames, err := msgStream.Frames()
+	require.NoError(t, err)
+	sawPing := false
+	for _, f := range msgFrames {
+		require.Empty(t, f.Event, "Messages upstream_sse_quirks must omit event: headers (22235a63c)")
+		if bytes.Contains(f.Data, []byte(`"type":"ping"`)) {
+			sawPing = true
+		}
+	}
+	require.True(t, sawPing, "Messages upstream_sse_quirks must include a ping frame")
+
+	// Responses: bare response.created, output_item.done without added, and response.done with empty output.
+	rspStream := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureStream, "upstream_sse_quirks")
+	rspFrames, err := rspStream.Frames()
+	require.NoError(t, err)
+	require.Len(t, rspFrames, 3)
+	require.Equal(t, "response.created", rspFrames[0].Event)
+	require.Empty(t, rspFrames[1].Event)
+	require.Equal(t, "response.done", rspFrames[2].Event)
+
+	// Chat Completions: leading UTF-8 BOM, id/retry fields, delta.reasoning alias, and bare data: [DONE] EOF.
+	chatStream := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureStream, "upstream_sse_quirks")
+	require.True(t, bytes.HasPrefix(chatStream.Data, []byte{0xEF, 0xBB, 0xBF}), "Chat upstream_sse_quirks must start with UTF-8 BOM")
+	require.True(t, bytes.HasSuffix(chatStream.Data, []byte("data: [DONE]")), "Chat upstream_sse_quirks must end with unterminated data: [DONE]")
+	require.True(t, bytes.Contains(chatStream.Data, []byte(`"reasoning":`)), "Chat upstream_sse_quirks must exercise delta.reasoning alias")
+
+	// Gemini: cumulative text extension (frame 0 -> frame 1) and cumulative tool batch replay (frame 2 -> frame 3).
+	gemStream := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureStream, "upstream_sse_quirks")
+	gemFrames, err := gemStream.Frames()
+	require.NoError(t, err)
+	require.Len(t, gemFrames, 4)
+	require.True(t, bytes.Contains(gemFrames[0].Data, []byte(`"Normalized quirky upstream SSE "`)))
+	require.True(t, bytes.Contains(gemFrames[1].Data, []byte(`"Normalized quirky upstream SSE frames cleanly."`)))
+	require.Equal(t, 1, bytes.Count(gemFrames[2].Data, []byte(`"functionCall"`)))
+	require.Equal(t, 2, bytes.Count(gemFrames[3].Data, []byte(`"functionCall"`)))
+	require.True(t, bytes.Contains(gemFrames[3].Data, []byte(`"call_gem_quirk_1"`)))
+	require.True(t, bytes.Contains(gemFrames[3].Data, []byte(`"call_gem_quirk_2"`)))
+
+	// Messages, Responses, and Chat fold stream and buffered response identically;
+	// Gemini buffered response replays cleanly under strict step-signature and schema dialects.
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+	} {
+		t.Run(fmt.Sprintf("replay/%s/upstream_sse_quirks", proto), func(t *testing.T) {
+			assertBatch05dNextTurnReplay(t, corpus, proto, "upstream_sse_quirks")
+		})
+	}
+
+	gemReq := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, "upstream_sse_quirks")
+	gemResp := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureResponse, "upstream_sse_quirks")
+	gemNext, err := SimulateNextTurn(protocol.ProtocolGeminiGenerateContent, TurnInput{
+		PrevRequest:              gemReq.Data,
+		ResponseBody:             gemResp.Data,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "Continue.",
+	})
+	require.NoError(t, err)
+	require.Empty(t, ValidateGeminiRequest(gemNext, RequestValidationOptions{
+		StrictTopLevel: true,
+		DialectRules:   []string{"gemini-signature", "antigravity-schema"},
+	}))
+}
+
+// assertBatch05eEmptyResponseContracts verifies zero-content stream and
+// buffered response shapes across all four protocols alongside protocol-specific
+// empty-turn replay rules in SimulateNextTurn and ValidateRequestRules.
+func assertBatch05eEmptyResponseContracts(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	msgResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureResponse, "empty_response").Data)
+	require.NoError(t, err)
+	msgBlocks, hasMB, okMB := nodeArrayField(msgResp, "content")
+	require.True(t, hasMB && okMB && len(msgBlocks) == 0)
+
+	rspResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureResponse, "empty_response").Data)
+	require.NoError(t, err)
+	rspOut, hasRO, okRO := nodeArrayField(rspResp, "output")
+	require.True(t, hasRO && okRO && len(rspOut) == 0)
+
+	chatResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureResponse, "empty_response").Data)
+	require.NoError(t, err)
+	chatChoices, _, _ := nodeArrayField(chatResp, "choices")
+	chatMsg, _, _ := nodeObjectField(chatChoices[0].objVal, "message")
+	chatContent, hasCC, okCC := nodeStringField(chatMsg, "content")
+	require.True(t, hasCC && okCC && chatContent == "")
+
+	gemResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureResponse, "empty_response").Data)
+	require.NoError(t, err)
+	gemCands, _, _ := nodeArrayField(gemResp, "candidates")
+	gemCnt, _, _ := nodeObjectField(gemCands[0].objVal, "content")
+	gemParts, hasGP, okGP := nodeArrayField(gemCnt, "parts")
+	require.True(t, hasGP && okGP && len(gemParts) == 0)
+
+	// Responses folds empty output[] from both stream and buffered response cleanly.
+	assertBatch05dNextTurnReplay(t, corpus, protocol.ProtocolOpenAIResponses, "empty_response")
+
+	// Chat folds empty content:"" identically from stream and buffered response,
+	// and strict request validation flags the empty historical assistant turn.
+	chatReq := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureRequest, "empty_response")
+	chatStream := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureStream, "empty_response")
+	chatRespFix := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureResponse, "empty_response")
+	chatFrames, err := chatStream.Frames()
+	require.NoError(t, err)
+	chatNextStream, err := SimulateNextTurn(protocol.ProtocolOpenAIChatCompletions, TurnInput{
+		PrevRequest:      chatReq.Data,
+		ResponseFrames:   chatFrames,
+		FollowUpUserText: "Continue.",
+	})
+	require.NoError(t, err)
+	chatNextResp, err := SimulateNextTurn(protocol.ProtocolOpenAIChatCompletions, TurnInput{
+		PrevRequest:      chatReq.Data,
+		ResponseBody:     chatRespFix.Data,
+		FollowUpUserText: "Continue.",
+	})
+	require.NoError(t, err)
+	chatDiffs, err := JSONDiff(chatNextStream, chatNextResp)
+	require.NoError(t, err)
+	require.Empty(t, chatDiffs)
+	chatEmptyViolations := ValidateChatRequest(chatNextStream, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, chatEmptyViolations, 1)
+	require.Equal(t, "CHAT-ASSISTANT-BODY", chatEmptyViolations[0].RuleID)
+
+	// Messages and Gemini reject appending a zero-part assistant turn into history.
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolGeminiGenerateContent,
+	} {
+		reqFix := mustSingleWireFixture(t, corpus, proto, FixtureRequest, "empty_response")
+		streamFix := mustSingleWireFixture(t, corpus, proto, FixtureStream, "empty_response")
+		respFix := mustSingleWireFixture(t, corpus, proto, FixtureResponse, "empty_response")
+		frames, frameErr := streamFix.Frames()
+		require.NoError(t, frameErr)
+		_, streamSimErr := SimulateNextTurn(proto, TurnInput{
+			PrevRequest:      reqFix.Data,
+			ResponseFrames:   frames,
+			FollowUpUserText: "Continue.",
+		})
+		require.Error(t, streamSimErr, "%s SimulateNextTurn must reject empty streamed assistant turns", proto)
+		_, respSimErr := SimulateNextTurn(proto, TurnInput{
+			PrevRequest:      reqFix.Data,
+			ResponseBody:     respFix.Data,
+			FollowUpUserText: "Continue.",
+		})
+		require.Error(t, respSimErr, "%s SimulateNextTurn must reject empty buffered assistant turns", proto)
+	}
+}
+
+// assertOneByteSSEFraming feeds raw byte-by-byte through sse.NewReader and
+// verifies that every emitted Frame matches wantFrames identically.
+func assertOneByteSSEFraming(t *testing.T, fixturePath string, raw []byte, wantFrames []sse.Frame) {
+	t.Helper()
+	rd := sse.NewReader(iotest.OneByteReader(bytes.NewReader(raw)))
+	var got []sse.Frame
+	for rd.Scan() {
+		got = append(got, rd.Frame())
+	}
+	require.NoError(t, rd.Err(), "one-byte SSE scan failed for %s", fixturePath)
+	require.Equal(t, wantFrames, got, "one-byte SSE scan produced different frames for %s", fixturePath)
 }
 
 // collectWireTokenStrings extracts protocol continuity token strings in scan
