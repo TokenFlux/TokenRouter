@@ -1,0 +1,115 @@
+# protocol-lab.yml runs the T6 client laboratory scenarios against the in-process
+# gateway and scripted fake upstreams. Pull requests touching protocol, gateway,
+# upstream, or laboratory paths run the locked CLI versions, while nightly and
+# manual runs also exercise unpinned client releases without blocking merges.
+name: Protocol Lab
+
+on:
+  pull_request:
+    paths:
+      - 'backend/internal/protocol/**'
+      - 'backend/internal/gateway/**'
+      - 'backend/internal/upstream/**'
+      - 'backend/internal/app/*lab*'
+      - 'tools/clientlab/**'
+      - '.github/workflows/protocol-lab.yml'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      codex_version:
+        description: 'Optional @openai/codex version or dist-tag for latest job (defaults to latest; use pinned for lockfile)'
+        required: false
+        type: string
+        default: ''
+      claude_code_version:
+        description: 'Optional @anthropic-ai/claude-code version or dist-tag for latest job (defaults to latest; use pinned for lockfile)'
+        required: false
+        type: string
+        default: ''
+      pi_version:
+        description: 'Optional @earendil-works/pi-coding-agent version or dist-tag for latest job (defaults to latest; use pinned for lockfile)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Superseded pull-request commits cancel unfinished laboratory runs on the same ref.
+concurrency:
+  group: protocol-lab-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pinned:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-go
+        with:
+          group: test
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tools/clientlab/package-lock.json
+      - run: make test-clientlab
+
+  latest:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Upstream CLI releases can introduce breaking wire or flag changes overnight,
+    # so this canary surfaces incompatibilities without failing merge checks.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-go
+        with:
+          group: test
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tools/clientlab/package-lock.json
+      - name: Install unpinned CLI clients
+        working-directory: tools/clientlab
+        env:
+          CODEX_VERSION: ${{ inputs.codex_version || 'latest' }}
+          CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || 'latest' }}
+          PI_VERSION: ${{ inputs.pi_version || 'latest' }}
+        run: |
+          validate_spec() {
+            case "$1" in
+              *[!A-Za-z0-9._+-]*|'')
+                echo "Invalid npm version or dist-tag: $1" >&2
+                exit 1
+                ;;
+            esac
+          }
+          npm ci --no-audit --no-fund
+          PKGS=()
+          if [ "$CODEX_VERSION" != "pinned" ]; then
+            validate_spec "$CODEX_VERSION"
+            PKGS+=("@openai/codex@$CODEX_VERSION")
+          fi
+          if [ "$CLAUDE_CODE_VERSION" != "pinned" ]; then
+            validate_spec "$CLAUDE_CODE_VERSION"
+            PKGS+=("@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION")
+          fi
+          if [ "$PI_VERSION" != "pinned" ]; then
+            validate_spec "$PI_VERSION"
+            PKGS+=("@earendil-works/pi-coding-agent@$PI_VERSION")
+          fi
+          if [ "${#PKGS[@]}" -gt 0 ]; then
+            npm install --no-save --no-package-lock --no-audit --no-fund "${PKGS[@]}"
+          fi
+          ./node_modules/.bin/codex --version
+          ./node_modules/.bin/claude --version
+          ./node_modules/.bin/pi --version
+      - name: Run client laboratory scenarios
+        env:
+          TOKENROUTER_CLIENTLAB: '1'
+        run: go -C backend test ./internal/app -run '^TestClientLab' -count=1 -timeout 30m -v
