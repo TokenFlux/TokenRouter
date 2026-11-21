@@ -27,10 +27,16 @@ import (
 // protocol_lab_scenario_test.go exercises gateway HTTP route registration,
 // protocol selection, streaming conversion wrappers, pre-first-byte failover,
 // mid-stream disconnects, client error envelopes, usage settlement, and
-// multi-turn provider switching over the assembled Gin gateway router. Rather
-// than driving conversion packages in isolation, these scenarios send real HTTP
-// requests through middleware, admission, attempt loops, and completion
-// recorders so transport-level framing and accounting bugs surface together.
+// multi-turn provider switching across http_routes.go, gateway_middleware.go,
+// gateway_selection.go, gateway_openai_text_http.go,
+// gateway_openai_text_execution.go, gateway_openai_attempts.go,
+// gateway_response_output.go, gateway_messages_http.go,
+// gateway_messages_execution.go, gateway_message_attempts.go,
+// gateway_google.go, qoder_runtime.go, gateway_count_tokens.go,
+// gateway_openai_tokens.go, and gateway_models.go. Sending real HTTP requests
+// through middleware, admission, attempt loops, and completion recorders
+// surfaces transport-level framing and accounting bugs alongside pure
+// protocol conversion behavior.
 //
 // Each subtest pairs newProtocolLabRouter with local mockupstream HTTP servers
 // so httpclient.UpstreamPool sockets, DownstreamSSEKeepalive heartbeats, strict
@@ -250,11 +256,20 @@ type clientObservedUsage struct {
 	output        int  // output tokens including reasoning
 }
 
-// labFatalRecorder intercepts tb.Fatalf calls in negative guard assertions.
+// labFatalRecorder intercepts tb.Fatal and tb.Fatalf calls in negative guard assertions.
 type labFatalRecorder struct {
-	testing.TB
-	failed  bool   // whether Fatalf or Fatal was invoked
-	message string // formatted fatal message
+	testing.TB        // embedded test handle for Helper and unused methods
+	failed     bool   // whether Fatal or Fatalf was invoked
+	message    string // formatted fatal message
+}
+
+// Fatal records the joined failure arguments on r and unwinds the guarded call
+// frame by panicking with r. Callers recover r at their boundary so negative
+// guard tests can assert fatal messages without aborting the outer test.
+func (r *labFatalRecorder) Fatal(args ...any) {
+	r.failed = true
+	r.message = fmt.Sprint(args...)
+	panic(r)
 }
 
 // Fatalf records the formatted failure message on r and unwinds the guarded
@@ -514,6 +529,78 @@ func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
 		require.True(t, hasClientErrorEnvelope(protocol.ProtocolGeminiGenerateContent, gemBody), string(gemBody))
 		require.Empty(t, mockH.Requests())
 	})
+
+	t.Run("provider health cooldown persists across requests and resets on SetProviders", func(t *testing.T) {
+		primaryH := mockupstream.New(testkit.Script{
+			Name:    "primary_healthy_when_called",
+			Default: testkit.Reply{Raw: "wire/openai_responses/stream/text_basic.sse"},
+		})
+		secondaryH := mockupstream.New(testkit.Script{
+			Name:    "secondary_healthy",
+			Default: testkit.Reply{Raw: "wire/openai_responses/stream/text_basic.sse"},
+		})
+		primarySrv := httptest.NewServer(primaryH)
+		t.Cleanup(primarySrv.Close)
+		secondarySrv := httptest.NewServer(secondaryH)
+		t.Cleanup(secondarySrv.Close)
+
+		specs := []labProvider{
+			{
+				ID:               1,
+				Platform:         capability.PlatformOpenAI,
+				Type:             capability.ProviderTypeAPIKey,
+				BaseURL:          primarySrv.URL,
+				Models:           []string{"gpt-5"},
+				EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				Priority:         0,
+			},
+			{
+				ID:               2,
+				Platform:         capability.PlatformOpenAI,
+				Type:             capability.ProviderTypeAPIKey,
+				BaseURL:          secondarySrv.URL,
+				Models:           []string{"gpt-5"},
+				EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				Priority:         1,
+			},
+		}
+		lab := newProtocolLabRouter(t, labOptions{Providers: specs})
+		gwSrv := httptest.NewServer(lab)
+		t.Cleanup(gwSrv.Close)
+
+		// Mark Provider 1 rate-limited and verify selection skips it immediately.
+		require.NoError(t, lab.providers.SetRateLimited(t.Context(), 1, time.Now().Add(time.Hour)))
+		status1, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","input":"first","stream":true}`))
+		require.Equal(t, http.StatusOK, status1)
+		require.Empty(t, primaryH.Requests())
+		require.Len(t, secondaryH.Requests(), 1)
+
+		// SetProviders rebuilds fresh records so Provider 1 resumes scheduling.
+		lab.SetProviders(t, specs)
+		status2, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","input":"second","stream":true}`))
+		require.Equal(t, http.StatusOK, status2)
+		require.Len(t, primaryH.Requests(), 1)
+
+		// Shared OpenAI RuntimeBlockState skips blocked Provider 1 until SetProviders clears it.
+		lab.blocks.Block(1, time.Now().Add(time.Hour), "lab-runtime-block")
+		status3, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","input":"third","stream":true}`))
+		require.Equal(t, http.StatusOK, status3)
+		require.Len(t, primaryH.Requests(), 1)
+		require.Len(t, secondaryH.Requests(), 2)
+
+		lab.SetProviders(t, specs)
+		status4, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","input":"fourth","stream":true}`))
+		require.Equal(t, http.StatusOK, status4)
+		require.Len(t, primaryH.Requests(), 2)
+
+		// Verify Gemini thoughtSignature carrier and foreign-token detectors.
+		gemSpec := findLabProviderKind("gemini")
+		require.True(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"trc1:gemini:abc"}]}]}`)))
+		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, []byte(`{"contents":[{"role":"user","parts":[{"text":"trc1:literal"}]}]}`)))
+		require.True(t, hasLeakedForeignReplayToken(gemSpec, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"EqQBCgIIAxgB"}]}]}`)))
+		require.True(t, hasLeakedForeignReplayToken(gemSpec, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"gAAAAABn1234"}]}]}`)))
+		require.False(t, hasLeakedForeignReplayToken(gemSpec, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"CpEBCgIIAxgB"}]}]}`)))
+	})
 }
 
 // TestProtocolLabLegacyGatewayMatrixBaseline runs the T5 gateway route matrix
@@ -590,9 +677,9 @@ func activeLabRouteCombos() []labRouteCombo {
 	return out
 }
 
-// findLabProviderKind looks up a labProviderKindSpec by its kind slug in
-// protocolLabProviders. Unknown kind identifiers panic immediately as a test
-// wiring bug.
+// findLabProviderKind looks up and returns the labProviderKindSpec matching
+// kind inside protocolLabProviders. Passing an unrecognized kind slug panics
+// immediately because all T5 provider archetypes are statically registered.
 func findLabProviderKind(kind string) labProviderKindSpec {
 	for _, p := range protocolLabProviders {
 		if p.kind == kind {
@@ -808,10 +895,10 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 	return baseStream, baseUsage
 }
 
-// runLabPreByteFailoverCell verifies that when Provider 1 fails before writing
-// any semantic output, the gateway switches to Provider 2 and delivers a clean
-// client stream with no leaked bytes from Provider 1 and one settled UsageLog
-// attributed to Provider 2.
+// runLabPreByteFailoverCell executes a two-provider failover exchange where
+// Provider 1 fails before writing any semantic output. The gateway must switch
+// to Provider 2, deliver a valid client SSE stream with zero leaked bytes from
+// Provider 1, and settle exactly one UsageLog attributed to Provider 2.
 func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -917,10 +1004,10 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 	return entry
 }
 
-// runLabMidstreamDisconnectCell verifies that when Provider 1 disconnects after
-// emitting initial usage and partial semantic text, the gateway does not switch
-// to Provider 2, emits a client-protocol terminal error frame, and still settles
-// the observed partial usage.
+// runLabMidstreamDisconnectCell truncates Provider 1's SSE stream after it
+// emits initial usage and partial semantic text. Because bytes were already
+// committed downstream, the gateway must not contact Provider 2, must append a
+// client-protocol terminal error frame, and must still settle observed partial usage.
 func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1284,9 +1371,10 @@ func validationOptionsForLabCombo(combo labRouteCombo, clientBody []byte) testki
 	return validationOptionsForProvider(combo.provider, clientBody)
 }
 
-// validationOptionsForProvider clones prov.validation and activates
-// deepseek-thinking on Chat upstreams whenever clientBody requests reasoning.
-// Cloning DialectRules keeps prov.validation immutable across subtests.
+// validationOptionsForProvider returns a copy of prov.validation with a cloned
+// DialectRules slice and appends the deepseek-thinking dialect rule for Chat
+// upstreams whenever clientBody enables reasoning. Cloning DialectRules keeps
+// the shared prov.validation slice immutable across concurrent or sequential subtests.
 func validationOptionsForProvider(prov labProviderKindSpec, clientBody []byte) testkit.RequestValidationOptions {
 	opts := prov.validation
 	opts.DialectRules = slices.Clone(prov.validation.DialectRules)
@@ -1593,9 +1681,10 @@ func extractClientStreamUsage(clientProto protocol.ProtocolID, frames []sse.Fram
 	return out
 }
 
-// extractAnthropicUsageCacheWrite resolves aggregate cache creation tokens from
-// an Anthropic usage JSON object. When cache_creation_input_tokens is zero or
-// absent, it sums ephemeral_5m_input_tokens and ephemeral_1h_input_tokens.
+// extractAnthropicUsageCacheWrite resolves aggregate cache creation input
+// tokens from an Anthropic usage JSON object u. When cache_creation_input_tokens
+// is absent or nonpositive, it falls back to summing ephemeral_5m_input_tokens
+// and ephemeral_1h_input_tokens under u.cache_creation.
 func extractAnthropicUsageCacheWrite(u gjson.Result) int {
 	if agg := int(u.Get("cache_creation_input_tokens").Int()); agg > 0 {
 		return agg
@@ -1603,9 +1692,10 @@ func extractAnthropicUsageCacheWrite(u gjson.Result) int {
 	return int(u.Get("cache_creation.ephemeral_5m_input_tokens").Int() + u.Get("cache_creation.ephemeral_1h_input_tokens").Int())
 }
 
-// partialStreamWithEarlyUsage returns an inline upstream SSE payload that emits
-// non-zero usage and "partial-midstream-chunk" before frame cutAfter. Unsupported
-// upstream protocol IDs panic immediately.
+// partialStreamWithEarlyUsage returns an inline upstream SSE payload together
+// with a positive frame index cutAfter that truncates the stream after initial
+// usage and "partial-midstream-chunk" have been emitted. Unsupported upstream
+// protocol identifiers panic immediately.
 func partialStreamWithEarlyUsage(upstreamProto protocol.ProtocolID) (string, int) {
 	switch upstreamProto {
 	case protocol.ProtocolAnthropicMessages:
@@ -1781,9 +1871,10 @@ func hasLabAbnormalTerminalErrorFrame(clientProto protocol.ProtocolID, frames []
 }
 
 // hasUnstrippedCarrierInTokenPaths reports whether any trc1: replay carrier
-// survived inside upstream protocol token fields instead of being unwrapped or
-// stripped by PrepareNativeReplay. Literal "trc1:" strings inside user or
-// assistant message text are ignored.
+// survived inside Anthropic thinking, OpenAI reasoning encrypted_content, or
+// Gemini part thoughtSignature fields instead of being unwrapped or stripped by
+// PrepareNativeReplay. Literal "trc1:" strings inside user or assistant message
+// text are ignored.
 func hasUnstrippedCarrierInTokenPaths(upstreamProto protocol.ProtocolID, body []byte) bool {
 	switch upstreamProto {
 	case protocol.ProtocolAnthropicMessages:
@@ -1810,13 +1901,23 @@ func hasUnstrippedCarrierInTokenPaths(upstreamProto protocol.ProtocolID, body []
 				return true
 			}
 		}
+	case protocol.ProtocolGeminiGenerateContent:
+		for _, turn := range gjson.GetBytes(body, "contents").Array() {
+			for _, part := range turn.Get("parts").Array() {
+				if strings.HasPrefix(part.Get("thoughtSignature").String(), "trc1:") ||
+					strings.HasPrefix(part.Get("thought_signature").String(), "trc1:") {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }
 
 // hasLeakedForeignReplayToken reports whether bare replay tokens issued under
-// another upstream scheme leaked into prov's incompatible wire token field.
-// Passback dialects also reject Anthropic EqQB cryptographic signatures.
+// another upstream scheme leaked into prov's Anthropic signature, OpenAI
+// encrypted_content, or Gemini thoughtSignature field. Passback dialects also
+// reject Anthropic EqQB cryptographic signatures.
 func hasLeakedForeignReplayToken(prov labProviderKindSpec, body []byte) bool {
 	switch prov.upstreamProtocol {
 	case protocol.ProtocolAnthropicMessages:
@@ -1849,11 +1950,25 @@ func hasLeakedForeignReplayToken(prov labProviderKindSpec, body []byte) bool {
 				return true
 			}
 		}
+	case protocol.ProtocolGeminiGenerateContent:
+		for _, turn := range gjson.GetBytes(body, "contents").Array() {
+			for _, part := range turn.Get("parts").Array() {
+				for _, field := range []string{"thoughtSignature", "thought_signature"} {
+					sig := part.Get(field).String()
+					// Anthropic EqQB signatures or OpenAI gAAAA ciphertext are invalid in Gemini thoughtSignature.
+					if strings.HasPrefix(sig, "EqQB") || strings.HasPrefix(sig, "gAAAA") {
+						return true
+					}
+				}
+			}
+		}
 	}
 	return false
 }
 
-// appendUniqueLabRule appends rule to list unless rule is empty or already present.
+// appendUniqueLabRule appends rule to list while preserving insertion order for
+// deterministic baseline rules slices. Empty rule strings and rules already
+// present in list return list unchanged.
 func appendUniqueLabRule(list []string, rule string) []string {
 	if rule == "" || slices.Contains(list, rule) {
 		return list
@@ -1861,9 +1976,10 @@ func appendUniqueLabRule(list []string, rule string) []string {
 	return append(list, rule)
 }
 
-// describeLegacyGatewayFailureReason maps an audited failing T5 cell to its
-// verified single-line root-cause explanation in the legacy engine. Unknown
-// combinations return "" so evaluateLegacyGatewayMatrix fails immediately.
+// describeLegacyGatewayFailureReason maps an audited failing T5 cell identified
+// by route, scenario, law, and violated rules to its verified single-line
+// root-cause explanation in the legacy engine. Unrecognized failure signatures
+// return an empty string so evaluateLegacyGatewayMatrix fails immediately.
 func describeLegacyGatewayFailureReason(route, scenario, law string, rules []string) string {
 	_ = scenario
 	only := func(expected ...string) bool {
@@ -1892,8 +2008,10 @@ func describeLegacyGatewayFailureReason(route, scenario, law string, rules []str
 	}
 }
 
-// describeLegacyMessagesGatewayFailure maps failing T5 cells on Messages client
-// routes to verified single-line root-cause explanations.
+// describeLegacyMessagesGatewayFailure maps failing T5 cells on Anthropic
+// Messages client routes to verified single-line root-cause explanations.
+// Unrecognized route, law, or rule combinations return an empty string so
+// evaluateLegacyGatewayMatrix rejects unclassified failures.
 func describeLegacyMessagesGatewayFailure(route, law string, only func(...string) bool) string {
 	switch route {
 	case "messages_via_anthropic":
@@ -2004,8 +2122,10 @@ func describeLegacyMessagesGatewayFailure(route, law string, only func(...string
 	return ""
 }
 
-// describeLegacyResponsesGatewayFailure maps failing T5 cells on Responses
-// client routes to verified single-line root-cause explanations.
+// describeLegacyResponsesGatewayFailure maps failing T5 cells on OpenAI
+// Responses client routes to verified single-line root-cause explanations.
+// Unrecognized route, law, or rule combinations return an empty string so
+// evaluateLegacyGatewayMatrix rejects unclassified failures.
 func describeLegacyResponsesGatewayFailure(route, law string, only func(...string) bool) string {
 	switch route {
 	case "responses_via_openai":
@@ -2040,7 +2160,8 @@ func describeLegacyResponsesGatewayFailure(route, law string, only func(...strin
 }
 
 // describeLegacyResponsesViaAnthropicFailure classifies failing T5 cells when
-// Responses clients target Anthropic or DeepSeek Anthropic-compatible upstreams.
+// OpenAI Responses clients target Anthropic or DeepSeek Anthropic-compatible
+// upstreams. Unrecognized law or rule sets return an empty string.
 func describeLegacyResponsesViaAnthropicFailure(route, law string, only func(...string) bool) string {
 	switch law {
 	case lawT5Stream, lawT5Failover:
@@ -2100,8 +2221,9 @@ func describeLegacyResponsesViaAnthropicFailure(route, law string, only func(...
 	return ""
 }
 
-// describeLegacyResponsesViaChatFailure classifies failing T5 cells when
-// Responses clients target OpenAI Chat Completions upstreams.
+// describeLegacyResponsesViaChatFailure classifies failing T5 cells when OpenAI
+// Responses clients target OpenAI Chat Completions upstreams. Unrecognized law
+// or rule sets return an empty string.
 func describeLegacyResponsesViaChatFailure(law string, only func(...string) bool) string {
 	switch law {
 	case lawT5Stream, lawT5Failover, lawT5SwitchFromNative:
@@ -2134,7 +2256,8 @@ func describeLegacyResponsesViaChatFailure(law string, only func(...string) bool
 }
 
 // describeLegacyResponsesViaGeminiFailure classifies failing T5 cells when
-// Responses clients target Google Gemini GenerateContent upstreams.
+// OpenAI Responses clients target Google Gemini GenerateContent upstreams.
+// Unrecognized law or rule sets return an empty string.
 func describeLegacyResponsesViaGeminiFailure(law string, only func(...string) bool) string {
 	switch law {
 	case lawT5Stream, lawT5Failover, lawT5SwitchFromNative:
@@ -2160,8 +2283,9 @@ func describeLegacyResponsesViaGeminiFailure(law string, only func(...string) bo
 	return ""
 }
 
-// describeLegacyChatGatewayFailure maps failing T5 cells on Chat Completions
-// client routes to verified single-line root-cause explanations.
+// describeLegacyChatGatewayFailure maps failing T5 cells on OpenAI Chat
+// Completions client routes to verified single-line root-cause explanations.
+// Unrecognized route, law, or rule combinations return an empty string.
 func describeLegacyChatGatewayFailure(route, law string, only func(...string) bool) string {
 	switch route {
 	case "chat_via_anthropic", "chat_via_deepseek_anthropic":
@@ -2222,8 +2346,9 @@ func describeLegacyChatGatewayFailure(route, law string, only func(...string) bo
 	return ""
 }
 
-// describeLegacyGeminiGatewayFailure maps failing T5 cells on native Gemini
-// client routes to verified single-line root-cause explanations.
+// describeLegacyGeminiGatewayFailure maps failing T5 cells on native Google
+// Gemini GenerateContent client routes to verified single-line root-cause
+// explanations. Unrecognized route, law, or rule combinations return an empty string.
 func describeLegacyGeminiGatewayFailure(route, law string, only func(...string) bool) string {
 	if route == "gemini_via_gemini" && law == lawT5MidstreamTruncate && only(ruleMissingUsageLog) {
 		return "provideGeminiNativeHTTP leaves CompletePartialFailure false on native Gemini execution, discarding observed usageMetadata when an upstream stream disconnects mid-way."

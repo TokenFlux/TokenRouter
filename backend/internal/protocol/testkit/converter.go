@@ -16,11 +16,19 @@ import (
 )
 
 // converter.go defines the engine-neutral Converter and StreamConverter harness
-// contracts plus the LegacyBaseline snapshot schema shared by legacy
-// protocol/bridge baseline tests, gateway route suites, and the new IR
-// conversion engine until stage 8 retires bridge. Keeping per-exchange state,
-// prefix truncation execution, and baseline validation behind one narrow
-// testkit contract lets identical matrix laws execute against both engines.
+// contracts together with the LegacyBaseline snapshot schema shared by legacy
+// protocol/bridge matrix tests, gateway route suites, and the new IR conversion
+// engine until stage 8 retires bridge. Keeping per-exchange state, prefix
+// truncation execution, and baseline validation behind one narrow testkit
+// contract lets identical matrix laws execute against both conversion engines.
+//
+// Because separate go test binaries in protocol/bridge and internal/app update
+// pure conversion matrix entries and gateway_routes entries inside one shared
+// legacy_baseline.json file, golden updates coordinate through an exclusive
+// directory lockfile and sibling temporary-file rename. Each section writer
+// merges the existing sibling section before validating and atomically
+// replacing the file so concurrent or single-package updates preserve unrelated
+// baseline cells without exposing partial snapshots.
 
 const (
 	// BaselineStatusPass, BaselineStatusFail, and BaselineStatusSkip classify each
@@ -156,15 +164,19 @@ type LegacyBaseline struct {
 	// GatewayRoutes holds optional T5 gateway route baseline cells; nil omits
 	// the section when marshaling, while AssertLegacyBaseline preserves any
 	// existing on-disk section during pure matrix updates.
-	GatewayRoutes *LegacyGatewayBaseline `json:"gateway_routes,omitzero"`
+	GatewayRoutes *LegacyGatewayBaseline `json:"gateway_routes,omitzero"` // optional T5 gateway route baseline section
 }
 
 // AssertLegacyBaseline validates got for structural invariants and required
-// single-line failure reasons, then compares or writes <baselineDir>/legacy_baseline.json
-// while preserving any existing GatewayRoutes section when got.GatewayRoutes is
-// nil. When TOKENROUTER_UPDATE_GOLDEN=1 is set, the formatted snapshot is
-// written atomically under a directory lock; otherwise any divergence from the
-// recorded pure conversion matrix fails t immediately.
+// single-line failure reasons, then compares or updates the pure conversion
+// matrix inside <baselineDir>/legacy_baseline.json. In default read mode, any
+// divergence from the recorded pure conversion matrix summary or entries fails
+// t immediately while ignoring unrelated gateway_routes cells.
+//
+// When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertLegacyBaseline acquires the
+// directory lockfile, preserves any existing on-disk GatewayRoutes section when
+// got.GatewayRoutes is nil, and writes the merged snapshot atomically so T5
+// gateway route baselines survive pure matrix regeneration.
 func AssertLegacyBaseline(t testing.TB, baselineDir string, got LegacyBaseline) {
 	t.Helper()
 	if err := ValidateLegacyBaseline(got); err != nil {
@@ -201,11 +213,14 @@ func AssertLegacyBaseline(t testing.TB, baselineDir string, got LegacyBaseline) 
 
 // AssertLegacyGatewayBaseline validates got for structural invariants and
 // required single-line failure reasons, then compares or updates the
-// gateway_routes section of <baselineDir>/legacy_baseline.json while preserving
-// the pure conversion matrix Summary and Entries recorded by protocol/bridge.
-// Missing files or missing gateway_routes sections in read mode fail t
-// immediately; TOKENROUTER_UPDATE_GOLDEN=1 merges and writes atomically under a
-// directory lock.
+// gateway_routes section of <baselineDir>/legacy_baseline.json. Missing files,
+// absent gateway_routes sections, or cell divergences in default read mode fail
+// t immediately without altering the recorded pure conversion matrix.
+//
+// When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertLegacyGatewayBaseline acquires
+// the directory lockfile, merges got onto any existing pure conversion matrix
+// Summary and Entries on disk, and replaces the file atomically so concurrent
+// package updates never clobber sibling sections.
 func AssertLegacyGatewayBaseline(t testing.TB, baselineDir string, got LegacyGatewayBaseline) {
 	t.Helper()
 	if err := ValidateLegacyGatewayBaseline(got); err != nil {

@@ -915,15 +915,18 @@ type protocolLabRouter struct {
 	Cache   *protocolLabGatewayCache  // in-memory session and reasoning-content cache
 	APIKey  string                    // bearer credential accepted by lab routes
 
-	// groupMu serializes dynamic reads and updates of group across concurrent
-	// HTTP request admission and multi-turn provider-switch helpers.
-	groupMu     sync.RWMutex                        // active routing group lock
-	group       *routing.Group                      // active routing group configuration
-	providers   *protocolLabProviderStore           // mutable in-memory provider repository
-	usageStore  *protocolLabUsageStore              // thread-safe captured UsageLog store
-	settlements *protocolLabSettlementStore         // thread-safe captured billing command store
-	qoderClient *protocolLabQoderClient             // Qoder stream client bound to lab pool
-	qoderTokens *provideradapter.QoderTokenProvider // in-memory Qoder session cache
+	// groupMu serializes concurrent reads and dynamic replacements of group
+	// across HTTP request admission, group policy lookups, and multi-turn
+	// provider or fallback reconfigurations.
+	groupMu        sync.RWMutex                        // active routing group lock
+	group          *routing.Group                      // active routing group configuration
+	providers      *protocolLabProviderStore           // mutable in-memory provider repository
+	blocks         *providercore.RuntimeBlockState     // shared OpenAI and Grok runtime block state
+	modelTransient *providercore.ModelTransientState   // shared OpenAI model-transient cooldown state
+	usageStore     *protocolLabUsageStore              // thread-safe captured UsageLog store
+	settlements    *protocolLabSettlementStore         // thread-safe captured billing command store
+	qoderClient    *protocolLabQoderClient             // Qoder stream client bound to lab pool
+	qoderTokens    *provideradapter.QoderTokenProvider // in-memory Qoder session cache
 }
 
 // protocolLabTransport executes outbound upstream HTTP requests through a real
@@ -942,12 +945,13 @@ type protocolLabNoSearch struct{}
 // protocolLabGatewayCache implements session.GatewayCache and
 // session.ReasoningContentCache in memory with mutex synchronization.
 type protocolLabGatewayCache struct {
-	// mu serializes concurrent reads and writes across sessionBindings,
-	// ownerGroups, and reasoningByItem during parallel HTTP requests.
-	mu              sync.Mutex        // guards all maps below
-	sessionBindings map[string]int64  // "groupID\x00hash" -> providerID
-	ownerGroups     map[string]int64  // "userID\x00source\x00hash" -> groupID
-	reasoningByItem map[string]string // reasoning item ID -> plain reasoning text
+	// mu serializes concurrent reads, SetNX ownership claims, and writes across
+	// sessionBindings, ownerGroups, and reasoningByItem during parallel HTTP
+	// requests and stream completions.
+	mu              sync.Mutex        // cache map access lock
+	sessionBindings map[string]int64  // sticky provider IDs by group and hash
+	ownerGroups     map[string]int64  // owning group IDs by user, source, and hash
+	reasoningByItem map[string]string // cached plain reasoning text by item ID
 }
 
 // protocolLabGroupRepo serves cloned snapshots of protocolLabRouter's active
@@ -958,17 +962,15 @@ type protocolLabGroupRepo struct {
 }
 
 // protocolLabProviderStore serves thread-safe provider queries, model-list
-// catalogue reads, and health/rate-limit updates in memory.
+// catalogue reads, and live health or rate-limit mutations in memory.
 type protocolLabProviderStore struct {
 	gatewayprovider.ExecutionProviderStore // unused persistence methods
 
-	// mu protects values, rateLimited, errorsByID, and tempUnsched across
-	// concurrent HTTP selection, health updates, and SetProviders calls.
-	mu          sync.RWMutex                        // guards provider slices and health maps
-	values      []gatewayprovider.ExecutionProvider // active execution providers
-	rateLimited map[int64]time.Time                 // recorded rate-limit reset deadlines
-	errorsByID  map[int64]string                    // recorded permanent provider error messages
-	tempUnsched map[int64]time.Time                 // recorded temporary cooldown deadlines
+	// mu serializes concurrent candidate reads, retry cooldown lookups, live
+	// health or cooldown mutations, and SetProviders replacements of values
+	// across parallel gateway requests.
+	mu     sync.RWMutex                        // provider slice and health lock
+	values []gatewayprovider.ExecutionProvider // active execution providers with live health state
 }
 
 // protocolLabUsageStore records deep-copied usage.UsageLog entries across both
@@ -976,7 +978,9 @@ type protocolLabProviderStore struct {
 type protocolLabUsageStore struct {
 	usage.UsageLogRepository // unused query methods
 
-	// mu serializes concurrent appends and snapshot reads of logs across HTTP completion recorders.
+	// mu serializes concurrent completion appends to logs, ResetUsageLogs slice
+	// clears, and detached snapshot reads from UsageLogs across Forward and
+	// OpenAI recorders.
 	mu   sync.Mutex       // settled usage slice lock
 	logs []usage.UsageLog // chronological settled usage logs
 }
@@ -986,7 +990,9 @@ type protocolLabUsageStore struct {
 type protocolLabSettlementStore struct {
 	completion.Store // unused persistence methods
 
-	// mu serializes concurrent billing command appends and ResetUsageLogs resets.
+	// mu serializes concurrent settlement appends to commands during Apply and
+	// slice resets of commands during ResetUsageLogs across parallel HTTP
+	// completion paths.
 	mu       sync.Mutex                    // billing command slice lock
 	commands []billing.UsageBillingCommand // chronological applied billing commands
 }
@@ -997,7 +1003,9 @@ type protocolLabSettlementStore struct {
 type protocolLabQoderClient struct {
 	pool    *httpclient.UpstreamPool // shared outbound HTTP connection pool
 	timeout time.Duration            // response header timeout
-	// mu guards baseURL when SetProviders updates Qoder provider endpoints.
+	// mu serializes concurrent StreamRequestContext reads of baseURL against
+	// SetProviders updates of baseURL when multi-turn tests swap Qoder upstream
+	// endpoints.
 	mu      sync.RWMutex // upstream base URL lock
 	baseURL string       // active Qoder upstream base URL
 }
@@ -4235,8 +4243,9 @@ func (c *protocolLabGatewayCache) SetSessionOwnerGroupID(_ context.Context, user
 	return true, nil
 }
 
-// GetSessionOwnerGroupID reads the owning group ID for (userID, source, sessionHash)
-// under c.mu. Unclaimed keys return a non-nil error so session-owner guards see a miss.
+// GetSessionOwnerGroupID reads the owning group ID recorded for (userID, source, sessionHash)
+// under c.mu. Unclaimed composite keys return a non-nil error so session-owner
+// admission guards observe a cache miss.
 func (c *protocolLabGatewayCache) GetSessionOwnerGroupID(_ context.Context, userID int64, source, sessionHash string) (int64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -4252,8 +4261,9 @@ func (c *protocolLabGatewayCache) RefreshSessionOwnerTTL(context.Context, int64,
 	return nil
 }
 
-// SetReasoningContent stores plain reasoning text keyed by itemID under c.mu.
-// Empty item IDs or empty reasoning strings are ignored without mutating the map.
+// SetReasoningContent stores plain reasoning text keyed by itemID in
+// c.reasoningByItem under c.mu. Blank item IDs or empty reasoning strings
+// return nil immediately without mutating cached entries.
 func (c *protocolLabGatewayCache) SetReasoningContent(_ context.Context, itemID, content string, _ time.Duration) error {
 	if itemID == "" || content == "" {
 		return nil
@@ -4264,8 +4274,9 @@ func (c *protocolLabGatewayCache) SetReasoningContent(_ context.Context, itemID,
 	return nil
 }
 
-// GetReasoningContent looks up cached plain reasoning text for itemID under c.mu.
-// Empty or unknown item IDs return session.ErrReasoningContentNotFound.
+// GetReasoningContent looks up cached plain reasoning text for itemID in
+// c.reasoningByItem under c.mu. Blank or unknown item IDs return an empty
+// string together with session.ErrReasoningContentNotFound.
 func (c *protocolLabGatewayCache) GetReasoningContent(_ context.Context, itemID string) (string, error) {
 	if itemID == "" {
 		return "", session.ErrReasoningContentNotFound
@@ -4278,12 +4289,16 @@ func (c *protocolLabGatewayCache) GetReasoningContent(_ context.Context, itemID 
 	return "", session.ErrReasoningContentNotFound
 }
 
-// GetByID returns a detached copy of the lab router's active group when id matches.
+// GetByID returns a detached copy of the lab router's active routing group when
+// id matches the configured group ID or is nonpositive. Mismatched positive
+// group IDs return (nil, nil) without error.
 func (g protocolLabGroupRepo) GetByID(_ context.Context, id int64) (*routing.Group, error) {
 	return g.router.cloneGroup(id), nil
 }
 
-// GetByIDLite returns a detached copy of the lab router's active group when id matches.
+// GetByIDLite returns a detached copy of the lab router's active routing group
+// when id matches the configured group ID or is nonpositive. Mismatched
+// positive group IDs return (nil, nil) without error.
 func (g protocolLabGroupRepo) GetByIDLite(_ context.Context, id int64) (*routing.Group, error) {
 	return g.router.cloneGroup(id), nil
 }
@@ -4292,8 +4307,9 @@ func (g protocolLabGroupRepo) GetByIDLite(_ context.Context, id int64) (*routing
 // group memberships so withSelectionGroupFixture does not wrap it.
 func (*protocolLabProviderStore) completeGroupProjection() {}
 
-// GetByID returns a detached ExecutionProvider copy when id exists in s.values.
-// Unknown provider IDs return (nil, nil) so retry cooldown and selection callers treat them as absent.
+// GetByID returns a detached ExecutionProvider copy reflecting live health and
+// cooldown fields when id exists in s.values. Unknown provider IDs return
+// (nil, nil) so retry cooldown and selection callers treat them as absent.
 func (s *protocolLabProviderStore) GetByID(_ context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4305,8 +4321,9 @@ func (s *protocolLabProviderStore) GetByID(_ context.Context, id int64) (*gatewa
 	return nil, nil
 }
 
-// GetByIDs returns detached ExecutionProvider copies for every found ID in ids.
-// Missing IDs are skipped while preserving the caller's requested slice order.
+// GetByIDs returns detached ExecutionProvider copies in caller slice order for
+// every requested ID present in s.values. Unknown IDs are omitted, and wholly
+// absent or empty inputs return (nil, nil).
 func (s *protocolLabProviderStore) GetByIDs(ctx context.Context, ids []int64) ([]*gatewayprovider.ExecutionProvider, error) {
 	var out []*gatewayprovider.ExecutionProvider
 	for _, id := range ids {
@@ -4319,7 +4336,8 @@ func (s *protocolLabProviderStore) GetByIDs(ctx context.Context, ids []int64) ([
 	return out, nil
 }
 
-// ListSchedulable returns converted ExecutionProvider entries for all active schedulable records.
+// ListSchedulable returns detached ExecutionProvider copies for every record in
+// s.values that currently satisfies Record.IsSchedulable.
 func (s *protocolLabProviderStore) ListSchedulable(_ context.Context) ([]gatewayprovider.ExecutionProvider, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4332,7 +4350,8 @@ func (s *protocolLabProviderStore) ListSchedulable(_ context.Context) ([]gateway
 	return out, nil
 }
 
-// ListSchedulableByGroupID returns converted ExecutionProvider entries belonging to groupID.
+// ListSchedulableByGroupID returns detached ExecutionProvider copies belonging
+// to groupID that currently satisfy Record.IsSchedulable.
 func (s *protocolLabProviderStore) ListSchedulableByGroupID(_ context.Context, groupID int64) ([]gatewayprovider.ExecutionProvider, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4347,7 +4366,8 @@ func (s *protocolLabProviderStore) ListSchedulableByGroupID(_ context.Context, g
 }
 
 // catalogueRecords returns cloned schedulable provider.Record values filtered
-// by optional groupID for model-list catalogue queries.
+// by optional groupID for model-list catalogue queries. Nil groupID includes
+// all currently schedulable records regardless of group membership.
 func (s *protocolLabProviderStore) catalogueRecords(groupID *int64) []providercore.Record {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4365,8 +4385,9 @@ func (s *protocolLabProviderStore) catalogueRecords(groupID *int64) []providerco
 	return out
 }
 
-// ListSchedulableByGroupIDAndPlatforms returns converted ExecutionProvider entries
-// belonging to groupID whose Platform appears in platforms.
+// ListSchedulableByGroupIDAndPlatforms returns detached ExecutionProvider
+// copies belonging to groupID whose Platform appears in platforms and that
+// currently satisfy Record.IsSchedulable.
 func (s *protocolLabProviderStore) ListSchedulableByGroupIDAndPlatforms(_ context.Context, groupID int64, platforms []string) ([]gatewayprovider.ExecutionProvider, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4380,12 +4401,13 @@ func (s *protocolLabProviderStore) ListSchedulableByGroupIDAndPlatforms(_ contex
 	return out, nil
 }
 
-// ListSchedulableByGroupIDAndPlatform delegates single-platform group queries to ListSchedulableByGroupIDAndPlatforms.
+// ListSchedulableByGroupIDAndPlatform delegates a single platform query for
+// groupID to ListSchedulableByGroupIDAndPlatforms.
 func (s *protocolLabProviderStore) ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]gatewayprovider.ExecutionProvider, error) {
 	return s.ListSchedulableByGroupIDAndPlatforms(ctx, groupID, []string{platform})
 }
 
-// ListByPlatform returns converted ExecutionProvider entries matching platform regardless of group.
+// ListByPlatform returns detached ExecutionProvider copies matching platform regardless of group or cooldown state.
 func (s *protocolLabProviderStore) ListByPlatform(_ context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4398,13 +4420,15 @@ func (s *protocolLabProviderStore) ListByPlatform(_ context.Context, platform st
 	return out, nil
 }
 
-// ListSchedulableByPlatform returns active schedulable ExecutionProvider entries matching platform.
+// ListSchedulableByPlatform delegates a single platform schedulability query to ListSchedulableByPlatforms.
 func (s *protocolLabProviderStore) ListSchedulableByPlatform(ctx context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
 	return s.ListSchedulableByPlatforms(ctx, []string{platform})
 }
 
-// ListSchedulableByPlatforms returns active schedulable ExecutionProvider entries
-// matching any listed platform, or nil when platforms is empty.
+// ListSchedulableByPlatforms returns detached ExecutionProvider copies for
+// stored records that satisfy Record.IsSchedulable and match any platform in
+// platforms. Passing an empty platforms slice returns (nil, nil) immediately
+// without acquiring the provider read lock.
 func (s *protocolLabProviderStore) ListSchedulableByPlatforms(_ context.Context, platforms []string) ([]gatewayprovider.ExecutionProvider, error) {
 	if len(platforms) == 0 {
 		return nil, nil
@@ -4421,13 +4445,15 @@ func (s *protocolLabProviderStore) ListSchedulableByPlatforms(_ context.Context,
 	return out, nil
 }
 
-// ListSchedulableUngroupedByPlatform returns ungrouped schedulable ExecutionProvider entries for platform.
+// ListSchedulableUngroupedByPlatform delegates a single platform ungrouped query to ListSchedulableUngroupedByPlatforms.
 func (s *protocolLabProviderStore) ListSchedulableUngroupedByPlatform(ctx context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
 	return s.ListSchedulableUngroupedByPlatforms(ctx, []string{platform})
 }
 
-// ListSchedulableUngroupedByPlatforms returns ungrouped schedulable ExecutionProvider
-// entries matching platforms, or nil when platforms is empty.
+// ListSchedulableUngroupedByPlatforms returns detached ExecutionProvider copies
+// with empty GroupIDs that satisfy Record.IsSchedulable and match any platform
+// in platforms. Passing an empty platforms slice returns (nil, nil) immediately
+// without acquiring the provider read lock.
 func (s *protocolLabProviderStore) ListSchedulableUngroupedByPlatforms(_ context.Context, platforms []string) ([]gatewayprovider.ExecutionProvider, error) {
 	if len(platforms) == 0 {
 		return nil, nil
@@ -4445,8 +4471,9 @@ func (s *protocolLabProviderStore) ListSchedulableUngroupedByPlatforms(_ context
 }
 
 // ListModelAvailabilityCandidates returns active schedulable ExecutionProvider
-// entries filtered by groupID and platforms for selection-failure diagnostics.
-// When groupID is nil and includeGrouped is false, grouped providers are excluded.
+// entries filtered by groupID and platforms while ignoring transient rate-limit
+// or cooldown windows for selection-failure diagnostics. When groupID is nil
+// and includeGrouped is false, grouped providers are excluded.
 func (s *protocolLabProviderStore) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, includeGrouped bool) ([]gatewayprovider.ExecutionProvider, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4476,32 +4503,84 @@ func (s *protocolLabProviderStore) Update(context.Context, *gatewayprovider.Exec
 	return nil
 }
 
-// ClearError deletes any recorded permanent error message for id under s.mu.
+// ClearError restores active status and clears ErrorMessage on the stored
+// provider matching id under s.mu without re-enabling Schedulable. Unknown
+// provider IDs return nil without mutating s.values.
 func (s *protocolLabProviderStore) ClearError(_ context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.errorsByID, id)
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			s.values[i].Record.Status = billing.StatusActive
+			s.values[i].Record.ErrorMessage = ""
+		}
+	}
 	return nil
 }
 
-// SetModelRateLimit accepts model-scoped rate-limit writes as a no-op in memory.
-func (s *protocolLabProviderStore) SetModelRateLimit(context.Context, int64, string, time.Time, ...string) error {
+// SetModelRateLimit writes a UTC RFC3339 model_rate_limits scope entry into the
+// matching provider's Extra map under s.mu. Empty scopes or unknown provider
+// IDs return nil without modifying stored state.
+func (s *protocolLabProviderStore) SetModelRateLimit(_ context.Context, id int64, scope string, resetAt time.Time, reason ...string) error {
+	if scope == "" {
+		return nil
+	}
+	entry := map[string]any{
+		"rate_limited_at":     time.Now().UTC().Format(time.RFC3339),
+		"rate_limit_reset_at": resetAt.UTC().Format(time.RFC3339),
+	}
+	if len(reason) > 0 {
+		if trimmed := strings.TrimSpace(reason[0]); trimmed != "" {
+			entry["reason"] = trimmed
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.values {
+		if s.values[i].Record.ID != id {
+			continue
+		}
+		if s.values[i].Record.Extra == nil {
+			s.values[i].Record.Extra = make(map[string]any)
+		}
+		scopes, ok := s.values[i].Record.Extra["model_rate_limits"].(map[string]any)
+		if !ok {
+			scopes = make(map[string]any)
+			s.values[i].Record.Extra["model_rate_limits"] = scopes
+		}
+		scopes[scope] = entry
+	}
 	return nil
 }
 
-// SetOverloaded records an overload cooldown deadline for id in s.tempUnsched under s.mu.
+// SetOverloaded sets OverloadUntil on the stored provider matching id under
+// s.mu so Record.IsSchedulable excludes it until the deadline passes. Unknown
+// provider IDs return nil without mutating s.values.
 func (s *protocolLabProviderStore) SetOverloaded(_ context.Context, id int64, until time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tempUnsched[id] = until
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			deadline := until
+			s.values[i].Record.OverloadUntil = &deadline
+		}
+	}
 	return nil
 }
 
-// ClearRateLimit deletes any recorded rate-limit reset deadline for id under s.mu.
+// ClearRateLimit clears RateLimitedAt, RateLimitResetAt, and OverloadUntil on
+// the stored provider record matching id under s.mu while preserving manual
+// Schedulable flags. Unknown provider IDs return nil without mutating s.values.
 func (s *protocolLabProviderStore) ClearRateLimit(_ context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.rateLimited, id)
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			s.values[i].Record.RateLimitedAt = nil
+			s.values[i].Record.RateLimitResetAt = nil
+			s.values[i].Record.OverloadUntil = nil
+		}
+	}
 	return nil
 }
 
@@ -4510,8 +4589,19 @@ func (s *protocolLabProviderStore) ClearAntigravityQuotaScopes(context.Context, 
 	return nil
 }
 
-// ClearModelRateLimits accepts model rate-limit resets as a no-op in memory.
-func (s *protocolLabProviderStore) ClearModelRateLimits(context.Context, int64) error { return nil }
+// ClearModelRateLimits removes the model_rate_limits scope map from Extra on
+// the stored provider record matching id under s.mu while preserving other
+// Extra keys. Unknown provider IDs or nil Extra maps return nil cleanly.
+func (s *protocolLabProviderStore) ClearModelRateLimits(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.values {
+		if s.values[i].Record.ID == id && s.values[i].Record.Extra != nil {
+			delete(s.values[i].Record.Extra, "model_rate_limits")
+		}
+	}
+	return nil
+}
 
 // UpdateSessionWindow accepts session-window metadata updates as a no-op in memory.
 func (s *protocolLabProviderStore) UpdateSessionWindow(context.Context, int64, *time.Time, *time.Time, string) error {
@@ -4538,35 +4628,73 @@ func (s *protocolLabProviderStore) BulkUpdate(_ context.Context, ids []int64, _ 
 	return int64(len(ids)), nil
 }
 
-// SetRateLimited records a rate-limit reset timestamp for id under s.mu without disabling other providers.
+// SetRateLimited sets RateLimitedAt and RateLimitResetAt on the stored provider
+// matching id under s.mu so subsequent candidate queries observe the cooldown.
+// Unknown provider IDs return nil without mutating s.values.
 func (s *protocolLabProviderStore) SetRateLimited(_ context.Context, id int64, resetAt time.Time) error {
+	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rateLimited[id] = resetAt
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			observed := now
+			reset := resetAt
+			s.values[i].Record.RateLimitedAt = &observed
+			s.values[i].Record.RateLimitResetAt = &reset
+		}
+	}
 	return nil
 }
 
-// SetError records a permanent provider error message for id under s.mu.
+// SetError marks the stored provider matching id with error status, stores msg,
+// and disables Schedulable under s.mu so subsequent selection skips that
+// candidate. Unknown provider IDs return nil without mutating s.values.
 func (s *protocolLabProviderStore) SetError(_ context.Context, id int64, msg string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.errorsByID[id] = msg
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			s.values[i].Record.Status = providercore.StatusError
+			s.values[i].Record.ErrorMessage = msg
+			s.values[i].Record.Schedulable = false
+		}
+	}
 	return nil
 }
 
-// SetTempUnschedulable records a temporary cooldown deadline for id under s.mu.
-func (s *protocolLabProviderStore) SetTempUnschedulable(_ context.Context, id int64, until time.Time, _ string) error {
+// SetTempUnschedulable advances TempUnschedulableUntil and records reason on
+// the stored provider matching id under s.mu when until exceeds any existing
+// suspension deadline. Earlier deadlines or unknown provider IDs leave stored
+// state unchanged and return nil.
+func (s *protocolLabProviderStore) SetTempUnschedulable(_ context.Context, id int64, until time.Time, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tempUnsched[id] = until
+	for i := range s.values {
+		if s.values[i].Record.ID != id {
+			continue
+		}
+		cur := s.values[i].Record.TempUnschedulableUntil
+		if cur == nil || cur.Before(until) {
+			deadline := until
+			s.values[i].Record.TempUnschedulableUntil = &deadline
+			s.values[i].Record.TempUnschedulableReason = reason
+		}
+	}
 	return nil
 }
 
-// ClearTempUnschedulable deletes any recorded temporary cooldown deadline for id under s.mu.
+// ClearTempUnschedulable clears TempUnschedulableUntil and TempUnschedulableReason
+// on the stored provider record matching id under s.mu so temporary cooldown
+// suspension ends immediately. Unknown provider IDs return nil without mutating s.values.
 func (s *protocolLabProviderStore) ClearTempUnschedulable(_ context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.tempUnsched, id)
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			s.values[i].Record.TempUnschedulableUntil = nil
+			s.values[i].Record.TempUnschedulableReason = ""
+		}
+	}
 	return nil
 }
 
@@ -4578,8 +4706,9 @@ func (s *protocolLabProviderStore) BatchUpdateLastUsed(context.Context, map[int6
 	return nil
 }
 
-// Create appends a detached copy of log under s.mu and reports whether a row
-// was inserted. Nil log pointers return (false, nil) without mutating s.logs.
+// Create appends a detached copy of log to s.logs under s.mu and reports
+// whether a UsageLog row was inserted. Passing a nil log pointer returns
+// (false, nil) immediately without mutating s.logs.
 func (s *protocolLabUsageStore) Create(_ context.Context, log *usage.UsageLog) (bool, error) {
 	if log == nil {
 		return false, nil
@@ -4590,8 +4719,9 @@ func (s *protocolLabUsageStore) Create(_ context.Context, log *usage.UsageLog) (
 	return true, nil
 }
 
-// CreateBestEffort appends a detached copy of log under s.mu for best-effort
-// completion paths. Nil log pointers are ignored and return nil.
+// CreateBestEffort appends a detached copy of log to s.logs under s.mu for
+// best-effort completion recording paths. Nil log pointers are ignored without
+// mutating s.logs and always return a nil error.
 func (s *protocolLabUsageStore) CreateBestEffort(_ context.Context, log *usage.UsageLog) error {
 	if log != nil {
 		s.mu.Lock()
@@ -4659,7 +4789,9 @@ func (c *protocolLabQoderClient) StreamRequestContext(ctx context.Context, _ *qo
 	})
 }
 
-// UsageLogs returns detached copies of all settled UsageLog rows recorded so far under usageStore.mu.
+// UsageLogs returns detached copies of all settled UsageLog rows recorded so
+// far in chronological order under usageStore.mu. Mutating the returned slice
+// or its optional pointers does not affect stored recorder entries.
 func (r *protocolLabRouter) UsageLogs() []usage.UsageLog {
 	r.usageStore.mu.Lock()
 	defer r.usageStore.mu.Unlock()
@@ -4670,7 +4802,9 @@ func (r *protocolLabRouter) UsageLogs() []usage.UsageLog {
 	return out
 }
 
-// ResetUsageLogs clears all previously recorded UsageLog and settlement command entries in memory.
+// ResetUsageLogs clears all previously recorded UsageLog and settlement command
+// slices under their respective mutexes. Subsequent UsageLogs calls observe an
+// empty history while preserving provider and session state.
 func (r *protocolLabRouter) ResetUsageLogs() {
 	r.usageStore.mu.Lock()
 	r.usageStore.logs = nil
@@ -4680,10 +4814,10 @@ func (r *protocolLabRouter) ResetUsageLogs() {
 	r.settlements.mu.Unlock()
 }
 
-// SetProviders replaces the active provider list on r's group in memory and
-// clears recorded rate-limit, error, and temporary cooldown state. Multi-turn
-// tests call SetProviders between turns to switch upstream protocols or accounts
-// on the same router instance.
+// SetProviders replaces the active provider list on r's group with fresh
+// schedulable records and clears runtime block and model-transient cooldowns
+// for old and new provider IDs. Multi-turn tests call SetProviders between
+// turns to switch upstream protocols or reset degraded accounts cleanly.
 func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 	tb.Helper()
 	r.groupMu.RLock()
@@ -4692,8 +4826,18 @@ func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 
 	execProviders := make([]gatewayprovider.ExecutionProvider, 0, len(specs))
 	var qoderBase string
+	var resetModels []string
+	var resetIDs []int64
 	for i, spec := range specs {
 		rec := buildProtocolLabProviderRecord(tb, i, groupID, spec)
+		resetIDs = append(resetIDs, rec.ID)
+		if spec.Model != "" {
+			resetModels = append(resetModels, spec.Model)
+		}
+		resetModels = append(resetModels, spec.Models...)
+		for src, dst := range spec.ModelMapping {
+			resetModels = append(resetModels, src, dst)
+		}
 		if rec.Platform == capability.PlatformQoder {
 			if qoderBase == "" {
 				qoderBase = strings.TrimSpace(rec.GetCredential("base_url"))
@@ -4710,25 +4854,42 @@ func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 	r.qoderClient.baseURL = qoderBase
 	r.qoderClient.mu.Unlock()
 
-	// Replace active providers and clear prior rate-limit or cooldown entries
-	// atomically under providers.mu so subsequent turns schedule from a clean slate.
+	// Swap in freshly built provider records under providers.mu while collecting
+	// outgoing IDs so runtime block and model-transient state can be cleared too.
 	r.providers.mu.Lock()
+	for i := range r.providers.values {
+		resetIDs = append(resetIDs, r.providers.values[i].Record.ID)
+	}
 	r.providers.values = execProviders
-	clear(r.providers.rateLimited)
-	clear(r.providers.errorsByID)
-	clear(r.providers.tempUnsched)
 	r.providers.mu.Unlock()
+
+	if r.blocks != nil {
+		for _, id := range resetIDs {
+			r.blocks.ClearProviderSchedulingBlock(id)
+			r.blocks.ResetRetry(id)
+		}
+	}
+	if r.modelTransient != nil {
+		for _, id := range resetIDs {
+			for _, m := range resetModels {
+				r.modelTransient.RecordSuccess(id, m)
+			}
+		}
+	}
 }
 
-// SetProtocolFallbacks replaces the active group's protocol_fallbacks map with a deep copy under groupMu.
+// SetProtocolFallbacks replaces the active group's protocol_fallbacks map with
+// a deep copy under groupMu. Passing nil restores default capability fallback
+// order, while an explicit empty slice disables conversion for that client protocol.
 func (r *protocolLabRouter) SetProtocolFallbacks(fallbacks map[protocolcore.ProtocolID][]protocolcore.ProtocolID) {
 	r.groupMu.Lock()
 	defer r.groupMu.Unlock()
 	r.group.ProtocolFallbacks = cloneProtocolFallbacksMap(fallbacks)
 }
 
-// cloneGroup returns a detached copy of r.group when id matches r.group.ID or
-// id is nonpositive. Mismatched positive group IDs return nil.
+// cloneGroup returns a detached copy of r.group with cloned AllowedProtocols
+// and ProtocolFallbacks when id matches r.group.ID or is nonpositive.
+// Mismatched positive group IDs or a nil group return nil.
 func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 	r.groupMu.RLock()
 	defer r.groupMu.RUnlock()
@@ -4805,6 +4966,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	cfg.Gateway.MaxRequestBodyBytes = 4 << 20
 	cfg.Gateway.TextMaxRequestBodyBytes = 4 << 20
 	cfg.Gateway.UpstreamResponseMaxBytes = 16 << 20
+	// Convert stall into whole seconds for DataIdleTimeoutSeconds and clamp sub-second test budgets to one second.
 	cfg.Gateway.Streaming.DataIdleTimeoutSeconds = max(int(stall/time.Second), 1)
 
 	group := &routing.Group{
@@ -4818,11 +4980,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 
 	cache := newProtocolLabGatewayCache()
-	providerStore := &protocolLabProviderStore{
-		rateLimited: make(map[int64]time.Time),
-		errorsByID:  make(map[int64]string),
-		tempUnsched: make(map[int64]time.Time),
-	}
+	providerStore := &protocolLabProviderStore{}
 	usageStore := &protocolLabUsageStore{}
 	settlementStore := &protocolLabSettlementStore{}
 
@@ -4836,15 +4994,22 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	qoderTokens.Core.Sessions = make(map[int64]providercore.QoderSessionCacheEntry[*qoder.SessionContext])
 	qoderClient := &protocolLabQoderClient{pool: transport.pool, timeout: headerTimeout}
 
+	deferred := &providercore.DeferredService{}
+	blocks := providercore.NewRuntimeBlockState(time.Now)
+	modelTransient := provideSelectionModelTransient()
+	proxyCircuit := provideSelectionProxyCircuit(cfg)
+
 	lab := &protocolLabRouter{
-		Cache:       cache,
-		APIKey:      "lab-api-key",
-		group:       group,
-		providers:   providerStore,
-		usageStore:  usageStore,
-		settlements: settlementStore,
-		qoderClient: qoderClient,
-		qoderTokens: qoderTokens,
+		Cache:          cache,
+		APIKey:         "lab-api-key",
+		group:          group,
+		providers:      providerStore,
+		blocks:         blocks,
+		modelTransient: modelTransient,
+		usageStore:     usageStore,
+		settlements:    settlementStore,
+		qoderClient:    qoderClient,
+		qoderTokens:    qoderTokens,
 	}
 	lab.SetProviders(tb, opts.Providers)
 
@@ -4881,13 +5046,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		SetProviderError: providerStore.SetError,
 	}, selectionOptions(cfg))
 	geminiChoices := provideGeminiSelection(selectionReads, selectionShared, cfg, nil)
-
-	source, _, credentials := newOpenAIExecutionAndSelectionFixture(
-		providerStore, cache, cfg, nil, concurrency, health, transport, nil,
-		&providercore.DeferredService{}, nil, nil, prices, pricingConfigs,
-		readers, nil, nil, stateStore, nil, nil,
-	)
-	blocks := providercore.NewRuntimeBlockState(time.Now)
 	compatChoices := selection.NewCompatible(selection.CompatibleDependencies{
 		Generic:        genericChoices,
 		Gemini:         geminiChoices,
@@ -4896,17 +5054,67 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Responses:      stateStore,
 		QuotaSettings:  readers.Quota,
 		RuntimeBlocks:  blocks,
-		ModelTransient: provideSelectionModelTransient(),
-		ProxyCircuit:   provideSelectionProxyCircuit(cfg),
+		ModelTransient: modelTransient,
+		ProxyCircuit:   proxyCircuit,
 		StickyStats:    schedulerState.Sticky,
 	}, selectionOptions(cfg))
 
 	origins := session.NewCodexTurnOrigins(time.Now)
 	lab.Origins = origins
 	turns := &gatewayhttp.CodexTurnStateHeaders{Origins: origins}
-	source.Requests.Turns = turns
-	source.Text.Output.Turns = turns
-	source.Responses.Output.Turns = turns
+
+	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("protocol-lab-activity")}
+	credRuntime := gatewaytestkit.RequestCredentials(providerStore, nil, nil, blocks)
+	credentials := &gatewayhttp.RequestCredentialExecutor{Runtime: credRuntime}
+	// Use a thirty-second write throttle in the Grok health observer so repeated
+	// upstream failures exercise the production throttled health observation path.
+	grokHealth := &provideradapter.GrokHealth{
+		Store:          providerStore,
+		Health:         health,
+		Runtime:        blocks,
+		ModelTransient: modelTransient,
+		Throttle:       providercore.NewWriteThrottle(30 * time.Second),
+		NormalizeModel: func(value *providercore.Record, model string) string {
+			return (gatewayprovider.ModelPolicy{Record: value}).NormalizeOpenAI(model)
+		},
+	}
+	connections := openaiws.NewOpenAIWSConnections(openAIWSPoolOptions(cfg), nil)
+	tb.Cleanup(connections.Close)
+	agentIdentity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerStore, nil, connections.InvalidateProvider)
+	output := provideOpenAIResponseOutput(
+		cfg,
+		provideOpenAIResponseHealth(health, blocks, modelTransient, deferred),
+		grokHealth,
+		health,
+		nil,
+		turns,
+		proxyCircuit,
+		stateStore,
+		compatChoices,
+		provideReasoningHistory(cache),
+		agentIdentity,
+	)
+	grokExecutor := provideGrokExecutor(cfg, credRuntime, transport, output, grokHealth, nil, readers, blocks, deferred, providerStore, activity, prices, connections)
+	text := openAITextExecution(cfg, providerStore, agentIdentity, credRuntime.Source, transport, nil, nil, readers, grokExecutor, output, provideAnthropicPromptCache(), compatChoices.OpenAIHTTPResponseStickyTTL, provideCompactExecutor(cfg))
+	lineage := provideOpenAIEncryptedLineage(stateStore, compatChoices)
+	imagePolicy := provideOpenAIImageBridgePolicy(cfg)
+	sockets := provideOpenAIWebSockets(nil, cfg, connections, text, nil, compatChoices, lineage, imagePolicy, cache)
+	responses := provideOpenAIResponses(text, compatChoices, lineage, imagePolicy)
+	source := &gatewayExecutionFixture{
+		Text:       text,
+		Requests:   text.Requests,
+		Responses:  responses,
+		WebSockets: sockets,
+		Grok:       grokExecutor,
+		Cache:      cache,
+		Planner:    planner,
+		Blocks: session.NewCyberBlocks(
+			session.AdaptCyberSessionBlockStore(cache),
+			readers.Moderation.GetCyberSessionBlockRuntime,
+			func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) },
+		),
+	}
+	source.Auxiliary = provideOpenAIAuxiliary(text, nil, activity)
 
 	recording := gatewaytestkit.NewRecording(usageStore, settlementStore, nil, false)
 	recording.Options.DefaultMultiplier = 1
@@ -4919,7 +5127,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 	source.Recorder = recorders.OpenAI
 
-	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("protocol-lab-activity")}
 	msgOptions := messageExecutionOptions(cfg)
 	msgOptions.StreamInterval = stall
 	messagesExec := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
@@ -4931,7 +5138,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Settings:      readers.Gateway,
 		Attributes:    readers.Attributes,
 		ProviderState: providerStore,
-		Deferred:      &providercore.DeferredService{},
+		Deferred:      deferred,
 		Search:        searchtools.NewEmulator(protocolLabNoSearch{}, nil, nil, nil, nil, nil),
 		Enter:         activity.Enter,
 	}, msgOptions), nil)
@@ -4941,6 +5148,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		return &val
 	}
 	googleOpts := googleForwardOptions(cfg)
+	// Truncate stall to whole seconds for Google stream idle polling and clamp sub-second budgets to one second.
 	googleOpts.StreamInterval = max(int(stall/time.Second), 1)
 	geminiRuntime := &googleforward.Gemini{
 		Attributes: readers.Attributes,
@@ -5464,7 +5672,8 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 }
 
 // cloneProtocolFallbacksMap returns a deep copy of in with cloned protocol
-// slices, preserving nil outer maps and nil slice values for explicit empty overrides.
+// target slices. Nil outer maps and nil target slices remain nil, whereas
+// non-nil empty target slices stay non-nil so explicit conversion disables survive.
 func cloneProtocolFallbacksMap(in map[protocolcore.ProtocolID][]protocolcore.ProtocolID) map[protocolcore.ProtocolID][]protocolcore.ProtocolID {
 	if in == nil {
 		return nil
@@ -5480,33 +5689,69 @@ func cloneProtocolFallbacksMap(in map[protocolcore.ProtocolID][]protocolcore.Pro
 	return out
 }
 
-// cloneLabUsageLog returns a shallow copy of row with newly allocated copies of
-// every optional scalar pointer field so assertions cannot alias recorder state.
+// cloneLabValuePtr allocates and returns a detached copy of the value pointed
+// to by p when p is non-nil. Passing a nil pointer returns nil so optional
+// UsageLog metadata fields preserve absence without aliasing recorder memory.
+func cloneLabValuePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// cloneLabUsageLog returns a copy of row with detached copies of all optional
+// scalar pointers, CacheWriteAnomaly, BillingAllocations, and ImageSizeBreakdown.
+// Query-only display relation pointers (User, APIKey, Provider, Group,
+// Subscription) are copied by value because completion recorders leave them nil.
 func cloneLabUsageLog(row usage.UsageLog) usage.UsageLog {
 	out := row
-	if row.UpstreamModel != nil {
-		v := *row.UpstreamModel
-		out.UpstreamModel = &v
+	out.TeamID = cloneLabValuePtr(row.TeamID)
+	out.UpstreamModel = cloneLabValuePtr(row.UpstreamModel)
+	out.UpstreamResponseModel = cloneLabValuePtr(row.UpstreamResponseModel)
+	out.UpstreamModelMismatch = cloneLabValuePtr(row.UpstreamModelMismatch)
+	out.PricingConfigID = cloneLabValuePtr(row.PricingConfigID)
+	out.ModelMappingChain = cloneLabValuePtr(row.ModelMappingChain)
+	out.BillingTier = cloneLabValuePtr(row.BillingTier)
+	out.BillingMode = cloneLabValuePtr(row.BillingMode)
+	out.ServiceTier = cloneLabValuePtr(row.ServiceTier)
+	out.ReasoningEffort = cloneLabValuePtr(row.ReasoningEffort)
+	out.RequestedReasoningEffort = cloneLabValuePtr(row.RequestedReasoningEffort)
+	out.InboundEndpoint = cloneLabValuePtr(row.InboundEndpoint)
+	out.UpstreamEndpoint = cloneLabValuePtr(row.UpstreamEndpoint)
+	out.GroupID = cloneLabValuePtr(row.GroupID)
+	out.SubscriptionID = cloneLabValuePtr(row.SubscriptionID)
+	out.CacheCreation30mTokens = cloneLabValuePtr(row.CacheCreation30mTokens)
+	out.CacheCreation12hTokens = cloneLabValuePtr(row.CacheCreation12hTokens)
+	if row.CacheWriteAnomaly != nil {
+		anom := *row.CacheWriteAnomaly
+		anom.Reported30m = cloneLabValuePtr(row.CacheWriteAnomaly.Reported30m)
+		anom.Reported12h = cloneLabValuePtr(row.CacheWriteAnomaly.Reported12h)
+		out.CacheWriteAnomaly = &anom
 	}
-	if row.UpstreamResponseModel != nil {
-		v := *row.UpstreamResponseModel
-		out.UpstreamResponseModel = &v
+	if row.BillingAllocations != nil {
+		allocs := make([]billing.BillingAllocation, len(row.BillingAllocations))
+		for i, a := range row.BillingAllocations {
+			a.SubscriptionID = cloneLabValuePtr(a.SubscriptionID)
+			a.PlanID = cloneLabValuePtr(a.PlanID)
+			allocs[i] = a
+		}
+		out.BillingAllocations = allocs
 	}
-	if row.UpstreamModelMismatch != nil {
-		v := *row.UpstreamModelMismatch
-		out.UpstreamModelMismatch = &v
-	}
-	if row.GroupID != nil {
-		v := *row.GroupID
-		out.GroupID = &v
-	}
-	if row.CacheCreation30mTokens != nil {
-		v := *row.CacheCreation30mTokens
-		out.CacheCreation30mTokens = &v
-	}
-	if row.CacheCreation12hTokens != nil {
-		v := *row.CacheCreation12hTokens
-		out.CacheCreation12hTokens = &v
-	}
+	out.ProviderRateMultiplier = cloneLabValuePtr(row.ProviderRateMultiplier)
+	out.ProviderStatsCost = cloneLabValuePtr(row.ProviderStatsCost)
+	out.DurationMs = cloneLabValuePtr(row.DurationMs)
+	out.UserAgent = cloneLabValuePtr(row.UserAgent)
+	out.IPAddress = cloneLabValuePtr(row.IPAddress)
+	out.SessionID = cloneLabValuePtr(row.SessionID)
+	out.UpstreamRequestID = cloneLabValuePtr(row.UpstreamRequestID)
+	out.ImageSize = cloneLabValuePtr(row.ImageSize)
+	out.ImageInputSize = cloneLabValuePtr(row.ImageInputSize)
+	out.ImageOutputSize = cloneLabValuePtr(row.ImageOutputSize)
+	out.ImageSizeSource = cloneLabValuePtr(row.ImageSizeSource)
+	out.ImageSizeBreakdown = maps.Clone(row.ImageSizeBreakdown)
+	out.MediaType = cloneLabValuePtr(row.MediaType)
+	out.VideoResolution = cloneLabValuePtr(row.VideoResolution)
+	out.VideoDurationSeconds = cloneLabValuePtr(row.VideoDurationSeconds)
 	return out
 }
