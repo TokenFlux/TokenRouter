@@ -26,11 +26,11 @@ import (
 const (
 	// partLocation values identify where a Part appears so validatePart can
 	// enforce location-specific PartKind restrictions.
-	locSystem      partLocation = iota // Request.System slice
-	locMessage                         // Message.Parts slice
+	locSystem      partLocation = iota // Request.System instruction slice
+	locMessage                         // conversation Message.Parts slice
 	locToolResult                      // nested ToolResult.Content slice
 	locResponse                        // buffered Response.Parts slice
-	locStreamStart                     // EventPartStart skeleton
+	locStreamStart                     // EventPartStart skeleton payload
 	locStreamEnd                       // EventPartEnd complete snapshot
 )
 
@@ -308,7 +308,9 @@ func ValidateStream(events []Event) error {
 	return nil
 }
 
-// validatePart checks PartKind placement, union branch exclusivity, and nested payloads.
+// validatePart checks PartKind placement, union branch exclusivity, and nested
+// payloads at path. Stream-start skeletons allow empty media data or token
+// strings that complete at part_end, whereas completed parts require them.
 func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 	if err := validatePartLocation(p.Kind, path, loc, msgRole); err != nil {
 		return err
@@ -421,7 +423,9 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 	}
 }
 
-// validatePartLocation checks whether kind may appear in loc under msgRole.
+// validatePartLocation enforces container and speaker-role placement rules for
+// kind. Tool turns accept only tool_result parts, tool calls require assistant
+// turns or response output, and system or nested tool_result slices reject calls.
 func validatePartLocation(kind PartKind, path string, loc partLocation, msgRole Role) error {
 	switch kind {
 	case PartText, PartReasoning, PartToolCall, PartToolResult, PartMedia, PartRefusal, PartOpaque:
@@ -456,7 +460,9 @@ func validatePartLocation(kind PartKind, path string, loc partLocation, msgRole 
 	return nil
 }
 
-// validateStreamDelta checks that d matches open's PartKind and appends fragments into open.
+// validateStreamDelta verifies that d matches open.startPart.Kind and appends
+// streamed fragments into open. Deltas carrying both Text and Arguments or
+// targeting media or opaque parts return an error.
 func validateStreamDelta(open *openStreamPart, d Delta, path string) error {
 	if d.Text != "" && d.Arguments != "" {
 		return fmt.Errorf("%s: delta cannot carry both text and arguments simultaneously", path)
@@ -481,7 +487,9 @@ func validateStreamDelta(open *openStreamPart, d Delta, path string) error {
 	}
 }
 
-// validatePartEndSnapshot checks that endPart matches open.startPart and retains all accumulated deltas.
+// validatePartEndSnapshot verifies that endPart preserves open.startPart's Kind,
+// tool CallID, and all text or argument fragments accumulated during the part's
+// open window. Missing accumulated text or dropped tool arguments return an error.
 func validatePartEndSnapshot(open *openStreamPart, endPart Part, path string) error {
 	if endPart.Kind != open.startPart.Kind {
 		return fmt.Errorf("%s: part_end kind %q does not match part_start kind %q", path, endPart.Kind, open.startPart.Kind)
@@ -517,11 +525,17 @@ func validatePartEndSnapshot(open *openStreamPart, endPart Part, path string) er
 
 // validateMergedUsageSnapshot rejects sparse tail usage events that zero out
 // previously observed input or cache buckets while still reporting token work.
+// Complete all-zero resets and tail frames that reclassify uncached input into
+// an increased cache_read or cache_write bucket are permitted.
 func validateMergedUsageSnapshot(prev, cur *Usage, path string) error {
 	if prev == nil || !cur.HasObservedTokens() {
 		return nil
 	}
-	if prev.Input > 0 && cur.Input == 0 {
+	// Permit Input dropping to zero when a later frame supplies a 100% cache-hit
+	// or cache-write breakdown that absorbs the earlier unsplit prompt count.
+	if prev.Input > 0 && cur.Input == 0 &&
+		cur.CacheRead <= prev.CacheRead &&
+		cur.EffectiveCacheWrite() <= prev.EffectiveCacheWrite() {
 		return fmt.Errorf("%s: sparse usage update cleared prior input count %d", path, prev.Input)
 	}
 	if prev.CacheRead > 0 && cur.CacheRead == 0 {
@@ -533,7 +547,9 @@ func validateMergedUsageSnapshot(prev, cur *Usage, path string) error {
 	return nil
 }
 
-// validateTool checks declaration fields on t according to t.Kind.
+// validateTool checks declaration fields on t according to t.Kind, verifying
+// required names, mutually exclusive schema/format/hosted branches, and JSON
+// syntax. Invalid declarations return a path-qualified error.
 func validateTool(t Tool, path string) error {
 	switch t.Kind {
 	case ToolFunction:
@@ -588,7 +604,9 @@ func validateTool(t Tool, path string) error {
 	return validateExtra(t.Extra, path+".extra")
 }
 
-// validateToolChoice checks Mode, required Tool target, and AllowedTools entries.
+// validateToolChoice checks Mode, required Tool target exclusivity, and each
+// AllowedTools entry on tc. Populated Tool targets outside ToolChoiceTool mode
+// or missing names in ToolChoiceTool mode return an error.
 func validateToolChoice(tc ToolChoice, path string) error {
 	switch tc.Mode {
 	case ToolChoiceAuto, ToolChoiceNone, ToolChoiceRequired:
@@ -614,7 +632,9 @@ func validateToolChoice(tc ToolChoice, path string) error {
 	return nil
 }
 
-// validateToolRef checks Kind and requires non-empty Name on function and custom tools.
+// validateToolRef checks ref.Kind and requires a non-empty Name on function and
+// custom tool references. Client search and hosted references allow empty names
+// because wire items such as tool_search omit bare function identifiers.
 func validateToolRef(ref ToolRef, path string) error {
 	switch ref.Kind {
 	case ToolFunction, ToolCustom:
@@ -630,6 +650,8 @@ func validateToolRef(ref ToolRef, path string) error {
 }
 
 // validateMedia checks modality, source encoding tag, and payload presence on m.
+// Stream-start skeletons allow empty Data when allowEmptySkeleton is true, while
+// request, response, and part_end media items require non-empty Data.
 func validateMedia(m Media, path string, allowEmptySkeleton bool) error {
 	switch m.Type {
 	case MediaImage, MediaAudio, MediaVideo, MediaDocument:
@@ -647,7 +669,9 @@ func validateMedia(m Media, path string, allowEmptySkeleton bool) error {
 	return nil
 }
 
-// validateOpaqueItem checks Origin, Type, and raw JSON syntax on item.
+// validateOpaqueItem verifies non-empty Origin, Type, and syntactically valid
+// single-value Raw JSON on item. Missing discriminators, empty byte buffers, or
+// malformed JSON payloads return a path-qualified validation error.
 func validateOpaqueItem(item OpaqueItem, path string) error {
 	if strings.TrimSpace(string(item.Origin)) == "" {
 		return fmt.Errorf("%s: empty opaque origin", path)
@@ -661,7 +685,9 @@ func validateOpaqueItem(item OpaqueItem, path string) error {
 	return validateRawJSON(item.Raw, path+".raw")
 }
 
-// validateReplayToken checks optional scheme labels, provider IDs, and data presence.
+// validateReplayToken checks optional scheme labels, nonnegative provider IDs,
+// and non-empty Data on tok. Nil tokens succeed, and stream-start skeletons
+// allow empty Data until signature deltas complete at part_end.
 func validateReplayToken(tok *ReplayToken, path string, allowEmptySkeleton bool) error {
 	if tok == nil {
 		return nil
@@ -678,7 +704,9 @@ func validateReplayToken(tok *ReplayToken, path string, allowEmptySkeleton bool)
 	return nil
 }
 
-// validateCacheMark checks cache breakpoint TTL values and Extra metadata.
+// validateCacheMark checks cache_control TTL strings ("", "5m", or "1h") and
+// nested Extra members on mark. Nil cache marks return nil immediately, while
+// unrecognized TTL strings return a path-qualified error.
 func validateCacheMark(mark *CacheMark, path string) error {
 	if mark == nil {
 		return nil
@@ -692,6 +720,8 @@ func validateCacheMark(mark *CacheMark, path string) error {
 }
 
 // validateReasoningConfig checks Mode, Summary, and BudgetTokens bounds on rc.
+// Effort strings stay unconstrained during request validation so target encoders
+// enforce dialect-specific effort rules and HTTP 400 status mappings.
 func validateReasoningConfig(rc ReasoningConfig, path string) error {
 	switch rc.Mode {
 	case "", "enabled", "adaptive", "disabled":
@@ -703,14 +733,17 @@ func validateReasoningConfig(rc ReasoningConfig, path string) error {
 	default:
 		return fmt.Errorf("%s.summary: invalid reasoning summary %q", path, rc.Summary)
 	}
-	// Gemini uses -1 for dynamic thinking budgets; values below -1 are invalid.
+	// Gemini thinkingConfig represents dynamic thinking with thinkingBudget -1,
+	// so decoded budgets down to -1 remain valid while values below -1 fail.
 	if rc.BudgetTokens != nil && *rc.BudgetTokens < -1 {
 		return fmt.Errorf("%s.budget_tokens: invalid budget %d", path, *rc.BudgetTokens)
 	}
 	return nil
 }
 
-// validateOutputFormat checks Kind and raw Schema JSON syntax on out.
+// validateOutputFormat checks Kind and raw Schema JSON syntax on out. Non-empty
+// Schema bytes require Kind to equal "json_schema" and must decode as one
+// complete JSON value without duplicate keys.
 func validateOutputFormat(out OutputFormat, path string) error {
 	switch out.Kind {
 	case "", "text", "json_object", "json_schema":
@@ -728,7 +761,9 @@ func validateOutputFormat(out OutputFormat, path string) error {
 	return nil
 }
 
-// validateUsage rejects negative token counters or negative TTL cache-write buckets.
+// validateUsage checks that all scalar token counters and populated per-TTL
+// cache-write pointers on u are nonnegative. Any negative scalar or TTL bucket
+// returns a path-qualified validation error.
 func validateUsage(u *Usage, path string) error {
 	if u.Input < 0 || u.CacheRead < 0 || u.CacheWrite < 0 ||
 		u.Output < 0 || u.Reasoning < 0 ||
@@ -753,7 +788,9 @@ func validateUsage(u *Usage, path string) error {
 	return nil
 }
 
-// validateExtra verifies that populated Extra maps carry a non-empty Origin and valid raw JSON values.
+// validateExtra verifies that non-zero Extra maps specify a non-empty Origin
+// protocol and syntactically valid JSON member values. Zero Extra values return
+// nil immediately even when Origin was pre-populated.
 func validateExtra(e Extra, path string) error {
 	if e.IsZero() {
 		return nil
@@ -771,6 +808,7 @@ func validateExtra(e Extra, path string) error {
 
 // validateRawJSON checks that raw encodes a single complete JSON value without
 // duplicate object keys while tolerating invalid UTF-8 inside JSON strings.
+// Empty buffers, syntax errors, or trailing tokens return a path-qualified error.
 func validateRawJSON(raw jsontext.Value, path string) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return fmt.Errorf("%s: empty raw JSON value", path)

@@ -59,7 +59,8 @@ func Link(req *Request) {
 }
 
 // collectFirstCallsByID indexes the first non-zero ToolRef observed for each
-// non-empty CallID across msgs to resolve out-of-order tool results.
+// non-empty CallID across msgs to resolve out-of-order tool results. Later
+// calls reusing the same CallID do not overwrite earlier entries in the map.
 func collectFirstCallsByID(msgs []Message) map[string]ToolRef {
 	out := make(map[string]ToolRef)
 	for mIdx := range msgs {

@@ -32,7 +32,8 @@ type Sequencer struct {
 	openByKey  map[int]*seqSlot // currently unended slots keyed by upstream Index
 }
 
-// seqSlot holds the buffered skeleton, deltas, and accumulated snapshot for one part.
+// seqSlot holds the buffered skeleton, deltas, explicit end overrides, and
+// accumulated snapshot for one upstream part slot.
 type seqSlot struct {
 	key            int             // caller-supplied upstream slot key
 	seq            int             // monotonic arrival ordinal for tie-breaking
@@ -41,8 +42,10 @@ type seqSlot struct {
 	deltas         []Delta         // buffered fragments while waiting in pending
 	textBuf        strings.Builder // accumulated Delta.Text fragments
 	argsBuf        strings.Builder // accumulated Delta.Arguments fragments
+	endPart        *Part           // cloned Part supplied at part_end, retained for late deltas
 	finalPart      Part            // complete Part snapshot materialized on finalize
 	ended          bool            // true once finalized via part_end, flush, or abort
+	incomplete     bool            // true when finalized abnormally during error abort
 }
 
 // NewSequencer constructs an empty Sequencer ready to serialize upstream stream events.
@@ -171,7 +174,7 @@ func (s *Sequencer) HasOpenParts() bool {
 	return s.active != nil || len(s.pending) > 0
 }
 
-// Started reports whether EventResponseStart has been emitted.
+// Started reports whether s has already emitted its initial EventResponseStart event.
 func (s *Sequencer) Started() bool {
 	return s.started
 }
@@ -181,8 +184,9 @@ func (s *Sequencer) Terminated() bool {
 	return s.terminated
 }
 
-// ensureStarted synthesizes an empty leading EventResponseStart when a caller
-// pushes content, usage, or a frame-zero error before an explicit start event.
+// ensureStarted synthesizes an empty leading EventResponseStart into out when a
+// caller pushes content, usage, or a frame-zero error before an explicit start
+// event. Subsequent calls become no-ops once s.started is set.
 func (s *Sequencer) ensureStarted(out *[]Event) {
 	if s.started {
 		return
@@ -194,7 +198,9 @@ func (s *Sequencer) ensureStarted(out *[]Event) {
 	})
 }
 
-// startSlot opens a new slot for key, closing any unended prior slot at the same key first.
+// startSlot opens a new slot for key, finalizing any unended prior slot at the
+// same key before registering the replacement. When no active part blocks the
+// stream, startSlot promotes the new slot immediately; otherwise it queues in pending.
 func (s *Sequencer) startSlot(key int, startPart Part, out *[]Event) {
 	if s.openByKey == nil {
 		s.openByKey = make(map[int]*seqSlot)
@@ -218,8 +224,10 @@ func (s *Sequencer) startSlot(key int, startPart Part, out *[]Event) {
 	s.enqueuePending(slot)
 }
 
-// deltaSlot appends d to an open or pending slot for key, auto-opening a text
-// skeleton if a non-empty text delta arrives without an earlier part_start.
+// deltaSlot appends d to an open or buffered pending slot for key, auto-opening
+// a text skeleton when a non-empty text delta arrives without an earlier start.
+// Late deltas targeting an already-ended buffered slot extend its retained
+// endPart snapshot without discarding previously captured IDs, tokens, or Extra fields.
 func (s *Sequencer) deltaSlot(key int, d Delta, out *[]Event) {
 	var slot *seqSlot
 	if s.openByKey != nil {
@@ -243,6 +251,13 @@ func (s *Sequencer) deltaSlot(key int, d Delta, out *[]Event) {
 		slot = s.openByKey[key]
 	}
 
+	if slot.ended {
+		// Seed buffered deltas from any one-shot endPart payload and append the late
+		// fragment onto endPart so IDs, tokens, and Extra metadata survive re-finalization.
+		slot.mergeLateDelta(d)
+		return
+	}
+
 	if d.Text != "" {
 		_, _ = slot.textBuf.WriteString(d.Text)
 	}
@@ -260,14 +275,11 @@ func (s *Sequencer) deltaSlot(key int, d Delta, out *[]Event) {
 		return
 	}
 	slot.deltas = append(slot.deltas, d)
-	if slot.ended {
-		// Recompute finalPart when a late delta arrived while the slot remained buffered.
-		slot.finalize(nil, false)
-	}
 }
 
-// endSlot finalizes the slot identified by key and drains pending slots if it was active.
-// Unopened keys receiving a complete endPart synthesize a matching start skeleton first.
+// endSlot finalizes the slot identified by key, retaining a deep copy of endPart
+// on the slot, and drains pending slots when the active slot closes. Unopened
+// keys receiving a complete endPart synthesize a matching start skeleton first.
 func (s *Sequencer) endSlot(key int, endPart *Part, incomplete bool, out *[]Event) {
 	var slot *seqSlot
 	if s.openByKey != nil {
@@ -281,7 +293,12 @@ func (s *Sequencer) endSlot(key int, endPart *Part, incomplete bool, out *[]Even
 		slot = s.openByKey[key]
 	}
 
-	slot.finalize(endPart, incomplete)
+	if endPart != nil {
+		cp := endPart.Clone()
+		slot.endPart = &cp
+	}
+	slot.incomplete = slot.incomplete || incomplete
+	slot.finalize(slot.endPart, slot.incomplete)
 	delete(s.openByKey, key)
 
 	if slot == s.active {
@@ -296,10 +313,13 @@ func (s *Sequencer) endSlot(key int, endPart *Part, incomplete bool, out *[]Even
 	}
 }
 
-// closeAllOpen finalizes active and unended pending slots and drains all buffered events.
+// closeAllOpen finalizes the active slot and any unended pending slots, marking
+// unfinished tool calls Incomplete when incomplete is true. All buffered slot
+// events then drain into out in canonical index order.
 func (s *Sequencer) closeAllOpen(incomplete bool, out *[]Event) {
 	if s.active != nil && !s.active.ended {
-		s.active.finalize(nil, incomplete)
+		s.active.incomplete = incomplete
+		s.active.finalize(s.active.endPart, incomplete)
 		delete(s.openByKey, s.active.key)
 		snap := s.active.finalPart.Clone()
 		*out = append(*out, Event{
@@ -311,14 +331,17 @@ func (s *Sequencer) closeAllOpen(incomplete bool, out *[]Event) {
 	}
 	for _, slot := range s.pending {
 		if !slot.ended {
-			slot.finalize(nil, incomplete)
+			slot.incomplete = incomplete
+			slot.finalize(slot.endPart, incomplete)
 			delete(s.openByKey, slot.key)
 		}
 	}
 	s.drainPending(out)
 }
 
-// drainPending promotes and emits buffered slots while no active slot blocks output.
+// drainPending repeatedly promotes the head of s.pending into s.active while no
+// active part blocks output. Slots that already closed while buffered emit
+// their complete lifecycle immediately before the loop advances.
 func (s *Sequencer) drainPending(out *[]Event) {
 	for s.active == nil && len(s.pending) > 0 {
 		next := s.pending[0]
@@ -327,7 +350,9 @@ func (s *Sequencer) drainPending(out *[]Event) {
 	}
 }
 
-// promoteSlot makes slot the active canonical part and flushes its buffered deltas and end state.
+// promoteSlot assigns the next canonical output index to slot and appends its
+// start skeleton and buffered deltas to out. Already-finalized slots also emit
+// EventPartEnd immediately and clear s.active.
 func (s *Sequencer) promoteSlot(slot *seqSlot, out *[]Event) {
 	slot.canonicalIndex = s.nextIndex
 	s.nextIndex++
@@ -360,7 +385,9 @@ func (s *Sequencer) promoteSlot(slot *seqSlot, out *[]Event) {
 	}
 }
 
-// enqueuePending inserts slot into s.pending ordered by upstream slot key then arrival ordinal.
+// enqueuePending inserts slot into s.pending sorted by upstream slot key first
+// and arrival ordinal second. Reused keys that arrive later stay ordered behind
+// earlier occurrences while distinct concurrent indices release in key order.
 func (s *Sequencer) enqueuePending(slot *seqSlot) {
 	s.pending = append(s.pending, slot)
 	slices.SortStableFunc(s.pending, func(a, b *seqSlot) int {
@@ -380,7 +407,79 @@ func (s *Sequencer) enqueuePending(slot *seqSlot) {
 	})
 }
 
-// finalize merges base skeleton fields, accumulated deltas, and optional endPart overrides.
+// mergeLateDelta incorporates a late interleaved Delta d into a buffered pending
+// slot that already received EventPartEnd before promotion. Empty deltas on the
+// active branch are ignored without altering the buffered snapshot.
+//
+// One-shot endPart payloads that arrived without prior deltas first seed their
+// initial text, reasoning, or tool-argument payload into deltas so the promoted
+// event sequence and finalPart match under ValidateStream while retaining IDs,
+// continuity tokens, cache marks, and Extra metadata.
+func (slot *seqSlot) mergeLateDelta(d Delta) {
+	switch slot.base.Kind {
+	case PartText, PartRefusal:
+		if d.Text == "" {
+			return
+		}
+		if slot.endPart != nil && slot.endPart.Text != "" && slot.base.Text == "" && slot.textBuf.Len() == 0 {
+			_, _ = slot.textBuf.WriteString(slot.endPart.Text)
+			slot.deltas = append(slot.deltas, Delta{Text: slot.endPart.Text})
+		}
+		_, _ = slot.textBuf.WriteString(d.Text)
+		slot.deltas = append(slot.deltas, Delta{Text: d.Text})
+		if slot.endPart != nil && slot.endPart.Text != "" {
+			slot.endPart.Text += d.Text
+		}
+
+	case PartReasoning:
+		if d.Text == "" {
+			return
+		}
+		var baseSegs string
+		if slot.base.Reasoning != nil {
+			baseSegs = strings.Join(slot.base.Reasoning.Segments, "")
+		}
+		if slot.endPart != nil && slot.endPart.Reasoning != nil {
+			endText := strings.Join(slot.endPart.Reasoning.Segments, "")
+			if endText != "" && baseSegs == "" && slot.textBuf.Len() == 0 {
+				_, _ = slot.textBuf.WriteString(endText)
+				slot.deltas = append(slot.deltas, Delta{Text: endText})
+			}
+			if len(slot.endPart.Reasoning.Segments) > 0 {
+				last := len(slot.endPart.Reasoning.Segments) - 1
+				slot.endPart.Reasoning.Segments[last] += d.Text
+			}
+		}
+		_, _ = slot.textBuf.WriteString(d.Text)
+		slot.deltas = append(slot.deltas, Delta{Text: d.Text})
+
+	case PartToolCall:
+		if d.Arguments == "" {
+			return
+		}
+		var baseArgs string
+		if slot.base.Call != nil {
+			baseArgs = slot.base.Call.Arguments
+		}
+		if slot.endPart != nil && slot.endPart.Call != nil {
+			if slot.endPart.Call.Arguments != "" && baseArgs == "" && slot.argsBuf.Len() == 0 {
+				_, _ = slot.argsBuf.WriteString(slot.endPart.Call.Arguments)
+				slot.deltas = append(slot.deltas, Delta{Arguments: slot.endPart.Call.Arguments})
+			}
+			if slot.endPart.Call.Arguments != "" {
+				slot.endPart.Call.Arguments += d.Arguments
+			}
+		}
+		_, _ = slot.argsBuf.WriteString(d.Arguments)
+		slot.deltas = append(slot.deltas, Delta{Arguments: d.Arguments})
+	}
+
+	slot.finalize(slot.endPart, slot.incomplete)
+}
+
+// finalize merges slot.base skeleton fields, accumulated deltas, and optional
+// endPart overrides into slot.finalPart. Setting incomplete marks unfinished
+// tool calls Incomplete when an upstream stream aborts before normal closure.
 func (slot *seqSlot) finalize(endPart *Part, incomplete bool) {
 	snap := slot.base.Clone()
 	if endPart != nil {
@@ -479,7 +578,9 @@ func (slot *seqSlot) finalize(endPart *Part, incomplete bool) {
 	slot.ended = true
 }
 
-// skeletonFromCompletePart builds a minimal EventPartStart skeleton for one-shot complete parts.
+// skeletonFromCompletePart builds a minimal EventPartStart skeleton for one-shot
+// complete parts arriving without a prior part_start. Streamed text, reasoning
+// segments, tool arguments, and continuity tokens remain on the part_end snapshot.
 func skeletonFromCompletePart(full Part) Part {
 	skel := Part{
 		Kind: full.Kind,

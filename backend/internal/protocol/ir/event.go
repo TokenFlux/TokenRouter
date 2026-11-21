@@ -71,7 +71,8 @@ func (k EventKind) IsTerminal() bool {
 	return k == EventResponseEnd || k == EventError
 }
 
-// Clone returns a detached copy of d, or nil when d is nil.
+// Clone returns a detached copy of d, or nil when d is nil. Callers can modify
+// the returned Delta struct without mutating buffered or previously emitted events.
 func (d *Delta) Clone() *Delta {
 	if d == nil {
 		return nil
@@ -80,8 +81,9 @@ func (d *Delta) Clone() *Delta {
 	return &cp
 }
 
-// Clone returns an independent deep copy of e so buffered sequencer slots and
-// stream accumulators never share mutable Part, Usage, or pointer storage.
+// Clone returns an independent deep copy of e across Response, Part, Delta,
+// Usage, Finish, and StreamError branches. Buffered sequencer slots and stream
+// accumulators can retain or mutate the copy without sharing underlying storage.
 func (e Event) Clone() Event {
 	out := e
 	if e.Response != nil {

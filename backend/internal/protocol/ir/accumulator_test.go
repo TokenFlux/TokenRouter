@@ -6,9 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestAccumulatorFoldsCanonicalAndErrorStreams exercises Accumulate and
-// incremental Accumulator updates across normal multi-part streams, empty
-// replies, mid-stream error terminations, and invalid streams.
+// TestAccumulatorFoldsCanonicalAndErrorStreams feeds normal multi-part, empty,
+// mid-stream error, and malformed event sequences through Accumulate and
+// Accumulator. It verifies snapshot isolation, terminal ServiceTier precedence,
+// Incomplete tool-call preservation on error streams, and rejection of invalid streams.
 func TestAccumulatorFoldsCanonicalAndErrorStreams(t *testing.T) {
 	w5m := int64(40)
 	events := []Event{

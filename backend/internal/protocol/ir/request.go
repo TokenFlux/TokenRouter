@@ -306,7 +306,8 @@ func (e Extra) IsZero() bool {
 }
 
 // Clone returns an independent copy of e with cloned raw JSON member buffers.
-// Empty Members maps normalize to nil so omitzero continues omitting zero Extra values.
+// Empty Members maps normalize to nil so omitzero continues omitting zero Extra
+// values even when Origin was populated during decoding.
 func (e Extra) Clone() Extra {
 	if len(e.Members) == 0 {
 		return Extra{Origin: e.Origin}
@@ -322,7 +323,8 @@ func (e Extra) Clone() Extra {
 }
 
 // Clone returns an independent deep copy of r, including nested message parts,
-// tool schemas, sampling pointers, and raw Extra maps. Nil receivers return nil.
+// tool schemas, sampling pointers, and raw Extra maps. Nil receivers return
+// nil, while empty optional slices normalize to nil for omitzero serialization.
 func (r *Request) Clone() *Request {
 	if r == nil {
 		return nil
@@ -378,7 +380,8 @@ func (r *Request) Clone() *Request {
 }
 
 // Clone returns an independent deep copy of m with cloned Parts and Extra members.
-// Non-nil empty Parts slices stay non-nil to preserve empty turn serialization.
+// Non-nil empty Parts slices stay non-nil to preserve empty turn JSON arrays,
+// while nil Parts slices remain nil.
 func (m Message) Clone() Message {
 	out := m
 	if m.Parts != nil {
@@ -442,8 +445,9 @@ func (p Part) Clone() Part {
 	return out
 }
 
-// Clone returns an independent deep copy of t with cloned raw schemas, hosted
-// item payloads, cache marks, and Extra members.
+// Clone returns an independent deep copy of t with cloned raw schemas, grammar
+// formats, hosted item payloads, cache marks, and Extra members. Callers may
+// rewrite tool fields in place without affecting the source Tool declaration.
 func (t Tool) Clone() Tool {
 	out := t
 	out.InputSchema = cloneJSONValue(t.InputSchema)
@@ -456,7 +460,9 @@ func (t Tool) Clone() Tool {
 	return out
 }
 
-// Clone returns an independent deep copy of ns with cloned flags, cache mark, and Extra.
+// Clone returns an independent deep copy of ns with cloned DeferLoading flags,
+// cache breakpoints, and Extra members. Callers can modify the returned
+// Namespace without mutating fields or maps on ns.
 func (ns Namespace) Clone() Namespace {
 	out := ns
 	out.DeferLoading = cloneBoolPtr(ns.DeferLoading)
@@ -465,7 +471,9 @@ func (ns Namespace) Clone() Namespace {
 	return out
 }
 
-// cloneParts deep-copies a Part slice and normalizes empty slices to nil for omitzero fields.
+// cloneParts deep-copies each Part in parts into a newly allocated slice.
+// Empty or nil input slices normalize to nil so omitzero omits absent system
+// instructions and nested tool-result part lists.
 func cloneParts(parts []Part) []Part {
 	if len(parts) == 0 {
 		return nil
@@ -478,6 +486,7 @@ func cloneParts(parts []Part) []Part {
 }
 
 // cloneReplayToken returns a detached copy of tok, or nil when tok is nil.
+// Callers may rewrite Scheme, ProviderID, or Data on the returned struct without mutating tok.
 func cloneReplayToken(tok *ReplayToken) *ReplayToken {
 	if tok == nil {
 		return nil
@@ -486,7 +495,8 @@ func cloneReplayToken(tok *ReplayToken) *ReplayToken {
 	return &cp
 }
 
-// cloneOpaqueItem returns a detached copy of item with cloned Raw bytes, or nil when item is nil.
+// cloneOpaqueItem returns a detached copy of item with cloned Raw JSON bytes,
+// or nil when item is nil. Modifying Raw bytes on the returned copy leaves item intact.
 func cloneOpaqueItem(item *OpaqueItem) *OpaqueItem {
 	if item == nil {
 		return nil
@@ -498,7 +508,8 @@ func cloneOpaqueItem(item *OpaqueItem) *OpaqueItem {
 	}
 }
 
-// cloneCacheMark returns a detached copy of mark with cloned Extra members, or nil when mark is nil.
+// cloneCacheMark returns a detached copy of mark with cloned Extra members, or
+// nil when mark is nil. Callers can adjust TTL or Extra entries without mutating mark.
 func cloneCacheMark(mark *CacheMark) *CacheMark {
 	if mark == nil {
 		return nil
@@ -509,7 +520,8 @@ func cloneCacheMark(mark *CacheMark) *CacheMark {
 	}
 }
 
-// cloneSampling deep-copies all optional pointer fields inside s.
+// cloneSampling returns a Sampling value with freshly allocated copies of all
+// non-nil pointer fields on s. Nil pointer fields remain nil on the returned Sampling value.
 func cloneSampling(s Sampling) Sampling {
 	return Sampling{
 		Temperature:      cloneFloat64Ptr(s.Temperature),
@@ -522,7 +534,8 @@ func cloneSampling(s Sampling) Sampling {
 	}
 }
 
-// cloneJSONValue copies raw JSON bytes when non-empty and normalizes empty slices to nil.
+// cloneJSONValue copies raw JSON bytes from v into a freshly allocated buffer
+// when non-empty. Empty or nil values return nil so omitzero omits absent JSON fragments.
 func cloneJSONValue(v jsontext.Value) jsontext.Value {
 	if len(v) == 0 {
 		return nil
@@ -530,7 +543,8 @@ func cloneJSONValue(v jsontext.Value) jsontext.Value {
 	return jsontext.Value(bytes.Clone(v))
 }
 
-// cloneBoolPtr returns a fresh copy of *p, or nil when p is nil.
+// cloneBoolPtr allocates a fresh bool initialized to *p, or returns nil when p
+// is nil. Mutating the returned pointer never alters the original boolean variable.
 func cloneBoolPtr(p *bool) *bool {
 	if p == nil {
 		return nil
@@ -539,7 +553,8 @@ func cloneBoolPtr(p *bool) *bool {
 	return &v
 }
 
-// cloneInt64Ptr returns a fresh copy of *p, or nil when p is nil.
+// cloneInt64Ptr allocates a fresh int64 initialized to *p, or returns nil when
+// p is nil. Mutating the returned pointer never alters the original integer variable.
 func cloneInt64Ptr(p *int64) *int64 {
 	if p == nil {
 		return nil
@@ -548,7 +563,8 @@ func cloneInt64Ptr(p *int64) *int64 {
 	return &v
 }
 
-// cloneFloat64Ptr returns a fresh copy of *p, or nil when p is nil.
+// cloneFloat64Ptr allocates a fresh float64 initialized to *p, or returns nil
+// when p is nil. Mutating the returned pointer never alters the original float64 variable.
 func cloneFloat64Ptr(p *float64) *float64 {
 	if p == nil {
 		return nil
@@ -557,7 +573,8 @@ func cloneFloat64Ptr(p *float64) *float64 {
 	return &v
 }
 
-// cloneNonEmpty clones s when non-empty and returns nil for empty slices so omitzero omits them.
+// cloneNonEmpty returns a shallow copy of s when non-empty and returns nil for
+// empty or nil slices. Returning nil ensures omitzero omits empty slice fields during marshaling.
 func cloneNonEmpty[T any](s []T) []T {
 	if len(s) == 0 {
 		return nil

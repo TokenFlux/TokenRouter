@@ -121,7 +121,8 @@ func (a *Accumulator) Response() *Response {
 }
 
 // StreamError returns a detached copy of the terminal StreamError when the
-// stream ended via EventError, or nil when no stream error occurred.
+// stream ended via EventError, or nil when no stream error occurred. Callers
+// may mutate the returned struct without affecting accumulator state.
 func (a *Accumulator) StreamError() *StreamError {
 	if a.err == nil {
 		return nil

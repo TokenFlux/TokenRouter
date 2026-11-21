@@ -44,9 +44,9 @@ func TestResponseJSONRoundTrip(t *testing.T) {
 	require.Equal(t, resp, got)
 }
 
-// TestFinishReasonIsValidAndResponseClone verifies canonical FinishReason
-// validation and deep-copy isolation on Response.Clone, including preservation
-// of non-nil empty Parts slices and nil receiver handling.
+// TestFinishReasonIsValidAndResponseClone checks FinishReason.IsValid on all
+// canonical and unknown reasons and mutates nested slices and maps on a cloned
+// Response. Nil receivers must return nil and empty non-nil Parts slices must stay non-nil.
 func TestFinishReasonIsValidAndResponseClone(t *testing.T) {
 	for _, valid := range []FinishReason{
 		FinishStop, FinishLength, FinishToolCalls, FinishContentFilter,

@@ -63,8 +63,9 @@ func (k LossKind) IsValid() bool {
 	}
 }
 
-// String formats l with its Kind, target IR path (or "<root>" when empty), and
-// optional Detail label for test diagnostics and debug logging.
+// String formats l with its Kind, target IR path, and optional Detail label for
+// test diagnostics and debug logging. Empty Path strings render as "<root>" so
+// document-level losses remain unambiguous.
 func (l Loss) String() string {
 	loc := l.Path
 	if loc == "" {

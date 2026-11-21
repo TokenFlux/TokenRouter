@@ -58,8 +58,8 @@ func TestLossKindsAndJSONSerialization(t *testing.T) {
 }
 
 // TestLossKindIsValidAndString checks LossKind.IsValid across valid and
-// unrecognized values and verifies Loss.String formatting for root, indexed,
-// and detailed loss records.
+// unrecognized kinds alongside Loss.String formatting on root, indexed, and
+// detailed records. Empty paths must render as "<root>" and unrecognized kinds must fail.
 func TestLossKindIsValidAndString(t *testing.T) {
 	require.True(t, LossExtraDropped.IsValid())
 	require.True(t, LossIDRewritten.IsValid())

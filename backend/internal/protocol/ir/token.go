@@ -49,7 +49,8 @@ type carrierWire struct {
 }
 
 // IsCarrierScheme reports whether scheme is one of the six continuity schemes
-// accepted inside trc1 carrier envelopes. SchemeUnknown and empty strings return false.
+// accepted inside trc1 carrier envelopes. SchemeUnknown, empty strings, and
+// unrecognized vendor labels return false so bare tokens never pass as envelopes.
 func IsCarrierScheme(scheme string) bool {
 	switch scheme {
 	case SchemeAnthropic, SchemeAntigravityClaude, SchemeOpenAI,
@@ -145,8 +146,9 @@ func ParseCarrier(raw string) (Carrier, bool) {
 	return out, true
 }
 
-// decodeCarrierJSON parses a single JSON object containing only unique d, t, r,
-// and p members of their exact scalar types.
+// decodeCarrierJSON parses raw as a single JSON object containing only unique
+// d, t, r, and p members of their exact scalar types. Duplicate keys, unknown
+// members, nonpositive p values, or trailing tokens return false.
 func decodeCarrierJSON(scheme string, raw []byte) (Carrier, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -208,7 +210,9 @@ func decodeCarrierJSON(scheme string, raw []byte) (Carrier, bool) {
 	return out, true
 }
 
-// validateCarrier checks scheme-specific field invariants shared by FormatCarrier and ParseCarrier.
+// validateCarrier checks scheme-specific field invariants shared by
+// FormatCarrier and ParseCarrier. Unsupported schemes or forbidden combinations
+// of Data, Text, Redacted, and ProviderID return an error before encoding or acceptance.
 func validateCarrier(c Carrier) error {
 	switch c.Scheme {
 	case SchemePlain:

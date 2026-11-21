@@ -9,10 +9,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// TestValidateRequestValidAndInvalidCases exercises Validate on a valid
-// multimodal/tool/reasoning/opaque Request (including empty Gemini-style Model
-// and -1 dynamic thinking budget) and checks rejection across union mismatches,
-// role placement rules, tool schemas, sampling bounds, and Extra invariants.
+// TestValidateRequestValidAndInvalidCases runs Validate on a valid multimodal,
+// tool, reasoning, and opaque Request (including empty Gemini Model and -1
+// dynamic thinking budget). It then verifies rejection across union branch
+// mismatches, role placement rules, tool schemas, sampling bounds, and Extra invariants.
 func TestValidateRequestValidAndInvalidCases(t *testing.T) {
 	require.Error(t, Validate(nil))
 
@@ -202,9 +202,9 @@ func TestValidateRequestValidAndInvalidCases(t *testing.T) {
 	}
 }
 
-// TestValidateResponseValidAndInvalidCases exercises ValidateResponse on normal
-// and error responses and verifies rejection of nil responses, invalid finish
-// reasons, tool_result parts, normal-finish incomplete calls, and negative usage.
+// TestValidateResponseValidAndInvalidCases runs ValidateResponse on normal and
+// error responses. Nil responses, invalid finish reasons, tool_result parts,
+// normal-finish incomplete calls, and negative usage buckets must all return errors.
 func TestValidateResponseValidAndInvalidCases(t *testing.T) {
 	require.Error(t, ValidateResponse(nil))
 
@@ -245,10 +245,10 @@ func TestValidateResponseValidAndInvalidCases(t *testing.T) {
 	require.Error(t, ValidateResponse(badUsage))
 }
 
-// TestValidateStreamInvariants verifies all seven canonical stream invariants
-// in ValidateStream across valid complete, all-zero reset, and error streams
-// alongside violations of ordering, delta compatibility, snapshot completeness,
-// sparse usage merging, and terminal closure.
+// TestValidateStreamInvariants checks all seven canonical stream invariants in
+// ValidateStream across valid complete, 100% cache-reclassified, all-zero reset,
+// and error streams. Ordering, delta compatibility, snapshot completeness,
+// sparse usage resets, and terminal closure violations must all return errors.
 func TestValidateStreamInvariants(t *testing.T) {
 	validStream := []Event{
 		{Kind: EventResponseStart, Response: &ResponseMeta{ID: "s1", Model: "gpt-5"}},
@@ -285,8 +285,25 @@ func TestValidateStreamInvariants(t *testing.T) {
 	}
 	require.NoError(t, ValidateStream(zeroReset))
 
+	// Tail usage frame reclassifying 100% of earlier unsplit Input into CacheRead or CacheWrite is permitted.
+	fullCacheHit := []Event{
+		{Kind: EventResponseStart, Response: &ResponseMeta{ID: "s_cache_hit"}},
+		{Kind: EventUsage, Usage: &Usage{Input: 100, CacheRead: 0, Output: 0}},
+		{Kind: EventUsage, Usage: &Usage{Input: 0, CacheRead: 100, Output: 12}},
+		{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishStop}},
+	}
+	require.NoError(t, ValidateStream(fullCacheHit))
+
+	fullCacheWrite := []Event{
+		{Kind: EventResponseStart, Response: &ResponseMeta{ID: "s_cache_write"}},
+		{Kind: EventUsage, Usage: &Usage{Input: 100, CacheWrite: 0, Output: 0}},
+		{Kind: EventUsage, Usage: &Usage{Input: 0, CacheWrite: 100, Output: 12}},
+		{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishStop}},
+	}
+	require.NoError(t, ValidateStream(fullCacheWrite))
+
 	invalidCases := []struct {
-		name   string  // violation description
+		name   string  // stream violation case label
 		events []Event // candidate invalid stream
 	}{
 		{"empty stream", nil},

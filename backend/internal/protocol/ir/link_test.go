@@ -6,9 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLinkResolvesFunctionCustomSearchAndNamespacedCalls exercises Link across
-// function, namespaced, custom, and client_search calls, reused CallIDs across
-// turns, out-of-order results, and unmatched orphan tool_result entries.
+// TestLinkResolvesFunctionCustomSearchAndNamespacedCalls runs Link on a
+// multi-turn Request containing function, namespaced, custom, client_search,
+// out-of-order, reused-ID, and orphan tool results. Each matched result must
+// receive its nearest preceding ToolRef while unmatched results stay untouched.
 func TestLinkResolvesFunctionCustomSearchAndNamespacedCalls(t *testing.T) {
 	Link(nil)
 	Link(&Request{})

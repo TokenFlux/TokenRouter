@@ -147,8 +147,9 @@ func TestFormatAndParseCarrierRoundTripAllSchemes(t *testing.T) {
 	}
 }
 
-// TestFormatCarrierRejectsInvalidCombinations verifies that FormatCarrier
-// returns an error whenever scheme or payload fields violate section 3.10 rules.
+// TestFormatCarrierRejectsInvalidCombinations passes unsupported schemes and
+// forbidden combinations of Data, Text, Redacted, and ProviderID to FormatCarrier.
+// Every invalid combination must return an error instead of producing a malformed envelope.
 func TestFormatCarrierRejectsInvalidCombinations(t *testing.T) {
 	bad := []struct {
 		name    string  // invalid case description
@@ -182,10 +183,10 @@ func TestFormatCarrierRejectsInvalidCombinations(t *testing.T) {
 	}
 }
 
-// TestParseCarrierRejectsBareTokensAndMalformedPayloads checks that bare
-// provider tokens (including "gAAAA..." ciphertexts), padded or non-canonical
-// base64url strings, duplicate or unknown JSON keys, and nonpositive p fields
-// all return false from ParseCarrier.
+// TestParseCarrierRejectsBareTokensAndMalformedPayloads feeds bare provider
+// tokens (including "gAAAA..." ciphertexts), padded or non-canonical base64url
+// strings, duplicate or unknown JSON keys, and nonpositive p fields to ParseCarrier.
+// Every malformed or bare input must return false and a zero Carrier value.
 func TestParseCarrierRejectsBareTokensAndMalformedPayloads(t *testing.T) {
 	encodeRaw := func(scheme, rawJSON string) string {
 		return CarrierPrefix + scheme + ":" + base64.RawURLEncoding.EncodeToString([]byte(rawJSON))
@@ -248,8 +249,9 @@ func TestParseCarrierRejectsBareTokensAndMalformedPayloads(t *testing.T) {
 	}
 }
 
-// FuzzParseCarrier feeds arbitrary strings into ParseCarrier and verifies that
-// every accepted carrier formats back to a valid canonical carrier without panic.
+// FuzzParseCarrier feeds arbitrary strings into ParseCarrier across seed and
+// mutated inputs. Any string accepted by ParseCarrier must round-trip through
+// FormatCarrier and ParseCarrier to an identical Carrier value without panicking.
 func FuzzParseCarrier(f *testing.F) {
 	seeds := []string{
 		"",

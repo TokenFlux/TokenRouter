@@ -74,7 +74,8 @@ func UsageFromTokenUsage(src protocol.TokenUsage) Usage {
 }
 
 // Clone returns an independent deep copy of u, including its per-TTL cache-write
-// pointer fields. Nil receivers return nil.
+// pointer fields. Nil receivers return nil, and mutating returned TTL pointers
+// leaves the original Usage snapshot unchanged.
 func (u *Usage) Clone() *Usage {
 	if u == nil {
 		return nil
@@ -112,7 +113,8 @@ func (u *Usage) ToTokenUsage() protocol.TokenUsage {
 }
 
 // EffectiveCacheWrite returns CacheWrite when positive, or the sum of positive
-// per-TTL cache-write buckets when CacheWrite is zero. Nil receivers return zero.
+// per-TTL cache-write buckets when CacheWrite is zero. Nil receivers and
+// nonpositive buckets without positive details return zero.
 func (u *Usage) EffectiveCacheWrite() int64 {
 	if u == nil {
 		return 0
@@ -139,8 +141,9 @@ func (u *Usage) InclusiveInputTokens() int64 {
 	return max(u.Input, 0) + max(u.CacheRead, 0) + u.EffectiveCacheWrite()
 }
 
-// TotalTokens returns InclusiveInputTokens plus nonnegative Output. Nil
-// receivers return zero.
+// TotalTokens returns InclusiveInputTokens plus nonnegative Output for OpenAI
+// Responses and Chat Completions wire totals. Nil receivers return zero, and
+// negative Output counts clamp to zero before addition.
 func (u *Usage) TotalTokens() int64 {
 	if u == nil {
 		return 0
@@ -149,8 +152,8 @@ func (u *Usage) TotalTokens() int64 {
 }
 
 // HasObservedTokens reports whether any prompt, cache, output, reasoning, or
-// modality token counter on u is positive. Nil receivers and speed-only records
-// return false.
+// modality token counter on u is positive. Nil receivers, all-zero snapshots,
+// and speed-only records return false without inventing billable work.
 func (u *Usage) HasObservedTokens() bool {
 	if u == nil {
 		return false
@@ -162,12 +165,15 @@ func (u *Usage) HasObservedTokens() bool {
 		u.AcceptedPrediction > 0 || u.RejectedPrediction > 0
 }
 
-// clampUsageInt bounds v into [0, math.MaxInt] for protocol.TokenUsage fields.
+// clampUsageInt bounds v into [0, math.MaxInt] when projecting int64 IR usage
+// buckets onto int fields of protocol.TokenUsage. Nonpositive values return
+// zero and values above math.MaxInt saturate at math.MaxInt.
 func clampUsageInt(v int64) int {
 	if v <= 0 {
 		return 0
 	}
-	// Cap int64 values exceeding platform int range instead of wrapping negative.
+	// Saturate int64 counts above platform math.MaxInt so conversion on 32-bit
+	// builds never wraps large token totals into negative integers.
 	if v > int64(math.MaxInt) {
 		return math.MaxInt
 	}

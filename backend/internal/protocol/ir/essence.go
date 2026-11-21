@@ -20,23 +20,24 @@ import (
 // encoder-reported Loss records so undocumented drops, mutations, or
 // reorderings fail immediately without per-route hand-written wire snapshots.
 //
-// Summarization strips wire-only framing differences while keeping 1-to-1
-// message, part, and tool slot alignment with original IR coordinates so Loss
-// paths address exact source indices. JSON tool arguments and schemas
-// canonicalize object key order and arbitrary-precision decimal numbers without
-// float64 rounding, gateway trc1 carrier envelopes unpack into underlying
+// Summarization strips wire-only framing differences and cross-protocol default
+// injections that have no corresponding LossKind while keeping 1-to-1 message,
+// part, and tool slot alignment with original IR coordinates. JSON tool
+// arguments and schemas canonicalize object key order and arbitrary-precision
+// decimal numbers without float64 rounding, reasoning segments concatenate into
+// one canonical string, gateway trc1 carrier envelopes unpack into underlying
 // issuer schemes or plaintext reasoning segments, and correlated tool results
 // resolve their originating ToolRef without mutating caller-owned requests.
 
 const (
-	// jsonScalar and container tags classify lossless JSON nodes canonicalized
-	// when hashing schemas or normalizing function tool call arguments.
-	essenceNull essenceJSONKind = iota
-	essenceBool
-	essenceNumber
-	essenceString
-	essenceArray
-	essenceObject
+	// essenceNull through essenceObject classify lossless JSON scalar and
+	// container nodes canonicalized when hashing schemas or tool arguments.
+	essenceNull   essenceJSONKind = iota // JSON null literal value
+	essenceBool                          // JSON boolean scalar value
+	essenceNumber                        // arbitrary-precision JSON number value
+	essenceString                        // decoded JSON string value
+	essenceArray                         // ordered JSON array container
+	essenceObject                        // key-value JSON object container
 )
 
 // essenceJSONKind tags the active value stored in an essenceJSONNode.
@@ -187,23 +188,24 @@ type essenceDecNumber struct {
 // essenceJSONNode represents a decoded JSON value for canonical argument and schema hashing.
 type essenceJSONNode struct {
 	kind   essenceJSONKind            // scalar or container category
-	bVal   bool                       // boolean payload
-	nVal   essenceDecNumber           // normalized decimal payload
-	sVal   string                     // string payload
-	arrVal []essenceJSONNode          // ordered array items
+	bVal   bool                       // decoded boolean scalar value
+	nVal   essenceDecNumber           // normalized decimal number payload
+	sVal   string                     // decoded string scalar value
+	arrVal []essenceJSONNode          // ordered array element nodes
 	objVal map[string]essenceJSONNode // object members keyed by name
 }
 
 // Essence constructs a protocol-independent EssenceDoc summary of req without
-// mutating req or sharing slice/pointer storage with it. Nil requests return a
-// zero EssenceDoc value.
+// mutating req or sharing slice or pointer storage with it. Nil requests return
+// a zero EssenceDoc value.
 //
 // Each message, part, and tool keeps its exact slice position in req so
 // Loss.Path indices recorded during encoding match tracked EssenceDoc slots in
-// testkit.VerifyEssence. Tool results are linked to matching calls on a working
-// copy so protocols that omit tool names on wire result items compare equal to
-// protocols that require them, while gateway trc1 carriers unpack into their
-// underlying scheme, verbatim thinking text, or tokenless plaintext segments.
+// testkit.VerifyEssence. Protocol-defaulted transport controls without LossKind
+// handlers (ParallelToolCalls, MaxOutputTokens, ServiceTier, Reasoning, and
+// standalone Output.Verbosity) are excluded so injected cross-protocol defaults
+// do not cause spurious Q4 mismatches, while correlated tool results resolve
+// their originating ToolRef on a cloned working copy.
 func Essence(req *Request) EssenceDoc {
 	if req == nil {
 		return EssenceDoc{}
@@ -212,13 +214,10 @@ func Essence(req *Request) EssenceDoc {
 	Link(linked)
 
 	doc := EssenceDoc{
-		System:            summarizePartSlice(linked.System),
-		ParallelToolCalls: cloneBoolPtr(linked.ParallelToolCalls),
-		Sampling:          cloneSampling(linked.Sampling),
-		MaxOutputTokens:   cloneInt64Ptr(linked.MaxOutputTokens),
-		Stop:              cloneNonEmpty(linked.Stop),
-		ServiceTier:       linked.ServiceTier,
-		HasExtra:          !linked.Extra.IsZero(),
+		System:   summarizePartSlice(linked.System),
+		Sampling: cloneSampling(linked.Sampling),
+		Stop:     cloneNonEmpty(linked.Stop),
+		HasExtra: !linked.Extra.IsZero(),
 	}
 
 	if len(linked.Messages) > 0 {
@@ -248,23 +247,12 @@ func Essence(req *Request) EssenceDoc {
 		}
 	}
 
-	if linked.Reasoning != nil && *linked.Reasoning != (ReasoningConfig{}) {
-		doc.Reasoning = &EssenceReasoningConfig{
-			Mode:             linked.Reasoning.Mode,
-			Effort:           linked.Reasoning.Effort,
-			BudgetTokens:     cloneInt64Ptr(linked.Reasoning.BudgetTokens),
-			Summary:          linked.Reasoning.Summary,
-			IncludeEncrypted: linked.Reasoning.IncludeEncrypted,
-		}
-	}
-
 	if linked.Output != nil {
 		of := EssenceOutputFormat{
 			Kind:       linked.Output.Kind,
 			Name:       linked.Output.Name,
 			SchemaHash: hashCanonicalOrRaw(linked.Output.Schema),
 			Strict:     cloneBoolPtr(linked.Output.Strict),
-			Verbosity:  linked.Output.Verbosity,
 		}
 		if of != (EssenceOutputFormat{}) {
 			doc.Output = &of
@@ -275,26 +263,23 @@ func Essence(req *Request) EssenceDoc {
 }
 
 // ResponseEssence constructs a protocol-independent EssenceDoc summary of resp
-// with detached Usage, Finish, and unpacked Part summaries. Nil responses
-// return a zero EssenceDoc value.
+// containing unpacked output Parts and root Extra presence for Law S4 checks.
+// Nil responses return a zero EssenceDoc value, and protocol-asymmetric Finish,
+// Usage, and ServiceTier fields are omitted because single-protocol laws
+// inspect decoded Response values directly and S8 verifies usage buckets separately.
 func ResponseEssence(resp *Response) EssenceDoc {
 	if resp == nil {
 		return EssenceDoc{}
 	}
-	doc := EssenceDoc{
-		Parts:       summarizePartSlice(resp.Parts),
-		Usage:       resp.Usage.Clone(),
-		ServiceTier: resp.ServiceTier,
-		HasExtra:    !resp.Extra.IsZero(),
+	return EssenceDoc{
+		Parts:    summarizePartSlice(resp.Parts),
+		HasExtra: !resp.Extra.IsZero(),
 	}
-	if resp.Finish != (Finish{}) {
-		fin := resp.Finish
-		doc.Finish = &fin
-	}
-	return doc
 }
 
-// summarizePartSlice converts parts into an EssencePart slice and returns nil when empty.
+// summarizePartSlice projects each Part in parts into a detached EssencePart
+// slice in turn order. Empty or nil inputs return nil so omitzero omits empty
+// part collections during JSON comparison.
 func summarizePartSlice(parts []Part) []EssencePart {
 	if len(parts) == 0 {
 		return nil
@@ -306,7 +291,10 @@ func summarizePartSlice(parts []Part) []EssencePart {
 	return out
 }
 
-// summarizePart projects one IR Part into an EssencePart.
+// summarizePart projects one IR Part into a protocol-neutral EssencePart.
+// Media parts hash their payload bytes, omit optional Name and Detail hints,
+// and record normalized MIME types only for inline base64 attachments because
+// URL media lacks wire MIME fields outside Gemini fileData.
 func summarizePart(p Part) EssencePart {
 	ep := EssencePart{
 		Kind:     p.Kind,
@@ -343,13 +331,15 @@ func summarizePart(p Part) EssencePart {
 		}
 	}
 	if p.Media != nil {
+		var mime string
+		if p.Media.Source == MediaSourceBase64 {
+			mime = strings.ToLower(strings.TrimSpace(p.Media.MIME))
+		}
 		ep.Media = &EssenceMedia{
 			Type:        p.Media.Type,
-			MIME:        strings.ToLower(strings.TrimSpace(p.Media.MIME)),
+			MIME:        mime,
 			Source:      p.Media.Source,
 			ContentHash: sha256Hex([]byte(p.Media.Data)),
-			Name:        p.Media.Name,
-			Detail:      p.Media.Detail,
 		}
 	}
 	if p.Opaque != nil {
@@ -358,11 +348,23 @@ func summarizePart(p Part) EssencePart {
 	return ep
 }
 
-// summarizeReasoning unpacks any gateway trc1 carrier on r.Token and normalizes
-// protocol-specific Summary flags out of the cross-protocol semantic summary.
+// summarizeReasoning joins multi-segment reasoning text into a single canonical
+// element, unpacks any trc1 carrier on r.Token, and omits wire-only Summary flags.
+// Multi-segment OpenAI Responses summaries therefore reconcile directly with
+// single-string Messages thinking blocks, Chat reasoning_content, and unpacked
+// carrier text without needing a synthetic segment-merge LossKind.
+//
+// Plain carriers restore missing reasoning text and leave Token nil because they
+// carry no upstream cryptographic signature. Anthropic and Antigravity Claude
+// non-redacted carriers replace abbreviated client summaries with the exact
+// signed thinking text stored in the envelope.
 func summarizeReasoning(r *Reasoning) *EssenceReasoning {
+	var segments []string
+	if joined := strings.Join(r.Segments, ""); joined != "" {
+		segments = []string{joined}
+	}
 	er := &EssenceReasoning{
-		Segments: cloneNonEmpty(r.Segments),
+		Segments: segments,
 		Redacted: r.Redacted,
 	}
 	if r.Token == nil || r.Token.Data == "" {
@@ -409,8 +411,10 @@ func summarizeReasoning(r *Reasoning) *EssenceReasoning {
 	return er
 }
 
-// summarizeToolCall canonicalizes JSON arguments for function/search tools while
-// keeping custom tool free text and truncated partial JSON fragments verbatim.
+// summarizeToolCall canonicalizes JSON arguments for non-custom tools while
+// keeping custom-tool free text and truncated partial JSON fragments verbatim.
+// Completed function calls with whitespace-empty argument strings normalize to
+// "{}" so string-based Chat or Responses calls match object-based Messages and Gemini calls.
 func summarizeToolCall(c *ToolCall) *EssenceToolCall {
 	args := c.Arguments
 	if c.Tool.Kind != ToolCustom {
@@ -430,7 +434,9 @@ func summarizeToolCall(c *ToolCall) *EssenceToolCall {
 	}
 }
 
-// summarizeToken unpacks a call-attached ReplayToken when encoded as a trc1 carrier.
+// summarizeToken unpacks a call-attached ReplayToken when encoded as a trc1
+// carrier and returns nil when tok is nil, empty, or wraps a plain text carrier.
+// Bare upstream tokens copy their Scheme, ProviderID, and Data fields directly.
 func summarizeToken(tok *ReplayToken) *EssenceToken {
 	if tok == nil || tok.Data == "" {
 		return nil
@@ -452,7 +458,9 @@ func summarizeToken(tok *ReplayToken) *EssenceToken {
 	}
 }
 
-// summarizeTool projects one Tool declaration into an EssenceTool with canonical schema hashes.
+// summarizeTool projects one Tool declaration into an EssenceTool with canonical
+// SHA-256 schema and grammar hashes. Hosted tools record their "origin:type"
+// discriminator and all tools preserve detached Strict, DeferLoading, and CacheTTL values.
 func summarizeTool(t Tool) EssenceTool {
 	et := EssenceTool{
 		Kind:         t.Kind,
@@ -472,8 +480,9 @@ func summarizeTool(t Tool) EssenceTool {
 	return et
 }
 
-// summarizeCacheTTL distinguishes an untimed cache_control breakpoint ("ephemeral")
-// from absent cache marks ("") and explicit TTL strings ("5m", "1h").
+// summarizeCacheTTL maps nil CacheMarks to "", untimed breakpoints with empty
+// TTL to "ephemeral", and explicit lifetime strings ("5m", "1h") to themselves.
+// Separating nil from empty TTL lets VerifyEssence detect dropped untimed breakpoints.
 func summarizeCacheTTL(mark *CacheMark) string {
 	if mark == nil {
 		return ""
@@ -484,7 +493,9 @@ func summarizeCacheTTL(mark *CacheMark) string {
 	return mark.TTL
 }
 
-// formatOriginType renders Origin and Type as "origin:type", or Type alone when Origin is empty.
+// formatOriginType joins origin and typ as "origin:type" for opaque and hosted
+// tool summaries. Empty origin values return typ alone without prepending a
+// leading colon separator.
 func formatOriginType(origin protocol.ProtocolID, typ string) string {
 	if origin == "" {
 		return typ
@@ -493,7 +504,8 @@ func formatOriginType(origin protocol.ProtocolID, typ string) string {
 }
 
 // hashCanonicalOrRaw returns the lowercase SHA-256 hex digest of canonicalized
-// JSON bytes, falling back to trimmed raw bytes when raw is not valid JSON.
+// JSON bytes, or "" when raw contains only whitespace. Inputs that fail JSON
+// parsing fall back to hashing trimmed raw bytes so callers never panic.
 func hashCanonicalOrRaw(raw jsontext.Value) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -501,20 +513,22 @@ func hashCanonicalOrRaw(raw jsontext.Value) string {
 	}
 	canon, err := canonicalizeJSONBytes(trimmed)
 	if err != nil {
-		// Retain a deterministic digest for malformed test inputs instead of panicking.
+		// Malformed synthetic test schemas cannot parse into JSON nodes; hash
+		// trimmed raw bytes so distinct invalid inputs still produce distinct digests.
 		return sha256Hex(trimmed)
 	}
 	return sha256Hex(canon)
 }
 
-// sha256Hex computes the lowercase SHA-256 hex digest of data.
+// sha256Hex computes the lowercase SHA-256 hexadecimal digest of data.
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
-// canonicalizeJSONBytes parses raw without float64 loss and re-encodes it with
-// lexicographically sorted object keys and canonical decimal numbers.
+// canonicalizeJSONBytes parses raw without float64 precision loss and re-encodes
+// it with sorted object keys and normalized decimal numbers. Duplicate object
+// member names, syntax errors, or trailing tokens after the root value return an error.
 func canonicalizeJSONBytes(raw []byte) ([]byte, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	node, err := readEssenceJSONNode(dec)
@@ -535,7 +549,9 @@ func canonicalizeJSONBytes(raw []byte) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// readEssenceJSONNode decodes one JSON value from dec while rejecting duplicate keys.
+// readEssenceJSONNode recursively consumes one complete JSON value from dec into
+// an essenceJSONNode tree. Duplicate member names within the same JSON object
+// or malformed tokens return an error immediately.
 func readEssenceJSONNode(dec *jsontext.Decoder) (essenceJSONNode, error) {
 	tok, err := dec.ReadToken()
 	if err != nil {
@@ -593,7 +609,9 @@ func readEssenceJSONNode(dec *jsontext.Decoder) (essenceJSONNode, error) {
 	}
 }
 
-// parseEssenceNumber normalizes a JSON number token into sign, significand digits, and exponent.
+// parseEssenceNumber decomposes a valid JSON number token into sign, trimmed
+// significand digits, and base-10 exponent. Zero representations such as "-0.0"
+// normalize to a single unsigned zero value.
 func parseEssenceNumber(raw string) (essenceDecNumber, error) {
 	s := raw
 	neg := false
@@ -628,7 +646,9 @@ func parseEssenceNumber(raw string) (essenceDecNumber, error) {
 	}, nil
 }
 
-// formatEssenceNumber renders n into canonical JSON decimal spelling matching testkit.CanonicalJSON.
+// formatEssenceNumber renders n into canonical JSON decimal spelling matching
+// testkit.CanonicalJSON. Exponents placing the decimal point in [-5, 21] use
+// fixed-point notation while larger magnitudes switch to scientific notation.
 func formatEssenceNumber(n essenceDecNumber) string {
 	if n.zero {
 		return "0"
@@ -667,7 +687,9 @@ func formatEssenceNumber(n essenceDecNumber) string {
 	return b.String()
 }
 
-// writeEssenceJSONNode encodes n with sorted object keys and canonical decimal numbers.
+// writeEssenceJSONNode writes n into enc with lexicographically sorted object
+// member keys and canonicalized decimal numbers. Any underlying encoder write
+// failure aborts traversal and returns that error.
 func writeEssenceJSONNode(enc *jsontext.Encoder, n essenceJSONNode) error {
 	switch n.kind {
 	case essenceNull:

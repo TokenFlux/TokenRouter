@@ -13,9 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// TestEssenceCanonicalHashMatchesTestkit checks that ir.Essence produces the
-// exact same canonical JSON SHA-256 schema and format hashes as
-// testkit.CanonicalJSONHash across 64-bit integers, exponents, and nested maps.
+// TestEssenceCanonicalHashMatchesTestkit compares schema and grammar hashes
+// produced by ir.Essence against testkit.CanonicalJSONHash on 64-bit integers,
+// exponents, and nested maps. Both implementations must yield identical digests.
 func TestEssenceCanonicalHashMatchesTestkit(t *testing.T) {
 	schemas := []string{
 		`{"b":1.000,"a":9007199254740993,"nested":{"z":-0.0,"y":1e21,"x":1e-6}}`,
@@ -38,8 +38,8 @@ func TestEssenceCanonicalHashMatchesTestkit(t *testing.T) {
 
 // TestEssenceReconcilesWithTestkitVerifyEssence builds source and target
 // ir.Request and ir.Response pairs exercising carrier unpacking, custom tool
-// lowering, media relocation, system folding, and loss projection through
-// testkit.VerifyEssence and testkit.ApplyLosses.
+// lowering, media relocation, system folding, and loss projection. Every
+// reported Loss must reconcile completely under testkit.VerifyEssence.
 func TestEssenceReconcilesWithTestkitVerifyEssence(t *testing.T) {
 	plainCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemePlain,
@@ -237,50 +237,142 @@ func TestEssenceReconcilesWithTestkitVerifyEssence(t *testing.T) {
 	projected, err := testkit.ApplyLosses(srcEssence, losses)
 	require.NoError(t, err)
 	require.Len(t, projected.Tools, 1)
+}
 
-	// Response direction S4 check: upstream bare token vs client sealed trc1 carrier.
-	upstreamResp := &ir.Response{
-		ID: "r_up",
-		Parts: []ir.Part{{
-			Kind: ir.PartReasoning,
-			Reasoning: &ir.Reasoning{
-				Segments: []string{"step 1"},
-				Token: &ir.ReplayToken{
-					Scheme:     ir.SchemeOpenAI,
-					ProviderID: 101,
-					Data:       "gAAAAABnStreamToken",
+// TestEssenceCrossProtocolDefaultsMultiSegmentMediaAndS4 checks Law Q4 and S4
+// reconciliation across injected Responses/Messages defaults, multi-segment
+// reasoning summaries, media detail/filename/URL MIME differences, and folded
+// stop_sequence/refusal response finishes. All pairs must reconcile with zero diffs.
+func TestEssenceCrossProtocolDefaultsMultiSegmentMediaAndS4(t *testing.T) {
+	// Q4: Messages/Chat request with small max_tokens, image detail, PDF filename,
+	// and URL image converted to Responses/Gemini with injected defaults and URL fileData MIME.
+	smallMax := int64(32)
+	injectedMax := int64(128)
+	parallelTrue := true
+
+	clientReq := &ir.Request{
+		Model:           "claude-sonnet-4-5",
+		MaxOutputTokens: &smallMax,
+		ServiceTier:     "priority",
+		Messages: []ir.Message{{
+			Role: ir.RoleUser,
+			Parts: []ir.Part{
+				{
+					Kind: ir.PartMedia,
+					Media: &ir.Media{
+						Type:   ir.MediaImage,
+						Source: ir.MediaSourceURL,
+						Data:   "https://example.com/chart.png",
+						Detail: "high",
+					},
+				},
+				{
+					Kind: ir.PartMedia,
+					Media: &ir.Media{
+						Type:   ir.MediaDocument,
+						MIME:   "application/pdf",
+						Source: ir.MediaSourceBase64,
+						Data:   testkit.SyntheticPDFDataBase64,
+						Name:   "spec.pdf",
+					},
 				},
 			},
 		}},
-		Finish: ir.Finish{Reason: ir.FinishStop},
 	}
+
+	upstreamDecodedReq := &ir.Request{
+		Model:             "gpt-5",
+		ParallelToolCalls: &parallelTrue,
+		MaxOutputTokens:   &injectedMax,
+		Reasoning:         &ir.ReasoningConfig{Effort: "medium", Summary: "auto", IncludeEncrypted: true},
+		Output:            &ir.OutputFormat{Verbosity: "medium"},
+		Messages: []ir.Message{{
+			Role: ir.RoleUser,
+			Parts: []ir.Part{
+				{
+					Kind: ir.PartMedia,
+					Media: &ir.Media{
+						Type:   ir.MediaImage,
+						MIME:   "image/png",
+						Source: ir.MediaSourceURL,
+						Data:   "https://example.com/chart.png",
+					},
+				},
+				{
+					Kind: ir.PartMedia,
+					Media: &ir.Media{
+						Type:   ir.MediaDocument,
+						MIME:   "application/pdf",
+						Source: ir.MediaSourceBase64,
+						Data:   testkit.SyntheticPDFDataBase64,
+					},
+				},
+			},
+		}},
+	}
+
+	q4Diffs, err := testkit.VerifyEssence(ir.Essence(clientReq), ir.Essence(upstreamDecodedReq), nil)
+	require.NoError(t, err)
+	require.Empty(t, q4Diffs, testkit.FormatJSONDiff(q4Diffs))
+
+	// S4: Multi-segment Responses stream with OpenAI token, stop_sequence/usage/tier
+	// converted to Messages or Chat where segments join, Finish folds to stop, and
+	// IncludeUsage=false omits client stream usage.
 	sealedStr, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeOpenAI,
 		Data:       "gAAAAABnStreamToken",
 		ProviderID: 101,
 	})
 	require.NoError(t, err)
-	clientDecodedResp := &ir.Response{
-		ID: "r_up",
-		Parts: []ir.Part{{
-			Kind: ir.PartReasoning,
-			Reasoning: &ir.Reasoning{
-				Segments: []string{"step 1"},
-				Summary:  true,
-				Token:    &ir.ReplayToken{Data: sealedStr},
+
+	w30m := int64(80)
+	upstreamAggResp := &ir.Response{
+		ID: "resp_s4",
+		Parts: []ir.Part{
+			{
+				Kind: ir.PartReasoning,
+				Reasoning: &ir.Reasoning{
+					Segments: []string{"Segment one. ", "Segment two."},
+					Summary:  true,
+					Token: &ir.ReplayToken{
+						Scheme:     ir.SchemeOpenAI,
+						ProviderID: 101,
+						Data:       "gAAAAABnStreamToken",
+					},
+				},
 			},
-		}},
-		Finish: ir.Finish{Reason: ir.FinishStop},
+			{Kind: ir.PartRefusal, Text: "Cannot assist with that request."},
+		},
+		Finish:      ir.Finish{Reason: ir.FinishStopSequence, StopSequence: "</answer>"},
+		Usage:       &ir.Usage{Input: 50, CacheWrite: 80, CacheWrite30m: &w30m, Output: 20, Reasoning: 12, Speed: "fast"},
+		ServiceTier: "priority",
 	}
-	respDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(upstreamResp), ir.ResponseEssence(clientDecodedResp), nil)
+
+	clientAggResp := &ir.Response{
+		ID: "msg_s4",
+		Parts: []ir.Part{
+			{
+				Kind: ir.PartReasoning,
+				Reasoning: &ir.Reasoning{
+					Segments: []string{"Segment one. Segment two."},
+					Token:    &ir.ReplayToken{Data: sealedStr},
+				},
+			},
+			{Kind: ir.PartRefusal, Text: "Cannot assist with that request."},
+		},
+		Finish: ir.Finish{Reason: ir.FinishStop},
+		Usage:  nil,
+	}
+
+	s4Diffs, err := testkit.VerifyEssence(ir.ResponseEssence(upstreamAggResp), ir.ResponseEssence(clientAggResp), nil)
 	require.NoError(t, err)
-	require.Empty(t, respDiffs, testkit.FormatJSONDiff(respDiffs))
+	require.Empty(t, s4Diffs, testkit.FormatJSONDiff(s4Diffs))
 }
 
 // TestCarrierParsesAndRoundTripsEmbeddedWireFixtures scans Batch 0.5c wire
-// request fixtures in testkit.DefaultCorpus, verifying that every embedded trc1
-// token envelope parses and round-trips byte-for-byte via ir.FormatCarrier
-// while legacy bare "gAAAA..." signatures in legacy_history return false.
+// request fixtures in testkit.DefaultCorpus for trc1 envelopes and legacy bare
+// signatures. Embedded carriers must round-trip byte-for-byte via FormatCarrier
+// while bare "gAAAA..." ciphertexts in legacy_history must return false.
 func TestCarrierParsesAndRoundTripsEmbeddedWireFixtures(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	scenarios := []string{

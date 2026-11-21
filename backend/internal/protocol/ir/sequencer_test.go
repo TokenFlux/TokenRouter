@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -152,9 +153,10 @@ func TestSequencerAbnormalErrorMarksUnfinishedToolCallsIncomplete(t *testing.T) 
 	require.True(t, resp.Parts[2].Call.Incomplete)
 }
 
-// TestSequencerSynthesizesStartAndOneShotParts tests frame-zero errors without
-// an explicit response_start, one-shot EventPartEnd items without prior
-// part_start, reasoning accumulation, and upstream slot key reuse after closure.
+// TestSequencerSynthesizesStartAndOneShotParts exercises frame-zero errors
+// without an explicit response_start, one-shot EventPartEnd items without prior
+// part_start, and upstream slot key reuse after closure. Synthesized streams
+// must pass ValidateStream and preserve reasoning tokens and opaque items.
 func TestSequencerSynthesizesStartAndOneShotParts(t *testing.T) {
 	// Frame-zero error synthesizes leading response_start automatically.
 	var errSeq Sequencer
@@ -203,24 +205,116 @@ func TestSequencerSynthesizesStartAndOneShotParts(t *testing.T) {
 	require.Equal(t, []string{"thought text"}, resp.Parts[0].Reasoning.Segments)
 	require.Equal(t, "gem_sig", resp.Parts[0].Reasoning.Token.Data)
 	require.Equal(t, PartOpaque, resp.Parts[1].Kind)
+}
 
-	// Late delta arriving on a buffered pending slot after an early part_end merges cleanly.
-	var lateSeq Sequencer
-	lateEvents := lateSeq.Push(
-		Event{Kind: EventResponseStart, Response: &ResponseMeta{ID: "late_delta"}},
+// TestSequencerPreservesBufferedEndMetadataAcrossLateDeltas sends early
+// EventPartEnd snapshots carrying IDs, replay tokens, Extra members, and
+// initial payloads to buffered slots 1, 2, and 3, followed by late interleaved
+// EventPartDelta chunks before active slot 0 closes. All endPart metadata,
+// tokens, initial content, and late fragments must survive and pass ValidateStream.
+func TestSequencerPreservesBufferedEndMetadataAcrossLateDeltas(t *testing.T) {
+	extra := Extra{
+		Origin:  protocol.ProtocolAnthropicMessages,
+		Members: map[string]jsontext.Value{"custom_tag": jsontext.Value(`"kept"`)},
+	}
+
+	var seq Sequencer
+	events := seq.Push(
+		Event{Kind: EventResponseStart, Response: &ResponseMeta{ID: "late_meta"}},
 		Event{Kind: EventPartStart, Index: 0, Part: &Part{Kind: PartText}},
-		Event{Kind: EventPartStart, Index: 1, Part: &Part{Kind: PartText}},
-		Event{Kind: EventPartDelta, Index: 1, Delta: &Delta{Text: "part1"}},
-		Event{Kind: EventPartEnd, Index: 1},
-		Event{Kind: EventPartDelta, Index: 1, Delta: &Delta{Text: "-tail"}},
-		Event{Kind: EventPartDelta, Index: 0, Delta: &Delta{Text: "part0"}},
+
+		// Slot 1: one-shot text EventPartEnd (no prior part_start) with ID, Cache, Extra, and initial Text, then late delta.
+		Event{
+			Kind:  EventPartEnd,
+			Index: 1,
+			Part: &Part{
+				Kind:  PartText,
+				ID:    "txt_1",
+				Text:  "hello",
+				Cache: &CacheMark{TTL: "5m"},
+				Extra: extra,
+			},
+		},
+		Event{Kind: EventPartDelta, Index: 1, Delta: &Delta{Text: " world"}},
+
+		// Slot 2: buffered reasoning part with signature token on EventPartEnd, then late thinking delta.
+		Event{Kind: EventPartStart, Index: 2, Part: &Part{Kind: PartReasoning, Reasoning: &Reasoning{}}},
+		Event{Kind: EventPartDelta, Index: 2, Delta: &Delta{Text: "step 1"}},
+		Event{
+			Kind:  EventPartEnd,
+			Index: 2,
+			Part: &Part{
+				Kind: PartReasoning,
+				ID:   "rs_2",
+				Reasoning: &Reasoning{
+					Segments: []string{"step 1"},
+					Summary:  true,
+					Token:    &ReplayToken{Scheme: SchemeAnthropic, Data: "sig_kept"},
+				},
+				Extra: extra,
+			},
+		},
+		Event{Kind: EventPartDelta, Index: 2, Delta: &Delta{Text: " + step 2"}},
+
+		// Slot 3: buffered tool_call with CallID, Token, Unsigned, Extra, and non-empty Arguments on EventPartEnd, then late delta.
+		Event{
+			Kind:  EventPartStart,
+			Index: 3,
+			Part: &Part{
+				Kind: PartToolCall,
+				Call: &ToolCall{Tool: ToolRef{Kind: ToolFunction, Name: "lookup"}},
+			},
+		},
+		Event{Kind: EventPartDelta, Index: 3, Delta: &Delta{Arguments: `{"a":`}},
+		Event{
+			Kind:  EventPartEnd,
+			Index: 3,
+			Part: &Part{
+				Kind: PartToolCall,
+				ID:   "tc_3",
+				Call: &ToolCall{
+					CallID:    "call_kept_3",
+					Tool:      ToolRef{Kind: ToolFunction, Name: "lookup"},
+					Arguments: `{"a":`,
+					Token:     &ReplayToken{Scheme: SchemeGemini, Data: "gem_call_sig"},
+					Unsigned:  true,
+				},
+				Extra: extra,
+			},
+		},
+		Event{Kind: EventPartDelta, Index: 3, Delta: &Delta{Arguments: `1}`}},
+
+		// Close active slot 0 to release slots 1, 2, and 3 in canonical order.
+		Event{Kind: EventPartDelta, Index: 0, Delta: &Delta{Text: "lead"}},
 		Event{Kind: EventPartEnd, Index: 0},
-		Event{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishStop}},
+		Event{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishToolCalls}},
 	)
-	require.NoError(t, ValidateStream(lateEvents))
-	lateResp, err := Accumulate(lateEvents)
+
+	require.NoError(t, ValidateStream(events))
+	resp, err := Accumulate(events)
 	require.NoError(t, err)
-	require.Len(t, lateResp.Parts, 2)
-	require.Equal(t, "part0", lateResp.Parts[0].Text)
-	require.Equal(t, "part1-tail", lateResp.Parts[1].Text)
+	require.Len(t, resp.Parts, 4)
+
+	require.Equal(t, "lead", resp.Parts[0].Text)
+
+	require.Equal(t, "txt_1", resp.Parts[1].ID)
+	require.Equal(t, "hello world", resp.Parts[1].Text)
+	require.NotNil(t, resp.Parts[1].Cache)
+	require.Equal(t, "5m", resp.Parts[1].Cache.TTL)
+	require.Equal(t, `"kept"`, string(resp.Parts[1].Extra.Members["custom_tag"]))
+
+	require.Equal(t, "rs_2", resp.Parts[2].ID)
+	require.Equal(t, []string{"step 1 + step 2"}, resp.Parts[2].Reasoning.Segments)
+	require.True(t, resp.Parts[2].Reasoning.Summary)
+	require.NotNil(t, resp.Parts[2].Reasoning.Token)
+	require.Equal(t, "sig_kept", resp.Parts[2].Reasoning.Token.Data)
+	require.Equal(t, `"kept"`, string(resp.Parts[2].Extra.Members["custom_tag"]))
+
+	require.Equal(t, "tc_3", resp.Parts[3].ID)
+	require.Equal(t, "call_kept_3", resp.Parts[3].Call.CallID)
+	require.Equal(t, `{"a":1}`, resp.Parts[3].Call.Arguments)
+	require.True(t, resp.Parts[3].Call.Unsigned)
+	require.NotNil(t, resp.Parts[3].Call.Token)
+	require.Equal(t, "gem_call_sig", resp.Parts[3].Call.Token.Data)
+	require.Equal(t, `"kept"`, string(resp.Parts[3].Extra.Members["custom_tag"]))
 }

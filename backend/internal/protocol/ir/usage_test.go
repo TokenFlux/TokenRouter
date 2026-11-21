@@ -45,9 +45,10 @@ func TestUsageJSONRoundTrip(t *testing.T) {
 	require.Equal(t, u, got)
 }
 
-// TestUsageTokenUsageConversionAndTotals verifies bidirectional conversion
-// between ir.Usage and protocol.TokenUsage, detail-only cache-write backfills,
-// single-pass inclusive input sums, token presence checks, and pointer cloning.
+// TestUsageTokenUsageConversionAndTotals exercises UsageFromTokenUsage,
+// ToTokenUsage, EffectiveCacheWrite, InclusiveInputTokens, TotalTokens, and
+// Clone across nil, speed-only, negative, and multi-TTL inputs. Cached input
+// buckets must sum once and detail-only cache writes must backfill missing totals.
 func TestUsageTokenUsageConversionAndTotals(t *testing.T) {
 	var nilUsage *Usage
 	require.Nil(t, nilUsage.Clone())
