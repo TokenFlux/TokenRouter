@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
@@ -212,13 +214,14 @@ func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 		h.AssertNoViolations(t)
 	})
 
-	t.Run("missing corpus path and IR synthesis report explicit errors", func(t *testing.T) {
+	t.Run("missing corpus path and unregistered or invalid IR synthesis report explicit errors", func(t *testing.T) {
 		var irScript testkit.Script
 		err := json.Unmarshal([]byte(`{
-			"name":"ir_only",
+			"name":"ir_errors",
 			"turns":[
 				{"match":{"model_prefix":"gpt-"},"reply":{"raw":"wire/missing.sse"}},
-				{"match":{"model_prefix":"claude-"},"reply":{"events":[{"type":"response_start"}]}}
+				{"match":{"model_prefix":"claude-"},"reply":{"events":[{"type":"response_start"}]}},
+				{"match":{"model_prefix":"gemini-"},"reply":{"events":[{"kind":"response_start"},{"kind":"response_end","finish":{"reason":"stop"}}]}}
 			]
 		}`), &irScript)
 		require.NoError(t, err)
@@ -234,8 +237,98 @@ func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 		req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`))
 		h.ServeHTTP(rec2, req2)
 		require.Equal(t, http.StatusNotImplemented, rec2.Code)
-		require.Contains(t, rec2.Body.String(), "Stage 0 supports Reply.Raw only")
-		require.Len(t, h.Violations(), 2)
+		require.Contains(t, rec2.Body.String(), "invalid Reply.Events stream")
+
+		rec3 := httptest.NewRecorder()
+		req3 := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+		h.ServeHTTP(rec3, req3)
+		require.Equal(t, http.StatusNotImplemented, rec3.Code)
+		require.Contains(t, rec3.Body.String(), "no registered response encoder")
+		require.Len(t, h.Violations(), 3)
+	})
+
+	t.Run("registered codecs decode IR requests and synthesize Reply.Events and Reply.Response", func(t *testing.T) {
+		h := New(testkit.Script{
+			Name: "ir_synthesis",
+			Turns: []testkit.Turn{
+				{
+					Match: testkit.Match{ModelPrefix: "claude-", AssistantMessages: intPtr(0)},
+					Expect: []testkit.Check{{
+						Description: "decoded IR request received",
+						Func: func(req *ir.Request, _ []byte) error {
+							if req == nil || req.Model != "claude-sonnet-4-5" || len(req.Messages) != 1 {
+								return fmt.Errorf("unexpected decoded request: %+v", req)
+							}
+							return nil
+						},
+					}},
+					Reply: testkit.Reply{
+						Events: []ir.Event{
+							{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "msg_synth_1", Model: "claude-sonnet-4-5"}},
+							{Kind: ir.EventPartStart, Index: 0, Part: &ir.Part{Kind: ir.PartText}},
+							{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Text: "Synthesized hello"}},
+							{Kind: ir.EventPartEnd, Index: 0, Part: &ir.Part{Kind: ir.PartText, Text: "Synthesized hello"}},
+							{Kind: ir.EventUsage, Usage: &ir.Usage{Input: 12, Output: 4}},
+							{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishStop}},
+						},
+					},
+				},
+				{
+					Match: testkit.Match{ModelPrefix: "gpt-5"},
+					Reply: testkit.Reply{
+						Response: &ir.Response{
+							ID:        "resp_synth_2",
+							Model:     "gpt-5",
+							CreatedAt: 1760000000,
+							Parts:     []ir.Part{{Kind: ir.PartText, Text: "Buffered and streamed synthesis"}},
+							Finish:    ir.Finish{Reason: ir.FinishStop},
+							Usage:     &ir.Usage{Input: 10, CacheRead: 5, Output: 6},
+						},
+					},
+				},
+			},
+		})
+
+		// 1. Streaming Messages request receives grammar-valid synthesized SSE stream.
+		msgStreamRec := httptest.NewRecorder()
+		msgStreamReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		h.ServeHTTP(msgStreamRec, msgStreamReq)
+		require.Equal(t, http.StatusOK, msgStreamRec.Code)
+		require.Equal(t, "text/event-stream", msgStreamRec.Header().Get("Content-Type"))
+		msgFrames, err := testkit.ParseSSEBytes(msgStreamRec.Body.Bytes())
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateMessagesStream(msgFrames, testkit.GrammarOptions{}))
+
+		// 2. Non-streaming Messages request folds Reply.Events into valid Messages JSON.
+		msgBufRec := httptest.NewRecorder()
+		msgBufReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`))
+		h.ServeHTTP(msgBufRec, msgBufReq)
+		require.Equal(t, http.StatusOK, msgBufRec.Code)
+		require.Equal(t, "application/json", msgBufRec.Header().Get("Content-Type"))
+		require.Contains(t, msgBufRec.Body.String(), `"Synthesized hello"`)
+
+		// 3. Streaming Responses request synthesizes grammar-valid SSE from Reply.Response.
+		rspStreamRec := httptest.NewRecorder()
+		rspStreamReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5","input":"hi","stream":true}`))
+		h.ServeHTTP(rspStreamRec, rspStreamReq)
+		require.Equal(t, http.StatusOK, rspStreamRec.Code)
+		rspFrames, err := testkit.ParseSSEBytes(rspStreamRec.Body.Bytes())
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, rspFrames, testkit.GrammarOptions{}))
+
+		// 4. Buffered Chat request against same Reply.Response synthesizes valid Chat JSON.
+		chatBufRec := httptest.NewRecorder()
+		chatBufReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`))
+		h.ServeHTTP(chatBufRec, chatBufReq)
+		require.Equal(t, http.StatusOK, chatBufRec.Code)
+		require.Equal(t, "application/json", chatBufRec.Header().Get("Content-Type"))
+		require.Contains(t, chatBufRec.Body.String(), `"prompt_tokens":15`)
+
+		h.AssertNoViolations(t)
+		reqs := h.Requests()
+		require.Len(t, reqs, 4)
+		require.NotNil(t, reqs[0].Decoded)
+		require.Equal(t, "claude-sonnet-4-5", reqs[0].Decoded.Model)
 	})
 }
 

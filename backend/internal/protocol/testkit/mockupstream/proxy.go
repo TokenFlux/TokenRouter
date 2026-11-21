@@ -66,7 +66,7 @@ func (h *Handler) serveReplay(w http.ResponseWriter, r *http.Request, endpoint E
 
 	rec.MatchedTurn = idx
 	rec.UsedDefault = usedDefault
-	if checkErrs := evaluateChecks(expect, body); len(checkErrs) > 0 {
+	if checkErrs := evaluateChecks(expect, rec.Decoded, body); len(checkErrs) > 0 {
 		rec.CheckErrors = checkErrs
 		msg := strings.Join(checkErrs, "; ")
 		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, "$", msg)

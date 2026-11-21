@@ -1,0 +1,256 @@
+package convert
+
+import (
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+)
+
+// tools_raise.go restores lowered custom, client_search, and namespaced tool
+// identities across sequential IR stream events and buffered IR responses using
+// the attempt's ToolMap.
+//
+// Function-only upstreams stream lowered custom inputs as incremental JSON
+// string fragments such as {"input":"*** Begin Patch..."} that can split inside
+// escape sequences across chunks. Stream raising switches PartToolCall back to
+// ToolCustom at EventPartStart, buffers wrapped JSON deltas until EventPartEnd
+// delivers the complete wrapper, unwraps the raw input string, and emits one
+// clean custom input delta before closing the part.
+
+const (
+	// raiseModeNone through raiseModeNamespace classify how toolStreamRaiser
+	// transforms the currently open PartToolCall slot.
+	raiseModeNone      raiseCallMode = iota // ordinary unmapped tool call
+	raiseModeCustom                         // lowered custom tool requiring wrapper unwrapping
+	raiseModeSearch                         // lowered tool_search proxy call
+	raiseModeNamespace                      // flattened namespaced function call
+)
+
+// raiseCallMode identifies the active restoration mode on toolStreamRaiser.
+type raiseCallMode uint8
+
+// toolStreamRaiser restores lowered client tool identities across one sequential IR event stream.
+type toolStreamRaiser struct {
+	tools      *ToolMap        // immutable ToolMap captured when Exchange opened
+	mode       raiseCallMode   // active restoration mode for the currently open part
+	customName string          // original custom tool name during raiseModeCustom
+	nsIdent    NamespacedName  // original (namespace, name) during raiseModeNamespace
+	argBuf     strings.Builder // buffered JSON wrapper fragments during raiseModeCustom
+}
+
+// newToolStreamRaiser constructs a stateful raiser backed by tools.
+func newToolStreamRaiser(tools *ToolMap) *toolStreamRaiser {
+	return &toolStreamRaiser{tools: tools}
+}
+
+// Raise transforms sequential upstream IR events in order, restoring custom,
+// search, and namespaced tool identities when tools carries lowered mappings.
+//
+// Lowered custom tool calls switch back to ToolCustom at EventPartStart while
+// suppressing raw JSON wrapper deltas until EventPartEnd unwraps the inner
+// input string and emits a single restored text-argument delta before closure.
+func (r *toolStreamRaiser) Raise(events []ir.Event) []ir.Event {
+	if r == nil || !r.tools.HasRestorations() || len(events) == 0 {
+		return events
+	}
+
+	out := make([]ir.Event, 0, len(events)+1)
+	for _, ev := range events {
+		switch ev.Kind {
+		case ir.EventPartStart:
+			r.resetActive()
+			if ev.Part != nil && ev.Part.Kind == ir.PartToolCall && ev.Part.Call != nil {
+				ev = r.raisePartStart(ev)
+			}
+			out = append(out, ev)
+
+		case ir.EventPartDelta:
+			if r.mode == raiseModeCustom {
+				if ev.Delta != nil && ev.Delta.Arguments != "" {
+					_, _ = r.argBuf.WriteString(ev.Delta.Arguments)
+				}
+				// Suppress incremental JSON wrapper fragments until EventPartEnd unwraps input.
+				continue
+			}
+			if r.mode == raiseModeSearch {
+				// Client search calls carry complete JSON arguments on output_item.done.
+				continue
+			}
+			out = append(out, ev)
+
+		case ir.EventPartEnd:
+			if r.mode != raiseModeNone {
+				out = append(out, r.raisePartEnd(ev)...)
+				r.resetActive()
+				continue
+			}
+			if ev.Part != nil && ev.Part.Kind == ir.PartToolCall && ev.Part.Call != nil {
+				cp := ev.Clone()
+				raiseSingleToolCallPart(cp.Part, r.tools)
+				out = append(out, cp)
+				continue
+			}
+			out = append(out, ev)
+
+		default:
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// resetActive clears active open-call tracking state on r.
+func (r *toolStreamRaiser) resetActive() {
+	r.mode = raiseModeNone
+	r.customName = ""
+	r.nsIdent = NamespacedName{}
+	r.argBuf.Reset()
+}
+
+// raisePartStart classifies an opening PartToolCall against r.tools and rewrites
+// its skeleton identity before client stream encoding begins.
+func (r *toolStreamRaiser) raisePartStart(ev ir.Event) ir.Event {
+	name := ev.Part.Call.Tool.Name
+	switch {
+	case r.tools.IsCustomTool(name):
+		cp := ev.Clone()
+		r.mode = raiseModeCustom
+		r.customName = strings.TrimSpace(name)
+		if cp.Part.Call.Arguments != "" {
+			_, _ = r.argBuf.WriteString(cp.Part.Call.Arguments)
+			cp.Part.Call.Arguments = ""
+		}
+		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "custom_tool_call")
+		cp.Part.Call.Tool = ir.ToolRef{
+			Kind: ir.ToolCustom,
+			Name: r.customName,
+		}
+		return cp
+
+	case r.tools.IsToolSearchProxy(name):
+		cp := ev.Clone()
+		r.mode = raiseModeSearch
+		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "tool_search_call")
+		cp.Part.Call.Tool = ir.ToolRef{Kind: ir.ToolClientSearch}
+		cp.Part.Call.Arguments = ""
+		return cp
+
+	default:
+		if ev.Part.Call.Tool.Kind == ir.ToolFunction {
+			if pair, ok := r.tools.LookupNamespaceTool(name); ok {
+				cp := ev.Clone()
+				r.mode = raiseModeNamespace
+				r.nsIdent = pair
+				cp.Part.Call.Tool = ir.ToolRef{
+					Kind:      ir.ToolFunction,
+					Namespace: pair.Namespace,
+					Name:      pair.Name,
+				}
+				return cp
+			}
+		}
+		return ev
+	}
+}
+
+// raisePartEnd finalizes an active lowered PartToolCall on EventPartEnd,
+// unwrapping custom JSON wrappers and emitting the restored delta + end pair.
+func (r *toolStreamRaiser) raisePartEnd(ev ir.Event) []ir.Event {
+	cp := ev.Clone()
+	if cp.Part == nil || cp.Part.Call == nil {
+		return []ir.Event{cp}
+	}
+
+	switch r.mode {
+	case raiseModeCustom:
+		wrapped := cp.Part.Call.Arguments
+		if wrapped == "" {
+			wrapped = r.argBuf.String()
+		}
+		unwrapped := unwrapCustomToolInput(wrapped)
+		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "custom_tool_call")
+		cp.Part.Call.Tool = ir.ToolRef{
+			Kind: ir.ToolCustom,
+			Name: r.customName,
+		}
+		cp.Part.Call.Arguments = unwrapped
+		if unwrapped != "" {
+			deltaEv := ir.Event{
+				Kind:  ir.EventPartDelta,
+				Index: cp.Index,
+				Delta: &ir.Delta{Arguments: unwrapped},
+			}
+			return []ir.Event{deltaEv, cp}
+		}
+		return []ir.Event{cp}
+
+	case raiseModeSearch:
+		args := cp.Part.Call.Arguments
+		if strings.TrimSpace(args) == "" && !cp.Part.Call.Incomplete {
+			args = "{}"
+		}
+		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "tool_search_call")
+		cp.Part.Call.Tool = ir.ToolRef{Kind: ir.ToolClientSearch}
+		cp.Part.Call.Arguments = args
+		return []ir.Event{cp}
+
+	case raiseModeNamespace:
+		cp.Part.Call.Tool = ir.ToolRef{
+			Kind:      ir.ToolFunction,
+			Namespace: r.nsIdent.Namespace,
+			Name:      r.nsIdent.Name,
+		}
+		return []ir.Event{cp}
+
+	default:
+		return []ir.Event{cp}
+	}
+}
+
+// raiseResponseTools restores lowered custom, search, and namespaced tool calls
+// across all output parts of a buffered ir.Response in place.
+func raiseResponseTools(resp *ir.Response, tools *ToolMap) {
+	if resp == nil || !tools.HasRestorations() {
+		return
+	}
+	for i := range resp.Parts {
+		if resp.Parts[i].Kind == ir.PartToolCall && resp.Parts[i].Call != nil {
+			raiseSingleToolCallPart(&resp.Parts[i], tools)
+		}
+	}
+}
+
+// raiseSingleToolCallPart restores p's ToolCall identity and arguments against tools.
+func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
+	if p == nil || p.Call == nil || !tools.HasRestorations() {
+		return
+	}
+	name := p.Call.Tool.Name
+	switch {
+	case tools.IsCustomTool(name):
+		p.ID = retypeToolCallItemID(p.ID, "custom_tool_call")
+		p.Call.Tool = ir.ToolRef{
+			Kind: ir.ToolCustom,
+			Name: strings.TrimSpace(name),
+		}
+		p.Call.Arguments = unwrapCustomToolInput(p.Call.Arguments)
+
+	case tools.IsToolSearchProxy(name):
+		p.ID = retypeToolCallItemID(p.ID, "tool_search_call")
+		p.Call.Tool = ir.ToolRef{Kind: ir.ToolClientSearch}
+		if strings.TrimSpace(p.Call.Arguments) == "" && !p.Call.Incomplete {
+			p.Call.Arguments = "{}"
+		}
+
+	default:
+		if p.Call.Tool.Kind == ir.ToolFunction {
+			if pair, ok := tools.LookupNamespaceTool(name); ok {
+				p.Call.Tool = ir.ToolRef{
+					Kind:      ir.ToolFunction,
+					Namespace: pair.Namespace,
+					Name:      pair.Name,
+				}
+			}
+		}
+	}
+}

@@ -14,24 +14,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
 // handler.go implements the scripted upstream HTTP handler, strict request
-// validation gate, turn selector, fault injector, and thread-safe request and
-// violation logs for protocol conversion testing. Gateway route tests (T5) and
-// real client subprocess tests (T6) point upstream provider URLs at Handler to
-// verify converted wire requests and exercise failover, keepalive, and mid-stream
-// disconnects without external network dependencies.
+// validation gate, IR-backed turn selector, synthetic reply encoder, fault
+// injector, and thread-safe request and violation logs for protocol conversion
+// testing. Gateway route tests (T5) and real client subprocess tests (T6) point
+// upstream provider URLs at Handler to verify converted wire requests and
+// exercise failover, keepalive, and mid-stream disconnects without external
+// network dependencies.
 //
 // Every recognized generation request runs testkit.ValidateRequestRules before
-// turn matching and returns a provider-shaped HTTP 400 error while logging any
-// violation for end-of-test assertion. Turn selection matches conversation
-// history counts rather than a global request counter so client background
-// requests fall through to Script.Default without shifting turn alignment, while
-// identical Match entries advance across retry attempts. Completed records are
-// stored under the handler mutex before response bytes or connection closes are
-// flushed so client goroutines observe updated logs immediately after reading.
+// turn matching, decodes registered protocols into ir.Request values for
+// Turn.Expect predicates, and synthesizes Reply.Events or Reply.Response wire
+// payloads through convert when Reply.Raw is absent. Turn selection matches
+// conversation history counts rather than a global request counter so client
+// background requests fall through to Script.Default without shifting turn
+// alignment, and completed records settle under the handler mutex before
+// response bytes or connection closes flush to downstream readers.
 
 const (
 	// Mode constants select whether Handler evaluates declarative Script turns,
@@ -39,6 +44,10 @@ const (
 	ModeScripted    Mode = "scripted"     // match requests by conversation shape against Script
 	ModeReplay      Mode = "replay"       // emit configured replies in arrival order
 	ModeProxyRecord Mode = "proxy-record" // forward to TargetURL and record bidirectional bytes
+
+	// defaultSyntheticUnix fixes response created_at timestamps when Handler
+	// synthesizes Reply.Events or Reply.Response payloads without a custom clock.
+	defaultSyntheticUnix = 1760000000 // deterministic UTC Unix timestamp in seconds
 )
 
 // utf8BOM marks the optional three-byte UTF-8 byte-order mark stripped from
@@ -116,7 +125,8 @@ type RecordedRequest struct {
 	Headers         http.Header             // cloned incoming HTTP headers
 	Body            []byte                  // cloned incoming request body bytes
 	Protocol        string                  // canonical protocol ID, or empty when unrecognized
-	Summary         RequestSummary          // lightweight wire-JSON conversation summary
+	Decoded         *ir.Request             // decoded IR request when codec is registered, or nil
+	Summary         RequestSummary          // wire-JSON or IR-derived conversation summary
 	MatchedTurn     int                     // matched Script.Turns or Replay index, or -1
 	UsedDefault     bool                    // true when Script.Default served the request
 	RuleViolations  []testkit.RuleViolation // strict request validator violations
@@ -132,12 +142,13 @@ type Handler struct {
 	cfg Config // immutable configuration resolved by NewWithConfig
 
 	// mu serializes concurrent reads and updates across turnHits, replayCursor,
-	// captureSeq, requests, and violations so HTTP handler goroutines record
+	// captureSeq, synthSeq, requests, and violations so HTTP handler goroutines record
 	// completed exchanges before test goroutines inspect cloned snapshots or reset state.
 	mu           sync.Mutex        // guards all mutable state below
 	turnHits     []int             // invocation counts per Script.Turns index
 	replayCursor int               // next sequential reply index in ModeReplay
 	captureSeq   int               // one-based counter for written capture files
+	synthSeq     int               // monotonic counter for synthesized response IDs
 	requests     []RecordedRequest // chronological log of handled HTTP requests
 	violations   []ViolationEntry  // subset of requests with rule or check errors
 }
@@ -308,7 +319,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := InspectRequest(endpoint, body)
+	decodedReq, summary, err := DecodeAndSummarizeRequest(endpoint, body)
 	if err != nil {
 		baseRec.CheckErrors = []string{fmt.Sprintf("inspect request JSON: %v", err)}
 		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, "$", baseRec.CheckErrors[0])
@@ -319,6 +330,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writePreparedResponse(w, http.StatusBadRequest, respHeaders, respBody)
 		return
 	}
+	baseRec.Decoded = decodedReq
 	baseRec.Summary = summary
 
 	if h.cfg.Mode == ModeReplay {
@@ -387,6 +399,7 @@ func (h *Handler) Reset() {
 	clear(h.turnHits)
 	h.replayCursor = 0
 	h.captureSeq = 0
+	h.synthSeq = 0
 	h.requests = nil
 	h.violations = nil
 }
@@ -421,7 +434,7 @@ func (h *Handler) serveScripted(w http.ResponseWriter, r *http.Request, endpoint
 	}
 
 	rec.MatchedTurn = turnIdx
-	if checkErrs := evaluateChecks(turn.Expect, body); len(checkErrs) > 0 {
+	if checkErrs := evaluateChecks(turn.Expect, rec.Decoded, body); len(checkErrs) > 0 {
 		rec.CheckErrors = checkErrs
 		msg := strings.Join(checkErrs, "; ")
 		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusBadRequest, "$", msg)
@@ -537,7 +550,7 @@ func (h *Handler) deliverReply(w http.ResponseWriter, r *http.Request, endpoint 
 		return
 	}
 
-	resolved, err := h.resolveRawReply(reply, summary.Stream)
+	resolved, err := h.resolveReply(endpoint, rec.Decoded, summary, reply)
 	if err != nil {
 		rec.CheckErrors = append(rec.CheckErrors, err.Error())
 		respHeaders, respBody := prepareProviderError(endpoint.Protocol, http.StatusNotImplemented, "", err.Error())
@@ -581,14 +594,245 @@ func (h *Handler) deliverReply(w http.ResponseWriter, r *http.Request, endpoint 
 	writePreparedResponse(w, http.StatusOK, respHeaders, resolved.data)
 }
 
+// resolveReply resolves wire bytes and Content-Type for reply, preferring
+// verbatim Reply.Raw fixtures when present and otherwise synthesizing SSE
+// streams or JSON bodies from Reply.Events or Reply.Response through convert's
+// registered protocol encoders.
+func (h *Handler) resolveReply(
+	endpoint Endpoint,
+	decodedReq *ir.Request,
+	summary RequestSummary,
+	reply testkit.Reply,
+) (resolvedReply, error) {
+	if reply.Raw != "" {
+		return h.resolveRawReply(reply, summary.Stream)
+	}
+	if len(reply.Events) == 0 && reply.Response == nil {
+		return resolvedReply{}, errors.New("mockupstream Reply has empty Raw, Events, and Response payloads")
+	}
+
+	proto, ok := testkit.ParseProtocolDirName(endpoint.Protocol)
+	if !ok || !convert.HasClientCodec(proto) {
+		return resolvedReply{}, fmt.Errorf(
+			"mockupstream protocol %q has no registered response encoder for Reply.Events or Reply.Response",
+			endpoint.Protocol,
+		)
+	}
+
+	view := convert.ClientView{
+		Model:   summary.Model,
+		Request: decodedReq.Clone(),
+		Runtime: h.newSyntheticRuntime(),
+	}
+
+	if len(reply.Events) > 0 {
+		if err := ir.ValidateStream(reply.Events); err != nil {
+			return resolvedReply{}, fmt.Errorf("invalid Reply.Events stream: %w", err)
+		}
+		if summary.Stream {
+			rawSSE, err := encodeEventsToSSE(proto, view, reply.Events)
+			if err != nil {
+				return resolvedReply{}, err
+			}
+			return resolvedReply{
+				data:        rawSSE,
+				contentType: "text/event-stream",
+			}, nil
+		}
+		if reply.Response != nil {
+			if err := ir.ValidateResponse(reply.Response); err != nil {
+				return resolvedReply{}, fmt.Errorf("invalid Reply.Response: %w", err)
+			}
+			rawJSON, _, err := convert.EncodeResponse(proto, reply.Response, view)
+			if err != nil {
+				return resolvedReply{}, err
+			}
+			return resolvedReply{
+				data:        rawJSON,
+				contentType: "application/json",
+			}, nil
+		}
+		var acc ir.Accumulator
+		acc.Add(reply.Events...)
+		if streamErr := acc.StreamError(); streamErr != nil {
+			return resolvedReply{}, fmt.Errorf("cannot synthesize buffered JSON from error stream: %s", streamErr.Message)
+		}
+		rawJSON, _, err := convert.EncodeResponse(proto, acc.Response(), view)
+		if err != nil {
+			return resolvedReply{}, err
+		}
+		return resolvedReply{
+			data:        rawJSON,
+			contentType: "application/json",
+		}, nil
+	}
+
+	if err := ir.ValidateResponse(reply.Response); err != nil {
+		return resolvedReply{}, fmt.Errorf("invalid Reply.Response: %w", err)
+	}
+	if !summary.Stream {
+		rawJSON, _, err := convert.EncodeResponse(proto, reply.Response, view)
+		if err != nil {
+			return resolvedReply{}, err
+		}
+		return resolvedReply{
+			data:        rawJSON,
+			contentType: "application/json",
+		}, nil
+	}
+	synthEvents := synthesizeEventsFromResponse(reply.Response)
+	rawSSE, err := encodeEventsToSSE(proto, view, synthEvents)
+	if err != nil {
+		return resolvedReply{}, err
+	}
+	return resolvedReply{
+		data:        rawSSE,
+		contentType: "text/event-stream",
+	}, nil
+}
+
+// newSyntheticRuntime builds a deterministic Runtime for one synthesized reply.
+func (h *Handler) newSyntheticRuntime() convert.Runtime {
+	h.mu.Lock()
+	h.synthSeq++
+	base := h.synthSeq
+	h.mu.Unlock()
+
+	sub := 0
+	return convert.Runtime{
+		Now: func() time.Time { return time.Unix(defaultSyntheticUnix, 0).UTC() },
+		NewID: func(prefix string) string {
+			sub++
+			if prefix == "" {
+				return fmt.Sprintf("mock_%d_%d", base, sub)
+			}
+			if strings.HasSuffix(prefix, "_") || strings.HasSuffix(prefix, "-") {
+				return fmt.Sprintf("%s%d_%d", prefix, base, sub)
+			}
+			return fmt.Sprintf("%s_%d_%d", prefix, base, sub)
+		},
+	}
+}
+
+// encodeEventsToSSE encodes events through proto's StreamEncoder and formats wire SSE bytes.
+func encodeEventsToSSE(proto protocol.ProtocolID, view convert.ClientView, events []ir.Event) ([]byte, error) {
+	enc, err := convert.NewStreamEncoder(proto, view)
+	if err != nil {
+		return nil, err
+	}
+	var out []byte
+	for _, ev := range events {
+		frames, _, encErr := enc.Encode(ev)
+		if encErr != nil {
+			return nil, encErr
+		}
+		for _, f := range frames {
+			out = sse.Append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// synthesizeEventsFromResponse converts a buffered ir.Response into a canonical
+// sequential ir.Event slice suitable for StreamEncoder synthesis.
+func synthesizeEventsFromResponse(resp *ir.Response) []ir.Event {
+	events := []ir.Event{{
+		Kind: ir.EventResponseStart,
+		Response: &ir.ResponseMeta{
+			ID:          resp.ID,
+			Model:       resp.Model,
+			CreatedAt:   resp.CreatedAt,
+			ServiceTier: resp.ServiceTier,
+		},
+	}}
+	for i, part := range resp.Parts {
+		skel := partSkeletonForStream(part)
+		events = append(events, ir.Event{
+			Kind:  ir.EventPartStart,
+			Index: i,
+			Part:  &skel,
+		})
+		switch part.Kind {
+		case ir.PartText, ir.PartRefusal:
+			if part.Text != "" {
+				events = append(events, ir.Event{
+					Kind:  ir.EventPartDelta,
+					Index: i,
+					Delta: &ir.Delta{Text: part.Text},
+				})
+			}
+		case ir.PartReasoning:
+			if part.Reasoning != nil && !part.Reasoning.Redacted {
+				for _, seg := range part.Reasoning.Segments {
+					if seg != "" {
+						events = append(events, ir.Event{
+							Kind:  ir.EventPartDelta,
+							Index: i,
+							Delta: &ir.Delta{Text: seg},
+						})
+					}
+				}
+			}
+		case ir.PartToolCall:
+			if part.Call != nil && part.Call.Arguments != "" && part.Call.Tool.Kind != ir.ToolClientSearch {
+				events = append(events, ir.Event{
+					Kind:  ir.EventPartDelta,
+					Index: i,
+					Delta: &ir.Delta{Arguments: part.Call.Arguments},
+				})
+			}
+		}
+		endCopy := part.Clone()
+		events = append(events, ir.Event{
+			Kind:  ir.EventPartEnd,
+			Index: i,
+			Part:  &endCopy,
+		})
+	}
+	if resp.Usage != nil {
+		events = append(events, ir.Event{
+			Kind:  ir.EventUsage,
+			Usage: resp.Usage.Clone(),
+		})
+	}
+	fin := resp.Finish
+	if fin.Reason == "" {
+		fin.Reason = ir.FinishStop
+	}
+	events = append(events, ir.Event{
+		Kind:        ir.EventResponseEnd,
+		Finish:      &fin,
+		ServiceTier: resp.ServiceTier,
+	})
+	return events
+}
+
+// partSkeletonForStream builds an EventPartStart skeleton from a completed ir.Part.
+func partSkeletonForStream(part ir.Part) ir.Part {
+	skel := part.Clone()
+	switch skel.Kind {
+	case ir.PartText, ir.PartRefusal:
+		skel.Text = ""
+	case ir.PartReasoning:
+		if skel.Reasoning != nil {
+			skel.Reasoning.Segments = nil
+			if !skel.Reasoning.Redacted {
+				skel.Reasoning.Token = nil
+			}
+		}
+	case ir.PartToolCall:
+		if skel.Call != nil {
+			skel.Call.Arguments = ""
+			skel.Call.Token = nil
+		}
+	}
+	return skel
+}
+
 // resolveRawReply loads verbatim wire bytes from inline Reply.Raw text or from
-// Handler's Corpus. Stage 0 rejects non-Raw IR synthesis fields explicitly
-// until Stage 1 codecs and convert are wired.
+// Handler's Corpus.
 func (h *Handler) resolveRawReply(reply testkit.Reply, requestStream bool) (resolvedReply, error) {
 	if reply.Raw == "" {
-		if len(reply.Events) > 0 || reply.Response != nil {
-			return resolvedReply{}, errors.New("mockupstream Stage 0 supports Reply.Raw only; Reply.Events and Reply.Response require Stage 1 codecs")
-		}
 		return resolvedReply{}, errors.New("mockupstream Reply has empty Raw payload")
 	}
 
@@ -632,13 +876,13 @@ func (h *Handler) recordExchange(rec RecordedRequest) {
 	}
 }
 
-// evaluateChecks runs each configured testkit.Check against raw JSON bytes with
-// a nil Stage 0 IR request and returns formatted descriptions for any failures.
-// Checks with empty Description fields use their "expect[i]" slice position.
-func evaluateChecks(checks []testkit.Check, body []byte) []string {
+// evaluateChecks runs each configured testkit.Check against a cloned decoded
+// ir.Request (when available) and raw JSON bytes, returning formatted
+// descriptions for any failed predicates.
+func evaluateChecks(checks []testkit.Check, decoded *ir.Request, body []byte) []string {
 	var failures []string
 	for i, chk := range checks {
-		if err := chk.Evaluate(nil, body); err != nil {
+		if err := chk.Evaluate(decoded.Clone(), body); err != nil {
 			label := chk.Description
 			if label == "" {
 				label = fmt.Sprintf("expect[%d]", i)
@@ -650,14 +894,15 @@ func evaluateChecks(checks []testkit.Check, body []byte) []string {
 }
 
 // cloneRecordedRequest returns an independent deep copy of rec, cloning request
-// and response header maps alongside body, violation, and error slices. Nil
-// header maps remain nil on the returned copy.
+// and response header maps alongside body, decoded IR, violation, and error slices.
+// Nil header maps and nil Decoded pointers remain nil on the returned copy.
 func cloneRecordedRequest(rec RecordedRequest) RecordedRequest {
 	out := rec
 	if rec.Headers != nil {
 		out.Headers = rec.Headers.Clone()
 	}
 	out.Body = bytes.Clone(rec.Body)
+	out.Decoded = rec.Decoded.Clone()
 	out.RuleViolations = slices.Clone(rec.RuleViolations)
 	out.CheckErrors = slices.Clone(rec.CheckErrors)
 	if rec.ResponseHeaders != nil {

@@ -1,0 +1,255 @@
+package convert
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+)
+
+// TestExchangeCursorChatInputStripEffortAndCallMemory exercises Cursor's
+// input-shaped /v1/chat/completions ingress, pre-stripping RequestInfo.Effort
+// capture, Dialect sampling/stop filters, CallMemory synthesis and recall, and
+// Buffer error propagation on truncated streams. Converted requests and replies
+// must pass strict validators while preserving pre-strip telemetry fields.
+func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
+	t.Run("Cursor input-shaped Chat Completions body decodes via Responses and replies as Chat", func(t *testing.T) {
+		cursorBody := []byte(`{
+			"model":"claude-sonnet-4-5",
+			"stream":true,
+			"stream_options":{"include_usage":true},
+			"reasoning":{"effort":"high"},
+			"temperature":0.4,
+			"top_p":0.9,
+			"stop":["END"],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"Explain Go interfaces."}]}
+			]
+		}`)
+
+		ex, err := NewExchange(cursorBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Name:              "anthropic",
+					ReplayScheme:      ir.SchemeAnthropic,
+					StripEffort:       true,
+					DropTemperature:   true,
+					DropTopP:          true,
+					OmitStopSequences: true,
+				},
+			},
+			ClientModel: "cursor-sonnet",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+
+		// Info() preserves client Effort before StripEffort clears it on the upstream body.
+		info := ex.Info()
+		require.Equal(t, "claude-sonnet-4-5", info.Model)
+		require.True(t, info.Stream)
+		require.True(t, info.IncludeUsage)
+		require.Equal(t, "high", info.Effort)
+
+		upReq, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		upStr := string(upReq)
+		require.NotContains(t, upStr, `"effort"`)
+		require.NotContains(t, upStr, `"temperature"`)
+		require.NotContains(t, upStr, `"top_p"`)
+		require.NotContains(t, upStr, `"stop_sequences"`)
+		require.Empty(t, testkit.ValidateMessagesRequest(upReq, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+		// Stream Anthropic reply back to Cursor as valid Chat Completions SSE with usage chunk.
+		stream := ex.Stream()
+		anthSSE := []sse.Frame{
+			{Event: "message_start", Data: []byte(`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"usage":{"input_tokens":18,"output_tokens":1}}}`)},
+			{Event: "content_block_start", Data: []byte(`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)},
+			{Event: "content_block_delta", Data: []byte(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Interfaces define behavior."}}`)},
+			{Event: "content_block_stop", Data: []byte(`{"type":"content_block_stop","index":0}`)},
+			{Event: "message_delta", Data: []byte(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":6}}`)},
+			{Event: "message_stop", Data: []byte(`{"type":"message_stop"}`)},
+		}
+		var outFrames []sse.Frame
+		for _, f := range anthSSE {
+			batch, wErr := stream.Write(f)
+			require.NoError(t, wErr)
+			outFrames = append(outFrames, batch...)
+		}
+		tail, cErr := stream.Close(nil)
+		require.NoError(t, cErr)
+		outFrames = append(outFrames, tail...)
+
+		require.Empty(t, testkit.ValidateChatStream(outFrames, testkit.GrammarOptions{}))
+		sum := stream.Summary()
+		require.Equal(t, "msg_1", sum.ID)
+		require.True(t, sum.HasContent)
+		require.True(t, sum.HasText)
+		require.False(t, sum.HasToolCall)
+		require.NotNil(t, sum.Usage)
+		require.Equal(t, int64(18), sum.Usage.Input)
+		require.Equal(t, int64(6), sum.Usage.Output)
+	})
+
+	t.Run("CallMemory records synthesized IDs, call tokens, and unsigned flags across turns", func(t *testing.T) {
+		mem := newMemCallMemory()
+		ex1, err := NewExchange(minimalClientRequest(protocol.ProtocolAnthropicMessages, false), Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			},
+			Runtime: newDeterministicRuntime(),
+			Calls:   mem,
+		})
+		require.NoError(t, err)
+
+		// Synthesize a buffered response containing one signed nameless-ID call and one unsigned call.
+		resp1 := &ir.Response{
+			ID:    "resp_cm_1",
+			Model: "gemini-2.5-pro",
+			Parts: []ir.Part{
+				{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{
+						CallID:    "",
+						Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "lookup_host"},
+						Arguments: `{"host":"db"}`,
+						Token:     &ir.ReplayToken{Data: "sig_gemini_step_1"},
+					},
+				},
+				{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{
+						CallID:    "up_call_2",
+						Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "ping_host"},
+						Arguments: `{"host":"db"}`,
+					},
+				},
+			},
+			Finish: ir.Finish{Reason: ir.FinishToolCalls},
+		}
+		tagUpstreamResponseTokens(resp1, ex1.route.Dialect)
+		var sealLosses []ir.Loss
+		require.NoError(t, sealResponseCarriers(resp1, ex1.route, mem, ex1.runtime, &sealLosses))
+		synthID := resp1.Parts[0].Call.CallID
+		require.True(t, strings.HasPrefix(synthID, "toolu_"))
+
+		b1, ok := mem.Recall(synthID)
+		require.True(t, ok)
+		require.Empty(t, b1.UpstreamID)
+		require.NotNil(t, b1.Token)
+		require.Equal(t, ir.SchemeGemini, b1.Token.Scheme)
+		require.Equal(t, "sig_gemini_step_1", b1.Token.Data)
+
+		b2, ok := mem.Recall("up_call_2")
+		require.True(t, ok)
+		require.Equal(t, "up_call_2", b2.UpstreamID)
+		require.Nil(t, b2.Token)
+
+		// Recall on Turn 2 populates Call.Token on the first call and Call.Unsigned on the second.
+		turn2Req := &ir.Request{
+			Model: "gemini-2.5-pro",
+			Messages: []ir.Message{
+				{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "check"}}},
+				{
+					Role: ir.RoleAssistant,
+					Parts: []ir.Part{
+						{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: synthID, Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "lookup_host"}, Arguments: `{"host":"db"}`}},
+						{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "up_call_2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ping_host"}, Arguments: `{"host":"db"}`}},
+					},
+				},
+				{
+					Role: ir.RoleTool,
+					Parts: []ir.Part{
+						{Kind: ir.PartToolResult, Result: &ir.ToolResult{CallID: synthID, Content: []ir.Part{{Kind: ir.PartText, Text: "ok"}}}},
+						{Kind: ir.PartToolResult, Result: &ir.ToolResult{CallID: "up_call_2", Content: []ir.Part{{Kind: ir.PartText, Text: "ok"}}}},
+					},
+				},
+			},
+		}
+		coords := newSourceCoords(turn2Req)
+		_, recalled := openCarriers(turn2Req, coords, mem)
+		require.NotNil(t, turn2Req.Messages[1].Parts[0].Call.Token)
+		require.True(t, turn2Req.Messages[1].Parts[1].Call.Unsigned)
+
+		// Selecting for a matching Gemini dialect keeps bare signature; selecting for Chat drops without phantom loss.
+		chatLosses := selectReplayTokens(turn2Req, coords, Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolOpenAIChatCompletions,
+		}, recalled)
+		require.Empty(t, chatLosses)
+		require.Nil(t, turn2Req.Messages[1].Parts[0].Call.Token)
+	})
+
+	t.Run("Buffer folds complete SSE stream and rejects truncated stream with error", func(t *testing.T) {
+		ex, err := NewExchange(minimalClientRequest(protocol.ProtocolOpenAIResponses, false), Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		require.True(t, NeedsConversion(ex.route))
+
+		buf := ex.Buffer()
+		require.NoError(t, buf.Write(sse.Frame{Data: []byte(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Buffered ok"}}],"usage":null}`)}))
+		require.NoError(t, buf.Write(sse.Frame{Data: []byte(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)}))
+		require.NoError(t, buf.Write(sse.Frame{Data: []byte("[DONE]")}))
+		rawResp, err := buf.Close(nil)
+		require.NoError(t, err)
+		require.Contains(t, string(rawResp), `"Buffered ok"`)
+
+		decodedResp, err := DecodeResponse(protocol.ProtocolOpenAIResponses, rawResp)
+		require.NoError(t, err)
+		require.True(t, ResponseHasSemanticContent(decodedResp))
+
+		// Truncated stream without finish_reason fails Buffer.Close instead of returning partial 200 JSON (bd39eb589).
+		truncBuf := ex.Buffer()
+		require.NoError(t, truncBuf.Write(sse.Frame{Data: []byte(`{"id":"chatcmpl-2","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Cut mid-sentence"}}]}`)}))
+		_, truncErr := truncBuf.Close(nil)
+		require.Error(t, truncErr)
+
+		// Explicit transport cause propagates directly.
+		causeBuf := ex.Buffer()
+		_, causeErr := causeBuf.Close(errors.New("socket reset"))
+		require.EqualError(t, causeErr, "socket reset")
+	})
+
+	t.Run("Messages disabled thinking maps to Responses effort=none and ultra effort fails", func(t *testing.T) {
+		disabledBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`)
+		ex, err := NewExchange(disabledBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect:  Dialect{OmitStoreAndInclude: true},
+			},
+		})
+		require.NoError(t, err)
+		upBytes, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upBytes), `"effort":"none"`)
+		require.Contains(t, string(upBytes), `"max_output_tokens":128`)
+		require.NotContains(t, string(upBytes), `"store"`)
+		require.NotContains(t, string(upBytes), `"include"`)
+
+		ultraBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`)
+		exUltra, err := NewExchange(ultraBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+			},
+		})
+		require.NoError(t, err)
+		_, ultraErr := exUltra.UpstreamRequest()
+		require.Error(t, ultraErr)
+	})
+}

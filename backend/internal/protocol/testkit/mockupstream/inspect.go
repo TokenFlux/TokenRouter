@@ -8,24 +8,27 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// inspect.go recognizes upstream protocol endpoints from HTTP request paths and
-// extracts conversation turn counts from wire JSON payloads. Before Stage 1 IR
-// codecs land, scripted upstreams still need to match testkit.Turn predicates
-// by historical assistant message count, tool result count, model prefix, and
-// declared tools without relying on global request counters that client
-// background requests would desynchronize.
+// inspect.go recognizes upstream protocol endpoints from HTTP request paths,
+// decodes registered text protocols into ir.Request values via convert, and
+// retains wire-level turn inspection for protocols whose codecs have not yet
+// landed. Scripted upstreams match testkit.Turn predicates by historical
+// assistant message count, tool result count, model prefix, and declared tools
+// without relying on global request counters that client background requests
+// would desynchronize.
 //
-// Each protocol encodes turn history differently on the wire: Anthropic
-// Messages embeds tool_result blocks inside user content arrays, OpenAI
-// Responses flattens reasoning, assistant messages, and tool calls into
-// adjacent input items that coalesce into one assistant turn, OpenAI Chat
-// Completions emits one tool or function message per result, and Gemini
-// GenerateContent places the model identifier and streaming action in the URL
-// path rather than the JSON body. Inspection decodes through encoding/json/v2
+// DecodeAndSummarizeRequest delegates to convert.DecodeRequest whenever a
+// client codec is registered so Turn.Expect checks inspect normalized IR trees,
+// and falls back to lightweight wire inspection for unregistered protocols such
+// as Gemini GenerateContent. Wire inspection decodes through encoding/json/v2
 // and jsontext with invalid UTF-8 tolerated and duplicate keys rejected so turn
-// counts stay aligned across all four protocols.
+// counts stay aligned across Anthropic Messages, OpenAI Responses, OpenAI Chat
+// Completions, and Gemini GenerateContent.
 
 const (
 	// Canonical protocol identifier strings match internal/protocol constants
@@ -179,6 +182,57 @@ func IdentifyEndpoint(urlPath, rawQuery string) (Endpoint, bool) {
 		PathModel:      unescapedModel,
 		StreamFromPath: streamFromPath,
 	}, true
+}
+
+// DecodeAndSummarizeRequest decodes body into a canonical ir.Request when
+// endpoint.Protocol has a registered codec in convert and derives its
+// RequestSummary from the decoded IR turns. Protocols whose codecs have not
+// landed yet (such as Gemini in Stage 1) fall back to lightweight wire JSON
+// inspection via InspectRequest with a nil ir.Request.
+func DecodeAndSummarizeRequest(endpoint Endpoint, body []byte) (*ir.Request, RequestSummary, error) {
+	if proto, ok := testkit.ParseProtocolDirName(endpoint.Protocol); ok && convert.HasClientCodec(proto) {
+		req, err := convert.DecodeRequest(proto, body)
+		if err != nil {
+			return nil, RequestSummary{}, err
+		}
+		return req, summarizeDecodedRequest(endpoint, req), nil
+	}
+	summary, err := InspectRequest(endpoint, body)
+	if err != nil {
+		return nil, RequestSummary{}, err
+	}
+	return nil, summary, nil
+}
+
+// summarizeDecodedRequest extracts model, streaming mode, tool presence,
+// historical assistant turn counts, and tool_result part counts from req.
+func summarizeDecodedRequest(endpoint Endpoint, req *ir.Request) RequestSummary {
+	if req == nil {
+		return RequestSummary{
+			Model:  strings.TrimPrefix(endpoint.PathModel, "models/"),
+			Stream: endpoint.StreamFromPath,
+		}
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" && endpoint.PathModel != "" {
+		model = strings.TrimPrefix(endpoint.PathModel, "models/")
+	}
+	summary := RequestSummary{
+		Model:    model,
+		Stream:   req.Stream || endpoint.StreamFromPath,
+		HasTools: len(req.Tools) > 0 || len(req.Namespaces) > 0,
+	}
+	for _, msg := range req.Messages {
+		if msg.Role == ir.RoleAssistant {
+			summary.AssistantMessages++
+		}
+		for _, p := range msg.Parts {
+			if p.Kind == ir.PartToolResult {
+				summary.ToolResults++
+			}
+		}
+	}
+	return summary
 }
 
 // InspectRequest extracts model, streaming mode, tool declaration presence,

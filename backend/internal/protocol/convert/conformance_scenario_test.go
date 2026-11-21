@@ -1,0 +1,914 @@
+package convert
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+)
+
+// conformance_scenario_test.go verifies T3 cross-protocol conversion laws and
+// T4 recorded client/upstream corpus replay laws (Q3, Q4, Q5, S3, S4, S5, S6,
+// S7, S8), the section 3.4 Extra.Members and gjson/sjson anti-abuse source
+// scans, section 5.3 unmodeled field census goldens (golden/census), and route
+// loss report goldens (golden/loss) across all thirteen production files:
+//   - exchange.go
+//   - stream.go
+//   - buffer.go
+//   - registry.go
+//   - dialect.go
+//   - tools_lower.go
+//   - tools_raise.go
+//   - tools_map.go
+//   - tools_responses.go
+//   - carriers.go
+//   - native_replay.go
+//   - markers.go
+//   - output_meaning.go
+
+// lossReportEntry records all reported conversion losses for one fixture on one route.
+type lossReportEntry struct {
+	Fixture string    `json:"fixture"`         // relative testdata fixture path
+	Kind    string    `json:"kind"`            // "request" or "stream"
+	Losses  []ir.Loss `json:"losses,omitzero"` // ordered reported Loss records
+}
+
+// routeLossReport bundles deterministic request and stream loss reports for one route.
+type routeLossReport struct {
+	Route   string            `json:"route"`   // stable route slug
+	Entries []lossReportEntry `json:"entries"` // ordered per-fixture loss entries
+}
+
+// chunkedReader feeds data in fixed step-byte slices per Read call to test arbitrary SSE chunk boundaries.
+type chunkedReader struct {
+	data   []byte // underlying raw SSE bytes
+	offset int    // current read cursor
+	step   int    // maximum bytes returned per Read call
+}
+
+// TestNoDirectExtraMembersIndexingAndForbiddenLibs enforces section 3.4 rule 1
+// and section 3.12 across all handwritten production Go files in convert and
+// codec/{chat,messages,responses}. Production code must never index
+// Extra.Members by key or import gjson/sjson.
+func TestNoDirectExtraMembersIndexingAndForbiddenLibs(t *testing.T) {
+	sources, err := testkit.ReadGoProductionSources(".", "../codec")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(sources), 40, "expected 13 convert + 27 codec production files")
+
+	for _, src := range sources {
+		text := string(src.Data)
+		if strings.Contains(text, ".Members[") {
+			t.Fatalf("%s contains forbidden direct .Members[ map indexing", src.Path)
+		}
+		if strings.Contains(text, `"github.com/tidwall/gjson"`) ||
+			strings.Contains(text, `"github.com/tidwall/sjson"`) {
+			t.Fatalf("%s imports forbidden gjson or sjson package", src.Path)
+		}
+	}
+}
+
+// TestCorpusUnmodeledFieldCensusGolden walks every recorded client corpus
+// request for Messages, Responses, and Chat Completions and enumerates all JSON
+// paths landing in Extra, OpaqueItem, or Tool.Hosted. The sorted census report
+// must match testdata/golden/census/<protocol>.txt so newly unmodeled client
+// fields surface immediately during review.
+func TestCorpusUnmodeledFieldCensusGolden(t *testing.T) {
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+	} {
+		t.Run(string(proto), func(t *testing.T) {
+			corpusReqs, err := testkit.CorpusRequests(proto)
+			require.NoError(t, err)
+			require.NotEmpty(t, corpusReqs)
+
+			uniqueSet := make(map[string]bool)
+			type fixtureCensus struct {
+				name  string
+				items []string
+			}
+			perFixture := make([]fixtureCensus, 0, len(corpusReqs))
+
+			for _, fix := range corpusReqs {
+				req, decErr := DecodeRequest(proto, fix.Data)
+				require.NoError(t, decErr)
+
+				items := collectUnmodeledPaths(req)
+				for _, it := range items {
+					uniqueSet[normalizeCensusSummaryPath(it)] = true
+				}
+				perFixture = append(perFixture, fixtureCensus{
+					name:  fix.Path,
+					items: items,
+				})
+			}
+
+			summaryLines := make([]string, 0, len(uniqueSet))
+			for s := range uniqueSet {
+				summaryLines = append(summaryLines, s)
+			}
+			slices.Sort(summaryLines)
+
+			var b strings.Builder
+			fmt.Fprintf(&b, "# Unmodeled field census for %s (%d corpus requests)\n", proto, len(corpusReqs))
+			_, _ = b.WriteString("[summary]\n")
+			if len(summaryLines) == 0 {
+				_, _ = b.WriteString("(none)\n")
+			} else {
+				for _, line := range summaryLines {
+					_, _ = b.WriteString(line + "\n")
+				}
+			}
+
+			for _, fc := range perFixture {
+				fmt.Fprintf(&b, "\n[%s]\n", fc.name)
+				if len(fc.items) == 0 {
+					_, _ = b.WriteString("(none)\n")
+					continue
+				}
+				for _, it := range fc.items {
+					_, _ = b.WriteString(it + "\n")
+				}
+			}
+
+			testkit.Golden(t, "census/"+string(proto)+".txt", []byte(b.String()))
+		})
+	}
+}
+
+// TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens evaluates Laws Q3 (strict
+// target request validation), Q4 (Essence loss accounting), and Q5 (byte
+// determinism) across all six Stage 1 routes over every wire and corpus request
+// fixture, plus function-only Responses and passback Messages dialect variants.
+// Reported route loss inventories must also match testdata/golden/loss/*.json.
+func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
+	for _, spec := range stage1Routes {
+		t.Run(spec.slug, func(t *testing.T) {
+			reqs := allProtocolRequestFixtures(t, spec.route.Client)
+			var reqLossEntries []lossReportEntry
+
+			for _, fix := range reqs {
+				t.Run(fix.Path, func(t *testing.T) {
+					ex1, err := NewExchange(fix.Data, Options{
+						Route:       spec.route,
+						ClientModel: spec.clientMdl,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+
+					up1, err := ex1.UpstreamRequest()
+					require.NoError(t, err)
+					losses1 := ex1.Losses()
+					for _, l := range losses1 {
+						require.True(t, l.Kind.IsValid(), "invalid LossKind %q", l.Kind)
+					}
+
+					// Law Q3: Converted upstream request passes target strict request validator.
+					violations := testkit.ValidateRequestRules(spec.route.Upstream, up1, spec.validation)
+					require.Empty(t, violations, "Law Q3 violations on %s (%s): %v\nup=%s", fix.Path, spec.slug, violations, string(up1))
+
+					// Law Q4: Reported losses completely reconcile source and target Essence.
+					srcIR, err := DecodeRequest(spec.route.Client, fix.Data)
+					require.NoError(t, err)
+					dstIR, err := DecodeRequest(spec.route.Upstream, up1)
+					require.NoError(t, err)
+
+					essDiffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), losses1)
+					require.NoError(t, err, "Law Q4 VerifyEssence error on %s (%s), losses=%v", fix.Path, spec.slug, losses1)
+					require.Empty(t, essDiffs, "Law Q4 Essence diff on %s (%s):\n%s\nlosses=%v", fix.Path, spec.slug, testkit.FormatJSONDiff(essDiffs), losses1)
+
+					// Law Q5: Repeated conversions produce byte-identical upstream JSON and losses.
+					ex2, err := NewExchange(fix.Data, Options{
+						Route:       spec.route,
+						ClientModel: spec.clientMdl,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					up2, err := ex2.UpstreamRequest()
+					require.NoError(t, err)
+					require.True(t, bytes.Equal(up1, up2), "Law Q5 byte non-determinism on %s (%s)", fix.Path, spec.slug)
+					require.Equal(t, losses1, ex2.Losses())
+
+					// Verify restricted dialect variants on Responses and Messages targets.
+					verifyDialectVariantsQ3Q4(t, spec, fix)
+				})
+
+				// Record deterministic loss report entry outside subtest parallel closures.
+				exReport, err := NewExchange(fix.Data, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				_, err = exReport.UpstreamRequest()
+				require.NoError(t, err)
+				reqLossEntries = append(reqLossEntries, lossReportEntry{
+					Fixture: fix.Path,
+					Kind:    "request",
+					Losses:  exReport.Losses(),
+				})
+			}
+
+			streamLossEntries := collectRouteStreamLosses(t, spec)
+			report := routeLossReport{
+				Route:   spec.slug,
+				Entries: append(reqLossEntries, streamLossEntries...),
+			}
+			testkit.GoldenJSON(t, "loss/"+spec.slug+".json", report)
+		})
+	}
+}
+
+// TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams evaluates Laws S3
+// (client stream grammar), S4 (response Essence loss accounting), S5 (arbitrary
+// SSE byte chunking and text delta split/merge invariance), S6 (Stream, Buffer,
+// and Response parity), S7 (truncation safety at every frame prefix), and S8
+// (disjoint client usage bucket projection) across all six Stage 1 routes.
+// Every wire and recorded upstream stream fixture must satisfy all applicable laws.
+func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
+	for _, spec := range stage1Routes {
+		t.Run(spec.slug, func(t *testing.T) {
+			wireStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
+			require.NoError(t, err)
+			require.NotEmpty(t, wireStreams)
+			corpusStreams, err := testkit.CorpusStreams(spec.route.Upstream)
+			require.NoError(t, err)
+			streams := append(slices.Clone(wireStreams), corpusStreams...)
+
+			wireResps, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureResponse)
+			require.NoError(t, err)
+			respByScenario := make(map[string]testkit.Fixture, len(wireResps))
+			for _, rf := range wireResps {
+				respByScenario[rf.Scenario] = rf
+			}
+
+			clientReqByScenario := make(map[string][]byte)
+			clientWireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
+			require.NoError(t, err)
+			for _, cf := range clientWireReqs {
+				clientReqByScenario[cf.Scenario] = cf.Data
+			}
+
+			for _, sFix := range streams {
+				t.Run(sFix.Name, func(t *testing.T) {
+					clientReqBytes := selectClientRequestForStream(spec.route.Client, sFix.Scenario, clientReqByScenario)
+					ex, err := NewExchange(clientReqBytes, Options{
+						Route:       spec.route,
+						ClientModel: spec.clientMdl,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					_, err = ex.UpstreamRequest()
+					require.NoError(t, err)
+
+					rawFrames, err := sFix.Frames()
+					require.NoError(t, err)
+
+					stream := ex.Stream()
+					var outFrames []sse.Frame
+					for _, f := range rawFrames {
+						batch, wErr := stream.Write(f)
+						require.NoError(t, wErr)
+						outFrames = append(outFrames, batch...)
+					}
+					tail, cErr := stream.Close(nil)
+					require.NoError(t, cErr)
+					outFrames = append(outFrames, tail...)
+
+					abnormal := sFix.Scenario == "stream_truncated" || sFix.Scenario == "stream_error_event"
+
+					// Law S3: Client output passes target stream grammar validator.
+					violations := testkit.ValidateStreamGrammar(spec.route.Client, outFrames, testkit.GrammarOptions{
+						AllowAbnormal: abnormal,
+					})
+					require.Empty(t, violations, "Law S3 grammar violations on %s (%s): %v", sFix.Path, spec.slug, violations)
+
+					if abnormal {
+						require.NotNil(t, stream.Summary().Err, "abnormal stream %s must record Summary().Err", sFix.Path)
+						require.NotEmpty(t, outFrames)
+						require.True(t, outFrames[len(outFrames)-1].Terminal)
+					} else {
+						// Law S4: Normal stream output reconciles ResponseEssence against reported losses.
+						_, srcResp := decodeRawStreamToResponse(t, spec.route.Upstream, sFix.Data)
+						tagUpstreamResponseTokens(srcResp, ex.route.Dialect)
+						raiseResponseTools(srcResp, ex.ToolMap())
+
+						_, dstResp := decodeRawStreamToResponse(t, spec.route.Client, formatSSEFrames(outFrames))
+						essDiffs, vErr := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), stream.Losses())
+						require.NoError(t, vErr, "Law S4 VerifyEssence error on %s (%s), losses=%v", sFix.Path, spec.slug, stream.Losses())
+						require.Empty(t, essDiffs, "Law S4 Essence diff on %s (%s):\n%s\nlosses=%v", sFix.Path, spec.slug, testkit.FormatJSONDiff(essDiffs), stream.Losses())
+
+						// Law S5: Re-chunking SSE bytes at 1-byte and 7-byte boundaries and merging/splitting text deltas preserves Essence.
+						verifyLawS5ChunkAndDeltaInvariance(t, spec, clientReqBytes, sFix.Data, dstResp)
+
+						// Law S6: Stream, Buffer, and buffered Response produce matching client responses.
+						if rFix, hasPairedResp := respByScenario[sFix.Scenario]; hasPairedResp {
+							verifyLawS6StreamBufferResponseParity(t, spec, clientReqBytes, sFix, rFix, outFrames, dstResp)
+						}
+
+						// Law S8: Client-visible usage derives from disjoint buckets without double-counting.
+						verifyLawS8UsageBuckets(t, spec, clientReqBytes, rawFrames, srcResp.Usage, dstResp.Usage)
+					}
+
+					// Law S7: Truncating at every raw SSE frame prefix and calling Close(err) aborts validly without panic.
+					verifyLawS7PrefixTruncations(t, spec, clientReqBytes, rawFrames)
+				})
+			}
+		})
+	}
+}
+
+// verifyDialectVariantsQ3Q4 checks function-only Responses and passback Messages
+// dialect variants under Laws Q3 and Q4.
+func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture) {
+	t.Helper()
+	switch spec.route.Upstream {
+	case protocol.ProtocolOpenAIResponses:
+		fnRoute := spec.route
+		fnRoute.Dialect.Name = "openai-apikey"
+		fnRoute.Dialect.Tools = ToolSupportFunction
+		exFn, err := NewExchange(fix.Data, Options{
+			Route:       fnRoute,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upFn, err := exFn.UpstreamRequest()
+		require.NoError(t, err)
+		vFn := testkit.ValidateResponsesRequest(upFn, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		})
+		require.Empty(t, vFn, "function-only Q3 violations on %s: %v", fix.Path, vFn)
+
+		srcIR, err := DecodeRequest(fnRoute.Client, fix.Data)
+		require.NoError(t, err)
+		dstIR, err := DecodeRequest(fnRoute.Upstream, upFn)
+		require.NoError(t, err)
+		diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), exFn.Losses())
+		require.NoError(t, err)
+		require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+	case protocol.ProtocolAnthropicMessages:
+		pbRoute := spec.route
+		pbRoute.Dialect.Name = "passback-messages"
+		pbRoute.Dialect.ReplayScheme = ""
+		pbRoute.Dialect.ReasoningHistory = HistoryToolTurns
+		exPB, err := NewExchange(fix.Data, Options{
+			Route:       pbRoute,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upPB, err := exPB.UpstreamRequest()
+		require.NoError(t, err)
+		vPB := testkit.ValidateMessagesRequest(upPB, testkit.RequestValidationOptions{
+			StrictTopLevel: true,
+			DialectRules:   []string{"passback"},
+		})
+		require.Empty(t, vPB, "passback Q3 violations on %s: %v", fix.Path, vPB)
+
+		srcIR, err := DecodeRequest(pbRoute.Client, fix.Data)
+		require.NoError(t, err)
+		dstIR, err := DecodeRequest(pbRoute.Upstream, upPB)
+		require.NoError(t, err)
+		diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), exPB.Losses())
+		require.NoError(t, err)
+		require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+	}
+}
+
+// collectRouteStreamLosses collects deterministic stream conversion losses for golden/loss/<slug>.json.
+func collectRouteStreamLosses(t *testing.T, spec routeSpec) []lossReportEntry {
+	t.Helper()
+	wireStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
+	require.NoError(t, err)
+	clientWireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
+	require.NoError(t, err)
+	reqByScenario := make(map[string][]byte, len(clientWireReqs))
+	for _, cf := range clientWireReqs {
+		reqByScenario[cf.Scenario] = cf.Data
+	}
+
+	entries := make([]lossReportEntry, 0, len(wireStreams))
+	for _, sFix := range wireStreams {
+		if sFix.Scenario == "stream_truncated" || sFix.Scenario == "stream_error_event" {
+			continue
+		}
+		reqBytes := selectClientRequestForStream(spec.route.Client, sFix.Scenario, reqByScenario)
+		ex, err := NewExchange(reqBytes, Options{
+			Route:       spec.route,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		_, err = ex.UpstreamRequest()
+		require.NoError(t, err)
+		frames, err := sFix.Frames()
+		require.NoError(t, err)
+		st := ex.Stream()
+		for _, f := range frames {
+			_, err = st.Write(f)
+			require.NoError(t, err)
+		}
+		_, err = st.Close(nil)
+		require.NoError(t, err)
+		entries = append(entries, lossReportEntry{
+			Fixture: sFix.Path,
+			Kind:    "stream",
+			Losses:  st.Losses(),
+		})
+	}
+	return entries
+}
+
+// selectClientRequestForStream picks the matching scenario request when present
+// (ensuring Chat include_usage is enabled for usage assertions) or falls back to
+// minimalClientRequest.
+func selectClientRequestForStream(
+	clientProto protocol.ProtocolID,
+	scenario string,
+	byScenario map[string][]byte,
+) []byte {
+	if raw, ok := byScenario[scenario]; ok {
+		if clientProto == protocol.ProtocolOpenAIChatCompletions {
+			// Ensure include_usage is true when testing response stream laws so Chat
+			// emits its usage tail chunk consistently across S4, S6, and S8.
+			if members, err := parseOrderedObject(raw); err == nil {
+				if _, hasSO := findRawMember(members, "stream_options"); !hasSO {
+					members = setRawMember(members, "stream_options", jsontext.Value(`{"include_usage":true}`))
+					if enc, encErr := encodeOrderedObject(members); encErr == nil {
+						return enc
+					}
+				}
+			}
+		}
+		return raw
+	}
+	return minimalClientRequest(clientProto, true)
+}
+
+// Read returns at most r.step bytes from r.data, returning io.EOF when exhausted.
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if r.offset >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := min(len(p), r.step, len(r.data)-r.offset)
+	copy(p, r.data[r.offset:r.offset+n])
+	r.offset += n
+	return n, nil
+}
+
+// verifyLawS5ChunkAndDeltaInvariance checks 1-byte and 7-byte SSE chunking plus
+// adjacent text delta merging and single-rune splitting.
+func verifyLawS5ChunkAndDeltaInvariance(
+	t *testing.T,
+	spec routeSpec,
+	clientReqBytes []byte,
+	rawSSE []byte,
+	wantResp *ir.Response,
+) {
+	t.Helper()
+	for _, step := range []int{1, 7} {
+		rd := sse.NewReader(&chunkedReader{data: rawSSE, step: step})
+		ex, err := NewExchange(clientReqBytes, Options{
+			Route:       spec.route,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		st := ex.Stream()
+		var outFrames []sse.Frame
+		for rd.Scan() {
+			batch, wErr := st.Write(rd.Frame())
+			require.NoError(t, wErr)
+			outFrames = append(outFrames, batch...)
+		}
+		require.NoError(t, rd.Err())
+		tail, cErr := st.Close(nil)
+		require.NoError(t, cErr)
+		outFrames = append(outFrames, tail...)
+
+		_, gotResp := decodeRawStreamToResponse(t, spec.route.Client, formatSSEFrames(outFrames))
+		require.Equal(t, ir.ResponseEssence(wantResp), ir.ResponseEssence(gotResp))
+		require.Equal(t, wantResp.Finish, gotResp.Finish)
+		require.Equal(t, wantResp.Usage, gotResp.Usage)
+	}
+
+	// Also verify merging and splitting adjacent text deltas before client StreamEncoder.
+	rawEvents, _ := decodeRawStreamToResponse(t, spec.route.Upstream, rawSSE)
+	mergedEvents := mergeAdjacentTextDeltas(rawEvents)
+	splitEvents := splitTextDeltasByRune(rawEvents)
+
+	encMerged := encodeTransformedEventSlice(t, spec, clientReqBytes, mergedEvents)
+	encSplit := encodeTransformedEventSlice(t, spec, clientReqBytes, splitEvents)
+	require.Equal(t, ir.ResponseEssence(wantResp), ir.ResponseEssence(encMerged))
+	require.Equal(t, ir.ResponseEssence(wantResp), ir.ResponseEssence(encSplit))
+}
+
+// mergeAdjacentTextDeltas coalesces consecutive EventPartDelta.Text events on the same Index.
+func mergeAdjacentTextDeltas(events []ir.Event) []ir.Event {
+	var out []ir.Event
+	for _, ev := range events {
+		cp := ev.Clone()
+		if cp.Kind == ir.EventPartDelta && cp.Delta != nil && cp.Delta.Text != "" && cp.Delta.Arguments == "" &&
+			len(out) > 0 {
+			prev := &out[len(out)-1]
+			if prev.Kind == ir.EventPartDelta && prev.Index == cp.Index && prev.Delta != nil && prev.Delta.Arguments == "" {
+				prev.Delta.Text += cp.Delta.Text
+				continue
+			}
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
+// splitTextDeltasByRune splits each EventPartDelta.Text into individual UTF-8 rune deltas.
+func splitTextDeltasByRune(events []ir.Event) []ir.Event {
+	var out []ir.Event
+	for _, ev := range events {
+		if ev.Kind == ir.EventPartDelta && ev.Delta != nil && ev.Delta.Text != "" && ev.Delta.Arguments == "" {
+			for _, r := range ev.Delta.Text {
+				out = append(out, ir.Event{
+					Kind:  ir.EventPartDelta,
+					Index: ev.Index,
+					Delta: &ir.Delta{Text: string(r)},
+				})
+			}
+			continue
+		}
+		out = append(out, ev.Clone())
+	}
+	return out
+}
+
+// encodeTransformedEventSlice runs events through convert's response pipeline and decodes the client stream.
+func encodeTransformedEventSlice(
+	t *testing.T,
+	spec routeSpec,
+	clientReqBytes []byte,
+	events []ir.Event,
+) *ir.Response {
+	t.Helper()
+	ex, err := NewExchange(clientReqBytes, Options{
+		Route:       spec.route,
+		ClientModel: spec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	st := ex.Stream()
+	frames, err := st.processEvents(events)
+	require.NoError(t, err)
+	_, resp := decodeRawStreamToResponse(t, spec.route.Client, formatSSEFrames(frames))
+	return resp
+}
+
+// verifyLawS6StreamBufferResponseParity compares Stream, Buffer, and buffered
+// Response conversions on paired (stream, response) fixtures.
+func verifyLawS6StreamBufferResponseParity(
+	t *testing.T,
+	spec routeSpec,
+	clientReqBytes []byte,
+	sFix, rFix testkit.Fixture,
+	streamFrames []sse.Frame,
+	streamDecodedResp *ir.Response,
+) {
+	t.Helper()
+	rawFrames, err := sFix.Frames()
+	require.NoError(t, err)
+
+	exBuf, err := NewExchange(clientReqBytes, Options{
+		Route:       spec.route,
+		ClientModel: spec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	buf := exBuf.Buffer()
+	for _, f := range rawFrames {
+		require.NoError(t, buf.Write(f))
+	}
+	bufBytes, err := buf.Close(nil)
+	require.NoError(t, err)
+
+	exResp, err := NewExchange(clientReqBytes, Options{
+		Route:       spec.route,
+		ClientModel: spec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	respBytes, err := exResp.Response(rFix.Data)
+	require.NoError(t, err)
+
+	bufDecoded, err := DecodeResponse(spec.route.Client, bufBytes)
+	require.NoError(t, err)
+	respDecoded, err := DecodeResponse(spec.route.Client, respBytes)
+	require.NoError(t, err)
+
+	require.Equal(t, ir.ResponseEssence(streamDecodedResp), ir.ResponseEssence(bufDecoded))
+	require.Equal(t, ir.ResponseEssence(streamDecodedResp), ir.ResponseEssence(respDecoded))
+	require.Equal(t, streamDecodedResp.Finish, bufDecoded.Finish)
+	require.Equal(t, streamDecodedResp.Finish, respDecoded.Finish)
+	require.Equal(t, streamDecodedResp.Usage, bufDecoded.Usage)
+	require.Equal(t, streamDecodedResp.Usage, respDecoded.Usage)
+
+	if sFix.Scenario == "empty_response" {
+		return
+	}
+	nextFromStream, err := testkit.SimulateNextTurn(spec.route.Client, testkit.TurnInput{
+		PrevRequest:              clientReqBytes,
+		ResponseFrames:           streamFrames,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "follow up",
+	})
+	require.NoError(t, err)
+	nextFromBuf, err := testkit.SimulateNextTurn(spec.route.Client, testkit.TurnInput{
+		PrevRequest:              clientReqBytes,
+		ResponseBody:             bufBytes,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "follow up",
+	})
+	require.NoError(t, err)
+
+	reqFromStream, err := DecodeRequest(spec.route.Client, nextFromStream)
+	require.NoError(t, err)
+	reqFromBuf, err := DecodeRequest(spec.route.Client, nextFromBuf)
+	require.NoError(t, err)
+	require.Equal(t, ir.Essence(reqFromBuf), ir.Essence(reqFromStream))
+
+	normFromBuf := canonicalizeStringifiedToolArgs(nextFromBuf)
+	normFromStream := canonicalizeStringifiedToolArgs(nextFromStream)
+	simDiffs, err := testkit.JSONDiff(normFromBuf, normFromStream)
+	require.NoError(t, err)
+	require.Empty(t, simDiffs, "Law S6 SimulateNextTurn diff on %s (%s):\n%s", sFix.Name, spec.slug, testkit.FormatJSONDiff(simDiffs))
+}
+
+// canonicalizeStringifiedToolArgs normalizes JSON-encoded string literals stored
+// under object "arguments" keys so incremental stream escape sequences (\uXXXX)
+// and buffered compacted UTF-8 tool arguments compare by decoded JSON structure.
+func canonicalizeStringifiedToolArgs(raw []byte) []byte {
+	var root any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return raw
+	}
+	canonicalizeArgumentsInNode(root)
+	out, err := json.Marshal(root, json.Deterministic(true))
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// canonicalizeArgumentsInNode walks decoded JSON maps and slices in place,
+// canonicalizing valid JSON strings found at map key "arguments".
+func canonicalizeArgumentsInNode(node any) {
+	switch v := node.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if k == "arguments" {
+				if str, ok := child.(string); ok {
+					var parsed any
+					if err := json.Unmarshal([]byte(str), &parsed); err == nil {
+						if canon, mErr := json.Marshal(parsed, json.Deterministic(true)); mErr == nil {
+							v[k] = string(canon)
+							continue
+						}
+					}
+				}
+			}
+			canonicalizeArgumentsInNode(child)
+		}
+	case []any:
+		for _, elem := range v {
+			canonicalizeArgumentsInNode(elem)
+		}
+	}
+}
+
+// verifyLawS7PrefixTruncations cuts rawFrames at every prefix 0..len(rawFrames)-1
+// and checks that Close(err) never panics and passes AllowAbnormal grammar.
+func verifyLawS7PrefixTruncations(
+	t *testing.T,
+	spec routeSpec,
+	clientReqBytes []byte,
+	rawFrames []sse.Frame,
+) {
+	t.Helper()
+	abortErr := errors.New("simulated upstream socket disconnect")
+	for cut := range rawFrames {
+		ex, err := NewExchange(clientReqBytes, Options{
+			Route:       spec.route,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		st := ex.Stream()
+		var out []sse.Frame
+		for _, f := range rawFrames[:cut] {
+			batch, wErr := st.Write(f)
+			require.NoError(t, wErr)
+			out = append(out, batch...)
+		}
+		tail, cErr := st.Close(abortErr)
+		require.NoError(t, cErr)
+		out = append(out, tail...)
+
+		violations := testkit.ValidateStreamGrammar(spec.route.Client, out, testkit.GrammarOptions{
+			AllowAbnormal: true,
+		})
+		require.Empty(t, violations, "Law S7 cut=%d violations on %s: %v", cut, spec.slug, violations)
+	}
+}
+
+// verifyLawS8UsageBuckets checks that client-visible usage matches section 3.3's
+// disjoint bucket arithmetic without double-counting cached or cache-write tokens.
+func verifyLawS8UsageBuckets(
+	t *testing.T,
+	spec routeSpec,
+	clientReqBytes []byte,
+	rawFrames []sse.Frame,
+	srcUsage, dstUsage *ir.Usage,
+) {
+	t.Helper()
+	if srcUsage == nil {
+		return
+	}
+	require.NotNil(t, dstUsage)
+	require.Equal(t, srcUsage.Input, dstUsage.Input)
+	require.Equal(t, srcUsage.CacheRead, dstUsage.CacheRead)
+	require.Equal(t, srcUsage.CacheWrite, dstUsage.CacheWrite)
+	require.Equal(t, srcUsage.Output, dstUsage.Output)
+
+	// Verify wire-level JSON fields on buffered output to confirm section 3.3 totals directly.
+	ex, err := NewExchange(clientReqBytes, Options{
+		Route:       spec.route,
+		ClientModel: spec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	buf := ex.Buffer()
+	for _, f := range rawFrames {
+		require.NoError(t, buf.Write(f))
+	}
+	rawJSON, err := buf.Close(nil)
+	require.NoError(t, err)
+
+	var wireEnv struct {
+		Usage *struct {
+			InputTokens              int64 `json:"input_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			PromptTokens             int64 `json:"prompt_tokens"`
+			CompletionTokens         int64 `json:"completion_tokens"`
+			TotalTokens              int64 `json:"total_tokens"`
+			InputTokensDetails       *struct {
+				CachedTokens     int64 `json:"cached_tokens"`
+				CacheWriteTokens int64 `json:"cache_write_tokens"`
+			} `json:"input_tokens_details"`
+			PromptTokensDetails *struct {
+				CachedTokens     int64 `json:"cached_tokens"`
+				CacheWriteTokens int64 `json:"cache_write_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+	}
+	require.NoError(t, json.Unmarshal(rawJSON, &wireEnv))
+	require.NotNil(t, wireEnv.Usage)
+
+	wantCombinedInput := srcUsage.Input + srcUsage.CacheRead + srcUsage.CacheWrite
+	switch spec.route.Client {
+	case protocol.ProtocolAnthropicMessages:
+		require.Equal(t, srcUsage.Input, wireEnv.Usage.InputTokens)
+		require.Equal(t, srcUsage.CacheRead, wireEnv.Usage.CacheReadInputTokens)
+		require.Equal(t, srcUsage.CacheWrite, wireEnv.Usage.CacheCreationInputTokens)
+		require.Equal(t, srcUsage.Output, wireEnv.Usage.OutputTokens)
+
+	case protocol.ProtocolOpenAIResponses:
+		require.Equal(t, wantCombinedInput, wireEnv.Usage.InputTokens)
+		require.Equal(t, srcUsage.Output, wireEnv.Usage.OutputTokens)
+		require.Equal(t, wantCombinedInput+srcUsage.Output, wireEnv.Usage.TotalTokens)
+		require.NotNil(t, wireEnv.Usage.InputTokensDetails)
+		require.Equal(t, srcUsage.CacheRead, wireEnv.Usage.InputTokensDetails.CachedTokens)
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		require.Equal(t, wantCombinedInput, wireEnv.Usage.PromptTokens)
+		require.Equal(t, srcUsage.Output, wireEnv.Usage.CompletionTokens)
+		require.Equal(t, wantCombinedInput+srcUsage.Output, wireEnv.Usage.TotalTokens)
+		if srcUsage.CacheRead > 0 {
+			require.NotNil(t, wireEnv.Usage.PromptTokensDetails)
+			require.Equal(t, srcUsage.CacheRead, wireEnv.Usage.PromptTokensDetails.CachedTokens)
+		}
+	}
+}
+
+// collectUnmodeledPaths enumerates all Extra, OpaqueItem, and Hosted paths inside req.
+func collectUnmodeledPaths(req *ir.Request) []string {
+	var paths []string
+	appendExtraKeys(&paths, "$", req.Extra)
+
+	for i, p := range req.System {
+		collectPartUnmodeled(&paths, fmt.Sprintf("$.system[%d]", i), p)
+	}
+	for m, msg := range req.Messages {
+		mPath := fmt.Sprintf("$.messages[%d]", m)
+		appendExtraKeys(&paths, mPath, msg.Extra)
+		for p, part := range msg.Parts {
+			collectPartUnmodeled(&paths, fmt.Sprintf("%s.parts[%d]", mPath, p), part)
+		}
+	}
+	for i, t := range req.Tools {
+		tPath := fmt.Sprintf("$.tools[%d]", i)
+		appendExtraKeys(&paths, tPath, t.Extra)
+		if t.Cache != nil {
+			appendExtraKeys(&paths, tPath+".cache", t.Cache.Extra)
+		}
+		if t.Hosted != nil {
+			paths = append(paths, fmt.Sprintf("hosted_tool\t%s (%s:%s)", tPath, t.Hosted.Origin, t.Hosted.Type))
+		}
+	}
+	for i, ns := range req.Namespaces {
+		nsPath := fmt.Sprintf("$.namespaces[%d]", i)
+		appendExtraKeys(&paths, nsPath, ns.Extra)
+		if ns.Cache != nil {
+			appendExtraKeys(&paths, nsPath+".cache", ns.Cache.Extra)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
+}
+
+// collectPartUnmodeled records Extra and OpaqueItem entries inside p and nested tool_result Content.
+func collectPartUnmodeled(paths *[]string, basePath string, p ir.Part) {
+	appendExtraKeys(paths, basePath, p.Extra)
+	if p.Cache != nil {
+		appendExtraKeys(paths, basePath+".cache", p.Cache.Extra)
+	}
+	for i, ann := range p.Annotations {
+		appendExtraKeys(paths, fmt.Sprintf("%s.annotations[%d]", basePath, i), ann.Extra)
+	}
+	if p.Opaque != nil {
+		*paths = append(*paths, fmt.Sprintf("opaque\t%s (%s:%s)", basePath, p.Opaque.Origin, p.Opaque.Type))
+	}
+	if p.Result != nil {
+		for i, child := range p.Result.Content {
+			collectPartUnmodeled(paths, fmt.Sprintf("%s.result.content[%d]", basePath, i), child)
+		}
+	}
+}
+
+// appendExtraKeys expands Extra member keys (and one level of nested sub-object keys) onto paths.
+func appendExtraKeys(paths *[]string, basePath string, extra ir.Extra) {
+	if extra.IsZero() {
+		return
+	}
+	for key, rawVal := range extra.Members {
+		full := basePath + "." + key
+		if basePath == "$" && len(rawVal) > 0 && rawVal.Kind() == '{' {
+			if subMembers, err := parseOrderedObject(rawVal); err == nil && len(subMembers) > 0 {
+				for _, sm := range subMembers {
+					*paths = append(*paths, fmt.Sprintf("extra\t%s.%s", full, sm.name))
+				}
+				continue
+			}
+		}
+		*paths = append(*paths, fmt.Sprintf("extra\t%s", full))
+	}
+}
+
+// normalizeCensusSummaryPath replaces concrete array indices [0], [12] with [*] for summary aggregation.
+func normalizeCensusSummaryPath(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); i++ {
+		if line[i] == '[' {
+			end := strings.IndexByte(line[i:], ']')
+			if end > 1 {
+				allDigits := true
+				for k := i + 1; k < i+end; k++ {
+					if line[k] < '0' || line[k] > '9' {
+						allDigits = false
+						break
+					}
+				}
+				if allDigits {
+					_, _ = b.WriteString("[*]")
+					i += end
+					continue
+				}
+			}
+		}
+		_ = b.WriteByte(line[i])
+	}
+	return b.String()
+}

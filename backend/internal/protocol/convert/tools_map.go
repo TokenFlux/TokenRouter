@@ -1,0 +1,329 @@
+package convert
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// tools_map.go defines the serializable ToolMap state and deterministic naming,
+// ID-retyping, and custom-input wrapper helpers shared by IR tool lowering,
+// response stream raising, and same-protocol Responses tool adaptation.
+//
+// Function-only upstreams accept flat ASCII function identifiers with JSON
+// object parameters rather than scoped namespaces, freeform custom grammars, or
+// client-executed tool_search declarations. Recording forward call aliases,
+// reverse identity maps, and lowered Responses tool JSON bytes inside a
+// JSON-serializable ToolMap lets single-turn Exchanges and multi-turn Responses
+// WebSocket sessions lower declarations and restore upstream calls without
+// losing client tool identity.
+
+const (
+	// defaultFunctionsNamespace names Codex's default function scope whose
+	// children keep bare upstream identifiers and omit namespace on restoration.
+	defaultFunctionsNamespace = "functions" // implicit Codex bare-function namespace
+
+	// toolSearchProxyName and toolSearchProxyDescription define the synthetic
+	// function declaration emitted when lowering client tool_search declarations.
+	toolSearchProxyName        = "tool_search"                                                                                // reserved proxy function name for client search
+	toolSearchProxyDescription = "Search and load Codex tools, plugins, connectors, and MCP namespaces for the current task." // proxy function description
+
+	// customToolInputSchema and toolSearchProxySchema supply the JSON Schema
+	// parameter objects attached to lowered custom and tool_search functions.
+	customToolInputSchema = `{"type":"object","properties":{"input":{"type":"string","description":"The raw input for this tool, passed through verbatim."}},"required":["input"]}`
+	toolSearchProxySchema = `{"type":"object","properties":{"query":{"type":"string","description":"Search query for tools or connectors to load."},"limit":{"type":"integer","description":"Maximum number of tool groups to return."}},"required":["query"]}`
+)
+
+// toolCallItemPrefixes lists the reversible Responses output-item ID prefixes
+// across function_call, custom_tool_call, and tool_search_call items.
+var toolCallItemPrefixes = []string{"fc_", "ctc_", "tsc_"}
+
+// NamespacedName pairs an optional Responses tool namespace with its bare client tool name.
+type NamespacedName struct {
+	Namespace string `json:"namespace,omitzero"` // owning namespace, or empty for bare/default scope
+	Name      string `json:"name"`               // bare client tool name
+}
+
+// ToolMap records lowered client tool identities, forward call aliases, and
+// lowered Responses tool JSON declarations for response restoration and WS inheritance.
+type ToolMap struct {
+	CustomTools        map[string]bool           `json:"custom_tools,omitzero"`        // upstream function names lowered from custom tools
+	ToolSearch         bool                      `json:"tool_search,omitzero"`         // whether client tool_search proxy was enabled
+	NamespaceTools     map[string]NamespacedName `json:"namespace_tools,omitzero"`     // upstream flat name -> original client identity
+	CallNames          map[NamespacedName]string `json:"call_names,omitzero"`          // client (namespace, name) -> upstream function name
+	FunctionTools      map[string]bool           `json:"function_tools,omitzero"`      // declared bare function tool names
+	DeclaredNamespaces map[string]bool           `json:"declared_namespaces,omitzero"` // declared namespace group names
+	LoweredTools       []jsontext.Value          `json:"lowered_tools,omitzero"`       // lowered Responses tools[] JSON elements for WS turns
+}
+
+// customWrapperWrite serializes {"input": ...} deterministically for lowered custom calls.
+type customWrapperWrite struct {
+	Input string `json:"input"` // verbatim freeform custom tool input
+}
+
+// MarshalText encodes n as "<namespace>/<name>" or bare "<name>" using JSON
+// array quoting when needed so map[NamespacedName]string marshals losslessly.
+func (n NamespacedName) MarshalText() ([]byte, error) {
+	raw, err := json.Marshal([2]string{n.Namespace, n.Name})
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// UnmarshalText decodes a two-element JSON string array written by MarshalText back into n.
+func (n *NamespacedName) UnmarshalText(text []byte) error {
+	var pair [2]string
+	if err := json.Unmarshal(text, &pair); err != nil {
+		return fmt.Errorf("unmarshal NamespacedName %q: %w", string(text), err)
+	}
+	n.Namespace = pair[0]
+	n.Name = pair[1]
+	return nil
+}
+
+// IsEmpty reports whether m is nil or holds no lowered identities, aliases, or declarations.
+func (m *ToolMap) IsEmpty() bool {
+	return m == nil ||
+		(len(m.CustomTools) == 0 &&
+			!m.ToolSearch &&
+			len(m.NamespaceTools) == 0 &&
+			len(m.CallNames) == 0 &&
+			len(m.FunctionTools) == 0 &&
+			len(m.DeclaredNamespaces) == 0 &&
+			len(m.LoweredTools) == 0)
+}
+
+// HasRestorations reports whether m carries any custom, search, or namespace
+// identity requiring response-side tool call restoration.
+func (m *ToolMap) HasRestorations() bool {
+	return m != nil && (len(m.CustomTools) > 0 || m.ToolSearch || len(m.NamespaceTools) > 0)
+}
+
+// Clone returns an independent deep copy of m with detached maps and byte slices.
+// Nil receivers return nil so absent tool maps remain nil across Exchange options.
+func (m *ToolMap) Clone() *ToolMap {
+	if m == nil {
+		return nil
+	}
+	out := &ToolMap{
+		ToolSearch: m.ToolSearch,
+	}
+	if len(m.CustomTools) > 0 {
+		out.CustomTools = maps.Clone(m.CustomTools)
+	}
+	if len(m.NamespaceTools) > 0 {
+		out.NamespaceTools = maps.Clone(m.NamespaceTools)
+	}
+	if len(m.CallNames) > 0 {
+		out.CallNames = maps.Clone(m.CallNames)
+	}
+	if len(m.FunctionTools) > 0 {
+		out.FunctionTools = maps.Clone(m.FunctionTools)
+	}
+	if len(m.DeclaredNamespaces) > 0 {
+		out.DeclaredNamespaces = maps.Clone(m.DeclaredNamespaces)
+	}
+	if len(m.LoweredTools) > 0 {
+		out.LoweredTools = make([]jsontext.Value, len(m.LoweredTools))
+		for i, raw := range m.LoweredTools {
+			out.LoweredTools[i] = slices.Clone(raw)
+		}
+	}
+	return out
+}
+
+// IsCustomTool reports whether upstreamName was lowered from a client custom tool.
+func (m *ToolMap) IsCustomTool(upstreamName string) bool {
+	return m != nil && m.CustomTools[strings.TrimSpace(upstreamName)]
+}
+
+// IsToolSearchProxy reports whether upstreamName invokes the lowered tool_search proxy.
+func (m *ToolMap) IsToolSearchProxy(upstreamName string) bool {
+	if m == nil || !m.ToolSearch {
+		return false
+	}
+	trimmed := strings.TrimSpace(upstreamName)
+	return trimmed == toolSearchProxyName && !m.CustomTools[trimmed]
+}
+
+// LookupNamespaceTool returns the original (Namespace, Name) pair for a
+// flattened function name when present in m.NamespaceTools.
+func (m *ToolMap) LookupNamespaceTool(upstreamName string) (NamespacedName, bool) {
+	if m == nil || len(m.NamespaceTools) == 0 {
+		return NamespacedName{}, false
+	}
+	pair, ok := m.NamespaceTools[strings.TrimSpace(upstreamName)]
+	return pair, ok
+}
+
+// ResolveCallName resolves (namespace, name) to its upstream executable function
+// name using declared or inherited mappings, returning an error when an explicit
+// non-default namespace lacks declaration evidence.
+func (m *ToolMap) ResolveCallName(namespace, name string) (string, error) {
+	if m != nil {
+		if upstream, ok := m.CallNames[NamespacedName{Namespace: namespace, Name: name}]; ok {
+			return upstream, nil
+		}
+		for upstream, orig := range m.NamespaceTools {
+			if orig.Namespace == namespace && orig.Name == name {
+				return upstream, nil
+			}
+		}
+	}
+	if namespace == "" || namespace == defaultFunctionsNamespace {
+		return name, nil
+	}
+	return "", fmt.Errorf("cannot convert tool call %q in namespace %q without declaration or inherited mapping", name, namespace)
+}
+
+// flattenNamespaceToolName joins namespace and name with "__" within maxBytes,
+// keeping empty and default "functions" scopes bare and shortening oversized
+// names at rune boundaries with an eight-hex SHA-256 suffix.
+func flattenNamespaceToolName(namespace, name string, maxBytes int) string {
+	if maxBytes <= 0 {
+		maxBytes = defaultOpenAIToolNameMaxBytes
+	}
+	if namespace == "" || namespace == defaultFunctionsNamespace {
+		return name
+	}
+	full := namespace + "__" + name
+	if len(full) <= maxBytes {
+		return full
+	}
+	// Reserve ten bytes for "__" plus eight SHA-256 hex digits so shortened
+	// names stay deterministic and rune-aligned within maxBytes.
+	sum := sha256.Sum256([]byte(full))
+	suffix := "__" + hex.EncodeToString(sum[:4])
+	if maxBytes <= len(suffix) {
+		return suffix[len(suffix)-maxBytes:]
+	}
+	prefixBudget := maxBytes - len(suffix)
+	var b strings.Builder
+	for _, r := range full {
+		if b.Len()+len(string(r)) > prefixBudget {
+			break
+		}
+		_, _ = b.WriteRune(r)
+	}
+	return b.String() + suffix
+}
+
+// sanitizeExecutableToolName replaces characters outside [a-zA-Z0-9_-] with '_'
+// and bounds the resulting identifier within maxBytes using a SHA-256 suffix.
+func sanitizeExecutableToolName(name string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 {
+		maxBytes = defaultOpenAIToolNameMaxBytes
+	}
+	changed := false
+	mapped := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		changed = true
+		return '_'
+	}, name)
+	if mapped == "" {
+		mapped = "tool"
+		changed = true
+	}
+	if len(mapped) <= maxBytes {
+		return mapped, changed
+	}
+	sum := sha256.Sum256([]byte(name))
+	suffix := "__" + hex.EncodeToString(sum[:4])
+	if maxBytes <= len(suffix) {
+		return suffix[len(suffix)-maxBytes:], true
+	}
+	return mapped[:maxBytes-len(suffix)] + suffix, true
+}
+
+// customToolAlias returns the namespace-prefixed custom spelling reserved when
+// allocating replay names for historical undeclared calls.
+func customToolAlias(namespace, name string, maxBytes int) string {
+	return flattenNamespaceToolName(namespace, name, maxBytes)
+}
+
+// retypeToolCallItemID swaps known fc_, ctc_, and tsc_ prefixes on id to match
+// targetItemType while leaving empty or vendor-specific prefixes untouched.
+func retypeToolCallItemID(id, targetItemType string) string {
+	want := toolCallItemPrefix(targetItemType)
+	if want == "" || id == "" || strings.HasPrefix(id, want) {
+		return id
+	}
+	for _, known := range toolCallItemPrefixes {
+		if known != want && strings.HasPrefix(id, known) {
+			return want + strings.TrimPrefix(id, known)
+		}
+	}
+	return id
+}
+
+// normalizeLoweredItemID converts ctc_/tsc_ prefixes back to fc_ and returns
+// empty string for non-empty IDs lacking a compatible fc_ prefix.
+func normalizeLoweredItemID(id string) (string, bool) {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" || strings.HasPrefix(trimmed, "fc_") {
+		return id, false
+	}
+	if retyped := retypeToolCallItemID(trimmed, "function_call"); retyped != trimmed {
+		return retyped, true
+	}
+	return "", true
+}
+
+// toolCallItemPrefix returns the canonical item ID prefix for itemType.
+func toolCallItemPrefix(itemType string) string {
+	switch itemType {
+	case "custom_tool_call":
+		return "ctc_"
+	case "tool_search_call":
+		return "tsc_"
+	case "function_call":
+		return "fc_"
+	default:
+		return ""
+	}
+}
+
+// wrapCustomToolInput encodes rawInput into the {"input":"..."} function argument JSON object.
+func wrapCustomToolInput(rawInput string) string {
+	encoded, _ := json.Marshal(customWrapperWrite{Input: rawInput}, jsontext.AllowInvalidUTF8(true))
+	return string(encoded)
+}
+
+// unwrapCustomToolInput extracts the string "input" property from a lowered
+// custom tool JSON wrapper, returning "" for empty/null/empty-object inputs and
+// returning trimmed source text when arguments is non-wrapper or malformed JSON.
+func unwrapCustomToolInput(arguments string) string {
+	trimmed := strings.TrimSpace(arguments)
+	if trimmed == "" {
+		return ""
+	}
+	members, err := parseOrderedObject([]byte(trimmed))
+	if err != nil {
+		return trimmed
+	}
+	if rawInput, ok := findRawMember(members, "input"); ok {
+		if rawInput.Kind() == 'n' {
+			return ""
+		}
+		if rawInput.Kind() == '"' {
+			var s string
+			if err := unmarshalPermissive(rawInput, &s); err == nil {
+				return s
+			}
+		}
+		return trimmed
+	}
+	if len(members) == 0 {
+		return ""
+	}
+	return trimmed
+}
