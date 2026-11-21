@@ -18,12 +18,15 @@ type fakeStreamConverter struct {
 	seen       int // frames written so far
 }
 
-// fakeConverter implements Converter over fakeStreamConverter for harness tests.
+// fakeConverter implements Converter over fakeStreamConverter instances to test
+// normal stream execution and S7 truncation runners.
 type fakeConverter struct {
 	panicOnCut int // forwarded to constructed fakeStreamConverter instances
 }
 
-// Write records one upstream frame and emits a corresponding Chat chunk on the first write.
+// Write records one upstream frame and emits a synthetic Chat delta chunk on
+// the first write. Subsequent writes increment s.seen and return nil slices
+// with a nil error.
 func (s *fakeStreamConverter) Write(_ sse.Frame) ([]sse.Frame, []ir.Loss, error) {
 	s.seen++
 	if s.seen == 1 {
@@ -33,8 +36,9 @@ func (s *fakeStreamConverter) Write(_ sse.Frame) ([]sse.Frame, []ir.Loss, error)
 	return nil, nil, nil
 }
 
-// Close emits either a simulated panic, a valid Chat error frame on abnormal
-// cause, or finish_reason+[DONE] at normal EOF.
+// Close panics when s.panicOnCut matches s.seen so RunTruncatedStreams can
+// verify panic recovery. Otherwise it emits a Chat error frame with [DONE]
+// when cause is non-nil, or finish_reason stop with [DONE] at normal EOF.
 func (s *fakeStreamConverter) Close(cause error) ([]sse.Frame, []ir.Loss, error) {
 	if s.panicOnCut >= 0 && s.seen == s.panicOnCut {
 		panic("legacy nil pointer on truncated stream")
@@ -103,7 +107,7 @@ func TestRunStreamAndTruncatedStreams(t *testing.T) {
 	require.Contains(t, panicSteps[1].PanicDetail, "legacy nil pointer")
 }
 
-// TestValidateLegacyBaseline checks schema version checks, cell uniqueness,
+// TestValidateLegacyBaseline verifies schema version checks, cell uniqueness,
 // summary arithmetic, and single-line failure reason enforcement. Valid pass,
 // fail, and skip records must succeed, while missing or multiline failure
 // reasons and extraneous failure fields on passing or skipped cells must fail.

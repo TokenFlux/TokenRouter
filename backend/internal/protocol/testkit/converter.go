@@ -19,8 +19,9 @@ import (
 // testkit contract lets identical matrix laws execute against both engines.
 
 const (
-	// BaselineStatusPass, BaselineStatusFail, and BaselineStatusSkip classify one
-	// scenario-route-law cell recorded in legacy_baseline.json.
+	// BaselineStatusPass, BaselineStatusFail, and BaselineStatusSkip classify each
+	// evaluated cell inside legacy_baseline.json and govern whether
+	// ValidateLegacyBaseline requires failure rules and a single-line reason.
 	BaselineStatusPass = "pass" // law passed with zero violations
 	BaselineStatusFail = "fail" // known legacy defect with a single-line reason
 	BaselineStatusSkip = "skip" // scenario lacks wire fixtures for this direction

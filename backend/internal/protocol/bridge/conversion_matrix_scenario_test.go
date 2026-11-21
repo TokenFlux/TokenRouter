@@ -47,11 +47,12 @@ import (
 
 const (
 	// legacyBaselineRelativeDir points from backend/internal/protocol/bridge to
-	// backend/internal/protocol/testkit/testdata for GoldenInDir snapshot access.
+	// backend/internal/protocol/testkit/testdata so AssertLegacyBaseline reads and
+	// writes legacy_baseline.json without importing os inside bridge tests.
 	legacyBaselineRelativeDir = "../testkit/testdata"
 
-	// legacySyntheticClockUnix fixes generated created_at and created timestamps
-	// across matrix runs so baseline snapshots remain deterministic.
+	// legacySyntheticClockUnix fixes generated created_at and created Unix
+	// timestamps across matrix runs so baseline snapshots remain deterministic.
 	legacySyntheticClockUnix = 1760000000
 
 	// missingFaultErrorTerminationRule names the S3 violation recorded when an
@@ -155,49 +156,53 @@ var (
 	}
 )
 
-// legacyMatrixRouteSpec pairs a stable baseline route slug with its ConvertRoute.
+// legacyMatrixRouteSpec pairs a stable baseline route slug with its testkit.ConvertRoute configuration.
 type legacyMatrixRouteSpec struct {
 	name  string               // stable route slug in legacy_baseline.json
 	route testkit.ConvertRoute // client and upstream protocol pair
 }
 
-// legacyExchangeState carries per-request metadata from ConvertRequest into
-// ConvertResponse and NewStream.
+// legacyExchangeState carries per-request model, usage, and tool-mapping metadata
+// from ConvertRequest into ConvertResponse and NewStream.
 type legacyExchangeState struct {
 	clientModel  string                     // client-visible model echoed in responses
 	includeUsage bool                       // Chat stream_options.include_usage flag
 	toolMapping  ResponsesClientToolMapping // lowered Responses client tool identities
 }
 
-// deterministicRuntimeSource supplies repeatable timestamps and SHA-256-derived
+// deterministicRuntimeSource supplies repeatable UTC timestamps and SHA-256
 // random bytes for one conversion invocation.
 type deterministicRuntimeSource struct {
 	seq uint64 // monotonically increasing counter for synthetic IDs
 }
 
-// legacyBridgeConverter adapts legacy protocol/bridge functions and production
-// gateway driver rules to testkit.Converter.
+// legacyBridgeConverter adapts legacy protocol/bridge conversion functions and
+// production gateway driver pipelines to testkit.Converter.
 type legacyBridgeConverter struct{}
 
 // responsesToMessagesStream adapts ResponsesEventToAnthropicEvents and
-// ReadMessagesStreaming framing and error rules to testkit.StreamConverter.
+// upstream/openai.ReadMessagesStreaming framing, sparse usage accumulation, and
+// error rules to testkit.StreamConverter.
 type responsesToMessagesStream struct {
 	state       *ResponsesEventToAnthropicState // legacy bridge stream state
+	usageAcc    protocolopenai.UsageAccumulator // sparse Responses usage accumulator
 	sawTerminal bool                            // whether a terminal Responses event arrived
 	terminated  bool                            // whether stream processing stopped
 	errorSent   bool                            // whether an Anthropic SSE error frame was emitted
 }
 
-// chatToMessagesStream adapts ScanCCStream and ChatCompletionsChunkToAnthropicEvents
-// to testkit.StreamConverter.
+// chatToMessagesStream adapts upstream/openai.ScanCCStream chunk scanning,
+// sparse usage accumulation, and ChatCompletionsChunkToAnthropicEvents
+// conversion to testkit.StreamConverter.
 type chatToMessagesStream struct {
 	rt       Runtime                                // deterministic bridge runtime
 	state    *ChatCompletionsToAnthropicStreamState // legacy Chat-to-Messages state
 	usageAcc protocolopenai.UsageAccumulator        // sparse Chat usage accumulator
 }
 
-// messagesToResponsesStream adapts gateway/forward.ResponsesStreaming and
-// AnthropicEventToResponsesEvents to testkit.StreamConverter.
+// messagesToResponsesStream adapts gateway/forward.ResponsesStreaming event
+// framing, AnthropicEventToResponsesEvents conversion, and lowered client-tool
+// restoration to testkit.StreamConverter.
 type messagesToResponsesStream struct {
 	rt       Runtime                            // deterministic bridge runtime
 	state    *AnthropicEventToResponsesState    // legacy Messages-to-Responses state
@@ -205,8 +210,9 @@ type messagesToResponsesStream struct {
 	usage    protocol.TokenUsage                // normalized Anthropic stream usage
 }
 
-// chatToResponsesStream adapts ScanCCStream and ChatCompletionsChunkToResponsesEvents
-// to testkit.StreamConverter.
+// chatToResponsesStream adapts upstream/openai.ScanCCStream chunk scanning,
+// ChatCompletionsChunkToResponsesEvents conversion, and tool-argument JSON
+// validation to testkit.StreamConverter.
 type chatToResponsesStream struct {
 	rt          Runtime                                // deterministic bridge runtime
 	clientModel string                                 // client-facing Responses model
@@ -214,17 +220,19 @@ type chatToResponsesStream struct {
 	usageAcc    protocolopenai.UsageAccumulator        // sparse Chat usage accumulator
 }
 
-// responsesToChatStream adapts ReadChatStreaming and ResponsesEventToChatChunks
-// to testkit.StreamConverter.
+// responsesToChatStream adapts upstream/openai.ReadChatStreaming framing, sparse
+// usage accumulation, and ResponsesEventToChatChunks conversion to
+// testkit.StreamConverter.
 type responsesToChatStream struct {
-	state       *ResponsesEventToChatState // legacy Responses-to-Chat state
-	sawTerminal bool                       // whether a terminal Responses event arrived
-	terminated  bool                       // whether stream processing stopped
-	errorSent   bool                       // whether a Chat SSE error frame was emitted
+	state       *ResponsesEventToChatState      // legacy Responses-to-Chat state
+	usageAcc    protocolopenai.UsageAccumulator // sparse Responses usage accumulator
+	sawTerminal bool                            // whether a terminal Responses event arrived
+	terminated  bool                            // whether stream processing stopped
+	errorSent   bool                            // whether a Chat SSE error frame was emitted
 }
 
 // messagesToChatStream adapts gateway/forward.ChatStreaming's two-hop
-// Anthropic-to-Responses-to-Chat stream pipeline to testkit.StreamConverter.
+// Anthropic-to-Responses-to-Chat stream conversion pipeline to testkit.StreamConverter.
 type messagesToChatStream struct {
 	rt        Runtime                         // deterministic bridge runtime
 	anthState *AnthropicEventToResponsesState // first-hop Anthropic-to-Responses state
@@ -232,8 +240,9 @@ type messagesToChatStream struct {
 	usage     protocol.TokenUsage             // normalized Anthropic stream usage
 }
 
-// geminiToMessagesStream adapts upstream/gemini.HandleStreamingResponse and
-// NativeGeminiMessagesStream to testkit.StreamConverter.
+// geminiToMessagesStream adapts upstream/gemini.HandleStreamingResponse usage
+// merging, error framing, and NativeGeminiMessagesStream conversion to
+// testkit.StreamConverter.
 type geminiToMessagesStream struct {
 	state       *NativeGeminiMessagesStream // legacy Gemini-to-Messages stream state
 	clientModel string                      // client-visible Messages model
@@ -244,7 +253,8 @@ type geminiToMessagesStream struct {
 	mergedUsage map[string]json.RawMessage  // cross-frame merged usageMetadata fields
 }
 
-// newDeterministicRuntime constructs an isolated deterministicRuntimeSource.
+// newDeterministicRuntime constructs an isolated deterministicRuntimeSource
+// starting at sequence zero for a single conversion step.
 func newDeterministicRuntime() *deterministicRuntimeSource {
 	return &deterministicRuntimeSource{}
 }
@@ -258,8 +268,9 @@ func (d *deterministicRuntimeSource) bridgeRuntime() Runtime {
 	}
 }
 
-// geminiRuntime returns a NativeGeminiRuntime backed by d. Non-positive random
-// lengths return an empty hex string without advancing the sequence counter.
+// geminiRuntime returns a NativeGeminiRuntime backed by d that mints sequential
+// message IDs and deterministic hex tokens. Non-positive byte lengths passed to
+// RandomHex return an empty string immediately without advancing d.seq.
 func (d *deterministicRuntimeSource) geminiRuntime() NativeGeminiRuntime {
 	return NativeGeminiRuntime{
 		MessageID: func() string {
@@ -277,8 +288,9 @@ func (d *deterministicRuntimeSource) geminiRuntime() NativeGeminiRuntime {
 	}
 }
 
-// readRandom fills p with deterministic SHA-256 bytes derived from d.seq and
-// always returns len(p) with a nil error.
+// readRandom fills p with deterministic SHA-256 digests derived from
+// monotonically incremented d.seq values. It always populates the entire slice
+// and returns len(p) with a nil error.
 func (d *deterministicRuntimeSource) readRandom(p []byte) (int, error) {
 	written := 0
 	for written < len(p) {
@@ -449,8 +461,9 @@ func (legacyBridgeConverter) NewStream(route testkit.ConvertRoute, req testkit.C
 	case route.Client == protocol.ProtocolOpenAIChatCompletions && route.Upstream == protocol.ProtocolOpenAIResponses:
 		s := NewResponsesEventToChatState(rt)
 		s.Model = st.clientModel
-		// Mirror upstream/openai.ReadChatStreaming, which unconditionally sets
-		// IncludeUsage true on Responses-to-Chat streams unless overridden.
+		// upstream/openai.ReadChatStreaming unconditionally sets IncludeUsage true even
+		// when the Chat client omitted stream_options.include_usage so converted streams
+		// emit a trailing usage chunk for downstream accounting unless route.IncludeUsage overrides it.
 		s.IncludeUsage = true
 		if route.IncludeUsage != nil {
 			s.IncludeUsage = *route.IncludeUsage
@@ -485,9 +498,11 @@ func (legacyBridgeConverter) NewStream(route testkit.ConvertRoute, req testkit.C
 	}
 }
 
-// convertLegacyMessagesToResponsesRequest mirrors openaiforward.RunMessages,
-// forcing upstream Responses streaming while preserving the client model name
-// in legacyExchangeState.
+// convertLegacyMessagesToResponsesRequest mirrors openaiforward.RunMessages
+// over an incoming Anthropic Messages JSON payload. ClientModel falls back from
+// route.ClientModel to req.Model and "claude-sonnet-4-5", route.UpstreamModel
+// overrides the outgoing model when set, and upstream Responses streaming is
+// forced true.
 func convertLegacyMessagesToResponsesRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	var req AnthropicRequest
 	if err := json.Unmarshal(clientBody, &req); err != nil {
@@ -512,9 +527,11 @@ func convertLegacyMessagesToResponsesRequest(route testkit.ConvertRoute, clientB
 	}, nil
 }
 
-// convertLegacyMessagesToChatRequest mirrors openaiforward.MessagesViaRawChat,
-// injecting stream_options.include_usage whenever the incoming Messages request
-// enables streaming.
+// convertLegacyMessagesToChatRequest mirrors openaiforward.MessagesViaRawChat
+// over an incoming Anthropic Messages JSON payload. ClientModel falls back from
+// route.ClientModel to req.Model and "claude-sonnet-4-5", route.UpstreamModel
+// overrides the outgoing Chat model when set, and streaming requests inject
+// stream_options.include_usage.
 func convertLegacyMessagesToChatRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	var req AnthropicRequest
 	if err := json.Unmarshal(clientBody, &req); err != nil {
@@ -543,9 +560,11 @@ func convertLegacyMessagesToChatRequest(route testkit.ConvertRoute, clientBody [
 }
 
 // convertLegacyResponsesToMessagesRequest mirrors gateway/forward.AsResponses
-// and openaiforward.ForwardNativeResponses. Lowered client-tool mappings are
-// stored in ConvertedRequest.State so response and stream converters restore
-// custom, namespace, and tool_search items.
+// and openaiforward.ForwardNativeResponses, lowering custom, namespace, and
+// tool_search client tools before calling ResponsesToAnthropicRequest. Outgoing
+// Anthropic requests force stream true, honor route.UpstreamModel when
+// non-empty, and store the client model fallback ("gpt-5") plus tool mappings
+// in ConvertedRequest.State.
 func convertLegacyResponsesToMessagesRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	adaptedBody, mapping, err := adaptLegacyResponsesClientToolsForMessages(clientBody)
 	if err != nil {
@@ -639,9 +658,13 @@ func liftLegacyResponsesAdditionalTools(requestBody map[string]any) (bool, error
 	return true, nil
 }
 
-// convertLegacyResponsesToChatRequest mirrors openaiforward.ResponsesViaRawChat,
-// indexing plaintext summary reasoning items in the current request input for
-// ReasoningContentByID lookup and recording lowered client-tool mappings.
+// convertLegacyResponsesToChatRequest mirrors openaiforward.ResponsesViaRawChat
+// by indexing plaintext reasoning summaries in req.Input for
+// ReasoningContentByID lookup before calling
+// ResponsesToChatCompletionsRequestWithMapping. Streaming requests inject
+// stream_options.include_usage, route.UpstreamModel overrides the outgoing
+// model when set, and ConvertedRequest.State retains the client model fallback
+// ("gpt-5") with lowered tool mappings.
 func convertLegacyResponsesToChatRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	var req ResponsesRequest
 	if err := json.Unmarshal(clientBody, &req); err != nil {
@@ -675,8 +698,9 @@ func convertLegacyResponsesToChatRequest(route testkit.ConvertRoute, clientBody 
 }
 
 // indexPlaintextResponsesReasoningByID mirrors session.ReasoningHistory.FromInput
-// for within-request reasoning item ID lookups. Non-array input payloads return
-// a nil map so string shorthand inputs remain unaffected.
+// by indexing non-empty plaintext reasoning summaries from structured Responses
+// input arrays by item ID. String shorthand or unparseable input payloads return
+// nil without failing conversion, and items missing an ID or summary text are skipped.
 func indexPlaintextResponsesReasoningByID(rawInput json.RawMessage) map[string]string {
 	var items []json.RawMessage
 	// Non-array Responses inputs (such as plain prompt strings) carry no
@@ -698,8 +722,11 @@ func indexPlaintextResponsesReasoningByID(rawInput json.RawMessage) map[string]s
 	return out
 }
 
-// convertLegacyChatToResponsesRequest mirrors openaiforward.RunChat and records
-// the client's stream_options.include_usage preference for response streaming.
+// convertLegacyChatToResponsesRequest mirrors openaiforward.RunChat over an
+// incoming Chat Completions JSON payload. ClientModel falls back from
+// route.ClientModel to req.Model and "gpt-4o", route.UpstreamModel overrides
+// the outgoing Responses model when set, and stream_options.include_usage is
+// saved in ConvertedRequest.State.
 func convertLegacyChatToResponsesRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	var req ChatCompletionsRequest
 	if err := json.Unmarshal(clientBody, &req); err != nil {
@@ -728,8 +755,10 @@ func convertLegacyChatToResponsesRequest(route testkit.ConvertRoute, clientBody 
 }
 
 // convertLegacyChatToMessagesRequest mirrors gateway/forward.AsChat and
-// openaiforward.ForwardNativeChat via the intermediate Responses representation,
-// forcing upstream Anthropic streaming just as the gateway driver does.
+// openaiforward.ForwardNativeChat by converting Chat requests into Responses
+// and then Anthropic Messages. Outgoing Anthropic requests force stream true,
+// apply route.UpstreamModel when set, and record the client model fallback
+// ("gpt-4o") plus stream_options.include_usage in ConvertedRequest.State.
 func convertLegacyChatToMessagesRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	var ccReq ChatCompletionsRequest
 	if err := json.Unmarshal(clientBody, &ccReq); err != nil {
@@ -763,8 +792,10 @@ func convertLegacyChatToMessagesRequest(route testkit.ConvertRoute, clientBody [
 }
 
 // convertLegacyMessagesToGeminiRequest mirrors googleforward.Gemini.Forward and
-// gatewayprovider.GeminiThinking, supplying DummyThoughtSignature for replayed
-// tool calls that lack native Gemini signatures.
+// gatewayprovider.GeminiThinking over raw Anthropic Messages JSON bytes. It
+// resolves Gemini thinking controls, injects DummyThoughtSignature for replayed
+// tool calls lacking native Gemini signatures, and stores the client model
+// fallback ("claude-sonnet-4-5") in ConvertedRequest.State.
 func convertLegacyMessagesToGeminiRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
 	clientModel := firstNonEmptyString(
 		route.ClientModel,
@@ -788,9 +819,11 @@ func convertLegacyMessagesToGeminiRequest(route testkit.ConvertRoute, clientBody
 	}, nil
 }
 
-// Write converts one upstream Responses SSE frame into Messages SSE frames,
-// mirroring upstream/openai.ReadMessagesStreaming. Upstream response.failed and
-// error events emit an Anthropic SSE error frame and halt further conversion.
+// Write converts one upstream Responses SSE frame into Anthropic Messages SSE
+// frames, mirroring upstream/openai.ReadMessagesStreaming and accumulating
+// sparse usage via ObserveResponsesEvent. Blank frames, frames after
+// termination, and malformed JSON lines return nil without error, while
+// response.failed or error events emit an Anthropic error frame and halt conversion.
 func (s *responsesToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	trimmed := strings.TrimSpace(string(frame.Data))
 	if trimmed == "" || s.terminated {
@@ -803,13 +836,16 @@ func (s *responsesToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSE
 		return nil, nil, nil
 	}
 
-	// ReadMessagesStreaming passes SSE lines through OpenAICompatPayloadWithEventType
-	// without ResponseLifecycleNormalizer and silently skips non-JSON frames.
+	// upstream/openai.ReadMessagesStreaming decodes SSE lines via
+	// OpenAICompatPayloadWithEventType without ResponseLifecycleNormalizer and
+	// skips malformed JSON frames instead of aborting the stream so later valid
+	// Responses events still convert.
 	payload := protocolopenai.OpenAICompatPayloadWithEventType(string(frame.Data), frame.Event)
 	var evt ResponsesStreamEvent
 	if err := json.Unmarshal([]byte(payload), &evt); err != nil {
 		return nil, nil, nil
 	}
+	_ = s.usageAcc.ObserveResponsesEvent([]byte(payload), &evt)
 
 	evType := strings.TrimSpace(evt.Type)
 	if evType == "response.failed" || evType == "error" {
@@ -828,9 +864,11 @@ func (s *responsesToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSE
 	return frames, nil, err
 }
 
-// Close finalizes a Responses-to-Messages stream or emits the gateway's
-// Anthropic SSE error fallback when truncated or missing a terminal event. Once
-// message_stop or error has been sent, Close is a no-op.
+// Close finalizes a Responses-to-Messages stream via
+// FinalizeResponsesAnthropicStream at normal completion, or emits an Anthropic
+// SSE error frame when cause is non-nil or no terminal Responses event arrived.
+// Once message_stop or an error frame has already been emitted, Close returns
+// nil slices as a no-op.
 func (s *responsesToMessagesStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	if s.errorSent || s.state.MessageStopSent {
 		return nil, nil, nil
@@ -845,9 +883,11 @@ func (s *responsesToMessagesStream) Close(cause error) ([]testkit.SSEFrame, []te
 	return frames, nil, err
 }
 
-// Write converts one upstream Chat SSE frame into Messages SSE frames,
-// mirroring upstream/openai.ScanCCStream and ReadCCAsMessagesStreaming. Blank
-// frames, [DONE] sentinels, and malformed JSON chunks are skipped without error.
+// Write converts one upstream Chat Completions SSE frame into Anthropic
+// Messages SSE frames, mirroring upstream/openai.ScanCCStream and
+// ReadCCAsMessagesStreaming. Blank frames, [DONE] sentinels, and malformed JSON
+// chunks return nil without error while valid usage objects update the sparse
+// usage accumulator before chunk conversion.
 func (s *chatToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	trimmed := strings.TrimSpace(string(frame.Data))
 	if trimmed == "" || trimmed == "[DONE]" {
@@ -858,8 +898,9 @@ func (s *chatToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame
 		snapshot = s.usageAcc.Observe([]byte(node.Raw))
 	}
 	var chunk ChatCompletionsChunk
-	// ScanCCStream ignores JSON unmarshal failures on individual SSE data lines
-	// and continues scanning subsequent Chat chunks.
+	// upstream/openai.ScanCCStream ignores JSON unmarshal failures on individual
+	// SSE data lines so non-JSON keepalives or malformed chunks do not abort
+	// subsequent Chat chunks.
 	if err := json.Unmarshal([]byte(trimmed), &chunk); err != nil {
 		return nil, nil, nil
 	}
@@ -871,9 +912,11 @@ func (s *chatToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame
 	return frames, nil, err
 }
 
-// Close finalizes a Chat-to-Messages stream on clean EOF (mirroring
-// ReadCCAsMessagesStreaming) or emits the Anthropic SSE error fallback when
-// cause reports an upstream transport error.
+// Close finalizes a Chat-to-Messages stream via
+// FinalizeChatCompletionsAnthropicStream on clean EOF, mirroring
+// upstream/openai.ReadCCAsMessagesStreaming. If MessageStopSent is already set
+// Close returns nil as a no-op, and a non-nil cause emits the gateway's
+// Anthropic SSE error frame.
 func (s *chatToMessagesStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	if s.state.MessageStopSent {
 		return nil, nil, nil
@@ -885,17 +928,20 @@ func (s *chatToMessagesStream) Close(cause error) ([]testkit.SSEFrame, []testkit
 	return frames, nil, err
 }
 
-// Write converts one upstream Messages SSE frame into Responses SSE frames,
-// mirroring gateway/forward.ResponsesStreaming and restoring lowered client
-// tool events through ResponsesClientToolStreamRestorer.
+// Write converts one upstream Anthropic Messages SSE frame into Responses SSE
+// frames, mirroring gateway/forward.ResponsesStreaming and restoring lowered
+// client tools via ResponsesClientToolStreamRestorer. Empty or malformed JSON
+// frames return nil without error, and frames omitting payload type fall back
+// to frame.Event.
 func (s *messagesToResponsesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	trimmed := bytes.TrimSpace(frame.Data)
 	if len(trimmed) == 0 {
 		return nil, nil, nil
 	}
 	var evt AnthropicStreamEvent
-	// gateway/forward.ResponsesStreaming skips unparseable SSE data lines rather
-	// than aborting the stream loop.
+	// gateway/forward.ResponsesStreaming logs and skips unparseable SSE JSON
+	// payloads instead of aborting the scanner so subsequent Anthropic message
+	// and usage events in the same stream still convert.
 	if err := json.Unmarshal(trimmed, &evt); err != nil {
 		return nil, nil, nil
 	}
@@ -908,12 +954,15 @@ func (s *messagesToResponsesStream) Write(frame testkit.SSEFrame) ([]testkit.SSE
 	return frames, nil, err
 }
 
-// Close finalizes a Messages-to-Responses stream or mirrors
-// gateway/forward.writeConversionStreamError when cause is non-nil before
-// completion.
+// Close finalizes a Messages-to-Responses stream via
+// FinalizeAnthropicResponsesStream and client-tool restoration at EOF or when
+// StopReason was already observed. When cause is non-nil while CompletedSent is
+// false and StopReason is empty, Close emits
+// gateway/forward.writeConversionStreamError's response.failed frame.
 func (s *messagesToResponsesStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
-	// writeConversionStreamError emits response.failed directly from state.ResponseID
-	// and state.SequenceNumber without closing open items or consulting s.restorer.
+	// gateway/forward.writeConversionStreamError synthesizes response.failed
+	// directly from state.ResponseID and state.SequenceNumber, leaving ResponseID
+	// empty before message_start and bypassing open-item closure and s.restorer.
 	if cause != nil && !s.state.CompletedSent && s.state.StopReason == "" {
 		failed := ResponsesStreamEvent{
 			Type:           "response.failed",
@@ -941,8 +990,10 @@ func (s *messagesToResponsesStream) Close(cause error) ([]testkit.SSEFrame, []te
 	return frames, nil, err
 }
 
-// restoreAndFrameResponsesEvents marshals events and runs client-tool stream
-// restoration, returning SSE frames with matching event headers.
+// restoreAndFrameResponsesEvents marshals bridge ResponsesStreamEvent values
+// and passes each payload through s.restorer.RestoreEvent to expand lowered
+// custom, namespace, and tool_search items. Each restored JSON payload is
+// wrapped in an SSE frame whose Event header matches its top-level type field.
 func (s *messagesToResponsesStream) restoreAndFrameResponsesEvents(events []ResponsesStreamEvent) ([]testkit.SSEFrame, error) {
 	var out []testkit.SSEFrame
 	for _, evt := range events {
@@ -962,9 +1013,10 @@ func (s *messagesToResponsesStream) restoreAndFrameResponsesEvents(events []Resp
 	return out, nil
 }
 
-// Write converts one upstream Chat SSE frame into Responses SSE frames,
-// mirroring ScanCCStream and ReadCCAsResponsesStreaming. Blank lines, [DONE]
-// sentinels, and malformed JSON chunks produce no output frames.
+// Write converts one upstream Chat Completions SSE frame into Responses SSE
+// frames, mirroring upstream/openai.ScanCCStream and ReadCCAsResponsesStreaming.
+// Blank frames, [DONE] sentinels, and malformed JSON chunks return nil without
+// error while valid usage objects update the sparse usage accumulator.
 func (s *chatToResponsesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	trimmed := strings.TrimSpace(string(frame.Data))
 	if trimmed == "" || trimmed == "[DONE]" {
@@ -975,8 +1027,9 @@ func (s *chatToResponsesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFram
 		snapshot = s.usageAcc.Observe([]byte(node.Raw))
 	}
 	var chunk ChatCompletionsChunk
-	// ScanCCStream ignores JSON decode errors on individual SSE data lines and
-	// continues reading subsequent chunks.
+	// upstream/openai.ScanCCStream ignores JSON decode errors on individual SSE
+	// data lines and continues scanning so isolated malformed frames do not drop
+	// later Chat chunks.
 	if err := json.Unmarshal([]byte(trimmed), &chunk); err != nil {
 		return nil, nil, nil
 	}
@@ -988,9 +1041,11 @@ func (s *chatToResponsesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFram
 	return frames, nil, err
 }
 
-// Close validates assembled tool arguments and finalizes a Chat-to-Responses
-// stream, or emits httpapi.WriteResponsesFailedSSE when cause or tool-JSON
-// validation fails before response.completed.
+// Close returns nil immediately when CompletedSent is already true, or emits
+// FinalizeChatCompletionsResponsesStream events followed by [DONE] on valid
+// normal completion. When cause is non-nil or ValidateToolCallArguments rejects
+// incomplete tool JSON, Close emits httpapi.WriteResponsesFailedSSE's fallback
+// response.failed frame.
 func (s *chatToResponsesStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	if s.state.CompletedSent {
 		return nil, nil, nil
@@ -998,8 +1053,9 @@ func (s *chatToResponsesStream) Close(cause error) ([]testkit.SSEFrame, []testki
 	if cause != nil {
 		return []testkit.SSEFrame{makeLegacyGatewayResponsesFailedFrame(s.clientModel, s.state.Created, "Upstream request failed")}, nil, nil
 	}
-	// ReadCCAsResponsesStreaming rejects incomplete tool call JSON via
-	// ValidateToolCallArguments, which httpapi renders via WriteResponsesFailedSSE.
+	// upstream/openai.ReadCCAsResponsesStreaming rejects incomplete tool call
+	// JSON via ValidateToolCallArguments at EOF, causing httpapi to emit
+	// WriteResponsesFailedSSE instead of finalizing response.completed with broken arguments.
 	if err := s.state.ValidateToolCallArguments(); err != nil {
 		return []testkit.SSEFrame{makeLegacyGatewayResponsesFailedFrame(s.clientModel, s.state.Created, "Upstream request failed")}, nil, nil
 	}
@@ -1011,9 +1067,11 @@ func (s *chatToResponsesStream) Close(cause error) ([]testkit.SSEFrame, []testki
 	return frames, nil, nil
 }
 
-// Write converts one upstream Responses SSE frame into Chat SSE chunks,
-// mirroring upstream/openai.ReadChatStreaming. Terminal error events emit a
-// Chat JSON error frame and stop subsequent chunk emission.
+// Write converts one upstream Responses SSE frame into Chat Completions SSE
+// chunks, mirroring upstream/openai.ReadChatStreaming and merging sparse usage
+// via ObserveResponsesEvent. Blank frames, post-termination frames, and
+// malformed JSON lines return nil without error, while response.failed or error
+// events emit a Chat error frame and halt conversion.
 func (s *responsesToChatStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	trimmed := strings.TrimSpace(string(frame.Data))
 	if trimmed == "" || s.terminated {
@@ -1026,13 +1084,16 @@ func (s *responsesToChatStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFram
 		return nil, nil, nil
 	}
 
-	// ReadChatStreaming skips malformed JSON SSE payloads after running
-	// OpenAICompatPayloadWithEventType without lifecycle normalization.
+	// upstream/openai.ReadChatStreaming runs OpenAICompatPayloadWithEventType
+	// without ResponseLifecycleNormalizer and skips malformed JSON frames so
+	// non-JSON lines do not abort subsequent Responses stream events.
 	payload := protocolopenai.OpenAICompatPayloadWithEventType(string(frame.Data), frame.Event)
 	var evt ResponsesStreamEvent
 	if err := json.Unmarshal([]byte(payload), &evt); err != nil {
 		return nil, nil, nil
 	}
+	_ = s.usageAcc.ObserveResponsesEvent([]byte(payload), &evt)
+
 	evType := strings.TrimSpace(evt.Type)
 	if evType == "response.failed" || evType == "error" {
 		s.terminated = true
@@ -1050,8 +1111,10 @@ func (s *responsesToChatStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFram
 	return frames, nil, err
 }
 
-// Close finalizes a Responses-to-Chat stream with [DONE] or emits the gateway's
-// Chat SSE error frame when truncated or missing a terminal Responses event.
+// Close returns nil as a no-op once an error frame was already sent, or emits
+// FinalizeResponsesChatStream chunks followed by [DONE] after a terminal
+// Responses event. A non-nil cause emits an upstream_stream_read_error Chat
+// error frame, while EOF without sawTerminal emits a generic upstream_error frame.
 func (s *responsesToChatStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	if s.errorSent {
 		return nil, nil, nil
@@ -1072,17 +1135,20 @@ func (s *responsesToChatStream) Close(cause error) ([]testkit.SSEFrame, []testki
 	return frames, nil, nil
 }
 
-// Write converts one upstream Messages SSE frame through Responses into Chat
-// chunks, mirroring gateway/forward.ChatStreaming. Unparseable frames produce
-// no output chunks.
+// Write converts one upstream Anthropic Messages SSE frame through
+// AnthropicEventToResponsesEvents and ResponsesEventToChatChunks into Chat SSE
+// frames, mirroring gateway/forward.ChatStreaming. Empty or malformed JSON
+// frames return nil without error, and frames omitting payload type fall back
+// to frame.Event.
 func (s *messagesToChatStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	trimmed := bytes.TrimSpace(frame.Data)
 	if len(trimmed) == 0 {
 		return nil, nil, nil
 	}
 	var evt AnthropicStreamEvent
-	// gateway/forward.ChatStreaming ignores malformed SSE JSON lines and keeps
-	// scanning remaining Anthropic events.
+	// gateway/forward.ChatStreaming logs and ignores malformed SSE JSON payloads
+	// instead of aborting the scanner so later Anthropic content and usage frames
+	// still convert.
 	if err := json.Unmarshal(trimmed, &evt); err != nil {
 		return nil, nil, nil
 	}
@@ -1103,9 +1169,11 @@ func (s *messagesToChatStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFrame
 	return out, nil, nil
 }
 
-// Close finalizes a Messages-to-Chat stream with [DONE] or mirrors
-// gateway/forward.writeConversionStreamError when cause is non-nil before
-// Anthropic completion.
+// Close flushes FinalizeAnthropicResponsesStream through
+// ResponsesEventToChatChunks and FinalizeResponsesChatStream followed by [DONE]
+// at normal EOF or after StopReason was observed. When cause is non-nil while
+// CompletedSent is false and StopReason is empty, Close emits
+// gateway/forward.writeConversionStreamError's Chat JSON error frame.
 func (s *messagesToChatStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	if cause != nil && !s.anthState.CompletedSent && s.anthState.StopReason == "" {
 		errPayload, err := json.Marshal(map[string]any{
@@ -1217,9 +1285,11 @@ func (s *geminiToMessagesStream) Write(frame testkit.SSEFrame) ([]testkit.SSEFra
 	return out, nil, nil
 }
 
-// Close refreshes sparse Gemini tail usage and emits Finish on completed
-// streams, or emits the GeminiMappedError Anthropic SSE error frame when
-// truncated or incomplete before finishReason.
+// Close emits Begin first when no frame was written before closure, returns
+// early if an error frame was already sent, and replays merged usageMetadata
+// before finishing. Streams that observed finishReason or [DONE] emit
+// NativeGeminiMessagesStream.Finish, whereas incomplete or truncated streams
+// emit an Anthropic upstream_error frame.
 func (s *geminiToMessagesStream) Close(cause error) ([]testkit.SSEFrame, []testkit.ConversionLoss, error) {
 	var out []testkit.SSEFrame
 	if !s.started {
@@ -1270,8 +1340,10 @@ func (s *geminiToMessagesStream) Close(cause error) ([]testkit.SSEFrame, []testk
 	return out, nil, nil
 }
 
-// extractLegacyExchangeState unwraps req.State when populated by ConvertRequest
-// or constructs fallback metadata from route.
+// extractLegacyExchangeState returns the legacyExchangeState stored in
+// req.State by ConvertRequest when present. When req.State is nil or holds
+// another type, it falls back to route.ClientModel or "test-model" with
+// zero-valued usage and tool mappings.
 func extractLegacyExchangeState(route testkit.ConvertRoute, req testkit.ConvertedRequest) legacyExchangeState {
 	if st, ok := req.State.(legacyExchangeState); ok {
 		return st
@@ -1281,7 +1353,9 @@ func extractLegacyExchangeState(route testkit.ConvertRoute, req testkit.Converte
 	}
 }
 
-// firstNonEmptyString returns the first non-blank trimmed string in candidates.
+// firstNonEmptyString trims leading and trailing whitespace from each entry in
+// candidates and returns the first non-empty value. When every candidate is
+// empty or whitespace-only, it returns the empty string.
 func firstNonEmptyString(candidates ...string) string {
 	for _, c := range candidates {
 		if trimmed := strings.TrimSpace(c); trimmed != "" {
@@ -1291,8 +1365,8 @@ func firstNonEmptyString(candidates ...string) string {
 	return ""
 }
 
-// isLegacyResponsesTerminalEvent reports whether eventType ends a Responses SSE
-// lifecycle in upstream/openai.IsCompatResponsesTerminalEvent.
+// isLegacyResponsesTerminalEvent reports whether eventType ends an OpenAI
+// Responses SSE lifecycle according to upstream/openai.IsCompatResponsesTerminalEvent.
 func isLegacyResponsesTerminalEvent(eventType string) bool {
 	switch strings.TrimSpace(eventType) {
 	case "response.completed", "response.done", "response.incomplete",
@@ -1303,9 +1377,10 @@ func isLegacyResponsesTerminalEvent(eventType string) bool {
 	}
 }
 
-// extractLegacyOpenAIStreamErrorMessage extracts error.message or
-// response.error.message from an OpenAI SSE error payload, falling back to the
-// gateway's default message when neither field is present.
+// extractLegacyOpenAIStreamErrorMessage extracts a trimmed error description
+// from payload by checking error.message before response.error.message. When
+// neither path yields a non-empty string, it returns the gateway fallback
+// message "Upstream stream failed".
 func extractLegacyOpenAIStreamErrorMessage(payload []byte) string {
 	if msg := strings.TrimSpace(gjson.GetBytes(payload, "error.message").String()); msg != "" {
 		return msg
@@ -1316,8 +1391,8 @@ func extractLegacyOpenAIStreamErrorMessage(payload []byte) string {
 	return "Upstream stream failed"
 }
 
-// makeLegacyAnthropicErrorFrame builds an Anthropic SSE error frame matching
-// httpapi.WriteAnthropicStreamingError.
+// makeLegacyAnthropicErrorFrame builds a terminal Anthropic SSE error frame
+// with event header "error", matching httpapi.WriteAnthropicStreamingError.
 func makeLegacyAnthropicErrorFrame(errType, message string) testkit.SSEFrame {
 	raw, _ := json.Marshal(map[string]any{
 		"type": "error",
@@ -1329,8 +1404,10 @@ func makeLegacyAnthropicErrorFrame(errType, message string) testkit.SSEFrame {
 	return testkit.SSEFrame{Event: "error", Data: raw, Terminal: true}
 }
 
-// makeLegacyChatErrorFrame builds a Chat SSE error frame matching
-// httpapi.writeOpenAIGenericErrorSSE.
+// makeLegacyChatErrorFrame builds a terminal unnamed Chat Completions SSE error
+// frame matching httpapi.writeOpenAIGenericErrorSSE. Non-empty code values
+// populate error.code, whereas an empty code omits that member from the
+// serialized error object.
 func makeLegacyChatErrorFrame(errType, code, message string) testkit.SSEFrame {
 	errObj := map[string]any{
 		"type":    errType,
@@ -1343,8 +1420,8 @@ func makeLegacyChatErrorFrame(errType, code, message string) testkit.SSEFrame {
 	return testkit.SSEFrame{Data: raw, Terminal: true}
 }
 
-// makeLegacyGatewayResponsesFailedFrame builds a synthetic response.failed frame
-// matching httpapi.WriteResponsesFailedSSE, which omits sequence_number.
+// makeLegacyGatewayResponsesFailedFrame builds a terminal response.failed SSE
+// frame matching httpapi.WriteResponsesFailedSSE, which omits top-level sequence_number.
 func makeLegacyGatewayResponsesFailedFrame(model string, createdAt int64, message string) testkit.SSEFrame {
 	raw, _ := json.Marshal(map[string]any{
 		"type": "response.failed",
@@ -1364,7 +1441,8 @@ func makeLegacyGatewayResponsesFailedFrame(model string, createdAt int64, messag
 	return testkit.SSEFrame{Event: "response.failed", Data: raw, Terminal: true}
 }
 
-// marshalAnthropicStreamEvents serializes typed Anthropic stream events into SSE frames.
+// marshalAnthropicStreamEvents serializes typed AnthropicStreamEvent values
+// into SSE frames using each event's Type field as the SSE event header.
 func marshalAnthropicStreamEvents(events []AnthropicStreamEvent) ([]testkit.SSEFrame, error) {
 	var out []testkit.SSEFrame
 	for _, evt := range events {
@@ -1377,7 +1455,8 @@ func marshalAnthropicStreamEvents(events []AnthropicStreamEvent) ([]testkit.SSEF
 	return out, nil
 }
 
-// marshalResponsesStreamEvents serializes typed Responses stream events into SSE frames.
+// marshalResponsesStreamEvents serializes typed ResponsesStreamEvent values
+// into SSE frames using each event's Type field as the SSE event header.
 func marshalResponsesStreamEvents(events []ResponsesStreamEvent) ([]testkit.SSEFrame, error) {
 	var out []testkit.SSEFrame
 	for _, evt := range events {
@@ -1390,7 +1469,8 @@ func marshalResponsesStreamEvents(events []ResponsesStreamEvent) ([]testkit.SSEF
 	return out, nil
 }
 
-// marshalChatChunks serializes typed Chat Completions chunks into unnamed SSE frames.
+// marshalChatChunks serializes typed ChatCompletionsChunk values into unnamed
+// data-only SSE frames.
 func marshalChatChunks(chunks []ChatCompletionsChunk) ([]testkit.SSEFrame, error) {
 	var out []testkit.SSEFrame
 	for _, ch := range chunks {
@@ -1403,7 +1483,10 @@ func marshalChatChunks(chunks []ChatCompletionsChunk) ([]testkit.SSEFrame, error
 	return out, nil
 }
 
-// marshalNativeGeminiMessageEvents serializes named NativeMessageEvents into SSE frames.
+// marshalNativeGeminiMessageEvents drains seq and serializes each yielded
+// NativeMessageEvent into a named SSE frame. Events with an empty Name are
+// skipped, and any JSON marshaling failure aborts iteration immediately and
+// returns that error.
 func marshalNativeGeminiMessageEvents(seq func(func(NativeMessageEvent) bool)) ([]testkit.SSEFrame, error) {
 	var out []testkit.SSEFrame
 	var marshalErr error
@@ -1439,8 +1522,8 @@ func requestValidationOptionsForRoute(route testkit.ConvertRoute, clientBody []b
 			opts.DialectRules = append(opts.DialectRules, "deepseek-thinking")
 		}
 	case protocol.ProtocolGeminiGenerateContent:
-		// Always enforce Gemini 3 thoughtSignature continuity on model functionCall
-		// parts when targeting Gemini GenerateContent upstreams.
+		// Always enable gemini-signature validation when targeting Gemini GenerateContent
+		// upstreams so missing thoughtSignature tokens on replayed model functionCall parts fail Q3.
 		if !slices.Contains(opts.DialectRules, "gemini-signature") {
 			opts.DialectRules = append(opts.DialectRules, "gemini-signature")
 		}
@@ -1448,8 +1531,10 @@ func requestValidationOptionsForRoute(route testkit.ConvertRoute, clientBody []b
 	return opts
 }
 
-// clientRequestEnablesReasoning reports whether clientBody explicitly enables
-// thinking or reasoning controls.
+// clientRequestEnablesReasoning reports whether clientBody explicitly activates
+// reasoning or thinking controls via ParseGeminiThinkingInput. Explicit boolean
+// thinking flags must be true, and reasoning effort strings enable reasoning
+// unless empty or set to "none".
 func clientRequestEnablesReasoning(clientBody []byte) bool {
 	ti := ParseGeminiThinkingInput(clientBody)
 	if ti.Enabled != nil && *ti.Enabled {
@@ -1464,8 +1549,11 @@ func isUpstreamFaultScenario(scenario string) bool {
 	return scenario == "stream_truncated" || scenario == "stream_error_event"
 }
 
-// hasAbnormalTerminalErrorFrame reports whether frames include a protocol-specific
-// terminal error frame for clientProto rather than claiming normal completion.
+// hasAbnormalTerminalErrorFrame reports whether frames contain a
+// protocol-appropriate terminal error frame for clientProto rather than only
+// normal completion events. Blank frames and [DONE] sentinels are ignored while
+// scanning for Anthropic error events, Responses failed/error events, or Chat
+// error objects.
 func hasAbnormalTerminalErrorFrame(clientProto protocol.ProtocolID, frames []testkit.SSEFrame) bool {
 	for _, f := range frames {
 		trimmed := bytes.TrimSpace(f.Data)
@@ -1492,7 +1580,9 @@ func hasAbnormalTerminalErrorFrame(clientProto protocol.ProtocolID, frames []tes
 	return false
 }
 
-// appendUniqueString appends s to list when s is non-empty and not yet present.
+// appendUniqueString appends s to list when s is non-empty and not already
+// present in list. Empty strings and duplicate entries leave list unchanged and
+// return the original slice.
 func appendUniqueString(list []string, s string) []string {
 	if s == "" || slices.Contains(list, s) {
 		return list
@@ -1717,8 +1807,10 @@ func describeLegacyFailureReason(routeSlug, law string, rules []string) string {
 	}
 }
 
-// describeLegacyQ3Failure returns the verified single-line reason for Q3 request
-// validation failures or an empty string when the rule set is unrecognized.
+// describeLegacyQ3Failure maps a failing Q3 request validation rule set on
+// routeSlug to its verified single-line legacy root-cause explanation.
+// Unrecognized routes or rule combinations return an empty string so
+// evaluateLegacyMatrix fails the test run immediately.
 func describeLegacyQ3Failure(routeSlug string, only func(...string) bool) string {
 	switch routeSlug {
 	case "messages_to_responses":
@@ -1754,8 +1846,10 @@ func describeLegacyQ3Failure(routeSlug string, only func(...string) bool) string
 	return ""
 }
 
-// describeLegacyS3Failure returns the verified single-line reason for S3 stream
-// grammar failures or an empty string when the rule set is unrecognized.
+// describeLegacyS3Failure maps a failing S3 stream grammar or fault-termination
+// rule set on routeSlug to its verified single-line legacy root-cause
+// explanation. Unrecognized routes or rule combinations return an empty string
+// so evaluateLegacyMatrix fails the test run immediately.
 func describeLegacyS3Failure(routeSlug string, only func(...string) bool) string {
 	switch routeSlug {
 	case "messages_to_responses":
@@ -1796,8 +1890,11 @@ func describeLegacyS3Failure(routeSlug string, only func(...string) bool) string
 	return ""
 }
 
-// describeResponsesToMessagesS3Failure classifies S3 rule sets emitted by the
-// legacy Anthropic-to-Responses stream state machine.
+// describeResponsesToMessagesS3Failure classifies S3 stream grammar rule sets
+// emitted by AnthropicEventToResponsesEvents and
+// FinalizeAnthropicResponsesStream into verified single-line root-cause
+// explanations. Unrecognized rule combinations return an empty string so
+// evaluateLegacyMatrix flags unaudited regressions.
 func describeResponsesToMessagesS3Failure(only func(...string) bool) string {
 	switch {
 	case only("missing_input_tokens_details", "missing_output_tokens_details"):
@@ -1823,8 +1920,11 @@ func describeResponsesToMessagesS3Failure(only func(...string) bool) string {
 	}
 }
 
-// describeResponsesToChatS3Failure classifies S3 rule sets emitted by the
-// legacy Chat-to-Responses stream state machine and error fallback writer.
+// describeResponsesToChatS3Failure classifies S3 stream grammar rule sets
+// emitted by ScanCCStream, ChatCompletionsChunkToResponsesEvents,
+// FinalizeChatCompletionsResponsesStream, and WriteResponsesFailedSSE into
+// verified single-line explanations. Unrecognized rule combinations return an
+// empty string so evaluateLegacyMatrix flags unaudited regressions.
 func describeResponsesToChatS3Failure(only func(...string) bool) string {
 	switch {
 	case only("missing_input_tokens_details", "missing_output_tokens_details"):
@@ -1844,8 +1944,10 @@ func describeResponsesToChatS3Failure(only func(...string) bool) string {
 	}
 }
 
-// describeLegacyS7Failure returns the verified single-line reason for S7 stream
-// truncation failures or an empty string when the rule set is unrecognized.
+// describeLegacyS7Failure maps a failing S7 prefix-truncation rule set on
+// routeSlug to its verified single-line legacy root-cause explanation.
+// Unrecognized routes or rule combinations return an empty string so
+// evaluateLegacyMatrix fails the test run immediately.
 func describeLegacyS7Failure(routeSlug string, only func(...string) bool) string {
 	switch routeSlug {
 	case "messages_to_responses":
@@ -1886,7 +1988,11 @@ func describeLegacyS7Failure(routeSlug string, only func(...string) bool) string
 }
 
 // describeResponsesToMessagesS7Failure classifies S7 truncation rule sets
-// across writeConversionStreamError and FinalizeAnthropicResponsesStream.
+// produced across AnthropicEventToResponsesEvents,
+// ResponsesClientToolStreamRestorer, writeConversionStreamError, and
+// post-message_delta FinalizeAnthropicResponsesStream calls. Unrecognized rule
+// combinations return an empty string so evaluateLegacyMatrix flags unaudited
+// regressions.
 func describeResponsesToMessagesS7Failure(only func(...string) bool) string {
 	switch {
 	case only("missing_response_id"):
@@ -2017,4 +2123,90 @@ func TestLegacyBridgeConverterBufferedResponses(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestLegacyResponsesStreamSparseUsageAccumulation feeds split Responses usage
+// counters across response.in_progress and response.completed into both
+// responsesToMessagesStream and responsesToChatStream. Terminal Messages and
+// Chat frames must retain earlier input_tokens and cached_tokens observations
+// through UsageAccumulator.ObserveResponsesEvent.
+func TestLegacyResponsesStreamSparseUsageAccumulation(t *testing.T) {
+	conv := legacyBridgeConverter{}
+	sparseUpstream := []testkit.SSEFrame{
+		{
+			Event: "response.created",
+			Data:  []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_sparse_1","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5","output":[]}}`),
+		},
+		{
+			Event: "response.in_progress",
+			Data:  []byte(`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_sparse_1","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5","output":[],"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":20}}}}`),
+		},
+		{
+			Event: "response.output_item.added",
+			Data:  []byte(`{"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"msg_sparse_1","type":"message","status":"in_progress","role":"assistant","content":[]}}`),
+		},
+		{
+			Event: "response.content_part.added",
+			Data:  []byte(`{"type":"response.content_part.added","sequence_number":3,"item_id":"msg_sparse_1","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":""}}`),
+		},
+		{
+			Event: "response.output_text.delta",
+			Data:  []byte(`{"type":"response.output_text.delta","sequence_number":4,"item_id":"msg_sparse_1","output_index":0,"content_index":0,"delta":"ok"}`),
+		},
+		{
+			Event: "response.output_text.done",
+			Data:  []byte(`{"type":"response.output_text.done","sequence_number":5,"item_id":"msg_sparse_1","output_index":0,"content_index":0,"text":"ok"}`),
+		},
+		{
+			Event: "response.content_part.done",
+			Data:  []byte(`{"type":"response.content_part.done","sequence_number":6,"item_id":"msg_sparse_1","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":"ok"}}`),
+		},
+		{
+			Event: "response.output_item.done",
+			Data:  []byte(`{"type":"response.output_item.done","sequence_number":7,"output_index":0,"item":{"id":"msg_sparse_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":"ok"}]}}`),
+		},
+		{
+			Event: "response.completed",
+			Data:  []byte(`{"type":"response.completed","sequence_number":8,"response":{"id":"resp_sparse_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[],"usage":{"output_tokens":7}}}`),
+		},
+	}
+
+	msgRoute := testkit.ConvertRoute{
+		Client:   protocol.ProtocolAnthropicMessages,
+		Upstream: protocol.ProtocolOpenAIResponses,
+	}
+	msgStream, err := conv.NewStream(msgRoute, testkit.ConvertedRequest{})
+	require.NoError(t, err)
+	msgRes, err := testkit.RunStream(msgStream, sparseUpstream, nil)
+	require.NoError(t, err)
+	var sawMsgDelta bool
+	for _, f := range msgRes.Frames {
+		if f.Event == "message_delta" {
+			sawMsgDelta = true
+			require.Equal(t, int64(30), gjson.GetBytes(f.Data, "usage.input_tokens").Int())
+			require.Equal(t, int64(20), gjson.GetBytes(f.Data, "usage.cache_read_input_tokens").Int())
+			require.Equal(t, int64(7), gjson.GetBytes(f.Data, "usage.output_tokens").Int())
+		}
+	}
+	require.True(t, sawMsgDelta)
+
+	chatRoute := testkit.ConvertRoute{
+		Client:   protocol.ProtocolOpenAIChatCompletions,
+		Upstream: protocol.ProtocolOpenAIResponses,
+	}
+	chatStream, err := conv.NewStream(chatRoute, testkit.ConvertedRequest{})
+	require.NoError(t, err)
+	chatRes, err := testkit.RunStream(chatStream, sparseUpstream, nil)
+	require.NoError(t, err)
+	var sawChatUsage bool
+	for _, f := range chatRes.Frames {
+		if gjson.GetBytes(f.Data, "usage").IsObject() {
+			sawChatUsage = true
+			require.Equal(t, int64(50), gjson.GetBytes(f.Data, "usage.prompt_tokens").Int())
+			require.Equal(t, int64(20), gjson.GetBytes(f.Data, "usage.prompt_tokens_details.cached_tokens").Int())
+			require.Equal(t, int64(7), gjson.GetBytes(f.Data, "usage.completion_tokens").Int())
+			require.Equal(t, int64(57), gjson.GetBytes(f.Data, "usage.total_tokens").Int())
+		}
+	}
+	require.True(t, sawChatUsage)
 }
