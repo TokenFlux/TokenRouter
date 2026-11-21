@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"testing"
@@ -22,7 +23,7 @@ import (
 
 var (
 	// allWireProtocols lists the four text generation wire protocols under
-	// testdata/wire/ iterated by Batch 0.5a coverage and replay checks.
+	// testdata/wire/ iterated by scenario batch coverage and replay checks.
 	allWireProtocols = []protocol.ProtocolID{
 		protocol.ProtocolAnthropicMessages,
 		protocol.ProtocolOpenAIResponses,
@@ -41,7 +42,39 @@ var (
 		"tool_args_fragmented",
 		"tool_args_empty",
 	}
+
+	// batch05bFullScenarios lists Batch 0.5b tool-result scenarios that provide
+	// request, stream, and buffered response fixtures for all four wire protocols.
+	batch05bFullScenarios = []string{
+		"tool_result_image",
+		"tool_result_error",
+	}
+
+	// batch05bResponsesClientToolScenarios lists Responses client-tool scenarios
+	// whose requests exist only in OpenAI Responses while all four protocols
+	// supply native or lowered upstream stream and buffered response fixtures.
+	batch05bResponsesClientToolScenarios = []string{
+		"tools_custom",
+		"tools_namespace",
+		"tools_search",
+	}
+
+	// expectedUpstreamQuirkStreamRules maps intentional upstream-quirk SSE wire
+	// fixtures to the exact client-grammar rule codes they must trigger so strict
+	// Law S3 validators remain unweakened while envelope errors still fail tests.
+	expectedUpstreamQuirkStreamRules = map[string][]string{
+		"wire/openai_chat_completions/stream/tool_ids_missing.sse": {
+			"empty_tool_name_delta",
+			"missing_tool_call_id",
+		},
+	}
 )
+
+// wireReplayPair pairs a wire protocol with a scenario slug for multi-turn SimulateNextTurn checks.
+type wireReplayPair struct {
+	proto    protocol.ProtocolID // wire protocol under client simulation
+	scenario string              // wire scenario slug
+}
 
 // TestWireFixturesLoadAndValidate walks every hand-written fixture under
 // testdata/wire/ via DefaultCorpus and validates scenario lookup, strict
@@ -85,7 +118,7 @@ func TestWireFixturesLoadAndValidate(t *testing.T) {
 				require.NoError(t, frameErr)
 				require.NotEmpty(t, frames, "stream fixture must emit at least one SSE frame")
 				violations := ValidateStreamGrammar(fix.Protocol, frames, GrammarOptions{})
-				require.Empty(t, violations, "stream grammar violations: %v", violations)
+				assertWireStreamViolations(t, fix.Path, violations)
 
 			case FixtureResponse:
 				require.NoError(t, validateBufferedWireResponse(fix.Protocol, fix.Data))
@@ -210,6 +243,211 @@ func TestWireBatch05aScenarioCoverageAndReplay(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestWireBatch05bScenarioCoverageAndReplay verifies protocol slot presence,
+// dialect rule activation, synthetic PNG media invariants, 64-byte flattened
+// namespace names, and SimulateNextTurn replay across all seven Batch 0.5b
+// tool-result and special-tool scenarios. Protocol-specific client capabilities
+// (custom, namespace, tool_search, and hosted web search) and upstream ID quirks
+// enforce both populated slots and omitted inapplicable slots.
+func TestWireBatch05bScenarioCoverageAndReplay(t *testing.T) {
+	corpus := DefaultCorpus()
+
+	// tool_result_image and tool_result_error populate request, stream, and
+	// buffered response slots across all four wire protocols.
+	for _, scenario := range batch05bFullScenarios {
+		for _, proto := range allWireProtocols {
+			for _, kind := range []FixtureKind{FixtureRequest, FixtureStream, FixtureResponse} {
+				_ = mustSingleWireFixture(t, corpus, proto, kind, scenario)
+			}
+		}
+	}
+
+	// Verify tool_result_image request fixtures use SyntheticPNGDataBase64 across all protocols.
+	for _, proto := range allWireProtocols {
+		req := mustSingleWireFixture(t, corpus, proto, FixtureRequest, "tool_result_image")
+		require.True(t, bytes.Contains(req.Data, []byte(SyntheticPNGDataBase64)), "%s must embed SyntheticPNGDataBase64", req.Path)
+	}
+
+	// tool_ids_missing supplies client requests for all four protocols while
+	// restricting upstream stream and response fixtures to Chat and Gemini.
+	for _, proto := range allWireProtocols {
+		_ = mustSingleWireFixture(t, corpus, proto, FixtureRequest, "tool_ids_missing")
+		if proto == protocol.ProtocolOpenAIChatCompletions || proto == protocol.ProtocolGeminiGenerateContent {
+			_ = mustSingleWireFixture(t, corpus, proto, FixtureStream, "tool_ids_missing")
+			_ = mustSingleWireFixture(t, corpus, proto, FixtureResponse, "tool_ids_missing")
+		} else {
+			assertNoWireFixture(t, corpus, proto, FixtureStream, "tool_ids_missing")
+			assertNoWireFixture(t, corpus, proto, FixtureResponse, "tool_ids_missing")
+		}
+	}
+
+	// tools_custom, tools_namespace, and tools_search define client requests only
+	// on OpenAI Responses while supplying native or lowered upstream streams and
+	// buffered responses across all four wire protocols.
+	for _, scenario := range batch05bResponsesClientToolScenarios {
+		for _, proto := range allWireProtocols {
+			if proto == protocol.ProtocolOpenAIResponses {
+				_ = mustSingleWireFixture(t, corpus, proto, FixtureRequest, scenario)
+			} else {
+				assertNoWireFixture(t, corpus, proto, FixtureRequest, scenario)
+			}
+			_ = mustSingleWireFixture(t, corpus, proto, FixtureStream, scenario)
+			_ = mustSingleWireFixture(t, corpus, proto, FixtureResponse, scenario)
+		}
+
+		// Confirm the Responses request exercises RSP-DIALECT-FUNCTION-ONLY when unlowered.
+		rspReq := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureRequest, scenario)
+		dialectViolations := ValidateResponsesRequest(rspReq.Data, RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		})
+		require.NotEmpty(t, dialectViolations, "%s must trigger function-only dialect rules before lowering", rspReq.Path)
+		for _, v := range dialectViolations {
+			require.Equal(t, "RSP-DIALECT-FUNCTION-ONLY", v.RuleID, "unexpected rule in %s: %v", rspReq.Path, v)
+		}
+	}
+
+	// Verify tools_namespace lowered upstream fixtures carry the 64-byte hash-shortened name.
+	const wantFlattened64 = "enterprise_observability_telemetry_connector__query_di__5375327d"
+	require.Len(t, wantFlattened64, 64)
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolGeminiGenerateContent,
+	} {
+		for _, kind := range []FixtureKind{FixtureStream, FixtureResponse} {
+			fix := mustSingleWireFixture(t, corpus, proto, kind, "tools_namespace")
+			require.True(t, bytes.Contains(fix.Data, []byte(wantFlattened64)), "%s must contain 64-byte flattened tool name", fix.Path)
+		}
+	}
+
+	// tools_hosted_search applies to Messages, Responses, and Gemini while
+	// omitting Chat Completions, which has no hosted web search tool declaration or result block.
+	for _, proto := range allWireProtocols {
+		for _, kind := range []FixtureKind{FixtureRequest, FixtureStream, FixtureResponse} {
+			if proto == protocol.ProtocolOpenAIChatCompletions {
+				assertNoWireFixture(t, corpus, proto, kind, "tools_hosted_search")
+			} else {
+				_ = mustSingleWireFixture(t, corpus, proto, kind, "tools_hosted_search")
+			}
+		}
+	}
+
+	// Verify all Batch 0.5b Gemini request fixtures satisfy strict step signature and schema dialects.
+	for _, scenario := range []string{"tool_result_image", "tool_result_error", "tool_ids_missing", "tools_hosted_search"} {
+		req := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, scenario)
+		v := ValidateGeminiRequest(req.Data, RequestValidationOptions{
+			DialectRules: []string{"gemini-signature", "antigravity-schema"},
+		})
+		require.Empty(t, v, "gemini dialect violations in %s: %v", req.Path, v)
+	}
+
+	var replayPairs []wireReplayPair
+	for _, scenario := range batch05bFullScenarios {
+		for _, proto := range allWireProtocols {
+			replayPairs = append(replayPairs, wireReplayPair{proto: proto, scenario: scenario})
+		}
+	}
+	replayPairs = append(replayPairs, wireReplayPair{
+		proto:    protocol.ProtocolGeminiGenerateContent,
+		scenario: "tool_ids_missing",
+	})
+	for _, scenario := range batch05bResponsesClientToolScenarios {
+		replayPairs = append(replayPairs, wireReplayPair{
+			proto:    protocol.ProtocolOpenAIResponses,
+			scenario: scenario,
+		})
+	}
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolGeminiGenerateContent,
+	} {
+		replayPairs = append(replayPairs, wireReplayPair{
+			proto:    proto,
+			scenario: "tools_hosted_search",
+		})
+	}
+
+	for _, pair := range replayPairs {
+		t.Run(fmt.Sprintf("replay/%s/%s", pair.proto, pair.scenario), func(t *testing.T) {
+			assertWireNextTurnReplay(t, corpus, pair.proto, pair.scenario)
+		})
+	}
+}
+
+// assertWireStreamViolations verifies ValidateStreamGrammar results for the
+// SSE wire fixture at fixturePath. Ordinary streams must produce zero
+// violations, whereas entries registered in expectedUpstreamQuirkStreamRules
+// must trigger every listed rule code and no other grammar violation.
+func assertWireStreamViolations(t *testing.T, fixturePath string, violations []Violation) {
+	t.Helper()
+	wantRules, isQuirk := expectedUpstreamQuirkStreamRules[fixturePath]
+	if !isQuirk {
+		require.Empty(t, violations, "stream grammar violations: %v", violations)
+		return
+	}
+	require.NotEmpty(t, violations, "upstream-quirk stream %s must trigger expected client grammar rules", fixturePath)
+	seen := make(map[string]bool, len(violations))
+	for _, v := range violations {
+		require.Contains(t, wantRules, v.Rule, "unexpected grammar violation in %s: %s", fixturePath, v.String())
+		seen[v.Rule] = true
+	}
+	for _, want := range wantRules {
+		require.True(t, seen[want], "upstream-quirk stream %s did not trigger expected rule %q", fixturePath, want)
+	}
+}
+
+// assertNoWireFixture verifies that corpus defines no wire fixture for an
+// inapplicable protocol, kind, and scenario slot.
+func assertNoWireFixture(t *testing.T, corpus *Corpus, proto protocol.ProtocolID, kind FixtureKind, scenario string) {
+	t.Helper()
+	matches, err := corpus.QueryFixtures(FixtureQuery{
+		Source:   SourceWire,
+		Protocol: proto,
+		Kind:     kind,
+		Scenario: scenario,
+	})
+	require.NoError(t, err)
+	require.Empty(t, matches, "inapplicable wire slot %s/%s/%s must remain empty", proto, kind, scenario)
+}
+
+// assertWireNextTurnReplay simulates the next client request from both the
+// streamed and buffered wire replies for proto and scenario. Resulting next-turn
+// requests must pass strict top-level request validation, plus gemini-signature
+// and antigravity-schema dialect rules when proto is Gemini GenerateContent.
+func assertWireNextTurnReplay(t *testing.T, corpus *Corpus, proto protocol.ProtocolID, scenario string) {
+	t.Helper()
+	reqFix := mustSingleWireFixture(t, corpus, proto, FixtureRequest, scenario)
+	streamFix := mustSingleWireFixture(t, corpus, proto, FixtureStream, scenario)
+	respFix := mustSingleWireFixture(t, corpus, proto, FixtureResponse, scenario)
+
+	frames, frameErr := streamFix.Frames()
+	require.NoError(t, frameErr)
+
+	opts := RequestValidationOptions{StrictTopLevel: true}
+	if proto == protocol.ProtocolGeminiGenerateContent {
+		opts.DialectRules = []string{"gemini-signature", "antigravity-schema"}
+	}
+
+	nextFromStream, simErr := SimulateNextTurn(proto, TurnInput{
+		PrevRequest:              reqFix.Data,
+		ResponseFrames:           frames,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "Continue.",
+	})
+	require.NoError(t, simErr)
+	require.Empty(t, ValidateRequestRules(proto, nextFromStream, opts))
+
+	nextFromResp, simErr := SimulateNextTurn(proto, TurnInput{
+		PrevRequest:              reqFix.Data,
+		ResponseBody:             respFix.Data,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "Continue.",
+	})
+	require.NoError(t, simErr)
+	require.Empty(t, ValidateRequestRules(proto, nextFromResp, opts))
 }
 
 // mustSingleWireFixture queries corpus for a single wire fixture matching
