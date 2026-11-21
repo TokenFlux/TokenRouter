@@ -205,8 +205,13 @@ backend/
 │   │   ├── gemini/                                      Gemini/Code Assist 报文、图片及签名处理
 │   │   ├── google/                                      Google 错误、OAuth、服务账号和共享报文
 │   │   ├── grok/                                        Grok token 估算的协议常量
+│   │   ├── ir/                                          协议转换的中间表示、流事件、丢失记录与语义摘要
 │   │   ├── openai/                                      Responses、Chat、媒体、WS、Codex 与用量报文
+│   │   ├── sse/                                         SSE 帧、增量读取器与写出函数
 │   │   ├── systemone/                                   SystemOne 请求、答案与用量的纯校验
+│   │   ├── testkit/                                     协议语料、黄金快照、语法与请求校验器及客户端模拟器
+│   │   │   ├── cmd/corpus/                              录制语料清洗入库与合规检查命令
+│   │   │   └── mockupstream/                            脚本化假上游、录制回放与代理捕获处理器
 │   │   └── wirejson/                                    保持报文结构的 JSON 读取与修改
 │   ├── modelcatalog/                                    models.dev 目录、内嵌官方补充、供应商身份索引、目录查表和属性合并
 │   │   ├── provider/                                    统一目录加载、条件同步、内嵌与自定义补充、价格和属性原子快照
