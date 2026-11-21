@@ -55,53 +55,54 @@ import (
 const (
 	// Environment variable names gate T6 subprocess execution, select scripted,
 	// record, or live mode, and enforce the live-mode container boundary.
-	clientLabEnableEnv    = "TOKENROUTER_CLIENTLAB"
-	clientLabModeEnv      = "TOKENROUTER_CLIENTLAB_MODE"
-	clientLabContainerEnv = "TOKENROUTER_CLIENTLAB_CONTAINER"
-	clientLabIncomingEnv  = "TOKENROUTER_CLIENTLAB_INCOMING_DIR"
+	clientLabEnableEnv    = "TOKENROUTER_CLIENTLAB"              // enables T6 CLI subprocess suite when set to 1
+	clientLabModeEnv      = "TOKENROUTER_CLIENTLAB_MODE"         // selects scripted, record, or live mode
+	clientLabContainerEnv = "TOKENROUTER_CLIENTLAB_CONTAINER"    // confirms execution inside disposable Dockerfile container
+	clientLabIncomingEnv  = "TOKENROUTER_CLIENTLAB_INCOMING_DIR" // overrides destination _incoming capture directory
 
 	// ClientLab operating modes control whether mockupstream serves scripted
 	// SSE fixtures, persists raw client captures, or proxies to live providers.
-	clientLabModeScripted clientLabMode = "scripted"
-	clientLabModeRecord   clientLabMode = "record"
-	clientLabModeLive     clientLabMode = "live"
+	clientLabModeScripted clientLabMode = "scripted" // scripted fake upstream without disk capture
+	clientLabModeRecord   clientLabMode = "record"   // scripted fake upstream with ingress request capture
+	clientLabModeLive     clientLabMode = "live"     // live provider proxy-record inside disposable container
 
 	// Pinned npm package versions match tools/clientlab/package.json so corpus
 	// metadata and template assertions stay aligned with the lockfile.
-	pinnedCodexVersion      = "0.171.0"
-	pinnedClaudeCodeVersion = "2.1.330"
-	pinnedPiVersion         = "1.6.0"
+	pinnedCodexVersion      = "0.171.0" // locked @openai/codex version
+	pinnedClaudeCodeVersion = "2.1.330" // locked @anthropic-ai/claude-code version
+	pinnedPiVersion         = "1.6.0"   // locked @earendil-works/pi-coding-agent version
 
 	// T6 baseline law, scenario slugs, and synthetic auth constants identify
 	// client laboratory entries and local gateway credentials.
-	lawT6Client                = "T6_CLIENT"
-	clientLabScenarioText      = "lab_text"
-	clientLabScenarioTool      = "lab_tool"
-	clientLabAPIKeyEnvName     = "TOKENROUTER_LAB_API_KEY"
-	clientLabSyntheticAPIKey   = "lab-api-key"
-	clientLabRecordedTokenSeed = "tr_clientlab_recorded_marker"
-	clientLabCaptureDate       = "2026-11-21"
+	lawT6Client                = "T6_CLIENT"                    // baseline law label for T6 real-client cells
+	clientLabScenarioText      = "lab_text"                     // single-turn text verification scenario slug
+	clientLabScenarioTool      = "lab_tool"                     // two-turn shell tool execution scenario slug
+	clientLabAPIKeyEnvName     = "TOKENROUTER_LAB_API_KEY"      // env var carrying the synthetic gateway key
+	clientLabSyntheticAPIKey   = "lab-api-key"                  // synthetic bearer/API key value for local routes
+	clientLabRecordedTokenSeed = "tr_clientlab_recorded_marker" // deterministic marker prefix in record mode
+	clientLabCaptureDate       = "2026-11-21"                   // capture date recorded in corpus meta.json
 
 	// Subprocess execution budgets bound scripted and live CLI invocations so
 	// malformed streams fail promptly instead of hanging test suites.
-	clientLabScriptedTimeout = 45 * time.Second
-	clientLabLiveTimeout     = 180 * time.Second
+	clientLabScriptedTimeout = 45 * time.Second  // per-invocation timeout for scripted and record runs
+	clientLabLiveTimeout     = 180 * time.Second // per-invocation timeout for live provider canaries
 
 	// T6 failure rule codes classify gateway status, subprocess exit, client
 	// event-stream errors, file side effects, turn-2 replay, and usage counts.
-	ruleT6Gateway5xx              = "t6_gateway_5xx"
-	ruleT6ClientExitNonZero       = "t6_client_exit_nonzero"
-	ruleT6ClientErrorEvent        = "t6_client_error_event"
-	ruleT6MissingExpectedText     = "t6_missing_expected_text"
-	ruleT6ToolFileMismatch        = "t6_tool_file_mismatch"
-	ruleT6ToolExecCountMismatch   = "t6_tool_exec_count_mismatch"
-	ruleT6MissingTurn2ToolResult  = "t6_missing_turn2_tool_result"
-	ruleT6UsageSettlementMismatch = "t6_usage_settlement_mismatch"
+	ruleT6Gateway5xx              = "t6_gateway_5xx"               // gateway returned one or more HTTP 5xx responses
+	ruleT6ClientExitNonZero       = "t6_client_exit_nonzero"       // CLI subprocess exited with non-zero status or error
+	ruleT6ClientErrorEvent        = "t6_client_error_event"        // CLI JSONL stream reported an error or missing completion
+	ruleT6MissingExpectedText     = "t6_missing_expected_text"     // final assistant text omitted expected marker string
+	ruleT6ToolFileMismatch        = "t6_tool_file_mismatch"        // shell tool did not write expected marker to result.txt
+	ruleT6ToolExecCountMismatch   = "t6_tool_exec_count_mismatch"  // CLI JSONL stream did not record exactly one tool run
+	ruleT6MissingTurn2ToolResult  = "t6_missing_turn2_tool_result" // upstream did not receive a Turn 2 tool result request
+	ruleT6UsageSettlementMismatch = "t6_usage_settlement_mismatch" // settled UsageLog count disagreed with HTTP 200 turns
 
-	// Client driver identifiers map each clientLabProfile to its CLI adapter.
-	clientDriverCodex      clientDriverKind = "codex"
-	clientDriverClaudeCode clientDriverKind = "claude-code"
-	clientDriverPi         clientDriverKind = "pi"
+	// Client driver identifiers map each clientLabProfile to its template
+	// renderer, subprocess launcher, and JSONL output parser.
+	clientDriverCodex      clientDriverKind = "codex"       // OpenAI Codex CLI adapter
+	clientDriverClaudeCode clientDriverKind = "claude-code" // Anthropic Claude Code CLI adapter
+	clientDriverPi         clientDriverKind = "pi"          // pi coding agent CLI adapter
 )
 
 var (
@@ -234,7 +235,8 @@ var (
 	}
 )
 
-// clientLabMode identifies the active T6 execution mode.
+// clientLabMode selects whether T6 scenarios use scripted upstreams, record
+// raw client captures, or proxy live provider traffic.
 type clientLabMode string
 
 // clientDriverKind selects the CLI binary adapter used to render configs,
@@ -243,17 +245,21 @@ type clientDriverKind string
 
 // clientLabProfile describes one CLI agent configuration and its target upstreams.
 type clientLabProfile struct {
-	slug                 string              // unique route prefix such as "claude_bare" or "pi_chat"
-	driver               clientDriverKind    // CLI driver implementation kind
-	claudeBare           bool                // passes --bare when driver is clientDriverClaudeCode
-	piAPI                string              // pi model api string when driver is clientDriverPi
+	slug   string           // unique route prefix such as "claude_bare" or "pi_chat"
+	driver clientDriverKind // CLI driver implementation kind
+	// claudeBare adds --bare when driver is clientDriverClaudeCode so T6 covers
+	// both minimal-tool and full-beta Claude Code request surfaces.
+	claudeBare bool // enables Claude Code minimal --bare mode
+	// piAPI names the model-level wire API selected in models.json when driver
+	// is clientDriverPi; non-pi profiles leave it empty.
+	piAPI                string              // pi model API identifier in models.json
 	corpusClient         string              // corpus/clients/<client> directory name
 	version              string              // pinned npm package version
 	clientProtocol       protocol.ProtocolID // wire protocol spoken to the gateway
 	clientModel          string              // model ID sent by the CLI client
 	shellToolName        string              // built-in shell tool name declared by this CLI
 	shellCommandField    string              // JSON property name carrying the shell command string
-	corpusScenarioSuffix string              // suffix appended to scenario slug when recording corpus
+	corpusScenarioSuffix string              // scenario slug suffix distinguishing recorded variants
 	nativeProviderKind   string              // provider kind serving native passthrough control
 	providerKinds        []string            // ordered provider kinds tested with this profile
 }
@@ -263,7 +269,7 @@ type clientLabRoute struct {
 	slug     string              // stable baseline route name "<profile>_via_<provider>"
 	profile  clientLabProfile    // CLI client configuration
 	provider labProviderKindSpec // target upstream provider specification
-	isNative bool                // true when client and upstream protocols match natively
+	isNative bool                // whether client and upstream protocols match natively
 }
 
 // clientLabInvocation bundles rendered config directories, working directory,
@@ -273,53 +279,59 @@ type clientLabInvocation struct {
 	args       []string // command-line arguments passed to executable
 	env        []string // complete sanitized environment slice
 	workDir    string   // isolated working directory for file side effects
-	configDir  string   // isolated client config directory (CODEX_HOME, CLAUDE_CONFIG_DIR, or PI_CODING_AGENT_DIR)
+	configDir  string   // isolated client config directory path
 }
 
 // clientLabProcessResult holds raw exit status, stdout/stderr buffers, and
 // parsed JSONL stream observations from one CLI subprocess execution.
 type clientLabProcessResult struct {
-	exitCode       int      // OS process exit status, or -1 on signal/timeout
-	runErr         error    // error returned by exec.Cmd.Run when non-nil
+	exitCode       int      // OS process exit status, or -1 on spawn/cancel failure
+	runErr         error    // error returned by exec.Cmd.Run, or nil on exit 0
 	stdout         string   // complete UTF-8 stdout stream
 	stderr         string   // complete UTF-8 stderr stream
 	finalText      string   // final assistant message text extracted from JSONL events
 	toolExecutions int      // count of completed tool executions observed in JSONL events
 	errorMessages  []string // client-reported error events or terminal error reasons
-	completed      bool     // whether the client emitted its normal turn/run completion event
+	completed      bool     // whether the client emitted its normal completion event
 }
 
 // gatewayObservedExchange records status and classification for one HTTP
 // request handled at the gateway ingress server.
 type gatewayObservedExchange struct {
-	method       string // HTTP method
-	path         string // URL path
-	status       int    // HTTP response status code
-	isGeneration bool   // true when method is POST on a recognized generation endpoint
+	method       string // HTTP request method
+	path         string // request URL path
+	status       int    // committed HTTP status code
+	isGeneration bool   // whether request targeted a generation POST route
 }
 
 // clientLabGatewayRecorder wraps the Gin gateway handler to observe HTTP status
 // codes for 5xx/settlement assertions and to persist untouched client request
 // captures in record mode.
 type clientLabGatewayRecorder struct {
-	next       http.Handler       // underlying protocolLabRouter Gin engine
-	captureDir string             // destination _incoming directory when non-empty
+	next http.Handler // underlying protocolLabRouter Gin engine
+	// captureDir enables raw client request bundle persistence into the named
+	// _incoming directory when non-empty; empty values disable disk writes.
+	captureDir string             // destination _incoming directory path
 	baseMeta   testkit.CorpusMeta // provenance metadata for written capture bundles
 
-	// mu serializes appends to exchanges, increments of captureTurn, and
-	// captureErrors updates across concurrent client HTTP requests.
-	mu            sync.Mutex                // guards exchanges, captureTurn, and captureErrors
+	// mu serializes concurrent reads and updates of exchanges, captureTurn, and
+	// captureErrors across gateway ServeHTTP goroutines and test summary
+	// inspections after subprocess exit.
+	mu            sync.Mutex                // protects exchanges, captureTurn, and captureErrors
 	exchanges     []gatewayObservedExchange // chronological gateway HTTP exchanges
-	captureTurn   int                       // one-based turn sequence for generation captures
-	captureErrors []string                  // disk capture write failures when record mode is active
+	captureTurn   int                       // one-based turn counter for generation captures
+	captureErrors []string                  // disk capture write failures in record mode
 }
 
 // statusCapturingResponseWriter wraps http.ResponseWriter to track the committed
 // HTTP status code while forwarding Flush and Hijack capabilities.
 type statusCapturingResponseWriter struct {
-	http.ResponseWriter      // underlying HTTP response writer
-	status              int  // committed HTTP status code (defaults to 200)
-	wroteHeader         bool // whether WriteHeader or Write has committed status
+	http.ResponseWriter // underlying HTTP response writer
+
+	// status and wroteHeader record the first HTTP status code committed by
+	// WriteHeader or implicit 200 Write so later calls cannot overwrite it.
+	status      int  // committed HTTP response status code
+	wroteHeader bool // whether status has already been committed
 }
 
 // liveProviderEndpoint holds base URL, credential, and optional model override
@@ -327,13 +339,16 @@ type statusCapturingResponseWriter struct {
 type liveProviderEndpoint struct {
 	baseURL string // live provider base URL
 	apiKey  string // live provider bearer or API key secret
-	model   string // optional upstream model override
+	// model overrides labProviderKindSpec.upstreamModel when non-empty; empty
+	// values retain the default upstream model configured for that provider kind.
+	model string // upstream model override from environment
 }
 
-// TestClientLabConfigTemplatesAndGuards runs without TOKENROUTER_CLIENTLAB=1 on
-// every go test invocation to verify template rendering, pinned package.json
-// versions, Dockerfile container entrypoint rules, live-mode safety rejection,
-// client JSONL parsers, and committed corpus/baseline invariants.
+// TestClientLabConfigTemplatesAndGuards runs on every go test invocation without
+// requiring TOKENROUTER_CLIENTLAB=1. It protects pinned npm versions, template
+// rendering, .dockerignore exclusions, Dockerfile container entrypoint rules,
+// live-mode safety rejection, client JSONL parsers, and committed corpus and
+// baseline invariants.
 func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 	labRoot := resolveClientLabDir(t)
 
@@ -406,6 +421,27 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.Contains(t, dockerfileText, "TOKENROUTER_CLIENTLAB_CONTAINER=1")
 		require.Contains(t, dockerfileText, "ENTRYPOINT")
 		require.Contains(t, dockerfileText, "USER clientlab")
+
+		repoRoot := filepath.Clean(filepath.Join(labRoot, "..", ".."))
+		dockerignoreBytes, err := os.ReadFile(filepath.Join(repoRoot, ".dockerignore"))
+		require.NoError(t, err)
+		var dockerignoreLines []string
+		for line := range strings.SplitSeq(string(dockerignoreBytes), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+				dockerignoreLines = append(dockerignoreLines, trimmed)
+			}
+		}
+		require.Contains(t, dockerignoreLines, "tools/clientlab/node_modules/")
+		require.Contains(t, dockerignoreLines, "backend/internal/protocol/testkit/testdata/corpus/_incoming/")
+
+		routes := buildClientLabRoutes()
+		toolScript, _, _ := buildClientLabScenarioScript(routes[0], clientLabScenarioTool, "tok_guard")
+		require.Len(t, toolScript.Turns, 2)
+		require.NotNil(t, toolScript.Turns[0].Match.HasTools)
+		require.True(t, *toolScript.Turns[0].Match.HasTools)
+		require.False(t, toolScript.Turns[0].Match.MatchesObserved(0, 0, "gpt-5.4", false, []byte(`{"model":"gpt-5.4","input":"title"}`)))
+		require.True(t, toolScript.Turns[0].Match.MatchesObserved(0, 0, "gpt-5.4", true, []byte(`{"model":"gpt-5.4","input":"run","tools":[{"type":"function","name":"exec_command"}]}`)))
 	})
 
 	t.Run("client JSONL event parsers detect tool calls completions and errors", func(t *testing.T) {
@@ -676,8 +712,9 @@ func TestClientLabScenarios(t *testing.T) {
 	testkit.AssertLegacyClientLabBaseline(t, protocolLabBaselineDir, got)
 }
 
-// parseClientLabMode normalizes raw into a known clientLabMode value, defaulting
-// empty strings to clientLabModeScripted. Unrecognized mode names return an error.
+// parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
+// a supported clientLabMode constant. Empty inputs default to
+// clientLabModeScripted, while unrecognized mode names return a descriptive error.
 func parseClientLabMode(raw string) (clientLabMode, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", string(clientLabModeScripted):
@@ -691,9 +728,10 @@ func parseClientLabMode(raw string) (clientLabMode, error) {
 	}
 }
 
-// verifyClientLabLiveContainerGate enforces Section 5.7's safety rule that live
-// mode executes only when TOKENROUTER_CLIENTLAB_CONTAINER=1 is set by
-// tools/clientlab/Dockerfile. Scripted and record modes pass unconditionally.
+// verifyClientLabLiveContainerGate checks Section 5.7's container boundary before
+// live upstream providers can choose shell commands executed by CLI agents.
+// Scripted and record modes return nil immediately, whereas live mode requires
+// TOKENROUTER_CLIENTLAB_CONTAINER=1 from tools/clientlab/Dockerfile.
 func verifyClientLabLiveContainerGate(mode clientLabMode, containerEnv string) error {
 	if mode != clientLabModeLive {
 		return nil
@@ -704,8 +742,9 @@ func verifyClientLabLiveContainerGate(mode clientLabMode, containerEnv string) e
 	return nil
 }
 
-// resolveClientLabDir returns the absolute path to tools/clientlab from this
-// test file's location and fails tb if the directory is missing.
+// resolveClientLabDir resolves the repository's tools/clientlab directory from
+// this test source file's runtime caller path. Missing paths or non-directory
+// entries fail tb immediately before template or binary lookups proceed.
 func resolveClientLabDir(tb testing.TB) string {
 	tb.Helper()
 	_, file, _, ok := runtime.Caller(0)
@@ -747,8 +786,9 @@ func verifyInstalledClientBinaries(tb testing.TB, labRoot string) {
 	}
 }
 
-// clientBinaryPath resolves the platform-specific executable path inside binDir.
-// Windows npm shims append a .cmd extension, while POSIX platforms use bare names.
+// clientBinaryPath joins binDir and name into the platform-specific npm shim
+// executable path. Windows environments append a .cmd suffix, while POSIX
+// platforms return the bare executable name inside binDir.
 func clientBinaryPath(binDir, name string) string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(binDir, name+".cmd")
@@ -1026,8 +1066,8 @@ func generateClientLabMarker(tb testing.TB, mode clientLabMode, routeSlug, scena
 
 // buildClientLabScenarioScript constructs the declarative mockupstream.Script,
 // CLI user prompt, and expected final assistant substring for scenario. Text
-// scenarios emit one assistant reply, whereas tool scenarios emit a shell tool
-// call on Turn 1, a completion reply on Turn 2, and a Default side-channel reply.
+// scenarios emit one assistant reply, whereas tool scenarios require HasTools
+// on Turn 1 so toolless background requests fall through to Script.Default.
 func buildClientLabScenarioScript(route clientLabRoute, scenario, token string) (testkit.Script, string, string) {
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
@@ -1062,11 +1102,12 @@ func buildClientLabScenarioScript(route clientLabRoute, scenario, token string) 
 
 	zeroResults := 0
 	oneResult := 1
+	hasTools := true
 	return testkit.Script{
 		Name: "clientlab_tool",
 		Turns: []testkit.Turn{
 			{
-				Match: testkit.Match{ToolResults: &zeroResults},
+				Match: testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools},
 				Reply: testkit.Reply{Raw: turn1SSE},
 			},
 			{
@@ -1413,9 +1454,9 @@ func prepareClientLabInvocation(
 	}
 }
 
-// renderClientTemplateFile reads tmplPath and applies all placeholder
-// replacements in deterministic lexical key order. Missing or unreadable
-// template files fail tb immediately.
+// renderClientTemplateFile reads the template file at tmplPath and substitutes
+// every placeholder key from replacements in deterministic lexical order.
+// Missing or unreadable template files fail tb immediately before returning.
 func renderClientTemplateFile(tb testing.TB, tmplPath string, replacements map[string]string) string {
 	tb.Helper()
 	raw, err := os.ReadFile(tmplPath)
@@ -1696,8 +1737,9 @@ func (g *clientLabGatewayRecorder) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// summary returns the number of HTTP 5xx responses, HTTP 200 generation
-// responses, and cloned capture error messages observed by g so far.
+// summary acquires g.mu and returns the HTTP 5xx count, HTTP 200 generation
+// turn count, and an independent copy of recorded capture errors. Callers can
+// inspect or mutate captureErrs without racing later ServeHTTP calls.
 func (g *clientLabGatewayRecorder) summary() (gateway5xx int, generation200 int, captureErrs []string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1741,7 +1783,7 @@ func (g *clientLabGatewayRecorder) writeIngressCaptureBundle(turn int, headers h
 
 // WriteHeader records statusCode on the first call before delegating to the
 // underlying http.ResponseWriter. Subsequent calls leave the recorded status
-// unchanged while forwarding to the wrapped writer.
+// unchanged while still forwarding the call to the wrapped writer.
 func (w *statusCapturingResponseWriter) WriteHeader(statusCode int) {
 	if !w.wroteHeader {
 		w.status = statusCode
@@ -1752,7 +1794,7 @@ func (w *statusCapturingResponseWriter) WriteHeader(statusCode int) {
 
 // Write marks HTTP 200 committed when WriteHeader has not been called yet and
 // delegates byte writing to the underlying http.ResponseWriter. Later writes
-// preserve the already committed status code.
+// preserve the already committed status code without overwriting it.
 func (w *statusCapturingResponseWriter) Write(p []byte) (int, error) {
 	if !w.wroteHeader {
 		w.status = http.StatusOK
@@ -1761,21 +1803,25 @@ func (w *statusCapturingResponseWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
-// Flush forwards incremental SSE flushes to the underlying ResponseWriter when
-// http.Flusher is implemented. Writers without Flush support keep default buffering.
+// Flush forwards incremental SSE flushes to the underlying http.ResponseWriter
+// whenever it implements http.Flusher. Writers that do not implement
+// http.Flusher retain their existing buffering behavior without error.
 func (w *statusCapturingResponseWriter) Flush() {
 	if fl, ok := w.ResponseWriter.(http.Flusher); ok {
 		fl.Flush()
 	}
 }
 
-// Hijack forwards raw connection hijacking for WebSocket or truncated stream tests.
+// Hijack delegates raw TCP socket hijacking through http.NewResponseController
+// for WebSocket upgrades or simulated stream disconnects. Underlying writers
+// that do not support hijacking return http.ErrNotSupported.
 func (w *statusCapturingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return http.NewResponseController(w.ResponseWriter).Hijack()
 }
 
-// hasTurn2ToolResultRequest reports whether reqs contains at least one matched
-// non-default turn carrying one or more historical tool results.
+// hasTurn2ToolResultRequest reports whether reqs contains at least one HTTP 200
+// turn carrying one or more historical tool results. Requests served by
+// Script.Default or rejected before 200 completion do not satisfy Turn 2.
 func hasTurn2ToolResultRequest(reqs []mockupstream.RecordedRequest) bool {
 	for _, rec := range reqs {
 		if !rec.UsedDefault && rec.Summary.ToolResults >= 1 && rec.ResponseStatus == http.StatusOK {
@@ -1785,8 +1831,9 @@ func hasTurn2ToolResultRequest(reqs []mockupstream.RecordedRequest) bool {
 	return false
 }
 
-// truncateForDiag trims surrounding whitespace from s and caps its length at
-// maxBytes with a trailing ellipsis. Short strings return trimmed unchanged.
+// truncateForDiag trims leading and trailing whitespace from s and bounds its
+// byte length at maxBytes with an appended ellipsis. Inputs already within
+// maxBytes return the trimmed string unchanged.
 func truncateForDiag(s string, maxBytes int) string {
 	trimmed := strings.TrimSpace(s)
 	// Cap diagnostic snippets so verbose CLI logs stay readable in failure output.
