@@ -50,25 +50,28 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		return nil, err
 	}
 
-	thinkingMode, thinkingBudget, err := decodeThinkingField(raw.Thinking)
+	thinkingMode, thinkingBudget, thinkingExtra, err := decodeThinkingField(raw.Thinking)
 	if err != nil {
 		return nil, err
+	}
+	if len(thinkingExtra) > 0 {
+		topUnknown = insertRawMember(topUnknown, "thinking", thinkingExtra)
 	}
 
-	effort, outFmt, keepOCRaw, err := decodeOutputConfigField(raw.OutputConfig)
+	effort, outFmt, ocExtra, err := decodeOutputConfigField(raw.OutputConfig)
 	if err != nil {
 		return nil, err
 	}
-	if keepOCRaw {
-		topUnknown = insertRawMember(topUnknown, "output_config", raw.OutputConfig)
+	if len(ocExtra) > 0 {
+		topUnknown = insertRawMember(topUnknown, "output_config", ocExtra)
 	}
 
-	metaUserID, keepMetaRaw, err := decodeMetadataField(raw.Metadata)
+	metaUserID, metaExtra, err := decodeMetadataField(raw.Metadata)
 	if err != nil {
 		return nil, err
 	}
-	if keepMetaRaw {
-		topUnknown = insertRawMember(topUnknown, "metadata", raw.Metadata)
+	if len(metaExtra) > 0 {
+		topUnknown = insertRawMember(topUnknown, "metadata", metaExtra)
 	}
 
 	serviceTier, keepSpeedRaw, err := decodeSpeedField(raw.RawSpeed)
@@ -84,9 +87,12 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		return nil, err
 	}
 
-	tc, parallelCalls, err := decodeMessagesToolChoice(raw.ToolChoice)
+	tc, parallelCalls, tcExtra, err := decodeMessagesToolChoice(raw.ToolChoice)
 	if err != nil {
 		return nil, err
+	}
+	if len(tcExtra) > 0 {
+		topUnknown = insertRawMember(topUnknown, "tool_choice", tcExtra)
 	}
 
 	var maxOut *int64
@@ -149,7 +155,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	return req, nil
 }
 
-// DecodeRequest parses an Anthropic Messages JSON request body into a validated ir.Request.
+// DecodeRequest parses an Anthropic Messages JSON request body into a validated
+// ir.Request by delegating directly to the package-level DecodeRequest function.
+// Malformed JSON, duplicate keys, or IR invariant violations return an error.
 func (Codec) DecodeRequest(body []byte) (*ir.Request, error) {
 	return DecodeRequest(body)
 }
@@ -233,51 +241,57 @@ func decodeSystemField(raw jsontext.Value) ([]ir.Part, error) {
 	return out, nil
 }
 
-// decodeThinkingField parses the top-level Messages thinking object into mode
-// and optional positive budget_tokens. Enabled mode requires a positive budget,
-// whereas adaptive and disabled modes reject budget_tokens fields.
-func decodeThinkingField(raw jsontext.Value) (string, *int64, error) {
+// decodeThinkingField parses the top-level Messages thinking object into mode,
+// optional positive budget_tokens, and any unmodeled thinking members such as display.
+// Enabled mode requires a positive budget, whereas adaptive and disabled modes
+// reject budget_tokens fields.
+func decodeThinkingField(raw jsontext.Value) (string, *int64, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	var wt wireThinking
 	if err := unmarshalJSONObject(trimmed, &wt); err != nil {
-		return "", nil, fmt.Errorf("decode thinking: %w", err)
+		return "", nil, nil, fmt.Errorf("decode thinking: %w", err)
+	}
+	extraRaw, err := marshalUnknownMap(wt.Unknown)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("decode thinking extra: %w", err)
 	}
 	switch wt.Type {
 	case "enabled":
 		if wt.BudgetTokens == nil || *wt.BudgetTokens <= 0 {
-			return "", nil, errors.New("decode thinking: enabled mode requires positive budget_tokens")
+			return "", nil, nil, errors.New("decode thinking: enabled mode requires positive budget_tokens")
 		}
 		b := *wt.BudgetTokens
-		return "enabled", &b, nil
+		return "enabled", &b, extraRaw, nil
 	case "adaptive":
 		if wt.BudgetTokens != nil {
-			return "", nil, errors.New("decode thinking: adaptive mode cannot set budget_tokens")
+			return "", nil, nil, errors.New("decode thinking: adaptive mode cannot set budget_tokens")
 		}
-		return "adaptive", nil, nil
+		return "adaptive", nil, extraRaw, nil
 	case "disabled":
 		if wt.BudgetTokens != nil {
-			return "", nil, errors.New("decode thinking: disabled mode cannot set budget_tokens")
+			return "", nil, nil, errors.New("decode thinking: disabled mode cannot set budget_tokens")
 		}
-		return "disabled", nil, nil
+		return "disabled", nil, extraRaw, nil
 	default:
-		return "", nil, fmt.Errorf("decode thinking: unsupported type %q", wt.Type)
+		return "", nil, nil, fmt.Errorf("decode thinking: unsupported type %q", wt.Type)
 	}
 }
 
-// decodeOutputConfigField parses output_config.effort and output_config.format.
-// Objects that specify neither effort nor format return keepRaw=true so vendor
-// output_config extensions survive inside Request.Extra.
-func decodeOutputConfigField(raw jsontext.Value) (string, *ir.OutputFormat, bool, error) {
+// decodeOutputConfigField parses output_config.effort and output_config.format
+// into canonical IR controls and returns any residual unmodeled members as JSON.
+// Empty objects and vendor extensions on output_config or format survive inside
+// Request.Extra while invalid effort labels or non-object schemas return an error.
+func decodeOutputConfigField(raw jsontext.Value) (string, *ir.OutputFormat, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", nil, false, nil
+		return "", nil, nil, nil
 	}
 	var oc wireOutputConfig
 	if err := unmarshalJSONObject(trimmed, &oc); err != nil {
-		return "", nil, false, fmt.Errorf("decode output_config: %w", err)
+		return "", nil, nil, fmt.Errorf("decode output_config: %w", err)
 	}
 
 	var effort string
@@ -287,46 +301,68 @@ func decodeOutputConfigField(raw jsontext.Value) (string, *ir.OutputFormat, bool
 		case "low", "medium", "high", "xhigh", "max", "ultra":
 			effort = lower
 		default:
-			return "", nil, false, fmt.Errorf("decode output_config.effort: unsupported value %q", oc.Effort)
+			return "", nil, nil, fmt.Errorf("decode output_config.effort: unsupported value %q", oc.Effort)
 		}
 	}
 
+	ocUnknown := cloneValueMap(oc.Unknown)
 	var outFmt *ir.OutputFormat
 	if oc.Format != nil {
 		if oc.Format.Type != "json_schema" {
-			return "", nil, false, fmt.Errorf("decode output_config.format: unsupported type %q", oc.Format.Type)
+			return "", nil, nil, fmt.Errorf("decode output_config.format: unsupported type %q", oc.Format.Type)
 		}
 		if !isValidSingleJSONObject(oc.Format.Schema) {
-			return "", nil, false, errors.New("decode output_config.format.schema: must be a valid JSON object")
+			return "", nil, nil, errors.New("decode output_config.format.schema: must be a valid JSON object")
 		}
 		outFmt = &ir.OutputFormat{
 			Kind:   "json_schema",
 			Schema: compactRawJSON(oc.Format.Schema),
 		}
+		if len(oc.Format.Unknown) > 0 {
+			fmtExtra, err := marshalUnknownMap(oc.Format.Unknown)
+			if err != nil {
+				return "", nil, nil, fmt.Errorf("decode output_config.format extra: %w", err)
+			}
+			ocUnknown = insertRawMember(ocUnknown, "format", fmtExtra)
+		}
 	}
 
-	if effort == "" && outFmt == nil {
-		return "", nil, true, nil
+	if len(ocUnknown) > 0 {
+		extraRaw, err := marshalUnknownMap(ocUnknown)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("decode output_config extra: %w", err)
+		}
+		return effort, outFmt, extraRaw, nil
 	}
-	return effort, outFmt, false, nil
+	if effort == "" && outFmt == nil {
+		return "", nil, jsontext.Value("{}"), nil
+	}
+	return effort, outFmt, nil, nil
 }
 
-// decodeMetadataField extracts metadata.user_id into UserID and MetadataUserID.
-// Objects without a non-empty user_id report keepRaw=true so arbitrary metadata
-// entries survive same-protocol round trips inside Request.Extra.
-func decodeMetadataField(raw jsontext.Value) (string, bool, error) {
+// decodeMetadataField extracts metadata.user_id into UserID and MetadataUserID
+// while returning any additional metadata members as compacted JSON bytes.
+// Empty metadata objects return "{}" so round-trip encoding retains metadata:{}.
+func decodeMetadataField(raw jsontext.Value) (string, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", false, nil
+		return "", nil, nil
 	}
 	var parsed wireMetadata
 	if err := unmarshalJSONObject(trimmed, &parsed); err != nil {
-		return "", false, fmt.Errorf("decode metadata: %w", err)
+		return "", nil, fmt.Errorf("decode metadata: %w", err)
+	}
+	if len(parsed.Unknown) > 0 {
+		extraRaw, err := marshalUnknownMap(parsed.Unknown)
+		if err != nil {
+			return "", nil, fmt.Errorf("decode metadata extra: %w", err)
+		}
+		return parsed.UserID, extraRaw, nil
 	}
 	if parsed.UserID != "" {
-		return parsed.UserID, false, nil
+		return parsed.UserID, nil, nil
 	}
-	return "", true, nil
+	return "", jsontext.Value("{}"), nil
 }
 
 // decodeSpeedField maps speed="fast" onto ServiceTier="priority" for cross-protocol
@@ -411,17 +447,22 @@ func decodeMessagesTools(rawTools []jsontext.Value) ([]ir.Tool, error) {
 	return out, nil
 }
 
-// decodeMessagesToolChoice parses tool_choice into an ir.ToolChoice and an
-// inverted ParallelToolCalls pointer derived from disable_parallel_tool_use.
-// Absent or null values return (nil, nil, nil), while unsupported types error.
-func decodeMessagesToolChoice(raw jsontext.Value) (*ir.ToolChoice, *bool, error) {
+// decodeMessagesToolChoice parses tool_choice into an ir.ToolChoice, an
+// inverted ParallelToolCalls pointer derived from disable_parallel_tool_use,
+// and any unmodeled tool_choice members. Absent or null values return nils,
+// while unsupported types or blank tool names return an error.
+func decodeMessagesToolChoice(raw jsontext.Value) (*ir.ToolChoice, *bool, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	var wt wireToolChoice
 	if err := unmarshalJSONObject(trimmed, &wt); err != nil {
-		return nil, nil, fmt.Errorf("decode tool_choice: %w", err)
+		return nil, nil, nil, fmt.Errorf("decode tool_choice: %w", err)
+	}
+	extraRaw, err := marshalUnknownMap(wt.Unknown)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("decode tool_choice extra: %w", err)
 	}
 
 	var tc *ir.ToolChoice
@@ -434,14 +475,14 @@ func decodeMessagesToolChoice(raw jsontext.Value) (*ir.ToolChoice, *bool, error)
 		tc = &ir.ToolChoice{Mode: ir.ToolChoiceNone}
 	case "tool":
 		if strings.TrimSpace(wt.Name) == "" {
-			return nil, nil, errors.New("decode tool_choice: type \"tool\" requires non-empty name")
+			return nil, nil, nil, errors.New("decode tool_choice: type \"tool\" requires non-empty name")
 		}
 		tc = &ir.ToolChoice{
 			Mode: ir.ToolChoiceTool,
 			Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: wt.Name},
 		}
 	default:
-		return nil, nil, fmt.Errorf("decode tool_choice: unsupported type %q", wt.Type)
+		return nil, nil, nil, fmt.Errorf("decode tool_choice: unsupported type %q", wt.Type)
 	}
 
 	var parallel *bool
@@ -449,7 +490,7 @@ func decodeMessagesToolChoice(raw jsontext.Value) (*ir.ToolChoice, *bool, error)
 		allow := !*wt.DisableParallelToolUse
 		parallel = &allow
 	}
-	return tc, parallel, nil
+	return tc, parallel, extraRaw, nil
 }
 
 // decodeInboundMessage converts one wireInboundMessage into one or more
@@ -887,8 +928,9 @@ func decodeToolResultBlock(trimmed []byte) (ir.Part, bool, error) {
 }
 
 // decodeToolResultInnerBlock parses one nested text, image, or document block
-// inside tool_result.content[]. Unsupported inner block types return an error
-// so decoded ToolResult.Content always satisfies ir.Validate.
+// inside a tool_result content array. Empty placeholder text blocks return
+// keep=false, while unsupported inner block types return an error so decoded
+// ToolResult.Content slices always satisfy ir.Validate.
 func decodeToolResultInnerBlock(raw jsontext.Value) (ir.Part, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	var probe wireTypeProbe

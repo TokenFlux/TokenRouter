@@ -78,7 +78,9 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	return resp, nil
 }
 
-// DecodeResponse parses a non-streaming Anthropic Messages JSON response body.
+// DecodeResponse parses a non-streaming Anthropic Messages JSON response body
+// into a validated ir.Response by delegating to the package-level DecodeResponse.
+// Malformed JSON, duplicate object keys, or upstream error bodies return an error.
 func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
 	return DecodeResponse(body)
 }
@@ -432,7 +434,9 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 	return encoded, losses, nil
 }
 
-// EncodeResponse serializes resp into deterministic Anthropic Messages JSON bytes.
+// EncodeResponse serializes resp into deterministic Anthropic Messages JSON
+// bytes using view for client model presentation and missing ID synthesis.
+// Nil responses return an error while dropped or lowered fields return Loss entries.
 func (Codec) EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error) {
 	return EncodeResponse(resp, view)
 }

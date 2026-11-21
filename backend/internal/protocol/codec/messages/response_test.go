@@ -15,6 +15,7 @@ import (
 // TestResponseDecodeAndEncodeRoundTrip verifies buffered Messages response
 // decoding and encoding across thinking, redacted_thinking, server_tool_use
 // OpaqueItems, citations, missing call IDs, and same-origin Extra fields.
+// Encoded output must retain client model overrides and pass VerifyEssence.
 func TestResponseDecodeAndEncodeRoundTrip(t *testing.T) {
 	_, _, err := EncodeResponse(nil, ir.ClientView{})
 	require.Error(t, err)

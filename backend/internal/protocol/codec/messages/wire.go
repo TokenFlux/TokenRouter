@@ -20,13 +20,13 @@ import (
 // unexported inside this package isolates Anthropic block shapes, cache_control
 // wrappers, and SSE frame envelopes from ir and cross-protocol callers.
 //
-// Wire structs backed by an IR Extra container (requests, responses, messages,
-// content blocks, tool declarations, cache_control directives, and citations)
-// embed a map[string]jsontext.Value fallback tagged with json:",embed" so
-// unmodeled vendor extensions survive same-protocol round trips without float64
-// rounding or HTML escaping, whereas sub-objects without IR Extra fields decode
-// only their modeled Anthropic members. Request and response decoders tolerate
-// invalid UTF-8 inside JSON strings while keeping json/v2 duplicate-key
+// Wire structs backed by IR Extra containers (requests, responses, messages,
+// content blocks, tool declarations, cache_control directives, citations, and
+// top-level request sub-objects such as thinking, output_config, metadata, and
+// tool_choice) embed a map[string]jsontext.Value fallback tagged with
+// json:",embed" so unmodeled vendor extensions survive same-protocol round trips
+// without float64 rounding or HTML escaping. Request and response decoders
+// tolerate invalid UTF-8 inside JSON strings while keeping json/v2 duplicate-key
 // rejection enabled across every nested object.
 
 const (
@@ -90,30 +90,34 @@ type wireOutRequest struct {
 
 // wireThinking represents the top-level thinking configuration on a Messages request.
 type wireThinking struct {
-	Type         string `json:"type"`                   // "enabled", "adaptive", or "disabled"
-	BudgetTokens *int64 `json:"budget_tokens,omitzero"` // positive token budget when enabled
+	Type         string                    `json:"type"`                   // "enabled", "adaptive", or "disabled"
+	BudgetTokens *int64                    `json:"budget_tokens,omitzero"` // positive token budget when enabled
+	Unknown      map[string]jsontext.Value `json:",embed"`                 // unmodeled thinking fields such as display
 }
 
 // wireOutputConfig represents effort and structured format controls inside output_config.
 type wireOutputConfig struct {
-	Effort string            `json:"effort,omitzero"` // "low", "medium", "high", "xhigh", or "max"
-	Format *wireOutputFormat `json:"format,omitzero"` // optional json_schema output format
+	Effort  string                    `json:"effort,omitzero"` // "low", "medium", "high", "xhigh", or "max"
+	Format  *wireOutputFormat         `json:"format,omitzero"` // optional json_schema output format
+	Unknown map[string]jsontext.Value `json:",embed"`          // unmodeled output_config fields
 }
 
 // wireOutputFormat represents the nested output_config.format structured output specification.
 type wireOutputFormat struct {
-	Type   string         `json:"type"`            // "json_schema"
-	Schema jsontext.Value `json:"schema,omitzero"` // raw JSON Schema object
+	Type    string                    `json:"type"`            // fixed "json_schema" format discriminator
+	Schema  jsontext.Value            `json:"schema,omitzero"` // raw JSON Schema object
+	Unknown map[string]jsontext.Value `json:",embed"`          // unmodeled output_config.format fields
 }
 
 // wireMetadata represents the top-level metadata object carrying user_id on Messages requests.
 type wireMetadata struct {
-	UserID string `json:"user_id,omitzero"` // caller end-user or device/session identifier
+	UserID  string                    `json:"user_id,omitzero"` // caller end-user or device/session identifier
+	Unknown map[string]jsontext.Value `json:",embed"`           // unmodeled metadata entries
 }
 
-// wireCacheControl represents an Anthropic cache_control breakpoint object.
+// wireCacheControl represents an Anthropic prompt-cache breakpoint directive object.
 type wireCacheControl struct {
-	Type    string                    `json:"type"`         // "ephemeral"
+	Type    string                    `json:"type"`         // fixed "ephemeral" cache type
 	TTL     string                    `json:"ttl,omitzero"` // optional "", "5m", or "1h" lifetime
 	Unknown map[string]jsontext.Value `json:",embed"`       // unmodeled cache_control members
 }
@@ -223,9 +227,10 @@ type wireToolWrite struct {
 
 // wireToolChoice decodes or serializes the Messages tool_choice selector object.
 type wireToolChoice struct {
-	Type                   string `json:"type"`                               // "auto", "any", "tool", or "none"
-	Name                   string `json:"name,omitzero"`                      // target tool name when type is "tool"
-	DisableParallelToolUse *bool  `json:"disable_parallel_tool_use,omitzero"` // inverted ParallelToolCalls flag
+	Type                   string                    `json:"type"`                               // "auto", "any", "tool", or "none"
+	Name                   string                    `json:"name,omitzero"`                      // target tool name when type is "tool"
+	DisableParallelToolUse *bool                     `json:"disable_parallel_tool_use,omitzero"` // inverted ParallelToolCalls flag
+	Unknown                map[string]jsontext.Value `json:",embed"`                             // unmodeled tool_choice fields
 }
 
 // wireCitation decodes one citation entry attached to a response text block or citations_delta.
@@ -240,7 +245,7 @@ type wireCitation struct {
 
 // wireResponseTextBlock decodes a "text" block on a buffered Messages response or stream start.
 type wireResponseTextBlock struct {
-	Type         string                    `json:"type"`                   // "text"
+	Type         string                    `json:"type"`                   // fixed "text" block discriminator
 	Text         string                    `json:"text"`                   // visible assistant text payload
 	Citations    []wireCitation            `json:"citations,omitzero"`     // structured grounding citations
 	CacheControl *wireCacheControl         `json:"cache_control,omitzero"` // optional prompt cache breakpoint
@@ -251,7 +256,7 @@ type wireResponseTextBlock struct {
 type wireResponse struct {
 	ID           string                    `json:"id"`                     // response message identifier
 	Type         string                    `json:"type"`                   // "message" or "error"
-	Role         string                    `json:"role,omitzero"`          // "assistant"
+	Role         string                    `json:"role,omitzero"`          // fixed "assistant" speaker role
 	Model        string                    `json:"model,omitzero"`         // upstream model identifier
 	Content      []jsontext.Value          `json:"content,omitzero"`       // ordered assistant content blocks
 	StopReason   *string                   `json:"stop_reason,omitzero"`   // completion stop reason or null
@@ -264,8 +269,8 @@ type wireResponse struct {
 // wireResponseWrite serializes an outgoing non-streaming Anthropic Messages JSON response.
 type wireResponseWrite struct {
 	ID           string                    `json:"id"`            // client-facing message identifier
-	Type         string                    `json:"type"`          // "message"
-	Role         string                    `json:"role"`          // "assistant"
+	Type         string                    `json:"type"`          // fixed "message" response discriminator
+	Role         string                    `json:"role"`          // fixed "assistant" speaker role
 	Model        string                    `json:"model"`         // presented client model identifier
 	Content      []jsontext.Value          `json:"content"`       // ordered assistant content blocks
 	StopReason   *string                   `json:"stop_reason"`   // non-null stop reason on completed reply
@@ -276,7 +281,7 @@ type wireResponseWrite struct {
 
 // wireStreamEvent decodes one incoming Anthropic Messages SSE event JSON object.
 type wireStreamEvent struct {
-	Type         string            `json:"type,omitzero"`          // event discriminator
+	Type         string            `json:"type,omitzero"`          // SSE event type discriminator
 	Message      *wireMessageStart `json:"message,omitzero"`       // envelope payload on message_start
 	Index        *int              `json:"index,omitzero"`         // zero-based block index on block events
 	ContentBlock jsontext.Value    `json:"content_block,omitzero"` // initial block object on content_block_start
@@ -306,15 +311,15 @@ type wireStreamDelta struct {
 
 // wireMessageStartWrite serializes a client-facing message_start SSE frame payload.
 type wireMessageStartWrite struct {
-	Type    string                    `json:"type"`    // "message_start"
+	Type    string                    `json:"type"`    // fixed "message_start" event discriminator
 	Message wireMessageStartBodyWrite `json:"message"` // initial assistant message envelope
 }
 
 // wireMessageStartBodyWrite serializes the nested message object inside message_start.
 type wireMessageStartBodyWrite struct {
 	ID           string           `json:"id"`            // response message identifier
-	Type         string           `json:"type"`          // "message"
-	Role         string           `json:"role"`          // "assistant"
+	Type         string           `json:"type"`          // fixed "message" envelope discriminator
+	Role         string           `json:"role"`          // fixed "assistant" speaker role
 	Model        string           `json:"model"`         // presented client model identifier
 	Content      []jsontext.Value `json:"content"`       // empty array [] on message_start
 	StopReason   *string          `json:"stop_reason"`   // explicit null on message_start
@@ -322,16 +327,16 @@ type wireMessageStartBodyWrite struct {
 	Usage        wireUsageWrite   `json:"usage"`         // initial usage counters and optional speed
 }
 
-// wireContentBlockStartWrite serializes a content_block_start SSE frame payload.
+// wireContentBlockStartWrite serializes a client-facing content_block_start SSE frame payload.
 type wireContentBlockStartWrite struct {
-	Type         string         `json:"type"`          // "content_block_start"
+	Type         string         `json:"type"`          // fixed "content_block_start" event discriminator
 	Index        int            `json:"index"`         // contiguous zero-based block index
 	ContentBlock jsontext.Value `json:"content_block"` // serialized initial content block object
 }
 
-// wireContentBlockDeltaWrite serializes a content_block_delta SSE frame payload.
+// wireContentBlockDeltaWrite serializes a client-facing content_block_delta SSE frame payload.
 type wireContentBlockDeltaWrite struct {
-	Type  string         `json:"type"`  // "content_block_delta"
+	Type  string         `json:"type"`  // fixed "content_block_delta" event discriminator
 	Index int            `json:"index"` // open content block index
 	Delta wireDeltaWrite `json:"delta"` // typed incremental fragment
 }
@@ -345,20 +350,20 @@ type wireDeltaWrite struct {
 	PartialJSON *string `json:"partial_json,omitzero"` // present on input_json_delta
 }
 
-// wireContentBlockStopWrite serializes a content_block_stop SSE frame payload.
+// wireContentBlockStopWrite serializes a client-facing content_block_stop SSE frame payload.
 type wireContentBlockStopWrite struct {
-	Type  string `json:"type"`  // "content_block_stop"
+	Type  string `json:"type"`  // fixed "content_block_stop" event discriminator
 	Index int    `json:"index"` // closed content block index
 }
 
-// wireMessageDeltaWrite serializes a message_delta SSE frame payload.
+// wireMessageDeltaWrite serializes a client-facing message_delta SSE frame payload.
 type wireMessageDeltaWrite struct {
-	Type  string                    `json:"type"`  // "message_delta"
+	Type  string                    `json:"type"`  // fixed "message_delta" event discriminator
 	Delta wireMessageDeltaBodyWrite `json:"delta"` // terminal stop_reason and stop_sequence
 	Usage wireUsageWrite            `json:"usage"` // cumulative token usage snapshot
 }
 
-// wireMessageDeltaBodyWrite serializes stop_reason and stop_sequence on message_delta.
+// wireMessageDeltaBodyWrite serializes terminal stop_reason and stop_sequence fields on message_delta.
 type wireMessageDeltaBodyWrite struct {
 	StopReason   string  `json:"stop_reason"`   // non-empty Messages stop_reason
 	StopSequence *string `json:"stop_sequence"` // matched stop sequence or explicit null
@@ -366,7 +371,7 @@ type wireMessageDeltaBodyWrite struct {
 
 // wireMessageStopWrite serializes the terminal message_stop SSE frame payload.
 type wireMessageStopWrite struct {
-	Type string `json:"type"` // "message_stop"
+	Type string `json:"type"` // fixed "message_stop" event discriminator
 }
 
 // wireTypeProbe extracts only the string "type" discriminator from a raw JSON object.
@@ -507,7 +512,8 @@ func replaceJSONObjectMember(rawObj jsontext.Value, key string, newVal jsontext.
 }
 
 // cloneValueMap returns a shallow map copy of src so callers can delete or add
-// keys without mutating decoded Unknown maps. Empty maps return nil.
+// keys without mutating decoded Unknown maps. Empty or nil maps return nil so
+// structs without extensions avoid allocating empty map headers.
 func cloneValueMap(src map[string]jsontext.Value) map[string]jsontext.Value {
 	if len(src) == 0 {
 		return nil
@@ -518,13 +524,62 @@ func cloneValueMap(src map[string]jsontext.Value) map[string]jsontext.Value {
 }
 
 // insertRawMember writes a compacted copy of raw under key in dst and returns
-// the resulting map. Nil destination maps are allocated automatically.
+// the updated map. Nil destination maps are allocated automatically so callers
+// can chain insertions without pre-allocating an Unknown map.
 func insertRawMember(dst map[string]jsontext.Value, key string, raw jsontext.Value) map[string]jsontext.Value {
 	if dst == nil {
 		dst = make(map[string]jsontext.Value, 1)
 	}
 	dst[key] = compactRawJSON(raw)
 	return dst
+}
+
+// marshalUnknownMap serializes a non-empty unknown-member map into deterministic
+// JSON object bytes for storage in Request.Extra. Empty or nil maps return (nil, nil)
+// so modeled sub-objects without extra fields leave Request.Extra untouched.
+func marshalUnknownMap(m map[string]jsontext.Value) (jsontext.Value, error) {
+	if len(m) == 0 {
+		return nil, nil
+	}
+	normalized := make(map[string]jsontext.Value, len(m))
+	for k, v := range m {
+		normalized[k] = compactRawJSON(v)
+	}
+	raw, err := marshalDeterministic(normalized)
+	if err != nil {
+		return nil, err
+	}
+	return jsontext.Value(raw), nil
+}
+
+// extractSubObjectUnknown parses a preserved JSON object stored under key in
+// topUnknown and deletes modeled stripKeys from the resulting map. Missing keys,
+// non-object values, or maps left empty after stripping return nil.
+func extractSubObjectUnknown(
+	topUnknown map[string]jsontext.Value,
+	key string,
+	stripKeys ...string,
+) map[string]jsontext.Value {
+	if len(topUnknown) == 0 {
+		return nil
+	}
+	raw, ok := topUnknown[key]
+	if !ok {
+		return nil
+	}
+	var parsed map[string]jsontext.Value
+	// Ignore non-object values in topUnknown[key] so scalar vendor overrides
+	// cannot corrupt typed sub-object serialization.
+	if unmarshalJSONObject(raw, &parsed) != nil || len(parsed) == 0 {
+		return nil
+	}
+	for _, sk := range stripKeys {
+		delete(parsed, sk)
+	}
+	if len(parsed) == 0 {
+		return nil
+	}
+	return parsed
 }
 
 // toExtra wraps unknown JSON object members decoded from an Anthropic Messages
@@ -589,8 +644,8 @@ func decodeCacheControl(cc *wireCacheControl) (*ir.CacheMark, error) {
 }
 
 // encodeCacheControl converts an optional ir.CacheMark back into a Messages
-// wireCacheControl object. Nil marks return nil, while foreign CacheMark.Extra
-// maps record LossExtraDropped at path.
+// wireCacheControl object with type="ephemeral". Nil marks return nil, while
+// foreign CacheMark.Extra maps are omitted and record LossExtraDropped at path.
 func encodeCacheControl(mark *ir.CacheMark, path string, losses *[]ir.Loss) *wireCacheControl {
 	if mark == nil {
 		return nil
@@ -602,8 +657,9 @@ func encodeCacheControl(mark *ir.CacheMark, path string, losses *[]ir.Loss) *wir
 	}
 }
 
-// cloneCacheMarkPtr returns an independent copy of mark with cloned Extra
-// members, or nil when mark is nil.
+// cloneCacheMarkPtr returns an independent heap copy of mark with deep-cloned
+// Extra members so stream start and end events never share mutable map state.
+// Nil input pointers return nil.
 func cloneCacheMarkPtr(mark *ir.CacheMark) *ir.CacheMark {
 	if mark == nil {
 		return nil

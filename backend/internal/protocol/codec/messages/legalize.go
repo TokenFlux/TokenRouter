@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -62,6 +63,8 @@ type trackedToolCallCandidate struct {
 // trackedToolResultSlot holds one split tool_result item during pairing resolution.
 type trackedToolResultSlot struct {
 	partPath   string                    // original IR path of the PartToolResult
+	msgPath    string                    // original IR path of owning RoleTool message
+	stageIdx   int                       // index inside stages slice for order preservation
 	msgUnknown map[string]jsontext.Value // preserved Extra from owning RoleTool message
 	part       ir.Part                   // source PartToolResult including Cache and Extra
 	result     ir.ToolResult             // cloned tool result payload
@@ -179,6 +182,8 @@ func legalizeRequestMessages(
 				}
 				slot := &trackedToolResultSlot{
 					partPath:   pPath,
+					msgPath:    mPath,
+					stageIdx:   len(stages),
 					msgUnknown: slotMsgUnknown,
 					part:       p,
 					result:     *p.Clone().Result,
@@ -281,8 +286,9 @@ func collectCandidateCallIDs(items []stageAssistantItem) map[string]bool {
 	return seen
 }
 
-// mergeUnknownMaps copies entries from extra into base without overwriting keys
-// already present on base. When both maps are empty, it returns nil.
+// mergeUnknownMaps returns a new map combining entries from base and extra
+// while keeping base values whenever duplicate keys appear. When both input
+// maps are empty, it returns nil without allocating a destination map.
 func mergeUnknownMaps(base, extra map[string]jsontext.Value) map[string]jsontext.Value {
 	if len(extra) == 0 {
 		return base
@@ -299,6 +305,24 @@ func mergeUnknownMaps(base, extra map[string]jsontext.Value) map[string]jsontext
 	return merged
 }
 
+// recordDroppedEmptyTextLosses records cache, Extra, and empty-placeholder
+// losses when an empty PartText or PartRefusal is omitted under MSG-EMPTY-TEXT.
+// Recording metadata losses before LossClientMarkerDropped keeps VerifyEssence
+// slot tombstoning aligned with original IR part coordinates.
+func recordDroppedEmptyTextLosses(p ir.Part, path string, losses *[]ir.Loss) {
+	if p.Cache != nil {
+		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
+	}
+	if !p.Extra.IsZero() {
+		*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: path})
+	}
+	*losses = append(*losses, ir.Loss{
+		Kind:   ir.LossClientMarkerDropped,
+		Path:   path,
+		Detail: "empty_text",
+	})
+}
+
 // encodeSystemPart serializes one Part from req.System into a Messages system
 // block. Empty text parts without content and unsupported media or foreign
 // opaque items return ok=false after recording any incurred Loss entries.
@@ -313,11 +337,8 @@ func encodeSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value
 	case ir.PartText:
 		if p.Text == "" {
 			// Drop empty system text blocks because Anthropic rejects empty system
-			// text entries, and report any attached cache mark as dropped.
-			if p.Cache != nil {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
-			}
-			_ = restoreOrDropExtra(p.Extra, path, losses)
+			// text entries, and report cache, Extra, and placeholder drops.
+			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
 		}
 		raw, err := marshalDeterministic(wireTextBlock{
@@ -368,14 +389,14 @@ func encodeRelocatedSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsont
 	}
 	switch p.Kind {
 	case ir.PartText, ir.PartRefusal:
-		cache := encodeCacheControl(p.Cache, path+".cache", losses)
-		unknown := restoreOrDropExtra(p.Extra, path, losses)
 		if p.Text == "" {
-			if cache != nil {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
-			}
+			// Omit empty relocated system text blocks and record cache, Extra,
+			// and placeholder losses so MSG-EMPTY-TEXT and Law Q4 both hold.
+			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
 		}
+		cache := encodeCacheControl(p.Cache, path+".cache", losses)
+		unknown := restoreOrDropExtra(p.Extra, path, losses)
 		raw, err := marshalDeterministic(wireTextBlock{
 			Type:         "text",
 			Text:         p.Text,
@@ -524,7 +545,8 @@ func prepareMessagesToolCall(
 	}, true, nil
 }
 
-// isValidMessagesToolName reports whether name matches ^[a-zA-Z0-9_-]{1,maxLen}$.
+// isValidMessagesToolName reports whether name is non-empty, fits within maxLen
+// bytes, and contains only ASCII letters, digits, underscores, or hyphens.
 func isValidMessagesToolName(name string, maxLen int) bool {
 	if name == "" || len(name) > maxLen {
 		return false
@@ -544,10 +566,9 @@ func isValidMessagesToolName(name string, maxLen int) bool {
 // tool_result slots and serializes surviving turns into alternating user and
 // assistant wireOutMessage entries. Empty turns after pruning are omitted.
 //
-// Unanswered assistant calls and unclaimed orphan tool_result items record
-// LossToolPairingRepaired, while paired tool_result blocks merge ahead of
-// ordinary user content in the immediately following user message so Anthropic's
-// strict adjacency and block-order invariants always hold.
+// Paired tool_result blocks retain their original message appearance order
+// rather than reordering to match assistant tool_use declarations, and pulling a
+// tool_result ahead of an intervening non-empty turn records LossPartsReordered.
 func pairAndSerializeStages(
 	stages []stageTurn,
 	dialect ir.Dialect,
@@ -555,7 +576,7 @@ func pairAndSerializeStages(
 ) ([]wireOutMessage, error) {
 	type resolvedAssistant struct {
 		keptByID map[string]bool          // CallIDs with matched tool_result slots
-		replies  []*trackedToolResultSlot // matched replies in assistant call order
+		replies  []*trackedToolResultSlot // matched replies in source appearance order
 	}
 	resolved := make(map[int]resolvedAssistant)
 
@@ -579,6 +600,17 @@ func pairAndSerializeStages(
 			ra.keptByID[item.cand.callID] = true
 			ra.replies = append(ra.replies, matched)
 		}
+		// Keep paired tool_result items in their original stage appearance order
+		// so parallel out-of-order tool results round-trip without silent mutation.
+		slices.SortFunc(ra.replies, func(a, b *trackedToolResultSlot) int {
+			if a.stageIdx < b.stageIdx {
+				return -1
+			}
+			if a.stageIdx > b.stageIdx {
+				return 1
+			}
+			return 0
+		})
 		resolved[i] = ra
 	}
 
@@ -595,6 +627,28 @@ func pairAndSerializeStages(
 		}
 	}
 
+	stageBlocks := make([][]serializedBlock, len(stages))
+	stageReordered := make([]bool, len(stages))
+	for i := range stages {
+		st := stages[i]
+		switch st.role {
+		case ir.RoleAssistant:
+			ra := resolved[i]
+			asstBlocks, reordered, err := serializeAssistantTurnBlocks(st, ra.keptByID, len(ra.replies) > 0, dialect, losses)
+			if err != nil {
+				return nil, err
+			}
+			stageBlocks[i] = asstBlocks
+			stageReordered[i] = reordered
+		case ir.RoleUser:
+			uBlocks, err := serializeUserTurnBlocks(st.userParts, losses)
+			if err != nil {
+				return nil, err
+			}
+			stageBlocks[i] = uBlocks
+		}
+	}
+
 	var staged []stagedWireMessage
 	for i := range stages {
 		st := stages[i]
@@ -604,10 +658,7 @@ func pairAndSerializeStages(
 
 		case ir.RoleAssistant:
 			ra := resolved[i]
-			asstBlocks, reordered, err := serializeAssistantTurnBlocks(st, ra.keptByID, len(ra.replies) > 0, dialect, losses)
-			if err != nil {
-				return nil, err
-			}
+			asstBlocks := stageBlocks[i]
 			if len(asstBlocks) == 0 && len(ra.replies) == 0 {
 				continue
 			}
@@ -617,12 +668,14 @@ func pairAndSerializeStages(
 					msgPath:   st.firstMsgPath,
 					blocks:    asstBlocks,
 					unknown:   st.unknown,
-					reordered: reordered,
+					reordered: stageReordered[i],
 				}, losses)
 			}
 			if len(ra.replies) > 0 {
 				var resBlocks []serializedBlock
 				var replyMsgUnknown map[string]jsontext.Value
+				movedAcrossTurn := false
+				reorderedRecorded := make(map[string]bool)
 				for rIdx, reply := range ra.replies {
 					blk, err := serializeToolResultSlot(reply, losses)
 					if err != nil {
@@ -634,19 +687,34 @@ func pairAndSerializeStages(
 						origOrder: rIdx,
 					})
 					replyMsgUnknown = mergeUnknownMaps(replyMsgUnknown, reply.msgUnknown)
+
+					// Report LossPartsReordered whenever a paired tool_result had to
+					// move ahead of an intervening non-empty user or assistant turn.
+					for k := i + 1; k < reply.stageIdx; k++ {
+						if len(stageBlocks[k]) > 0 {
+							movedAcrossTurn = true
+							if reply.msgPath != "" && !reorderedRecorded[reply.msgPath] {
+								reorderedRecorded[reply.msgPath] = true
+								*losses = append(*losses, ir.Loss{
+									Kind: ir.LossPartsReordered,
+									Path: reply.msgPath,
+								})
+							}
+							break
+						}
+					}
 				}
 				appendOrMergeStagedMessage(&staged, stagedWireMessage{
-					role:    "user",
-					blocks:  resBlocks,
-					unknown: replyMsgUnknown,
+					role:      "user",
+					msgPath:   ra.replies[0].msgPath,
+					blocks:    resBlocks,
+					unknown:   replyMsgUnknown,
+					reordered: movedAcrossTurn,
 				}, losses)
 			}
 
 		case ir.RoleUser:
-			uBlocks, err := serializeUserTurnBlocks(st.userParts, losses)
-			if err != nil {
-				return nil, err
-			}
+			uBlocks := stageBlocks[i]
 			if len(uBlocks) == 0 {
 				continue
 			}
@@ -860,14 +928,14 @@ func serializeAssistantTurnBlocks(
 			if len(p.Annotations) > 0 {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: tp.path})
 			}
-			cache := encodeCacheControl(p.Cache, tp.path+".cache", losses)
-			unknown := restoreOrDropExtra(p.Extra, tp.path, losses)
 			if p.Text == "" {
-				if cache != nil {
-					*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: tp.path})
-				}
+				// Omit empty assistant text blocks and report cache, Extra, and
+				// placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
+				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
 			}
+			cache := encodeCacheControl(p.Cache, tp.path+".cache", losses)
+			unknown := restoreOrDropExtra(p.Extra, tp.path, losses)
 			raw, err := marshalDeterministic(wireTextBlock{
 				Type:         "text",
 				Text:         p.Text,
@@ -993,14 +1061,14 @@ func serializeUserTurnBlocks(parts []trackedReqPart, losses *[]ir.Loss) ([]seria
 
 		switch p.Kind {
 		case ir.PartText, ir.PartRefusal:
-			cache := encodeCacheControl(p.Cache, tp.path+".cache", losses)
-			unknown := restoreOrDropExtra(p.Extra, tp.path, losses)
 			if p.Text == "" {
-				if cache != nil {
-					*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: tp.path})
-				}
+				// Omit empty user text blocks and report cache, Extra, and
+				// placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
+				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
 			}
+			cache := encodeCacheControl(p.Cache, tp.path+".cache", losses)
+			unknown := restoreOrDropExtra(p.Extra, tp.path, losses)
 			raw, err := marshalDeterministic(wireTextBlock{
 				Type:         "text",
 				Text:         p.Text,
@@ -1176,15 +1244,15 @@ func serializeToolResultSlot(slot *trackedToolResultSlot, losses *[]ir.Loss) (js
 
 		switch child.Kind {
 		case ir.PartText:
-			cCache := encodeCacheControl(child.Cache, cPath+".cache", losses)
-			cUnknown := restoreOrDropExtra(child.Extra, cPath, losses)
 			if child.Text == "" {
-				if cCache != nil {
-					*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: cPath})
-				}
+				// Omit empty nested tool_result text blocks and report cache, Extra,
+				// and placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
+				recordDroppedEmptyTextLosses(child, cPath, losses)
 				plainCandidate = false
 				continue
 			}
+			cCache := encodeCacheControl(child.Cache, cPath+".cache", losses)
+			cUnknown := restoreOrDropExtra(child.Extra, cPath, losses)
 			if cCache != nil || len(cUnknown) > 0 {
 				plainCandidate = false
 			}

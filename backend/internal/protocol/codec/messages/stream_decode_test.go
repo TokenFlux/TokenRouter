@@ -173,6 +173,53 @@ func TestStreamDecoderRejectsInvalidOrDuplicateKeyToolArgumentsOnNormalFinish(t 
 	}
 }
 
+// TestStreamDecoderEmptyTextBlockMatchesBufferedResponseLawS2 compares buffered
+// and streaming Messages replies that carry an empty unannotated text block
+// alongside a populated text block. StreamDecoder must omit unpopulated empty
+// text blocks so ir.Accumulate matches DecodeResponse under Law S2 while still
+// opening deferred text blocks lazily when citations_delta arrives.
+func TestStreamDecoderEmptyTextBlockMatchesBufferedResponseLawS2(t *testing.T) {
+	bufferedJSON := []byte(`{"id":"msg_s2_emp","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":""},{"type":"text","text":"Visible reply."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":4}}`)
+	streamSSE := []byte(
+		`data: {"type":"message_start","message":{"id":"msg_s2_emp","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":1}}}` + "\n\n" +
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n" +
+			`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+			`data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}` + "\n\n" +
+			`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Visible reply."}}` + "\n\n" +
+			`data: {"type":"content_block_stop","index":1}` + "\n\n" +
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":4}}` + "\n\n" +
+			`data: {"type":"message_stop"}` + "\n\n",
+	)
+
+	bufferedResp, err := DecodeResponse(bufferedJSON)
+	require.NoError(t, err)
+
+	events := decodeFullSSEStream(t, streamSSE)
+	require.NoError(t, ir.ValidateStream(events))
+	foldedResp, err := ir.Accumulate(events)
+	require.NoError(t, err)
+
+	require.Equal(t, bufferedResp, foldedResp)
+	require.Len(t, foldedResp.Parts, 1)
+	require.Equal(t, "Visible reply.", foldedResp.Parts[0].Text)
+
+	// Deferred empty text block receiving citations_delta opens lazily and preserves the citation.
+	citationOnlySSE := []byte(
+		`data: {"type":"message_start","message":{"id":"msg_cit_only","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[]}}` + "\n\n" +
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n" +
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"https://go.dev"}}}` + "\n\n" +
+			`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":5,"output_tokens":1}}` + "\n\n" +
+			`data: {"type":"message_stop"}` + "\n\n",
+	)
+	citEvents := decodeFullSSEStream(t, citationOnlySSE)
+	require.NoError(t, ir.ValidateStream(citEvents))
+	citFolded, err := ir.Accumulate(citEvents)
+	require.NoError(t, err)
+	require.Len(t, citFolded.Parts, 1)
+	require.Len(t, citFolded.Parts[0].Annotations, 1)
+}
+
 // FuzzStreamDecode feeds arbitrary SSE byte streams through sse.NewReader and
 // StreamDecoder across Messages wire stream seeds. Whenever every frame decodes
 // without a JSON, block-state, or usage validation error, the resulting event

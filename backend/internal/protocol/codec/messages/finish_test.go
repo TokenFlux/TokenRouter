@@ -12,7 +12,8 @@ import (
 
 // TestStopReasonMapping verifies bidirectional Anthropic Messages stop_reason
 // and stop_sequence normalization across blank tool-use inference, context-window
-// limits, safety refusals, and server pause_turn boundaries.
+// limits, safety refusals, and server pause_turn boundaries. Unknown vendor stop
+// reasons must map to FinishOther on decode and collapse to "end_turn" on encode.
 func TestStopReasonMapping(t *testing.T) {
 	seq := "</stop>"
 	require.Equal(t, ir.Finish{Reason: ir.FinishStop}, decodeStopReason("", nil, false))

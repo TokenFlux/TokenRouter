@@ -206,3 +206,87 @@ func TestStreamEncoderSemanticTerminalFlagsContiguousIndicesAndAbort(t *testing.
 	require.False(t, errFrames[len(errFrames)-1].Semantic)
 	require.True(t, errFrames[len(errFrames)-1].Terminal)
 }
+
+// TestStreamEncoderToolArgsPrefixMismatchInvalidUTF8AndNonObjectFallback checks
+// StreamEncoder when EventPartEnd tool arguments differ in byte length from
+// streamed deltas (due to invalid UTF-8 replacement or whitespace) or contain
+// non-object JSON values such as "[]" and "null". Streamed and buffered outputs
+// must both satisfy ValidateMessagesStream and produce identical decoded responses.
+func TestStreamEncoderToolArgsPrefixMismatchInvalidUTF8AndNonObjectFallback(t *testing.T) {
+	rawInvalidUTF8 := string(append(append([]byte(`{"a":"`), 0xff), []byte(`"}`)...))
+	compactedUTF8 := string(compactRawJSON([]byte(rawInvalidUTF8)))
+	require.Greater(t, len(compactedUTF8), len(rawInvalidUTF8))
+
+	events := []ir.Event{
+		{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "msg_tool_edge", Model: "claude-sonnet-4-5"}},
+		// 1. Delta carries 1-byte 0xff while EventPartEnd carries 3-byte U+FFFD replacement.
+		{
+			Kind:  ir.EventPartStart,
+			Index: 0,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_utf8", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_utf8"}}},
+		},
+		{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Arguments: rawInvalidUTF8}},
+		{
+			Kind:  ir.EventPartEnd,
+			Index: 0,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_utf8", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_utf8"}, Arguments: compactedUTF8}},
+		},
+		// 2. Delta streams compact JSON {"k":1} while EventPartEnd carries spaced {"k": 1}.
+		{
+			Kind:  ir.EventPartStart,
+			Index: 1,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_ws", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_ws"}}},
+		},
+		{Kind: ir.EventPartDelta, Index: 1, Delta: &ir.Delta{Arguments: `{"k":1}`}},
+		{
+			Kind:  ir.EventPartEnd,
+			Index: 1,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_ws", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_ws"}, Arguments: `{"k": 1}`}},
+		},
+		// 3. Cross-protocol Chat non-object JSON arguments "[]" and "null" withhold deltas so input:{} stands.
+		{
+			Kind:  ir.EventPartStart,
+			Index: 2,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_arr", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_arr"}}},
+		},
+		{Kind: ir.EventPartDelta, Index: 2, Delta: &ir.Delta{Arguments: `[`}},
+		{Kind: ir.EventPartDelta, Index: 2, Delta: &ir.Delta{Arguments: `]`}},
+		{
+			Kind:  ir.EventPartEnd,
+			Index: 2,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_arr", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_arr"}, Arguments: `[]`}},
+		},
+		{
+			Kind:  ir.EventPartStart,
+			Index: 3,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_null", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_null"}}},
+		},
+		{
+			Kind:  ir.EventPartEnd,
+			Index: 3,
+			Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_null", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "fn_null"}, Arguments: `null`}},
+		},
+		{Kind: ir.EventUsage, Usage: &ir.Usage{Input: 10, Output: 12}},
+		{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishToolCalls}},
+	}
+
+	require.NoError(t, ir.ValidateStream(events))
+	accumResp, err := ir.Accumulate(events)
+	require.NoError(t, err)
+
+	view := ir.ClientView{Model: "claude-sonnet-4-5", Runtime: newDeterministicRuntime()}
+	frames, streamLosses := encodeFullEventStream(t, view, events)
+	require.Empty(t, testkit.ValidateMessagesStream(frames, testkit.GrammarOptions{}))
+
+	bufBytes, bufLosses, err := EncodeResponse(accumResp, ir.ClientView{Model: "claude-sonnet-4-5", Runtime: newDeterministicRuntime()})
+	require.NoError(t, err)
+	require.Equal(t, bufLosses, streamLosses)
+
+	streamDecoded, err := ir.Accumulate(decodeFullSSEStream(t, formatSSEFrames(frames)))
+	require.NoError(t, err)
+	bufDecoded, err := DecodeResponse(bufBytes)
+	require.NoError(t, err)
+	require.Equal(t, bufDecoded, streamDecoded)
+	require.Equal(t, `{}`, streamDecoded.Parts[2].Call.Arguments)
+	require.Equal(t, `{}`, streamDecoded.Parts[3].Call.Arguments)
+}

@@ -14,7 +14,8 @@ import (
 // TestEncodeRequestDialectReasoningSamplingAndTools verifies EncodeRequest across
 // ultra effort rejection, max effort preservation when ControlsKnown is false,
 // Codex effort="none" disabling, budget clamping with max_tokens headroom,
-// sampling/stop drops, custom/search/namespace tool lowering, and OutputFormat losses.
+// sampling/stop drops, and custom/search/namespace tool lowering. Every lowered
+// or dropped parameter must reconcile cleanly under testkit.VerifyEssence.
 func TestEncodeRequestDialectReasoningSamplingAndTools(t *testing.T) {
 	_, _, err := EncodeRequest(nil, ir.Dialect{})
 	require.Error(t, err)

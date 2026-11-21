@@ -130,17 +130,25 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		speed = "fast"
 	}
 
-	// Remove raw fallback keys from Extra whenever modeled fields take ownership
-	// so json:",embed" never emits duplicate output_config, metadata, or speed keys.
+	// Merge same-origin sub-object extensions back into thinking, output_config,
+	// metadata, and tool_choice while removing their keys from topUnknown so
+	// json:",embed" never duplicates modeled top-level request members.
+	hadSameOriginExtra := req.Extra.Origin == protocol.ProtocolAnthropicMessages && !req.Extra.IsZero()
 	topUnknown := restoreOrDropExtra(req.Extra, "", &losses)
-	if outputConfig != nil {
-		delete(topUnknown, "output_config")
-	}
-	if metadata != nil {
-		delete(topUnknown, "metadata")
-	}
-	if speed != "" {
-		delete(topUnknown, "speed")
+	emittedSubExtra := mergeTopSubObjectExtras(
+		topUnknown,
+		thinking,
+		&outputConfig,
+		outFormat,
+		&metadata,
+		toolChoice,
+		speed,
+	)
+	if hadSameOriginExtra && !emittedSubExtra && len(topUnknown) == 0 {
+		losses = append(losses, ir.Loss{
+			Kind: ir.LossExtraDropped,
+			Path: "",
+		})
 	}
 
 	out := wireOutRequest{
@@ -167,14 +175,104 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	return encoded, losses, nil
 }
 
-// EncodeRequest serializes req into deterministic Anthropic Messages JSON bytes.
+// EncodeRequest serializes req into deterministic Anthropic Messages JSON bytes
+// under dialect by delegating to the package-level EncodeRequest function.
+// Nil requests or unsupported reasoning capability settings return an error.
 func (Codec) EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	return EncodeRequest(req, dialect)
 }
 
+// mergeTopSubObjectExtras restores unmodeled fields decoded from thinking,
+// output_config, output_config.format, metadata, and tool_choice onto their
+// outgoing wire structs and removes colliding keys from topUnknown. It reports
+// whether at least one sub-object retained same-origin extra members.
+func mergeTopSubObjectExtras(
+	topUnknown map[string]jsontext.Value,
+	thinking *wireThinking,
+	outputConfig **wireOutputConfig,
+	outFormat *wireOutputFormat,
+	metadata **wireMetadata,
+	toolChoice *wireToolChoice,
+	speed string,
+) bool {
+	if len(topUnknown) == 0 {
+		return false
+	}
+	emitted := false
+
+	if _, hasThinking := topUnknown["thinking"]; hasThinking {
+		thinkUnknown := extractSubObjectUnknown(topUnknown, "thinking", "type", "budget_tokens")
+		delete(topUnknown, "thinking")
+		if thinking != nil && len(thinkUnknown) > 0 {
+			thinking.Unknown = thinkUnknown
+			emitted = true
+		}
+	}
+
+	if rawOC, hasOC := topUnknown["output_config"]; hasOC {
+		if bytes.Equal(bytes.TrimSpace(rawOC), []byte("{}")) {
+			if *outputConfig != nil {
+				delete(topUnknown, "output_config")
+			}
+		} else {
+			ocUnknown := extractSubObjectUnknown(topUnknown, "output_config", "effort")
+			delete(topUnknown, "output_config")
+			var fmtUnknown map[string]jsontext.Value
+			if _, hasFmt := ocUnknown["format"]; hasFmt {
+				fmtUnknown = extractSubObjectUnknown(ocUnknown, "format", "type", "schema")
+				delete(ocUnknown, "format")
+			}
+			if outFormat != nil && len(fmtUnknown) > 0 {
+				outFormat.Unknown = fmtUnknown
+				emitted = true
+			}
+			if len(ocUnknown) > 0 {
+				if *outputConfig == nil {
+					*outputConfig = &wireOutputConfig{}
+				}
+				(*outputConfig).Unknown = ocUnknown
+				emitted = true
+			}
+		}
+	}
+
+	if rawMeta, hasMeta := topUnknown["metadata"]; hasMeta {
+		if bytes.Equal(bytes.TrimSpace(rawMeta), []byte("{}")) {
+			if *metadata != nil {
+				delete(topUnknown, "metadata")
+			}
+		} else {
+			metaUnknown := extractSubObjectUnknown(topUnknown, "metadata", "user_id")
+			delete(topUnknown, "metadata")
+			if len(metaUnknown) > 0 {
+				if *metadata == nil {
+					*metadata = &wireMetadata{}
+				}
+				(*metadata).Unknown = metaUnknown
+				emitted = true
+			}
+		}
+	}
+
+	if _, hasTC := topUnknown["tool_choice"]; hasTC {
+		tcUnknown := extractSubObjectUnknown(topUnknown, "tool_choice", "type", "name", "disable_parallel_tool_use")
+		delete(topUnknown, "tool_choice")
+		if toolChoice != nil && len(tcUnknown) > 0 {
+			toolChoice.Unknown = tcUnknown
+			emitted = true
+		}
+	}
+
+	if speed != "" {
+		delete(topUnknown, "speed")
+	}
+	return emitted
+}
+
 // encodeMessagesSamplingAndStop applies Dialect sampling and stop-sequence
-// filters onto out. Parameters unsupported by Anthropic Messages or suppressed
-// by dialect record LossSamplingDropped, LossCandidateCountIgnored, or LossStopDropped.
+// filters onto out so unsupported parameters never reach Anthropic upstreams.
+// Dropped temperature, top_p, top_k, seed, penalty, candidate_count, or stop
+// fields append their corresponding ir.Loss entries onto losses.
 func encodeMessagesSamplingAndStop(req *ir.Request, dialect ir.Dialect, out *wireOutRequest, losses *[]ir.Loss) {
 	if req.Sampling.Temperature != nil {
 		if dialect.DropTemperature {
@@ -281,8 +379,12 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 
 	disabled := rc.Mode == "disabled" || (rc.Mode == "" && effort == "none") || (rc.BudgetTokens != nil && *rc.BudgetTokens == 0)
 	if disabled {
+		outEffort, err := resolveMessagesOutputEffort(effort, caps)
+		if err != nil {
+			return nil, "", err
+		}
 		if caps.Supported != nil && !*caps.Supported {
-			return nil, "", nil
+			return nil, outEffort, nil
 		}
 		if caps.ControlsKnown && !caps.Toggle {
 			if rc.Mode == "disabled" || (rc.BudgetTokens != nil && *rc.BudgetTokens == 0) {
@@ -292,7 +394,7 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 			// rather than failing cross-protocol requests.
 			return nil, "", nil
 		}
-		return &wireThinking{Type: "disabled"}, "", nil
+		return &wireThinking{Type: "disabled"}, outEffort, nil
 	}
 
 	hasExplicitThinking := rc.Mode == "enabled" || rc.Mode == "adaptive" || rc.BudgetTokens != nil
@@ -327,18 +429,11 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 		}
 	}
 
-	var outEffort string
-	if effort != "" && effort != "none" {
-		if !caps.ControlsKnown {
-			outEffort = normalizeMessagesEffortLabel(effort)
-		} else if len(caps.Efforts) > 0 && !caps.ForceBudget {
-			selected, err := selectSupportedClaudeEffort(effort, caps.Efforts)
-			if err != nil {
-				return nil, "", err
-			}
-			outEffort = selected
-		}
-	} else if outThinking == nil && rc.BudgetTokens != nil && *rc.BudgetTokens > 0 && caps.ControlsKnown && len(caps.Efforts) > 0 {
+	outEffort, err := resolveMessagesOutputEffort(effort, caps)
+	if err != nil {
+		return nil, "", err
+	}
+	if outEffort == "" && outThinking == nil && rc.BudgetTokens != nil && *rc.BudgetTokens > 0 && caps.ControlsKnown && len(caps.Efforts) > 0 {
 		// Level-only models map positive client budgets onto supported effort ranks.
 		mapped := budgetToEffortTier(*rc.BudgetTokens)
 		selected, err := selectSupportedClaudeEffort(mapped, caps.Efforts)
@@ -349,6 +444,23 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 	}
 
 	return outThinking, outEffort, nil
+}
+
+// resolveMessagesOutputEffort resolves a normalized non-"none" effort string
+// against caps into an outgoing output_config.effort label. Unknown capability
+// sets pass normalized Claude effort labels through unchanged, whereas budget-forced
+// or effort-less known models return "" without error.
+func resolveMessagesOutputEffort(effort string, caps ir.ReasoningCapabilities) (string, error) {
+	if effort == "" || effort == "none" {
+		return "", nil
+	}
+	if !caps.ControlsKnown {
+		return normalizeMessagesEffortLabel(effort), nil
+	}
+	if len(caps.Efforts) > 0 && !caps.ForceBudget {
+		return selectSupportedClaudeEffort(effort, caps.Efforts)
+	}
+	return "", nil
 }
 
 // selectThinkingBudgetTokens chooses the positive initial token budget before
@@ -370,8 +482,9 @@ func selectThinkingBudgetTokens(rc *ir.ReasoningConfig, effort string, caps ir.R
 	return defaultEffortThinkingBudget("high")
 }
 
-// defaultEffortThinkingBudget maps canonical effort labels to token budgets.
-// Effort "minimal" folds into "low" (1024 tokens) and unknown labels use 10240.
+// defaultEffortThinkingBudget maps canonical reasoning effort labels onto
+// concrete Anthropic thinking.budget_tokens counts. Effort "minimal" folds into
+// "low" at 1024 tokens, while unrecognized labels fall back to 10240 tokens.
 func defaultEffortThinkingBudget(effort string) int64 {
 	switch effort {
 	case "minimal", "low":
@@ -387,7 +500,9 @@ func defaultEffortThinkingBudget(effort string) int64 {
 	}
 }
 
-// budgetToEffortTier maps a positive token budget onto "low", "medium", or "high".
+// budgetToEffortTier maps a positive thinking token budget onto "low", "medium",
+// or "high" for level-only Claude models. Budgets up to 1024 select "low",
+// budgets up to 4096 select "medium", and larger budgets select "high".
 func budgetToEffortTier(budget int64) string {
 	switch {
 	case budget <= 1024:
@@ -400,8 +515,8 @@ func budgetToEffortTier(budget int64) string {
 }
 
 // clampThinkingBudget enforces BudgetMin, BudgetMax, and OutputLimit headroom
-// on a positive thinking budget. Conflicting capability bounds that leave no
-// positive budget window return an error.
+// bounds on an initial thinking budget. Non-positive inputs default to 1024,
+// and conflicting capability bounds that leave no valid budget return an error.
 func clampThinkingBudget(budget int64, caps ir.ReasoningCapabilities) (int64, error) {
 	if budget <= 0 {
 		budget = 1024
@@ -451,8 +566,9 @@ func ensureMaxTokensAboveBudget(maxTokens int64, budgetPtr *int64, caps ir.Reaso
 	return desired
 }
 
-// normalizeMessagesEffortLabel maps "minimal" to Anthropic's lowest supported
-// effort "low" while preserving "low", "medium", "high", "xhigh", and "max".
+// normalizeMessagesEffortLabel maps OpenAI's "minimal" effort tier onto
+// Anthropic's lowest supported effort "low". Supported Claude labels ("low",
+// "medium", "high", "xhigh", and "max") are returned unchanged.
 func normalizeMessagesEffortLabel(effort string) string {
 	if effort == "minimal" {
 		return "low"
@@ -767,7 +883,9 @@ func encodeMessagesToolChoice(
 	}
 }
 
-// resolveMessagesChoiceName maps a ToolChoice ToolRef onto its Messages wire name.
+// resolveMessagesChoiceName maps a ToolChoice ToolRef onto its outgoing
+// Anthropic Messages tool identifier bounded by maxNameBytes. Client search
+// references resolve to toolSearchProxyName and namespaced tools flatten with "__".
 func resolveMessagesChoiceName(ref ir.ToolRef, maxNameBytes int) string {
 	if ref.Kind == ir.ToolClientSearch {
 		return toolSearchProxyName

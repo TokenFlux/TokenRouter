@@ -101,9 +101,10 @@ func decodeMessagesUsage(envelopeBytes []byte, rawUsage jsontext.Value) (*ir.Usa
 // usage keys or negative token counts return an error.
 //
 // Initial observations (isStart=true) initialize both 5m and 1h TTL buckets
-// together when either field is supplied. Later message_delta updates
-// (isStart=false) update supplied TTL buckets independently and replace Output
-// even when output_tokens is explicitly zero while retaining prior prompt counts.
+// together when either field is supplied. Sparse message_delta updates
+// (isStart=false) update positive counters through anthropic.MergeAnthropicUsage
+// and inherit prior cache buckets before splitting compatible prompt_tokens totals
+// so gateway NormalizeStreamUsage and IR accounting stay identical.
 func (t *streamUsageTracker) observe(frameBytes []byte, rawUsage jsontext.Value, isStart bool) (*ir.Usage, bool, error) {
 	trimmed := bytes.TrimSpace(rawUsage)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -125,14 +126,23 @@ func (t *streamUsageTracker) observe(frameBytes []byte, rawUsage jsontext.Value,
 	}
 
 	anthUsage := toAnthropicUsage(parsed)
-	prevTokens := t.tokens
-	anthropic.MergeAnthropicUsage(&t.tokens, anthUsage)
-
-	// Delta frames carry authoritative cumulative output_tokens even when zero,
-	// matching bridge.anthToResHandleMessageDelta while keeping positive prompt buckets.
-	if !isStart && parsed.OutputTokens != nil {
-		t.tokens.OutputTokens = int(*parsed.OutputTokens)
+	// Inherit established cache buckets before splitting compatible prompt_tokens
+	// on sparse message_delta frames that omit cache details, matching
+	// anthropic.NormalizeAnthropicCompatiblePromptUsage without double-counting.
+	if !isStart && (anthUsage.PromptTokens > 0 || anthUsage.PromptCacheHitTokens != nil || anthUsage.PromptCacheMissTokens != nil) {
+		if parsed.CacheReadInputTokens == nil &&
+			parsed.CachedTokens == nil &&
+			(parsed.PromptTokensDetails == nil || parsed.PromptTokensDetails.CachedTokens == nil) &&
+			parsed.PromptCacheHitTokens == nil {
+			anthUsage.CacheReadInputTokens = t.tokens.CacheReadInputTokens
+		}
+		if parsed.CacheCreationInputTokens == nil &&
+			(parsed.CacheCreation == nil ||
+				(parsed.CacheCreation.Ephemeral5mInputTokens == nil && parsed.CacheCreation.Ephemeral1hInputTokens == nil)) {
+			anthUsage.CacheCreationInputTokens = t.tokens.CacheCreationInputTokens
+		}
 	}
+	anthropic.MergeAnthropicUsage(&t.tokens, anthUsage)
 
 	if parsed.CacheCreation != nil {
 		if isStart || (!t.has5m && !t.has1h) {
@@ -169,30 +179,12 @@ func (t *streamUsageTracker) observe(frameBytes []byte, rawUsage jsontext.Value,
 		v1 := t.val1h
 		out.CacheWrite1h = &v1
 	}
-	// Guard against compatible delta frames that re-report unsplit prompt totals
-	// clearing a previously established cache_read or cache_write observation.
-	if !isStart && out.HasObservedTokens() {
-		if prevTokens.CacheReadInputTokens > 0 && out.CacheRead == 0 {
-			t.tokens.CacheReadInputTokens = prevTokens.CacheReadInputTokens
-			out.CacheRead = int64(prevTokens.CacheReadInputTokens)
-		}
-		if prevTokens.CacheCreationInputTokens > 0 && out.EffectiveCacheWrite() == 0 {
-			t.tokens.CacheCreationInputTokens = prevTokens.CacheCreationInputTokens
-			out.CacheWrite = int64(prevTokens.CacheCreationInputTokens)
-		}
-		if prevTokens.InputTokens > 0 && out.Input == 0 &&
-			out.CacheRead <= int64(prevTokens.CacheReadInputTokens) &&
-			out.EffectiveCacheWrite() <= int64(prevTokens.CacheCreationInputTokens) {
-			t.tokens.InputTokens = prevTokens.InputTokens
-			out.Input = int64(prevTokens.InputTokens)
-		}
-	}
 	return out, true, nil
 }
 
 // validateNonNegativeWireUsage checks every canonical and compatible token
 // counter in w before int conversion or ir.ValidateUsage checks run. Any
-// negative counter returns an error immediately.
+// negative token count returns a descriptive validation error immediately.
 func validateNonNegativeWireUsage(w wireUsage) error {
 	for _, ptr := range []*int64{
 		w.InputTokens,
@@ -260,7 +252,9 @@ func toAnthropicUsage(w wireUsage) anthropic.AnthropicUsage {
 	return out
 }
 
-// derefInt64 returns *p when p is non-nil and zero otherwise.
+// derefInt64 dereferences an optional int64 token counter pointer from a
+// decoded wire usage struct. Nil pointers return zero so omitted JSON fields
+// contribute zero tokens without requiring caller nil checks.
 func derefInt64(p *int64) int64 {
 	if p == nil {
 		return 0

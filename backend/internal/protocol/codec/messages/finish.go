@@ -203,9 +203,10 @@ func encodeStreamError(se *ir.StreamError) ([]byte, error) {
 	})
 }
 
-// truncatedStreamError constructs the StreamError emitted when a Messages stream
-// ends without message_stop. Non-nil transport causes populate "stream_interrupted",
-// whereas silent upstream EOF produces "stream_truncated".
+// truncatedStreamError constructs the StreamError emitted when an upstream
+// Anthropic Messages SSE stream ends before message_stop arrives. Non-nil
+// transport errors with non-blank messages populate Code="stream_interrupted",
+// whereas silent upstream EOF produces Code="stream_truncated" with truncatedStreamErrorMessage.
 func truncatedStreamError(cause error) *ir.StreamError {
 	if cause != nil && strings.TrimSpace(cause.Error()) != "" {
 		return &ir.StreamError{

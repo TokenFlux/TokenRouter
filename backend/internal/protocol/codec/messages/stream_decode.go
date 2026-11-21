@@ -13,6 +13,19 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 )
 
+// stream_decode.go incrementally decodes Anthropic Messages SSE frames into
+// canonical sequential ir.Event streams. Upstream Messages providers may omit
+// SSE event headers (22235a63c), send keepalive ping frames, stream sparse
+// message_delta usage counters after full message_start usage, attach
+// citations_delta events to text blocks, stream server_tool_use input via
+// input_json_delta, or drop the connection mid-block without message_stop (bd39eb589).
+//
+// StreamDecoder routes block lifecycles through ir.Sequencer, defers opening
+// empty text blocks until non-empty deltas or citations arrive so streamed and
+// buffered replies satisfy Law S2, validates usage envelopes via wirejson, and
+// checks accumulated tool_use JSON objects for completeness and duplicate keys
+// on normal completion, marking malformed calls Incomplete and emitting EventError.
+
 const (
 	// blockKindText through blockKindOpaque tag the active state-machine behavior
 	// of an open Anthropic content block in StreamDecoder.
@@ -22,19 +35,6 @@ const (
 	blockKindToolUse                                 // client tool_use block with input_json_delta
 	blockKindOpaque                                  // server_tool_use or provider-specific opaque block
 )
-
-// stream_decode.go incrementally decodes Anthropic Messages SSE frames into
-// canonical sequential ir.Event streams. Upstream Messages providers may omit
-// SSE event headers (22235a63c), send keepalive ping frames, stream sparse
-// message_delta usage counters after full message_start usage, attach
-// citations_delta events to text blocks, stream server_tool_use input via
-// input_json_delta, or drop the connection mid-block without message_stop (bd39eb589).
-//
-// StreamDecoder routes block lifecycles through ir.Sequencer, validates usage
-// envelopes with wirejson before sparse merging, accumulates signature_delta
-// and citations_delta fragments into complete EventPartEnd snapshots, and checks
-// accumulated tool_use JSON objects for completeness and duplicate keys on
-// normal completion, marking malformed calls Incomplete and emitting EventError.
 
 // streamBlockKind classifies how StreamDecoder accumulates deltas for an open content block.
 type streamBlockKind uint8
@@ -58,6 +58,7 @@ type streamBlockSlot struct {
 	sigBuf      strings.Builder // concatenated signature_delta fragments
 	argsBuf     strings.Builder // concatenated input_json_delta partial_json fragments
 	sawPartial  bool            // true once any input_json_delta arrived
+	started     bool            // true once EventPartStart was pushed to ir.Sequencer
 	closed      bool            // true once content_block_stop finalized this slot
 }
 
@@ -76,12 +77,16 @@ type StreamDecoder struct {
 	blocks             map[int]*streamBlockSlot // active or recently opened blocks by wire index
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Messages SSE attempt.
+// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Anthropic
+// Messages SSE stream attempt. Callers must not reuse a StreamDecoder across
+// retries or concurrent upstream attempts because block indices and usage accumulate.
 func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Messages SSE attempt.
+// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Anthropic
+// Messages SSE attempt by delegating to the package-level NewStreamDecoder.
+// Each stream attempt requires its own independent decoder instance.
 func (Codec) NewStreamDecoder() *StreamDecoder {
 	return NewStreamDecoder()
 }
@@ -173,9 +178,9 @@ func (d *StreamDecoder) Close(cause error) []ir.Event {
 	return d.finishWithError(truncatedStreamError(nil))
 }
 
-// handleMessageStart processes message_start by pushing EventResponseStart into
-// ir.Sequencer. When message.usage is non-empty, it also validates and emits an
-// initial EventUsage snapshot.
+// handleMessageStart processes a message_start SSE frame by pushing
+// EventResponseStart into ir.Sequencer and recording response metadata.
+// Duplicate message_start frames or invalid initial usage envelopes return an error.
 func (d *StreamDecoder) handleMessageStart(frameBytes []byte, ev wireStreamEvent) ([]ir.Event, error) {
 	if d.sawMessageStart {
 		return nil, errors.New("duplicate message_start event")
@@ -211,8 +216,9 @@ func (d *StreamDecoder) handleMessageStart(frameBytes []byte, ev wireStreamEvent
 }
 
 // handleContentBlockStart opens a new content block slot at ev.Index and pushes
-// its skeleton EventPartStart into ir.Sequencer. Negative or overlapping open
-// block indices and malformed block payloads return an error.
+// its skeleton EventPartStart into ir.Sequencer when immediately observable.
+// Empty text blocks without citations, cache_control, or Extra defer EventPartStart
+// until their first non-empty delta so empty blocks match DecodeResponse under Law S2.
 func (d *StreamDecoder) handleContentBlockStart(ev wireStreamEvent) ([]ir.Event, error) {
 	if ev.Index == nil || *ev.Index < 0 {
 		return nil, errors.New("content_block_start requires non-negative index")
@@ -233,15 +239,12 @@ func (d *StreamDecoder) handleContentBlockStart(ev wireStreamEvent) ([]ir.Event,
 		return nil, fmt.Errorf("content_block_start[%d]: empty content_block.type", idx)
 	}
 
-	seqKey := d.nextSeqKey
-	d.nextSeqKey++
 	if d.blocks == nil {
 		d.blocks = make(map[int]*streamBlockSlot)
 	}
 
 	slot := &streamBlockSlot{
 		rawIndex: idx,
-		seqKey:   seqKey,
 	}
 
 	var startPart ir.Part
@@ -260,6 +263,12 @@ func (d *StreamDecoder) handleContentBlockStart(ev wireStreamEvent) ([]ir.Event,
 		slot.cache = cache
 		slot.extra = toExtra(tb.Unknown)
 		slot.annotations = decodeCitations(tb.Citations)
+		// Defer EventPartStart on empty unannotated text blocks so blocks that
+		// close with zero text deltas match DecodeResponse's empty-text filtering.
+		if tb.Text == "" && len(slot.annotations) == 0 && cache == nil && slot.extra.IsZero() {
+			d.blocks[idx] = slot
+			return nil, nil
+		}
 		startPart = ir.Part{
 			Kind:  ir.PartText,
 			Text:  tb.Text,
@@ -368,12 +377,38 @@ func (d *StreamDecoder) handleContentBlockStart(ev wireStreamEvent) ([]ir.Event,
 		}
 	}
 
+	slot.seqKey = d.nextSeqKey
+	d.nextSeqKey++
+	slot.started = true
 	d.blocks[idx] = slot
 	return d.seq.Push(ir.Event{
 		Kind:  ir.EventPartStart,
 		Index: slot.seqKey,
 		Part:  &startPart,
 	}), nil
+}
+
+// ensureTextSlotStarted allocates a Sequencer key and emits EventPartStart for
+// a deferred text block slot upon its first non-empty text or citation delta.
+// Slots that already emitted EventPartStart return nil without side effects.
+func (d *StreamDecoder) ensureTextSlotStarted(slot *streamBlockSlot) []ir.Event {
+	if slot.started {
+		return nil
+	}
+	slot.seqKey = d.nextSeqKey
+	d.nextSeqKey++
+	slot.started = true
+	startPart := ir.Part{
+		Kind:  ir.PartText,
+		Text:  slot.initText,
+		Cache: cloneCacheMarkPtr(slot.cache),
+		Extra: slot.extra.Clone(),
+	}
+	return d.seq.Push(ir.Event{
+		Kind:  ir.EventPartStart,
+		Index: slot.seqKey,
+		Part:  &startPart,
+	})
 }
 
 // handleContentBlockDelta validates delta type compatibility against the open
@@ -399,12 +434,14 @@ func (d *StreamDecoder) handleContentBlockDelta(ev wireStreamEvent) ([]ir.Event,
 		if ev.Delta.Text == "" {
 			return nil, nil
 		}
+		out := d.ensureTextSlotStarted(slot)
 		_, _ = slot.textBuf.WriteString(ev.Delta.Text)
-		return d.seq.Push(ir.Event{
+		out = append(out, d.seq.Push(ir.Event{
 			Kind:  ir.EventPartDelta,
 			Index: slot.seqKey,
 			Delta: &ir.Delta{Text: ev.Delta.Text},
-		}), nil
+		})...)
+		return out, nil
 
 	case "citations_delta":
 		if slot.kind != blockKindText {
@@ -418,8 +455,9 @@ func (d *StreamDecoder) handleContentBlockDelta(ev wireStreamEvent) ([]ir.Event,
 		if err := unmarshalJSONObject(citTrim, &cit); err != nil {
 			return nil, fmt.Errorf("decode citations_delta: %w", err)
 		}
+		out := d.ensureTextSlotStarted(slot)
 		slot.annotations = append(slot.annotations, decodeCitations([]wireCitation{cit})...)
-		return nil, nil
+		return out, nil
 
 	case "thinking_delta":
 		if slot.kind != blockKindThinking {
@@ -468,8 +506,8 @@ func (d *StreamDecoder) handleContentBlockDelta(ev wireStreamEvent) ([]ir.Event,
 }
 
 // handleContentBlockStop finalizes the open block at ev.Index and pushes its
-// complete EventPartEnd snapshot into ir.Sequencer. Unopened or already closed
-// block indices return an error.
+// complete EventPartEnd snapshot into ir.Sequencer. Missing, unopened, or
+// already closed block indices return an error immediately.
 func (d *StreamDecoder) handleContentBlockStop(ev wireStreamEvent) ([]ir.Event, error) {
 	if ev.Index == nil {
 		return nil, errors.New("content_block_stop requires index")
@@ -484,8 +522,9 @@ func (d *StreamDecoder) handleContentBlockStop(ev wireStreamEvent) ([]ir.Event, 
 	return d.closeSlot(slot, true), nil
 }
 
-// handleMessageDelta updates stop_reason and stop_sequence state from ev.Delta.
-// When ev.Usage is present, it validates and pushes a merged EventUsage snapshot.
+// handleMessageDelta updates stop_reason and stop_sequence state from ev.Delta
+// on a message_delta SSE frame. Non-empty usage objects are validated with
+// wirejson and merged into a cumulative EventUsage snapshot.
 func (d *StreamDecoder) handleMessageDelta(frameBytes []byte, ev wireStreamEvent) ([]ir.Event, error) {
 	if ev.Delta != nil {
 		if strings.TrimSpace(ev.Delta.StopReason) != "" {
@@ -515,8 +554,8 @@ func (d *StreamDecoder) handleMessageDelta(frameBytes []byte, ev wireStreamEvent
 }
 
 // closeSlot materializes the complete Part snapshot for slot and pushes
-// EventPartEnd into ir.Sequencer. Abnormal closures (!normal) mark open
-// tool_use blocks Incomplete without running normal-completion JSON checks.
+// EventPartEnd into ir.Sequencer. Deferred empty text blocks that never opened
+// mark themselves closed and emit no events.
 //
 // On normal closures (normal=true), accumulated tool_use and server_tool_use
 // input_json_delta strings must parse as single duplicate-free JSON objects;
@@ -524,6 +563,9 @@ func (d *StreamDecoder) handleMessageDelta(frameBytes []byte, ev wireStreamEvent
 // sawInvalidToolArgs so finishNormal terminates the stream with EventError.
 func (d *StreamDecoder) closeSlot(slot *streamBlockSlot, normal bool) []ir.Event {
 	slot.closed = true
+	if !slot.started {
+		return nil
+	}
 	var endPart ir.Part
 
 	switch slot.kind {
@@ -642,7 +684,9 @@ func (d *StreamDecoder) hasUnclosedBlocks() bool {
 	return false
 }
 
-// closeRemainingBlocks closes all unclosed slots in ascending Sequencer key order.
+// closeRemainingBlocks finalizes all unclosed slots in ascending Sequencer key
+// order and returns their closing events. Deferred empty text slots mark
+// themselves closed without emitting EventPartEnd.
 func (d *StreamDecoder) closeRemainingBlocks(normal bool) []ir.Event {
 	if len(d.blocks) == 0 {
 		return nil
@@ -697,8 +741,9 @@ func (d *StreamDecoder) finishNormal() []ir.Event {
 	return out
 }
 
-// finishWithError closes open blocks abnormally so unfinished tool calls report
-// Incomplete=true, then emits a single terminal EventError and marks d done.
+// finishWithError closes all remaining open blocks abnormally so unfinished
+// tool_use calls report Incomplete=true. It then pushes a single terminal
+// EventError carrying se and marks d done so subsequent calls return nil.
 func (d *StreamDecoder) finishWithError(se *ir.StreamError) []ir.Event {
 	var out []ir.Event
 	out = append(out, d.closeRemainingBlocks(false)...)

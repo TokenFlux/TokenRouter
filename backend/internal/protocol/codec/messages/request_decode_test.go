@@ -155,9 +155,9 @@ func TestDecodeRequestMultimodalMixedUserAndExtensions(t *testing.T) {
 }
 
 // TestDecodeRequestValidationErrorsAndInvalidUTF8Tolerance checks that
-// DecodeRequest tolerates invalid UTF-8 sequences inside JSON strings while
-// rejecting duplicate object keys, non-object tool schemas or inputs, empty
-// redacted_thinking data, invalid thinking modes, and illegal cache_control TTLs.
+// DecodeRequest tolerates invalid UTF-8 sequences inside JSON strings. Duplicate
+// object keys, non-object tool schemas or inputs, empty redacted_thinking data,
+// invalid thinking modes, and illegal cache_control TTLs must return errors.
 func TestDecodeRequestValidationErrorsAndInvalidUTF8Tolerance(t *testing.T) {
 	// Invalid UTF-8 byte 0xff inside a JSON string is tolerated.
 	invalidUTF8 := append([]byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"hello `), 0xff)
@@ -220,6 +220,51 @@ func TestDecodeRequestValidationErrorsAndInvalidUTF8Tolerance(t *testing.T) {
 	}
 }
 
+// TestDecodeAndEncodeSubObjectUnknownFieldsAndDisabledThinkingEffort verifies
+// round-trip preservation of unmodeled fields inside thinking, metadata,
+// output_config, output_config.format, and tool_choice alongside disabled
+// thinking paired with output_config.effort. Strict-valid requests carrying
+// these combinations must satisfy Law Q2 with zero Loss.
+func TestDecodeAndEncodeSubObjectUnknownFieldsAndDisabledThinkingEffort(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "disabled_thinking_with_output_config_effort",
+			body: `{"model":"claude-opus-4-6","max_tokens":100,"thinking":{"type":"disabled"},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name: "sub_object_unknown_fields_across_thinking_metadata_output_config_and_tool_choice",
+			body: `{"model":"claude-sonnet-4-5","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":1024,"display":"omitted"},"metadata":{"user_id":"u_42","team":"infra"},"output_config":{"effort":"high","format":{"type":"json_schema","schema":{"type":"object"},"x_fmt_ext":true},"x_oc_ext":9},"tools":[{"name":"fn_check","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto","x_tc_ext":"v1"},"messages":[{"role":"user","content":"check"}]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			require.Empty(t, testkit.ValidateMessagesRequest(raw, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+			dec1, err := DecodeRequest(raw)
+			require.NoError(t, err)
+
+			enc1, losses1, err := EncodeRequest(dec1, ir.Dialect{})
+			require.NoError(t, err)
+			require.Empty(t, losses1)
+			require.Empty(t, testkit.ValidateMessagesRequest(enc1, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+			dec2, err := DecodeRequest(enc1)
+			require.NoError(t, err)
+			require.Equal(t, dec1, dec2, "Dec(Enc(Dec(x))) must equal Dec(x)")
+
+			enc2, losses2, err := EncodeRequest(dec2, ir.Dialect{})
+			require.NoError(t, err)
+			require.Empty(t, losses2)
+			require.Equal(t, string(enc1), string(enc2), "Enc(Dec(enc1)) must equal enc1")
+		})
+	}
+}
+
 // FuzzRequestDecode feeds arbitrary byte slices into DecodeRequest seeded with
 // all wire and recorded corpus Messages request fixtures. Every decoded request
 // must pass ir.Validate, encode deterministically, and satisfy Law Q2 when
@@ -237,6 +282,9 @@ func FuzzRequestDecode(f *testing.F) {
 	}
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"system":"sys","output_config":{"effort":"high"},"messages":[{"role":"user","content":"hello"}]}`))
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"output_config":{},"metadata":{},"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`))
+	f.Add([]byte(`{"model":"claude-opus-4-6","max_tokens":100,"thinking":{"type":"disabled"},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`))
+	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"tools":[{"name":"fn_a","input_schema":{"type":"object"}},{"name":"fn_b","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"run"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn_a","input":{}},{"type":"tool_use","id":"t2","name":"fn_b","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"r2"},{"type":"tool_result","tool_use_id":"t1","content":"r1"}]}]}`))
+	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":1024,"display":"omitted"},"metadata":{"user_id":"u1","team":"core"},"output_config":{"effort":"medium","format":{"type":"json_schema","schema":{"type":"object"},"x_fmt":1},"x_oc":2},"tools":[{"name":"fn","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto","x_tc":3},"messages":[{"role":"user","content":"hi"}]}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		req, err := DecodeRequest(data)

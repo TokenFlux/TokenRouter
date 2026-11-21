@@ -623,7 +623,8 @@ func TestLawS7_StreamTruncationAbortsValidly(t *testing.T) {
 
 // TestMessagesFixturesIRGolden compares decoded IR snapshots of all Messages
 // wire request, response, and stream fixtures plus recorded Claude Code and pi
-// Messages corpus requests against testdata/golden/ir/.
+// Messages corpus requests against testdata/golden/ir/. Any unreviewed change to
+// decoded IR field values or event sequences fails until golden snapshots update.
 func TestMessagesFixturesIRGolden(t *testing.T) {
 	wireReqs, err := testkit.WireFixtures(protocol.ProtocolAnthropicMessages, testkit.FixtureRequest)
 	require.NoError(t, err)

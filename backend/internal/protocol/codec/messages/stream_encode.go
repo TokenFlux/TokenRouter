@@ -12,37 +12,46 @@ import (
 )
 
 // stream_encode.go encodes canonical sequential ir.Event streams into client
-// Anthropic Messages SSE frames with Semantic and Terminal delivery flags.
+// Anthropic Messages SSE frames annotated with Semantic and Terminal delivery
+// flags. Gateway stream forwarders inspect Semantic to mark retry cutoffs after
+// visible content starts and inspect Terminal to close the client stream cleanly.
 //
 // Outgoing streams emit a single message_start envelope once initial metadata
 // and any immediately following EventUsage observation are ready, assign
 // contiguous zero-based block indices only to emitted content blocks so dropped
-// parts leave no index gaps, send reasoning tokens via signature_delta ahead of
-// content_block_stop, and close any open block cleanly before a terminal error
-// frame so abnormal truncations satisfy Law S7 grammar rules.
+// parts leave no index gaps, withhold non-object tool arguments so input:{}
+// stands on cross-protocol calls, send reasoning tokens via signature_delta
+// ahead of content_block_stop, and close any open block cleanly before a
+// terminal error frame so abnormal truncations satisfy Law S7 grammar rules.
 
 // StreamEncoder encodes sequential ir.Event values into Anthropic Messages SSE frames.
 type StreamEncoder struct {
-	view           ir.ClientView    // client model, original request, and runtime callbacks
-	meta           *ir.ResponseMeta // initial response metadata captured before message_start
-	started        bool             // whether message_start has been emitted
-	terminated     bool             // whether message_stop or error has been emitted
-	hasToolUse     bool             // whether at least one callable tool_use block opened
-	nextBlockIdx   int              // next zero-based wire content_block index
-	toolSeq        int              // monotonic counter for fallback toolu_ IDs
-	openBlockIdx   int              // active wire block index, or -1 when no block is open
-	openKind       ir.PartKind      // active canonical PartKind, or ""
-	openToolKind   ir.ToolKind      // active ToolCall.Tool.Kind when openKind is PartToolCall
-	openEmittedLen int              // byte count already emitted via deltas on open part
-	openHostedSkip bool             // true when current open tool_call is a skipped hosted call
-	openCache      *ir.CacheMark    // initial cache breakpoint captured on EventPartStart
-	openExtra      ir.Extra         // initial Extra members captured on EventPartStart
-	openSentCache  bool             // whether open block already serialized Cache on start
-	openSentExtra  bool             // whether open block already serialized Extra on start
-	usage          *ir.Usage        // latest cumulative token usage snapshot
+	view            ir.ClientView    // client model, original request, and runtime callbacks
+	meta            *ir.ResponseMeta // initial response metadata captured before message_start
+	started         bool             // whether message_start has been emitted
+	terminated      bool             // whether message_stop or error has been emitted
+	hasToolUse      bool             // whether at least one callable tool_use block opened
+	nextBlockIdx    int              // next zero-based wire content_block index
+	toolSeq         int              // monotonic counter for fallback toolu_ IDs
+	openBlockIdx    int              // active wire block index, or -1 when no block is open
+	openKind        ir.PartKind      // active canonical PartKind, or ""
+	openToolKind    ir.ToolKind      // active ToolCall.Tool.Kind when openKind is PartToolCall
+	openEmittedText strings.Builder  // exact text or thinking bytes already streamed
+	openEmittedArgs strings.Builder  // exact partial_json bytes already streamed
+	openPendingArgs strings.Builder  // leading whitespace buffered before '{' check
+	openArgsStarted bool             // true once partial_json confirmed leading '{'
+	openNonObjArgs  bool             // true when tool arguments do not begin with '{'
+	openHostedSkip  bool             // true when current open tool_call is a skipped hosted call
+	openCache       *ir.CacheMark    // initial cache breakpoint captured on EventPartStart
+	openExtra       ir.Extra         // initial Extra members captured on EventPartStart
+	openSentCache   bool             // whether open block already serialized Cache on start
+	openSentExtra   bool             // whether open block already serialized Extra on start
+	usage           *ir.Usage        // latest cumulative token usage snapshot
 }
 
-// NewStreamEncoder constructs a client-facing Anthropic Messages StreamEncoder configured from view.
+// NewStreamEncoder constructs a client-facing Anthropic Messages StreamEncoder
+// configured from view. Callers must allocate a separate StreamEncoder for each
+// outgoing client response stream so block numbering starts at zero.
 func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return &StreamEncoder{
 		view:         view,
@@ -50,7 +59,9 @@ func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	}
 }
 
-// NewStreamEncoder constructs a client-facing Anthropic Messages StreamEncoder configured from view.
+// NewStreamEncoder constructs a client-facing Anthropic Messages StreamEncoder
+// configured from view by delegating to the package-level NewStreamEncoder.
+// Each client response stream requires its own independent encoder instance.
 func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return NewStreamEncoder(view)
 }
@@ -168,7 +179,11 @@ func (e *StreamEncoder) resetOpenState() {
 	e.openBlockIdx = -1
 	e.openKind = ""
 	e.openToolKind = ""
-	e.openEmittedLen = 0
+	e.openEmittedText.Reset()
+	e.openEmittedArgs.Reset()
+	e.openPendingArgs.Reset()
+	e.openArgsStarted = false
+	e.openNonObjArgs = false
 	e.openHostedSkip = false
 	e.openCache = nil
 	e.openExtra = ir.Extra{}
@@ -204,7 +219,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 			if err := e.emitTextDelta(e.openBlockIdx, p.Text, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen = len(p.Text)
+			_, _ = e.openEmittedText.WriteString(p.Text)
 		}
 
 	case ir.PartReasoning:
@@ -221,7 +236,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 				if err := e.emitThinkingDelta(e.openBlockIdx, joined, frames); err != nil {
 					return err
 				}
-				e.openEmittedLen = len(joined)
+				_, _ = e.openEmittedText.WriteString(joined)
 			}
 		}
 
@@ -239,10 +254,9 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 			return err
 		}
 		if p.Call.Tool.Kind != ir.ToolCustom && p.Call.Arguments != "" {
-			if err := e.emitInputJSONDelta(e.openBlockIdx, p.Call.Arguments, frames); err != nil {
+			if err := e.streamFunctionArgsFragment(p.Call.Arguments, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen = len(p.Call.Arguments)
 		}
 	}
 	return nil
@@ -363,6 +377,45 @@ func (e *StreamEncoder) openToolUseBlock(
 	return e.emitBlockStart(idx, rawBlk, true, frames)
 }
 
+// streamFunctionArgsFragment streams incremental input_json_delta fragments for
+// a callable non-custom tool_use block once the leading non-whitespace byte is
+// confirmed to be '{'. Non-object JSON values such as "[]" or "null" withhold
+// deltas so content_block_start's input:{} stands identically to EncodeResponse.
+func (e *StreamEncoder) streamFunctionArgsFragment(fragment string, frames *[]sse.Frame) error {
+	if fragment == "" || e.openNonObjArgs || e.openBlockIdx < 0 {
+		return nil
+	}
+	if e.openArgsStarted {
+		if err := e.emitInputJSONDelta(e.openBlockIdx, fragment, frames); err != nil {
+			return err
+		}
+		_, _ = e.openEmittedArgs.WriteString(fragment)
+		return nil
+	}
+
+	_, _ = e.openPendingArgs.WriteString(fragment)
+	buffered := e.openPendingArgs.String()
+	trimmed := strings.TrimLeft(buffered, " \t\n\r")
+	if trimmed == "" {
+		return nil
+	}
+	if trimmed[0] != '{' {
+		// Suppress input_json_delta when cross-protocol tool arguments start with a
+		// non-object JSON token so Messages stream grammar and S6 parity both hold.
+		e.openNonObjArgs = true
+		e.openPendingArgs.Reset()
+		return nil
+	}
+
+	e.openArgsStarted = true
+	e.openPendingArgs.Reset()
+	if err := e.emitInputJSONDelta(e.openBlockIdx, buffered, frames); err != nil {
+		return err
+	}
+	_, _ = e.openEmittedArgs.WriteString(buffered)
+	return nil
+}
+
 // handlePartDelta emits incremental text_delta, thinking_delta, or
 // input_json_delta SSE frames for the currently open part. Nil or empty deltas
 // and custom/hosted tool calls emit no frames here.
@@ -381,7 +434,7 @@ func (e *StreamEncoder) handlePartDelta(ev ir.Event, frames *[]sse.Frame, _ *[]i
 			if err := e.emitTextDelta(e.openBlockIdx, ev.Delta.Text, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen += len(ev.Delta.Text)
+			_, _ = e.openEmittedText.WriteString(ev.Delta.Text)
 		}
 
 	case ir.PartReasoning:
@@ -389,15 +442,14 @@ func (e *StreamEncoder) handlePartDelta(ev ir.Event, frames *[]sse.Frame, _ *[]i
 			if err := e.emitThinkingDelta(e.openBlockIdx, ev.Delta.Text, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen += len(ev.Delta.Text)
+			_, _ = e.openEmittedText.WriteString(ev.Delta.Text)
 		}
 
 	case ir.PartToolCall:
 		if !e.openHostedSkip && e.openToolKind != ir.ToolCustom && e.openBlockIdx >= 0 && ev.Delta.Arguments != "" {
-			if err := e.emitInputJSONDelta(e.openBlockIdx, ev.Delta.Arguments, frames); err != nil {
+			if err := e.streamFunctionArgsFragment(ev.Delta.Arguments, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen += len(ev.Delta.Arguments)
 		}
 	}
 	return nil
@@ -451,8 +503,13 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 		e.reconcileEndMetadataLosses(p.Cache, p.Extra, pPath, losses)
 
 		if e.openBlockIdx >= 0 {
-			if len(p.Text) > e.openEmittedLen {
-				if err := e.emitTextDelta(e.openBlockIdx, p.Text[e.openEmittedLen:], frames); err != nil {
+			emitted := e.openEmittedText.String()
+			if emitted == "" && p.Text != "" {
+				if err := e.emitTextDelta(e.openBlockIdx, p.Text, frames); err != nil {
+					return err
+				}
+			} else if len(p.Text) > len(emitted) && strings.HasPrefix(p.Text, emitted) {
+				if err := e.emitTextDelta(e.openBlockIdx, p.Text[len(emitted):], frames); err != nil {
 					return err
 				}
 			}
@@ -510,8 +567,13 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 
 		if p.Reasoning != nil {
 			joined := strings.Join(p.Reasoning.Segments, "")
-			if len(joined) > e.openEmittedLen {
-				if err := e.emitThinkingDelta(e.openBlockIdx, joined[e.openEmittedLen:], frames); err != nil {
+			emitted := e.openEmittedText.String()
+			if emitted == "" && joined != "" {
+				if err := e.emitThinkingDelta(e.openBlockIdx, joined, frames); err != nil {
+					return err
+				}
+			} else if len(joined) > len(emitted) && strings.HasPrefix(joined, emitted) {
+				if err := e.emitThinkingDelta(e.openBlockIdx, joined[len(emitted):], frames); err != nil {
 					return err
 				}
 			}
@@ -564,14 +626,30 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 				return err
 			}
 		} else {
+			emitted := e.openEmittedArgs.String()
 			finalArgs := p.Call.Arguments
-			if !p.Call.Incomplete && strings.TrimSpace(finalArgs) == "" && e.openEmittedLen == 0 {
-				// content_block_start already set input:{}, so zero partial_json is needed.
-				finalArgs = ""
-			}
-			if len(finalArgs) > e.openEmittedLen {
-				if err := e.emitInputJSONDelta(e.openBlockIdx, finalArgs[e.openEmittedLen:], frames); err != nil {
-					return err
+			trimmed := strings.TrimSpace(finalArgs)
+			if emitted == "" {
+				if p.Call.Incomplete {
+					if trimmed != "" && trimmed[0] == '{' {
+						if err := e.emitInputJSONDelta(e.openBlockIdx, finalArgs, frames); err != nil {
+							return err
+						}
+					}
+				} else if trimmed != "" && isValidSingleJSONObject([]byte(trimmed)) {
+					normalized := string(compactRawJSON(jsontext.Value(trimmed)))
+					if err := e.emitInputJSONDelta(e.openBlockIdx, normalized, frames); err != nil {
+						return err
+					}
+				}
+			} else if len(finalArgs) > len(emitted) && strings.HasPrefix(finalArgs, emitted) {
+				// Emit a remaining suffix only when finalArgs strictly extends the
+				// already-streamed prefix, avoiding byte-offset corruption when
+				// EventPartEnd normalizes escapes, whitespace, or invalid UTF-8.
+				if p.Call.Incomplete || isValidSingleJSONObject([]byte(trimmed)) {
+					if err := e.emitInputJSONDelta(e.openBlockIdx, finalArgs[len(emitted):], frames); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -643,8 +721,9 @@ func (e *StreamEncoder) reconcileEndMetadataLosses(
 	}
 }
 
-// handleResponseEnd closes any active block and emits message_delta followed by
-// the terminal message_stop frame. Subsequent events are ignored once terminated.
+// handleResponseEnd closes any still-open content block and emits message_delta
+// carrying stop_reason, stop_sequence, and cumulative usage followed by the
+// terminal message_stop frame. Subsequent Encode calls return nil once terminated.
 func (e *StreamEncoder) handleResponseEnd(ev ir.Event, frames *[]sse.Frame) error {
 	if e.openBlockIdx >= 0 {
 		if err := e.emitBlockStop(e.openBlockIdx, frames); err != nil {
@@ -715,7 +794,9 @@ func (e *StreamEncoder) handleError(se *ir.StreamError, frames *[]sse.Frame) err
 	return nil
 }
 
-// emitBlockStart serializes and appends one content_block_start SSE frame.
+// emitBlockStart serializes one content_block_start SSE frame for wire index
+// idx and appends it onto frames. Callers set semantic=true only when the
+// opening block itself commits visible client state such as tool_use.
 func (e *StreamEncoder) emitBlockStart(idx int, blockRaw []byte, semantic bool, frames *[]sse.Frame) error {
 	raw, err := marshalDeterministic(wireContentBlockStartWrite{
 		Type:         "content_block_start",
@@ -734,7 +815,9 @@ func (e *StreamEncoder) emitBlockStart(idx int, blockRaw []byte, semantic bool, 
 	return nil
 }
 
-// emitBlockStop serializes and appends one content_block_stop SSE frame.
+// emitBlockStop serializes one non-semantic content_block_stop SSE frame for
+// wire index idx and appends it onto frames. JSON marshaling errors return
+// immediately without appending a partial SSE frame.
 func (e *StreamEncoder) emitBlockStop(idx int, frames *[]sse.Frame) error {
 	raw, err := marshalDeterministic(wireContentBlockStopWrite{
 		Type:  "content_block_stop",
@@ -752,7 +835,9 @@ func (e *StreamEncoder) emitBlockStop(idx int, frames *[]sse.Frame) error {
 	return nil
 }
 
-// emitTextDelta serializes and appends a semantic text_delta SSE frame.
+// emitTextDelta serializes a semantic text_delta SSE frame for wire index idx
+// and appends it onto frames. Callers supply non-empty text fragments so retry
+// cutoffs advance only when visible text is emitted.
 func (e *StreamEncoder) emitTextDelta(idx int, text string, frames *[]sse.Frame) error {
 	raw, err := marshalDeterministic(wireContentBlockDeltaWrite{
 		Type:  "content_block_delta",
@@ -774,7 +859,9 @@ func (e *StreamEncoder) emitTextDelta(idx int, text string, frames *[]sse.Frame)
 	return nil
 }
 
-// emitThinkingDelta serializes and appends a semantic thinking_delta SSE frame.
+// emitThinkingDelta serializes a semantic thinking_delta SSE frame for wire
+// index idx and appends it onto frames. Callers supply non-empty reasoning
+// text fragments on an already opened thinking block.
 func (e *StreamEncoder) emitThinkingDelta(idx int, thinking string, frames *[]sse.Frame) error {
 	raw, err := marshalDeterministic(wireContentBlockDeltaWrite{
 		Type:  "content_block_delta",
@@ -796,7 +883,9 @@ func (e *StreamEncoder) emitThinkingDelta(idx int, thinking string, frames *[]ss
 	return nil
 }
 
-// emitSignatureDelta serializes and appends a semantic signature_delta SSE frame.
+// emitSignatureDelta serializes a semantic signature_delta SSE frame for wire
+// index idx and appends it onto frames. Callers emit signature_delta ahead of
+// content_block_stop so clients capture continuity signatures on the thinking block.
 func (e *StreamEncoder) emitSignatureDelta(idx int, sig string, frames *[]sse.Frame) error {
 	raw, err := marshalDeterministic(wireContentBlockDeltaWrite{
 		Type:  "content_block_delta",
@@ -818,7 +907,9 @@ func (e *StreamEncoder) emitSignatureDelta(idx int, sig string, frames *[]sse.Fr
 	return nil
 }
 
-// emitInputJSONDelta serializes and appends a semantic input_json_delta SSE frame.
+// emitInputJSONDelta serializes a semantic input_json_delta SSE frame for wire
+// index idx and appends it onto frames. Accumulated partial_json fragments on
+// normal completions must form a valid JSON object at content_block_stop.
 func (e *StreamEncoder) emitInputJSONDelta(idx int, partial string, frames *[]sse.Frame) error {
 	raw, err := marshalDeterministic(wireContentBlockDeltaWrite{
 		Type:  "content_block_delta",
