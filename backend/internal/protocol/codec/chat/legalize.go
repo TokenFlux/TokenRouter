@@ -124,7 +124,8 @@ func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([
 				if p.Kind != ir.PartToolResult || p.Result == nil {
 					continue
 				}
-				recordPartMetadataLosses(p, pPath, false, losses)
+				recordPartMetadataLosses(p, pPath, true, losses)
+				_ = restoreOrDropExtra(p.Extra, pPath, losses)
 				var mID string
 				var mExtra ir.Extra
 				if pIdx == 0 {
@@ -266,9 +267,7 @@ func prepareAssistantToolCall(
 			Path: pPath,
 		})
 	}
-	if p.Cache != nil {
-		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
-	}
+	recordPartMetadataLosses(p, pPath, true, losses)
 	if call.Token != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 	}
@@ -1158,12 +1157,12 @@ func flattenChatToolName(namespace, name string, maxBytes int) string {
 }
 
 // isLoweredToolRef reports whether ref represents a custom, client_search, or
-// non-default namespaced tool that lowers to a flat function on Chat.
+// namespaced tool that lowers to a flat function on Chat.
 func isLoweredToolRef(ref ir.ToolRef) bool {
 	if ref.Kind == ir.ToolCustom || ref.Kind == ir.ToolClientSearch {
 		return true
 	}
-	return ref.Namespace != "" && ref.Namespace != "functions"
+	return ref.Namespace != ""
 }
 
 // trailingBracketIndex parses the trailing "[n]" integer from an IR path string.

@@ -191,7 +191,13 @@ func TestStreamEncoderSemanticTerminalFlagsContiguousIndicesAndAbort(t *testing.
 	require.Equal(t, "message_stop", frames[len(frames)-1].Event)
 	require.False(t, frames[len(frames)-1].Semantic)
 	require.True(t, frames[len(frames)-1].Terminal)
-	require.Len(t, losses, 3)
+	require.Equal(t, []ir.Loss{
+		{Kind: ir.LossClientMarkerDropped, Path: "parts[0]", Detail: "empty_text"},
+		{Kind: ir.LossOpaqueItemDropped, Path: "parts[2]"},
+		{Kind: ir.LossIDRewritten, Path: "parts[3].call_id"},
+		{Kind: ir.LossToolLowered, Path: "parts[3]"},
+		{Kind: ir.LossRefusalInlined, Path: "parts[4]"},
+	}, losses)
 
 	// Mid-block EventError closes open text block before emitting terminal event: error.
 	errFrames, _ := encodeFullEventStream(t, view, []ir.Event{

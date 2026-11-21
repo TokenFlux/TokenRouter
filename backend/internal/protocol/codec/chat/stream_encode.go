@@ -23,20 +23,22 @@ import (
 
 // StreamEncoder encodes sequential ir.Event values into Chat Completions SSE frames.
 type StreamEncoder struct {
-	view           ir.ClientView // client model, original request, and runtime callbacks
-	includeUsage   bool          // whether stream_options.include_usage was enabled
-	started        bool          // whether initial role="assistant" chunk was emitted
-	terminated     bool          // whether [DONE] or error frame was emitted
-	id             string        // locked stream completion identifier
-	model          string        // locked client-visible model identifier
-	created        int64         // locked Unix creation timestamp
-	serviceTier    string        // latest non-empty service tier
-	nextToolIdx    int           // next zero-based Chat tool_calls index
-	openKind       ir.PartKind   // currently open canonical PartKind, or ""
-	openToolIdx    int           // active Chat tool_calls index when openKind is PartToolCall
-	openEmittedLen int           // byte length already emitted via deltas for open part
-	openHostedSkip bool          // true when current open tool_call is a skipped hosted call
-	usage          *ir.Usage     // latest cumulative Usage snapshot for optional tail chunk
+	view            ir.ClientView   // client model, original request, and runtime callbacks
+	includeUsage    bool            // whether stream_options.include_usage was enabled
+	started         bool            // whether initial role="assistant" chunk was emitted
+	terminated      bool            // whether [DONE] or error frame was emitted
+	id              string          // locked stream completion identifier
+	model           string          // locked client-visible model identifier
+	created         int64           // locked Unix creation timestamp
+	serviceTier     string          // latest non-empty service tier
+	nextToolIdx     int             // next zero-based Chat tool_calls index
+	openKind        ir.PartKind     // currently open canonical PartKind, or ""
+	openToolKind    ir.ToolKind     // open tool category when openKind is PartToolCall
+	openToolIdx     int             // active Chat tool_calls index when openKind is PartToolCall
+	openEmittedLen  int             // byte length already emitted via deltas for open text/reasoning/refusal part
+	openEmittedArgs strings.Builder // raw tool argument bytes already streamed for open PartToolCall
+	openHostedSkip  bool            // true when current open tool_call is a skipped hosted call
+	usage           *ir.Usage       // latest cumulative Usage snapshot for optional tail chunk
 }
 
 // NewStreamEncoder constructs a client-facing Chat Completions StreamEncoder
@@ -185,7 +187,9 @@ func (e *StreamEncoder) ensureStarted(meta *ir.ResponseMeta, frames *[]sse.Frame
 // synthesizing missing CallIDs via Runtime and skipping provider-hosted calls.
 func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses *[]ir.Loss) error {
 	e.openKind = ""
+	e.openToolKind = ""
 	e.openEmittedLen = 0
+	e.openEmittedArgs.Reset()
 	e.openHostedSkip = false
 	if ev.Part == nil {
 		return nil
@@ -235,6 +239,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 		toolIdx := e.nextToolIdx
 		e.nextToolIdx++
 		e.openToolIdx = toolIdx
+		e.openToolKind = p.Call.Tool.Kind
 
 		callID := p.Call.CallID
 		if callID == "" {
@@ -272,11 +277,11 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 			Terminal: false,
 		})
 
-		if p.Call.Arguments != "" {
+		if p.Call.Tool.Kind != ir.ToolCustom && p.Call.Arguments != "" {
 			if err := e.emitToolArgsDelta(toolIdx, p.Call.Arguments, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen = len(p.Call.Arguments)
+			_, _ = e.openEmittedArgs.WriteString(p.Call.Arguments)
 		}
 	}
 	return nil
@@ -284,7 +289,8 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 
 // handlePartDelta emits incremental content, reasoning_content, refusal, or
 // tool_calls argument chunks for the currently open part. Nil deltas, empty
-// fragments, and skipped hosted tool calls return nil without emitting frames.
+// fragments, custom free-text calls wrapped at closure, and skipped hosted tool
+// calls return nil without emitting frames.
 func (e *StreamEncoder) handlePartDelta(ev ir.Event, frames *[]sse.Frame) error {
 	if ev.Delta == nil {
 		return nil
@@ -315,11 +321,11 @@ func (e *StreamEncoder) handlePartDelta(ev ir.Event, frames *[]sse.Frame) error 
 		}
 
 	case ir.PartToolCall:
-		if !e.openHostedSkip && ev.Delta.Arguments != "" {
+		if !e.openHostedSkip && e.openToolKind != ir.ToolCustom && ev.Delta.Arguments != "" {
 			if err := e.emitToolArgsDelta(e.openToolIdx, ev.Delta.Arguments, frames); err != nil {
 				return err
 			}
-			e.openEmittedLen += len(ev.Delta.Arguments)
+			_, _ = e.openEmittedArgs.WriteString(ev.Delta.Arguments)
 		}
 	}
 	return nil
@@ -329,13 +335,15 @@ func (e *StreamEncoder) handlePartDelta(ev ir.Event, frames *[]sse.Frame) error 
 // part-level information losses against parts[ev.Index].
 //
 // Upstreams such as Gemini deliver complete reasoning or tool arguments only at
-// part closure without preceding EventPartDelta frames, so handlePartEnd slices
-// past openEmittedLen and normalizes completed zero-argument function calls to
-// "{}" for parity with EncodeResponse.
+// part closure without preceding EventPartDelta frames, while custom free-text
+// calls wrap into {"input":"..."} at closure and completed zero-argument
+// function calls normalize to "{}" for parity with EncodeResponse.
 func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *[]ir.Loss) error {
 	defer func() {
 		e.openKind = ""
+		e.openToolKind = ""
 		e.openEmittedLen = 0
+		e.openEmittedArgs.Reset()
 		e.openHostedSkip = false
 	}()
 
@@ -386,22 +394,32 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 			*losses = append(*losses, ir.Loss{Kind: ir.LossOpaqueItemDropped, Path: pPath})
 			return nil
 		}
-		if p.Cache != nil {
-			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
-		}
+		recordPartMetadataLosses(p, pPath, true, losses)
 		_ = restoreOrDropExtra(p.Extra, pPath, losses)
 		if p.Call != nil {
 			if p.Call.Token != nil {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 			}
+			if p.Call.Tool.Kind == ir.ToolCustom {
+				// Wrap free-text custom tool arguments inside {"input":"..."} so Chat
+				// tool_calls always emit valid JSON matching buffered EncodeResponse.
+				wrapped, err := marshalDeterministic(struct {
+					Input string `json:"input"` // raw custom tool text payload
+				}{Input: p.Call.Arguments})
+				if err != nil {
+					return err
+				}
+				return e.emitToolArgsDelta(e.openToolIdx, string(wrapped), frames)
+			}
+			emitted := e.openEmittedArgs.String()
 			finalArgs := p.Call.Arguments
 			// Emit "{}" when a completed function call streamed zero argument bytes so
 			// client accumulators receive valid JSON matching buffered EncodeResponse.
-			if strings.TrimSpace(finalArgs) == "" && e.openEmittedLen == 0 && !p.Call.Incomplete && p.Call.Tool.Kind != ir.ToolCustom {
+			if strings.TrimSpace(finalArgs) == "" && emitted == "" && !p.Call.Incomplete {
 				finalArgs = "{}"
 			}
-			if len(finalArgs) > e.openEmittedLen {
-				if err := e.emitToolArgsDelta(e.openToolIdx, finalArgs[e.openEmittedLen:], frames); err != nil {
+			if len(finalArgs) > len(emitted) && strings.HasPrefix(finalArgs, emitted) {
+				if err := e.emitToolArgsDelta(e.openToolIdx, finalArgs[len(emitted):], frames); err != nil {
 					return err
 				}
 			}

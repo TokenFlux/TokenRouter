@@ -503,6 +503,9 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 		e.reconcileEndMetadataLosses(p.Cache, p.Extra, pPath, losses)
 
 		if e.openBlockIdx >= 0 {
+			if p.Kind == ir.PartRefusal {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: pPath})
+			}
 			emitted := e.openEmittedText.String()
 			if emitted == "" && p.Text != "" {
 				if err := e.emitTextDelta(e.openBlockIdx, p.Text, frames); err != nil {
@@ -515,6 +518,11 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 			}
 			return e.emitBlockStop(e.openBlockIdx, frames)
 		}
+		*losses = append(*losses, ir.Loss{
+			Kind:   ir.LossClientMarkerDropped,
+			Path:   pPath,
+			Detail: "empty_text",
+		})
 
 	case ir.PartReasoning:
 		if p.ID != "" {

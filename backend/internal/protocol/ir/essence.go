@@ -303,7 +303,7 @@ func summarizePart(p Part) EssencePart {
 		ID:       p.ID,
 		Text:     p.Text,
 		CacheTTL: summarizeCacheTTL(p.Cache),
-		HasExtra: !p.Extra.IsZero(),
+		HasExtra: hasMaterialPartExtra(p),
 	}
 	if len(p.Annotations) > 0 {
 		ep.Annotations = make([]EssenceAnnotation, len(p.Annotations))
@@ -348,6 +348,24 @@ func summarizePart(p Part) EssencePart {
 		ep.OpaqueType = formatOriginType(p.Opaque.Origin, p.Opaque.Type)
 	}
 	return ep
+}
+
+// hasMaterialPartExtra reports whether p.Extra holds protocol extension fields
+// beyond Anthropic document title hints populated from cross-protocol Media.Name.
+func hasMaterialPartExtra(p Part) bool {
+	if p.Extra.IsZero() {
+		return false
+	}
+	if p.Kind == PartMedia && p.Media != nil && p.Media.Type == MediaDocument &&
+		p.Extra.Origin == protocol.ProtocolAnthropicMessages {
+		for k := range p.Extra.Members {
+			if k != "title" {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 // summarizeReasoning joins multi-segment reasoning text into a single canonical

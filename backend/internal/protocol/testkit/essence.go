@@ -207,7 +207,7 @@ func VerifyEssence(src, dst ir.EssenceDoc, losses []ir.Loss) ([]JSONDiffItem, er
 	return JSONDiff(srcBytes, dstBytes)
 }
 
-// buildLossDispatch constructs the complete dispatch table of 22 LossKind handlers.
+// buildLossDispatch constructs the complete dispatch table of 23 LossKind handlers.
 func buildLossDispatch() map[ir.LossKind]lossRecordHandler {
 	return map[ir.LossKind]lossRecordHandler{
 		ir.LossExtraDropped:             recordExtraDropped,
@@ -215,6 +215,7 @@ func buildLossDispatch() map[ir.LossKind]lossRecordHandler {
 		ir.LossReplayTokenDropped:       recordReplayTokenDropped,
 		ir.LossReasoningTextDropped:     recordReasoningTextDropped,
 		ir.LossReasoningTextInlined:     recordReasoningTextInlined,
+		ir.LossRefusalInlined:           recordRefusalInlined,
 		ir.LossCacheMarkDropped:         recordCacheMarkDropped,
 		ir.LossMediaUnsupported:         recordMediaUnsupported,
 		ir.LossMediaRelocated:           recordMediaRelocated,
@@ -590,6 +591,25 @@ func recordReasoningTextInlined(doc *trackedDoc, loss ir.Loss) error {
 	}
 	tp.inlined = true
 	tp.dropped = false
+	return nil
+}
+
+// recordRefusalInlined downgrades a refusal part into a visible text part while
+// preserving its Text, ID, Annotations, CacheTTL, and HasExtra fields. Protocols
+// without a dedicated refusal block emit normal text paired with a refusal stop reason.
+func recordRefusalInlined(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	tp, err := locateTrackedPart(doc, steps, false)
+	if err != nil {
+		return err
+	}
+	if tp.part.Kind != ir.PartRefusal {
+		return fmt.Errorf("part kind is %q, want refusal", tp.part.Kind)
+	}
+	tp.part.Kind = ir.PartText
 	return nil
 }
 
@@ -970,7 +990,7 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 		}
 	}
 
-	survivingTools, err := alignSurvivingTools(td.tools, dst, hasDst)
+	survivingTools, err := alignSurvivingTools(td, dst, hasDst)
 	if err != nil {
 		return ir.EssenceDoc{}, err
 	}
@@ -992,6 +1012,10 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 		if hasDst {
 			foldDocSystemIntoTopLevel(dst)
 		}
+	}
+	if hasDst {
+		survivingMsgs = coalesceAdjacentMaterializedTurns(survivingMsgs, dst)
+		dst.Messages = coalesceAdjacentDstToolTurns(dst.Messages, len(survivingMsgs))
 	}
 
 	rootParts := compactTrackedParts(td.parts)
@@ -1050,11 +1074,14 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 	return out, nil
 }
 
-// alignSurvivingTools compacts non-dropped tools and pairs them by surviving
-// ordinal against dst.Tools. Earlier hosted_tool_dropped entries therefore never
-// shift the target index used by later tool_lowered or schema_approximated checks.
-func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) ([]ir.EssenceTool, error) {
+// alignSurvivingTools compacts non-dropped tools, pairs them by surviving
+// ordinal against dst.Tools, and reconciles historical tool_search_output
+// declarations promoted into dst.Tools when client search was lowered. Earlier
+// hosted_tool_dropped entries never shift the target index used by later checks.
+func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.EssenceTool, error) {
+	tools := td.tools
 	var out []ir.EssenceTool
+	searchLowered := false
 	for _, st := range tools {
 		if st.dropped {
 			continue
@@ -1064,6 +1091,9 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 		switch {
 		case st.lowered:
 			origKind := t.Kind
+			if origKind == ir.ToolClientSearch {
+				searchLowered = true
+			}
 			t.Kind = ir.ToolFunction
 			t.Namespace = ""
 			t.Name = loweredToolSentinel
@@ -1078,6 +1108,8 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 					return nil, fmt.Errorf("dst.Tools[%d] must be a named function or %s tool after tool_lowered", sIdx, origKind)
 				}
 				t.Kind = dKind
+				t.Strict = cloneEssenceBoolPtr(dst.Tools[sIdx].Strict)
+				t.DeferLoading = cloneEssenceBoolPtr(dst.Tools[sIdx].DeferLoading)
 				dst.Tools[sIdx].Namespace = ""
 				dst.Tools[sIdx].Name = loweredToolSentinel
 				dst.Tools[sIdx].FormatHash = ""
@@ -1100,7 +1132,124 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 		}
 		out = append(out, t)
 	}
+
+	if hasDst && searchLowered && len(dst.Tools) > len(out) {
+		promoted := collectPromotedSearchDiscoveries(td)
+		if len(dst.Tools) == len(out)+len(promoted) {
+			for _, discName := range promoted {
+				dIdx := len(out)
+				dt := &dst.Tools[dIdx]
+				if dt.Kind != ir.ToolFunction || dt.Name == "" {
+					return nil, fmt.Errorf("promoted dst.Tools[%d] must be a named function tool for discovery %q", dIdx, discName)
+				}
+				if dt.Name != discName && !strings.Contains(dt.Name, discName) && len(dt.Name) != 64 {
+					return nil, fmt.Errorf("promoted dst.Tools[%d] name %q does not match discovered tool %q", dIdx, dt.Name, discName)
+				}
+				dt.Namespace = ""
+				dt.Name = loweredToolSentinel
+				dt.FormatHash = ""
+				dt.SchemaHash = approximatedHashSentinel
+				out = append(out, *dt)
+			}
+		}
+	}
 	return out, nil
+}
+
+// cloneEssenceBoolPtr duplicates an optional bool pointer so src and dst EssenceTool structs stay detached.
+func cloneEssenceBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// collectPromotedSearchDiscoveries extracts newly discovered function and custom
+// tool base names from historical tool_search_output JSON result arrays inside td.
+func collectPromotedSearchDiscoveries(td *trackedDoc) []string {
+	seenKeys := make(map[string]bool, len(td.tools))
+	for _, st := range td.tools {
+		if st.tool.Name == "" {
+			continue
+		}
+		if st.tool.Namespace != "" && st.tool.Namespace != "functions" {
+			seenKeys[st.tool.Namespace+"__"+st.tool.Name] = true
+		} else {
+			seenKeys[st.tool.Name] = true
+		}
+	}
+
+	type rawDiscoveredChild struct {
+		Type string `json:"type"` // child tool kind ("function")
+		Name string `json:"name"` // child tool name
+	}
+	type rawDiscoveredTool struct {
+		Type     string               `json:"type"`     // "function", "custom", or "namespace"
+		Name     string               `json:"name"`     // tool or namespace name
+		Tools    []rawDiscoveredChild `json:"tools"`    // primary namespace children
+		Children []rawDiscoveredChild `json:"children"` // alternate namespace children
+	}
+
+	var promoted []string
+	for _, m := range td.messages {
+		if m.role != ir.RoleTool {
+			continue
+		}
+		for _, tp := range m.parts {
+			if tp.dropped || tp.part.Result == nil || tp.part.Result.IsError || len(tp.nestedContent) != 1 {
+				continue
+			}
+			if tp.nestedContent[0].dropped || tp.nestedContent[0].part.Kind != ir.PartText {
+				continue
+			}
+			txt := strings.TrimSpace(tp.nestedContent[0].part.Text)
+			if !strings.HasPrefix(txt, "[") {
+				continue
+			}
+			var arr []rawDiscoveredTool
+			if err := json.Unmarshal([]byte(txt), &arr); err != nil {
+				continue
+			}
+			for _, item := range arr {
+				typ := strings.TrimSpace(item.Type)
+				name := strings.TrimSpace(item.Name)
+				switch typ {
+				case "function", "custom":
+					if name != "" && !seenKeys[name] {
+						seenKeys[name] = true
+						promoted = append(promoted, name)
+					}
+				case "namespace":
+					if name == "" {
+						continue
+					}
+					children := item.Tools
+					if len(children) == 0 {
+						children = item.Children
+					}
+					for _, ch := range children {
+						if strings.TrimSpace(ch.Type) != "function" {
+							continue
+						}
+						cName := strings.TrimSpace(ch.Name)
+						if cName == "" {
+							continue
+						}
+						key := cName
+						if name != "functions" {
+							key = name + "__" + cName
+						}
+						if !seenKeys[key] {
+							seenKeys[key] = true
+							promoted = append(promoted, cName)
+						}
+					}
+				}
+			}
+		}
+	}
+	return promoted
 }
 
 // buildMaterializedMessages compacts dropped parts per message and relocates
@@ -1215,8 +1364,9 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 		for i, m := range out {
 			if len(coalesced) > 0 && hadGapBefore[i] && len(coalesced)+(len(out)-i) > len(dst.Messages) {
 				prev := &coalesced[len(coalesced)-1]
-				if prev.role == m.role && prev.id == "" && m.id == "" && !prev.hasExtra && !m.hasExtra {
+				if prev.role == m.role && (prev.id == "" || prev.idRewritten) && (m.id == "" || m.idRewritten) && !prev.hasExtra && !m.hasExtra {
 					prev.parts = append(prev.parts, m.parts...)
+					prev.idRewritten = prev.idRewritten || m.idRewritten
 					prev.partsReordered = prev.partsReordered || m.partsReordered
 					continue
 				}
@@ -1226,6 +1376,53 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 		out = coalesced
 	}
 	return out
+}
+
+// coalesceAdjacentMaterializedTurns merges adjacent same-role source turns that
+// lack surviving turn-level IDs or Extra fields when the target protocol folded
+// consecutive turns (such as multi-part tool turns or Messages consecutive user turns).
+func coalesceAdjacentMaterializedTurns(msgs []materializedMsg, dst *ir.EssenceDoc) []materializedMsg {
+	if dst == nil || len(msgs) <= len(dst.Messages) {
+		return msgs
+	}
+	coalesced := make([]materializedMsg, 0, len(msgs))
+	for i, m := range msgs {
+		if len(coalesced) > 0 && len(coalesced)+(len(msgs)-i) > len(dst.Messages) {
+			prev := &coalesced[len(coalesced)-1]
+			if prev.role == m.role &&
+				(prev.id == "" || prev.idRewritten) &&
+				(m.id == "" || m.idRewritten) &&
+				!prev.hasExtra && !m.hasExtra {
+				prev.parts = append(prev.parts, m.parts...)
+				prev.idRewritten = prev.idRewritten || m.idRewritten
+				prev.partsReordered = prev.partsReordered || m.partsReordered
+				continue
+			}
+		}
+		coalesced = append(coalesced, m)
+	}
+	return coalesced
+}
+
+// coalesceAdjacentDstToolTurns merges consecutive metadata-free RoleTool messages
+// on dst when a multi-result RoleTool turn expanded into per-result Chat tool messages.
+func coalesceAdjacentDstToolTurns(dstMsgs []ir.EssenceMessage, wantCount int) []ir.EssenceMessage {
+	if len(dstMsgs) <= wantCount {
+		return dstMsgs
+	}
+	coalesced := make([]ir.EssenceMessage, 0, len(dstMsgs))
+	for i, dm := range dstMsgs {
+		if len(coalesced) > 0 && len(coalesced)+(len(dstMsgs)-i) > wantCount {
+			prev := &coalesced[len(coalesced)-1]
+			if prev.Role == ir.RoleTool && dm.Role == ir.RoleTool &&
+				prev.ID == "" && dm.ID == "" && !prev.HasExtra && !dm.HasExtra {
+				prev.Parts = append(prev.Parts, dm.Parts...)
+				continue
+			}
+		}
+		coalesced = append(coalesced, dm)
+	}
+	return coalesced
 }
 
 // foldTrackedSystemIntoTopLevel extracts system and developer turns from msgs
@@ -1339,6 +1536,10 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 			stripRelocatedMediaMarkerOnResult(dPart.Result)
 		}
 
+		if hasDst && dPart != nil {
+			alignCarrierAndBareTokens(&tp.part, dPart)
+		}
+
 		if tp.toolLowered {
 			var origCallKind ir.ToolKind
 			var origCustomArgs string
@@ -1430,6 +1631,50 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 		}
 	}
 	return nil
+}
+
+// alignCarrierAndBareTokens reconciles Scheme, ProviderID, and token-only
+// Redacted metadata when one EssencePart unpacked a trc1 carrier envelope while
+// its counterpart decoded the identical bare issuer token from wire JSON. Two
+// non-empty schemes with different labels never align and remain a diff.
+func alignCarrierAndBareTokens(srcPart, dstPart *ir.EssencePart) {
+	if srcPart.Reasoning != nil && dstPart.Reasoning != nil &&
+		srcPart.Reasoning.Token != nil && dstPart.Reasoning.Token != nil {
+		sTok := srcPart.Reasoning.Token
+		dTok := dstPart.Reasoning.Token
+		if sTok.Data != "" && sTok.Data == dTok.Data {
+			switch {
+			case sTok.Scheme == "" && sTok.ProviderID == 0 && dTok.Scheme != "":
+				sTok.Scheme = dTok.Scheme
+				sTok.ProviderID = dTok.ProviderID
+				if len(srcPart.Reasoning.Segments) == 0 && len(dstPart.Reasoning.Segments) == 0 {
+					srcPart.Reasoning.Redacted = dstPart.Reasoning.Redacted
+				}
+			case dTok.Scheme == "" && dTok.ProviderID == 0 && sTok.Scheme != "":
+				dTok.Scheme = sTok.Scheme
+				dTok.ProviderID = sTok.ProviderID
+				if len(srcPart.Reasoning.Segments) == 0 && len(dstPart.Reasoning.Segments) == 0 {
+					dstPart.Reasoning.Redacted = srcPart.Reasoning.Redacted
+				}
+			}
+		}
+	}
+
+	if srcPart.Call != nil && dstPart.Call != nil &&
+		srcPart.Call.Token != nil && dstPart.Call.Token != nil {
+		sTok := srcPart.Call.Token
+		dTok := dstPart.Call.Token
+		if sTok.Data != "" && sTok.Data == dTok.Data {
+			switch {
+			case sTok.Scheme == "" && sTok.ProviderID == 0 && dTok.Scheme != "":
+				sTok.Scheme = dTok.Scheme
+				sTok.ProviderID = dTok.ProviderID
+			case dTok.Scheme == "" && dTok.ProviderID == 0 && sTok.Scheme != "":
+				dTok.Scheme = sTok.Scheme
+				dTok.ProviderID = sTok.ProviderID
+			}
+		}
+	}
 }
 
 // findNthPartOfKind returns a pointer to the ordinal-th element of parts with

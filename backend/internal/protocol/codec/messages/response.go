@@ -257,7 +257,15 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 			cache := encodeCacheControl(p.Cache, pPath+".cache", &losses)
 			pUnknown := restoreOrDropExtra(p.Extra, pPath, &losses)
 			if p.Text == "" && cache == nil && len(pUnknown) == 0 {
+				losses = append(losses, ir.Loss{
+					Kind:   ir.LossClientMarkerDropped,
+					Path:   pPath,
+					Detail: "empty_text",
+				})
 				continue
+			}
+			if p.Kind == ir.PartRefusal {
+				losses = append(losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: pPath})
 			}
 			raw, err := marshalDeterministic(wireTextBlock{
 				Type:         "text",

@@ -539,10 +539,10 @@ func TestLawS6_CrossGroupAndDroppedPartsParity(t *testing.T) {
 			require.Equal(t, bufDecoded, streamDecoded)
 
 			if tc.hasRefusal {
-				// Messages represents refusal via normal text blocks paired with stop_reason="refusal".
+				// Messages represents refusal via normal text blocks paired with stop_reason="refusal"
+				// while recording LossRefusalInlined so Law S4 VerifyEssence reconciles cleanly.
 				require.Equal(t, ir.PartText, bufDecoded.Parts[0].Kind)
 				require.Equal(t, ir.FinishContentFilter, bufDecoded.Finish.Reason)
-				return
 			}
 
 			bufEssenceDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(bufDecoded), bufLosses)

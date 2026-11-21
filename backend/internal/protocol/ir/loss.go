@@ -16,6 +16,7 @@ const (
 	LossReplayTokenDropped       LossKind = "replay_token_dropped"       // incompatible or unsupported ReplayToken omitted
 	LossReasoningTextDropped     LossKind = "reasoning_text_dropped"     // plaintext reasoning omitted under target HistoryMode
 	LossReasoningTextInlined     LossKind = "reasoning_text_inlined"     // unsigned reasoning downgraded into visible text
+	LossRefusalInlined           LossKind = "refusal_inlined"            // structured refusal downgraded into visible text
 	LossCacheMarkDropped         LossKind = "cache_mark_dropped"         // prompt-cache breakpoint omitted
 	LossMediaUnsupported         LossKind = "media_unsupported"          // unsupported attachment modality or source dropped
 	LossMediaRelocated           LossKind = "media_relocated"            // tool-result attachment moved to following user turn
@@ -46,12 +47,12 @@ type Loss struct {
 	Detail string   `json:"detail,omitzero"` // optional field name or reason detail
 }
 
-// IsValid reports whether k is one of the twenty-two canonical LossKind values.
+// IsValid reports whether k is one of the twenty-three canonical LossKind values.
 func (k LossKind) IsValid() bool {
 	switch k {
 	case LossExtraDropped, LossOpaqueItemDropped, LossReplayTokenDropped,
-		LossReasoningTextDropped, LossReasoningTextInlined, LossCacheMarkDropped,
-		LossMediaUnsupported, LossMediaRelocated, LossToolLowered,
+		LossReasoningTextDropped, LossReasoningTextInlined, LossRefusalInlined,
+		LossCacheMarkDropped, LossMediaUnsupported, LossMediaRelocated, LossToolLowered,
 		LossToolChoiceApproximated, LossHostedToolDropped, LossSchemaApproximated,
 		LossSystemRelocated, LossPartsReordered, LossToolPairingRepaired,
 		LossSamplingDropped, LossStopDropped, LossAnnotationDropped,

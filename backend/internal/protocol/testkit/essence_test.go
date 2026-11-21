@@ -9,7 +9,7 @@ import (
 )
 
 // TestSupportedLossKindsCoversAllIRLosses reconciles a multi-turn EssenceDoc
-// pair using original unshifted source paths across all twenty-two initial
+// pair using original unshifted source paths across all twenty-three canonical
 // ir.LossKind handlers and injects silent text and schema mutations. Reported
 // losses must explain every difference without index drift, while unreported
 // edits or missing target schemas must fail verification.
@@ -29,6 +29,7 @@ func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 		ir.LossPartsReordered,
 		ir.LossReasoningTextDropped,
 		ir.LossReasoningTextInlined,
+		ir.LossRefusalInlined,
 		ir.LossReplayTokenDropped,
 		ir.LossSamplingDropped,
 		ir.LossSchemaApproximated,
@@ -613,4 +614,102 @@ func TestVerifyEssenceSameKindNameSanitizationAndDuplicateOrphanSurvival(t *test
 	diffs, err := VerifyEssence(src, dst, losses)
 	require.NoError(t, err)
 	require.Empty(t, diffs, FormatJSONDiff(diffs))
+}
+
+// TestVerifyEssenceRefusalInlinedCarrierTokensAndSearchPromotion checks
+// LossRefusalInlined, carrier-to-bare token metadata alignment, and promoted
+// tool_search_output discoveries. Matching issuer Data must reconcile bare wire
+// decodes while mismatched schemes still report differences.
+func TestVerifyEssenceRefusalInlinedCarrierTokensAndSearchPromotion(t *testing.T) {
+	deferTrue := true
+	src := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{
+			{Kind: ir.ToolClientSearch},
+			{Kind: ir.ToolFunction, Name: "read_file", SchemaHash: "h1", DeferLoading: &deferTrue},
+		},
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartReasoning,
+						Reasoning: &ir.EssenceReasoning{
+							Redacted: true,
+							Token:    &ir.EssenceToken{Scheme: ir.SchemeXAI, ProviderID: 202, Data: "enc_xai_1"},
+						},
+					},
+					{Kind: ir.PartRefusal, Text: "Declined."},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.EssenceToolResult{
+							CallID: "c1",
+							Tool:   ir.ToolRef{Kind: ir.ToolClientSearch},
+							Content: []ir.EssencePart{
+								{Kind: ir.PartText, Text: `[{"type":"namespace","name":"pager","tools":[{"type":"function","name":"list_incidents"}]}]`},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	dst := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{
+			{Kind: ir.ToolFunction, Name: "tool_search", SchemaHash: "h_search"},
+			{Kind: ir.ToolFunction, Name: "read_file", SchemaHash: "h1"},
+			{Kind: ir.ToolFunction, Name: "pager__list_incidents", SchemaHash: "h_inc"},
+		},
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartReasoning,
+						Reasoning: &ir.EssenceReasoning{
+							Token: &ir.EssenceToken{Data: "enc_xai_1"},
+						},
+					},
+					{Kind: ir.PartText, Text: "Declined."},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.EssenceToolResult{
+							CallID: "c1",
+							Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "tool_search"},
+							Content: []ir.EssencePart{
+								{Kind: ir.PartText, Text: `[{"type":"namespace","name":"pager","tools":[{"type":"function","name":"list_incidents"}]}]`},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	losses := []ir.Loss{
+		{Kind: ir.LossToolLowered, Path: "tools[0]"},
+		{Kind: ir.LossToolLowered, Path: "tools[1]"},
+		{Kind: ir.LossRefusalInlined, Path: "messages[0].parts[1]"},
+		{Kind: ir.LossToolLowered, Path: "messages[1].parts[0]"},
+	}
+
+	diffs, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+
+	// Distinct non-empty schemes must still fail reconciliation.
+	dst.Messages[0].Parts[0].Reasoning.Token.Scheme = ir.SchemeOpenAI
+	diffsMismatch, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.NotEmpty(t, diffsMismatch)
 }

@@ -395,6 +395,9 @@ func encodeRelocatedSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsont
 			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
 		}
+		if p.Kind == ir.PartRefusal {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: path})
+		}
 		cache := encodeCacheControl(p.Cache, path+".cache", losses)
 		unknown := restoreOrDropExtra(p.Extra, path, losses)
 		raw, err := marshalDeterministic(wireTextBlock{
@@ -934,6 +937,9 @@ func serializeAssistantTurnBlocks(
 				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
 			}
+			if p.Kind == ir.PartRefusal {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: tp.path})
+			}
 			cache := encodeCacheControl(p.Cache, tp.path+".cache", losses)
 			unknown := restoreOrDropExtra(p.Extra, tp.path, losses)
 			raw, err := marshalDeterministic(wireTextBlock{
@@ -1066,6 +1072,9 @@ func serializeUserTurnBlocks(parts []trackedReqPart, losses *[]ir.Loss) ([]seria
 				// placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
 				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
+			}
+			if p.Kind == ir.PartRefusal {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: tp.path})
 			}
 			cache := encodeCacheControl(p.Cache, tp.path+".cache", losses)
 			unknown := restoreOrDropExtra(p.Extra, tp.path, losses)

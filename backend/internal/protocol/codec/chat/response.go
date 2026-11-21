@@ -278,13 +278,6 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 				losses = append(losses, ir.Loss{Kind: ir.LossOpaqueItemDropped, Path: pPath})
 				continue
 			}
-			if p.Cache != nil {
-				losses = append(losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
-			}
-			if p.Call.Token != nil {
-				losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
-			}
-			tcUnknown := restoreOrDropExtra(p.Extra, pPath, &losses)
 			callID := p.Call.CallID
 			if callID == "" {
 				callID = view.Runtime.NextID("call_", fmt.Sprintf("call_%d", len(toolCalls)+1))
@@ -294,10 +287,23 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 				})
 			}
 			fnName := resolveResponseCallName(p.Call.Tool, pPath, &losses)
+			recordPartMetadataLosses(p, pPath, true, &losses)
+			tcUnknown := restoreOrDropExtra(p.Extra, pPath, &losses)
+			if p.Call.Token != nil {
+				losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+			}
 			argsCopy := p.Call.Arguments
-			// Normalize blank arguments on completed function calls to "{}" so buffered
-			// responses match streamed client accumulators on zero-argument tools.
-			if strings.TrimSpace(argsCopy) == "" && !p.Call.Incomplete && p.Call.Tool.Kind != ir.ToolCustom {
+			// Wrap custom free-text inputs into {"input":"..."} and normalize blank
+			// completed function calls to "{}" so buffered responses match StreamEncoder.
+			if p.Call.Tool.Kind == ir.ToolCustom {
+				wrapped, err := marshalDeterministic(struct {
+					Input string `json:"input"` // raw custom tool text payload
+				}{Input: argsCopy})
+				if err != nil {
+					return nil, nil, err
+				}
+				argsCopy = string(wrapped)
+			} else if strings.TrimSpace(argsCopy) == "" && !p.Call.Incomplete {
 				argsCopy = "{}"
 			}
 			toolCalls = append(toolCalls, wireToolCallWrite{
