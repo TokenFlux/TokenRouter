@@ -328,16 +328,25 @@ internal/gateway/requeststate internal/routing internal/upstream`, Tests: ""},
 		"internal/protocol/anthropic":       {Production: "internal/protocol internal/protocol/anthropic internal/protocol/wirejson", Tests: "internal/testutil/assertion"},
 		"internal/protocol/bridge": {Production: `internal/protocol internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
 internal/protocol/openai internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/codec/chat": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/ir
+internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/codec/messages": {Production: `internal/protocol internal/protocol/anthropic internal/protocol/codec/messages
+internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/codec/responses": {Production: `internal/protocol internal/protocol/codec/responses internal/protocol/ir
+internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/convert": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/codec/messages
+internal/protocol/codec/responses internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: `internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
+internal/protocol/openai internal/protocol/testkit`},
 		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
 		"internal/protocol/gemini":               {Production: "internal/protocol/gemini", Tests: ""},
 		"internal/protocol/google":               {Production: "internal/protocol/google", Tests: ""},
 		"internal/protocol/grok":                 {Production: "internal/protocol/grok", Tests: ""},
-		"internal/protocol/ir":                   {Production: "internal/protocol internal/protocol/ir", Tests: ""},
+		"internal/protocol/ir":                   {Production: "internal/protocol internal/protocol/ir", Tests: "internal/protocol/testkit"},
 		"internal/protocol/openai":               {Production: "internal/protocol internal/protocol/openai internal/protocol/wirejson", Tests: ""},
 		"internal/protocol/sse":                  {Production: "internal/protocol/sse", Tests: ""},
 		"internal/protocol/testkit":              {Production: "internal/protocol internal/protocol/ir internal/protocol/sse internal/protocol/testkit", Tests: ""},
 		"internal/protocol/testkit/cmd/corpus":   {Production: "internal/protocol/testkit internal/protocol/testkit/cmd/corpus", Tests: ""},
-		"internal/protocol/testkit/mockupstream": {Production: "internal/protocol/convert internal/protocol/testkit internal/protocol/testkit/mockupstream", Tests: ""},
+		"internal/protocol/testkit/mockupstream": {Production: "internal/protocol internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/protocol/testkit internal/protocol/testkit/mockupstream", Tests: ""},
 		"internal/protocol/wirejson":             {Production: "internal/protocol/wirejson", Tests: ""},
 		"internal/routing/accessview":            {Production: "internal/pkg/locale internal/billing/pricing internal/protocol internal/routing/accessview internal/scheduler/policy", Tests: ""},
 		"internal/routing/capability":            {Production: "internal/protocol internal/protocol/openai internal/routing/capability", Tests: ""},
