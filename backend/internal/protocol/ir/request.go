@@ -1,16 +1,24 @@
 package ir
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
+	"slices"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // request.go defines the protocol-neutral conversation request intermediate
-// representation and its extension containers. Decoders normalize protocol wire
-// payloads into ordered messages and typed parts while preserving unmodeled
-// object members in Extra and single-protocol items in OpaqueItem so no input
-// information disappears during request decoding.
+// representation, its extension containers, and deep-copy constructors.
+// Decoders normalize protocol wire payloads into ordered messages and typed
+// parts while preserving unmodeled object members in Extra and single-protocol
+// items in OpaqueItem so no input information disappears during request decoding.
+//
+// Request transformations mutate messages, tool declarations, and continuity
+// tokens for each upstream attempt while response encoders still inspect the
+// original decoded client request through ClientView. Clone methods copy slices,
+// pointer branches, and raw JSON byte buffers so attempt-local rewrites never
+// alias caller-retained request snapshots.
 
 const (
 	// Role values classify conversation turns after lifting tool results into
@@ -295,4 +303,264 @@ type OutputFormat struct {
 // true when Members is empty lets json/v2 omitzero omit Extra even when Origin is set.
 func (e Extra) IsZero() bool {
 	return len(e.Members) == 0
+}
+
+// Clone returns an independent copy of e with cloned raw JSON member buffers.
+// Empty Members maps normalize to nil so omitzero continues omitting zero Extra values.
+func (e Extra) Clone() Extra {
+	if len(e.Members) == 0 {
+		return Extra{Origin: e.Origin}
+	}
+	members := make(map[string]jsontext.Value, len(e.Members))
+	for k, v := range e.Members {
+		members[k] = cloneJSONValue(v)
+	}
+	return Extra{
+		Origin:  e.Origin,
+		Members: members,
+	}
+}
+
+// Clone returns an independent deep copy of r, including nested message parts,
+// tool schemas, sampling pointers, and raw Extra maps. Nil receivers return nil.
+func (r *Request) Clone() *Request {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	out.System = cloneParts(r.System)
+	if r.Messages != nil {
+		out.Messages = make([]Message, len(r.Messages))
+		for i, m := range r.Messages {
+			out.Messages[i] = m.Clone()
+		}
+	}
+	if len(r.Tools) > 0 {
+		out.Tools = make([]Tool, len(r.Tools))
+		for i, t := range r.Tools {
+			out.Tools[i] = t.Clone()
+		}
+	} else {
+		out.Tools = nil
+	}
+	if len(r.Namespaces) > 0 {
+		out.Namespaces = make([]Namespace, len(r.Namespaces))
+		for i, ns := range r.Namespaces {
+			out.Namespaces[i] = ns.Clone()
+		}
+	} else {
+		out.Namespaces = nil
+	}
+	if r.ToolChoice != nil {
+		tc := *r.ToolChoice
+		tc.AllowedTools = cloneNonEmpty(r.ToolChoice.AllowedTools)
+		out.ToolChoice = &tc
+	}
+	out.ParallelToolCalls = cloneBoolPtr(r.ParallelToolCalls)
+	out.Sampling = cloneSampling(r.Sampling)
+	out.MaxOutputTokens = cloneInt64Ptr(r.MaxOutputTokens)
+	out.Stop = cloneNonEmpty(r.Stop)
+	if r.Reasoning != nil {
+		rc := *r.Reasoning
+		rc.BudgetTokens = cloneInt64Ptr(r.Reasoning.BudgetTokens)
+		out.Reasoning = &rc
+	}
+	if r.Output != nil {
+		of := *r.Output
+		of.Schema = cloneJSONValue(r.Output.Schema)
+		of.Strict = cloneBoolPtr(r.Output.Strict)
+		out.Output = &of
+	}
+	out.IncludeUsage = cloneBoolPtr(r.IncludeUsage)
+	out.Store = cloneBoolPtr(r.Store)
+	out.Extra = r.Extra.Clone()
+	return &out
+}
+
+// Clone returns an independent deep copy of m with cloned Parts and Extra members.
+// Non-nil empty Parts slices stay non-nil to preserve empty turn serialization.
+func (m Message) Clone() Message {
+	out := m
+	if m.Parts != nil {
+		out.Parts = make([]Part, len(m.Parts))
+		for i, p := range m.Parts {
+			out.Parts[i] = p.Clone()
+		}
+	}
+	out.Extra = m.Extra.Clone()
+	return out
+}
+
+// Clone returns an independent deep copy of p across every union pointer branch,
+// nested tool-result content slice, cache mark, and Extra map. Callers may mutate
+// the returned Part without affecting earlier stream or request snapshots.
+func (p Part) Clone() Part {
+	out := p
+	if len(p.Annotations) > 0 {
+		out.Annotations = make([]Annotation, len(p.Annotations))
+		for i, a := range p.Annotations {
+			out.Annotations[i] = Annotation{
+				Kind:       a.Kind,
+				URL:        a.URL,
+				Title:      a.Title,
+				StartIndex: cloneInt64Ptr(a.StartIndex),
+				EndIndex:   cloneInt64Ptr(a.EndIndex),
+				Extra:      a.Extra.Clone(),
+			}
+		}
+	} else {
+		out.Annotations = nil
+	}
+	if p.Reasoning != nil {
+		rs := *p.Reasoning
+		rs.Segments = cloneNonEmpty(p.Reasoning.Segments)
+		rs.Token = cloneReplayToken(p.Reasoning.Token)
+		out.Reasoning = &rs
+	}
+	if p.Call != nil {
+		call := *p.Call
+		call.Token = cloneReplayToken(p.Call.Token)
+		out.Call = &call
+	}
+	if p.Result != nil {
+		res := *p.Result
+		if p.Result.Content != nil {
+			res.Content = make([]Part, len(p.Result.Content))
+			for i, child := range p.Result.Content {
+				res.Content[i] = child.Clone()
+			}
+		}
+		out.Result = &res
+	}
+	if p.Media != nil {
+		med := *p.Media
+		out.Media = &med
+	}
+	out.Opaque = cloneOpaqueItem(p.Opaque)
+	out.Cache = cloneCacheMark(p.Cache)
+	out.Extra = p.Extra.Clone()
+	return out
+}
+
+// Clone returns an independent deep copy of t with cloned raw schemas, hosted
+// item payloads, cache marks, and Extra members.
+func (t Tool) Clone() Tool {
+	out := t
+	out.InputSchema = cloneJSONValue(t.InputSchema)
+	out.Strict = cloneBoolPtr(t.Strict)
+	out.Format = cloneJSONValue(t.Format)
+	out.Hosted = cloneOpaqueItem(t.Hosted)
+	out.DeferLoading = cloneBoolPtr(t.DeferLoading)
+	out.Cache = cloneCacheMark(t.Cache)
+	out.Extra = t.Extra.Clone()
+	return out
+}
+
+// Clone returns an independent deep copy of ns with cloned flags, cache mark, and Extra.
+func (ns Namespace) Clone() Namespace {
+	out := ns
+	out.DeferLoading = cloneBoolPtr(ns.DeferLoading)
+	out.Cache = cloneCacheMark(ns.Cache)
+	out.Extra = ns.Extra.Clone()
+	return out
+}
+
+// cloneParts deep-copies a Part slice and normalizes empty slices to nil for omitzero fields.
+func cloneParts(parts []Part) []Part {
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]Part, len(parts))
+	for i, p := range parts {
+		out[i] = p.Clone()
+	}
+	return out
+}
+
+// cloneReplayToken returns a detached copy of tok, or nil when tok is nil.
+func cloneReplayToken(tok *ReplayToken) *ReplayToken {
+	if tok == nil {
+		return nil
+	}
+	cp := *tok
+	return &cp
+}
+
+// cloneOpaqueItem returns a detached copy of item with cloned Raw bytes, or nil when item is nil.
+func cloneOpaqueItem(item *OpaqueItem) *OpaqueItem {
+	if item == nil {
+		return nil
+	}
+	return &OpaqueItem{
+		Origin: item.Origin,
+		Type:   item.Type,
+		Raw:    cloneJSONValue(item.Raw),
+	}
+}
+
+// cloneCacheMark returns a detached copy of mark with cloned Extra members, or nil when mark is nil.
+func cloneCacheMark(mark *CacheMark) *CacheMark {
+	if mark == nil {
+		return nil
+	}
+	return &CacheMark{
+		TTL:   mark.TTL,
+		Extra: mark.Extra.Clone(),
+	}
+}
+
+// cloneSampling deep-copies all optional pointer fields inside s.
+func cloneSampling(s Sampling) Sampling {
+	return Sampling{
+		Temperature:      cloneFloat64Ptr(s.Temperature),
+		TopP:             cloneFloat64Ptr(s.TopP),
+		TopK:             cloneInt64Ptr(s.TopK),
+		Seed:             cloneInt64Ptr(s.Seed),
+		FrequencyPenalty: cloneFloat64Ptr(s.FrequencyPenalty),
+		PresencePenalty:  cloneFloat64Ptr(s.PresencePenalty),
+		CandidateCount:   cloneInt64Ptr(s.CandidateCount),
+	}
+}
+
+// cloneJSONValue copies raw JSON bytes when non-empty and normalizes empty slices to nil.
+func cloneJSONValue(v jsontext.Value) jsontext.Value {
+	if len(v) == 0 {
+		return nil
+	}
+	return jsontext.Value(bytes.Clone(v))
+}
+
+// cloneBoolPtr returns a fresh copy of *p, or nil when p is nil.
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// cloneInt64Ptr returns a fresh copy of *p, or nil when p is nil.
+func cloneInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// cloneFloat64Ptr returns a fresh copy of *p, or nil when p is nil.
+func cloneFloat64Ptr(p *float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// cloneNonEmpty clones s when non-empty and returns nil for empty slices so omitzero omits them.
+func cloneNonEmpty[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
+	}
+	return slices.Clone(s)
 }

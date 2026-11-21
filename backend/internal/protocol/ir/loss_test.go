@@ -56,3 +56,24 @@ func TestLossKindsAndJSONSerialization(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rawWithDetail, &decoded))
 	require.Equal(t, withDetail, decoded)
 }
+
+// TestLossKindIsValidAndString checks LossKind.IsValid across valid and
+// unrecognized values and verifies Loss.String formatting for root, indexed,
+// and detailed loss records.
+func TestLossKindIsValidAndString(t *testing.T) {
+	require.True(t, LossExtraDropped.IsValid())
+	require.True(t, LossIDRewritten.IsValid())
+	require.False(t, LossKind("").IsValid())
+	require.False(t, LossKind("invented_loss").IsValid())
+
+	require.Equal(t, "extra_dropped at <root>", (Loss{Kind: LossExtraDropped}).String())
+	require.Equal(t, "cache_mark_dropped at messages[0].parts[1]", (Loss{
+		Kind: LossCacheMarkDropped,
+		Path: "messages[0].parts[1]",
+	}).String())
+	require.Equal(t, "sampling_dropped at sampling.top_k (top_k)", (Loss{
+		Kind:   LossSamplingDropped,
+		Path:   "sampling.top_k",
+		Detail: "top_k",
+	}).String())
+}

@@ -1,5 +1,7 @@
 package ir
 
+import "fmt"
+
 // loss.go defines structured information-loss records emitted when an encoder
 // or IR transformation drops, approximates, relocates, or reorders content that
 // the target protocol or dialect cannot represent directly. Law tests apply
@@ -42,4 +44,34 @@ type Loss struct {
 	Kind   LossKind `json:"kind"`            // category of loss or approximation
 	Path   string   `json:"path"`            // IR path locating the affected element
 	Detail string   `json:"detail,omitzero"` // optional field name or reason detail
+}
+
+// IsValid reports whether k is one of the twenty-two canonical LossKind values.
+func (k LossKind) IsValid() bool {
+	switch k {
+	case LossExtraDropped, LossOpaqueItemDropped, LossReplayTokenDropped,
+		LossReasoningTextDropped, LossReasoningTextInlined, LossCacheMarkDropped,
+		LossMediaUnsupported, LossMediaRelocated, LossToolLowered,
+		LossToolChoiceApproximated, LossHostedToolDropped, LossSchemaApproximated,
+		LossSystemRelocated, LossPartsReordered, LossToolPairingRepaired,
+		LossSamplingDropped, LossStopDropped, LossAnnotationDropped,
+		LossOutputFormatApproximated, LossClientMarkerDropped,
+		LossCandidateCountIgnored, LossIDRewritten:
+		return true
+	default:
+		return false
+	}
+}
+
+// String formats l with its Kind, target IR path (or "<root>" when empty), and
+// optional Detail label for test diagnostics and debug logging.
+func (l Loss) String() string {
+	loc := l.Path
+	if loc == "" {
+		loc = "<root>"
+	}
+	if l.Detail != "" {
+		return fmt.Sprintf("%s at %s (%s)", l.Kind, loc, l.Detail)
+	}
+	return fmt.Sprintf("%s at %s", l.Kind, loc)
 }

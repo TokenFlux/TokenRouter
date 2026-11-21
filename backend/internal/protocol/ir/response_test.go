@@ -1,21 +1,20 @@
 package ir
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// TestResponseAndUsageJSONRoundTrip marshals a Response with explicit zero and
-// positive TTL cache-write pointers alongside nil TTL pointers. It checks that
-// nil TTL buckets are omitted while non-nil buckets and finish metadata survive
-// round-trip decoding.
-func TestResponseAndUsageJSONRoundTrip(t *testing.T) {
-	zero := int64(0)
+// TestResponseJSONRoundTrip marshals a buffered Response with stop-sequence
+// finish metadata and token usage counters. It checks deterministic JSON
+// round-trip preservation across all response envelope fields.
+func TestResponseJSONRoundTrip(t *testing.T) {
 	write5m := int64(120)
-	write30m := int64(45)
-
 	resp := Response{
 		ID:        "resp_01",
 		Model:     "gpt-5",
@@ -28,25 +27,68 @@ func TestResponseAndUsageJSONRoundTrip(t *testing.T) {
 			StopSequence: "END",
 		},
 		Usage: &Usage{
-			Input:         300,
-			CacheRead:     100,
-			CacheWrite:    165,
-			CacheWrite5m:  &write5m,
-			CacheWrite30m: &write30m,
-			CacheWrite1h:  &zero,
-			Output:        80,
-			Reasoning:     30,
-			Speed:         "fast",
+			Input:        300,
+			CacheRead:    100,
+			CacheWrite:   120,
+			CacheWrite5m: &write5m,
+			Output:       80,
 		},
 		ServiceTier: "priority",
 	}
 
 	data, err := json.Marshal(resp, json.Deterministic(true))
 	require.NoError(t, err)
-	require.Contains(t, string(data), `"cache_write_1h":0`)
-	require.NotContains(t, string(data), `"cache_write_12h"`)
 
 	var got Response
 	require.NoError(t, json.Unmarshal(data, &got))
 	require.Equal(t, resp, got)
+}
+
+// TestFinishReasonIsValidAndResponseClone verifies canonical FinishReason
+// validation and deep-copy isolation on Response.Clone, including preservation
+// of non-nil empty Parts slices and nil receiver handling.
+func TestFinishReasonIsValidAndResponseClone(t *testing.T) {
+	for _, valid := range []FinishReason{
+		FinishStop, FinishLength, FinishToolCalls, FinishContentFilter,
+		FinishStopSequence, FinishPause, FinishError, FinishOther,
+	} {
+		require.True(t, valid.IsValid(), "expected %q to be valid", valid)
+	}
+	require.False(t, FinishReason("").IsValid())
+	require.False(t, FinishReason("unknown_reason").IsValid())
+
+	var nilResp *Response
+	require.Nil(t, nilResp.Clone())
+
+	w1h := int64(50)
+	orig := &Response{
+		ID:    "resp_clone",
+		Parts: []Part{{Kind: PartText, Text: "original"}},
+		Finish: Finish{
+			Reason: FinishStop,
+		},
+		Usage: &Usage{
+			Input:        10,
+			CacheWrite:   50,
+			CacheWrite1h: &w1h,
+		},
+		Extra: Extra{
+			Origin:  protocol.ProtocolOpenAIResponses,
+			Members: map[string]jsontext.Value{"custom": jsontext.Value(`"v1"`)},
+		},
+	}
+
+	cp := orig.Clone()
+	cp.Parts[0].Text = "mutated"
+	*cp.Usage.CacheWrite1h = 999
+	cp.Extra.Members["custom"] = jsontext.Value(`"v2"`)
+
+	require.Equal(t, "original", orig.Parts[0].Text)
+	require.Equal(t, int64(50), *orig.Usage.CacheWrite1h)
+	require.Equal(t, `"v1"`, string(orig.Extra.Members["custom"]))
+
+	emptyPartsResp := &Response{Parts: []Part{}, Finish: Finish{Reason: FinishStop}}
+	clonedEmpty := emptyPartsResp.Clone()
+	require.NotNil(t, clonedEmpty.Parts)
+	require.Empty(t, clonedEmpty.Parts)
 }

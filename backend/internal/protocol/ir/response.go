@@ -1,10 +1,10 @@
 package ir
 
 // response.go defines the buffered response intermediate representation,
-// normalized completion finish reasons, and disjoint token usage counters.
-// Input, cache-read, and cache-write counts occupy non-overlapping buckets so
-// protocol encoders can derive inclusive or exclusive wire totals without
-// double-counting cached tokens across hops.
+// normalized completion finish reasons, and independent response cloning.
+// Buffered upstream decoders and stream accumulators both produce Response
+// values so non-streaming client encoders share one output representation
+// regardless of whether the upstream answered in JSON or SSE.
 
 const (
 	// FinishReason values normalize protocol-specific stop indicators into a
@@ -41,29 +41,32 @@ type Finish struct {
 	StopSequence string       `json:"stop_sequence,omitzero"` // matched stop string when Reason is stop_sequence
 }
 
-// Usage stores disjoint prompt and completion token buckets. Messages input_tokens
-// equals Input directly, whereas Chat prompt_tokens and Responses input_tokens
-// equal Input plus CacheRead plus CacheWrite.
-type Usage struct {
-	Input      int64 `json:"input"`       // fresh uncached prompt tokens
-	CacheRead  int64 `json:"cache_read"`  // prompt tokens served from cache
-	CacheWrite int64 `json:"cache_write"` // aggregate prompt tokens written to cache
+// IsValid reports whether r belongs to the closed set of canonical FinishReason values.
+func (r FinishReason) IsValid() bool {
+	switch r {
+	case FinishStop, FinishLength, FinishToolCalls, FinishContentFilter,
+		FinishStopSequence, FinishPause, FinishError, FinishOther:
+		return true
+	default:
+		return false
+	}
+}
 
-	// CacheWrite5m, CacheWrite30m, CacheWrite1h, and CacheWrite12h record
-	// optional per-TTL breakdowns beneath CacheWrite; nil means the upstream did
-	// not report that TTL bucket.
-	CacheWrite5m  *int64 `json:"cache_write_5m,omitzero"`  // five-minute TTL cache writes
-	CacheWrite30m *int64 `json:"cache_write_30m,omitzero"` // thirty-minute TTL cache writes
-	CacheWrite1h  *int64 `json:"cache_write_1h,omitzero"`  // one-hour TTL cache writes
-	CacheWrite12h *int64 `json:"cache_write_12h,omitzero"` // twelve-hour TTL cache writes
-
-	Output             int64  `json:"output"`                       // total generated tokens including reasoning
-	Reasoning          int64  `json:"reasoning,omitzero"`           // reasoning tokens included within Output
-	ImageInput         int64  `json:"image_input,omitzero"`         // prompt image tokens
-	ImageOutput        int64  `json:"image_output,omitzero"`        // generated image tokens
-	AudioInput         int64  `json:"audio_input,omitzero"`         // prompt audio tokens
-	AudioOutput        int64  `json:"audio_output,omitzero"`        // generated audio tokens
-	AcceptedPrediction int64  `json:"accepted_prediction,omitzero"` // accepted predicted output tokens
-	RejectedPrediction int64  `json:"rejected_prediction,omitzero"` // rejected predicted output tokens
-	Speed              string `json:"speed,omitzero"`               // Anthropic usage.speed mode such as "fast"
+// Clone returns an independent deep copy of r with cloned Parts, Usage, and
+// Extra maps. Nil receivers return nil, while non-nil empty Parts slices retain
+// their non-nil shape for JSON array serialization.
+func (r *Response) Clone() *Response {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	if r.Parts != nil {
+		out.Parts = make([]Part, len(r.Parts))
+		for i, p := range r.Parts {
+			out.Parts[i] = p.Clone()
+		}
+	}
+	out.Usage = r.Usage.Clone()
+	out.Extra = r.Extra.Clone()
+	return &out
 }

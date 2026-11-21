@@ -1,9 +1,9 @@
 package ir
 
 // event.go defines the sequential streaming event model emitted by upstream
-// stream decoders and consumed by client stream encoders and accumulators.
-// Stream decoders serialize interleaved upstream chunks so at most one part is
-// open at any moment and each part_end carries a complete Part snapshot.
+// stream decoders and consumed by sequencers, accumulators, and client stream
+// encoders. Stream decoders serialize interleaved upstream chunks so at most one
+// part is open at any moment and each part_end carries a complete Part snapshot.
 
 const (
 	// EventKind values tag the lifecycle, content-part, usage, and terminal
@@ -53,4 +53,54 @@ type StreamError struct {
 	Code    string `json:"code,omitzero"`   // machine-readable error code
 	Message string `json:"message"`         // human-readable error message
 	Status  int    `json:"status,omitzero"` // optional HTTP-equivalent status code
+}
+
+// IsValid reports whether k belongs to the closed set of canonical EventKind values.
+func (k EventKind) IsValid() bool {
+	switch k {
+	case EventResponseStart, EventPartStart, EventPartDelta, EventPartEnd,
+		EventUsage, EventResponseEnd, EventError:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTerminal reports whether k ends a stream via normal completion or an error.
+func (k EventKind) IsTerminal() bool {
+	return k == EventResponseEnd || k == EventError
+}
+
+// Clone returns a detached copy of d, or nil when d is nil.
+func (d *Delta) Clone() *Delta {
+	if d == nil {
+		return nil
+	}
+	cp := *d
+	return &cp
+}
+
+// Clone returns an independent deep copy of e so buffered sequencer slots and
+// stream accumulators never share mutable Part, Usage, or pointer storage.
+func (e Event) Clone() Event {
+	out := e
+	if e.Response != nil {
+		meta := *e.Response
+		out.Response = &meta
+	}
+	if e.Part != nil {
+		part := e.Part.Clone()
+		out.Part = &part
+	}
+	out.Delta = e.Delta.Clone()
+	out.Usage = e.Usage.Clone()
+	if e.Finish != nil {
+		fin := *e.Finish
+		out.Finish = &fin
+	}
+	if e.Err != nil {
+		se := *e.Err
+		out.Err = &se
+	}
+	return out
 }

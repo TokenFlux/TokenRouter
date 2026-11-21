@@ -64,3 +64,49 @@ func TestEventJSONVariants(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &decoded))
 	require.Equal(t, events, decoded)
 }
+
+// TestEventKindPredicatesAndClone verifies EventKind.IsValid, IsTerminal, and
+// deep isolation when Event.Clone copies nested Part, Usage, Delta, Finish, and
+// StreamError pointers.
+func TestEventKindPredicatesAndClone(t *testing.T) {
+	for _, k := range []EventKind{
+		EventResponseStart, EventPartStart, EventPartDelta, EventPartEnd,
+		EventUsage, EventResponseEnd, EventError,
+	} {
+		require.True(t, k.IsValid())
+	}
+	require.False(t, EventKind("bogus").IsValid())
+	require.True(t, EventResponseEnd.IsTerminal())
+	require.True(t, EventError.IsTerminal())
+	require.False(t, EventPartEnd.IsTerminal())
+
+	var nilDelta *Delta
+	require.Nil(t, nilDelta.Clone())
+
+	w5m := int64(10)
+	ev := Event{
+		Kind:     EventPartEnd,
+		Index:    1,
+		Response: &ResponseMeta{ID: "r1"},
+		Part:     &Part{Kind: PartReasoning, Reasoning: &Reasoning{Segments: []string{"s1"}}},
+		Delta:    &Delta{Text: "d1"},
+		Usage:    &Usage{Input: 5, CacheWrite5m: &w5m},
+		Finish:   &Finish{Reason: FinishStop},
+		Err:      &StreamError{Message: "boom"},
+	}
+
+	cp := ev.Clone()
+	cp.Response.ID = "r2"
+	cp.Part.Reasoning.Segments[0] = "s2"
+	cp.Delta.Text = "d2"
+	*cp.Usage.CacheWrite5m = 99
+	cp.Finish.Reason = FinishError
+	cp.Err.Message = "changed"
+
+	require.Equal(t, "r1", ev.Response.ID)
+	require.Equal(t, "s1", ev.Part.Reasoning.Segments[0])
+	require.Equal(t, "d1", ev.Delta.Text)
+	require.Equal(t, int64(10), *ev.Usage.CacheWrite5m)
+	require.Equal(t, FinishStop, ev.Finish.Reason)
+	require.Equal(t, "boom", ev.Err.Message)
+}

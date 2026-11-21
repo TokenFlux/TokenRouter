@@ -1,9 +1,46 @@
 package ir
 
-// essence.go defines protocol-independent semantic summary types for Requests
-// and Responses. Law tests compare EssenceDoc values before and after applying
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+)
+
+// essence.go defines protocol-independent semantic summary types and projects
+// IR Requests and Responses into canonical EssenceDoc values. Law tests Q4, S2,
+// S4, S5, and S6 compare EssenceDoc values before and after applying
 // encoder-reported Loss records so undocumented drops, mutations, or
 // reorderings fail immediately without per-route hand-written wire snapshots.
+//
+// Summarization strips wire-only framing differences while keeping 1-to-1
+// message, part, and tool slot alignment with original IR coordinates so Loss
+// paths address exact source indices. JSON tool arguments and schemas
+// canonicalize object key order and arbitrary-precision decimal numbers without
+// float64 rounding, gateway trc1 carrier envelopes unpack into underlying
+// issuer schemes or plaintext reasoning segments, and correlated tool results
+// resolve their originating ToolRef without mutating caller-owned requests.
+
+const (
+	// jsonScalar and container tags classify lossless JSON nodes canonicalized
+	// when hashing schemas or normalizing function tool call arguments.
+	essenceNull essenceJSONKind = iota
+	essenceBool
+	essenceNumber
+	essenceString
+	essenceArray
+	essenceObject
+)
+
+// essenceJSONKind tags the active value stored in an essenceJSONNode.
+type essenceJSONKind uint8
 
 // EssenceDoc captures the normalized, protocol-neutral semantic content of
 // either an IR Request or an IR Response.
@@ -137,4 +174,539 @@ type EssenceOutputFormat struct {
 	SchemaHash string `json:"schema_hash,omitzero"` // SHA-256 hex digest of canonical Schema
 	Strict     *bool  `json:"strict,omitzero"`      // strict mode flag
 	Verbosity  string `json:"verbosity,omitzero"`   // text verbosity level
+}
+
+// essenceDecNumber stores an arbitrary-precision JSON decimal number without float64 loss.
+type essenceDecNumber struct {
+	zero   bool   // true when numeric value equals zero
+	neg    bool   // true for strictly negative numbers
+	digits string // trimmed significand digits
+	exp    int    // base-10 exponent applied to digits
+}
+
+// essenceJSONNode represents a decoded JSON value for canonical argument and schema hashing.
+type essenceJSONNode struct {
+	kind   essenceJSONKind            // scalar or container category
+	bVal   bool                       // boolean payload
+	nVal   essenceDecNumber           // normalized decimal payload
+	sVal   string                     // string payload
+	arrVal []essenceJSONNode          // ordered array items
+	objVal map[string]essenceJSONNode // object members keyed by name
+}
+
+// Essence constructs a protocol-independent EssenceDoc summary of req without
+// mutating req or sharing slice/pointer storage with it. Nil requests return a
+// zero EssenceDoc value.
+//
+// Each message, part, and tool keeps its exact slice position in req so
+// Loss.Path indices recorded during encoding match tracked EssenceDoc slots in
+// testkit.VerifyEssence. Tool results are linked to matching calls on a working
+// copy so protocols that omit tool names on wire result items compare equal to
+// protocols that require them, while gateway trc1 carriers unpack into their
+// underlying scheme, verbatim thinking text, or tokenless plaintext segments.
+func Essence(req *Request) EssenceDoc {
+	if req == nil {
+		return EssenceDoc{}
+	}
+	linked := req.Clone()
+	Link(linked)
+
+	doc := EssenceDoc{
+		System:            summarizePartSlice(linked.System),
+		ParallelToolCalls: cloneBoolPtr(linked.ParallelToolCalls),
+		Sampling:          cloneSampling(linked.Sampling),
+		MaxOutputTokens:   cloneInt64Ptr(linked.MaxOutputTokens),
+		Stop:              cloneNonEmpty(linked.Stop),
+		ServiceTier:       linked.ServiceTier,
+		HasExtra:          !linked.Extra.IsZero(),
+	}
+
+	if len(linked.Messages) > 0 {
+		doc.Messages = make([]EssenceMessage, len(linked.Messages))
+		for i, m := range linked.Messages {
+			doc.Messages[i] = EssenceMessage{
+				Role:     m.Role,
+				ID:       m.ID,
+				Parts:    summarizePartSlice(m.Parts),
+				HasExtra: !m.Extra.IsZero(),
+			}
+		}
+	}
+
+	if len(linked.Tools) > 0 {
+		doc.Tools = make([]EssenceTool, len(linked.Tools))
+		for i, t := range linked.Tools {
+			doc.Tools[i] = summarizeTool(t)
+		}
+	}
+
+	if linked.ToolChoice != nil {
+		doc.ToolChoice = &EssenceToolChoice{
+			Mode:         linked.ToolChoice.Mode,
+			Tool:         linked.ToolChoice.Tool,
+			AllowedTools: cloneNonEmpty(linked.ToolChoice.AllowedTools),
+		}
+	}
+
+	if linked.Reasoning != nil && *linked.Reasoning != (ReasoningConfig{}) {
+		doc.Reasoning = &EssenceReasoningConfig{
+			Mode:             linked.Reasoning.Mode,
+			Effort:           linked.Reasoning.Effort,
+			BudgetTokens:     cloneInt64Ptr(linked.Reasoning.BudgetTokens),
+			Summary:          linked.Reasoning.Summary,
+			IncludeEncrypted: linked.Reasoning.IncludeEncrypted,
+		}
+	}
+
+	if linked.Output != nil {
+		of := EssenceOutputFormat{
+			Kind:       linked.Output.Kind,
+			Name:       linked.Output.Name,
+			SchemaHash: hashCanonicalOrRaw(linked.Output.Schema),
+			Strict:     cloneBoolPtr(linked.Output.Strict),
+			Verbosity:  linked.Output.Verbosity,
+		}
+		if of != (EssenceOutputFormat{}) {
+			doc.Output = &of
+		}
+	}
+
+	return doc
+}
+
+// ResponseEssence constructs a protocol-independent EssenceDoc summary of resp
+// with detached Usage, Finish, and unpacked Part summaries. Nil responses
+// return a zero EssenceDoc value.
+func ResponseEssence(resp *Response) EssenceDoc {
+	if resp == nil {
+		return EssenceDoc{}
+	}
+	doc := EssenceDoc{
+		Parts:       summarizePartSlice(resp.Parts),
+		Usage:       resp.Usage.Clone(),
+		ServiceTier: resp.ServiceTier,
+		HasExtra:    !resp.Extra.IsZero(),
+	}
+	if resp.Finish != (Finish{}) {
+		fin := resp.Finish
+		doc.Finish = &fin
+	}
+	return doc
+}
+
+// summarizePartSlice converts parts into an EssencePart slice and returns nil when empty.
+func summarizePartSlice(parts []Part) []EssencePart {
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]EssencePart, len(parts))
+	for i, p := range parts {
+		out[i] = summarizePart(p)
+	}
+	return out
+}
+
+// summarizePart projects one IR Part into an EssencePart.
+func summarizePart(p Part) EssencePart {
+	ep := EssencePart{
+		Kind:     p.Kind,
+		ID:       p.ID,
+		Text:     p.Text,
+		CacheTTL: summarizeCacheTTL(p.Cache),
+		HasExtra: !p.Extra.IsZero(),
+	}
+	if len(p.Annotations) > 0 {
+		ep.Annotations = make([]EssenceAnnotation, len(p.Annotations))
+		for i, a := range p.Annotations {
+			ep.Annotations[i] = EssenceAnnotation{
+				Kind:       a.Kind,
+				URL:        a.URL,
+				Title:      a.Title,
+				StartIndex: cloneInt64Ptr(a.StartIndex),
+				EndIndex:   cloneInt64Ptr(a.EndIndex),
+				HasExtra:   !a.Extra.IsZero(),
+			}
+		}
+	}
+	if p.Reasoning != nil {
+		ep.Reasoning = summarizeReasoning(p.Reasoning)
+	}
+	if p.Call != nil {
+		ep.Call = summarizeToolCall(p.Call)
+	}
+	if p.Result != nil {
+		ep.Result = &EssenceToolResult{
+			CallID:  p.Result.CallID,
+			Tool:    p.Result.Tool,
+			Content: summarizePartSlice(p.Result.Content),
+			IsError: p.Result.IsError,
+		}
+	}
+	if p.Media != nil {
+		ep.Media = &EssenceMedia{
+			Type:        p.Media.Type,
+			MIME:        strings.ToLower(strings.TrimSpace(p.Media.MIME)),
+			Source:      p.Media.Source,
+			ContentHash: sha256Hex([]byte(p.Media.Data)),
+			Name:        p.Media.Name,
+			Detail:      p.Media.Detail,
+		}
+	}
+	if p.Opaque != nil {
+		ep.OpaqueType = formatOriginType(p.Opaque.Origin, p.Opaque.Type)
+	}
+	return ep
+}
+
+// summarizeReasoning unpacks any gateway trc1 carrier on r.Token and normalizes
+// protocol-specific Summary flags out of the cross-protocol semantic summary.
+func summarizeReasoning(r *Reasoning) *EssenceReasoning {
+	er := &EssenceReasoning{
+		Segments: cloneNonEmpty(r.Segments),
+		Redacted: r.Redacted,
+	}
+	if r.Token == nil || r.Token.Data == "" {
+		return er
+	}
+	carrier, ok := ParseCarrier(r.Token.Data)
+	if !ok {
+		er.Token = &EssenceToken{
+			Scheme:     r.Token.Scheme,
+			ProviderID: r.Token.ProviderID,
+			Data:       r.Token.Data,
+		}
+		return er
+	}
+
+	er.Redacted = er.Redacted || carrier.Redacted
+	switch carrier.Scheme {
+	case SchemePlain:
+		// Plain carriers wrap tokenless reasoning text rather than an upstream
+		// cryptographic token; restore missing segments and leave Token nil.
+		if len(er.Segments) == 0 && carrier.Text != "" {
+			er.Segments = []string{carrier.Text}
+		}
+
+	case SchemeAnthropic, SchemeAntigravityClaude:
+		if !er.Redacted && carrier.Text != "" {
+			// Anthropic signatures bind to exact thinking text stored inside the
+			// carrier, replacing abbreviated client summaries on replay.
+			er.Segments = []string{carrier.Text}
+		}
+		er.Token = &EssenceToken{
+			Scheme:     carrier.Scheme,
+			ProviderID: carrier.ProviderID,
+			Data:       carrier.Data,
+		}
+
+	default:
+		er.Token = &EssenceToken{
+			Scheme:     carrier.Scheme,
+			ProviderID: carrier.ProviderID,
+			Data:       carrier.Data,
+		}
+	}
+	return er
+}
+
+// summarizeToolCall canonicalizes JSON arguments for function/search tools while
+// keeping custom tool free text and truncated partial JSON fragments verbatim.
+func summarizeToolCall(c *ToolCall) *EssenceToolCall {
+	args := c.Arguments
+	if c.Tool.Kind != ToolCustom {
+		if strings.TrimSpace(args) == "" && !c.Incomplete && c.Tool.Kind == ToolFunction {
+			// Object-based protocols (Messages, Gemini) represent empty function
+			// arguments as {}, matching empty string arguments in Chat/Responses.
+			args = "{}"
+		} else if canon, err := canonicalizeJSONBytes([]byte(args)); err == nil {
+			args = string(canon)
+		}
+	}
+	return &EssenceToolCall{
+		CallID:    c.CallID,
+		Tool:      c.Tool,
+		Arguments: args,
+		Token:     summarizeToken(c.Token),
+	}
+}
+
+// summarizeToken unpacks a call-attached ReplayToken when encoded as a trc1 carrier.
+func summarizeToken(tok *ReplayToken) *EssenceToken {
+	if tok == nil || tok.Data == "" {
+		return nil
+	}
+	if carrier, ok := ParseCarrier(tok.Data); ok {
+		if carrier.Scheme == SchemePlain {
+			return nil
+		}
+		return &EssenceToken{
+			Scheme:     carrier.Scheme,
+			ProviderID: carrier.ProviderID,
+			Data:       carrier.Data,
+		}
+	}
+	return &EssenceToken{
+		Scheme:     tok.Scheme,
+		ProviderID: tok.ProviderID,
+		Data:       tok.Data,
+	}
+}
+
+// summarizeTool projects one Tool declaration into an EssenceTool with canonical schema hashes.
+func summarizeTool(t Tool) EssenceTool {
+	et := EssenceTool{
+		Kind:         t.Kind,
+		Namespace:    t.Namespace,
+		Name:         t.Name,
+		Description:  t.Description,
+		SchemaHash:   hashCanonicalOrRaw(t.InputSchema),
+		FormatHash:   hashCanonicalOrRaw(t.Format),
+		Strict:       cloneBoolPtr(t.Strict),
+		DeferLoading: cloneBoolPtr(t.DeferLoading),
+		CacheTTL:     summarizeCacheTTL(t.Cache),
+		HasExtra:     !t.Extra.IsZero(),
+	}
+	if t.Hosted != nil {
+		et.HostedType = formatOriginType(t.Hosted.Origin, t.Hosted.Type)
+	}
+	return et
+}
+
+// summarizeCacheTTL distinguishes an untimed cache_control breakpoint ("ephemeral")
+// from absent cache marks ("") and explicit TTL strings ("5m", "1h").
+func summarizeCacheTTL(mark *CacheMark) string {
+	if mark == nil {
+		return ""
+	}
+	if mark.TTL == "" {
+		return "ephemeral"
+	}
+	return mark.TTL
+}
+
+// formatOriginType renders Origin and Type as "origin:type", or Type alone when Origin is empty.
+func formatOriginType(origin protocol.ProtocolID, typ string) string {
+	if origin == "" {
+		return typ
+	}
+	return string(origin) + ":" + typ
+}
+
+// hashCanonicalOrRaw returns the lowercase SHA-256 hex digest of canonicalized
+// JSON bytes, falling back to trimmed raw bytes when raw is not valid JSON.
+func hashCanonicalOrRaw(raw jsontext.Value) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	canon, err := canonicalizeJSONBytes(trimmed)
+	if err != nil {
+		// Retain a deterministic digest for malformed test inputs instead of panicking.
+		return sha256Hex(trimmed)
+	}
+	return sha256Hex(canon)
+}
+
+// sha256Hex computes the lowercase SHA-256 hex digest of data.
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// canonicalizeJSONBytes parses raw without float64 loss and re-encodes it with
+// lexicographically sorted object keys and canonical decimal numbers.
+func canonicalizeJSONBytes(raw []byte) ([]byte, error) {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+	node, err := readEssenceJSONNode(dec)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.ReadToken(); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("unexpected trailing JSON token")
+		}
+		return nil, err
+	}
+	var buf bytes.Buffer
+	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
+	if err := writeEssenceJSONNode(enc, node); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+// readEssenceJSONNode decodes one JSON value from dec while rejecting duplicate keys.
+func readEssenceJSONNode(dec *jsontext.Decoder) (essenceJSONNode, error) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return essenceJSONNode{}, err
+	}
+	switch tok.Kind() {
+	case 'n':
+		return essenceJSONNode{kind: essenceNull}, nil
+	case 'f', 't':
+		return essenceJSONNode{kind: essenceBool, bVal: tok.Bool()}, nil
+	case '0':
+		num, err := parseEssenceNumber(tok.String())
+		if err != nil {
+			return essenceJSONNode{}, err
+		}
+		return essenceJSONNode{kind: essenceNumber, nVal: num}, nil
+	case '"':
+		return essenceJSONNode{kind: essenceString, sVal: tok.String()}, nil
+	case '[':
+		var items []essenceJSONNode
+		for dec.PeekKind() != ']' {
+			elem, err := readEssenceJSONNode(dec)
+			if err != nil {
+				return essenceJSONNode{}, err
+			}
+			items = append(items, elem)
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return essenceJSONNode{}, err
+		}
+		return essenceJSONNode{kind: essenceArray, arrVal: items}, nil
+	case '{':
+		members := make(map[string]essenceJSONNode)
+		for dec.PeekKind() != '}' {
+			keyTok, err := dec.ReadToken()
+			if err != nil {
+				return essenceJSONNode{}, err
+			}
+			key := keyTok.String()
+			if _, exists := members[key]; exists {
+				return essenceJSONNode{}, fmt.Errorf("duplicate JSON key %q", key)
+			}
+			val, err := readEssenceJSONNode(dec)
+			if err != nil {
+				return essenceJSONNode{}, err
+			}
+			members[key] = val
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return essenceJSONNode{}, err
+		}
+		return essenceJSONNode{kind: essenceObject, objVal: members}, nil
+	default:
+		return essenceJSONNode{}, fmt.Errorf("unexpected token kind %q", tok.Kind())
+	}
+}
+
+// parseEssenceNumber normalizes a JSON number token into sign, significand digits, and exponent.
+func parseEssenceNumber(raw string) (essenceDecNumber, error) {
+	s := raw
+	neg := false
+	if strings.HasPrefix(s, "-") {
+		neg = true
+		s = s[1:]
+	}
+	expPart := 0
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		parsedExp, err := strconv.Atoi(s[idx+1:])
+		if err != nil {
+			return essenceDecNumber{}, err
+		}
+		expPart = parsedExp
+		s = s[:idx]
+	}
+	intPart, fracPart, hasDot := strings.Cut(s, ".")
+	combined := intPart + fracPart
+	if hasDot {
+		expPart -= len(fracPart)
+	}
+	trimmedLead := strings.TrimLeft(combined, "0")
+	if trimmedLead == "" {
+		return essenceDecNumber{zero: true}, nil
+	}
+	trimmed := strings.TrimRight(trimmedLead, "0")
+	expPart += len(trimmedLead) - len(trimmed)
+	return essenceDecNumber{
+		neg:    neg,
+		digits: trimmed,
+		exp:    expPart,
+	}, nil
+}
+
+// formatEssenceNumber renders n into canonical JSON decimal spelling matching testkit.CanonicalJSON.
+func formatEssenceNumber(n essenceDecNumber) string {
+	if n.zero {
+		return "0"
+	}
+	var b strings.Builder
+	if n.neg {
+		_ = b.WriteByte('-')
+	}
+	// Render moderate exponents in fixed-point notation and use scientific
+	// notation outside [-5, 21] to match testkit.CanonicalJSON and bound buffer size.
+	pointPos := len(n.digits) + n.exp
+	if pointPos > 0 && pointPos <= 21 {
+		if pointPos >= len(n.digits) {
+			_, _ = b.WriteString(n.digits)
+			_, _ = b.WriteString(strings.Repeat("0", pointPos-len(n.digits)))
+		} else {
+			_, _ = b.WriteString(n.digits[:pointPos])
+			_ = b.WriteByte('.')
+			_, _ = b.WriteString(n.digits[pointPos:])
+		}
+		return b.String()
+	}
+	if pointPos <= 0 && pointPos >= -5 {
+		_, _ = b.WriteString("0.")
+		_, _ = b.WriteString(strings.Repeat("0", -pointPos))
+		_, _ = b.WriteString(n.digits)
+		return b.String()
+	}
+	_ = b.WriteByte(n.digits[0])
+	if len(n.digits) > 1 {
+		_ = b.WriteByte('.')
+		_, _ = b.WriteString(n.digits[1:])
+	}
+	sciExp := len(n.digits) - 1 + n.exp
+	fmt.Fprintf(&b, "e%d", sciExp)
+	return b.String()
+}
+
+// writeEssenceJSONNode encodes n with sorted object keys and canonical decimal numbers.
+func writeEssenceJSONNode(enc *jsontext.Encoder, n essenceJSONNode) error {
+	switch n.kind {
+	case essenceNull:
+		return enc.WriteToken(jsontext.Null)
+	case essenceBool:
+		return enc.WriteToken(jsontext.Bool(n.bVal))
+	case essenceNumber:
+		return enc.WriteValue(jsontext.Value(formatEssenceNumber(n.nVal)))
+	case essenceString:
+		return enc.WriteToken(jsontext.String(n.sVal))
+	case essenceArray:
+		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+			return err
+		}
+		for _, elem := range n.arrVal {
+			if err := writeEssenceJSONNode(enc, elem); err != nil {
+				return err
+			}
+		}
+		return enc.WriteToken(jsontext.EndArray)
+	case essenceObject:
+		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+			return err
+		}
+		keys := make([]string, 0, len(n.objVal))
+		for k := range n.objVal {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if err := enc.WriteToken(jsontext.String(k)); err != nil {
+				return err
+			}
+			if err := writeEssenceJSONNode(enc, n.objVal[k]); err != nil {
+				return err
+			}
+		}
+		return enc.WriteToken(jsontext.EndObject)
+	default:
+		return fmt.Errorf("unknown essenceJSONKind %d", n.kind)
+	}
 }
