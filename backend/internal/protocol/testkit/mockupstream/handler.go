@@ -51,12 +51,19 @@ type Mode string
 // CaptureOptions configures optional persistence of IncomingCapture JSON
 // bundles (*.capture.json) for later sanitization via cmd/corpus import.
 type CaptureOptions struct {
-	Dir        string             // target _incoming directory; empty disables disk capture
-	FilePrefix string             // filename stem prefix; empty uses scenario or "capture"
-	Meta       testkit.CorpusMeta // base capture metadata merged with observed protocol and model
-	// RecordRequests and RecordStreams select which sides of an exchange are
-	// populated in written capture bundles. Leaving both false when Dir is
-	// non-empty records both request bodies and SSE response streams.
+	// Dir specifies the destination _incoming directory for capture bundles;
+	// leaving Dir empty or whitespace-only disables disk capture writes.
+	Dir string
+	// FilePrefix overrides the sanitized filename stem for written capture
+	// bundles; empty values fall back to Meta.Scenario and then "capture".
+	FilePrefix string
+	// Meta supplies base provenance metadata for written capture bundles, while
+	// empty Protocol and Model fields fill from the observed request and endpoint.
+	Meta testkit.CorpusMeta
+	// RecordRequests and RecordStreams select which payload directions
+	// maybeWriteCaptureBundle writes into each capture bundle. Leaving both
+	// false when Dir is non-empty captures both JSON request bodies and SSE
+	// response streams by default.
 	RecordRequests bool // include raw JSON request body in capture bundle
 	RecordStreams  bool // include raw SSE response stream in capture bundle
 }
@@ -64,14 +71,28 @@ type CaptureOptions struct {
 // Config bundles execution mode, turn scripts, corpus lookup, strict validation
 // options, proxy target settings, and disk capture settings for NewWithConfig.
 type Config struct {
-	Mode       Mode                             // handler mode; empty defaults to ModeScripted
-	Script     testkit.Script                   // turn matchers, expectations, faults, and Default reply
-	Replay     []testkit.Reply                  // ordered replies for ModeReplay; falls back to Script.Turns
-	Corpus     *testkit.Corpus                  // fixture store for Reply.Raw paths; nil uses DefaultCorpus
-	Validation testkit.RequestValidationOptions // strict wire-request validator flags and dialect rules
-	TargetURL  string                           // upstream base URL required for ModeProxyRecord
-	HTTPClient *http.Client                     // outbound client for ModeProxyRecord; nil uses default client
-	Capture    CaptureOptions                   // optional _incoming capture bundle writer configuration
+	// Mode selects scripted matching, sequential replay, or reverse-proxy
+	// recording; an empty Mode defaults to ModeScripted in NewWithConfig.
+	Mode Mode
+	// Script defines turn matchers, Expect checks, faults, and the Default
+	// fallback reply; NewWithConfig clones its Turns and Expect slices.
+	Script testkit.Script
+	// Replay supplies ordered replies for ModeReplay and takes precedence over
+	// Script.Turns; leaving Replay empty falls back to Script.Turns in order.
+	Replay []testkit.Reply
+	// Corpus resolves relative testdata paths referenced by Reply.Raw; nil
+	// defaults to testkit.DefaultCorpus in NewWithConfig.
+	Corpus *testkit.Corpus
+	// Validation configures strict wire-request rules and dialect checks run
+	// before turn matching in ModeScripted and ModeReplay.
+	Validation testkit.RequestValidationOptions
+	// TargetURL specifies the upstream base URL for ModeProxyRecord; blank or
+	// hostless values fail proxy requests with HTTP 502.
+	TargetURL string
+	// HTTPClient executes outbound requests in ModeProxyRecord; nil defaults to
+	// a standard http.Client with transparent gzip decompression enabled.
+	HTTPClient *http.Client
+	Capture    CaptureOptions // optional _incoming capture bundle writer settings
 }
 
 // ViolationEntry records strict request validation failures or failed Turn
@@ -108,10 +129,11 @@ type RecordedRequest struct {
 // Handler implements http.Handler as a configurable scripted, replay, or
 // reverse-proxy upstream for protocol conversion tests.
 type Handler struct {
-	cfg Config // immutable resolved configuration
+	cfg Config // immutable configuration resolved by NewWithConfig
 
-	// mu serializes access to turnHits, replayCursor, captureSeq, requests, and
-	// violations across concurrent HTTP handler goroutines and test assertions.
+	// mu serializes concurrent reads and updates across turnHits, replayCursor,
+	// captureSeq, requests, and violations so HTTP handler goroutines record
+	// completed exchanges before test goroutines inspect cloned snapshots or reset state.
 	mu           sync.Mutex        // guards all mutable state below
 	turnHits     []int             // invocation counts per Script.Turns index
 	replayCursor int               // next sequential reply index in ModeReplay
@@ -126,7 +148,7 @@ type resolvedReply struct {
 	contentType string // HTTP Content-Type header value
 }
 
-// anthropicErrorEnvelope serializes an Anthropic Messages HTTP error payload.
+// anthropicErrorEnvelope serializes an outer Anthropic Messages HTTP JSON error envelope.
 type anthropicErrorEnvelope struct {
 	Type  string               `json:"type"`  // fixed "error" envelope discriminator
 	Error anthropicErrorDetail `json:"error"` // inner Anthropic error detail object
@@ -151,7 +173,7 @@ type openAIErrorDetail struct {
 	Code    string `json:"code"`           // machine-readable error code
 }
 
-// geminiErrorEnvelope serializes a Google Gemini HTTP error payload.
+// geminiErrorEnvelope serializes an outer Google Gemini HTTP JSON error envelope.
 type geminiErrorEnvelope struct {
 	Error geminiErrorDetail `json:"error"` // inner Google RPC status detail object
 }
@@ -414,9 +436,10 @@ func (h *Handler) serveScripted(w http.ResponseWriter, r *http.Request, endpoint
 	h.deliverReply(w, r, endpoint, summary, turn.Reply, turn.Fault, rec)
 }
 
-// validateIncomingRequest resolves endpoint.Protocol through testkit and runs
-// strict wire-request validation under Handler's configured options. Unknown
-// protocol identifiers return nil without invoking validator rules.
+// validateIncomingRequest maps endpoint.Protocol to its canonical protocol ID
+// and runs strict request validation over body using Handler's Validation
+// options. Unrecognized protocol strings return nil immediately without
+// reporting any rule violation.
 func (h *Handler) validateIncomingRequest(endpoint Endpoint, body []byte) []testkit.RuleViolation {
 	proto, ok := testkit.ParseProtocolDirName(endpoint.Protocol)
 	if !ok {
@@ -645,8 +668,8 @@ func cloneRecordedRequest(rec RecordedRequest) RecordedRequest {
 }
 
 // cloneViolationEntry returns an independent deep copy of v with cloned
-// RuleViolations and CheckErrors slices. Callers can modify the returned slices
-// without mutating Handler's violation log.
+// RuleViolations and CheckErrors slices. Callers can freely modify the returned
+// slices without mutating Handler's internal violation history.
 func cloneViolationEntry(v ViolationEntry) ViolationEntry {
 	out := v
 	out.RuleViolations = slices.Clone(v.RuleViolations)
@@ -729,9 +752,9 @@ func inferRawContentType(rawPath string, data []byte, requestStream bool) string
 	return "application/json"
 }
 
-// waitFaultDelay pauses for delayMs milliseconds and returns true once the
-// timer fires. When ctx is canceled first, waitFaultDelay stops the timer and
-// returns false immediately.
+// waitFaultDelay pauses execution for delayMs milliseconds and returns true
+// once the timer expires. When ctx is canceled before expiration,
+// waitFaultDelay stops the timer and returns false immediately.
 func waitFaultDelay(ctx context.Context, delayMs int) bool {
 	timer := time.NewTimer(time.Duration(delayMs) * time.Millisecond)
 	select {

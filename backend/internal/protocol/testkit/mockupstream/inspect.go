@@ -387,7 +387,8 @@ func inspectGeminiRequest(endpoint Endpoint, body []byte) (RequestSummary, error
 
 // geminiToolDeclaresAny reports whether one Gemini tools[] element declares at
 // least one functionDeclaration or non-null hosted tool member. Empty
-// functionDeclarations arrays and malformed JSON tokens return false.
+// functionDeclarations arrays, non-object JSON values, and malformed tokens
+// return false without aborting inspection.
 func geminiToolDeclaresAny(raw jsontext.Value) bool {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()

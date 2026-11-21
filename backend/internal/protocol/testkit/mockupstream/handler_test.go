@@ -3,6 +3,7 @@ package mockupstream
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,12 +31,7 @@ func (c *tbCapture) Helper() {}
 // via panic. Callers recover the sentinel c pointer in captureAssertFailure to
 // inspect the diagnostic text without failing the outer test.
 func (c *tbCapture) Fatalf(format string, args ...any) {
-	c.fatalMsg = strings.TrimSpace(strings.ReplaceAll(format, "%s", ""))
-	if len(args) == 1 {
-		if s, ok := args[0].(string); ok {
-			c.fatalMsg = s
-		}
-	}
+	c.fatalMsg = fmt.Sprintf(format, args...)
 	panic(c)
 }
 
@@ -49,9 +45,10 @@ func boolPtr(v bool) *bool {
 	return &v
 }
 
-// captureAssertFailure invokes h.AssertNoViolations against tbCapture and
-// returns whether Fatalf fired along with its diagnostic message. Unexpected
-// panic values are re-panicked rather than swallowed.
+// captureAssertFailure runs h.AssertNoViolations against a local tbCapture
+// double and reports whether Fatalf terminated the call alongside its
+// formatted diagnostic text. Any panic value other than the tbCapture
+// sentinel is re-thrown unchanged.
 func captureAssertFailure(h *Handler) (bool, string) {
 	capTB := &tbCapture{}
 	failed := false

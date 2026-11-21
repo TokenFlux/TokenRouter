@@ -1,9 +1,11 @@
 package mockupstream
 
 import (
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,16 +77,17 @@ func TestHandlerModeReplay(t *testing.T) {
 	})
 }
 
-// TestHandlerModeProxyRecordAndCorpusImport fronts a live SSE test upstream with
-// ModeProxyRecord while writing capture bundles to an _incoming directory.
-// Versioned /v1 base paths must not duplicate, hop-by-hop headers must be
-// stripped, and written *.capture.json bundles must import cleanly via
-// testkit.ImportCorpusDir with secrets scrubbed.
+// TestHandlerModeProxyRecordAndCorpusImport fronts a gzip-compressing SSE test
+// upstream with ModeProxyRecord while incoming requests carry Accept-Encoding
+// and capture bundles write to _incoming. Outbound Transport must decompress
+// gzip into UTF-8 plaintext so capture serialization, AssertNoViolations, and
+// ImportCorpusDir all succeed cleanly.
 func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 	var upstreamSawPath string
 	var upstreamSawQuery string
 	var upstreamSawKeepAlive string
 	var upstreamSawAuth string
+	var upstreamSawAcceptEncoding string
 
 	upstreamStream := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_live\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_live\",\"output\":[]}}\n\n"
 	realUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,19 +95,28 @@ func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 		upstreamSawQuery = r.URL.RawQuery
 		upstreamSawKeepAlive = r.Header.Get("Keep-Alive")
 		upstreamSawAuth = r.Header.Get("Authorization")
+		upstreamSawAcceptEncoding = r.Header.Get("Accept-Encoding")
 		_, _ = io.ReadAll(r.Body)
 		_ = r.Body.Close()
 
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Set("Connection", "X-Internal-Hop")
 		w.Header().Set("X-Internal-Hop", "drop-me")
 		w.Header().Set("X-Request-Id", "req-live-1")
 		w.WriteHeader(http.StatusOK)
 		flusher, ok := w.(http.Flusher)
 		require.True(t, ok)
-		_, _ = io.WriteString(w, upstreamStream[:60])
+
+		gz := gzip.NewWriter(w)
+		_, err := io.WriteString(gz, upstreamStream[:60])
+		require.NoError(t, err)
+		require.NoError(t, gz.Flush())
 		flusher.Flush()
-		_, _ = io.WriteString(w, upstreamStream[60:])
+
+		_, err = io.WriteString(gz, upstreamStream[60:])
+		require.NoError(t, err)
+		require.NoError(t, gz.Close())
 		flusher.Flush()
 	}))
 	t.Cleanup(realUpstream.Close)
@@ -115,7 +127,7 @@ func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 
 	proxyHandler := NewWithConfig(Config{
 		Mode:       ModeProxyRecord,
-		TargetURL:  realUpstream.URL + "/v1?base_flag=1",
+		TargetURL:  realUpstream.URL + "/api/v1?base_flag=1",
 		HTTPClient: realUpstream.Client(),
 		Capture: CaptureOptions{
 			Dir:        incomingDir,
@@ -132,6 +144,13 @@ func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 	proxySrv := httptest.NewServer(proxyHandler)
 	t.Cleanup(proxySrv.Close)
 
+	// Disable automatic decompression on the downstream test client to prove
+	// proxySrv itself emits decompressed UTF-8 SSE rather than raw gzip bytes.
+	rawDownstreamClient := &http.Client{
+		Transport: &http.Transport{DisableCompression: true},
+	}
+	t.Cleanup(rawDownstreamClient.CloseIdleConnections)
+
 	req, err := http.NewRequest(
 		http.MethodPost,
 		proxySrv.URL+"/v1/responses?trace=abc",
@@ -139,21 +158,24 @@ func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 	)
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept-Encoding", "gzip, br, zstd")
 	req.Header.Set("Authorization", "Bearer sk-proj-1234567890abcdefghijklmnop")
 	req.Header.Set("User-Agent", "codex-cli/0.169.0")
 	req.Header.Set("OpenAI-Beta", "responses=v1")
 	req.Header.Set("Keep-Alive", "timeout=5")
 
-	resp, err := proxySrv.Client().Do(req)
+	resp, err := rawDownstreamClient.Do(req)
 	require.NoError(t, err)
 	gotBody, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	require.NoError(t, err)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Empty(t, resp.Header.Get("Content-Encoding"))
 	require.Equal(t, upstreamStream, string(gotBody))
-	require.Equal(t, "/v1/responses", upstreamSawPath)
+	require.Equal(t, "/api/v1/responses", upstreamSawPath)
 	require.Equal(t, "base_flag=1&trace=abc", upstreamSawQuery)
+	require.Equal(t, "gzip", upstreamSawAcceptEncoding, "caller br/zstd must be stripped so Go Transport manages gzip")
 	require.Empty(t, upstreamSawKeepAlive, "hop-by-hop Keep-Alive header must not be forwarded")
 	require.Contains(t, upstreamSawAuth, "Bearer sk-proj-")
 	require.Empty(t, resp.Header.Get("X-Internal-Hop"), "Connection-nominated response header must be stripped")
@@ -189,4 +211,70 @@ func TestHandlerModeProxyRecordAndCorpusImport(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, upstreamFixtures, 1)
 	require.Equal(t, upstreamStream, string(upstreamFixtures[0].Data))
+}
+
+// TestBuildProxyTargetURLVersionDeduplication checks URL path joining across
+// root, versioned, multi-segment versioned, and non-versioned base URLs.
+// Trailing /v1 and /v1beta segments must deduplicate without corrupting
+// non-segment suffixes such as /apiv1.
+func TestBuildProxyTargetURLVersionDeduplication(t *testing.T) {
+	cases := []struct {
+		name       string // subtest scenario name
+		targetBase string // configured TargetURL base string
+		reqRawURL  string // incoming request path and query
+		wantURL    string // expected joined outbound URL
+	}{
+		{
+			name:       "bare origin with v1 request",
+			targetBase: "https://api.openai.com",
+			reqRawURL:  "/v1/responses",
+			wantURL:    "https://api.openai.com/v1/responses",
+		},
+		{
+			name:       "root v1 base with v1 request",
+			targetBase: "https://api.openai.com/v1/",
+			reqRawURL:  "/v1/chat/completions",
+			wantURL:    "https://api.openai.com/v1/chat/completions",
+		},
+		{
+			name:       "prefixed api/v1 base with v1 chat request",
+			targetBase: "https://openrouter.ai/api/v1",
+			reqRawURL:  "/v1/chat/completions",
+			wantURL:    "https://openrouter.ai/api/v1/chat/completions",
+		},
+		{
+			name:       "prefixed anthropic/v1 base with v1 messages request",
+			targetBase: "https://api.minimaxi.com/anthropic/v1",
+			reqRawURL:  "/v1/messages?beta=true",
+			wantURL:    "https://api.minimaxi.com/anthropic/v1/messages?beta=true",
+		},
+		{
+			name:       "prefixed proxy/v1beta base with v1beta gemini request",
+			targetBase: "https://example.com/proxy/v1beta",
+			reqRawURL:  "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+			wantURL:    "https://example.com/proxy/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+		},
+		{
+			name:       "non-segment apiv1 prefix retains v1 request segment",
+			targetBase: "https://example.com/apiv1",
+			reqRawURL:  "/v1/chat/completions",
+			wantURL:    "https://example.com/apiv1/v1/chat/completions",
+		},
+		{
+			name:       "unversioned custom prefix appends v1 request",
+			targetBase: "https://example.com/custom",
+			reqRawURL:  "/v1/responses",
+			wantURL:    "https://example.com/custom/v1/responses",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsedReq, err := url.Parse(tc.reqRawURL)
+			require.NoError(t, err)
+			got, err := buildProxyTargetURL(tc.targetBase, parsedReq)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantURL, got)
+		})
+	}
 }

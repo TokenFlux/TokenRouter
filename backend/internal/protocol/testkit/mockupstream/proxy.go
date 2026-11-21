@@ -24,11 +24,13 @@ import (
 // still retaining exact request and stream bytes for structural assertions and
 // later sanitization through cmd/corpus import.
 //
-// ModeProxyRecord strips RFC 9110 hop-by-hop headers, deduplicates versioned
-// /v1 and /v1beta base path suffixes when joining TargetURL, and flushes each
-// upstream chunk to the downstream ResponseWriter while teeing bytes into an
-// in-memory buffer. Recording and capture file writes finish before ServeHTTP
-// returns so chunked transfer termination happens after Handler logs settle.
+// ModeProxyRecord strips RFC 9110 hop-by-hop headers and incoming
+// Accept-Encoding so outbound http.Transport transparently decompresses gzip
+// SSE streams into UTF-8 plaintext, deduplicates trailing /v1 and /v1beta base
+// path segments when joining TargetURL, and flushes each upstream chunk to the
+// downstream ResponseWriter while teeing bytes into an in-memory buffer.
+// Recording and capture file writes finish before ServeHTTP returns so chunked
+// transfer termination happens after Handler logs settle.
 
 // hopByHopHeaderNames lists canonical HTTP/1.1 hop-by-hop header keys omitted
 // when forwarding requests and responses in ModeProxyRecord.
@@ -111,10 +113,11 @@ func (h *Handler) nextReplayStep() (int, []testkit.Check, testkit.Reply, *testki
 // Invalid TargetURL configuration or outbound dial failures return HTTP 502
 // JSON responses and record the failed exchange.
 //
-// Upstream response headers strip hop-by-hop fields and Content-Length before
-// incremental chunk reads flush each SSE fragment to w while buffering a copy
-// in memory. Capture bundle files and request logs commit before ServeHTTP
-// returns so chunked stream completion orders after Handler state updates.
+// Outbound requests strip hop-by-hop headers and incoming Accept-Encoding so
+// Go's http.Transport negotiates and decompresses gzip streams into plaintext
+// UTF-8 before incremental chunks flush to w and buffer in memory. Capture
+// bundle files and request logs commit before ServeHTTP returns so chunked
+// stream completion orders after Handler state updates.
 func (h *Handler) serveProxyRecord(w http.ResponseWriter, r *http.Request, endpoint Endpoint, hasEndpoint bool, body []byte, summary RequestSummary, rec RecordedRequest) {
 	rec.Summary = summary
 	errProtocol := endpoint.Protocol
@@ -148,6 +151,9 @@ func (h *Handler) serveProxyRecord(w http.ResponseWriter, r *http.Request, endpo
 		return
 	}
 	copyForwardHeaders(outReq.Header, r.Header, false)
+	// Remove incoming Accept-Encoding so outbound http.Transport negotiates gzip
+	// itself and transparently decompresses resp.Body into UTF-8 plaintext for capture.
+	outReq.Header.Del("Accept-Encoding")
 	outReq.ContentLength = int64(len(body))
 
 	client := h.cfg.HTTPClient
@@ -285,9 +291,10 @@ func (h *Handler) maybeWriteCaptureBundle(rec RecordedRequest) error {
 	return os.WriteFile(filepath.Join(dir, fileName), encoded, 0o600)
 }
 
-// sanitizeCapturePrefix returns a filesystem-safe stem for capture bundle
-// filenames by replacing non-ASCII or path-separator characters with '_'. Blank
-// or punctuation-only prefixes default to "capture".
+// sanitizeCapturePrefix converts prefix into a safe capture filename stem by
+// replacing characters outside ASCII letters, digits, hyphens, and underscores
+// with underscores. Empty inputs or strings containing only separators fall
+// back to "capture".
 func sanitizeCapturePrefix(prefix string) string {
 	trimmed := strings.TrimSpace(prefix)
 	if trimmed == "" {
@@ -310,8 +317,9 @@ func sanitizeCapturePrefix(prefix string) string {
 }
 
 // buildProxyTargetURL joins targetBase with reqURL's path and query while
-// avoiding duplicated /v1 or /v1beta prefixes when targetBase already includes
-// them. Empty targetBase values or URLs missing scheme or host return an error.
+// deduplicating trailing /v1 or /v1beta version segments even when targetBase
+// carries leading path prefixes such as /api/v1 or /proxy/v1beta. Empty
+// targetBase values or URLs missing scheme or host return an error.
 func buildProxyTargetURL(targetBase string, reqURL *url.URL) (string, error) {
 	trimmed := strings.TrimSpace(targetBase)
 	if trimmed == "" {
@@ -326,6 +334,9 @@ func buildProxyTargetURL(targetBase string, reqURL *url.URL) (string, error) {
 	}
 
 	basePath := strings.TrimRight(parsed.Path, "/")
+	if basePath != "" && !strings.HasPrefix(basePath, "/") {
+		basePath = "/" + basePath
+	}
 	reqPath := reqURL.Path
 	if reqPath != "" && !strings.HasPrefix(reqPath, "/") {
 		reqPath = "/" + reqPath
@@ -334,10 +345,19 @@ func buildProxyTargetURL(targetBase string, reqURL *url.URL) (string, error) {
 	switch {
 	case basePath == "":
 		parsed.Path = reqPath
+	case reqPath == "":
+		parsed.Path = basePath
 	case reqPath == basePath || strings.HasPrefix(reqPath, basePath+"/"):
 		parsed.Path = reqPath
 	default:
-		parsed.Path = basePath + reqPath
+		joined := basePath + reqPath
+		for _, ver := range []string{"/v1beta", "/v1"} {
+			if strings.HasSuffix(basePath, ver) && (reqPath == ver || strings.HasPrefix(reqPath, ver+"/")) {
+				joined = basePath + strings.TrimPrefix(reqPath, ver)
+				break
+			}
+		}
+		parsed.Path = joined
 	}
 	parsed.RawPath = ""
 
@@ -377,8 +397,9 @@ func copyForwardHeaders(dst, src http.Header, omitContentLength bool) {
 	}
 }
 
-// flattenCaptureHeaders joins multi-valued HTTP headers with ", " for
-// IncomingCapture.RawHeaders. Empty header maps return nil.
+// flattenCaptureHeaders converts an http.Header map into single-string header
+// entries joined with ", " for IncomingCapture.RawHeaders JSON serialization.
+// Nil or empty header maps return nil so omitzero omits raw_headers from disk.
 func flattenCaptureHeaders(h http.Header) map[string]string {
 	if len(h) == 0 {
 		return nil

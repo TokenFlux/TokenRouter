@@ -30,13 +30,13 @@ func TestProtocolConstantsMatchTestkit(t *testing.T) {
 // protocol and Gemini model/stream metadata while non-generation routes return false.
 func TestIdentifyEndpoint(t *testing.T) {
 	cases := []struct {
-		name       string // subtest label
-		path       string // incoming URL path
+		name       string // subtest scenario name
+		path       string // incoming request URL path
 		query      string // incoming raw query string
-		wantOK     bool   // expected recognition result
+		wantOK     bool   // expected endpoint recognition result
 		wantProto  string // expected canonical protocol string
 		wantModel  string // expected Gemini path model
-		wantStream bool   // expected path-derived stream flag
+		wantStream bool   // expected path stream flag
 	}{
 		{
 			name:      "anthropic standard",
@@ -266,9 +266,10 @@ func TestInspectRequestAcrossProtocols(t *testing.T) {
 	})
 }
 
-// TestInspectRequestToleratesInvalidUTF8AndRejectsDuplicateKeys checks that
-// lightweight JSON inspection accepts invalid UTF-8 string bytes in requests.
-// Duplicate object member names and unrecognized protocol IDs must return errors.
+// TestInspectRequestToleratesInvalidUTF8AndRejectsDuplicateKeys feeds raw
+// invalid UTF-8 string bytes, duplicate JSON object keys, and unknown protocol
+// names into InspectRequest. Invalid UTF-8 strings must succeed while duplicate
+// keys and unrecognized protocols return descriptive errors.
 func TestInspectRequestToleratesInvalidUTF8AndRejectsDuplicateKeys(t *testing.T) {
 	invalidUTF8Body := append([]byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"bad-`), 0xff, '"', '}', ']', '}')
 	summary, err := InspectRequest(Endpoint{Protocol: protocolOpenAIChatCompletions}, invalidUTF8Body)
