@@ -42,12 +42,12 @@ type wireOutputItemEventWrite struct {
 
 // wireContentPartEventWrite serializes outgoing response.content_part.added and response.content_part.done SSE JSON frames.
 type wireContentPartEventWrite struct {
-	Type           string                       `json:"type"`            // content_part.added or content_part.done
-	SequenceNumber int64                        `json:"sequence_number"` // contiguous sequence counter
-	ItemID         string                       `json:"item_id"`         // owning message item identifier
-	OutputIndex    int                          `json:"output_index"`    // owning message output_index
-	ContentIndex   int                          `json:"content_index"`   // zero-based message content index
-	Part           wireResponseContentPartWrite `json:"part"`            // content block skeleton or final snapshot
+	Type           string         `json:"type"`            // content_part.added or content_part.done
+	SequenceNumber int64          `json:"sequence_number"` // contiguous sequence counter
+	ItemID         string         `json:"item_id"`         // owning message item identifier
+	OutputIndex    int            `json:"output_index"`    // owning message output_index
+	ContentIndex   int            `json:"content_index"`   // zero-based message content index
+	Part           jsontext.Value `json:"part"`            // content block skeleton or final snapshot
 }
 
 // wireContentDeltaEventWrite serializes outgoing response.output_text.delta and response.refusal.delta SSE JSON frames.
@@ -146,39 +146,41 @@ type wireOpaqueAddedWrite struct {
 
 // StreamEncoder encodes canonical sequential ir.Event values into OpenAI Responses SSE frames.
 type StreamEncoder struct {
-	view             ir.ClientView                  // client model, echo request, and runtime callbacks
-	echo             responseEchoFields             // precomputed request echo metadata
-	started          bool                           // whether response.created and in_progress emitted
-	terminated       bool                           // whether terminal lifecycle frame emitted
-	seqNum           int64                          // next contiguous sequence_number
-	id               string                         // locked response identifier
-	model            string                         // locked client-visible model identifier
-	createdAt        int64                          // locked Unix creation timestamp
-	serviceTier      string                         // latest non-empty service_tier
-	usage            *ir.Usage                      // latest cumulative Usage snapshot
-	nextOutputIdx    int                            // next contiguous output_index
-	completedOutputs []jsontext.Value               // completed output items for response.completed
-	openMsgActive    bool                           // whether an assistant message item is currently open
-	openMsgOutputIdx int                            // output_index of open assistant message
-	openMsgID        string                         // item.id of open assistant message
-	openMsgExplicit  bool                           // whether openMsgID came from an explicit Part.ID
-	openMsgContent   []wireResponseContentPartWrite // closed content parts inside open message
-	nextContentIdx   int                            // next contiguous content_index inside open message
-	openContentIdx   int                            // currently open content_index, or -1
-	openPartKind     ir.PartKind                    // currently open canonical PartKind, or ""
-	openSkipped      bool                           // true when current open part was dropped at start
-	activeOutputIdx  int                            // output_index of active non-message item
-	activeItemID     string                         // item.id of active non-message item
-	activeCallID     string                         // call_id of active tool_call item
-	activeToolKind   ir.ToolKind                    // ToolKind of active tool_call item
-	activeToolNS     string                         // namespace of active tool_call item
-	activeToolName   string                         // sanitized name of active tool_call item
-	activeOpaqueRaw  jsontext.Value                 // raw JSON of active same-origin opaque item
-	summaryPartOpen  bool                           // whether reasoning summary_index 0 is open
-	emittedBuf       strings.Builder                // text or arguments already emitted via deltas
+	view             ir.ClientView      // client model, echo request, and runtime callbacks
+	echo             responseEchoFields // precomputed request echo metadata
+	started          bool               // whether response.created and in_progress emitted
+	terminated       bool               // whether terminal lifecycle frame emitted
+	seqNum           int64              // next contiguous sequence_number
+	id               string             // locked response identifier
+	model            string             // locked client-visible model identifier
+	createdAt        int64              // locked Unix creation timestamp
+	serviceTier      string             // latest non-empty service_tier
+	usage            *ir.Usage          // latest cumulative Usage snapshot
+	nextOutputIdx    int                // next contiguous output_index
+	completedOutputs []jsontext.Value   // completed output items for response.completed
+	openMsgActive    bool               // whether an assistant message item is currently open
+	openMsgOutputIdx int                // output_index of open assistant message
+	openMsgID        string             // item.id of open assistant message
+	openMsgExplicit  bool               // whether openMsgID came from an explicit Part.ID
+	openMsgContent   []jsontext.Value   // closed content parts inside open message
+	nextContentIdx   int                // next contiguous content_index inside open message
+	openContentIdx   int                // currently open content_index, or -1
+	openPartKind     ir.PartKind        // currently open canonical PartKind, or ""
+	openSkipped      bool               // true when current open part was dropped at start
+	activeOutputIdx  int                // output_index of active non-message item
+	activeItemID     string             // item.id of active non-message item
+	activeCallID     string             // call_id of active tool_call item
+	activeToolKind   ir.ToolKind        // ToolKind of active tool_call item
+	activeToolNS     string             // namespace of active tool_call item
+	activeToolName   string             // sanitized name of active tool_call item
+	activeOpaqueRaw  jsontext.Value     // raw JSON of active same-origin opaque item
+	summaryPartOpen  bool               // whether reasoning summary_index 0 is open
+	emittedBuf       strings.Builder    // text or arguments already emitted via deltas
 }
 
-// NewStreamEncoder constructs a client-facing OpenAI Responses StreamEncoder configured from view.
+// NewStreamEncoder allocates a stateful OpenAI Responses StreamEncoder seeded
+// with client model naming, echoed request fields, and ID callbacks from view.
+// Each encoder tracks sequence numbers and open output indices for a single stream.
 func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return &StreamEncoder{
 		view:           view,
@@ -187,19 +189,22 @@ func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	}
 }
 
-// NewStreamEncoder constructs a client-facing OpenAI Responses StreamEncoder configured from view.
+// NewStreamEncoder returns a fresh StreamEncoder bound to view so Codec
+// satisfies the streaming encoder factory contract. Callers must construct one
+// encoder per downstream client SSE response stream.
 func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return NewStreamEncoder(view)
 }
 
 // Encode converts one canonical ir.Event into zero or more OpenAI Responses
 // sse.Frame values alongside any incurred ir.Loss entries. Events supplied
-// after a terminal EventResponseEnd or EventError return (nil, nil, nil).
+// after a terminal EventResponseEnd or EventError return nil slices so callers
+// can safely drain buffered events after stream termination.
 //
 // Initial response.created and response.in_progress envelopes emit lazily on
-// the first non-error event with Frame.Semantic=false, whereas visible deltas
-// and tool-call openings set Frame.Semantic=true and terminal lifecycle events
-// set Frame.Terminal=true.
+// the first non-error event with Frame.Semantic set to false, whereas visible
+// text, reasoning, and tool-call openings mark Frame.Semantic true and terminal
+// completion or failure envelopes mark Frame.Terminal true.
 func (e *StreamEncoder) Encode(ev ir.Event) ([]sse.Frame, []ir.Loss, error) {
 	if e.terminated {
 		return nil, nil, nil
@@ -340,6 +345,8 @@ func (e *StreamEncoder) buildEnvelope(
 		TopP:               e.echo.topP,
 		Reasoning:          e.echo.reasoning,
 		Text:               e.echo.text,
+		Tools:              e.echo.tools,
+		ToolChoice:         e.echo.toolChoice,
 		Output:             output,
 		Usage:              usage,
 	}
@@ -379,7 +386,7 @@ func (e *StreamEncoder) closeOpenMessage(frames *[]sse.Frame) error {
 	}
 	content := e.openMsgContent
 	if content == nil {
-		content = []wireResponseContentPartWrite{}
+		content = []jsontext.Value{}
 	}
 	rawMsg, err := marshalDeterministic(wireResponseMessageWrite{
 		ID:      e.openMsgID,
@@ -442,7 +449,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 				Type:    "message",
 				Status:  "in_progress",
 				Role:    "assistant",
-				Content: []wireResponseContentPartWrite{},
+				Content: []jsontext.Value{},
 			})
 			if err != nil {
 				return err
@@ -464,19 +471,22 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 
 		cIdx := e.nextContentIdx
 		e.openContentIdx = cIdx
-		emptyStr := ""
-		var skelPart wireResponseContentPartWrite
+		var skelRaw []byte
+		var err error
 		if p.Kind == ir.PartRefusal {
-			skelPart = wireResponseContentPartWrite{
+			skelRaw, err = marshalDeterministic(wireRefusalPartWrite{
 				Type:    "refusal",
-				Refusal: &emptyStr,
-			}
+				Refusal: "",
+			})
 		} else {
-			skelPart = wireResponseContentPartWrite{
+			skelRaw, err = marshalDeterministic(wireOutputTextPartWrite{
 				Type:        "output_text",
-				Text:        &emptyStr,
+				Text:        "",
 				Annotations: []wireAnnotation{},
-			}
+			})
+		}
+		if err != nil {
+			return err
 		}
 		if err := e.appendEvent(frames, "response.content_part.added", wireContentPartEventWrite{
 			Type:           "response.content_part.added",
@@ -484,7 +494,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 			ItemID:         e.openMsgID,
 			OutputIndex:    e.openMsgOutputIdx,
 			ContentIndex:   cIdx,
-			Part:           skelPart,
+			Part:           jsontext.Value(skelRaw),
 		}, false, false); err != nil {
 			return err
 		}
@@ -723,7 +733,9 @@ func (e *StreamEncoder) emitToolDelta(chunk string, frames *[]sse.Frame) error {
 }
 
 // handlePartEnd flushes any unstreamed suffix guarded by strings.HasPrefix,
-// closes the open content or output item lifecycle, and records matching ir.Loss entries.
+// closes the open content_part or output_item lifecycle, and records matching
+// ir.Loss entries for dropped metadata or synthesized identifiers. Nil Part
+// pointers return nil immediately without emitting SSE frames.
 //
 // Completed non-custom function calls with blank arguments normalize to "{}" so
 // streamed and buffered next-turn replays agree under Law S6. Comparing the
@@ -750,7 +762,10 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 		if p.Cache != nil {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
 		}
-		completedBlock := buildResponseContentPartWrite(p, pPath, losses)
+		completedBlock, err := marshalResponseContentPartWrite(p, pPath, losses)
+		if err != nil {
+			return err
+		}
 
 		if p.Kind == ir.PartRefusal {
 			if err := e.appendEvent(frames, "response.refusal.done", wireRefusalDoneEventWrite{
@@ -1019,15 +1034,16 @@ func (e *StreamEncoder) handleStreamError(se *ir.StreamError, frames *[]sse.Fram
 }
 
 // closeOpenLifecyclesForAbort cleanly terminates any open summary_part,
-// content_part, or output_item before response.failed so downstream Responses
-// SSE parsers never encounter dangling open indices on mid-stream aborts.
+// content_part, or output_item before response.failed is emitted. Downstream
+// Responses SSE parsers therefore never encounter dangling open indices on mid-stream aborts.
 func (e *StreamEncoder) closeOpenLifecyclesForAbort(frames *[]sse.Frame) error {
 	if e.openPartKind != "" && !e.openSkipped {
 		switch e.openPartKind {
 		case ir.PartText, ir.PartRefusal:
 			if e.openContentIdx >= 0 {
 				txt := e.emittedBuf.String()
-				var doneBlock wireResponseContentPartWrite
+				var doneRaw []byte
+				var err error
 				if e.openPartKind == ir.PartRefusal {
 					if err := e.appendEvent(frames, "response.refusal.done", wireRefusalDoneEventWrite{
 						Type:           "response.refusal.done",
@@ -1039,7 +1055,7 @@ func (e *StreamEncoder) closeOpenLifecyclesForAbort(frames *[]sse.Frame) error {
 					}, false, false); err != nil {
 						return err
 					}
-					doneBlock = wireResponseContentPartWrite{Type: "refusal", Refusal: &txt}
+					doneRaw, err = marshalDeterministic(wireRefusalPartWrite{Type: "refusal", Refusal: txt})
 				} else {
 					if err := e.appendEvent(frames, "response.output_text.done", wireTextDoneEventWrite{
 						Type:           "response.output_text.done",
@@ -1051,8 +1067,12 @@ func (e *StreamEncoder) closeOpenLifecyclesForAbort(frames *[]sse.Frame) error {
 					}, false, false); err != nil {
 						return err
 					}
-					doneBlock = wireResponseContentPartWrite{Type: "output_text", Text: &txt, Annotations: []wireAnnotation{}}
+					doneRaw, err = marshalDeterministic(wireOutputTextPartWrite{Type: "output_text", Text: txt, Annotations: []wireAnnotation{}})
 				}
+				if err != nil {
+					return err
+				}
+				doneBlock := jsontext.Value(doneRaw)
 				if err := e.appendEvent(frames, "response.content_part.done", wireContentPartEventWrite{
 					Type:           "response.content_part.done",
 					SequenceNumber: e.nextSeq(),

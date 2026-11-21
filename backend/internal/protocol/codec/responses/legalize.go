@@ -66,17 +66,17 @@ type plannedResult struct {
 // stagedInputItem wraps one serialized input[] JSON item with follower metadata
 // so reasoning follower invariants can be checked across turn boundaries.
 type stagedInputItem struct {
-	raw        jsontext.Value // deterministic JSON encoding of the wire item
-	kind       string         // wire item type discriminator
-	role       string         // message role when kind is "message"
-	mIdx       int            // originating Request.Messages index
-	pIdx       int            // originating Message.Parts index, or -1 for empty turn
-	hasToken   bool           // whether reasoning item carried a ReplayToken
-	hasSegment bool           // whether reasoning item carried visible segments
+	raw      jsontext.Value // deterministic JSON encoding of the wire item
+	kind     string         // wire item type discriminator
+	role     string         // message role when kind is "message"
+	mIdx     int            // originating Request.Messages index
+	pIdx     int            // originating Message.Parts index, or -1 for empty turn
+	hasToken bool           // whether reasoning item carried a ReplayToken
 }
 
-// effectiveToolSupport returns the active ToolSupport bitmask for dialect,
-// treating a zero value as full native OpenAI Responses tool support.
+// effectiveToolSupport returns the active ToolSupport bitmask configured on dialect.
+// Zero-valued ToolSupport bitmasks select ir.ToolSupportAllResponses so native
+// OpenAI Responses callers preserve custom tools, namespaces, and tool_search.
 func effectiveToolSupport(dialect ir.Dialect) ir.ToolSupport {
 	if dialect.Tools == 0 {
 		return ir.ToolSupportAllResponses
@@ -85,8 +85,9 @@ func effectiveToolSupport(dialect ir.Dialect) ir.ToolSupport {
 }
 
 // legalizeSystemInstructions flattens req.System into a top-level instructions
-// string while recording losses for dropped cache marks, foreign extras, media,
-// opaque blocks, empty client markers, or multi-block system concatenation.
+// string joined by newline separators. Dropped cache marks, foreign extras,
+// annotations, media attachments, opaque blocks, empty client markers, and
+// multi-block merges each append their corresponding ir.Loss entry.
 func legalizeSystemInstructions(sys []ir.Part, losses *[]ir.Loss) string {
 	if len(sys) == 0 {
 		return ""
@@ -156,6 +157,9 @@ func legalizeInputItems(req *ir.Request, dialect ir.Dialect, maxNameBytes int, l
 			}
 
 		case ir.RoleTool:
+			if msg.ID != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: mPath + ".id"})
+			}
 			_ = restoreOrDropExtra(msg.Extra, mPath, losses)
 			for pIdx, p := range msg.Parts {
 				if p.Kind != ir.PartToolResult || p.Result == nil {
@@ -407,7 +411,8 @@ func planCallPairing(msgs []ir.Message, support ir.ToolSupport, maxNameBytes int
 }
 
 // uniqueDerivedCallID derives a deterministic "call_" identifier from seed and
-// increments a counter suffix if an astronomical collision with used occurs.
+// records the chosen identifier in used before returning it. Astronomical hash
+// collisions increment a numeric suffix until an unused identifier is found.
 func uniqueDerivedCallID(seed string, used map[string]bool) string {
 	for attempt := 0; ; attempt++ {
 		s := seed
@@ -435,7 +440,8 @@ func recordDroppedToolPartMetadata(p ir.Part, path string, losses *[]ir.Loss) {
 }
 
 // resolvePlannedCall computes the wire call item type, namespace, sanitized
-// name, lowering flag, and validated argument payload for call under support and maxNameBytes.
+// name, lowering flag, and validated argument payload for call under support.
+// Malformed non-custom JSON arguments return validArgs=false without mutating call.
 func resolvePlannedCall(call *ir.ToolCall, support ir.ToolSupport, maxNameBytes int, path string, losses *[]ir.Loss) (plannedCall, bool, bool, error) {
 	lowered := false
 	ns := call.Tool.Namespace
@@ -535,6 +541,7 @@ func outputTypeForCallType(callType string) string {
 
 // encodeNonAssistantMessageItem serializes one user, system, or developer Message
 // into a Responses message item while preserving Message.ID and Message.Extra.
+// Source turns whose parts were all dropped return ok=false after recording metadata losses.
 func encodeNonAssistantMessageItem(mIdx int, msg ir.Message, mPath string, losses *[]ir.Loss) (stagedInputItem, bool, error) {
 	msgUnknown := restoreOrDropExtra(msg.Extra, mPath, losses)
 	blocks := make([]jsontext.Value, 0, len(msg.Parts))
@@ -551,7 +558,13 @@ func encodeNonAssistantMessageItem(mIdx int, msg ir.Message, mPath string, losse
 		}
 	}
 
-	if hadSourceParts && len(blocks) == 0 && msg.ID == "" && len(msgUnknown) == 0 {
+	if hadSourceParts && len(blocks) == 0 {
+		if msg.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: mPath + ".id"})
+		}
+		if len(msgUnknown) > 0 {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: mPath})
+		}
 		return stagedInputItem{}, false, nil
 	}
 
@@ -578,7 +591,9 @@ func encodeNonAssistantMessageItem(mIdx int, msg ir.Message, mPath string, losse
 	}, true, nil
 }
 
-// encodeInputMessagePart serializes one content Part inside a message item.
+// encodeInputMessagePart serializes one content Part inside a message or tool
+// result array according to role. Unsupported media, foreign opaque items, and
+// misplaced reasoning blocks return ok=false after appending their ir.Loss records.
 func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
@@ -595,26 +610,30 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 				aPath := fmt.Sprintf("%s.annotations[%d]", path, aIdx)
 				anns = append(anns, encodeAnnotation(a, aPath, losses))
 			}
-		} else if len(p.Annotations) > 0 {
-			*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: path})
+		} else {
+			if p.ID != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+			}
+			if len(p.Annotations) > 0 {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: path})
+			}
 		}
-		out := wireResponseContentPartWrite{
+		out := wireOutputTextPartWrite{
 			Type:        partType,
-			Text:        &p.Text,
+			Text:        p.Text,
 			Annotations: anns,
 			Unknown:     pUnknown,
-		}
-		if p.ID != "" && role != ir.RoleAssistant {
-			pUnknown = insertStringField(pUnknown, "id", p.ID)
-			out.Unknown = pUnknown
 		}
 		encoded, err := marshalDeterministic(out)
 		return jsontext.Value(encoded), err == nil, err
 
 	case ir.PartRefusal:
-		out := wireResponseContentPartWrite{
+		if p.ID != "" && role != ir.RoleAssistant {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+		}
+		out := wireRefusalPartWrite{
 			Type:    "refusal",
-			Refusal: &p.Text,
+			Refusal: p.Text,
 			Unknown: pUnknown,
 		}
 		encoded, err := marshalDeterministic(out)
@@ -624,7 +643,10 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 		if p.Media == nil {
 			return nil, false, nil
 		}
-		wp, supported, err := buildWireMediaPart(*p.Media, p.ID, pUnknown)
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+		}
+		wp, supported, err := buildWireMediaPart(*p.Media, pUnknown)
 		if err != nil {
 			return nil, false, err
 		}
@@ -636,6 +658,9 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 		return jsontext.Value(encoded), err == nil, err
 
 	case ir.PartOpaque:
+		if p.ID != "" && role != ir.RoleAssistant {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+		}
 		if p.Opaque != nil && p.Opaque.Origin == protocol.ProtocolOpenAIResponses {
 			return jsontext.Value(bytes.Clone(p.Opaque.Raw)), true, nil
 		}
@@ -647,15 +672,12 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 		return nil, false, nil
 
 	case ir.PartReasoning:
-		// Non-assistant messages rarely carry reasoning; drop with explicit losses.
-		if p.Reasoning != nil {
-			if p.Reasoning.Token != nil {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
-			}
-			if len(p.Reasoning.Segments) > 0 {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: path})
-			}
+		// Non-assistant messages cannot carry reasoning blocks on Responses wire;
+		// emit token and text tombstones so VerifyEssence drops unpacked carrier segments too.
+		if p.Reasoning != nil && p.Reasoning.Token != nil && p.Reasoning.Token.Data != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
 		}
+		*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: path})
 		return nil, false, nil
 
 	default:
@@ -664,14 +686,14 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 }
 
 // buildWireMediaPart converts an ir.Media attachment into a Responses input_image,
-// input_file, or input_audio content part, reporting supported=false for video or
-// non-base64 audio sources.
-func buildWireMediaPart(m ir.Media, id string, unknown map[string]jsontext.Value) (wireContentPart, bool, error) {
+// input_file, or input_audio content block while preserving unknown vendor members.
+// Unsupported video attachments and non-base64 audio sources return supported=false
+// without error so callers can record LossMediaUnsupported.
+func buildWireMediaPart(m ir.Media, unknown map[string]jsontext.Value) (wireContentPart, bool, error) {
 	switch m.Type {
 	case ir.MediaImage:
 		wp := wireContentPart{
 			Type:    "input_image",
-			ID:      id,
 			Detail:  m.Detail,
 			Unknown: unknown,
 		}
@@ -699,7 +721,6 @@ func buildWireMediaPart(m ir.Media, id string, unknown map[string]jsontext.Value
 	case ir.MediaDocument:
 		wp := wireContentPart{
 			Type:     "input_file",
-			ID:       id,
 			Filename: m.Name,
 			Unknown:  unknown,
 		}
@@ -721,7 +742,6 @@ func buildWireMediaPart(m ir.Media, id string, unknown map[string]jsontext.Value
 		}
 		return wireContentPart{
 			Type: "input_audio",
-			ID:   id,
 			InputAudio: &wireInputAudio{
 				Data:   m.Data,
 				Format: audioFormatFromMIME(m.MIME),
@@ -735,16 +755,18 @@ func buildWireMediaPart(m ir.Media, id string, unknown map[string]jsontext.Value
 }
 
 // encodeAssistantTurnItems flattens one RoleAssistant Message into ordered
-// reasoning, message, call, and opaque items while grouping compatible adjacent
-// PartText and PartRefusal blocks into message items.
+// reasoning, message, call, and opaque items for Responses input[]. Originally
+// empty assistant turns emit an empty content array so Law Q2 fixed points and
+// preceding reasoning followers remain intact.
+//
+// Consecutive PartText and PartRefusal blocks coalesce into a single assistant
+// message item only while their Part.ID values match, flushing a separate
+// message item whenever Part.ID changes so multi-message turns round-trip losslessly.
 func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan callPairingPlan, losses *[]ir.Loss) ([]stagedInputItem, error) {
 	mPath := fmt.Sprintf("messages[%d]", mIdx)
 	msgUnknown := restoreOrDropExtra(msg.Extra, mPath, losses)
 
 	if len(msg.Parts) == 0 {
-		if msg.ID == "" && len(msgUnknown) == 0 {
-			return nil, nil
-		}
 		rawEmpty, err := marshalDeterministic(wireMessageItem{
 			ID:      msg.ID,
 			Type:    "message",
@@ -764,6 +786,10 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 		}}, nil
 	}
 
+	if len(msgUnknown) == 0 && msg.ID != "" {
+		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: mPath + ".id"})
+	}
+
 	hasToolCalls := false
 	for pIdx := range msg.Parts {
 		if _, ok := plan.calls[partCoord{mIdx: mIdx, pIdx: pIdx}]; ok {
@@ -775,7 +801,7 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 	var out []stagedInputItem
 	var pendingBlocks []jsontext.Value
 	var pendingMsgID string
-	var pendingExplicitID bool
+	var pendingPartPaths []string
 	usedMsgUnknown := false
 
 	flushMessage := func() error {
@@ -788,9 +814,16 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 		}
 		itemID := pendingMsgID
 		var itemUnk map[string]jsontext.Value
-		if !usedMsgUnknown {
+		if !usedMsgUnknown && len(msgUnknown) > 0 {
 			if itemID == "" {
 				itemID = msg.ID
+			} else {
+				if msg.ID != "" && msg.ID != itemID {
+					*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: mPath + ".id"})
+				}
+				for _, pp := range pendingPartPaths {
+					*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pp + ".id"})
+				}
 			}
 			itemUnk = msgUnknown
 			usedMsgUnknown = true
@@ -814,7 +847,7 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 		})
 		pendingBlocks = nil
 		pendingMsgID = ""
-		pendingExplicitID = false
+		pendingPartPaths = nil
 		return nil
 	}
 
@@ -822,13 +855,9 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 		pPath := fmt.Sprintf("%s.parts[%d]", mPath, pIdx)
 		switch p.Kind {
 		case ir.PartText, ir.PartRefusal:
-			if len(pendingBlocks) > 0 {
-				if p.ID != "" && pendingExplicitID && p.ID != pendingMsgID {
-					if err := flushMessage(); err != nil {
-						return nil, err
-					}
-				} else if p.ID != pendingMsgID {
-					*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
+			if len(pendingBlocks) > 0 && p.ID != pendingMsgID {
+				if err := flushMessage(); err != nil {
+					return nil, err
 				}
 			}
 			block, ok, err := encodeInputMessagePart(p, ir.RoleAssistant, pPath, losses)
@@ -840,9 +869,9 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 			}
 			if len(pendingBlocks) == 0 {
 				pendingMsgID = p.ID
-				pendingExplicitID = p.ID != ""
 			}
 			pendingBlocks = append(pendingBlocks, block)
+			pendingPartPaths = append(pendingPartPaths, pPath)
 
 		case ir.PartReasoning:
 			if err := flushMessage(); err != nil {
@@ -915,12 +944,17 @@ func encodeAssistantTurnItems(mIdx int, msg ir.Message, dialect ir.Dialect, plan
 	}
 	if !usedMsgUnknown && len(msgUnknown) > 0 {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: mPath})
+		if msg.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: mPath + ".id"})
+		}
 	}
 	return out, nil
 }
 
 // encodeAssistantReasoningItem serializes one PartReasoning into a Responses
-// reasoning item under dialect's ReplayScheme and ReasoningHistory settings.
+// reasoning item while honoring dialect.ReasoningHistory and writing non-empty
+// Token.Data verbatim into encrypted_content. Tokenless items dropped by
+// ReasoningHistory return ok=false after recording their losses.
 func encodeAssistantReasoningItem(
 	mIdx int,
 	pIdx int,
@@ -939,48 +973,44 @@ func encodeAssistantReasoningItem(
 	}
 
 	var encToken string
-	hadOrigToken := p.Reasoning.Token != nil && p.Reasoning.Token.Data != ""
-	if hadOrigToken {
-		tok := p.Reasoning.Token
-		keepToken := true
-		if dialect.ReplayScheme != "" {
-			if tok.Scheme != "" && tok.Scheme != dialect.ReplayScheme {
-				keepToken = false
-			} else if tok.ProviderID != 0 && dialect.ProviderID != 0 && tok.ProviderID != dialect.ProviderID {
-				keepToken = false
-			}
-		} else if tok.Scheme != "" {
-			if _, isCarrier := ir.ParseCarrier(tok.Data); !isCarrier {
-				keepToken = false
-			}
-		}
-		if keepToken {
-			encToken = tok.Data
-		} else {
-			*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
-		}
+	if p.Reasoning.Token != nil && p.Reasoning.Token.Data != "" {
+		encToken = p.Reasoning.Token.Data
 	}
 
 	segments := p.Reasoning.Segments
-	if encToken == "" && len(segments) > 0 {
+	droppedText := false
+	if encToken == "" && (len(segments) > 0 || p.Reasoning.Redacted) {
 		switch dialect.ReasoningHistory {
 		case ir.HistoryNone:
 			*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: path})
 			segments = nil
+			droppedText = true
 		case ir.HistoryToolTurns:
 			if !hasToolCalls {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: path})
 				segments = nil
+				droppedText = true
 			}
 		}
 	}
 
-	if encToken == "" && len(segments) == 0 && (hadOrigToken || len(p.Reasoning.Segments) > 0) {
+	if encToken == "" && len(segments) == 0 && droppedText {
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+		}
 		_ = restoreOrDropExtra(p.Extra, path, losses)
 		return stagedInputItem{}, false, nil
 	}
 
 	rUnknown := restoreOrDropExtra(p.Extra, path, losses)
+	var extraContent []wireReasoningText
+	if rawCnt, hasCnt := rUnknown["content"]; hasCnt {
+		delete(rUnknown, "content")
+		// Secondary reasoning_text segments stored in Extra["content"] alongside
+		// non-empty summaries fall back to nil only if synthetic Extra JSON is invalid.
+		_ = unmarshalJSONValue(rawCnt, &extraContent)
+	}
+
 	itemID := p.ID
 	if itemID == "" {
 		seed := fmt.Sprintf("rs:%d:%d:%s:%s", mIdx, pIdx, strings.Join(segments, "\x00"), encToken)
@@ -1002,6 +1032,9 @@ func encodeAssistantReasoningItem(
 			}
 		}
 	}
+	if len(rawContent) == 0 && len(extraContent) > 0 {
+		rawContent = extraContent
+	}
 
 	rawBytes, err := marshalDeterministic(wireReasoningItem{
 		ID:               itemID,
@@ -1015,12 +1048,11 @@ func encodeAssistantReasoningItem(
 		return stagedInputItem{}, false, err
 	}
 	return stagedInputItem{
-		raw:        jsontext.Value(rawBytes),
-		kind:       "reasoning",
-		mIdx:       mIdx,
-		pIdx:       pIdx,
-		hasToken:   encToken != "",
-		hasSegment: len(segments) > 0,
+		raw:      jsontext.Value(rawBytes),
+		kind:     "reasoning",
+		mIdx:     mIdx,
+		pIdx:     pIdx,
+		hasToken: encToken != "",
 	}, true, nil
 }
 
@@ -1078,6 +1110,7 @@ func encodePlannedCallItem(p ir.Part, pc plannedCall, path string, losses *[]ir.
 
 // encodePlannedToolOutputItem serializes one surviving PartToolResult into a
 // function_call_output, custom_tool_call_output, or tool_search_output item.
+// Compact JSON array strings on tool_search_output populate tools instead of output.
 func encodePlannedToolOutputItem(p ir.Part, pr plannedResult, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
@@ -1087,13 +1120,14 @@ func encodePlannedToolOutputItem(p ir.Part, pr plannedResult, path string, losse
 
 	if pr.wireType == "tool_search_output" && !hasMapKey(outUnknown, "tools") && !res.IsError &&
 		len(res.Content) == 1 && isPlainMetadataFreeText(res.Content[0]) {
-		trimmed := strings.TrimSpace(res.Content[0].Text)
-		if strings.HasPrefix(trimmed, "[") && isValidSingleJSON([]byte(trimmed)) {
+		rawTxt := res.Content[0].Text
+		if strings.HasPrefix(rawTxt, "[") && isValidSingleJSON([]byte(rawTxt)) &&
+			rawTxt == string(compactRawJSON(jsontext.Value(rawTxt))) {
 			raw, err := marshalDeterministic(wireCallOutputItem{
 				ID:      p.ID,
 				Type:    pr.wireType,
 				CallID:  pr.callID,
-				Tools:   compactRawJSON(jsontext.Value(trimmed)),
+				Tools:   jsontext.Value(rawTxt),
 				Unknown: outUnknown,
 			})
 			return jsontext.Value(raw), err
@@ -1115,7 +1149,8 @@ func encodePlannedToolOutputItem(p ir.Part, pr plannedResult, path string, losse
 }
 
 // encodeToolResultOutputValue serializes res.Content and res.IsError into a
-// string or content-part array for a Responses *_output item.
+// JSON string or content-part array for a Responses *_output item. Error
+// results wrap concatenated text inside a deterministic is_error JSON string.
 func encodeToolResultOutputValue(res *ir.ToolResult, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if res.IsError {
 		var errParts []string
@@ -1231,6 +1266,7 @@ func groupHasReasoning(group []stagedInputItem) bool {
 
 // fixAssistantGroupReasoning ensures every reasoning item in group precedes a
 // valid assistant follower either inside group or via nextProvidesFollower.
+// It reports whether any reasoning item moved ahead of a preceding item in group.
 func fixAssistantGroupReasoning(group []stagedInputItem, nextProvidesFollower bool, losses *[]ir.Loss) ([]stagedInputItem, bool) {
 	allSatisfied := true
 	for idx := range group {
@@ -1297,15 +1333,15 @@ func fixAssistantGroupReasoning(group []stagedInputItem, nextProvidesFollower bo
 }
 
 // dropFollowerlessReasoningLoss records token and text losses for a reasoning
-// item omitted because no assistant output or call item followed it.
+// item omitted because no assistant output or call item followed it. Always
+// emitting LossReasoningTextDropped clears visible segments, empty placeholders,
+// and carrier-unpacked text without inspecting trc1 envelopes inside the codec.
 func dropFollowerlessReasoningLoss(it stagedInputItem, losses *[]ir.Loss) {
 	pPath := fmt.Sprintf("messages[%d].parts[%d]", it.mIdx, it.pIdx)
 	if it.hasToken {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 	}
-	if it.hasSegment {
-		*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
-	}
+	*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
 }
 
 // groupHasFollowerAfter reports whether group[start+1:] reaches a valid

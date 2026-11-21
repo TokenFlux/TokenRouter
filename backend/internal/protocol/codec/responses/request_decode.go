@@ -203,14 +203,17 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	return req, nil
 }
 
-// DecodeRequest parses an OpenAI Responses JSON request body into a validated ir.Request.
+// DecodeRequest parses an OpenAI Responses JSON request body into a validated
+// ir.Request by delegating directly to the package-level DecodeRequest function.
+// Malformed JSON, duplicate object keys, or IR invariant violations return an error.
 func (Codec) DecodeRequest(body []byte) (*ir.Request, error) {
 	return DecodeRequest(body)
 }
 
 // decodeServiceTierField validates a raw service_tier JSON token through
-// openai.NormalizeServiceTier, mapping "fast" to "priority" and rejecting
-// explicit blank, non-string, or unrecognized tier labels.
+// openai.NormalizeServiceTier and maps the "fast" alias onto "priority".
+// Absent or null tokens return ("", nil), whereas explicit blank, non-string,
+// or unrecognized tier labels return an *openai.InvalidServiceTierError.
 func decodeServiceTierField(raw jsontext.Value) (string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -441,6 +444,9 @@ func decodeResponsesTools(rawTools []jsontext.Value) ([]ir.Tool, []ir.Namespace,
 		if err := unmarshalJSONObject(elemTrim, &probe); err != nil {
 			return nil, nil, fmt.Errorf("decode tools[%d]: %w", i, err)
 		}
+		if strings.TrimSpace(probe.Type) == "" {
+			return nil, nil, fmt.Errorf("decode tools[%d]: missing tool type", i)
+		}
 		switch probe.Type {
 		case "function":
 			tool, err := decodeFunctionTool(elemTrim, "", fmt.Sprintf("tools[%d]", i))
@@ -591,6 +597,7 @@ func decodeNamespaceTool(raw []byte, path string) (ir.Namespace, []ir.Tool, erro
 		if err := unmarshalJSONObject(chTrim, &probe); err != nil {
 			return ir.Namespace{}, nil, fmt.Errorf("decode %s: %w", cPath, err)
 		}
+		probe.Type = strings.TrimSpace(probe.Type)
 		switch probe.Type {
 		case "function", "":
 			child, err := decodeFunctionTool(chTrim, wns.Name, cPath)
@@ -648,6 +655,10 @@ func decodeResponsesToolChoice(raw jsontext.Value) (*ir.ToolChoice, jsontext.Val
 	extraBytes, err := marshalUnknownMap(wtc.Unknown)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if strings.TrimSpace(wtc.Type) == "" {
+		return nil, nil, errors.New("tool_choice object requires non-empty type")
 	}
 
 	switch wtc.Type {
@@ -716,21 +727,21 @@ func decodeResponsesToolChoice(raw jsontext.Value) (*ir.ToolChoice, jsontext.Val
 		default:
 			return nil, nil, fmt.Errorf("tool_choice.allowed_tools: unsupported mode %q", modeStr)
 		}
-		allowed := make([]ir.ToolRef, 0, len(entries))
-		for idx, ent := range entries {
-			ref, err := decodeAllowedToolEntry(ent, idx)
-			if err != nil {
-				return nil, nil, err
+		var allowed []ir.ToolRef
+		if len(entries) > 0 {
+			allowed = make([]ir.ToolRef, 0, len(entries))
+			for idx, ent := range entries {
+				ref, err := decodeAllowedToolEntry(ent, idx)
+				if err != nil {
+					return nil, nil, err
+				}
+				allowed = append(allowed, ref)
 			}
-			allowed = append(allowed, ref)
 		}
 		return &ir.ToolChoice{
 			Mode:         mode,
 			AllowedTools: allowed,
 		}, extraBytes, nil
-
-	case "":
-		return nil, nil, errors.New("tool_choice object requires non-empty type")
 
 	default:
 		return &ir.ToolChoice{
@@ -745,6 +756,9 @@ func decodeResponsesToolChoice(raw jsontext.Value) (*ir.ToolChoice, jsontext.Val
 
 // decodeAllowedToolEntry converts one allowed_tools[] item into an ir.ToolRef.
 func decodeAllowedToolEntry(ent wireAllowedToolEntry, idx int) (ir.ToolRef, error) {
+	if strings.TrimSpace(ent.Type) == "" {
+		return ir.ToolRef{}, fmt.Errorf("tool_choice.tools[%d]: missing type", idx)
+	}
 	switch ent.Type {
 	case "function":
 		name := ent.Name
@@ -810,7 +824,7 @@ func decodeResponsesInput(raw jsontext.Value) ([]ir.Message, []ir.Tool, []ir.Nam
 		return []ir.Message{}, nil, nil, nil
 	}
 
-	var messages []ir.Message
+	messages := []ir.Message{}
 	var liftedTools []ir.Tool
 	var liftedNamespaces []ir.Namespace
 
@@ -854,8 +868,11 @@ func decodeResponsesInput(raw jsontext.Value) ([]ir.Message, []ir.Tool, []ir.Nam
 			return nil, nil, nil, fmt.Errorf("decode %s: %w", iPath, err)
 		}
 		itemType := probe.Type
-		if itemType == "" && probe.Role != "" {
+		if itemType == "" && strings.TrimSpace(probe.Role) != "" {
 			itemType = "message"
+		}
+		if strings.TrimSpace(itemType) == "" {
+			return nil, nil, nil, fmt.Errorf("decode %s: missing item type and role", iPath)
 		}
 
 		switch itemType {
@@ -1033,6 +1050,9 @@ func decodeContentPart(raw []byte, role ir.Role, insideToolResult bool, path str
 	if err := unmarshalJSONObject(raw, &wp); err != nil {
 		return ir.Part{}, fmt.Errorf("decode %s: %w", path, err)
 	}
+	if strings.TrimSpace(wp.Type) == "" {
+		return ir.Part{}, fmt.Errorf("decode %s: empty content block type", path)
+	}
 	var err error
 
 	switch wp.Type {
@@ -1046,7 +1066,6 @@ func decodeContentPart(raw []byte, role ir.Role, insideToolResult bool, path str
 		}
 		return ir.Part{
 			Kind:        ir.PartText,
-			ID:          wp.ID,
 			Text:        wp.Text,
 			Annotations: anns,
 			Extra:       toExtra(wp.Unknown),
@@ -1058,42 +1077,47 @@ func decodeContentPart(raw []byte, role ir.Role, insideToolResult bool, path str
 		}
 		return ir.Part{
 			Kind:  ir.PartRefusal,
-			ID:    wp.ID,
 			Text:  wp.Refusal,
 			Extra: toExtra(wp.Unknown),
 		}, nil
 
 	case "input_image":
+		if role == ir.RoleAssistant {
+			return ir.Part{}, fmt.Errorf("decode %s: input_image is not valid on assistant messages", path)
+		}
 		media, err := decodeInputImagePart(wp, path)
 		if err != nil {
 			return ir.Part{}, err
 		}
 		return ir.Part{
 			Kind:  ir.PartMedia,
-			ID:    wp.ID,
 			Media: media,
 			Extra: toExtra(wp.Unknown),
 		}, nil
 
 	case "input_file":
+		if role == ir.RoleAssistant {
+			return ir.Part{}, fmt.Errorf("decode %s: input_file is not valid on assistant messages", path)
+		}
 		media, err := decodeInputFilePart(wp, path)
 		if err != nil {
 			return ir.Part{}, err
 		}
 		return ir.Part{
 			Kind:  ir.PartMedia,
-			ID:    wp.ID,
 			Media: media,
 			Extra: toExtra(wp.Unknown),
 		}, nil
 
 	case "input_audio":
+		if role == ir.RoleAssistant {
+			return ir.Part{}, fmt.Errorf("decode %s: input_audio is not valid on assistant messages", path)
+		}
 		if wp.InputAudio == nil || wp.InputAudio.Data == "" {
 			return ir.Part{}, fmt.Errorf("decode %s: input_audio requires non-empty data", path)
 		}
 		return ir.Part{
 			Kind: ir.PartMedia,
-			ID:   wp.ID,
 			Media: &ir.Media{
 				Type:   ir.MediaAudio,
 				MIME:   mimeFromAudioFormat(wp.InputAudio.Format),
@@ -1103,19 +1127,23 @@ func decodeContentPart(raw []byte, role ir.Role, insideToolResult bool, path str
 			Extra: toExtra(wp.Unknown),
 		}, nil
 
-	case "":
-		return ir.Part{}, fmt.Errorf("decode %s: empty content block type", path)
-
 	default:
 		if insideToolResult {
 			return ir.Part{}, fmt.Errorf("decode %s: unsupported tool_result content block type %q", path, wp.Type)
 		}
+		if role == ir.RoleAssistant {
+			return ir.Part{}, fmt.Errorf("decode %s: unsupported assistant message content block type %q", path, wp.Type)
+		}
 		if reservedItemTypes[wp.Type] {
 			return ir.Part{}, fmt.Errorf("decode %s: reserved top-level item type %q cannot appear inside message content", path, wp.Type)
 		}
+		var idProbe wireTypeRoleProbe
+		// raw already unmarshaled cleanly into wireContentPart above; probing id
+		// keeps PartOpaque.ID aligned with Raw when user content wraps vendor blocks.
+		_ = unmarshalJSONObject(raw, &idProbe)
 		return ir.Part{
 			Kind: ir.PartOpaque,
-			ID:   wp.ID,
+			ID:   idProbe.ID,
 			Opaque: &ir.OpaqueItem{
 				Origin: protocol.ProtocolOpenAIResponses,
 				Type:   wp.Type,
@@ -1230,6 +1258,9 @@ func decodeAnnotations(rawAnns []wireAnnotation, path string) ([]ir.Annotation, 
 	out := make([]ir.Annotation, 0, len(rawAnns))
 	for i, wa := range rawAnns {
 		aPath := fmt.Sprintf("%s[%d]", path, i)
+		if strings.TrimSpace(wa.Type) == "" {
+			return nil, fmt.Errorf("%s: annotation requires non-empty type", aPath)
+		}
 		url := wa.URL
 		title := wa.Title
 		startIdx := wa.StartIndex
@@ -1269,29 +1300,43 @@ func decodeAnnotations(rawAnns []wireAnnotation, path string) ([]ir.Annotation, 
 	return out, nil
 }
 
-// decodeInputReasoningItem parses a reasoning item inside Responses input[].
+// decodeInputReasoningItem parses a reasoning item inside Responses input[],
+// retaining secondary reasoning_text content inside Extra when summary is also present.
 func decodeInputReasoningItem(raw []byte, path string) (ir.Part, error) {
 	var wr wireReasoningItem
 	if err := unmarshalJSONObject(raw, &wr); err != nil {
 		return ir.Part{}, fmt.Errorf("decode %s: %w", path, err)
 	}
+	for i, seg := range wr.Summary {
+		if seg.Type != "" && seg.Type != "summary_text" {
+			return ir.Part{}, fmt.Errorf("decode %s.summary[%d]: unsupported type %q", path, i, seg.Type)
+		}
+	}
+	for i, seg := range wr.Content {
+		if seg.Type != "" && seg.Type != "reasoning_text" {
+			return ir.Part{}, fmt.Errorf("decode %s.content[%d]: unsupported type %q", path, i, seg.Type)
+		}
+	}
+
+	unk := cloneValueMap(wr.Unknown)
 	var segments []string
 	var isSummary bool
 	if len(wr.Summary) > 0 {
 		isSummary = true
 		segments = make([]string, 0, len(wr.Summary))
-		for i, seg := range wr.Summary {
-			if seg.Type != "" && seg.Type != "summary_text" {
-				return ir.Part{}, fmt.Errorf("decode %s.summary[%d]: unsupported type %q", path, i, seg.Type)
-			}
+		for _, seg := range wr.Summary {
 			segments = append(segments, seg.Text)
+		}
+		if len(wr.Content) > 0 {
+			rawCnt, err := marshalDeterministic(wr.Content)
+			if err != nil {
+				return ir.Part{}, err
+			}
+			unk = insertRawMember(unk, "content", jsontext.Value(rawCnt))
 		}
 	} else if len(wr.Content) > 0 {
 		segments = make([]string, 0, len(wr.Content))
-		for i, seg := range wr.Content {
-			if seg.Type != "" && seg.Type != "reasoning_text" {
-				return ir.Part{}, fmt.Errorf("decode %s.content[%d]: unsupported type %q", path, i, seg.Type)
-			}
+		for _, seg := range wr.Content {
 			segments = append(segments, seg.Text)
 		}
 	}
@@ -1307,7 +1352,7 @@ func decodeInputReasoningItem(raw []byte, path string) (ir.Part, error) {
 			Summary:  isSummary,
 			Token:    tok,
 		},
-		Extra: toExtra(wr.Unknown),
+		Extra: toExtra(unk),
 	}, nil
 }
 
@@ -1341,7 +1386,8 @@ func decodeInputFunctionCallItem(raw []byte, path string) (ir.Part, error) {
 }
 
 // decodeRequestFunctionArgs extracts a string or raw JSON argument payload from
-// a request function_call item, normalizing blank strings to "{}".
+// a request function_call item. Absent, null, or whitespace-only string values
+// normalize to "{}", while malformed JSON strings or non-JSON values return an error.
 func decodeRequestFunctionArgs(rawArgs jsontext.Value, path string) (string, error) {
 	trimmed := bytes.TrimSpace(rawArgs)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -1411,7 +1457,8 @@ func decodeInputToolSearchCallItem(raw []byte, path string) (ir.Part, error) {
 }
 
 // decodeToolSearchArguments normalizes object-shaped or JSON-string arguments on
-// tool_search_call into compacted JSON text, returning "" when omitted or null.
+// a request tool_search_call item into compacted JSON text. Absent, null, or
+// blank string inputs return "", whereas invalid JSON values return an error.
 func decodeToolSearchArguments(raw jsontext.Value, path string) (string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -1438,18 +1485,12 @@ func decodeToolSearchArguments(raw jsontext.Value, path string) (string, error) 
 }
 
 // decodeInputCallOutputItem parses function_call_output, custom_tool_call_output,
-// and tool_search_output items into RoleTool ir.PartToolResult parts.
+// and tool_search_output items into RoleTool ir.PartToolResult parts while
+// leaving ToolResult.Tool empty for ir.Link resolution per section 3.3.
 func decodeInputCallOutputItem(raw []byte, itemType, path string) (ir.Part, error) {
 	var wco wireCallOutputItem
 	if err := unmarshalJSONObject(raw, &wco); err != nil {
 		return ir.Part{}, fmt.Errorf("decode %s: %w", path, err)
-	}
-	var toolRef ir.ToolRef
-	switch itemType {
-	case "custom_tool_call_output":
-		toolRef = ir.ToolRef{Kind: ir.ToolCustom, Name: "custom"}
-	case "tool_search_output":
-		toolRef = ir.ToolRef{Kind: ir.ToolClientSearch}
 	}
 
 	outUnknown := cloneValueMap(wco.Unknown)
@@ -1487,7 +1528,6 @@ func decodeInputCallOutputItem(raw []byte, itemType, path string) (ir.Part, erro
 		ID:   wco.ID,
 		Result: &ir.ToolResult{
 			CallID:  wco.CallID,
-			Tool:    toolRef,
 			Content: content,
 			IsError: isError,
 		},

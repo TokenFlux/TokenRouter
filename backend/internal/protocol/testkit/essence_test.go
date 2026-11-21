@@ -483,3 +483,134 @@ func TestVerifyEssenceSeparatesPartIDFromCallIDOnToolParts(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, diffs)
 }
+
+// TestVerifyEssenceSameKindNameSanitizationAndDuplicateOrphanSurvival reproduces
+// native custom and namespaced tools whose identifiers were sanitized under
+// LossToolLowered alongside duplicate CallIDs where one orphan was tombstoned.
+// VerifyEssence must preserve surviving ToolCustom free-text inputs and paired
+// calls while aligning empty client_search arguments lowered into functions.
+func TestVerifyEssenceSameKindNameSanitizationAndDuplicateOrphanSurvival(t *testing.T) {
+	src := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{
+			{Kind: ir.ToolCustom, Name: "bad.custom/name", FormatHash: "fmt_1"},
+			{Kind: ir.ToolFunction, Namespace: "ns", Name: "bad.fn/name", SchemaHash: "sch_1"},
+		},
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.EssenceToolCall{
+							CallID:    "c_shared",
+							Tool:      ir.ToolRef{Kind: ir.ToolCustom, Name: "bad.custom/name"},
+							Arguments: "*** Begin Patch\n+ok\n*** End Patch",
+						},
+					},
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.EssenceToolCall{
+							CallID:    "c_shared",
+							Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "stale_dup"},
+							Arguments: "{}",
+						},
+					},
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.EssenceToolCall{
+							CallID:    "c_search",
+							Tool:      ir.ToolRef{Kind: ir.ToolClientSearch},
+							Arguments: "",
+						},
+					},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.EssenceToolResult{
+							CallID:  "c_shared",
+							Tool:    ir.ToolRef{Kind: ir.ToolCustom, Name: "bad.custom/name"},
+							Content: []ir.EssencePart{{Kind: ir.PartText, Text: "applied"}},
+						},
+					},
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.EssenceToolResult{
+							CallID:  "c_search",
+							Tool:    ir.ToolRef{Kind: ir.ToolClientSearch},
+							Content: []ir.EssencePart{{Kind: ir.PartText, Text: "found"}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	dst := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{
+			{Kind: ir.ToolCustom, Name: "bad_custom_name_12345678", FormatHash: "fmt_1"},
+			{Kind: ir.ToolFunction, Namespace: "ns", Name: "bad_fn_name_87654321", SchemaHash: "sch_1"},
+		},
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.EssenceToolCall{
+							CallID:    "c_shared",
+							Tool:      ir.ToolRef{Kind: ir.ToolCustom, Name: "bad_custom_name_12345678"},
+							Arguments: "*** Begin Patch\n+ok\n*** End Patch",
+						},
+					},
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.EssenceToolCall{
+							CallID:    "c_search",
+							Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "tool_search"},
+							Arguments: "{}",
+						},
+					},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.EssenceToolResult{
+							CallID:  "c_shared",
+							Tool:    ir.ToolRef{Kind: ir.ToolCustom, Name: "bad_custom_name_12345678"},
+							Content: []ir.EssencePart{{Kind: ir.PartText, Text: "applied"}},
+						},
+					},
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.EssenceToolResult{
+							CallID:  "c_search",
+							Tool:    ir.ToolRef{Kind: ir.ToolFunction, Name: "tool_search"},
+							Content: []ir.EssencePart{{Kind: ir.PartText, Text: "found"}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	losses := []ir.Loss{
+		{Kind: ir.LossToolLowered, Path: "tools[0]"},
+		{Kind: ir.LossToolLowered, Path: "tools[1]"},
+		{Kind: ir.LossToolLowered, Path: "messages[0].parts[0]"},
+		{Kind: ir.LossToolPairingRepaired, Path: "messages[0].parts[1]"},
+		{Kind: ir.LossToolLowered, Path: "messages[0].parts[2]"},
+		{Kind: ir.LossToolLowered, Path: "messages[1].parts[0]"},
+		{Kind: ir.LossToolLowered, Path: "messages[1].parts[1]"},
+	}
+
+	diffs, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+}

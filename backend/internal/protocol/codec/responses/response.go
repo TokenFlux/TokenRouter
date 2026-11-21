@@ -23,6 +23,32 @@ import (
 // shares output-item and request-echo builders with StreamEncoder so buffered
 // and streaming paths emit identical identifiers, items, and ir.Loss records.
 
+// responseEnvelopeFieldNames lists canonical lower-case field names written by
+// wireResponseWrite so case-variant Unknown keys never collide under wirejson.
+var responseEnvelopeFieldNames = map[string]bool{
+	"id":                   true,
+	"object":               true,
+	"created_at":           true,
+	"status":               true,
+	"incomplete_details":   true,
+	"error":                true,
+	"service_tier":         true,
+	"model":                true,
+	"instructions":         true,
+	"max_output_tokens":    true,
+	"parallel_tool_calls":  true,
+	"previous_response_id": true,
+	"store":                true,
+	"temperature":          true,
+	"top_p":                true,
+	"reasoning":            true,
+	"text":                 true,
+	"tools":                true,
+	"tool_choice":          true,
+	"output":               true,
+	"usage":                true,
+}
+
 // responseEchoFields bundles optional request configuration echoed back onto
 // client-facing OpenAI Responses envelopes.
 type responseEchoFields struct {
@@ -35,6 +61,8 @@ type responseEchoFields struct {
 	topP               *float64             // echoed nucleus sampling top_p
 	reasoning          *wireReasoningConfig // echoed reasoning effort and summary
 	text               *wireTextConfig      // echoed text format and verbosity
+	tools              []jsontext.Value     // echoed request tool declarations
+	toolChoice         jsontext.Value       // echoed request tool_choice selector
 }
 
 // DecodeResponse parses a non-streaming OpenAI Responses JSON reply into a
@@ -98,7 +126,9 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	return resp, nil
 }
 
-// DecodeResponse parses a non-streaming OpenAI Responses JSON reply into a validated ir.Response.
+// DecodeResponse parses a non-streaming OpenAI Responses JSON reply into a
+// validated ir.Response by delegating to the package-level DecodeResponse function.
+// Malformed JSON, invalid usage envelopes, or failed upstream envelopes without output return an error.
 func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
 	return DecodeResponse(body)
 }
@@ -127,7 +157,7 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 		createdAt = view.Runtime.NowUnix()
 	}
 	model := resolveClientModel(view, resp.Model)
-	respUnknown := restoreOrDropExtra(resp.Extra, "", &losses)
+	respUnknown := sanitizeResponseUnknown(restoreOrDropExtra(resp.Extra, "", &losses), &losses)
 
 	outputItems, err := encodeResponseOutputItems(resp.Parts, view.Runtime, &losses)
 	if err != nil {
@@ -162,6 +192,8 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 		TopP:               echo.topP,
 		Reasoning:          echo.reasoning,
 		Text:               echo.text,
+		Tools:              echo.tools,
+		ToolChoice:         echo.toolChoice,
 		Output:             outputItems,
 		Usage:              encodeResponsesUsage(resp.Usage),
 		Unknown:            respUnknown,
@@ -174,18 +206,22 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 	return encoded, losses, nil
 }
 
-// EncodeResponse serializes resp into deterministic OpenAI Responses JSON bytes.
+// EncodeResponse serializes resp into deterministic OpenAI Responses JSON bytes
+// by delegating to the package-level EncodeResponse function with view. Nil
+// responses return an error without invoking view.Runtime callbacks.
 func (Codec) EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error) {
 	return EncodeResponse(resp, view)
 }
 
 // decodeResponseOutputItem parses one element of response.output[] into zero or
-// more IR output Parts and reports whether the item represents a client-callable tool call.
+// more IR output Parts and reports whether the item is a client-callable tool call.
+// Missing or whitespace-only item types and malformed JSON payloads return an error.
 func decodeResponseOutputItem(raw []byte, path string) ([]ir.Part, bool, error) {
 	var item wireResponseOutputItem
 	if err := unmarshalJSONObject(raw, &item); err != nil {
 		return nil, false, fmt.Errorf("decode %s: %w", path, err)
 	}
+	item.Type = strings.TrimSpace(item.Type)
 
 	switch item.Type {
 	case "message":
@@ -236,101 +272,165 @@ func decodeResponseOutputItem(raw []byte, path string) ([]ir.Part, bool, error) 
 }
 
 // decodeResponseMessageOutput extracts output_text and refusal parts from a
-// buffered or completed assistant message output item, omitting empty blocks
-// without annotations or Extra fields so Law S2 parity holds on empty replies.
+// buffered or completed assistant message output item. Empty blocks lacking
+// annotations and Extra fields are omitted so Law S2 parity holds on empty replies.
 func decodeResponseMessageOutput(item wireResponseOutputItem, path string) ([]ir.Part, bool, error) {
 	var parts []ir.Part
-	msgExtra := toExtra(item.Unknown)
+	msgExtra := extractResponseMessageExtra(item.Unknown)
 	usedMsgExtra := false
 
-	for cIdx, block := range item.Content {
+	for cIdx, rawBlock := range item.Content {
 		cPath := fmt.Sprintf("%s.content[%d]", path, cIdx)
-		partExtra := toExtra(block.Unknown)
+		textVal, kind, anns, partExtra, err := decodeResponseContentBlock(rawBlock, cPath)
+		if err != nil {
+			return nil, false, err
+		}
 		if !msgExtra.IsZero() && !usedMsgExtra && partExtra.IsZero() {
 			partExtra = msgExtra
 			usedMsgExtra = true
 		}
 
-		switch block.Type {
-		case "output_text", "text":
-			anns, err := decodeAnnotations(block.Annotations, cPath+".annotations")
-			if err != nil {
-				return nil, false, err
-			}
-			if block.Text == "" && len(anns) == 0 && partExtra.IsZero() {
+		if kind == ir.PartRefusal {
+			if textVal == "" && partExtra.IsZero() {
 				continue
-			}
-			partID := block.ID
-			if partID == "" {
-				partID = item.ID
-			}
-			parts = append(parts, ir.Part{
-				Kind:        ir.PartText,
-				ID:          partID,
-				Text:        block.Text,
-				Annotations: anns,
-				Extra:       partExtra,
-			})
-
-		case "refusal":
-			if block.Refusal == "" && partExtra.IsZero() {
-				continue
-			}
-			partID := block.ID
-			if partID == "" {
-				partID = item.ID
 			}
 			parts = append(parts, ir.Part{
 				Kind:  ir.PartRefusal,
-				ID:    partID,
-				Text:  block.Refusal,
+				ID:    item.ID,
+				Text:  textVal,
 				Extra: partExtra,
 			})
-
-		case "":
-			return nil, false, fmt.Errorf("decode %s: empty message content part type", cPath)
-
-		default:
-			if reservedItemTypes[block.Type] {
-				return nil, false, fmt.Errorf("decode %s: reserved item type %q cannot appear inside message content", cPath, block.Type)
-			}
-			rawBlock, err := marshalDeterministic(block)
-			if err != nil {
-				return nil, false, err
-			}
-			parts = append(parts, ir.Part{
-				Kind: ir.PartOpaque,
-				ID:   block.ID,
-				Opaque: &ir.OpaqueItem{
-					Origin: protocol.ProtocolOpenAIResponses,
-					Type:   block.Type,
-					Raw:    compactRawJSON(rawBlock),
-				},
-			})
+			continue
 		}
+
+		if textVal == "" && len(anns) == 0 && partExtra.IsZero() {
+			continue
+		}
+		parts = append(parts, ir.Part{
+			Kind:        ir.PartText,
+			ID:          item.ID,
+			Text:        textVal,
+			Annotations: anns,
+			Extra:       partExtra,
+		})
 	}
 	return parts, false, nil
 }
 
-// decodeResponseReasoningOutput converts a response reasoning item into an ir.PartReasoning value.
+// extractResponseMessageExtra strips content-part field names from message-level
+// Unknown maps before converting remaining vendor members into an ir.Extra value.
+// Empty maps return a zero ir.Extra without allocating.
+func extractResponseMessageExtra(unknown map[string]jsontext.Value) ir.Extra {
+	if len(unknown) == 0 {
+		return ir.Extra{}
+	}
+	cleaned := cloneValueMap(unknown)
+	delete(cleaned, "type")
+	delete(cleaned, "text")
+	delete(cleaned, "refusal")
+	delete(cleaned, "annotations")
+	return toExtra(cleaned)
+}
+
+// decodeResponseContentBlock parses one raw JSON block inside a response message
+// content array into its text/refusal payload, PartKind, annotations, and collision-safe Extra.
+// Unknown or blank block types and malformed citation arrays return an error.
+func decodeResponseContentBlock(raw jsontext.Value, path string) (string, ir.PartKind, []ir.Annotation, ir.Extra, error) {
+	var block wireResponseContentPart
+	if err := unmarshalJSONObject(bytes.TrimSpace(raw), &block); err != nil {
+		return "", "", nil, ir.Extra{}, fmt.Errorf("decode %s: %w", path, err)
+	}
+	blockType := strings.TrimSpace(block.Type)
+	switch blockType {
+	case "output_text", "text":
+		var anns []ir.Annotation
+		annTrim := bytes.TrimSpace(block.Annotations)
+		if len(annTrim) > 0 && !bytes.Equal(annTrim, []byte("null")) {
+			var rawAnns []wireAnnotation
+			if err := unmarshalJSONValue(annTrim, &rawAnns); err != nil {
+				return "", "", nil, ir.Extra{}, fmt.Errorf("decode %s.annotations: %w", path, err)
+			}
+			var err error
+			anns, err = decodeAnnotations(rawAnns, path+".annotations")
+			if err != nil {
+				return "", "", nil, ir.Extra{}, err
+			}
+		}
+		unk := cloneValueMap(block.Unknown)
+		if block.Refusal != nil {
+			unk = insertStringField(unk, "refusal", *block.Refusal)
+		}
+		textVal := ""
+		if block.Text != nil {
+			textVal = *block.Text
+		}
+		return textVal, ir.PartText, anns, toExtra(unk), nil
+
+	case "refusal":
+		unk := cloneValueMap(block.Unknown)
+		if block.Text != nil {
+			unk = insertStringField(unk, "text", *block.Text)
+		}
+		if annTrim := bytes.TrimSpace(block.Annotations); len(annTrim) > 0 {
+			unk = insertRawMember(unk, "annotations", annTrim)
+		}
+		refusalVal := ""
+		if block.Refusal != nil {
+			refusalVal = *block.Refusal
+		}
+		return refusalVal, ir.PartRefusal, nil, toExtra(unk), nil
+
+	case "":
+		return "", "", nil, ir.Extra{}, fmt.Errorf("decode %s: empty message content part type", path)
+
+	default:
+		return "", "", nil, ir.Extra{}, fmt.Errorf("decode %s: unsupported response message content block type %q", path, block.Type)
+	}
+}
+
+// decodeResponseReasoningOutput converts a response reasoning item into an
+// ir.PartReasoning value. When both summary and content arrays are populated,
+// summary segments populate Reasoning.Segments while content preserves inside Extra.
 func decodeResponseReasoningOutput(item wireResponseOutputItem, path string) (ir.Part, error) {
+	for i, seg := range item.Summary {
+		if seg.Type != "" && seg.Type != "summary_text" {
+			return ir.Part{}, fmt.Errorf("decode %s.summary[%d]: unsupported type %q", path, i, seg.Type)
+		}
+	}
+	var parsedContent []wireReasoningText
+	if len(item.Content) > 0 {
+		parsedContent = make([]wireReasoningText, 0, len(item.Content))
+		for i, rawSeg := range item.Content {
+			var seg wireReasoningText
+			if err := unmarshalJSONObject(bytes.TrimSpace(rawSeg), &seg); err != nil {
+				return ir.Part{}, fmt.Errorf("decode %s.content[%d]: %w", path, i, err)
+			}
+			if seg.Type != "" && seg.Type != "reasoning_text" {
+				return ir.Part{}, fmt.Errorf("decode %s.content[%d]: unsupported type %q", path, i, seg.Type)
+			}
+			parsedContent = append(parsedContent, seg)
+		}
+	}
+
+	unk := cloneValueMap(item.Unknown)
 	var segments []string
 	var isSummary bool
 	if len(item.Summary) > 0 {
 		isSummary = true
 		segments = make([]string, 0, len(item.Summary))
-		for i, seg := range item.Summary {
-			if seg.Type != "" && seg.Type != "summary_text" {
-				return ir.Part{}, fmt.Errorf("decode %s.summary[%d]: unsupported type %q", path, i, seg.Type)
-			}
+		for _, seg := range item.Summary {
 			segments = append(segments, seg.Text)
 		}
-	} else if len(item.Content) > 0 {
-		segments = make([]string, 0, len(item.Content))
-		for i, seg := range item.Content {
-			if seg.Type != "" && seg.Type != "reasoning_text" {
-				return ir.Part{}, fmt.Errorf("decode %s.content[%d]: unsupported type %q", path, i, seg.Type)
+		if len(parsedContent) > 0 {
+			rawCnt, err := marshalDeterministic(parsedContent)
+			if err != nil {
+				return ir.Part{}, err
 			}
+			unk = insertRawMember(unk, "content", jsontext.Value(rawCnt))
+		}
+	} else if len(parsedContent) > 0 {
+		segments = make([]string, 0, len(parsedContent))
+		for _, seg := range parsedContent {
 			segments = append(segments, seg.Text)
 		}
 	}
@@ -346,12 +446,13 @@ func decodeResponseReasoningOutput(item wireResponseOutputItem, path string) (ir
 			Summary:  isSummary,
 			Token:    tok,
 		},
-		Extra: toExtra(item.Unknown),
+		Extra: toExtra(unk),
 	}, nil
 }
 
 // decodeResponseFunctionCallOutput converts a response function_call item into
-// an ir.PartToolCall, validating complete single-value JSON arguments when requireValidJSON is true.
+// an ir.PartToolCall. When requireValidJSON is true, truncated or duplicate-key
+// JSON arguments return an error; otherwise invalid fragments set Call.Incomplete.
 func decodeResponseFunctionCallOutput(item wireResponseOutputItem, requireValidJSON bool, path string) (ir.Part, error) {
 	if strings.TrimSpace(item.Name) == "" {
 		return ir.Part{}, fmt.Errorf("decode %s: function_call requires non-empty name", path)
@@ -382,6 +483,7 @@ func decodeResponseFunctionCallOutput(item wireResponseOutputItem, requireValidJ
 
 // decodeResponseFunctionArgs unmarshals string or raw JSON function_call
 // arguments and reports whether non-blank content forms a single valid JSON value.
+// Absent or null tokens return an empty string with validJSON set to true.
 func decodeResponseFunctionArgs(raw jsontext.Value, path string) (string, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -425,7 +527,9 @@ func decodeResponseCustomCallOutput(item wireResponseOutputItem, path string) (i
 	}, nil
 }
 
-// decodeResponseToolSearchCallOutput converts a response tool_search_call item into an ir.PartToolCall.
+// decodeResponseToolSearchCallOutput converts a response tool_search_call item
+// into an ir.PartToolCall. Absent, null, or blank arguments normalize to "{}"
+// when validJSON holds, whereas invalid JSON fragments return an error under requireValidJSON.
 func decodeResponseToolSearchCallOutput(item wireResponseOutputItem, requireValidJSON bool, path string) (ir.Part, error) {
 	unk := cloneValueMap(item.Unknown)
 	if item.Execution != "" && item.Execution != "client" {
@@ -438,8 +542,12 @@ func decodeResponseToolSearchCallOutput(item wireResponseOutputItem, requireVali
 	if requireValidJSON && !validJSON {
 		return ir.Part{}, fmt.Errorf("decode %s.arguments: tool_search_call arguments are not valid single-value JSON", path)
 	}
-	if strings.TrimSpace(args) != "" && validJSON {
-		args = string(compactRawJSON(jsontext.Value(args)))
+	if validJSON {
+		if strings.TrimSpace(args) == "" {
+			args = "{}"
+		} else {
+			args = string(compactRawJSON(jsontext.Value(args)))
+		}
 	}
 	return ir.Part{
 		Kind: ir.PartToolCall,
@@ -455,10 +563,11 @@ func decodeResponseToolSearchCallOutput(item wireResponseOutputItem, requireVali
 }
 
 // encodeResponseOutputItems converts resp.Parts into ordered OpenAI Responses
-// output[] JSON objects using the exact same grouping and ID synthesis order as StreamEncoder.
+// output[] JSON objects. Grouping and rt.NextID calls follow the exact same
+// order as StreamEncoder so buffered and streaming replies match under Law S6.
 func encodeResponseOutputItems(parts []ir.Part, rt ir.Runtime, losses *[]ir.Loss) ([]jsontext.Value, error) {
 	var out []jsontext.Value
-	var msgContent []wireResponseContentPartWrite
+	var msgContent []jsontext.Value
 	var msgID string
 	var msgExplicitID bool
 
@@ -507,7 +616,10 @@ func encodeResponseOutputItems(parts []ir.Part, rt ir.Runtime, losses *[]ir.Loss
 			if p.Cache != nil {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
 			}
-			cp := buildResponseContentPartWrite(p, pPath, losses)
+			cp, err := marshalResponseContentPartWrite(p, pPath, losses)
+			if err != nil {
+				return nil, err
+			}
 			msgContent = append(msgContent, cp)
 
 		case ir.PartReasoning:
@@ -605,51 +717,55 @@ func encodeResponseOutputItems(parts []ir.Part, rt ir.Runtime, losses *[]ir.Loss
 	return out, nil
 }
 
-// buildResponseContentPartWrite builds a completed output_text or refusal wire
-// struct with non-nil empty annotations on output_text for strict SDK parsers.
-func buildResponseContentPartWrite(p ir.Part, path string, losses *[]ir.Loss) wireResponseContentPartWrite {
+// marshalResponseContentPartWrite serializes a completed output_text or refusal
+// block into deterministic JSON bytes. Output text blocks always initialize an
+// empty non-nil annotations array so strict client SDKs never encounter null citations.
+func marshalResponseContentPartWrite(p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	pUnk := restoreOrDropExtra(p.Extra, path, losses)
-	textCopy := p.Text
 	if p.Kind == ir.PartRefusal {
-		return wireResponseContentPartWrite{
+		raw, err := marshalDeterministic(wireRefusalPartWrite{
 			Type:    "refusal",
-			Refusal: &textCopy,
+			Refusal: p.Text,
 			Unknown: pUnk,
-		}
+		})
+		return jsontext.Value(raw), err
 	}
 	anns := make([]wireAnnotation, 0, len(p.Annotations))
 	for aIdx, a := range p.Annotations {
 		aPath := fmt.Sprintf("%s.annotations[%d]", path, aIdx)
 		anns = append(anns, encodeAnnotation(a, aPath, losses))
 	}
-	return wireResponseContentPartWrite{
+	raw, err := marshalDeterministic(wireOutputTextPartWrite{
 		Type:        "output_text",
-		Text:        &textCopy,
+		Text:        p.Text,
 		Annotations: anns,
 		Unknown:     pUnk,
-	}
+	})
+	return jsontext.Value(raw), err
 }
 
-// buildCompletedReasoningOutputJSON serializes a completed reasoning output item,
-// omitting bare unsealed foreign-scheme tokens with LossReplayTokenDropped.
+// buildCompletedReasoningOutputJSON serializes a completed reasoning output item
+// into deterministic JSON bytes. Non-empty Token.Data values write directly into
+// encrypted_content without carrier or scheme inspection per section 3.6.
 func buildCompletedReasoningOutputJSON(itemID string, p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
 	}
 	rUnk := restoreOrDropExtra(p.Extra, path, losses)
+	var extraContent []wireReasoningText
+	if rawCnt, hasCnt := rUnk["content"]; hasCnt {
+		delete(rUnk, "content")
+		// Secondary reasoning_text segments stored in Extra["content"] alongside
+		// non-empty summaries fall back to nil only if synthetic Extra JSON is invalid.
+		_ = unmarshalJSONValue(rawCnt, &extraContent)
+	}
 
 	var encToken string
 	var segments []string
 	if p.Reasoning != nil {
 		segments = p.Reasoning.Segments
 		if p.Reasoning.Token != nil && p.Reasoning.Token.Data != "" {
-			tok := p.Reasoning.Token
-			_, isCarrier := ir.ParseCarrier(tok.Data)
-			if (tok.Scheme == "" && tok.ProviderID == 0) || isCarrier {
-				encToken = tok.Data
-			} else {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
-			}
+			encToken = p.Reasoning.Token.Data
 		}
 	}
 
@@ -662,6 +778,7 @@ func buildCompletedReasoningOutputJSON(itemID string, p ir.Part, path string, lo
 		ID:               itemID,
 		Type:             "reasoning",
 		Summary:          summaries,
+		Content:          extraContent,
 		EncryptedContent: encToken,
 		Unknown:          rUnk,
 	})
@@ -670,6 +787,7 @@ func buildCompletedReasoningOutputJSON(itemID string, p ir.Part, path string, lo
 
 // buildCompletedToolCallOutputJSON serializes a completed function_call,
 // custom_tool_call, or tool_search_call output item for buffered and SSE responses.
+// Blank completed function or tool_search arguments normalize to "{}" on the wire.
 func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
@@ -702,6 +820,8 @@ func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path str
 		execMode := "client"
 		if rawExec, ok := cUnk["execution"]; ok {
 			var s string
+			// Non-string or empty execution Extra values fall back to "client" while
+			// removing the key so Unknown cannot duplicate the modeled execution field.
 			if unmarshalJSONValue(rawExec, &s) == nil && s != "" {
 				execMode = s
 			}
@@ -757,7 +877,32 @@ func callItemIDPrefix(kind ir.ToolKind) string {
 	}
 }
 
-// resolveClientModel selects view.Model when non-empty, falling back to upstreamModel.
+// sanitizeResponseUnknown removes case-variant collisions against modeled
+// wireResponseWrite fields from unknown. Dropping every member in unknown
+// records LossExtraDropped at the root path so VerifyEssence stays balanced.
+func sanitizeResponseUnknown(unknown map[string]jsontext.Value, losses *[]ir.Loss) map[string]jsontext.Value {
+	if len(unknown) == 0 {
+		return nil
+	}
+	droppedAny := false
+	for k := range unknown {
+		if responseEnvelopeFieldNames[strings.ToLower(k)] {
+			delete(unknown, k)
+			droppedAny = true
+		}
+	}
+	if len(unknown) == 0 {
+		if droppedAny {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: ""})
+		}
+		return nil
+	}
+	return unknown
+}
+
+// resolveClientModel selects view.Model when non-blank so downstream responses
+// reflect the client-requested model alias. Blank client model strings fall back
+// to upstreamModel verbatim without trimming or rewriting.
 func resolveClientModel(view ir.ClientView, upstreamModel string) string {
 	if strings.TrimSpace(view.Model) != "" {
 		return view.Model
@@ -766,7 +911,8 @@ func resolveClientModel(view ir.ClientView, upstreamModel string) string {
 }
 
 // buildResponseEchoFields extracts non-mutating echo metadata from req for
-// inclusion on buffered and streaming client-facing Responses envelopes.
+// inclusion on buffered and streaming client-facing Responses envelopes. Nil
+// requests return a zero responseEchoFields value without allocating.
 func buildResponseEchoFields(req *ir.Request) responseEchoFields {
 	if req == nil {
 		return responseEchoFields{}
@@ -784,10 +930,22 @@ func buildResponseEchoFields(req *ir.Request) responseEchoFields {
 			Summary: req.Reasoning.Summary,
 		}
 	}
+	var ignoreLosses []ir.Loss
 	var textCfg *wireTextConfig
 	if req.Output != nil {
-		var ignoreLosses []ir.Loss
 		textCfg, _ = encodeResponsesTextConfig(req.Output, &ignoreLosses)
+	}
+	toolsEcho, err := encodeResponsesTools(req.Tools, req.Namespaces, ir.Dialect{}, defaultResponsesToolNameMaxBytes, &ignoreLosses)
+	// Unserializable synthetic tool definitions in partial ClientView.Request values
+	// omit the optional tools echo field rather than aborting response encoding.
+	if err != nil {
+		toolsEcho = nil
+	}
+	toolChoiceEcho, _, err := encodeResponsesToolChoice(req.ToolChoice, ir.Dialect{}, defaultResponsesToolNameMaxBytes, nil, &ignoreLosses)
+	// Unsupported synthetic ToolChoice modes in partial ClientView.Request values
+	// omit the optional tool_choice echo field rather than aborting response encoding.
+	if err != nil {
+		toolChoiceEcho = nil
 	}
 	return responseEchoFields{
 		instructions:       strings.Join(sysTexts, "\n"),
@@ -799,5 +957,7 @@ func buildResponseEchoFields(req *ir.Request) responseEchoFields {
 		topP:               req.Sampling.TopP,
 		reasoning:          reasoning,
 		text:               textCfg,
+		tools:              toolsEcho,
+		toolChoice:         toolChoiceEcho,
 	}
 }

@@ -42,10 +42,6 @@
           "id": "tso_pager_1",
           "result": {
             "call_id": "call_search_1",
-            "tool": {
-              "kind": "client_search",
-              "name": ""
-            },
             "content": [
               {
                 "kind": "text",

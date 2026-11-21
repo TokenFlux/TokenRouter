@@ -15,8 +15,9 @@ import (
 )
 
 // conformance_scenario_test.go verifies T2 single-protocol conformance laws
-// (Q1, Q2, Q5, S1, S2, S3, S6, S7), the section 3.4 Extra.Members anti-abuse
-// source scan, and decoded IR golden snapshots across all nine production files:
+// (Q1, Q2, Q5, S1, S2, S3, S6, S7) and the section 3.4 Extra.Members anti-abuse
+// source scan. It also checks decoded IR golden snapshots across wire, Codex,
+// and pi fixtures covering all nine production files:
 //   - wire.go
 //   - request_decode.go
 //   - request_encode.go
@@ -293,8 +294,8 @@ func TestLawS6_CrossGroupAndMultiSegmentParity(t *testing.T) {
 	prevReq := []byte(`{"model":"gpt-5","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"inspect cluster"}]}]}`)
 
 	cases := []struct {
-		name   string
-		events []ir.Event
+		name   string     // scenario subtest name
+		events []ir.Event // canonical input event sequence
 	}{
 		{
 			name: "tool_then_multi_segment_reasoning_then_text_refusal_then_custom_call",
@@ -333,7 +334,7 @@ func TestLawS6_CrossGroupAndMultiSegmentParity(t *testing.T) {
 						Kind: ir.PartReasoning,
 						Reasoning: &ir.Reasoning{
 							Segments: []string{"Checking node health. ", "Checking pod restarts."},
-							Token:    &ir.ReplayToken{Scheme: ir.SchemeAnthropic, Data: "sig_1"},
+							Token:    &ir.ReplayToken{Data: "enc_bare_1"},
 						},
 					},
 				},

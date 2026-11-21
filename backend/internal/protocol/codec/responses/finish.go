@@ -87,9 +87,10 @@ func decodeResponsesFinish(status string, details *wireIncompleteDetails, hasCal
 }
 
 // encodeResponsesFinish maps a canonical ir.Finish value onto an OpenAI
-// Responses envelope status ("completed", "incomplete", or "failed"), optional
-// incomplete_details, and terminal SSE event type ("response.completed",
-// "response.incomplete", or "response.failed").
+// Responses envelope status, optional incomplete_details object, and terminal
+// SSE event label. Length and content_filter reasons select status "incomplete"
+// with matching reason details, FinishError selects "failed", and all remaining
+// reasons select "completed".
 func encodeResponsesFinish(finish ir.Finish) (status string, details *wireIncompleteDetails, terminalEvent string) {
 	switch finish.Reason {
 	case ir.FinishLength:
@@ -133,6 +134,8 @@ func decodeResponsesError(raw jsontext.Value) *ir.StreamError {
 	var wrapped struct {
 		Error jsontext.Value `json:"error,omitzero"` // nested error object on standalone SSE error frames
 	}
+	// Non-object values or flat error objects without a nested "error" field
+	// ignore wrapper unmarshaling errors and decode directly via decodeFlatErrorObject.
 	if unmarshalJSONValue(trimmed, &wrapped) == nil {
 		inner := bytes.TrimSpace(wrapped.Error)
 		if len(inner) > 0 && !bytes.Equal(inner, []byte("null")) {
@@ -142,8 +145,10 @@ func decodeResponsesError(raw jsontext.Value) *ir.StreamError {
 	return decodeFlatErrorObject(trimmed)
 }
 
-// decodeFlatErrorObject parses a flat JSON error object into an ir.StreamError,
-// substituting defaultResponsesErrorMessage when message is absent or non-object.
+// decodeFlatErrorObject parses a flat JSON error object into an ir.StreamError.
+// Blank messages or non-object JSON tokens fall back to "server_error" and
+// defaultResponsesErrorMessage so downstream stream validators always receive a
+// non-empty diagnostic message.
 func decodeFlatErrorObject(trimmed []byte) *ir.StreamError {
 	var parsed wireErrorPayload
 	// Non-object error values such as numbers or arrays still indicate upstream
@@ -171,8 +176,9 @@ func decodeFlatErrorObject(trimmed []byte) *ir.StreamError {
 	}
 }
 
-// decodeErrorCode extracts a string error code from a JSON string or number token.
-// Absent or null tokens return "".
+// decodeErrorCode extracts a string error code from a raw JSON string or
+// numeric code token. Absent or null tokens return "", while non-string JSON
+// scalars return their trimmed raw representation.
 func decodeErrorCode(raw jsontext.Value) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -189,8 +195,10 @@ func decodeErrorCode(raw jsontext.Value) string {
 	return string(trimmed)
 }
 
-// encodeErrorBody converts se into a wireErrorBodyWrite with a guaranteed
-// non-empty Message and fallback "server_error" Code/Type for response.failed envelopes.
+// encodeErrorBody converts se into a wireErrorBodyWrite suitable for a
+// response.failed envelope. Nil inputs or blank messages substitute code
+// "server_error" and defaultResponsesErrorMessage so serialized failure frames
+// remain well-formed.
 func encodeErrorBody(se *ir.StreamError) *wireErrorBodyWrite {
 	body := &wireErrorBodyWrite{
 		Code:    "server_error",

@@ -98,14 +98,35 @@ type StreamDecoder struct {
 	itemOrder          []int                              // observed output_index keys in arrival order
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream OpenAI Responses SSE attempt.
+// parsedResponseBlock holds a validated response message content block decoded
+// from output_item.added, content_part.added, content_part.done, or output_item.done.
+type parsedResponseBlock struct {
+	hasSnapshot bool            // true when decoded from an explicit JSON block object
+	kind        ir.PartKind     // PartText or PartRefusal
+	text        string          // decoded output_text or refusal string
+	annotations []ir.Annotation // validated citation annotations
+	extra       ir.Extra        // collision-safe block Extra members
+}
+
+// supplementItem pairs raw JSON bytes with a pre-validated output item from a
+// terminal response envelope when no item events arrived earlier on the stream.
+type supplementItem struct {
+	raw  []byte                 // trimmed JSON object bytes of the output item
+	item wireResponseOutputItem // unmarshaled output item metadata
+}
+
+// NewStreamDecoder allocates a stateful StreamDecoder for one upstream OpenAI
+// Responses SSE attempt. Each decoder owns mutable ir.Sequencer and usage
+// accumulation state and must not be shared concurrently across streams.
 func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{
 		items: make(map[int]*streamOutputItemSlot),
 	}
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream OpenAI Responses SSE attempt.
+// NewStreamDecoder returns a fresh StreamDecoder configured for OpenAI Responses
+// SSE frames so Codec satisfies the streaming decoder factory contract. Callers
+// must allocate a separate decoder per upstream stream attempt.
 func (Codec) NewStreamDecoder() *StreamDecoder {
 	return NewStreamDecoder()
 }
@@ -177,6 +198,8 @@ func (d *StreamDecoder) Decode(frame sse.Frame) ([]ir.Event, error) {
 	case "response.failed":
 		var respEnv wireResponse
 		var se *ir.StreamError
+		// Malformed or absent response envelopes on response.failed frames fall back
+		// to pendingBareError or defaultResponsesErrorMessage so EventError still fires.
 		if unmarshalJSONObject(ev.Response, &respEnv) == nil {
 			d.captureEnvelopeMeta(respEnv)
 			se = decodeResponsesError(respEnv.Error)
@@ -364,24 +387,33 @@ func (d *StreamDecoder) getOrCreateItemSlot(outIdx int, defaultType string) *str
 }
 
 // handleOutputItemAdded processes response.output_item.added for reasoning,
-// tool calls, messages, and hosted opaque items, validating item fields before
-// pushing any events to d.seq so error returns leave Sequencer state clean.
+// tool calls, messages, and hosted opaque items. Item fields are validated
+// before mutating slots or pushing to d.seq so error returns leave Sequencer state clean.
 func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, error) {
 	var item wireResponseOutputItem
 	if err := unmarshalJSONObject(ev.Item, &item); err != nil {
 		return nil, fmt.Errorf("decode output_item.added.item: %w", err)
 	}
+	item.Type = strings.TrimSpace(item.Type)
 	if item.Type == "" {
 		return nil, fmt.Errorf("decode output_item.added: missing item.type")
 	}
 
+	var parsedBlocks []parsedResponseBlock
 	switch item.Type {
 	case "message":
-		for _, block := range item.Content {
-			if len(block.Annotations) > 0 {
-				if _, err := decodeAnnotations(block.Annotations, "content_part.annotations"); err != nil {
-					return nil, err
-				}
+		parsedBlocks = make([]parsedResponseBlock, len(item.Content))
+		for cIdx, rawBlock := range item.Content {
+			txt, kind, anns, extra, err := decodeResponseContentBlock(rawBlock, fmt.Sprintf("output_item.added.content[%d]", cIdx))
+			if err != nil {
+				return nil, err
+			}
+			parsedBlocks[cIdx] = parsedResponseBlock{
+				hasSnapshot: true,
+				kind:        kind,
+				text:        txt,
+				annotations: anns,
+				extra:       extra,
 			}
 		}
 	case "function_call":
@@ -411,13 +443,9 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 
 	switch item.Type {
 	case "message":
-		slot.msgExtra = toExtra(item.Unknown)
-		for cIdx, block := range item.Content {
-			events, err := d.openOrSeedMessageBlock(slot, cIdx, block)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, events...)
+		slot.msgExtra = extractResponseMessageExtra(item.Unknown)
+		for cIdx, pb := range parsedBlocks {
+			out = append(out, d.openOrSeedMessageBlock(slot, cIdx, pb)...)
 		}
 		return out, nil
 
@@ -568,15 +596,18 @@ func (d *StreamDecoder) ensureItemSlotStarted(slot *streamOutputItemSlot) []ir.E
 
 // handleContentPartAdded records a nested message content_part and starts its
 // IR slot immediately only when initial text, annotations, or Extra are non-empty.
+// Malformed blocks or non-message target slots return an error before mutating Sequencer state.
 func (d *StreamDecoder) handleContentPartAdded(ev wireStreamEvent) ([]ir.Event, error) {
-	var block wireContentPart
-	if err := unmarshalJSONObject(ev.Part, &block); err != nil {
-		return nil, fmt.Errorf("decode content_part.added.part: %w", err)
+	txt, kind, anns, extra, err := decodeResponseContentBlock(ev.Part, "content_part.added.part")
+	if err != nil {
+		return nil, err
 	}
-	if len(block.Annotations) > 0 {
-		if _, err := decodeAnnotations(block.Annotations, "content_part.annotations"); err != nil {
-			return nil, err
-		}
+	pb := parsedResponseBlock{
+		hasSnapshot: true,
+		kind:        kind,
+		text:        txt,
+		annotations: anns,
+		extra:       extra,
 	}
 	outIdx := derefIndex(ev.OutputIndex)
 	cIdx := derefIndex(ev.ContentIndex)
@@ -588,31 +619,29 @@ func (d *StreamDecoder) handleContentPartAdded(ev wireStreamEvent) ([]ir.Event, 
 		slot.itemID = ev.ItemID
 	}
 	out := d.ensureStarted()
-	events, err := d.openOrSeedMessageBlock(slot, cIdx, block)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, events...)
+	out = append(out, d.openOrSeedMessageBlock(slot, cIdx, pb)...)
 	return out, nil
 }
 
 // openOrSeedMessageBlock initializes content_index cIdx inside slot, emitting
 // EventPartStart immediately only when initial content or metadata is non-empty.
-func (d *StreamDecoder) openOrSeedMessageBlock(slot *streamOutputItemSlot, cIdx int, block wireContentPart) ([]ir.Event, error) {
-	cs := d.getOrCreateContentSlot(slot, cIdx, block.Type)
-	if block.ID != "" {
-		cs.partID = block.ID
-	} else if cs.partID == "" {
+// Already-closed content slots ignore late duplicate additions and return nil.
+func (d *StreamDecoder) openOrSeedMessageBlock(slot *streamOutputItemSlot, cIdx int, pb parsedResponseBlock) []ir.Event {
+	wireType := "output_text"
+	if pb.kind == ir.PartRefusal {
+		wireType = "refusal"
+	}
+	cs := d.getOrCreateContentSlot(slot, cIdx, wireType)
+	if cs.closed {
+		return nil
+	}
+	if cs.partID == "" {
 		cs.partID = slot.itemID
 	}
-	if len(block.Annotations) > 0 {
-		anns, err := decodeAnnotations(block.Annotations, "content_part.annotations")
-		if err != nil {
-			return nil, err
-		}
-		cs.annotations = anns
+	if len(pb.annotations) > 0 {
+		cs.annotations = pb.annotations
 	}
-	partExtra := toExtra(block.Unknown)
+	partExtra := pb.extra
 	if !slot.msgExtra.IsZero() && !slot.usedMsgExtra && partExtra.IsZero() {
 		partExtra = slot.msgExtra
 		slot.usedMsgExtra = true
@@ -621,22 +650,21 @@ func (d *StreamDecoder) openOrSeedMessageBlock(slot *streamOutputItemSlot, cIdx 
 		cs.extra = partExtra
 	}
 
-	initText := block.Text
-	if cs.kind == ir.PartRefusal {
-		initText = block.Refusal
-	}
+	initText := pb.text
+	emitted := cs.emittedText.String()
 	var out []ir.Event
 	if initText != "" || len(cs.annotations) > 0 || !cs.extra.IsZero() {
 		out = append(out, d.ensureContentSlotStarted(cs)...)
-		if initText != "" {
-			_, _ = cs.emittedText.WriteString(initText)
+		if strings.HasPrefix(initText, emitted) && len(initText) > len(emitted) {
+			suffix := initText[len(emitted):]
+			_, _ = cs.emittedText.WriteString(suffix)
 			out = append(out, d.pushSlot(cs.seqKey, ir.Event{
 				Kind:  ir.EventPartDelta,
-				Delta: &ir.Delta{Text: initText},
+				Delta: &ir.Delta{Text: suffix},
 			})...)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // getOrCreateContentSlot returns the streamContentSlot for cIdx inside slot.
@@ -693,7 +721,7 @@ func (d *StreamDecoder) handleContentDelta(ev wireStreamEvent, kind ir.PartKind)
 	cIdx := derefIndex(ev.ContentIndex)
 	slot := d.getOrCreateItemSlot(outIdx, "message")
 	if slot.itemType != "message" {
-		return nil, fmt.Errorf("content_part.added targets non-message output_index %d (%s)", outIdx, slot.itemType)
+		return nil, fmt.Errorf("content delta targets non-message output_index %d (%s)", outIdx, slot.itemType)
 	}
 	if ev.ItemID != "" && slot.itemID == "" {
 		slot.itemID = ev.ItemID
@@ -730,7 +758,7 @@ func (d *StreamDecoder) handleContentTextDone(ev wireStreamEvent, kind ir.PartKi
 	cIdx := derefIndex(ev.ContentIndex)
 	slot := d.getOrCreateItemSlot(outIdx, "message")
 	if slot.itemType != "message" {
-		return nil, fmt.Errorf("content_part.added targets non-message output_index %d (%s)", outIdx, slot.itemType)
+		return nil, fmt.Errorf("content text done targets non-message output_index %d (%s)", outIdx, slot.itemType)
 	}
 	if ev.ItemID != "" && slot.itemID == "" {
 		slot.itemID = ev.ItemID
@@ -756,61 +784,64 @@ func (d *StreamDecoder) handleContentTextDone(ev wireStreamEvent, kind ir.PartKi
 
 // handleContentPartDone closes a message content_index slot with its final Part snapshot.
 func (d *StreamDecoder) handleContentPartDone(ev wireStreamEvent) ([]ir.Event, error) {
+	var pb parsedResponseBlock
+	wireType := "output_text"
+	if partTrim := bytes.TrimSpace(ev.Part); len(partTrim) > 0 && !bytes.Equal(partTrim, []byte("null")) {
+		txt, kind, anns, extra, err := decodeResponseContentBlock(partTrim, "content_part.done.part")
+		if err != nil {
+			return nil, err
+		}
+		pb = parsedResponseBlock{
+			hasSnapshot: true,
+			kind:        kind,
+			text:        txt,
+			annotations: anns,
+			extra:       extra,
+		}
+		if kind == ir.PartRefusal {
+			wireType = "refusal"
+		}
+	}
+
 	outIdx := derefIndex(ev.OutputIndex)
 	cIdx := derefIndex(ev.ContentIndex)
 	slot := d.getOrCreateItemSlot(outIdx, "message")
 	if slot.itemType != "message" {
-		return nil, fmt.Errorf("content_part.added targets non-message output_index %d (%s)", outIdx, slot.itemType)
+		return nil, fmt.Errorf("content_part.done targets non-message output_index %d (%s)", outIdx, slot.itemType)
 	}
 	if ev.ItemID != "" && slot.itemID == "" {
 		slot.itemID = ev.ItemID
 	}
-
-	var block wireContentPart
-	if len(bytes.TrimSpace(ev.Part)) > 0 {
-		if err := unmarshalJSONObject(ev.Part, &block); err != nil {
-			return nil, fmt.Errorf("decode content_part.done.part: %w", err)
-		}
-	}
-	cs := d.getOrCreateContentSlot(slot, cIdx, block.Type)
+	cs := d.getOrCreateContentSlot(slot, cIdx, wireType)
 	if cs.closed {
 		return nil, nil
 	}
-	return d.closeContentSlotWithBlock(slot, cs, block)
+	return d.closeContentSlotWithBlock(slot, cs, pb), nil
 }
 
-// closeContentSlotWithBlock reconciles any unstreamed suffix on block and closes cs.
-func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs *streamContentSlot, block wireContentPart) ([]ir.Event, error) {
+// closeContentSlotWithBlock reconciles any unstreamed suffix on pb and closes cs.
+// Empty blocks that never started and carry neither citations nor Extra are omitted for Law S2 parity.
+func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs *streamContentSlot, pb parsedResponseBlock) []ir.Event {
 	if cs.closed {
-		return nil, nil
+		return nil
 	}
-	if block.ID != "" {
-		cs.partID = block.ID
-	} else if cs.partID == "" {
+	if cs.partID == "" {
 		cs.partID = slot.itemID
 	}
-	if len(block.Annotations) > 0 {
-		anns, err := decodeAnnotations(block.Annotations, "content_part.done.annotations")
-		if err != nil {
-			return nil, err
-		}
-		cs.annotations = anns
+	if len(pb.annotations) > 0 {
+		cs.annotations = pb.annotations
 	}
-	partExtra := toExtra(block.Unknown)
-	if !partExtra.IsZero() {
-		cs.extra = partExtra
+	if !pb.extra.IsZero() {
+		cs.extra = pb.extra
 	} else if !slot.msgExtra.IsZero() && !slot.usedMsgExtra && cs.extra.IsZero() {
 		cs.extra = slot.msgExtra
 		slot.usedMsgExtra = true
 	}
 
-	finalText := block.Text
-	if cs.kind == ir.PartRefusal {
-		finalText = block.Refusal
-	}
+	finalText := pb.text
 	emitted := cs.emittedText.String()
 	var out []ir.Event
-	if strings.HasPrefix(finalText, emitted) && len(finalText) > len(emitted) {
+	if pb.hasSnapshot && strings.HasPrefix(finalText, emitted) && len(finalText) > len(emitted) {
 		suffix := finalText[len(emitted):]
 		out = append(out, d.ensureContentSlotStarted(cs)...)
 		_, _ = cs.emittedText.WriteString(suffix)
@@ -821,6 +852,8 @@ func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs
 		})...)
 	}
 	if emitted != "" && !strings.HasPrefix(finalText, emitted) {
+		// Preserve already-streamed delta text when a malformed content_part.done
+		// snapshot contradicts earlier deltas so ValidateStream snapshot checks hold.
 		finalText = emitted
 	} else if finalText == "" {
 		finalText = emitted
@@ -829,7 +862,7 @@ func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs
 	// Omit empty metadata-free blocks so buffered and streamed empty replies agree under Law S2.
 	if !cs.started && finalText == "" && len(cs.annotations) == 0 && cs.extra.IsZero() {
 		cs.closed = true
-		return out, nil
+		return out
 	}
 
 	out = append(out, d.ensureContentSlotStarted(cs)...)
@@ -847,7 +880,7 @@ func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs
 		Kind: ir.EventPartEnd,
 		Part: &endPart,
 	})...)
-	return out, nil
+	return out
 }
 
 // handleReasoningDelta streams incremental reasoning summary or raw text fragments.
@@ -968,6 +1001,7 @@ func (d *StreamDecoder) handleOutputItemDone(ev wireStreamEvent) ([]ir.Event, er
 	if err := unmarshalJSONObject(rawItem, &item); err != nil {
 		return nil, fmt.Errorf("decode output_item.done.item: %w", err)
 	}
+	item.Type = strings.TrimSpace(item.Type)
 	if item.Type == "" {
 		return nil, fmt.Errorf("decode output_item.done: missing item.type")
 	}
@@ -985,6 +1019,7 @@ func (d *StreamDecoder) handleOutputItemDone(ev wireStreamEvent) ([]ir.Event, er
 // arguments mark the closed call Incomplete and arm invalidToolArgsErr so the
 // terminal lifecycle frame emits EventError instead of EventResponseEnd.
 func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOutputItem, rawItem []byte) ([]ir.Event, error) {
+	item.Type = strings.TrimSpace(item.Type)
 	effType := item.Type
 	if existing, ok := d.items[outIdx]; ok && existing.started {
 		effType = existing.itemType
@@ -992,11 +1027,18 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 
 	switch effType {
 	case "message":
-		for _, block := range item.Content {
-			if len(block.Annotations) > 0 {
-				if _, err := decodeAnnotations(block.Annotations, "content_part.done.annotations"); err != nil {
-					return nil, err
-				}
+		parsedBlocks := make([]parsedResponseBlock, len(item.Content))
+		for cIdx, rawBlock := range item.Content {
+			txt, kind, anns, extra, err := decodeResponseContentBlock(rawBlock, fmt.Sprintf("output[%d].content[%d]", outIdx, cIdx))
+			if err != nil {
+				return nil, err
+			}
+			parsedBlocks[cIdx] = parsedResponseBlock{
+				hasSnapshot: true,
+				kind:        kind,
+				text:        txt,
+				annotations: anns,
+				extra:       extra,
 			}
 		}
 		slot := d.getOrCreateItemSlot(outIdx, item.Type)
@@ -1008,24 +1050,20 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 		}
 		out := d.ensureStarted()
 		if slot.msgExtra.IsZero() {
-			slot.msgExtra = toExtra(item.Unknown)
+			slot.msgExtra = extractResponseMessageExtra(item.Unknown)
 		}
-		for cIdx, block := range item.Content {
-			cs := d.getOrCreateContentSlot(slot, cIdx, block.Type)
-			events, err := d.closeContentSlotWithBlock(slot, cs, block)
-			if err != nil {
-				return nil, err
+		for cIdx, pb := range parsedBlocks {
+			wireType := "output_text"
+			if pb.kind == ir.PartRefusal {
+				wireType = "refusal"
 			}
-			out = append(out, events...)
+			cs := d.getOrCreateContentSlot(slot, cIdx, wireType)
+			out = append(out, d.closeContentSlotWithBlock(slot, cs, pb)...)
 		}
 		for _, cIdx := range slot.contentOrder {
 			cs := slot.contentSlots[cIdx]
 			if !cs.closed {
-				events, err := d.closeContentSlotWithBlock(slot, cs, wireContentPart{})
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, events...)
+				out = append(out, d.closeContentSlotWithBlock(slot, cs, parsedResponseBlock{})...)
 			}
 		}
 		slot.closed = true
@@ -1242,21 +1280,16 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 	if err := unmarshalJSONObject(ev.Response, &resp); err != nil {
 		return nil, fmt.Errorf("decode %s.response: %w", evType, err)
 	}
-	var parsedSupplements []struct {
-		raw  []byte
-		item wireResponseOutputItem
-	}
+	var parsedSupplements []supplementItem
 	if !d.sawOutputItem && len(resp.Output) > 0 {
-		parsedSupplements = make([]struct {
-			raw  []byte
-			item wireResponseOutputItem
-		}, len(resp.Output))
+		parsedSupplements = make([]supplementItem, len(resp.Output))
 		for idx, rawElem := range resp.Output {
 			elemTrim := bytes.TrimSpace(rawElem)
 			var item wireResponseOutputItem
 			if err := unmarshalJSONObject(elemTrim, &item); err != nil {
 				return nil, fmt.Errorf("decode %s.response.output[%d]: %w", evType, idx, err)
 			}
+			item.Type = strings.TrimSpace(item.Type)
 			if item.Type == "" {
 				return nil, fmt.Errorf("decode %s.response.output[%d]: missing item.type", evType, idx)
 			}
@@ -1272,10 +1305,7 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 					return nil, err
 				}
 			}
-			parsedSupplements[idx] = struct {
-				raw  []byte
-				item wireResponseOutputItem
-			}{raw: elemTrim, item: item}
+			parsedSupplements[idx] = supplementItem{raw: elemTrim, item: item}
 		}
 	}
 
@@ -1328,6 +1358,7 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 
 // finishWithError closes all open item and content slots, marks open or invalid
 // tool calls Incomplete, ensures EventResponseStart, and emits terminal EventError.
+// Nil or blank errors substitute defaultResponsesErrorMessage before pushing EventError.
 func (d *StreamDecoder) finishWithError(se *ir.StreamError) []ir.Event {
 	out := d.ensureStarted()
 	out = append(out, d.closeDanglingSlots(true)...)
@@ -1347,6 +1378,8 @@ func (d *StreamDecoder) finishWithError(se *ir.StreamError) []ir.Event {
 
 // closeDanglingSlots closes any open content or item slots in arrival order so
 // ir.Sequencer flushes every started slot before a terminal event arrives.
+// Abnormal terminations mark unfinished tool calls Incomplete, whereas normal
+// completions validate non-custom JSON arguments and normalize empty tool_search_call payloads.
 func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 	var out []ir.Event
 	for _, outIdx := range d.itemOrder {
@@ -1427,6 +1460,13 @@ func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 				}
 			case "tool_search_call":
 				toolKind = ir.ToolClientSearch
+				if !incomplete {
+					if strings.TrimSpace(args) == "" {
+						args = "{}"
+					} else {
+						args = string(compactRawJSON(jsontext.Value(args)))
+					}
+				}
 			default:
 				if name == "" {
 					name = "function"
@@ -1465,7 +1505,8 @@ func (s *streamOutputItemSlot) PartKind() ir.PartKind {
 	return ir.PartToolCall
 }
 
-// derefIndex returns *p when non-nil and 0 when nil.
+// derefIndex returns the integer index stored at *p when non-nil. Absent JSON
+// index pointers default to slot zero so implicit single-item SSE frames stay addressable.
 func derefIndex(p *int) int {
 	if p == nil {
 		return 0

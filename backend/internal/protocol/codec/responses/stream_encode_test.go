@@ -2,6 +2,8 @@ package responses
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -77,4 +79,71 @@ func TestStreamEncoderHasPrefixSuffixGuardAndSemanticFlags(t *testing.T) {
 	require.Equal(t, 1, deltaCountFC1, "non-prefix finalArgs on fc_1 must not emit a second suffix delta")
 	require.Equal(t, 1, deltaCountFC2, "one-shot finalArgs on fc_2 must flush one suffix delta")
 	require.Equal(t, 1, terminalCount)
+}
+
+// TestStreamEncoderEchoesAllNineClientRequestFields streams a text reply through
+// StreamEncoder with all nine section 3.6 ClientView.Request fields populated.
+// Every response.created, response.in_progress, and response.completed envelope
+// must carry all nine echoed fields and pass strict grammar validation.
+func TestStreamEncoderEchoesAllNineClientRequestFields(t *testing.T) {
+	parallel := false
+	store := true
+	maxOut := int64(512)
+	clientReq := &ir.Request{
+		System:             []ir.Part{{Kind: ir.PartText, Text: "System echo."}},
+		MaxOutputTokens:    &maxOut,
+		ParallelToolCalls:  &parallel,
+		PreviousResponseID: "resp_prev_stream",
+		Store:              &store,
+		Reasoning:          &ir.ReasoningConfig{Effort: "medium", Summary: "auto"},
+		Output:             &ir.OutputFormat{Kind: "text", Verbosity: "high"},
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "ping_host",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		ToolChoice: &ir.ToolChoice{Mode: ir.ToolChoiceAuto},
+	}
+
+	events := []ir.Event{
+		{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "resp_stream_echo", Model: "gpt-5", CreatedAt: 1760000000}},
+		{Kind: ir.EventPartStart, Index: 0, Part: &ir.Part{Kind: ir.PartText, ID: "msg_1"}},
+		{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Text: "ok"}},
+		{Kind: ir.EventPartEnd, Index: 0, Part: &ir.Part{Kind: ir.PartText, ID: "msg_1", Text: "ok"}},
+		{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishStop}},
+	}
+
+	frames, losses := encodeFullEventStream(t, ir.ClientView{
+		Model:   "gpt-5",
+		Request: clientReq,
+		Runtime: newDeterministicRuntime(),
+	}, events)
+	require.Empty(t, losses)
+	require.Empty(t, testkit.ValidateResponsesStream(frames, testkit.GrammarOptions{}))
+
+	checkedLifecycles := 0
+	for _, f := range frames {
+		if f.Event != "response.created" && f.Event != "response.in_progress" && f.Event != "response.completed" {
+			continue
+		}
+		checkedLifecycles++
+		var outer struct {
+			Response map[string]jsontext.Value `json:"response"` // nested response envelope map
+		}
+		require.NoError(t, json.Unmarshal(f.Data, &outer))
+		for _, key := range []string{
+			"tools",
+			"tool_choice",
+			"parallel_tool_calls",
+			"reasoning",
+			"text",
+			"store",
+			"instructions",
+			"max_output_tokens",
+			"previous_response_id",
+		} {
+			require.Contains(t, outer.Response, key, "%s envelope must echo %s", f.Event, key)
+		}
+	}
+	require.Equal(t, 3, checkedLifecycles)
 }

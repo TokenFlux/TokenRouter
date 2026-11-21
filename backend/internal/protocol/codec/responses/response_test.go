@@ -1,6 +1,8 @@
 package responses
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -56,6 +58,81 @@ func TestDecodeResponseToolArgValidationAndEmptyBlockParity(t *testing.T) {
 	require.Equal(t, ir.PartToolCall, resp.Parts[0].Kind)
 	require.Equal(t, ir.ToolCustom, resp.Parts[0].Call.Tool.Kind)
 	require.Equal(t, ir.FinishToolCalls, resp.Finish.Reason)
+
+	// Missing arguments on tool_search_call must normalize to "{}" for Law S4 round-tripping.
+	tscResp, err := DecodeResponse([]byte(`{"output":[{"type":"tool_search_call"}]}`))
+	require.NoError(t, err)
+	require.Len(t, tscResp.Parts, 1)
+	require.Equal(t, "{}", tscResp.Parts[0].Call.Arguments)
+}
+
+// TestEncodeResponseEchoesAllNineClientRequestFields encodes a buffered reply
+// with a populated ClientView.Request and a bare reasoning continuity token.
+// All nine section 3.6 echo fields must appear on the serialized envelope, and
+// non-empty Token.Data must write into encrypted_content verbatim.
+func TestEncodeResponseEchoesAllNineClientRequestFields(t *testing.T) {
+	parallel := true
+	store := false
+	maxOut := int64(2048)
+	clientReq := &ir.Request{
+		System:             []ir.Part{{Kind: ir.PartText, Text: "Follow rules."}},
+		MaxOutputTokens:    &maxOut,
+		ParallelToolCalls:  &parallel,
+		PreviousResponseID: "resp_prev_99",
+		Store:              &store,
+		Reasoning:          &ir.ReasoningConfig{Effort: "high", Summary: "detailed"},
+		Output:             &ir.OutputFormat{Kind: "json_object", Verbosity: "low"},
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "lookup_user",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		ToolChoice: &ir.ToolChoice{Mode: ir.ToolChoiceRequired},
+	}
+
+	resp := &ir.Response{
+		ID:        "resp_echo_1",
+		Model:     "upstream-gpt",
+		CreatedAt: 1760000000,
+		Parts: []ir.Part{
+			{
+				Kind: ir.PartReasoning,
+				ID:   "rs_bare",
+				Reasoning: &ir.Reasoning{
+					Segments: []string{"Summary thought."},
+					Summary:  true,
+					Token:    &ir.ReplayToken{Scheme: ir.SchemeAnthropic, ProviderID: 7, Data: "raw_upstream_tok"},
+				},
+			},
+			{Kind: ir.PartText, ID: "msg_echo", Text: "Done."},
+		},
+		Finish: ir.Finish{Reason: ir.FinishStop},
+	}
+
+	encoded, losses, err := EncodeResponse(resp, ir.ClientView{
+		Model:   "gpt-5",
+		Request: clientReq,
+		Runtime: newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	require.Empty(t, losses)
+
+	var wireMap map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(encoded, &wireMap))
+	for _, key := range []string{
+		"tools",
+		"tool_choice",
+		"parallel_tool_calls",
+		"reasoning",
+		"text",
+		"store",
+		"instructions",
+		"max_output_tokens",
+		"previous_response_id",
+	} {
+		require.Contains(t, wireMap, key, "EncodeResponse must echo %s from ClientView.Request", key)
+	}
+	require.Contains(t, string(encoded), `"encrypted_content":"raw_upstream_tok"`)
 }
 
 // FuzzResponseDecode feeds arbitrary and fixture-seeded JSON bytes into
@@ -68,6 +145,10 @@ func FuzzResponseDecode(f *testing.F) {
 		f.Add(fix.Data)
 	}
 	f.Add([]byte(`{"output":[{"id":"0","type":"message","content":[{"type":"0"}]}]}`))
+	f.Add([]byte(`{"output":[{"type":"tool_search_call"}]}`))
+	f.Add([]byte(`{"output":[{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"s"}],"content":[{"type":"reasoning_text","text":"c"}]}]}`))
+	f.Add([]byte(`{"output":[{"id":"m1","type":"message","text":"msg_lvl","content":[{"type":"output_text","text":"hi","refusal":"extra_ref"}]}]}`))
+	f.Add([]byte(`{"CreAteD_At":[],"usage":{}}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		resp, err := DecodeResponse(data)

@@ -107,6 +107,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		delete(topUnknown, "tool_choice")
 	}
 
+	lossCountBeforeSub := len(losses)
 	toolChoiceOut, emittedTCExtra, err := encodeResponsesToolChoice(req.ToolChoice, dialect, maxNameBytes, tcUnknown, &losses)
 	if err != nil {
 		return nil, nil, err
@@ -124,9 +125,17 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		&textCfg,
 		textFormat,
 		&metadata,
+		&losses,
 	)
+	droppedSubExtra := false
+	for _, l := range losses[lossCountBeforeSub:] {
+		if l.Kind == ir.LossExtraDropped {
+			droppedSubExtra = true
+			break
+		}
+	}
 	emittedAnySub := emittedSubExtra || emittedTCExtra || emittedConvExtra
-	if hadSameOriginExtra && !emittedAnySub && len(topUnknown) == 0 {
+	if hadSameOriginExtra && !emittedAnySub && !droppedSubExtra && len(topUnknown) == 0 {
 		losses = append(losses, ir.Loss{
 			Kind: ir.LossExtraDropped,
 			Path: "",
@@ -166,13 +175,16 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	return encoded, losses, nil
 }
 
-// EncodeRequest serializes req into deterministic OpenAI Responses JSON bytes.
+// EncodeRequest serializes req into deterministic OpenAI Responses JSON bytes by
+// delegating to the package-level EncodeRequest function with dialect. Nil
+// requests or unsupported reasoning efforts return an error without mutating req.
 func (Codec) EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	return EncodeRequest(req, dialect)
 }
 
 // encodeResponsesReasoningAndInclude resolves req.Reasoning under dialect into
-// outgoing reasoning and include fields, rejecting unsupported "ultra" efforts.
+// outgoing reasoning and include fields. Nil configs return nil values, while
+// unsupported "ultra" effort strings fail unless dialect.StripEffort is enabled.
 func encodeResponsesReasoningAndInclude(rc *ir.ReasoningConfig, dialect ir.Dialect) (*wireReasoningConfig, []string, error) {
 	if rc == nil {
 		return nil, nil, nil
@@ -206,7 +218,9 @@ func encodeResponsesReasoningAndInclude(rc *ir.ReasoningConfig, dialect ir.Diale
 	return outCfg, includes, nil
 }
 
-// encodeResponsesTextConfig converts req.Output into outgoing text and text.format structs.
+// encodeResponsesTextConfig converts req.Output into outgoing text and
+// text.format structs. Missing json_schema names default to defaultResponseSchemaName
+// with LossOutputFormatApproximated, while empty text configs return (nil, nil).
 func encodeResponsesTextConfig(out *ir.OutputFormat, losses *[]ir.Loss) (*wireTextConfig, *wireTextFormat) {
 	var fmtOut *wireTextFormat
 	switch out.Kind {
@@ -370,7 +384,9 @@ func encodeResponsesTools(
 	return out, nil
 }
 
-// encodeSingleResponsesTool serializes one ir.Tool declaration into JSON bytes.
+// encodeSingleResponsesTool serializes one ir.Tool declaration into JSON bytes
+// under support and maxNameBytes. Unsupported hosted tools return ok=false
+// after recording LossHostedToolDropped.
 func encodeSingleResponsesTool(
 	t ir.Tool,
 	idx int,
@@ -494,7 +510,8 @@ func encodeSingleResponsesTool(
 }
 
 // encodeResponsesToolChoice serializes tc into string or object tool_choice JSON
-// under dialect, lowering restricted tool references when needed.
+// under dialect, lowering restricted tool references when needed. Nil selectors
+// return (nil, false, nil), and emittedTCExtra reports whether tcUnknown survived.
 func encodeResponsesToolChoice(
 	tc *ir.ToolChoice,
 	dialect ir.Dialect,
@@ -521,6 +538,9 @@ func encodeResponsesToolChoice(
 		}
 		if len(entries) == 0 && tc.Mode != ir.ToolChoiceNone {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
+			if len(tcUnknown) > 0 {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: "tool_choice"})
+			}
 			return jsontext.Value(`"auto"`), false, nil
 		}
 		if approximated {
@@ -536,12 +556,24 @@ func encodeResponsesToolChoice(
 	}
 
 	switch tc.Mode {
-	case ir.ToolChoiceAuto:
-		return jsontext.Value(`"auto"`), false, nil
-	case ir.ToolChoiceNone:
-		return jsontext.Value(`"none"`), false, nil
-	case ir.ToolChoiceRequired:
-		return jsontext.Value(`"required"`), false, nil
+	case ir.ToolChoiceAuto, ir.ToolChoiceNone, ir.ToolChoiceRequired:
+		if len(tcUnknown) > 0 {
+			raw, err := marshalDeterministic(wireAllowedToolsChoiceWrite{
+				Type:    "allowed_tools",
+				Mode:    string(tc.Mode),
+				Tools:   []wireAllowedToolEntry{},
+				Unknown: tcUnknown,
+			})
+			return jsontext.Value(raw), true, err
+		}
+		switch tc.Mode {
+		case ir.ToolChoiceAuto:
+			return jsontext.Value(`"auto"`), false, nil
+		case ir.ToolChoiceNone:
+			return jsontext.Value(`"none"`), false, nil
+		default:
+			return jsontext.Value(`"required"`), false, nil
+		}
 	case ir.ToolChoiceTool:
 		return encodeSpecificToolChoice(tc.Tool, support, maxNameBytes, tcUnknown, losses)
 	default:
@@ -616,6 +648,9 @@ func encodeSpecificToolChoice(
 	case ir.ToolHosted:
 		if !support.Has(ir.ToolSupportHostedWebSearch) {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
+			if len(tcUnknown) > 0 {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: "tool_choice"})
+			}
 			return jsontext.Value(`"auto"`), false, nil
 		}
 		raw, err := marshalDeterministic(wireSpecificToolChoiceWrite{
@@ -687,6 +722,7 @@ func encodeAllowedToolRef(ref ir.ToolRef, support ir.ToolSupport, maxNameBytes i
 
 // encodeConversationFields serializes ConversationID and ConversationSet onto
 // either top-level conversation (string or object) or flat conversation_id.
+// It removes any "conversation" entry from topUnknown and reports whether sub-object extras survived.
 func encodeConversationFields(
 	convID string,
 	convSet bool,
@@ -704,6 +740,8 @@ func encodeConversationFields(
 			return jsontext.Value("{}"), "", true, nil
 		}
 		var unk map[string]jsontext.Value
+		// Non-object conversation Extra tokens fall back to string serialization of
+		// convID so synthetic Extra values cannot corrupt the conversation field shape.
 		if unmarshalJSONObject(rawExtra, &unk) == nil && len(unk) > 0 {
 			delete(unk, "id")
 			encoded, err := marshalDeterministic(wireConversationObject{
@@ -733,6 +771,7 @@ func mergeResponsesSubObjectExtras(
 	textCfg **wireTextConfig,
 	textFormat *wireTextFormat,
 	metadata **wireMetadata,
+	losses *[]ir.Loss,
 ) bool {
 	if len(topUnknown) == 0 {
 		return false
@@ -748,6 +787,8 @@ func mergeResponsesSubObjectExtras(
 			}
 		} else {
 			var rUnk map[string]jsontext.Value
+			// Non-object reasoning Extra values are skipped after deleting the key so
+			// embedded Unknown cannot duplicate or overwrite the modeled reasoning object.
 			if unmarshalJSONObject(rawR, &rUnk) == nil {
 				delete(rUnk, "effort")
 				delete(rUnk, "summary")
@@ -771,6 +812,8 @@ func mergeResponsesSubObjectExtras(
 			}
 		} else {
 			var extraItems []string
+			// Non-array or non-string include Extra values are ignored so modeled
+			// reasoning.encrypted_content entries remain a valid string array.
 			if unmarshalJSONValue(rawInc, &extraItems) == nil && len(extraItems) > 0 {
 				combined := make([]string, 0, len(*includes)+len(extraItems))
 				combined = append(combined, *includes...)
@@ -794,18 +837,26 @@ func mergeResponsesSubObjectExtras(
 			}
 		} else {
 			var tUnk map[string]jsontext.Value
+			// Non-object text Extra values are skipped after key removal so embedded
+			// Unknown cannot collide with the modeled text configuration object.
 			if unmarshalJSONObject(rawText, &tUnk) == nil {
 				delete(tUnk, "verbosity")
 				if rawFmt, hasFmt := tUnk["format"]; hasFmt {
 					delete(tUnk, "format")
 					var fUnk map[string]jsontext.Value
+					// Non-object text.format Extra values are ignored so modeled output
+					// schema fields serialize without duplicate or malformed format keys.
 					if unmarshalJSONObject(rawFmt, &fUnk) == nil {
 						for _, k := range []string{"type", "name", "description", "schema", "strict"} {
 							delete(fUnk, k)
 						}
-						if textFormat != nil && len(fUnk) > 0 {
-							textFormat.Unknown = fUnk
-							emitted = true
+						if len(fUnk) > 0 {
+							if textFormat != nil {
+								textFormat.Unknown = fUnk
+								emitted = true
+							} else {
+								*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: "output"})
+							}
 						}
 					}
 				}
@@ -829,6 +880,8 @@ func mergeResponsesSubObjectExtras(
 			}
 		} else {
 			var mUnk map[string]jsontext.Value
+			// Non-object metadata Extra values are skipped after key removal so modeled
+			// metadata.user_id serializes without conflicting top-level metadata keys.
 			if unmarshalJSONObject(rawMeta, &mUnk) == nil {
 				delete(mUnk, "user_id")
 				if len(mUnk) > 0 {
@@ -845,8 +898,9 @@ func mergeResponsesSubObjectExtras(
 	return emitted
 }
 
-// encodeResponsesSamplingAndStop populates temperature and top_p on out while
-// recording losses for dialect-stripped or Responses-unsupported sampling and stop fields.
+// encodeResponsesSamplingAndStop populates temperature and top_p on out from req.
+// Dialect-stripped temperature or top_p values and Responses-unsupported top_k,
+// penalties, seed, candidate_count, and stop fields append ir.Loss entries.
 func encodeResponsesSamplingAndStop(req *ir.Request, dialect ir.Dialect, out *wireOutRequest, losses *[]ir.Loss) {
 	if req.Sampling.Temperature != nil {
 		if dialect.DropTemperature {

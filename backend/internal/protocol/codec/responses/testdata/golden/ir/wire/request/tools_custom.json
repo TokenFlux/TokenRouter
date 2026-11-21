@@ -34,10 +34,6 @@
           "kind": "tool_result",
           "result": {
             "call_id": "call_patch_1",
-            "tool": {
-              "kind": "custom",
-              "name": "custom"
-            },
             "content": [
               {
                 "kind": "text",

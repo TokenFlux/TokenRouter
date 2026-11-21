@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
@@ -90,6 +91,57 @@ func TestStreamDecoderInvalidFunctionArgsVsFreeTextCustomCall(t *testing.T) {
 	require.Equal(t, ir.EventResponseEnd, okEvents[len(okEvents)-1].Kind)
 }
 
+// TestStreamDecoderWhitespaceTypeClosedSlotAndDistinctErrorMessages reproduces
+// whitespace-only item.type frames, duplicate content_part.added after
+// content_part.done, and non-message slot type mismatches. Whitespace item types
+// must fail cleanly, closed content slots must ignore late duplicates, and each
+// content handler must report its own event label on slot mismatches.
+func TestStreamDecoderWhitespaceTypeClosedSlotAndDistinctErrorMessages(t *testing.T) {
+	wsTypeEvents := decodeFullSSEStream(t, []byte(`data: {"type":"response.output_item.done","item":{"type":" "}}`+"\n\n"))
+	require.NoError(t, ir.ValidateStream(wsTypeEvents))
+	require.Equal(t, ir.EventError, wsTypeEvents[len(wsTypeEvents)-1].Kind)
+
+	dupAddedSSE := []byte(
+		"data: {\"type\":\"response.content_part.added\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"hi\"}}\n\n" +
+			"data: {\"type\":\"response.content_part.done\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"hi\"}}\n\n" +
+			"data: {\"type\":\"response.content_part.added\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"late\"}}\n\n" +
+			"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n",
+	)
+	dupEvents := decodeFullSSEStream(t, dupAddedSSE)
+	require.NoError(t, ir.ValidateStream(dupEvents))
+	folded, err := ir.Accumulate(dupEvents)
+	require.NoError(t, err)
+	require.Len(t, folded.Parts, 1)
+	require.Equal(t, "hi", folded.Parts[0].Text)
+
+	// Verify distinct error labels across content delta, content text done, and content_part.done.
+	checks := []struct {
+		frame       string // incoming SSE JSON payload targeting non-message slot 0
+		errContains string // expected event-specific error substring
+	}{
+		{
+			frame:       `{"type":"response.output_text.delta","output_index":0,"delta":"x"}`,
+			errContains: "content delta targets non-message",
+		},
+		{
+			frame:       `{"type":"response.output_text.done","output_index":0,"text":"x"}`,
+			errContains: "content text done targets non-message",
+		},
+		{
+			frame:       `{"type":"response.content_part.done","output_index":0,"part":{"type":"output_text","text":"x"}}`,
+			errContains: "content_part.done targets non-message",
+		},
+	}
+	for _, tc := range checks {
+		dec := NewStreamDecoder()
+		_, err := dec.Decode(sse.Frame{Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}`)})
+		require.NoError(t, err)
+		_, err = dec.Decode(sse.Frame{Data: []byte(tc.frame)})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), tc.errContains)
+	}
+}
+
 // FuzzStreamDecode feeds arbitrary and fixture-seeded SSE byte streams through
 // sse.NewReader and StreamDecoder without panicking. Every resulting event slice
 // must satisfy ir.ValidateStream and re-encode into valid Responses SSE frames.
@@ -101,6 +153,8 @@ func FuzzStreamDecode(f *testing.F) {
 	}
 	f.Add([]byte(`data:{"type":"response.output_item.done","item":{"type":"function_call"}}`))
 	f.Add([]byte("data:{\"type\":\"response.output_item.added\",\"item\":{\"type\":\"0\"}}\n\ndata:{\"type\":\"response.reasoning_text.done\",\"text\":\"0\"}"))
+	f.Add([]byte("data:{\"type\":\"response.output_item.done\",\"item\":{\"type\":\" \"}}\n\n"))
+	f.Add([]byte("data:{\"type\":\"response.content_part.done\",\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\ndata:{\"type\":\"response.content_part.added\",\"part\":{\"type\":\"output_text\",\"text\":\"x\"}}\n\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		events := decodeFullSSEStream(t, data)

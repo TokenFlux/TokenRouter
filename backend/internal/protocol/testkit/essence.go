@@ -105,6 +105,7 @@ type trackedDoc struct {
 	outputSchemaApproximated bool                       // whether schema_approximated targeted output
 	toolChoiceApproximated   bool                       // whether tool_choice_approximated was reported
 	outputApproximatedAll    bool                       // whether whole OutputFormat was approximated
+	partialRootExtraDropped  bool                       // whether a root-embedded sub-object dropped extras
 	repairedCallIDs          []string                   // orphan call IDs removed by tool_pairing_repaired
 }
 
@@ -406,6 +407,13 @@ func recordExtraDropped(doc *trackedDoc, loss ir.Loss) error {
 		doc.hasExtra = false
 		return nil
 	}
+	if len(steps) == 1 && !steps[0].hasIndex {
+		switch steps[0].field {
+		case "tool_choice", "output", "reasoning", "metadata", "conversation":
+			doc.partialRootExtraDropped = true
+			return nil
+		}
+	}
 	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
 		if steps[0].index >= len(doc.messages) {
 			return fmt.Errorf("messages index %d out of range", steps[0].index)
@@ -468,6 +476,29 @@ func recordOpaqueItemDropped(doc *trackedDoc, loss ir.Loss) error {
 	return nil
 }
 
+// isDirectDroppedReasoningSlot reports whether steps directly indexes an
+// original part slot that was already tombstoned as an ir.PartReasoning item.
+// Companion token and text losses emitted when omitting an entire reasoning
+// item remain idempotent regardless of whether Token or Segments cleared first.
+func isDirectDroppedReasoningSlot(doc *trackedDoc, steps []irPathStep) bool {
+	var slots []trackedPart
+	var idx int
+	switch {
+	case len(steps) == 1 && steps[0].field == "system" && steps[0].hasIndex:
+		slots, idx = doc.system, steps[0].index
+	case len(steps) == 1 && steps[0].field == "parts" && steps[0].hasIndex:
+		slots, idx = doc.parts, steps[0].index
+	case len(steps) == 2 && steps[0].field == "messages" && steps[0].hasIndex && steps[1].field == "parts" && steps[1].hasIndex:
+		if steps[0].index >= len(doc.messages) {
+			return false
+		}
+		slots, idx = doc.messages[steps[0].index].parts, steps[1].index
+	default:
+		return false
+	}
+	return idx >= 0 && idx < len(slots) && slots[idx].dropped && slots[idx].part.Kind == ir.PartReasoning
+}
+
 // recordReplayTokenDropped clears Token on a reasoning or tool_call part.
 // Reasoning parts left with neither visible segments nor inlined text are tombstoned.
 func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
@@ -478,6 +509,9 @@ func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps = trimTrailingFieldSteps(steps, "token", "reasoning", "call")
 	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
+		if isDirectDroppedReasoningSlot(doc, steps) {
+			return nil
+		}
 		return err
 	}
 	switch {
@@ -494,6 +528,9 @@ func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
 		tp.part.Call.Token = nil
 		return nil
 	default:
+		if isDirectDroppedReasoningSlot(doc, steps) {
+			return nil
+		}
 		return fmt.Errorf("part kind %q has neither reasoning nor call token", tp.part.Kind)
 	}
 }
@@ -508,9 +545,15 @@ func recordReasoningTextDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps = trimTrailingFieldSteps(steps, "segments", "reasoning")
 	tp, err := locateTrackedPart(doc, steps, false)
 	if err != nil {
+		if isDirectDroppedReasoningSlot(doc, steps) {
+			return nil
+		}
 		return err
 	}
 	if tp.part.Kind != ir.PartReasoning || tp.part.Reasoning == nil {
+		if isDirectDroppedReasoningSlot(doc, steps) {
+			return nil
+		}
 		return fmt.Errorf("part kind is %q, want reasoning", tp.part.Kind)
 	}
 	tp.part.Reasoning.Segments = nil
@@ -921,7 +964,9 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 			dst.Output = nil
 		}
 		for _, callID := range td.repairedCallIDs {
-			removeSyntheticCallIDFromDoc(dst, callID)
+			if !hasSurvivingCallID(td, callID) {
+				removeSyntheticCallIDFromDoc(dst, callID)
+			}
 		}
 	}
 
@@ -980,6 +1025,10 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 		}
 	}
 
+	if td.partialRootExtraDropped && (!hasDst || !dst.HasExtra) {
+		td.hasExtra = false
+	}
+
 	out := ir.EssenceDoc{
 		System:            sysParts,
 		Messages:          outMsgs,
@@ -1014,6 +1063,7 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 		t := st.tool
 		switch {
 		case st.lowered:
+			origKind := t.Kind
 			t.Kind = ir.ToolFunction
 			t.Namespace = ""
 			t.Name = loweredToolSentinel
@@ -1023,10 +1073,14 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 				if sIdx >= len(dst.Tools) {
 					return nil, fmt.Errorf("dst.Tools has %d items, want surviving lowered tool at %d", len(dst.Tools), sIdx)
 				}
-				if dst.Tools[sIdx].Kind != ir.ToolFunction || dst.Tools[sIdx].Name == "" {
-					return nil, fmt.Errorf("dst.Tools[%d] must be a named function tool after tool_lowered", sIdx)
+				dKind := dst.Tools[sIdx].Kind
+				if (dKind != ir.ToolFunction && dKind != origKind) || dst.Tools[sIdx].Name == "" {
+					return nil, fmt.Errorf("dst.Tools[%d] must be a named function or %s tool after tool_lowered", sIdx, origKind)
 				}
+				t.Kind = dKind
+				dst.Tools[sIdx].Namespace = ""
 				dst.Tools[sIdx].Name = loweredToolSentinel
+				dst.Tools[sIdx].FormatHash = ""
 				dst.Tools[sIdx].SchemaHash = approximatedHashSentinel
 				// Antigravity schema cleaning appends unsupported constraint hints onto
 				// the target tool description, so align descriptions after schema lowering.
@@ -1051,16 +1105,30 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 
 // buildMaterializedMessages compacts dropped parts per message and relocates
 // tool_result media attachments into the immediately following user turn.
+// Source turns that already started with zero parts remain when dst preserves
+// empty-part turns, whereas turns emptied by part tombstoning are omitted.
 func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst bool) []materializedMsg {
+	// pendingMsg holds one compacted source turn and any relocated tool-output media.
 	type pendingMsg struct {
 		msg              materializedMsg // compacted turn before media relocation
 		movedMedia       []trackedPart   // media parts extracted from tool_result content
 		relocatedCallIDs []string        // CallIDs whose tool_result media moved out
 		hadDroppedBefore bool            // whether an entire preceding turn was tombstoned
+		originallyEmpty  bool            // whether the source turn started with zero parts
+	}
+	dstHasEmptyMsg := false
+	if hasDst && dst != nil {
+		for _, dm := range dst.Messages {
+			if len(dm.Parts) == 0 {
+				dstHasEmptyMsg = true
+				break
+			}
+		}
 	}
 	var stage []pendingMsg
 	sawDroppedTurn := false
 	for _, m := range msgs {
+		origEmpty := len(m.parts) == 0
 		var liveParts []trackedPart
 		var moved []trackedPart
 		var relocatedCallIDs []string
@@ -1092,7 +1160,8 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			}
 			liveParts = append(liveParts, copied)
 		}
-		if len(liveParts) == 0 && len(moved) == 0 {
+		keepEmptyTurn := origEmpty && dstHasEmptyMsg
+		if len(liveParts) == 0 && len(moved) == 0 && !keepEmptyTurn {
 			sawDroppedTurn = true
 			continue
 		}
@@ -1108,6 +1177,7 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			movedMedia:       moved,
 			relocatedCallIDs: relocatedCallIDs,
 			hadDroppedBefore: sawDroppedTurn,
+			originallyEmpty:  origEmpty,
 		})
 		sawDroppedTurn = false
 	}
@@ -1116,7 +1186,7 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 	var hadGapBefore []bool
 	for i := range stage {
 		cur := stage[i]
-		if len(cur.msg.parts) > 0 {
+		if len(cur.msg.parts) > 0 || cur.originallyEmpty {
 			out = append(out, cur.msg)
 			hadGapBefore = append(hadGapBefore, cur.hadDroppedBefore)
 		}
@@ -1270,10 +1340,16 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 		}
 
 		if tp.toolLowered {
+			var origCallKind ir.ToolKind
+			var origCustomArgs string
 			if tp.part.Call != nil {
+				origCallKind = tp.part.Call.Tool.Kind
+				origCustomArgs = tp.part.Call.Arguments
 				tp.part.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
 				if tp.wasCustom {
 					tp.part.Call.Arguments = loweredArgsSentinel
+				} else if strings.TrimSpace(tp.part.Call.Arguments) == "" {
+					tp.part.Call.Arguments = "{}"
 				}
 			}
 			if tp.part.Result != nil && (tp.part.Result.Tool.Kind != "" || tp.part.Result.Tool.Name != "") {
@@ -1284,16 +1360,30 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 					return fmt.Errorf("missing target %s part (ordinal %d) for tool_lowered", origKind, ord)
 				}
 				if dPart.Call != nil {
-					if dPart.Call.Tool.Kind != ir.ToolFunction || dPart.Call.Tool.Name == "" {
-						return fmt.Errorf("target call (ordinal %d) must be a named function call", ord)
+					dKind := dPart.Call.Tool.Kind
+					if (dKind != ir.ToolFunction && dKind != origCallKind) || (dKind != ir.ToolClientSearch && dPart.Call.Tool.Name == "") {
+						return fmt.Errorf("target call (ordinal %d) must be a named function or %s call", ord, origCallKind)
 					}
-					dPart.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
-					if tp.wasCustom {
-						dPart.Call.Arguments = loweredArgsSentinel
+					if tp.part.Call != nil {
+						tp.part.Call.Tool = ir.ToolRef{Kind: dKind, Name: loweredToolSentinel}
+						if tp.wasCustom && dKind == ir.ToolFunction {
+							dPart.Call.Arguments = loweredArgsSentinel
+						} else if tp.wasCustom {
+							// Native custom tools that only sanitized their identifier keep free-text input verbatim.
+							tp.part.Call.Arguments = origCustomArgs
+						}
 					}
+					dPart.Call.Tool = ir.ToolRef{Kind: dKind, Name: loweredToolSentinel}
 				}
-				if dPart.Result != nil && (dPart.Result.Tool.Kind != "" || dPart.Result.Tool.Name != "") {
-					dPart.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
+				if dPart.Result != nil && ((tp.part.Result != nil && (tp.part.Result.Tool.Kind != "" || tp.part.Result.Tool.Name != "")) || dPart.Result.Tool.Kind != "" || dPart.Result.Tool.Name != "") {
+					resKind := dPart.Result.Tool.Kind
+					if resKind == "" {
+						resKind = ir.ToolFunction
+					}
+					if tp.part.Result != nil {
+						tp.part.Result.Tool = ir.ToolRef{Kind: resKind, Name: loweredToolSentinel}
+					}
+					dPart.Result.Tool = ir.ToolRef{Kind: resKind, Name: loweredToolSentinel}
 				}
 			}
 		}
@@ -1322,9 +1412,14 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 					rewriteCallIDAcrossDoc(dst, curMsgIdx, dPart.Call.CallID, sentinel)
 				}
 			case tp.part.Result != nil:
+				wasUnlinked := tp.part.Result.CallID == "" && tp.part.Result.Tool == (ir.ToolRef{})
 				tp.part.Result.CallID = sentinel
 				if hasDst && dPart != nil && dPart.Result != nil {
 					dPart.Result.CallID = sentinel
+					if wasUnlinked {
+						// Unnamed source pairs lack CallIDs for ir.Link until encoding synthesizes one.
+						tp.part.Result.Tool = dPart.Result.Tool
+					}
 				}
 			default:
 				tp.part.ID = sentinel
@@ -1482,6 +1577,31 @@ func stripRelocatedMediaMarkerOnResult(res *ir.EssenceToolResult) {
 	} else {
 		res.Content = filtered
 	}
+}
+
+// hasSurvivingCallID reports whether td still contains at least one non-dropped
+// tool_call or tool_result carrying callID. Blank callID strings return false,
+// while surviving matches prevent removeSyntheticCallIDFromDoc from deleting
+// paired calls that shared an identifier with a dropped orphan.
+func hasSurvivingCallID(td *trackedDoc, callID string) bool {
+	if callID == "" {
+		return false
+	}
+	for mIdx := range td.messages {
+		for pIdx := range td.messages[mIdx].parts {
+			tp := &td.messages[mIdx].parts[pIdx]
+			if tp.dropped {
+				continue
+			}
+			if tp.part.Call != nil && tp.part.Call.CallID == callID {
+				return true
+			}
+			if tp.part.Result != nil && tp.part.Result.CallID == callID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // removeSyntheticCallIDFromDoc removes repaired synthetic tool_call/tool_result

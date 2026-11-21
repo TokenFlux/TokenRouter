@@ -32,8 +32,9 @@ func decodeFullSSEStream(t *testing.T, raw []byte) []ir.Event {
 	return events
 }
 
-// encodeFullEventStream feeds events sequentially through StreamEncoder and
-// returns all emitted SSE frames alongside accumulated ir.Loss entries.
+// encodeFullEventStream feeds events sequentially through a StreamEncoder bound
+// to view and returns all emitted SSE frames alongside accumulated ir.Loss entries.
+// Any encoding error fails t immediately via require.NoError.
 func encodeFullEventStream(t *testing.T, view ir.ClientView, events []ir.Event) ([]sse.Frame, []ir.Loss) {
 	t.Helper()
 	enc := NewStreamEncoder(view)
@@ -57,9 +58,9 @@ func formatSSEFrames(frames []sse.Frame) []byte {
 	return out
 }
 
-// newDeterministicRuntime returns an ir.Runtime with a fixed Unix timestamp and
-// sequential counter-backed identifiers so buffered and streaming encoders
-// produce deterministic, comparable wire IDs across test runs.
+// newDeterministicRuntime returns an ir.Runtime seeded with a fixed Unix
+// timestamp and sequential counter-backed identifiers. Calling it separately for
+// buffered and streaming encoders yields matching synthetic wire IDs across runs.
 func newDeterministicRuntime() ir.Runtime {
 	seq := 0
 	fixedTime := time.Unix(1760000000, 0).UTC()

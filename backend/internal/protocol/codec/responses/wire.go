@@ -179,10 +179,9 @@ type wireMessageItem struct {
 	Unknown map[string]jsontext.Value `json:",embed"`           // unmodeled message item members
 }
 
-// wireContentPart decodes or encodes one typed block inside a message content or tool output array.
+// wireContentPart decodes or encodes one typed block inside a request message content or tool output array.
 type wireContentPart struct {
 	Type        string                    `json:"type"`                 // input_text, output_text, refusal, input_image, input_file, or input_audio
-	ID          string                    `json:"id,omitzero"`          // optional block-level identifier
 	Text        string                    `json:"text,omitzero"`        // text payload for input_text and output_text
 	Refusal     string                    `json:"refusal,omitzero"`     // refusal text when type is refusal
 	Annotations []wireAnnotation          `json:"annotations,omitzero"` // structured citations on output_text
@@ -196,13 +195,28 @@ type wireContentPart struct {
 	Unknown     map[string]jsontext.Value `json:",embed"`               // unmodeled content-part members
 }
 
-// wireResponseContentPartWrite serializes an output_text or refusal block on assistant output messages.
-type wireResponseContentPartWrite struct {
-	Type        string                    `json:"type"`                 // "output_text" or "refusal"
-	Text        *string                   `json:"text,omitzero"`        // non-nil emits exact string including "" on output_text
-	Refusal     *string                   `json:"refusal,omitzero"`     // non-nil emits exact string including "" on refusal
+// wireResponseContentPart decodes an output_text or refusal block inside response message items.
+type wireResponseContentPart struct {
+	Type        string                    `json:"type"`                 // output_text, text, or refusal discriminator
+	Text        *string                   `json:"text,omitzero"`        // text payload pointer when present
+	Refusal     *string                   `json:"refusal,omitzero"`     // refusal payload pointer when present
+	Annotations jsontext.Value            `json:"annotations,omitzero"` // raw citation array on output_text
+	Unknown     map[string]jsontext.Value `json:",embed"`               // unmodeled response content-part members
+}
+
+// wireOutputTextPartWrite serializes an input_text or output_text block without declaring refusal.
+type wireOutputTextPartWrite struct {
+	Type        string                    `json:"type"`                 // literal "input_text" or "output_text" discriminator
+	Text        string                    `json:"text"`                 // visible text string including ""
 	Annotations []wireAnnotation          `json:"annotations,omitzero"` // citation annotations attached to output_text
 	Unknown     map[string]jsontext.Value `json:",embed"`               // preserved same-origin content Extra members
+}
+
+// wireRefusalPartWrite serializes an assistant refusal block without declaring text or annotations.
+type wireRefusalPartWrite struct {
+	Type    string                    `json:"type"`    // literal "refusal" discriminator
+	Refusal string                    `json:"refusal"` // safety refusal text including ""
+	Unknown map[string]jsontext.Value `json:",embed"`  // preserved same-origin refusal Extra members
 }
 
 // wireInputAudio represents inline base64 audio inside an input_audio block.
@@ -423,6 +437,8 @@ type wireResponseWrite struct {
 	TopP               *float64                  `json:"top_p,omitzero"`                // echoed request top_p
 	Reasoning          *wireReasoningConfig      `json:"reasoning,omitzero"`            // echoed request reasoning config
 	Text               *wireTextConfig           `json:"text,omitzero"`                 // echoed request text config
+	Tools              []jsontext.Value          `json:"tools,omitzero"`                // echoed request tool declarations
+	ToolChoice         jsontext.Value            `json:"tool_choice,omitzero"`          // echoed request tool_choice selector
 	Output             []jsontext.Value          `json:"output"`                        // non-nil output item array
 	Usage              *wireUsageWrite           `json:"usage,omitzero"`                // normalized Responses usage object
 	Unknown            map[string]jsontext.Value `json:",embed"`                        // preserved same-origin response Extra members
@@ -434,7 +450,7 @@ type wireResponseOutputItem struct {
 	Type             string                    `json:"type"`                       // message, reasoning, function_call, custom_tool_call, or tool_search_call
 	Status           string                    `json:"status,omitzero"`            // in_progress, completed, or incomplete
 	Role             string                    `json:"role,omitzero"`              // "assistant" on message items
-	Content          []wireContentPart         `json:"content,omitzero"`           // message content blocks or reasoning_text blocks
+	Content          []jsontext.Value          `json:"content,omitzero"`           // raw message content blocks or reasoning_text blocks
 	Summary          []wireSummaryText         `json:"summary,omitzero"`           // summary_text segments on reasoning items
 	EncryptedContent string                    `json:"encrypted_content,omitzero"` // encrypted continuity token on reasoning items
 	CallID           string                    `json:"call_id,omitzero"`           // call correlation identifier
@@ -448,12 +464,12 @@ type wireResponseOutputItem struct {
 
 // wireResponseMessageWrite serializes a completed or in-progress assistant message output item.
 type wireResponseMessageWrite struct {
-	ID      string                         `json:"id"`      // message item identifier
-	Type    string                         `json:"type"`    // literal "message" discriminator
-	Status  string                         `json:"status"`  // "in_progress" or "completed"
-	Role    string                         `json:"role"`    // literal "assistant" speaker role
-	Content []wireResponseContentPartWrite `json:"content"` // non-nil content part slice
-	Unknown map[string]jsontext.Value      `json:",embed"`  // optional preserved message Extra members
+	ID      string                    `json:"id"`      // message item identifier
+	Type    string                    `json:"type"`    // literal "message" discriminator
+	Status  string                    `json:"status"`  // "in_progress" or "completed"
+	Role    string                    `json:"role"`    // literal "assistant" speaker role
+	Content []jsontext.Value          `json:"content"` // non-nil serialized content part slice
+	Unknown map[string]jsontext.Value `json:",embed"`  // optional preserved message Extra members
 }
 
 // wireResponseFunctionCallWrite serializes a function_call output item on responses and SSE events.
@@ -493,6 +509,7 @@ type wireResponseToolSearchCallWrite struct {
 
 // marshalDeterministic encodes v with sorted map keys and invalid-UTF-8 string
 // tolerance so identical IR inputs produce byte-for-byte identical JSON output.
+// Callers receive an error only when v contains an unmarshalable Go value.
 func marshalDeterministic(v any) ([]byte, error) {
 	return json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 }
@@ -512,13 +529,15 @@ func unmarshalJSONObject(data []byte, dst any) error {
 }
 
 // unmarshalJSONValue decodes raw into dst with invalid-UTF-8 string tolerance
-// while rejecting duplicate object member names and trailing tokens.
+// enabled so legacy non-UTF-8 client byte sequences survive decoding. Duplicate
+// object member names, type mismatches, and trailing tokens return an error.
 func unmarshalJSONValue(raw []byte, dst any) error {
 	return json.Unmarshal(raw, dst, jsontext.AllowInvalidUTF8(true))
 }
 
 // isValidSingleJSON reports whether raw encodes one syntactically valid JSON
-// value with no duplicate object member names and no trailing tokens.
+// value with no duplicate object member names and no trailing tokens. Blank
+// inputs and concatenated JSON values return false.
 func isValidSingleJSON(raw []byte) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -533,8 +552,9 @@ func isValidSingleJSON(raw []byte) bool {
 }
 
 // compactRawJSON normalizes raw JSON bytes through json/v2's value encoder
-// without reparsing numbers or reordering object keys so round-trip bytes stay
-// stable even when strings contain invalid UTF-8 or non-canonical escapes.
+// without reparsing numbers or reordering object keys. Whitespace-only inputs
+// return nil, while valid values return an owned compacted slice that stays
+// byte-stable across round trips even when strings contain invalid UTF-8.
 func compactRawJSON(raw jsontext.Value) jsontext.Value {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -550,8 +570,9 @@ func compactRawJSON(raw jsontext.Value) jsontext.Value {
 	return jsontext.Value(normalized)
 }
 
-// cloneValueMap returns a deep copy of src with compacted raw JSON values, or
-// nil when src is empty.
+// cloneValueMap returns an owned copy of src with every raw JSON entry
+// compacted via compactRawJSON. Nil or empty maps return nil so zero-valued
+// extension maps remain comparable during Law Q2 checks.
 func cloneValueMap(src map[string]jsontext.Value) map[string]jsontext.Value {
 	if len(src) == 0 {
 		return nil
@@ -563,8 +584,9 @@ func cloneValueMap(src map[string]jsontext.Value) map[string]jsontext.Value {
 	return out
 }
 
-// insertRawMember inserts compacted raw into m under key, allocating m lazily
-// when nil. Empty raw slices leave m unchanged.
+// insertRawMember compacts raw and stores it into m under key, allocating m
+// lazily when nil and returning the updated map. Whitespace-only or empty raw
+// slices leave m untouched without allocating a map.
 func insertRawMember(m map[string]jsontext.Value, key string, raw jsontext.Value) map[string]jsontext.Value {
 	compacted := compactRawJSON(raw)
 	if len(compacted) == 0 {
@@ -577,8 +599,9 @@ func insertRawMember(m map[string]jsontext.Value, key string, raw jsontext.Value
 	return m
 }
 
-// marshalUnknownMap serializes unknown into compacted JSON object bytes, or
-// returns (nil, nil) when unknown is empty.
+// marshalUnknownMap serializes unknown into deterministic JSON object bytes for
+// storage inside parent Extra maps. Empty or nil maps return (nil, nil) so
+// callers omit absent sub-object extensions cleanly.
 func marshalUnknownMap(unknown map[string]jsontext.Value) (jsontext.Value, error) {
 	if len(unknown) == 0 {
 		return nil, nil
@@ -648,9 +671,10 @@ func restoreOrDropExtra(extra ir.Extra, path string, losses *[]ir.Loss) map[stri
 	return nil
 }
 
-// parseBase64DataURI splits "data:<mime>;base64,<payload>" into its lowercase
-// MIME type and base64 payload. Remote URLs return isDataURI=false, whereas
-// malformed "data:" prefixes return isDataURI=true and valid=false.
+// parseBase64DataURI splits a "data:<mime>;base64,<payload>" string into its
+// lowercase MIME type and raw base64 payload. Ordinary remote URLs without a
+// "data:" prefix return isDataURI=false, whereas malformed "data:" headers
+// missing ";base64," or payload bytes return isDataURI=true and valid=false.
 func parseBase64DataURI(raw string) (mime string, data string, isDataURI bool, valid bool) {
 	if !strings.HasPrefix(raw, "data:") {
 		return "", "", false, false
@@ -670,8 +694,9 @@ func parseBase64DataURI(raw string) (mime string, data string, isDataURI bool, v
 	return strings.ToLower(rawMIME), payload, true, true
 }
 
-// formatBase64DataURI formats mime and base64 data into a canonical data URI,
-// substituting defaultMIME when mime is empty or whitespace.
+// formatBase64DataURI formats mime and base64 data into a canonical
+// "data:<mime>;base64,<data>" URI string. When mime is empty or whitespace,
+// defaultMIME is substituted so outgoing image and document fields remain valid.
 func formatBase64DataURI(mime, defaultMIME, data string) string {
 	resolved := strings.TrimSpace(mime)
 	if resolved == "" {
@@ -680,9 +705,9 @@ func formatBase64DataURI(mime, defaultMIME, data string) string {
 	return "data:" + resolved + ";base64," + data
 }
 
-// deriveDeterministicID builds a collision-resistant identifier with prefix and
-// 16 lowercase SHA-256 hex characters derived from seed so repeated encodings
-// without Runtime randomness produce identical wire IDs.
+// deriveDeterministicID builds a collision-resistant identifier combining prefix
+// with 16 lowercase SHA-256 hex characters derived from seed. Repeated encodings
+// of the same request produce identical fallback IDs without Runtime randomness.
 func deriveDeterministicID(prefix, seed string) string {
 	sum := sha256.Sum256([]byte(seed))
 	return prefix + hex.EncodeToString(sum[:8])
@@ -736,8 +761,9 @@ func sanitizeResponsesToolName(raw string, maxBytes int) (string, bool) {
 	return cleaned, cleaned != raw
 }
 
-// flattenNamespaceToolName joins namespace and name with "__" and enforces
-// maxBytes via sanitizeResponsesToolName for function-only target dialects.
+// flattenNamespaceToolName joins non-empty namespace and name strings with "__"
+// and sanitizes the combined identifier to fit within maxBytes. Non-positive
+// maxBytes values default to OpenAI's 64-byte function name limit.
 func flattenNamespaceToolName(namespace, name string, maxBytes int) string {
 	joined := name
 	if namespace != "" {
