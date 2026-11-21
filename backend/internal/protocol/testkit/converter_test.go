@@ -102,3 +102,148 @@ func TestRunStreamAndTruncatedStreams(t *testing.T) {
 	require.True(t, panicSteps[1].Panicked)
 	require.Contains(t, panicSteps[1].PanicDetail, "legacy nil pointer")
 }
+
+// TestValidateLegacyBaseline checks schema version checks, cell uniqueness,
+// summary arithmetic, and single-line failure reason enforcement. Valid pass,
+// fail, and skip records must succeed, while missing or multiline failure
+// reasons and extraneous failure fields on passing or skipped cells must fail.
+func TestValidateLegacyBaseline(t *testing.T) {
+	valid := LegacyBaseline{
+		Version: 1,
+		Summary: LegacyBaselineSummary{Total: 3, Passed: 1, Failed: 1, Skipped: 1},
+		Entries: []LegacyBaselineEntry{
+			{
+				Route:    "messages_to_responses",
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Scenario: "text_basic",
+				Law:      "Q3",
+				Status:   BaselineStatusPass,
+			},
+			{
+				Route:      "messages_to_responses",
+				Client:     protocol.ProtocolAnthropicMessages,
+				Upstream:   protocol.ProtocolOpenAIResponses,
+				Scenario:   "text_basic",
+				Law:        "S7",
+				Status:     BaselineStatusFail,
+				Rules:      []string{"dangling_block_before_error"},
+				FailedCuts: []int{3},
+				Reason:     "ReadMessagesStreaming emits error on truncation before closing the open content block.",
+			},
+			{
+				Route:    "messages_to_gemini",
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Scenario: "tools_custom",
+				Law:      "Q3",
+				Status:   BaselineStatusSkip,
+			},
+		},
+	}
+	require.NoError(t, ValidateLegacyBaseline(valid))
+
+	badVersion := valid
+	badVersion.Version = 2
+	require.ErrorContains(t, ValidateLegacyBaseline(badVersion), "version")
+
+	missingKey := valid
+	missingKey.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	missingKey.Entries[0].Scenario = ""
+	require.ErrorContains(t, ValidateLegacyBaseline(missingKey), "empty key")
+
+	dupCell := valid
+	dupCell.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	dupCell.Entries[2] = dupCell.Entries[0]
+	require.ErrorContains(t, ValidateLegacyBaseline(dupCell), "duplicate baseline cell")
+
+	missingReason := valid
+	missingReason.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	missingReason.Entries[1].Reason = "   "
+	require.ErrorContains(t, ValidateLegacyBaseline(missingReason), "missing a required reason")
+
+	multilineReason := valid
+	multilineReason.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	multilineReason.Entries[1].Reason = "line one\nline two"
+	require.ErrorContains(t, ValidateLegacyBaseline(multilineReason), "single line")
+
+	missingRules := valid
+	missingRules.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	missingRules.Entries[1].Rules = nil
+	require.ErrorContains(t, ValidateLegacyBaseline(missingRules), "at least one violated rule")
+
+	passWithReason := valid
+	passWithReason.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	passWithReason.Entries[0].Reason = "unexpected explanation"
+	require.ErrorContains(t, ValidateLegacyBaseline(passWithReason), "must omit reason")
+
+	skipWithRules := valid
+	skipWithRules.Entries = append([]LegacyBaselineEntry(nil), valid.Entries...)
+	skipWithRules.Entries[2].Rules = []string{"MSG-THINKING"}
+	require.ErrorContains(t, ValidateLegacyBaseline(skipWithRules), "must omit reason, rules, and failed_cuts")
+
+	badSummary := valid
+	badSummary.Summary.Failed = 99
+	require.ErrorContains(t, ValidateLegacyBaseline(badSummary), "summary")
+}
+
+// TestAssertLegacyBaselineWriteAndVerify writes a LegacyBaseline snapshot into
+// a temporary directory under TOKENROUTER_UPDATE_GOLDEN=1, verifies both
+// matching and diverging snapshots in read mode, and checks the embedded
+// testdata/legacy_baseline.json snapshot. Matching snapshots must pass while
+// status or reason changes must fail the supplied testing.TB.
+func TestAssertLegacyBaselineWriteAndVerify(t *testing.T) {
+	dir := t.TempDir()
+	sample := LegacyBaseline{
+		Version: 1,
+		Summary: LegacyBaselineSummary{Total: 2, Passed: 1, Failed: 1, Skipped: 0},
+		Entries: []LegacyBaselineEntry{
+			{
+				Route:    "chat_to_responses",
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Scenario: "text_basic",
+				Law:      "Q3",
+				Status:   BaselineStatusPass,
+			},
+			{
+				Route:    "responses_to_chat",
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Scenario: "refusal",
+				Law:      "Q3",
+				Status:   BaselineStatusFail,
+				Rules:    []string{"CHAT-ASSISTANT-BODY"},
+				Reason:   "ResponsesToChatCompletionsRequestWithMapping ignores assistant refusal parts.",
+			},
+		},
+	}
+
+	t.Setenv(GoldenUpdateEnv, "1")
+	AssertLegacyBaseline(t, dir, sample)
+
+	t.Setenv(GoldenUpdateEnv, "")
+	AssertLegacyBaseline(t, dir, sample)
+
+	diverged := sample
+	diverged.Summary = LegacyBaselineSummary{Total: 2, Passed: 2, Failed: 0, Skipped: 0}
+	diverged.Entries = append([]LegacyBaselineEntry(nil), sample.Entries...)
+	diverged.Entries[1] = LegacyBaselineEntry{
+		Route:    "responses_to_chat",
+		Client:   protocol.ProtocolOpenAIResponses,
+		Upstream: protocol.ProtocolOpenAIChatCompletions,
+		Scenario: "refusal",
+		Law:      "Q3",
+		Status:   BaselineStatusPass,
+	}
+	failed, msg := runRecordingTB(t, func(tb testing.TB) {
+		AssertLegacyBaseline(tb, dir, diverged)
+	})
+	require.True(t, failed)
+	require.Contains(t, msg, LegacyBaselineFile)
+	require.Contains(t, msg, GoldenUpdateEnv)
+
+	embedded, err := ReadEmbeddedLegacyBaseline()
+	require.NoError(t, err)
+	require.Equal(t, 693, embedded.Summary.Total)
+}

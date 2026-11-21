@@ -37,8 +37,9 @@ type chatToolAcc struct {
 // data: [DONE] sentinel.
 //
 // When opts.AllowAbnormal is true, a JSON error frame (optionally followed by
-// [DONE]) satisfies termination, whereas silent EOF without finish_reason+[DONE]
-// or error still reports a violation.
+// [DONE]) satisfies termination and forgives truncated tool_calls JSON, whereas
+// streams claiming finish_reason must still carry valid JSON arguments and
+// silent EOF cuts still report missing_terminal_or_error.
 func ValidateChatStream(frames []sse.Frame, opts GrammarOptions) []Violation {
 	var violations []Violation
 	add := func(idx int, event, rule, path, msg string) {
@@ -173,7 +174,10 @@ func ValidateChatStream(frames []sse.Frame, opts GrammarOptions) []Violation {
 		}
 	}
 
-	if !opts.AllowAbnormal {
+	// Completed Chat streams claiming a normal finish_reason must always carry
+	// valid JSON tool arguments, whereas AllowAbnormal error terminations or
+	// silent EOF cuts skip argument parsing (silent EOF fails missing_terminal_or_error).
+	if !opts.AllowAbnormal || (!sawError && sawFinish) {
 		for idx, tc := range tools {
 			rawArgs := strings.TrimSpace(tc.args.String())
 			if rawArgs != "" {
@@ -182,6 +186,8 @@ func ValidateChatStream(frames []sse.Frame, opts GrammarOptions) []Violation {
 				}
 			}
 		}
+	}
+	if !opts.AllowAbnormal {
 		if !sawFinish {
 			add(-1, "", "missing_finish_reason", "", "Chat stream ended without finish_reason")
 		}

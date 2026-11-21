@@ -2,7 +2,9 @@ package testkit
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -30,6 +32,9 @@ import (
 //
 // When opts.AllowAbnormal is true, a terminal error event is permitted provided
 // no content block remains open and no further frames follow the error event.
+// Incomplete tool_use JSON closed before an error event is allowed in that
+// abnormal mode, whereas streams ending with message_stop must still carry
+// valid JSON tool inputs.
 func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation {
 	var violations []Violation
 	add := func(idx int, event, rule, path, msg string) {
@@ -52,6 +57,7 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 	openIndex := -1
 	openType := ""
 	var openToolPartial strings.Builder
+	var pendingToolJSONViolations []Violation
 	nextIndex := 0
 	sawMessageDelta := false
 	terminated := false
@@ -161,10 +167,25 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 			if !hasIdx || !okIdx || idxVal != int64(openIndex) {
 				add(i, evType, "stop_index_mismatch", "$.index", fmt.Sprintf("content_block_stop index %d does not match open block %d", idxVal, openIndex))
 			}
-			if (openType == "tool_use" || openType == "server_tool_use") && !opts.AllowAbnormal {
+			if openType == "tool_use" || openType == "server_tool_use" {
 				if rawArgs := strings.TrimSpace(openToolPartial.String()); rawArgs != "" {
 					if _, err := parseFrameJSONObject([]byte(rawArgs)); err != nil {
-						add(i, evType, "invalid_tool_input_json", "$.partial_json", fmt.Sprintf("accumulated tool_use input_json_delta is not a valid JSON object: %v", err))
+						msg := fmt.Sprintf("accumulated tool_use input_json_delta is not a valid JSON object: %v", err)
+						if !opts.AllowAbnormal {
+							add(i, evType, "invalid_tool_input_json", "$.partial_json", msg)
+						} else {
+							// Hold malformed tool JSON until stream termination is known so
+							// aborted blocks closed before an error event pass S7 while fake
+							// normal message_stop completions still report invalid_tool_input_json.
+							pendingToolJSONViolations = append(pendingToolJSONViolations, Violation{
+								Protocol:   protocol.ProtocolAnthropicMessages,
+								Rule:       "invalid_tool_input_json",
+								FrameIndex: i,
+								Event:      evType,
+								Path:       "$.partial_json",
+								Message:    msg,
+							})
+						}
 					}
 				}
 			}
@@ -232,6 +253,14 @@ func ValidateMessagesStream(frames []sse.Frame, opts GrammarOptions) []Violation
 		}
 	}
 
+	// A stream that completed normally via message_stop rather than terminating
+	// with an error event must still form valid JSON objects on every tool_use block.
+	if terminated && !terminatedByError && len(pendingToolJSONViolations) > 0 {
+		violations = append(violations, pendingToolJSONViolations...)
+		slices.SortStableFunc(violations, func(a, b Violation) int {
+			return cmp.Compare(a.FrameIndex, b.FrameIndex)
+		})
+	}
 	if openIndex >= 0 && !terminatedByError {
 		add(-1, "", "unclosed_content_block", "", fmt.Sprintf("stream ended while content block %d (%s) remained open", openIndex, openType))
 	}

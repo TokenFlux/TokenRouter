@@ -62,4 +62,31 @@ func TestValidateMessagesStream(t *testing.T) {
 	v = ValidateMessagesStream(missingToolInput, GrammarOptions{})
 	require.NotEmpty(t, v)
 	require.Equal(t, "missing_tool_use_input", v[0].Rule)
+
+	// Truncated tool_use partial_json closed before event: error passes AllowAbnormal,
+	// whereas claiming normal message_stop completion with truncated JSON fails even under AllowAbnormal.
+	abortedToolErr := []sse.Frame{
+		validFrames[0],
+		validFrames[6],
+		{Event: "content_block_delta", Data: []byte(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"cmd\":\"ls"}}`)},
+		{Event: "content_block_stop", Data: []byte(`{"type":"content_block_stop","index":0}`)},
+		{Event: "error", Data: []byte(`{"type":"error","error":{"type":"api_error","message":"cut"}}`)},
+	}
+	abortedToolErr[1] = sse.Frame{
+		Event: "content_block_start",
+		Data:  []byte(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"run_cmd","input":{}}}`),
+	}
+	require.Empty(t, ValidateMessagesStream(abortedToolErr, GrammarOptions{AllowAbnormal: true}))
+
+	fakeCompletedTruncatedTool := []sse.Frame{
+		validFrames[0],
+		abortedToolErr[1],
+		abortedToolErr[2],
+		abortedToolErr[3],
+		validFrames[9],
+		validFrames[10],
+	}
+	v = ValidateMessagesStream(fakeCompletedTruncatedTool, GrammarOptions{AllowAbnormal: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "invalid_tool_input_json", v[0].Rule)
 }

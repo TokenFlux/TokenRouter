@@ -32,4 +32,24 @@ func TestValidateChatStream(t *testing.T) {
 	// Silent truncation without finish_reason or [DONE] (bd39eb589) must fail in both modes.
 	require.NotEmpty(t, ValidateChatStream(valid[:2], GrammarOptions{AllowAbnormal: false}))
 	require.NotEmpty(t, ValidateChatStream(valid[:2], GrammarOptions{AllowAbnormal: true}))
+
+	// Truncated tool arguments followed by an error frame pass AllowAbnormal,
+	// whereas claiming normal finish_reason+[DONE] with truncated JSON fails even under AllowAbnormal.
+	truncatedDelta := sse.Frame{Data: []byte(`{"id":"chatcmpl_1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"q\":\"go"}}]}}]}`)}
+	abortedWithErr := []sse.Frame{
+		valid[0],
+		truncatedDelta,
+		{Data: []byte(`{"error":{"type":"upstream_error","message":"stream cut"}}`)},
+	}
+	require.Empty(t, ValidateChatStream(abortedWithErr, GrammarOptions{AllowAbnormal: true}))
+
+	fakeCompleted := []sse.Frame{
+		valid[0],
+		truncatedDelta,
+		valid[2],
+		valid[4],
+	}
+	v = ValidateChatStream(fakeCompleted, GrammarOptions{AllowAbnormal: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "invalid_tool_arguments_json", v[0].Rule)
 }
