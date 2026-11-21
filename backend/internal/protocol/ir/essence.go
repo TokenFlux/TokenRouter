@@ -170,11 +170,12 @@ type EssenceReasoningConfig struct {
 
 // EssenceOutputFormat summarizes structured response schema hashes and verbosity settings.
 type EssenceOutputFormat struct {
-	Kind       string `json:"kind,omitzero"`        // output format kind
-	Name       string `json:"name,omitzero"`        // JSON schema name
-	SchemaHash string `json:"schema_hash,omitzero"` // SHA-256 hex digest of canonical Schema
-	Strict     *bool  `json:"strict,omitzero"`      // strict mode flag
-	Verbosity  string `json:"verbosity,omitzero"`   // text verbosity level
+	Kind        string `json:"kind,omitzero"`        // output format kind
+	Name        string `json:"name,omitzero"`        // JSON schema name
+	Description string `json:"description,omitzero"` // optional JSON schema description
+	SchemaHash  string `json:"schema_hash,omitzero"` // SHA-256 hex digest of canonical Schema
+	Strict      *bool  `json:"strict,omitzero"`      // strict mode flag
+	Verbosity   string `json:"verbosity,omitzero"`   // text verbosity level
 }
 
 // essenceDecNumber stores an arbitrary-precision JSON decimal number without float64 loss.
@@ -249,10 +250,11 @@ func Essence(req *Request) EssenceDoc {
 
 	if linked.Output != nil {
 		of := EssenceOutputFormat{
-			Kind:       linked.Output.Kind,
-			Name:       linked.Output.Name,
-			SchemaHash: hashCanonicalOrRaw(linked.Output.Schema),
-			Strict:     cloneBoolPtr(linked.Output.Strict),
+			Kind:        linked.Output.Kind,
+			Name:        linked.Output.Name,
+			Description: linked.Output.Description,
+			SchemaHash:  hashCanonicalOrRaw(linked.Output.Schema),
+			Strict:      cloneBoolPtr(linked.Output.Strict),
 		}
 		if of != (EssenceOutputFormat{}) {
 			doc.Output = &of

@@ -78,10 +78,11 @@ func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
 }
 
 // decodeResponseMessageParts extracts ordered IR output parts from a buffered
-// assistant wireMessage and reports whether any tool call was decoded. Empty
-// plain text strings without annotations are omitted so empty buffered replies
-// match empty streamed replies under Law S2.
-func decodeResponseMessageParts(m wireMessage) ([]ir.Part, bool, error) {
+// assistant wireInboundMessage and reports whether any tool call was decoded.
+// Non-empty tool call arguments must be syntactically valid single JSON values
+// without duplicate keys, while empty plain text strings without annotations
+// are omitted so empty buffered replies match empty streamed replies under Law S2.
+func decodeResponseMessageParts(m wireInboundMessage) ([]ir.Part, bool, error) {
 	parts := make([]ir.Part, 0, 2+len(m.ToolCalls))
 
 	if reasoningText := selectMessageReasoning(m.ReasoningContent, m.Reasoning); reasoningText != "" {
@@ -115,6 +116,9 @@ func decodeResponseMessageParts(m wireMessage) ([]ir.Part, bool, error) {
 		if err != nil {
 			return nil, false, fmt.Errorf("tool_calls[%d]: %w", i, err)
 		}
+		if strings.TrimSpace(args) != "" && !isValidSingleJSON([]byte(args)) {
+			return nil, false, fmt.Errorf("tool_calls[%d]: invalid function.arguments JSON", i)
+		}
 		hasToolCalls = true
 		parts = append(parts, ir.Part{
 			Kind: ir.PartToolCall,
@@ -134,6 +138,9 @@ func decodeResponseMessageParts(m wireMessage) ([]ir.Part, bool, error) {
 		args, err := decodeFunctionArguments(m.FunctionCall.RawArgs)
 		if err != nil {
 			return nil, false, fmt.Errorf("function_call: %w", err)
+		}
+		if strings.TrimSpace(args) != "" && !isValidSingleJSON([]byte(args)) {
+			return nil, false, errors.New("function_call: invalid arguments JSON")
 		}
 		hasToolCalls = true
 		parts = append(parts, ir.Part{
@@ -283,7 +290,7 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 				callID = view.Runtime.NextID("call_", fmt.Sprintf("call_%d", len(toolCalls)+1))
 				losses = append(losses, ir.Loss{
 					Kind: ir.LossIDRewritten,
-					Path: pPath + ".call.call_id",
+					Path: pPath + ".call_id",
 				})
 			}
 			fnName := resolveResponseCallName(p.Call.Tool, pPath, &losses)

@@ -241,7 +241,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame, losses
 			callID = e.view.Runtime.NextID("call_", fmt.Sprintf("call_%d", toolIdx+1))
 			*losses = append(*losses, ir.Loss{
 				Kind: ir.LossIDRewritten,
-				Path: pPath + ".call.call_id",
+				Path: pPath + ".call_id",
 			})
 		}
 		fnName := resolveResponseCallName(p.Call.Tool, pPath, losses)
@@ -472,7 +472,7 @@ func (e *StreamEncoder) handleResponseEnd(ev ir.Event, frames *[]sse.Frame) erro
 	return nil
 }
 
-// emitTextDelta appends a semantic delta.content chunk frame.
+// emitTextDelta serializes and appends one semantic Chat chunk frame carrying visible delta.content text.
 func (e *StreamEncoder) emitTextDelta(text string, frames *[]sse.Frame) error {
 	raw, err := e.marshalDeltaChunk(wireDeltaWrite{Content: &text}, nil)
 	if err != nil {
@@ -482,7 +482,7 @@ func (e *StreamEncoder) emitTextDelta(text string, frames *[]sse.Frame) error {
 	return nil
 }
 
-// emitReasoningDelta appends a semantic delta.reasoning_content chunk frame.
+// emitReasoningDelta serializes and appends one semantic Chat chunk frame carrying delta.reasoning_content text.
 func (e *StreamEncoder) emitReasoningDelta(text string, frames *[]sse.Frame) error {
 	raw, err := e.marshalDeltaChunk(wireDeltaWrite{ReasoningContent: &text}, nil)
 	if err != nil {
@@ -492,7 +492,7 @@ func (e *StreamEncoder) emitReasoningDelta(text string, frames *[]sse.Frame) err
 	return nil
 }
 
-// emitRefusalDelta appends a semantic delta.refusal chunk frame.
+// emitRefusalDelta serializes and appends one semantic Chat chunk frame carrying assistant delta.refusal text.
 func (e *StreamEncoder) emitRefusalDelta(text string, frames *[]sse.Frame) error {
 	raw, err := e.marshalDeltaChunk(wireDeltaWrite{Refusal: &text}, nil)
 	if err != nil {
@@ -520,7 +520,7 @@ func (e *StreamEncoder) emitToolArgsDelta(toolIdx int, args string, frames *[]ss
 	return nil
 }
 
-// marshalDeltaChunk serializes one single-choice chat.completion.chunk object.
+// marshalDeltaChunk serializes one single-choice Chat streaming chunk envelope using locked stream metadata.
 func (e *StreamEncoder) marshalDeltaChunk(delta wireDeltaWrite, finishReason *string) ([]byte, error) {
 	return marshalDeterministic(wireStreamChunkWrite{
 		ID:          e.id,

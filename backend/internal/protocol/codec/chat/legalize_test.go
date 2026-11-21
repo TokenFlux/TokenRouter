@@ -131,6 +131,37 @@ func TestLegalizeToolPairingMediaRelocationAndEssence(t *testing.T) {
 				Role:  ir.RoleUser,
 				Parts: []ir.Part{{Kind: ir.PartText, Text: "Summarize both results."}},
 			},
+			// Turn 3: tool_result containing ONLY an image without accompanying text!
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{
+						CallID:    "c_img_only",
+						Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "snap_raw"},
+						Arguments: `{}`,
+					},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c_img_only",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "snap_raw"},
+						Content: []ir.Part{{
+							Kind: ir.PartMedia,
+							Media: &ir.Media{
+								Type:   ir.MediaImage,
+								MIME:   "image/png",
+								Source: ir.MediaSourceBase64,
+								Data:   testkit.SyntheticPNGDataBase64,
+							},
+						}},
+					},
+				}},
+			},
 		},
 		Tools: []ir.Tool{
 			{
@@ -151,11 +182,19 @@ func TestLegalizeToolPairingMediaRelocationAndEssence(t *testing.T) {
 				Description: "Capture panel.",
 				InputSchema: jsontext.Value(`{"type":"object"}`),
 			},
+			{
+				Kind:        ir.ToolFunction,
+				Name:        "snap_raw",
+				Description: "Capture raw image.",
+				InputSchema: jsontext.Value(`{"type":"object"}`),
+			},
 		},
 	}
 
 	encoded, losses, err := EncodeRequest(src, ir.Dialect{})
 	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"Captured p99.\n[Tool output media moved to the following user message]"`)
+	require.Contains(t, string(encoded), `"content":"[Tool output media moved to the following user message]"`)
 
 	// Encoded output must pass strict Chat request rules with zero violations.
 	violations := testkit.ValidateChatRequest(encoded, testkit.RequestValidationOptions{})

@@ -20,11 +20,14 @@ import (
 // schemas private to this package prevents protocol-specific JSON shapes from
 // leaking into ir or cross-protocol callers.
 //
-// Each wire object embeds a map[string]jsontext.Value fallback tagged with
-// json:",embed" so unmodeled vendor extensions survive same-protocol round
-// trips as raw bytes without float64 numeric coercion or HTML escaping. Request
-// and response decoders accept invalid UTF-8 inside JSON strings while keeping
-// json/v2 duplicate-key rejection enabled across every nested object, and
+// Containers backed by IR Extra fields (top-level requests and responses,
+// messages, content parts, tool declarations, tool calls, and annotations)
+// embed a map[string]jsontext.Value fallback tagged with json:",embed" so
+// unmodeled vendor extensions survive same-protocol round trips without float64
+// numeric coercion or HTML escaping, while nested sub-objects without IR Extra
+// containers decode only their modeled Chat fields. Request and response
+// decoders accept invalid UTF-8 inside JSON strings while keeping json/v2
+// duplicate-key rejection enabled across every nested object, and
 // restoreOrDropExtra writes unknown members back only when Extra.Origin matches
 // OpenAI Chat Completions.
 
@@ -38,125 +41,133 @@ const (
 	// json_schema OutputFormat arrives without a schema name.
 	defaultResponseSchemaName = "response_schema" // fallback json_schema wrapper name
 
-	// toolMediaAttributionFmt formats the synthetic user text part prepended
-	// ahead of tool-result images relocated out of role="tool" messages.
-	toolMediaAttributionFmt = "[Tool output media for call %s]" // call attribution marker
+	// toolOutputMediaMarker and toolMediaAttributionFmt pair the placeholder left
+	// inside role="tool" messages with the call-attributed user text part
+	// prepended ahead of relocated tool-result media attachments.
+	toolOutputMediaMarker   = "[Tool output media moved to the following user message]" // tool-side relocation marker
+	toolMediaAttributionFmt = "[Tool output media for call %s]"                         // user-side call attribution marker
 )
 
 // Codec implements client-side and upstream-side protocol encoding and decoding
 // for OpenAI Chat Completions (protocol.ProtocolOpenAIChatCompletions).
 type Codec struct{}
 
-// wireInboundRequest decodes a Chat Completions request while keeping raw tool
-// bytes available for lossless hosted-tool OpaqueItem capture.
+// wireInboundRequest decodes a Chat Completions request while keeping raw tool,
+// stream_options, and metadata bytes available for lossless preservation.
 type wireInboundRequest struct {
-	Model               string                    `json:"model"`                          // target model identifier
-	Messages            []wireMessage             `json:"messages"`                       // ordered conversation turns
+	Model               string                    `json:"model"`                          // target model name identifier
+	Messages            []wireInboundMessage      `json:"messages"`                       // ordered conversation message turns
 	Tools               []jsontext.Value          `json:"tools,omitzero"`                 // raw tool declaration objects
-	Functions           []wireFunction            `json:"functions,omitzero"`             // legacy function declarations
-	ToolChoice          jsontext.Value            `json:"tool_choice,omitzero"`           // string or object tool choice
-	FunctionCall        jsontext.Value            `json:"function_call,omitzero"`         // legacy function_call choice
-	ParallelToolCalls   *bool                     `json:"parallel_tool_calls,omitzero"`   // parallel tool-call toggle
+	Functions           []wireLegacyFunction      `json:"functions,omitzero"`             // legacy top-level function declarations
+	ToolChoice          jsontext.Value            `json:"tool_choice,omitzero"`           // string or object tool selector
+	FunctionCall        jsontext.Value            `json:"function_call,omitzero"`         // legacy function_call selector value
+	ParallelToolCalls   *bool                     `json:"parallel_tool_calls,omitzero"`   // explicit parallel tool-call toggle
 	MaxCompletionTokens *int64                    `json:"max_completion_tokens,omitzero"` // preferred output token cap
 	MaxTokens           *int64                    `json:"max_tokens,omitzero"`            // legacy output token cap
-	Temperature         *float64                  `json:"temperature,omitzero"`           // sampling temperature
-	TopP                *float64                  `json:"top_p,omitzero"`                 // nucleus sampling mass
-	Seed                *int64                    `json:"seed,omitzero"`                  // deterministic sampling seed
-	FrequencyPenalty    *float64                  `json:"frequency_penalty,omitzero"`     // frequency penalty
-	PresencePenalty     *float64                  `json:"presence_penalty,omitzero"`      // presence penalty
-	N                   *int64                    `json:"n,omitzero"`                     // candidate completion count
+	Temperature         *float64                  `json:"temperature,omitzero"`           // randomness sampling temperature scalar
+	TopP                *float64                  `json:"top_p,omitzero"`                 // nucleus sampling probability mass
+	Seed                *int64                    `json:"seed,omitzero"`                  // deterministic sampling seed integer
+	FrequencyPenalty    *float64                  `json:"frequency_penalty,omitzero"`     // token frequency repetition penalty
+	PresencePenalty     *float64                  `json:"presence_penalty,omitzero"`      // token presence repetition penalty
+	N                   *int64                    `json:"n,omitzero"`                     // requested completion candidate count
 	Stop                jsontext.Value            `json:"stop,omitzero"`                  // string or array stop sequences
-	ReasoningEffort     string                    `json:"reasoning_effort,omitzero"`      // top-level reasoning effort
-	Reasoning           *wireReasoning            `json:"reasoning,omitzero"`             // nested reasoning effort object
-	ResponseFormat      *wireResponseFormat       `json:"response_format,omitzero"`       // structured output format
-	Stream              bool                      `json:"stream,omitzero"`                // SSE streaming flag
-	StreamOptions       *wireStreamOptions        `json:"stream_options,omitzero"`        // streaming usage options
-	ServiceTier         string                    `json:"service_tier,omitzero"`          // requested processing tier
+	ReasoningEffort     string                    `json:"reasoning_effort,omitzero"`      // top-level reasoning effort label
+	Reasoning           *wireReasoning            `json:"reasoning,omitzero"`             // nested reasoning effort configuration
+	ResponseFormat      *wireResponseFormat       `json:"response_format,omitzero"`       // structured output format object
+	Stream              bool                      `json:"stream,omitzero"`                // SSE streaming delivery toggle
+	StreamOptions       jsontext.Value            `json:"stream_options,omitzero"`        // raw stream_options object value
+	ServiceTier         string                    `json:"service_tier,omitzero"`          // requested processing service tier
 	PromptCacheKey      string                    `json:"prompt_cache_key,omitzero"`      // prompt cache routing key
-	User                string                    `json:"user,omitzero"`                  // end-user identifier
-	Metadata            *wireMetadata             `json:"metadata,omitzero"`              // request metadata wrapper
-	SessionID           string                    `json:"session_id,omitzero"`            // session continuity identifier
-	ConversationID      string                    `json:"conversation_id,omitzero"`       // conversation identifier
-	Store               *bool                     `json:"store,omitzero"`                 // completion storage toggle
-	Unknown             map[string]jsontext.Value `json:",embed"`                         // unmodeled top-level members
+	User                string                    `json:"user,omitzero"`                  // caller end-user account identifier
+	Metadata            jsontext.Value            `json:"metadata,omitzero"`              // raw request metadata object value
+	SessionID           string                    `json:"session_id,omitzero"`            // explicit session continuity identifier
+	ConversationID      string                    `json:"conversation_id,omitzero"`       // explicit conversation continuity identifier
+	Store               *bool                     `json:"store,omitzero"`                 // upstream completion storage toggle
+	Unknown             map[string]jsontext.Value `json:",embed"`                         // unmodeled top-level request members
 }
 
 // wireOutRequest serializes a normalized OpenAI Chat Completions request body.
 type wireOutRequest struct {
-	Model               string                    `json:"model"`                          // target model identifier
-	Messages            []wireMessage             `json:"messages"`                       // legalized conversation turns
-	Tools               []jsontext.Value          `json:"tools,omitzero"`                 // serialized tool declarations
+	Model               string                    `json:"model"`                          // target model name identifier
+	Messages            []wireOutMessage          `json:"messages"`                       // legalized outgoing conversation turns
+	Tools               []jsontext.Value          `json:"tools,omitzero"`                 // serialized tool declaration objects
 	ToolChoice          jsontext.Value            `json:"tool_choice,omitzero"`           // serialized tool selection rule
-	ParallelToolCalls   *bool                     `json:"parallel_tool_calls,omitzero"`   // parallel tool-call toggle
-	MaxCompletionTokens *int64                    `json:"max_completion_tokens,omitzero"` // maximum completion tokens
-	Temperature         *float64                  `json:"temperature,omitzero"`           // sampling temperature
-	TopP                *float64                  `json:"top_p,omitzero"`                 // nucleus sampling probability
-	Seed                *int64                    `json:"seed,omitzero"`                  // deterministic sampling seed
-	FrequencyPenalty    *float64                  `json:"frequency_penalty,omitzero"`     // frequency penalty
-	PresencePenalty     *float64                  `json:"presence_penalty,omitzero"`      // presence penalty
-	N                   *int64                    `json:"n,omitzero"`                     // candidate count
-	Stop                []string                  `json:"stop,omitzero"`                  // stop sequences array
-	ReasoningEffort     string                    `json:"reasoning_effort,omitzero"`      // normalized reasoning effort
-	ResponseFormat      *wireResponseFormat       `json:"response_format,omitzero"`       // structured output format
-	Stream              bool                      `json:"stream,omitzero"`                // SSE streaming flag
-	StreamOptions       *wireStreamOptions        `json:"stream_options,omitzero"`        // streaming usage options
-	ServiceTier         string                    `json:"service_tier,omitzero"`          // requested processing tier
+	ParallelToolCalls   *bool                     `json:"parallel_tool_calls,omitzero"`   // explicit parallel tool-call toggle
+	MaxCompletionTokens *int64                    `json:"max_completion_tokens,omitzero"` // maximum generated completion tokens
+	Temperature         *float64                  `json:"temperature,omitzero"`           // randomness sampling temperature scalar
+	TopP                *float64                  `json:"top_p,omitzero"`                 // nucleus sampling probability mass
+	Seed                *int64                    `json:"seed,omitzero"`                  // deterministic sampling seed integer
+	FrequencyPenalty    *float64                  `json:"frequency_penalty,omitzero"`     // token frequency repetition penalty
+	PresencePenalty     *float64                  `json:"presence_penalty,omitzero"`      // token presence repetition penalty
+	N                   *int64                    `json:"n,omitzero"`                     // requested completion candidate count
+	Stop                []string                  `json:"stop,omitzero"`                  // custom stop sequence strings
+	ReasoningEffort     string                    `json:"reasoning_effort,omitzero"`      // normalized reasoning effort label
+	ResponseFormat      *wireResponseFormat       `json:"response_format,omitzero"`       // structured output format object
+	Stream              bool                      `json:"stream,omitzero"`                // SSE streaming delivery toggle
+	StreamOptions       *wireStreamOptions        `json:"stream_options,omitzero"`        // streaming usage reporting options
+	ServiceTier         string                    `json:"service_tier,omitzero"`          // requested processing service tier
 	PromptCacheKey      string                    `json:"prompt_cache_key,omitzero"`      // prompt cache routing key
-	User                string                    `json:"user,omitzero"`                  // end-user identifier
-	Metadata            *wireMetadata             `json:"metadata,omitzero"`              // metadata.user_id wrapper
-	SessionID           string                    `json:"session_id,omitzero"`            // session continuity identifier
-	ConversationID      string                    `json:"conversation_id,omitzero"`       // conversation identifier
-	Store               *bool                     `json:"store,omitzero"`                 // completion storage toggle
+	User                string                    `json:"user,omitzero"`                  // caller end-user account identifier
+	Metadata            *wireMetadata             `json:"metadata,omitzero"`              // nested metadata.user_id wrapper object
+	SessionID           string                    `json:"session_id,omitzero"`            // explicit session continuity identifier
+	ConversationID      string                    `json:"conversation_id,omitzero"`       // explicit conversation continuity identifier
+	Store               *bool                     `json:"store,omitzero"`                 // upstream completion storage toggle
 	Unknown             map[string]jsontext.Value `json:",embed"`                         // preserved same-origin Extra members
 }
 
-// wireStreamOptions represents Chat stream_options settings.
+// wireStreamOptions represents streaming usage reporting controls inside the Chat stream_options request object.
 type wireStreamOptions struct {
-	IncludeUsage *bool                     `json:"include_usage,omitzero"` // emit final usage-only chunk
-	Unknown      map[string]jsontext.Value `json:",embed"`                 // unmodeled stream_options members
+	IncludeUsage *bool `json:"include_usage,omitzero"` // emit final usage-only chunk
 }
 
-// wireMetadata represents Chat request metadata carrying an optional user_id.
+// wireMetadata represents Chat request metadata carrying an optional nested user_id string.
 type wireMetadata struct {
-	UserID  string                    `json:"user_id,omitzero"` // nested metadata user identifier
-	Unknown map[string]jsontext.Value `json:",embed"`           // unmodeled metadata members
+	UserID string `json:"user_id,omitzero"` // nested metadata user identifier
 }
 
-// wireReasoning represents the compatible nested reasoning configuration object on Chat requests.
+// wireReasoning represents the compatible nested reasoning effort object on Chat requests.
 type wireReasoning struct {
-	Effort  string                    `json:"effort,omitzero"`  // nested reasoning effort label
-	Summary string                    `json:"summary,omitzero"` // optional reasoning summary mode
-	Unknown map[string]jsontext.Value `json:",embed"`           // unmodeled nested reasoning members
+	Effort string `json:"effort,omitzero"` // nested reasoning effort label
 }
 
-// wireResponseFormat represents Chat structured output configuration.
+// wireResponseFormat represents structured output mode and JSON Schema settings inside Chat response_format.
 type wireResponseFormat struct {
-	Type       string                    `json:"type"`                 // text, json_object, or json_schema
-	JSONSchema *wireJSONSchemaSpec       `json:"json_schema,omitzero"` // nested schema wrapper when type is json_schema
-	Unknown    map[string]jsontext.Value `json:",embed"`               // unmodeled response_format members
+	Type       string              `json:"type"`                 // text, json_object, or json_schema
+	JSONSchema *wireJSONSchemaSpec `json:"json_schema,omitzero"` // nested schema wrapper when type is json_schema
 }
 
-// wireJSONSchemaSpec represents the nested json_schema definition inside response_format.
+// wireJSONSchemaSpec represents the nested json_schema definition inside Chat response_format.
 type wireJSONSchemaSpec struct {
-	Name    string                    `json:"name"`            // schema identifier
-	Schema  jsontext.Value            `json:"schema,omitzero"` // raw JSON Schema object
-	Strict  *bool                     `json:"strict,omitzero"` // strict schema adherence flag
-	Unknown map[string]jsontext.Value `json:",embed"`          // unmodeled json_schema members
+	Name        string         `json:"name"`                 // structured output schema identifier
+	Description string         `json:"description,omitzero"` // optional human-readable schema description
+	Schema      jsontext.Value `json:"schema,omitzero"`      // raw JSON Schema definition object
+	Strict      *bool          `json:"strict,omitzero"`      // strict schema adherence toggle
 }
 
-// wireMessage represents one message entry in a Chat Completions request or buffered response.
-type wireMessage struct {
-	Role             string                    `json:"role"`                       // speaker role label
+// wireInboundMessage decodes one message entry in a Chat Completions request or buffered response.
+type wireInboundMessage struct {
+	Role             string                    `json:"role"`                       // message speaker role label
 	Content          jsontext.Value            `json:"content,omitzero"`           // string, part array, or explicit null
 	ReasoningContent *string                   `json:"reasoning_content,omitzero"` // primary plaintext reasoning field
 	Reasoning        *string                   `json:"reasoning,omitzero"`         // compatible fallback reasoning alias
 	Refusal          string                    `json:"refusal,omitzero"`           // assistant safety refusal text
-	Name             string                    `json:"name,omitzero"`              // legacy function-role or speaker name
+	RawName          jsontext.Value            `json:"name,omitzero"`              // legacy function name or participant name
 	ToolCalls        []wireToolCall            `json:"tool_calls,omitzero"`        // assistant tool call invocations
 	FunctionCall     *wireFunctionCall         `json:"function_call,omitzero"`     // legacy single function call
 	ToolCallID       string                    `json:"tool_call_id,omitzero"`      // correlated call ID on role="tool"
 	Annotations      []wireAnnotation          `json:"annotations,omitzero"`       // citation annotations on assistant messages
-	Unknown          map[string]jsontext.Value `json:",embed"`                     // unmodeled message members
+	Unknown          map[string]jsontext.Value `json:",embed"`                     // unmodeled wire message members
+}
+
+// wireOutMessage serializes one legalized message entry in an outgoing Chat Completions request.
+type wireOutMessage struct {
+	Role             string                    `json:"role"`                       // message speaker role label
+	Content          jsontext.Value            `json:"content,omitzero"`           // string, part array, or explicit null
+	ReasoningContent *string                   `json:"reasoning_content,omitzero"` // optional plaintext reasoning text
+	Refusal          string                    `json:"refusal,omitzero"`           // optional assistant refusal text
+	ToolCalls        []wireToolCall            `json:"tool_calls,omitzero"`        // paired assistant tool calls
+	ToolCallID       string                    `json:"tool_call_id,omitzero"`      // correlated call ID on role="tool"
+	Unknown          map[string]jsontext.Value `json:",embed"`                     // preserved same-origin Extra members
 }
 
 // wireContentPart represents one typed element inside an array-valued Chat message content field.
@@ -173,74 +184,78 @@ type wireContentPart struct {
 
 // wireImageURL represents the nested image_url object on a Chat image content part.
 type wireImageURL struct {
-	URL     string                    `json:"url"`             // remote HTTPS URL or data URI
-	Detail  string                    `json:"detail,omitzero"` // optional resolution detail hint
-	Unknown map[string]jsontext.Value `json:",embed"`          // unmodeled image_url members
+	URL    string `json:"url"`             // remote HTTPS URL or data URI
+	Detail string `json:"detail,omitzero"` // optional resolution detail hint
 }
 
 // wireInputAudio represents the nested input_audio object on a Chat audio content part.
 type wireInputAudio struct {
-	Data    string                    `json:"data"`   // base64-encoded audio payload
-	Format  string                    `json:"format"` // audio format such as wav or mp3
-	Unknown map[string]jsontext.Value `json:",embed"` // unmodeled input_audio members
+	Data   string `json:"data"`   // base64-encoded audio payload bytes
+	Format string `json:"format"` // audio format such as wav or mp3
 }
 
 // wireFile represents the nested file attachment object on a Chat document content part.
 type wireFile struct {
-	Filename string                    `json:"filename,omitzero"`  // optional document filename
-	FileData string                    `json:"file_data,omitzero"` // base64 payload or data URI
-	FileID   string                    `json:"file_id,omitzero"`   // uploaded file identifier
-	Unknown  map[string]jsontext.Value `json:",embed"`             // unmodeled file members
+	Filename string `json:"filename,omitzero"`  // optional attached document filename
+	FileData string `json:"file_data,omitzero"` // base64 payload or data URI
+	FileID   string `json:"file_id,omitzero"`   // uploaded upstream file identifier
 }
 
 // wireAnnotation represents a Chat citation annotation entry such as url_citation.
 type wireAnnotation struct {
 	Type        string                    `json:"type"`                  // citation discriminator such as url_citation
-	URLCitation *wireURLCitation          `json:"url_citation,omitzero"` // nested url_citation payload
+	URLCitation *wireURLCitation          `json:"url_citation,omitzero"` // nested url_citation payload object
 	URL         string                    `json:"url,omitzero"`          // flat fallback citation URL
 	Title       string                    `json:"title,omitzero"`        // flat fallback citation title
 	StartIndex  *int64                    `json:"start_index,omitzero"`  // flat fallback start offset
 	EndIndex    *int64                    `json:"end_index,omitzero"`    // flat fallback end offset
-	Unknown     map[string]jsontext.Value `json:",embed"`                // unmodeled annotation members
+	Unknown     map[string]jsontext.Value `json:",embed"`                // unmodeled citation annotation members
 }
 
 // wireURLCitation represents the nested url_citation object on a Chat message annotation.
 type wireURLCitation struct {
-	URL        string                    `json:"url,omitzero"`         // cited web URL
-	Title      string                    `json:"title,omitzero"`       // cited document title
-	StartIndex *int64                    `json:"start_index,omitzero"` // span start index
-	EndIndex   *int64                    `json:"end_index,omitzero"`   // span end index
-	Unknown    map[string]jsontext.Value `json:",embed"`               // unmodeled url_citation members
+	URL        string `json:"url,omitzero"`         // cited source web URL
+	Title      string `json:"title,omitzero"`       // cited source document title
+	StartIndex *int64 `json:"start_index,omitzero"` // character span start index
+	EndIndex   *int64 `json:"end_index,omitzero"`   // character span end index
 }
 
 // wireTool represents an entry in the top-level Chat tools array.
 type wireTool struct {
 	Type     string                    `json:"type"`              // function or hosted tool type
 	Function *wireFunction             `json:"function,omitzero"` // function specification when type is function
-	Unknown  map[string]jsontext.Value `json:",embed"`            // unmodeled tool declaration members
+	Unknown  map[string]jsontext.Value `json:",embed"`            // unmodeled outer tool members
 }
 
-// wireFunction represents a Chat function specification inside tools[].function or legacy functions[].
+// wireFunction represents a Chat function specification nested beneath tools[].function.
 type wireFunction struct {
-	Name        string                    `json:"name"`                 // callable function identifier
-	Description string                    `json:"description,omitzero"` // human-readable tool description
-	Parameters  jsontext.Value            `json:"parameters,omitzero"`  // raw JSON Schema object
+	Name        string         `json:"name"`                 // callable function tool identifier
+	Description string         `json:"description,omitzero"` // human-readable tool description text
+	Parameters  jsontext.Value `json:"parameters,omitzero"`  // raw JSON Schema parameters object
+	Strict      *bool          `json:"strict,omitzero"`      // strict schema adherence toggle
+}
+
+// wireLegacyFunction decodes a legacy top-level functions[] entry alongside any vendor extension fields.
+type wireLegacyFunction struct {
+	Name        string                    `json:"name"`                 // callable legacy function identifier
+	Description string                    `json:"description,omitzero"` // human-readable function description text
+	Parameters  jsontext.Value            `json:"parameters,omitzero"`  // raw JSON Schema parameters object
 	Strict      *bool                     `json:"strict,omitzero"`      // strict schema adherence toggle
-	Unknown     map[string]jsontext.Value `json:",embed"`               // unmodeled function members
+	Unknown     map[string]jsontext.Value `json:",embed"`               // unmodeled legacy function members
 }
 
 // wireToolCall represents an assistant tool call in requests, buffered responses, or stream deltas.
 type wireToolCall struct {
 	Index    *int                      `json:"index,omitzero"` // zero-based tool slot index in streaming chunks
-	ID       string                    `json:"id,omitzero"`    // call correlation identifier
+	ID       string                    `json:"id,omitzero"`    // tool call correlation identifier
 	Type     string                    `json:"type,omitzero"`  // tool call category, normally "function"
 	Function wireFunctionCall          `json:"function"`       // invoked function name and argument fragment
-	Unknown  map[string]jsontext.Value `json:",embed"`         // unmodeled tool_call members
+	Unknown  map[string]jsontext.Value `json:",embed"`         // unmodeled tool_call object members
 }
 
 // wireFunctionCall represents the nested function object on a tool_call or legacy function_call.
 type wireFunctionCall struct {
-	Name      string         `json:"name,omitzero"`      // invoked function name
+	Name      string         `json:"name,omitzero"`      // invoked target function name
 	Arguments string         `json:"-"`                  // decoded string or raw JSON argument text
 	RawArgs   jsontext.Value `json:"arguments,omitzero"` // raw JSON wire representation of arguments
 }
@@ -262,42 +277,42 @@ type wireFunctionCallWrite struct {
 
 // wireResponse represents a non-streaming OpenAI Chat Completions JSON response.
 type wireResponse struct {
-	ID          string                    `json:"id"`                    // completion identifier
+	ID          string                    `json:"id"`                    // upstream chat completion identifier
 	Object      string                    `json:"object"`                // "chat.completion"
 	Created     int64                     `json:"created"`               // Unix creation timestamp in seconds
-	Model       string                    `json:"model"`                 // model identifier
-	Choices     []wireChoice              `json:"choices"`               // completion candidate choices
+	Model       string                    `json:"model"`                 // upstream model name identifier
+	Choices     []wireChoice              `json:"choices"`               // completion candidate choice entries
 	Usage       jsontext.Value            `json:"usage,omitzero"`        // raw usage object for wirejson validation
-	ServiceTier string                    `json:"service_tier,omitzero"` // processing service tier
+	ServiceTier string                    `json:"service_tier,omitzero"` // processing service tier label
 	Error       jsontext.Value            `json:"error,omitzero"`        // non-200 or compatible error object
 	Unknown     map[string]jsontext.Value `json:",embed"`                // unmodeled top-level response members
 }
 
 // wireChoice represents one completion choice inside a non-streaming Chat response.
 type wireChoice struct {
-	Index        int         `json:"index"`         // zero-based choice position
-	Message      wireMessage `json:"message"`       // completed assistant message
-	FinishReason string      `json:"finish_reason"` // completion stop reason
+	Index        int                `json:"index"`         // zero-based choice position index
+	Message      wireInboundMessage `json:"message"`       // completed assistant message object
+	FinishReason string             `json:"finish_reason"` // completion stop reason string
 }
 
 // wireResponseMessage serializes a completed assistant message inside choices[0].message.
 type wireResponseMessage struct {
 	Role             string              `json:"role"`                       // "assistant"
 	Content          jsontext.Value      `json:"content"`                    // string or explicit null
-	ReasoningContent string              `json:"reasoning_content,omitzero"` // optional plaintext reasoning
+	ReasoningContent string              `json:"reasoning_content,omitzero"` // optional plaintext reasoning text
 	Refusal          string              `json:"refusal,omitzero"`           // optional safety refusal text
-	ToolCalls        []wireToolCallWrite `json:"tool_calls,omitzero"`        // optional tool call list
+	ToolCalls        []wireToolCallWrite `json:"tool_calls,omitzero"`        // optional assistant tool call list
 	FunctionCall     *wireFunctionCall   `json:"function_call,omitzero"`     // legacy function call on decode
 	Annotations      []wireAnnotation    `json:"annotations,omitzero"`       // optional citation annotations on decode
 }
 
 // wireResponseWrite serializes an outgoing non-streaming Chat Completions JSON response.
 type wireResponseWrite struct {
-	ID          string                    `json:"id"`                    // completion identifier
+	ID          string                    `json:"id"`                    // client-facing completion identifier
 	Object      string                    `json:"object"`                // "chat.completion"
-	Created     int64                     `json:"created"`               // Unix creation timestamp
+	Created     int64                     `json:"created"`               // Unix creation timestamp in seconds
 	Model       string                    `json:"model"`                 // presented client model name
-	ServiceTier string                    `json:"service_tier,omitzero"` // optional service tier
+	ServiceTier string                    `json:"service_tier,omitzero"` // optional processing service tier
 	Choices     []wireChoiceWrite         `json:"choices"`               // single assistant choice array
 	Usage       *wireUsageWrite           `json:"usage,omitzero"`        // normalized Chat usage object
 	Unknown     map[string]jsontext.Value `json:",embed"`                // preserved same-origin Extra members
@@ -305,18 +320,18 @@ type wireResponseWrite struct {
 
 // wireChoiceWrite serializes one completion choice on an outgoing Chat response.
 type wireChoiceWrite struct {
-	Index        int                 `json:"index"`         // zero-based choice index
-	Message      wireResponseMessage `json:"message"`       // completed assistant message
-	FinishReason string              `json:"finish_reason"` // normalized Chat finish_reason
+	Index        int                 `json:"index"`         // zero-based choice position index
+	Message      wireResponseMessage `json:"message"`       // completed assistant message object
+	FinishReason string              `json:"finish_reason"` // normalized Chat finish_reason string
 }
 
 // wireStreamChunk represents an incoming or outgoing Chat Completions SSE JSON chunk.
 type wireStreamChunk struct {
-	ID          string            `json:"id"`                    // consistent stream identifier
+	ID          string            `json:"id"`                    // consistent stream completion identifier
 	Object      string            `json:"object"`                // "chat.completion.chunk"
-	Created     int64             `json:"created"`               // Unix creation timestamp
-	Model       string            `json:"model"`                 // model identifier
-	ServiceTier string            `json:"service_tier,omitzero"` // optional service tier
+	Created     int64             `json:"created"`               // Unix creation timestamp in seconds
+	Model       string            `json:"model"`                 // upstream model name identifier
+	ServiceTier string            `json:"service_tier,omitzero"` // optional processing service tier
 	Choices     []wireChunkChoice `json:"choices"`               // choice deltas or empty slice on usage tail
 	Usage       jsontext.Value    `json:"usage,omitzero"`        // raw usage object on incoming chunks
 	Error       jsontext.Value    `json:"error,omitzero"`        // mid-stream error payload when present
@@ -324,26 +339,26 @@ type wireStreamChunk struct {
 
 // wireStreamChunkWrite serializes an outgoing Chat Completions SSE chunk.
 type wireStreamChunkWrite struct {
-	ID          string                 `json:"id"`                    // stream completion identifier
+	ID          string                 `json:"id"`                    // stream completion identifier string
 	Object      string                 `json:"object"`                // "chat.completion.chunk"
-	Created     int64                  `json:"created"`               // Unix creation timestamp
+	Created     int64                  `json:"created"`               // Unix creation timestamp in seconds
 	Model       string                 `json:"model"`                 // presented client model name
-	ServiceTier string                 `json:"service_tier,omitzero"` // optional service tier
+	ServiceTier string                 `json:"service_tier,omitzero"` // optional processing service tier
 	Choices     []wireChunkChoiceWrite `json:"choices"`               // single delta choice or empty usage slice
 	Usage       *wireUsageWrite        `json:"usage,omitzero"`        // optional usage tail object
 }
 
 // wireChunkChoice represents one choice entry inside an incoming Chat SSE chunk.
 type wireChunkChoice struct {
-	Index        int       `json:"index"`         // zero-based choice index
-	Delta        wireDelta `json:"delta"`         // incremental assistant delta
+	Index        int       `json:"index"`         // zero-based choice position index
+	Delta        wireDelta `json:"delta"`         // incremental assistant delta object
 	FinishReason *string   `json:"finish_reason"` // nil until completion chunk
 }
 
 // wireChunkChoiceWrite serializes one choice entry inside an outgoing Chat SSE chunk.
 type wireChunkChoiceWrite struct {
-	Index        int            `json:"index"`         // zero-based choice index
-	Delta        wireDeltaWrite `json:"delta"`         // incremental assistant delta
+	Index        int            `json:"index"`         // zero-based choice position index
+	Delta        wireDeltaWrite `json:"delta"`         // incremental assistant delta object
 	FinishReason *string        `json:"finish_reason"` // serializes null when nil
 }
 
@@ -463,19 +478,23 @@ func formatBase64DataURI(mime, defaultMIME, data string) string {
 	return "data:" + resolved + ";base64," + data
 }
 
-// compactRawJSON clones trimmed JSON bytes and strips insignificant whitespace.
-// Decoded schemas, opaque items, and Extra values then match post-marshal compact
-// bytes on fixed-point round trips, while blank inputs return nil.
+// compactRawJSON normalizes raw JSON bytes through json/v2's value encoder
+// without reparsing numbers or reordering object keys. Decoded schemas, opaque
+// items, and Extra values then match post-marshal wire bytes on fixed-point
+// round trips even when strings contained invalid UTF-8 or surrogate escapes.
 func compactRawJSON(raw jsontext.Value) jsontext.Value {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil
 	}
 	v := jsontext.Value(bytes.Clone(trimmed))
-	// Callers pass slices already parsed by json/v2; if Compact ever rejects a
-	// fragment, retaining the cloned trimmed bytes preserves the original value.
-	_ = v.Compact(jsontext.AllowInvalidUTF8(true))
-	return v
+	// Callers pass slices already parsed by json/v2; if re-encoding ever rejects
+	// a fragment, retaining the cloned trimmed bytes preserves the original value.
+	normalized, err := marshalDeterministic(v)
+	if err != nil {
+		return v
+	}
+	return jsontext.Value(normalized)
 }
 
 // toExtra wraps unknown JSON members decoded from a Chat wire object into an

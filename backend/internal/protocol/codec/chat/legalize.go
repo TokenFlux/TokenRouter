@@ -83,14 +83,14 @@ type stageTurn struct {
 }
 
 // legalizeMessages converts req.System and req.Messages into legal Chat
-// wireMessage entries under dialect and appends all incurred Loss records onto
+// wireOutMessage entries under dialect and appends all incurred Loss records onto
 // losses.
 //
 // Multi-result RoleTool turns first split into individual tool slots carrying
 // their original message and part coordinates so invalid-argument calls,
 // duplicate CallIDs, and orphan tool replies report exact source paths before
 // pairAndEncodeStages resolves turn-level pairing and media relocation.
-func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([]wireMessage, error) {
+func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([]wireOutMessage, error) {
 	maxNameBytes := defaultChatToolNameMaxBytes
 	if dialect.ToolNameMaxBytes > 0 {
 		maxNameBytes = dialect.ToolNameMaxBytes
@@ -286,14 +286,14 @@ func prepareAssistantToolCall(
 
 // pairAndEncodeStages pairs assistant tool calls with subsequent unclaimed
 // tool_result items, relocates tool-result media into user turns, and encodes
-// all surviving turns into wireMessage values.
+// all surviving turns into wireOutMessage values.
 //
 // Matched replies emit immediately after their owning assistant message in
 // tool_calls declaration order so Chat's strict adjacency rule holds even when
 // interleaved turns existed upstream. Relocated tool-output media buffers in
 // pendingUserPrefix until the next surviving turn, merging into an immediately
 // following user message or synthesizing a dedicated user message beforehand.
-func pairAndEncodeStages(stages []stageTurn, dialect ir.Dialect, losses *[]ir.Loss) ([]wireMessage, error) {
+func pairAndEncodeStages(stages []stageTurn, dialect ir.Dialect, losses *[]ir.Loss) ([]wireOutMessage, error) {
 	type resolvedAssistant struct {
 		keptCalls []trackedToolCallCandidate // calls with matched replies
 		replies   []*trackedToolResultSlot   // matched replies in keptCalls order
@@ -333,7 +333,7 @@ func pairAndEncodeStages(stages []stageTurn, dialect ir.Dialect, losses *[]ir.Lo
 		}
 	}
 
-	out := make([]wireMessage, 0, len(stages))
+	out := make([]wireOutMessage, 0, len(stages))
 	var pendingUserPrefix []jsontext.Value
 
 	for i := range stages {
@@ -454,9 +454,9 @@ func claimToolReply(stages []stageTurn, startIdx int, callID string, losses *[]i
 }
 
 // encodeStandardStageTurn serializes a system, developer, or user turn into a
-// wireMessage. Non-empty IR message IDs record LossIDRewritten because Chat
+// wireOutMessage. Non-empty IR message IDs record LossIDRewritten because Chat
 // request messages have no wire id field.
-func encodeStandardStageTurn(st stageTurn, losses *[]ir.Loss) (wireMessage, error) {
+func encodeStandardStageTurn(st stageTurn, losses *[]ir.Loss) (wireOutMessage, error) {
 	if st.id != "" && st.path != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: st.path + ".id"})
 	}
@@ -464,9 +464,9 @@ func encodeStandardStageTurn(st stageTurn, losses *[]ir.Loss) (wireMessage, erro
 
 	contentBytes, err := encodeRolePartsContent(st.role, st.parts, losses)
 	if err != nil {
-		return wireMessage{}, err
+		return wireOutMessage{}, err
 	}
-	return wireMessage{
+	return wireOutMessage{
 		Role:    string(st.role),
 		Content: contentBytes,
 		Unknown: unknown,
@@ -476,14 +476,14 @@ func encodeStandardStageTurn(st stageTurn, losses *[]ir.Loss) (wireMessage, erro
 // encodeUserStageWithPrefix prepends relocated tool-output media attribution and
 // image parts ahead of an immediately following user turn's own parts. Message
 // IDs and Extra fields on the destination user turn are still accounted for.
-func encodeUserStageWithPrefix(st stageTurn, prefix []jsontext.Value, losses *[]ir.Loss) (wireMessage, error) {
+func encodeUserStageWithPrefix(st stageTurn, prefix []jsontext.Value, losses *[]ir.Loss) (wireOutMessage, error) {
 	if st.id != "" && st.path != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: st.path + ".id"})
 	}
 	unknown := restoreOrDropExtra(st.extra, st.path, losses)
 	ownParts, _, err := collectSerializedRoleParts(ir.RoleUser, st.parts, losses)
 	if err != nil {
-		return wireMessage{}, err
+		return wireOutMessage{}, err
 	}
 	combined := make([]jsontext.Value, 0, len(prefix)+len(ownParts))
 	combined = append(combined, prefix...)
@@ -491,13 +491,13 @@ func encodeUserStageWithPrefix(st stageTurn, prefix []jsontext.Value, losses *[]
 	return buildRelocatedMediaUserMessage(combined, unknown)
 }
 
-// buildRelocatedMediaUserMessage wraps serialized content part JSON values into a user wireMessage.
-func buildRelocatedMediaUserMessage(parts []jsontext.Value, unknown map[string]jsontext.Value) (wireMessage, error) {
+// buildRelocatedMediaUserMessage wraps serialized content part JSON values into a user wireOutMessage.
+func buildRelocatedMediaUserMessage(parts []jsontext.Value, unknown map[string]jsontext.Value) (wireOutMessage, error) {
 	rawContent, err := marshalDeterministic(parts)
 	if err != nil {
-		return wireMessage{}, err
+		return wireOutMessage{}, err
 	}
-	return wireMessage{
+	return wireOutMessage{
 		Role:    string(ir.RoleUser),
 		Content: jsontext.Value(rawContent),
 		Unknown: unknown,
@@ -505,8 +505,8 @@ func buildRelocatedMediaUserMessage(parts []jsontext.Value, unknown map[string]j
 }
 
 // encodeRolePartsContent serializes parts for a system, developer, user, or
-// tool message. Single plain text parts serialize as a scalar JSON string, empty
-// slices serialize as "", and multi-part or typed content serializes as an array.
+// tool message. Single non-empty plain text parts serialize as a scalar JSON
+// string, empty slices serialize as "", and multi-part or typed content serializes as an array.
 func encodeRolePartsContent(role ir.Role, parts []trackedReqPart, losses *[]ir.Loss) (jsontext.Value, error) {
 	serialized, singlePlainText, err := collectSerializedRoleParts(role, parts, losses)
 	if err != nil {
@@ -524,8 +524,8 @@ func encodeRolePartsContent(role ir.Role, parts []trackedReqPart, losses *[]ir.L
 }
 
 // collectSerializedRoleParts converts tracked parts on a non-assistant turn into
-// raw Chat content-part JSON items. When the turn contains exactly one text part
-// with no preserved Extra members, onlyText points to its string for scalar encoding.
+// raw Chat content-part JSON items. When the turn contains exactly one non-empty
+// text part with no preserved Extra members, onlyText points to its string for scalar encoding.
 func collectSerializedRoleParts(role ir.Role, parts []trackedReqPart, losses *[]ir.Loss) ([]jsontext.Value, *string, error) {
 	var out []jsontext.Value
 	var onlyText *string
@@ -537,7 +537,7 @@ func collectSerializedRoleParts(role ir.Role, parts []trackedReqPart, losses *[]
 		case ir.PartText:
 			recordPartMetadataLosses(p, tp.path, true, losses)
 			pUnknown := restoreOrDropExtra(p.Extra, tp.path, losses)
-			if len(pUnknown) > 0 {
+			if len(pUnknown) > 0 || p.Text == "" {
 				plainCandidate = false
 			}
 			item, err := marshalDeterministic(wireContentPart{
@@ -713,7 +713,7 @@ func mimeToAudioFormat(mime string) string {
 }
 
 // encodeAssistantStageTurn serializes an assistant stageTurn and its matched
-// tool_calls into a wireMessage, returning keep=false when every part on the
+// tool_calls into a wireOutMessage, returning keep=false when every part on the
 // turn was pruned or left empty.
 //
 // Chat wire messages group reasoning_content, content, refusal, and tool_calls
@@ -726,7 +726,12 @@ func encodeAssistantStageTurn(
 	keptCalls []trackedToolCallCandidate,
 	dialect ir.Dialect,
 	losses *[]ir.Loss,
-) (wireMessage, bool, error) {
+) (wireOutMessage, bool, error) {
+	type trackedRefusal struct {
+		text    string                    // refusal message text
+		unknown map[string]jsontext.Value // preserved same-origin refusal Extra members
+	}
+
 	hasToolCalls := len(keptCalls) > 0
 	keepReasoning := shouldRetainAssistantReasoning(dialect.ReasoningHistory, hasToolCalls)
 
@@ -735,7 +740,7 @@ func encodeAssistantStageTurn(
 	var contentItems []jsontext.Value
 	var singlePlainText *string
 	plainTextCandidate := true
-	var refusalTexts []string
+	var refusals []trackedRefusal
 	hadDroppedParts := len(st.candidates) > len(keptCalls)
 
 	for idx, tp := range st.parts {
@@ -778,7 +783,7 @@ func encodeAssistantStageTurn(
 		case ir.PartText:
 			recordPartMetadataLosses(p, tp.path, true, losses)
 			pUnknown := restoreOrDropExtra(p.Extra, tp.path, losses)
-			if len(pUnknown) > 0 {
+			if len(pUnknown) > 0 || p.Text == "" {
 				plainTextCandidate = false
 			}
 			rawItem, err := marshalDeterministic(wireContentPart{
@@ -787,7 +792,7 @@ func encodeAssistantStageTurn(
 				Unknown: pUnknown,
 			})
 			if err != nil {
-				return wireMessage{}, false, err
+				return wireOutMessage{}, false, err
 			}
 			if len(contentItems) == 0 && plainTextCandidate {
 				txt := p.Text
@@ -801,8 +806,8 @@ func encodeAssistantStageTurn(
 
 		case ir.PartRefusal:
 			recordPartMetadataLosses(p, tp.path, true, losses)
-			_ = restoreOrDropExtra(p.Extra, tp.path, losses)
-			refusalTexts = append(refusalTexts, p.Text)
+			pUnknown := restoreOrDropExtra(p.Extra, tp.path, losses)
+			refusals = append(refusals, trackedRefusal{text: p.Text, unknown: pUnknown})
 			orderCheck = append(orderCheck, partGroupOrder{origOrder: origOrder, groupRank: 2})
 
 		case ir.PartMedia:
@@ -842,20 +847,21 @@ func encodeAssistantStageTurn(
 		singlePlainText = nil
 	}
 
-	// Multiple refusal parts cannot fit in the scalar refusal field; place them
-	// into the assistant content array alongside text parts in relative order.
+	// Multiple refusal parts, empty refusal strings, or refusals with preserved
+	// Extra members serialize inside the content array instead of scalar refusal.
 	var refusalScalar string
-	if len(refusalTexts) == 1 {
-		refusalScalar = refusalTexts[0]
-	} else if len(refusalTexts) > 1 {
+	if len(refusals) == 1 && refusals[0].text != "" && len(refusals[0].unknown) == 0 {
+		refusalScalar = refusals[0].text
+	} else if len(refusals) > 0 {
 		singlePlainText = nil
-		for _, rTxt := range refusalTexts {
+		for _, rItem := range refusals {
 			rawRef, err := marshalDeterministic(wireContentPart{
 				Type:    "refusal",
-				Refusal: rTxt,
+				Refusal: rItem.text,
+				Unknown: rItem.unknown,
 			})
 			if err != nil {
-				return wireMessage{}, false, err
+				return wireOutMessage{}, false, err
 			}
 			contentItems = append(contentItems, jsontext.Value(rawRef))
 		}
@@ -866,7 +872,7 @@ func encodeAssistantStageTurn(
 		orderCheck = append(orderCheck, partGroupOrder{origOrder: cand.origOrder, groupRank: 3})
 		rawArgs, err := marshalDeterministic(cand.arguments)
 		if err != nil {
-			return wireMessage{}, false, err
+			return wireOutMessage{}, false, err
 		}
 		wireCalls = append(wireCalls, wireToolCall{
 			ID:   cand.callID,
@@ -879,15 +885,12 @@ func encodeAssistantStageTurn(
 		})
 	}
 
-	// Prune assistant messages left completely empty (or with only an empty string
-	// text block) so strict Chat request rules never see bodyless assistant turns.
+	// Prune assistant messages left completely empty so strict Chat request rules
+	// never see bodyless assistant turns after empty replies or dropped items.
 	hasVisibleContent := len(contentItems) > 0 && (singlePlainText == nil || *singlePlainText != "")
 	if !hasVisibleContent && refusalScalar == "" && len(wireCalls) == 0 && (len(reasoningSegments) == 0 || hadDroppedParts) {
 		if len(contentItems) == 0 && len(reasoningSegments) == 0 {
-			return wireMessage{}, false, nil
-		}
-		if singlePlainText != nil && *singlePlainText == "" && len(reasoningSegments) == 0 {
-			return wireMessage{}, false, nil
+			return wireOutMessage{}, false, nil
 		}
 	}
 
@@ -925,18 +928,18 @@ func encodeAssistantStageTurn(
 	case singlePlainText != nil:
 		rawStr, err := marshalDeterministic(*singlePlainText)
 		if err != nil {
-			return wireMessage{}, false, err
+			return wireOutMessage{}, false, err
 		}
 		contentVal = jsontext.Value(rawStr)
 	default:
 		rawArr, err := marshalDeterministic(contentItems)
 		if err != nil {
-			return wireMessage{}, false, err
+			return wireOutMessage{}, false, err
 		}
 		contentVal = jsontext.Value(rawArr)
 	}
 
-	return wireMessage{
+	return wireOutMessage{
 		Role:             string(ir.RoleAssistant),
 		Content:          contentVal,
 		ReasoningContent: reasoningPtr,
@@ -947,14 +950,14 @@ func encodeAssistantStageTurn(
 }
 
 // encodePairedToolReply encodes one claimed tool_result slot into a role="tool"
-// wireMessage and returns any relocated user-turn attribution and media parts.
+// wireOutMessage and returns any relocated user-turn attribution and media parts.
 //
 // Chat role="tool" messages accept only text content, so supported image,
-// audio, or document attachments inside result.Content are extracted with a
-// "[Tool output media for call <id>]" marker and LossMediaRelocated. Error
-// results wrap joined text inside {"error": "...", "is_error": true} so
-// structured error status survives round trips.
-func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wireMessage, []jsontext.Value, error) {
+// audio, or document attachments inside result.Content move into a following
+// user message with "[Tool output media for call <id>]" while leaving
+// toolOutputMediaMarker inside the role="tool" content and recording LossMediaRelocated.
+// Error results wrap joined text inside {"error": "...", "is_error": true}.
+func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wireOutMessage, []jsontext.Value, error) {
 	if slot.msgID != "" && slot.msgPath != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: slot.msgPath + ".id"})
 	}
@@ -984,7 +987,7 @@ func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wire
 			}
 			mediaJSON, ok, err := encodeUserMediaPart(*child.Media, cUnknown, cPath, losses)
 			if err != nil {
-				return wireMessage{}, nil, err
+				return wireOutMessage{}, nil, err
 			}
 			if ok {
 				sawSupportedMedia = true
@@ -1004,50 +1007,93 @@ func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wire
 			Text: fmt.Sprintf(toolMediaAttributionFmt, slot.result.CallID),
 		})
 		if err != nil {
-			return wireMessage{}, nil, err
+			return wireOutMessage{}, nil, err
 		}
 		userBatch = make([]jsontext.Value, 0, 1+len(relocatedMedia))
 		userBatch = append(userBatch, jsontext.Value(attrRaw))
 		userBatch = append(userBatch, relocatedMedia...)
 	}
 
-	var contentVal jsontext.Value
-	if slot.result.IsError {
+	contentVal, err := encodeToolResultContent(textParts, slot.result.IsError, sawSupportedMedia, losses)
+	if err != nil {
+		return wireOutMessage{}, nil, err
+	}
+
+	return wireOutMessage{
+		Role:       string(ir.RoleTool),
+		ToolCallID: slot.result.CallID,
+		Content:    contentVal,
+		Unknown:    unknown,
+	}, userBatch, nil
+}
+
+// encodeToolResultContent serializes surviving tool_result text parts, adding
+// toolOutputMediaMarker when media was relocated and wrapping structured errors
+// inside the two-key {"error": "...", "is_error": true} envelope.
+func encodeToolResultContent(
+	textParts []trackedReqPart,
+	isError bool,
+	sawSupportedMedia bool,
+	losses *[]ir.Loss,
+) (jsontext.Value, error) {
+	if isError {
 		var errTexts []string
 		for _, tp := range textParts {
 			recordPartMetadataLosses(tp.part, tp.path, true, losses)
 			_ = restoreOrDropExtra(tp.part.Extra, tp.path, losses)
 			errTexts = append(errTexts, tp.part.Text)
 		}
+		errMsg := strings.Join(errTexts, "\n")
+		if sawSupportedMedia {
+			if len(errTexts) == 0 {
+				errMsg = toolOutputMediaMarker
+			} else {
+				errMsg = errMsg + "\n" + toolOutputMediaMarker
+			}
+		}
 		envJSON, err := marshalDeterministic(struct {
 			Error   string `json:"error"`    // joined tool error message text
 			IsError bool   `json:"is_error"` // structured tool error marker
 		}{
-			Error:   strings.Join(errTexts, "\n"),
+			Error:   errMsg,
 			IsError: true,
 		})
 		if err != nil {
-			return wireMessage{}, nil, err
+			return nil, err
 		}
 		rawStr, err := marshalDeterministic(string(envJSON))
 		if err != nil {
-			return wireMessage{}, nil, err
+			return nil, err
 		}
-		contentVal = jsontext.Value(rawStr)
-	} else {
-		var err error
-		contentVal, err = encodeRolePartsContent(ir.RoleTool, textParts, losses)
-		if err != nil {
-			return wireMessage{}, nil, err
-		}
+		return jsontext.Value(rawStr), nil
 	}
 
-	return wireMessage{
-		Role:       string(ir.RoleTool),
-		ToolCallID: slot.result.CallID,
-		Content:    contentVal,
-		Unknown:    unknown,
-	}, userBatch, nil
+	if !sawSupportedMedia {
+		return encodeRolePartsContent(ir.RoleTool, textParts, losses)
+	}
+
+	serialized, singlePlainText, err := collectSerializedRoleParts(ir.RoleTool, textParts, losses)
+	if err != nil {
+		return nil, err
+	}
+	if len(serialized) == 0 {
+		rawMarker, err := marshalDeterministic(toolOutputMediaMarker)
+		return jsontext.Value(rawMarker), err
+	}
+	if len(serialized) == 1 && singlePlainText != nil {
+		rawJoined, err := marshalDeterministic(*singlePlainText + "\n" + toolOutputMediaMarker)
+		return jsontext.Value(rawJoined), err
+	}
+	markerPart, err := marshalDeterministic(wireContentPart{
+		Type: "text",
+		Text: toolOutputMediaMarker,
+	})
+	if err != nil {
+		return nil, err
+	}
+	serialized = append(serialized, jsontext.Value(markerPart))
+	rawArr, err := marshalDeterministic(serialized)
+	return jsontext.Value(rawArr), err
 }
 
 // shouldRetainAssistantReasoning reports whether mode retains plaintext

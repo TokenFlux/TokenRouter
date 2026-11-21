@@ -23,27 +23,27 @@ import (
 // names when missing. Every dropped extension field, omitted parameter, or
 // approximated setting emits a matching ir.Loss entry for Law Q4 verification.
 
-// wireNamedFunctionRef serializes a {"name": "..."} target inside tool_choice objects.
+// wireNamedFunctionRef serializes the nested function name object inside Chat tool_choice selectors.
 type wireNamedFunctionRef struct {
 	Name string `json:"name"` // target Chat function identifier
 }
 
-// wireFunctionToolChoiceWrite serializes {"type": "function", "function": {"name": "..."}}.
+// wireFunctionToolChoiceWrite serializes a Chat tool_choice object forcing invocation of one named function.
 type wireFunctionToolChoiceWrite struct {
 	Type     string               `json:"type"`     // "function"
-	Function wireNamedFunctionRef `json:"function"` // selected function reference
+	Function wireNamedFunctionRef `json:"function"` // selected function reference object
 }
 
-// wireAllowedToolsBodyWrite serializes the nested allowed_tools selector payload.
+// wireAllowedToolsBodyWrite serializes the mode and restricted tool list inside Chat allowed_tools selectors.
 type wireAllowedToolsBodyWrite struct {
 	Mode  string                 `json:"mode"`  // "auto" or "required"
-	Tools []wireAllowedToolEntry `json:"tools"` // restricted function subset
+	Tools []wireAllowedToolEntry `json:"tools"` // restricted function subset list
 }
 
-// wireAllowedToolsChoiceWrite serializes {"type": "allowed_tools", "allowed_tools": {...}}.
+// wireAllowedToolsChoiceWrite serializes an outgoing Chat tool_choice envelope restricting calls to allowed_tools.
 type wireAllowedToolsChoiceWrite struct {
 	Type         string                    `json:"type"`          // "allowed_tools"
-	AllowedTools wireAllowedToolsBodyWrite `json:"allowed_tools"` // nested selector configuration
+	AllowedTools wireAllowedToolsBodyWrite `json:"allowed_tools"` // nested selector configuration object
 }
 
 // EncodeRequest serializes req into deterministic OpenAI Chat Completions JSON
@@ -69,7 +69,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		return nil, nil, err
 	}
 	if messages == nil {
-		messages = []wireMessage{}
+		messages = []wireOutMessage{}
 	}
 
 	maxNameBytes := defaultChatToolNameMaxBytes
@@ -212,8 +212,8 @@ func encodeResponseFormat(out *ir.OutputFormat, losses *[]ir.Loss) *wireResponse
 	case "json_object":
 		return &wireResponseFormat{Type: "json_object"}
 	case "json_schema":
-		name := strings.TrimSpace(out.Name)
-		if name == "" {
+		name := out.Name
+		if strings.TrimSpace(name) == "" {
 			name = defaultResponseSchemaName
 			*losses = append(*losses, ir.Loss{
 				Kind:   ir.LossOutputFormatApproximated,
@@ -228,9 +228,10 @@ func encodeResponseFormat(out *ir.OutputFormat, losses *[]ir.Loss) *wireResponse
 		return &wireResponseFormat{
 			Type: "json_schema",
 			JSONSchema: &wireJSONSchemaSpec{
-				Name:   name,
-				Schema: schema,
-				Strict: out.Strict,
+				Name:        name,
+				Description: out.Description,
+				Schema:      schema,
+				Strict:      out.Strict,
 			},
 		}
 	default:

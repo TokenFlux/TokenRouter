@@ -66,6 +66,54 @@ func TestStreamDecoderQuirksPreNameArgsAndReasoningPrecedence(t *testing.T) {
 	require.Equal(t, "connection reset by peer", evBatch[len(evBatch)-1].Err.Message)
 }
 
+// TestStreamDecoderRejectsInvalidOrDuplicateKeyToolArgumentsOnNormalFinish
+// verifies that streams ending with finish_reason and [DONE] after truncated or
+// duplicate-key tool_call arguments mark the call Incomplete and emit EventError.
+// Re-encoding the resulting abnormal stream must satisfy AllowAbnormal grammar rules.
+func TestStreamDecoderRejectsInvalidOrDuplicateKeyToolArgumentsOnNormalFinish(t *testing.T) {
+	cases := []struct {
+		name   string
+		rawSSE []byte
+	}{
+		{
+			name: "truncated_args_with_length_finish_and_done",
+			rawSSE: []byte(
+				`data: {"id":"c_len","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_trunc","type":"function","function":{"name":"exec","arguments":"{\"cmd\":\"ssh"}}]},"finish_reason":"length"}]}` + "\n\n" +
+					"data: [DONE]\n\n",
+			),
+		},
+		{
+			name: "duplicate_key_args_with_tool_calls_finish_and_done",
+			rawSSE: []byte(
+				`data: {"id":"c_dup","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"exec","arguments":"{\"a\":1,\"a\":2}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n" +
+					"data: [DONE]\n\n",
+			),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			events := decodeFullSSEStream(t, tc.rawSSE)
+			require.NoError(t, ir.ValidateStream(events))
+			require.Equal(t, ir.EventError, events[len(events)-1].Kind)
+			require.Equal(t, "invalid_tool_arguments", events[len(events)-1].Err.Code)
+
+			folded, err := ir.Accumulate(events)
+			require.NoError(t, err)
+			require.Len(t, folded.Parts, 1)
+			require.True(t, folded.Parts[0].Call.Incomplete)
+			require.Equal(t, ir.FinishError, folded.Finish.Reason)
+
+			frames, _ := encodeFullEventStream(t, ir.ClientView{
+				Model:   "gpt-4o",
+				Runtime: newDeterministicRuntime(),
+			}, events)
+			violations := testkit.ValidateChatStream(frames, testkit.GrammarOptions{AllowAbnormal: true})
+			require.Empty(t, violations, "AllowAbnormal grammar violations: %v", violations)
+		})
+	}
+}
+
 // FuzzStreamDecode feeds arbitrary SSE byte streams through sse.NewReader and
 // StreamDecoder across wire stream seeds. Whenever every frame decodes without
 // a JSON or usage validation error, the resulting event sequence must pass

@@ -29,34 +29,36 @@ import (
 // streamToolSlot tracks accumulated identity, pre-name argument fragments, and
 // Sequencer slot assignment for one upstream delta.tool_calls[index] entry.
 type streamToolSlot struct {
-	rawIndex     int      // upstream tool_calls[].index value
-	seqKey       int      // monotonic slot key inside ir.Sequencer
-	id           string   // first non-empty call identifier observed
-	name         string   // first non-empty function.name observed
-	extra        ir.Extra // Extra members captured on opening tool_call delta
-	bufferedArgs []string // argument fragments received before name arrived
-	started      bool     // whether EventPartStart has been pushed to Sequencer
-	closed       bool     // whether EventPartEnd has been pushed to Sequencer
+	rawIndex     int             // upstream tool_calls[].index value
+	seqKey       int             // monotonic slot key inside ir.Sequencer
+	id           string          // first non-empty call identifier observed
+	name         string          // first non-empty function.name observed
+	extra        ir.Extra        // Extra members captured on opening tool_call delta
+	bufferedArgs []string        // argument fragments received before name arrived
+	accArgs      strings.Builder // concatenated arguments for terminal JSON check
+	started      bool            // whether EventPartStart has been pushed to Sequencer
+	closed       bool            // whether EventPartEnd has been pushed to Sequencer
 }
 
 // StreamDecoder decodes OpenAI Chat Completions SSE frames into canonical ir.Event sequences.
 type StreamDecoder struct {
-	seq             ir.Sequencer            // serializes interleaved tool call slots
-	usageAcc        openai.UsageAccumulator // accumulates sparse usage chunks
-	prevUsage       *ir.Usage               // latest emitted cumulative Usage snapshot
-	done            bool                    // true after EventResponseEnd or EventError
-	sawFinish       bool                    // true once a non-empty finish_reason arrived
-	sawNamelessTool bool                    // true when a closed tool slot never received name
-	finishReason    string                  // latest non-empty finish_reason string
-	sawToolCall     bool                    // true once any tool_calls delta arrived
-	serviceTier     string                  // latest non-empty service_tier string
-	openPhase       ir.PartKind             // active non-tool part kind, or ""
-	phaseSlot       int                     // Sequencer slot key of openPhase
-	nextSlot        int                     // next monotonically increasing slot key
-	toolSlotBase    int                     // base Sequencer key for current tool group
-	maxToolKey      int                     // highest Sequencer key used in current tool group
-	toolSlots       map[int]*streamToolSlot // open tool group keyed by upstream index
-	negToolOffset   int                     // sequential key allocator for negative fuzz indices
+	seq                ir.Sequencer            // serializes interleaved tool call slots
+	usageAcc           openai.UsageAccumulator // accumulates sparse usage chunks
+	prevUsage          *ir.Usage               // latest emitted cumulative Usage snapshot
+	done               bool                    // true after EventResponseEnd or EventError
+	sawFinish          bool                    // true once a non-empty finish_reason arrived
+	sawNamelessTool    bool                    // true when a closed tool slot never received name
+	sawInvalidToolArgs bool                    // true when a closed tool slot had invalid JSON args
+	finishReason       string                  // latest non-empty finish_reason string
+	sawToolCall        bool                    // true once any tool_calls delta arrived
+	serviceTier        string                  // latest non-empty service_tier string
+	openPhase          ir.PartKind             // active non-tool part kind, or ""
+	phaseSlot          int                     // Sequencer slot key of openPhase
+	nextSlot           int                     // next monotonically increasing slot key
+	toolSlotBase       int                     // base Sequencer key for current tool group
+	maxToolKey         int                     // highest Sequencer key used in current tool group
+	toolSlots          map[int]*streamToolSlot // open tool group keyed by upstream index
+	negToolOffset      int                     // sequential key allocator for negative fuzz indices
 }
 
 // NewStreamDecoder constructs a fresh StreamDecoder for one upstream Chat SSE attempt.
@@ -319,6 +321,7 @@ func (d *StreamDecoder) consumeToolCallDelta(tc wireToolCall, out *[]ir.Event) e
 			},
 		})...)
 		for _, buffered := range slot.bufferedArgs {
+			_, _ = slot.accArgs.WriteString(buffered)
 			*out = append(*out, d.seq.Push(ir.Event{
 				Kind:  ir.EventPartDelta,
 				Index: slot.seqKey,
@@ -329,6 +332,7 @@ func (d *StreamDecoder) consumeToolCallDelta(tc wireToolCall, out *[]ir.Event) e
 	}
 
 	if args != "" {
+		_, _ = slot.accArgs.WriteString(args)
 		*out = append(*out, d.seq.Push(ir.Event{
 			Kind:  ir.EventPartDelta,
 			Index: slot.seqKey,
@@ -372,7 +376,8 @@ func (d *StreamDecoder) getOrCreateToolSlot(rawIdx int) *streamToolSlot {
 
 // closeToolGroup finalizes all tracked tool slots in ascending Sequencer key
 // order and reports whether any unstarted nameless tool call fragment remained.
-// When normal is false, closed tool calls carry Incomplete=true on EventPartEnd.
+// When normal is false or a started slot accumulated malformed or duplicate-key
+// JSON arguments, closed tool calls carry Incomplete=true on EventPartEnd.
 func (d *StreamDecoder) closeToolGroup(normal bool, out *[]ir.Event) bool {
 	if len(d.toolSlots) == 0 {
 		return false
@@ -403,6 +408,15 @@ func (d *StreamDecoder) closeToolGroup(normal bool, out *[]ir.Event) bool {
 			continue
 		}
 		slot.closed = true
+		incomplete := !normal
+		// Validate completed non-empty tool argument strings against single-value
+		// JSON syntax and duplicate-key rejection before claiming normal completion.
+		if normal {
+			if fullArgs := slot.accArgs.String(); strings.TrimSpace(fullArgs) != "" && !isValidSingleJSON([]byte(fullArgs)) {
+				incomplete = true
+				d.sawInvalidToolArgs = true
+			}
+		}
 		*out = append(*out, d.seq.Push(ir.Event{
 			Kind:  ir.EventPartEnd,
 			Index: slot.seqKey,
@@ -411,7 +425,7 @@ func (d *StreamDecoder) closeToolGroup(normal bool, out *[]ir.Event) bool {
 				Call: &ir.ToolCall{
 					CallID:     slot.id,
 					Tool:       ir.ToolRef{Kind: ir.ToolFunction, Name: slot.name},
-					Incomplete: !normal,
+					Incomplete: incomplete,
 				},
 				Extra: slot.extra.Clone(),
 			},
@@ -424,8 +438,8 @@ func (d *StreamDecoder) closeToolGroup(normal bool, out *[]ir.Event) bool {
 }
 
 // finishNormal closes open phases and tool slots cleanly and emits
-// EventResponseEnd. If any tool slot accumulated IDs or arguments without ever
-// receiving function.name, finishNormal emits a missing_tool_name EventError instead.
+// EventResponseEnd. If any tool slot lacked function.name or accumulated
+// invalid JSON arguments, finishNormal emits a terminal EventError instead.
 func (d *StreamDecoder) finishNormal() []ir.Event {
 	var out []ir.Event
 	if d.openPhase != "" {
@@ -443,6 +457,18 @@ func (d *StreamDecoder) finishNormal() []ir.Event {
 				Type:    "stream_error",
 				Code:    "missing_tool_name",
 				Message: "upstream chat stream ended before tool_call function.name arrived",
+			},
+		})...)
+		return out
+	}
+	if d.sawInvalidToolArgs {
+		d.done = true
+		out = append(out, d.seq.Push(ir.Event{
+			Kind: ir.EventError,
+			Err: &ir.StreamError{
+				Type:    "stream_error",
+				Code:    "invalid_tool_arguments",
+				Message: "upstream chat stream ended with invalid tool_call function.arguments JSON",
 			},
 		})...)
 		return out

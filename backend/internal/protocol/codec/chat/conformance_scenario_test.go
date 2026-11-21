@@ -277,6 +277,152 @@ func TestLawS6_StreamAndBufferedEncodeParity(t *testing.T) {
 	}
 }
 
+// TestLawS6_CrossGroupAndMultiSegmentParity verifies streaming and buffered
+// Chat encoding parity on valid canonical event streams whose parts cross Chat's
+// [reasoning, text, refusal, tool_calls] field groups. Client-reconstructed next
+// turns must match byte-for-byte while both paths pass VerifyEssence.
+func TestLawS6_CrossGroupAndMultiSegmentParity(t *testing.T) {
+	incTrue := true
+	prevReq := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"inspect cluster"}]}`)
+
+	cases := []struct {
+		name   string
+		events []ir.Event
+	}{
+		{
+			name: "tool_then_multi_segment_reasoning_then_text_then_tool",
+			events: []ir.Event{
+				{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{Model: "claude-sonnet-4-5", ServiceTier: "default"}},
+				{
+					Kind:  ir.EventPartStart,
+					Index: 0,
+					Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "check_nodes"}}},
+				},
+				{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Arguments: `{"zone":"us-east"}`}},
+				{
+					Kind:  ir.EventPartEnd,
+					Index: 0,
+					Part: &ir.Part{
+						Kind: ir.PartToolCall,
+						Call: &ir.ToolCall{
+							CallID:    "",
+							Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "check_nodes"},
+							Arguments: `{"zone":"us-east"}`,
+							Token:     &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: "sig_0"},
+						},
+					},
+				},
+				{
+					Kind:  ir.EventPartStart,
+					Index: 1,
+					Part:  &ir.Part{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{}},
+				},
+				{Kind: ir.EventPartDelta, Index: 1, Delta: &ir.Delta{Text: "Checking node health. "}},
+				{Kind: ir.EventPartDelta, Index: 1, Delta: &ir.Delta{Text: "Checking pod restarts."}},
+				{
+					Kind:  ir.EventPartEnd,
+					Index: 1,
+					Part: &ir.Part{
+						Kind: ir.PartReasoning,
+						Reasoning: &ir.Reasoning{
+							Segments: []string{"Checking node health. ", "Checking pod restarts."},
+							Token:    &ir.ReplayToken{Scheme: ir.SchemeAnthropic, Data: "sig_1"},
+						},
+					},
+				},
+				{
+					Kind:  ir.EventPartStart,
+					Index: 2,
+					Part:  &ir.Part{Kind: ir.PartText},
+				},
+				{Kind: ir.EventPartDelta, Index: 2, Delta: &ir.Delta{Text: "Dispatching secondary probe."}},
+				{
+					Kind:  ir.EventPartEnd,
+					Index: 2,
+					Part:  &ir.Part{Kind: ir.PartText, ID: "msg_txt_2", Text: "Dispatching secondary probe."},
+				},
+				{
+					Kind:  ir.EventPartStart,
+					Index: 3,
+					Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_explicit_2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Namespace: "k8s", Name: "list_pods"}}},
+				},
+				{
+					Kind:  ir.EventPartEnd,
+					Index: 3,
+					Part:  &ir.Part{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "call_explicit_2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Namespace: "k8s", Name: "list_pods"}, Arguments: ""}},
+				},
+				{Kind: ir.EventUsage, Usage: &ir.Usage{Input: 80, CacheRead: 20, Output: 35, Reasoning: 12}},
+				{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishToolCalls}},
+			},
+		},
+		{
+			name: "refusal_then_reasoning_cross_group",
+			events: []ir.Event{
+				{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "chatcmpl_ref_cross", Model: "gpt-4o", CreatedAt: 1760000100}},
+				{Kind: ir.EventPartStart, Index: 0, Part: &ir.Part{Kind: ir.PartRefusal}},
+				{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Text: "Request declined by policy."}},
+				{Kind: ir.EventPartEnd, Index: 0, Part: &ir.Part{Kind: ir.PartRefusal, Text: "Request declined by policy."}},
+				{Kind: ir.EventPartStart, Index: 1, Part: &ir.Part{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{}}},
+				{Kind: ir.EventPartDelta, Index: 1, Delta: &ir.Delta{Text: "Evaluated safety boundary."}},
+				{Kind: ir.EventPartEnd, Index: 1, Part: &ir.Part{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{Segments: []string{"Evaluated safety boundary."}}}},
+				{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishContentFilter}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, ir.ValidateStream(tc.events))
+			srcResp, err := ir.Accumulate(tc.events)
+			require.NoError(t, err)
+
+			streamFrames, streamLosses := encodeFullEventStream(t, ir.ClientView{
+				Model:   "gpt-4o",
+				Request: &ir.Request{IncludeUsage: &incTrue},
+				Runtime: newDeterministicRuntime(),
+			}, tc.events)
+			require.Empty(t, testkit.ValidateChatStream(streamFrames, testkit.GrammarOptions{}))
+
+			bufBytes, bufLosses, err := EncodeResponse(srcResp, ir.ClientView{
+				Model:   "gpt-4o",
+				Request: &ir.Request{IncludeUsage: &incTrue},
+				Runtime: newDeterministicRuntime(),
+			})
+			require.NoError(t, err)
+			require.Contains(t, bufLosses, ir.Loss{Kind: ir.LossPartsReordered, Path: ""})
+
+			nextFromStream, err := testkit.SimulateChatNextTurn(testkit.TurnInput{
+				PrevRequest:              prevReq,
+				ResponseFrames:           streamFrames,
+				SynthesizeMissingOutputs: true,
+			})
+			require.NoError(t, err)
+			nextFromBuf, err := testkit.SimulateChatNextTurn(testkit.TurnInput{
+				PrevRequest:              prevReq,
+				ResponseBody:             bufBytes,
+				SynthesizeMissingOutputs: true,
+			})
+			require.NoError(t, err)
+
+			simDiffs, err := testkit.JSONDiff(nextFromBuf, nextFromStream)
+			require.NoError(t, err)
+			require.Empty(t, simDiffs, testkit.FormatJSONDiff(simDiffs))
+
+			bufDecoded, err := DecodeResponse(bufBytes)
+			require.NoError(t, err)
+			bufEssenceDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(bufDecoded), bufLosses)
+			require.NoError(t, err)
+			require.Empty(t, bufEssenceDiffs, testkit.FormatJSONDiff(bufEssenceDiffs))
+
+			streamDecoded, err := ir.Accumulate(decodeFullSSEStream(t, formatSSEFrames(streamFrames)))
+			require.NoError(t, err)
+			streamEssenceDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(streamDecoded), streamLosses)
+			require.NoError(t, err)
+			require.Empty(t, streamEssenceDiffs, testkit.FormatJSONDiff(streamEssenceDiffs))
+		})
+	}
+}
+
 // TestLawS7_StreamTruncationAbortsValidly truncates every Chat wire stream
 // fixture at every raw SSE frame prefix and every non-terminal IR event prefix.
 // Closing with a transport error must always satisfy ir.ValidateStream and

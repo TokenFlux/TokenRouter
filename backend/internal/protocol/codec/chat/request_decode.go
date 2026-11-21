@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -26,7 +27,7 @@ import (
 // IDs derive deterministic SHA-256 correlation IDs paired to subsequent
 // role="function" result turns so repeated decodes stay byte-for-byte stable.
 
-// wireAllowedToolsEnvelope decodes Chat tool_choice objects with type="allowed_tools".
+// wireAllowedToolsEnvelope decodes Chat tool_choice selector objects whose type discriminator equals allowed_tools.
 type wireAllowedToolsEnvelope struct {
 	Type         string                 `json:"type"`           // "allowed_tools"
 	Mode         string                 `json:"mode,omitzero"`  // flat fallback mode
@@ -72,6 +73,24 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		return nil, fmt.Errorf("decode chat request: %w", err)
 	}
 
+	topUnknown := cloneValueMap(raw.Unknown)
+
+	incUsage, keepStreamOptsRaw, err := decodeRequestStreamOptions(raw.StreamOptions)
+	if err != nil {
+		return nil, err
+	}
+	if keepStreamOptsRaw {
+		topUnknown = insertRawMember(topUnknown, "stream_options", raw.StreamOptions)
+	}
+
+	metaUserID, keepMetadataRaw, err := decodeRequestMetadata(raw.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	if keepMetadataRaw {
+		topUnknown = insertRawMember(topUnknown, "metadata", raw.Metadata)
+	}
+
 	req := &ir.Request{
 		Model:             raw.Model,
 		Messages:          make([]ir.Message, 0, len(raw.Messages)),
@@ -85,13 +104,15 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			CandidateCount:   raw.N,
 		},
 		Stream:         raw.Stream,
+		IncludeUsage:   incUsage,
 		ServiceTier:    raw.ServiceTier,
 		CacheKey:       raw.PromptCacheKey,
 		UserID:         raw.User,
+		MetadataUserID: metaUserID,
 		SessionID:      raw.SessionID,
 		ConversationID: raw.ConversationID,
 		Store:          raw.Store,
-		Extra:          toExtra(raw.Unknown),
+		Extra:          toExtra(topUnknown),
 	}
 
 	if raw.N != nil && *raw.N <= 0 {
@@ -110,25 +131,13 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		req.MaxOutputTokens = &v
 	}
 
-	if raw.StreamOptions != nil && raw.StreamOptions.IncludeUsage != nil {
-		inc := *raw.StreamOptions.IncludeUsage
-		req.IncludeUsage = &inc
-	}
-	if raw.Metadata != nil && raw.Metadata.UserID != "" {
-		req.MetadataUserID = raw.Metadata.UserID
-	}
-
 	stop, err := decodeStopSequences(raw.Stop)
 	if err != nil {
 		return nil, err
 	}
 	req.Stop = stop
 
-	rc, err := decodeReasoningConfig(raw.Reasoning, raw.ReasoningEffort)
-	if err != nil {
-		return nil, err
-	}
-	req.Reasoning = rc
+	req.Reasoning = decodeReasoningConfig(raw.Reasoning, raw.ReasoningEffort)
 
 	outFmt, err := decodeResponseFormat(raw.ResponseFormat)
 	if err != nil {
@@ -168,6 +177,43 @@ func (Codec) DecodeRequest(body []byte) (*ir.Request, error) {
 	return DecodeRequest(body)
 }
 
+// decodeRequestStreamOptions parses raw stream_options JSON into IncludeUsage.
+// Objects that omit or null include_usage report keepRaw=true so callers retain
+// vendor stream_options extensions inside Request.Extra.
+func decodeRequestStreamOptions(raw jsontext.Value) (*bool, bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, false, nil
+	}
+	var parsed wireStreamOptions
+	if err := unmarshalJSONObject(trimmed, &parsed); err != nil {
+		return nil, false, fmt.Errorf("decode chat stream_options: %w", err)
+	}
+	if parsed.IncludeUsage != nil {
+		inc := *parsed.IncludeUsage
+		return &inc, false, nil
+	}
+	return nil, true, nil
+}
+
+// decodeRequestMetadata parses raw metadata JSON into MetadataUserID. Objects
+// without a non-empty user_id report keepRaw=true so arbitrary metadata maps
+// survive same-protocol round trips inside Request.Extra.
+func decodeRequestMetadata(raw jsontext.Value) (string, bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", false, nil
+	}
+	var parsed wireMetadata
+	if err := unmarshalJSONObject(trimmed, &parsed); err != nil {
+		return "", false, fmt.Errorf("decode chat metadata: %w", err)
+	}
+	if parsed.UserID != "" {
+		return parsed.UserID, false, nil
+	}
+	return "", true, nil
+}
+
 // decodeStopSequences parses a string or string-array stop field into a slice.
 // Absent, null, or empty array values return nil so Request.Stop omits empty lists.
 func decodeStopSequences(raw jsontext.Value) ([]string, error) {
@@ -192,33 +238,26 @@ func decodeStopSequences(raw jsontext.Value) ([]string, error) {
 	return list, nil
 }
 
-// decodeReasoningConfig extracts reasoning effort and summary settings into
-// ir.ReasoningConfig. Non-empty nested reasoning.effort takes precedence over
-// top-level reasoning_effort, and blank settings return (nil, nil).
-func decodeReasoningConfig(nested *wireReasoning, topEffort string) (*ir.ReasoningConfig, error) {
+// decodeReasoningConfig extracts Chat reasoning effort into ir.ReasoningConfig.
+// Non-empty nested reasoning.effort takes precedence over top-level
+// reasoning_effort, and blank effort values return nil.
+func decodeReasoningConfig(nested *wireReasoning, topEffort string) *ir.ReasoningConfig {
 	var effort string
-	var summary string
 	// Compatible Chat clients send either top-level reasoning_effort or a nested
 	// reasoning object; nested effort wins when both appear on the same request.
 	if nested != nil {
 		effort = strings.TrimSpace(nested.Effort)
-		summary = strings.TrimSpace(nested.Summary)
 	}
 	if effort == "" {
 		effort = strings.TrimSpace(topEffort)
 	}
-	switch summary {
-	case "", "auto", "concise", "detailed":
-	default:
-		return nil, fmt.Errorf("unsupported chat reasoning summary %q", summary)
+	if effort == "" {
+		return nil
 	}
-	if effort == "" && summary == "" {
-		return nil, nil
+	if normalized := protocol.NormalizeReasoningEffort(effort); normalized != "" {
+		effort = normalized
 	}
-	return &ir.ReasoningConfig{
-		Effort:  effort,
-		Summary: summary,
-	}, nil
+	return &ir.ReasoningConfig{Effort: effort}
 }
 
 // decodeResponseFormat maps Chat response_format into an ir.OutputFormat value.
@@ -236,6 +275,7 @@ func decodeResponseFormat(rf *wireResponseFormat) (*ir.OutputFormat, error) {
 		out := &ir.OutputFormat{Kind: "json_schema"}
 		if rf.JSONSchema != nil {
 			out.Name = rf.JSONSchema.Name
+			out.Description = rf.JSONSchema.Description
 			out.Strict = rf.JSONSchema.Strict
 			schema := bytes.TrimSpace(rf.JSONSchema.Schema)
 			if len(schema) > 0 && !bytes.Equal(schema, []byte("null")) {
@@ -251,7 +291,7 @@ func decodeResponseFormat(rf *wireResponseFormat) (*ir.OutputFormat, error) {
 // decodeChatTools converts modern tools[] and legacy functions[] entries into
 // ir.Tool declarations. Non-function tools[] entries become ToolHosted with
 // compacted raw bytes preserved inside Hosted OpaqueItem values.
-func decodeChatTools(rawTools []jsontext.Value, legacyFns []wireFunction) ([]ir.Tool, error) {
+func decodeChatTools(rawTools []jsontext.Value, legacyFns []wireLegacyFunction) ([]ir.Tool, error) {
 	if len(rawTools) == 0 && len(legacyFns) == 0 {
 		return nil, nil
 	}
@@ -294,13 +334,18 @@ func decodeChatTools(rawTools []jsontext.Value, legacyFns []wireFunction) ([]ir.
 		if strings.TrimSpace(fn.Name) == "" {
 			return nil, fmt.Errorf("functions[%d]: function requires non-empty name", i)
 		}
+		// Legacy functions[] upgrade into outer wireTool objects on encode, so strip
+		// colliding "type" or "function" extension keys that wireTool reserves.
+		fnUnknown := cloneValueMap(fn.Unknown)
+		delete(fnUnknown, "type")
+		delete(fnUnknown, "function")
 		out = append(out, ir.Tool{
 			Kind:        ir.ToolFunction,
 			Name:        fn.Name,
 			Description: fn.Description,
 			InputSchema: cleanRawSchema(fn.Parameters),
 			Strict:      fn.Strict,
-			Extra:       toExtra(fn.Unknown),
+			Extra:       toExtra(fnUnknown),
 		})
 	}
 	return out, nil
@@ -481,10 +526,11 @@ func decodeAllowedToolsChoice(trimmed []byte) (*ir.ToolChoice, error) {
 	}, nil
 }
 
-// decodeChatMessage converts one Chat wireMessage into a normalized ir.Message.
-// Deterministic IDs derived for legacy assistant function_call items are stored
-// in legacyCallIDs so subsequent role="function" turns pair by tool name.
-func decodeChatMessage(msgIdx int, m wireMessage, legacyCallIDs map[string]string) (ir.Message, error) {
+// decodeChatMessage converts one Chat wireInboundMessage into a normalized
+// ir.Message. Deterministic IDs derived for legacy assistant function_call
+// items are stored in legacyCallIDs so subsequent role="function" turns pair
+// by tool name, while non-function participant names survive in Message.Extra.
+func decodeChatMessage(msgIdx int, m wireInboundMessage, legacyCallIDs map[string]string) (ir.Message, error) {
 	switch m.Role {
 	case "system":
 		return decodeStandardRoleMessage(ir.RoleSystem, m)
@@ -495,27 +541,76 @@ func decodeChatMessage(msgIdx int, m wireMessage, legacyCallIDs map[string]strin
 	case "assistant":
 		return decodeAssistantMessage(msgIdx, m, legacyCallIDs)
 	case "tool":
-		return decodeToolResultMessage(m.ToolCallID, m)
+		return decodeToolResultMessage(m.ToolCallID, m, true)
 	case "function":
+		fnName, err := decodeLegacyFunctionRoleName(m.RawName)
+		if err != nil {
+			return ir.Message{}, err
+		}
 		callID := m.ToolCallID
 		// Legacy role="function" replies omit tool_call_id and identify their call
 		// by function name; orphan replies synthesize a stable index-hashed ID.
-		if callID == "" && m.Name != "" {
-			if derived, ok := legacyCallIDs[m.Name]; ok {
+		if callID == "" && fnName != "" {
+			if derived, ok := legacyCallIDs[fnName]; ok {
 				callID = derived
 			} else {
-				callID = deriveLegacyFunctionCallID(msgIdx, m.Name, "")
+				callID = deriveLegacyFunctionCallID(msgIdx, fnName, "")
 			}
 		}
-		return decodeToolResultMessage(callID, m)
+		return decodeToolResultMessage(callID, m, false)
 	default:
 		return ir.Message{}, fmt.Errorf("unsupported message role %q", m.Role)
 	}
 }
 
-// decodeStandardRoleMessage decodes a system, developer, or user wireMessage
-// into ir.Message. Absent or null content normalizes to an empty non-nil Parts slice.
-func decodeStandardRoleMessage(role ir.Role, m wireMessage) (ir.Message, error) {
+// decodeLegacyFunctionRoleName parses the optional string "name" field on a
+// legacy role="function" message, rejecting non-string non-null values.
+func decodeLegacyFunctionRoleName(raw jsontext.Value) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	var name string
+	if err := unmarshalJSONValue(trimmed, &name); err != nil {
+		return "", fmt.Errorf("decode function message name: %w", err)
+	}
+	return name, nil
+}
+
+// messageExtraWithName builds Message.Extra from unknown and preserves any
+// non-empty RawName token under "name" for non-function message roles.
+func messageExtraWithName(unknown map[string]jsontext.Value, rawName jsontext.Value) ir.Extra {
+	trimmedName := bytes.TrimSpace(rawName)
+	if len(trimmedName) == 0 {
+		return toExtra(unknown)
+	}
+	merged := insertRawMember(cloneValueMap(unknown), "name", trimmedName)
+	return toExtra(merged)
+}
+
+// cloneValueMap returns a shallow map copy of src, or nil when src is empty.
+func cloneValueMap(src map[string]jsontext.Value) map[string]jsontext.Value {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]jsontext.Value, len(src))
+	maps.Copy(out, src)
+	return out
+}
+
+// insertRawMember stores a compacted copy of raw under key in dst, allocating dst when nil.
+func insertRawMember(dst map[string]jsontext.Value, key string, raw jsontext.Value) map[string]jsontext.Value {
+	if dst == nil {
+		dst = make(map[string]jsontext.Value, 1)
+	}
+	dst[key] = compactRawJSON(raw)
+	return dst
+}
+
+// decodeStandardRoleMessage decodes a system, developer, or user
+// wireInboundMessage into ir.Message. Absent, null, or empty scalar content
+// normalizes to an empty non-nil Parts slice.
+func decodeStandardRoleMessage(role ir.Role, m wireInboundMessage) (ir.Message, error) {
 	parts, err := decodeMessageContentParts(m.Content, role)
 	if err != nil {
 		return ir.Message{}, err
@@ -526,18 +621,18 @@ func decodeStandardRoleMessage(role ir.Role, m wireMessage) (ir.Message, error) 
 	return ir.Message{
 		Role:  role,
 		Parts: parts,
-		Extra: toExtra(m.Unknown),
+		Extra: messageExtraWithName(m.Unknown, m.RawName),
 	}, nil
 }
 
-// decodeAssistantMessage decodes an assistant wireMessage into canonical IR part
-// order: reasoning first, followed by visible text/media/opaque content,
+// decodeAssistantMessage decodes an assistant wireInboundMessage into canonical
+// IR part order: reasoning first, followed by visible text/media/opaque content,
 // refusal, and tool calls.
 //
 // Legacy assistant function_call fields lack wire call IDs, so decodeAssistantMessage
 // hashes the message index, function name, and decoded arguments into a stable
 // CallID and records the latest ID per function name in legacyCallIDs.
-func decodeAssistantMessage(msgIdx int, m wireMessage, legacyCallIDs map[string]string) (ir.Message, error) {
+func decodeAssistantMessage(msgIdx int, m wireInboundMessage, legacyCallIDs map[string]string) (ir.Message, error) {
 	parts := make([]ir.Part, 0, 2+len(m.ToolCalls))
 
 	reasoningText := selectMessageReasoning(m.ReasoningContent, m.Reasoning)
@@ -550,8 +645,7 @@ func decodeAssistantMessage(msgIdx int, m wireMessage, legacyCallIDs map[string]
 		})
 	}
 
-	hasCallsOrRefusal := len(m.ToolCalls) > 0 || m.FunctionCall != nil || m.Refusal != ""
-	contentParts, err := decodeAssistantContentParts(m.Content, m.Annotations, hasCallsOrRefusal)
+	contentParts, err := decodeAssistantContentParts(m.Content, m.Annotations)
 	if err != nil {
 		return ir.Message{}, err
 	}
@@ -606,14 +700,14 @@ func decodeAssistantMessage(msgIdx int, m wireMessage, legacyCallIDs map[string]
 	return ir.Message{
 		Role:  ir.RoleAssistant,
 		Parts: parts,
-		Extra: toExtra(m.Unknown),
+		Extra: messageExtraWithName(m.Unknown, m.RawName),
 	}, nil
 }
 
 // decodeAssistantContentParts parses scalar or array content on an assistant turn.
-// Empty string content alongside tool_calls or refusal omits a redundant empty
-// text part so tool-only and refusal-only turns normalize identically to null.
-func decodeAssistantContentParts(raw jsontext.Value, msgAnns []wireAnnotation, hasCallsOrRefusal bool) ([]ir.Part, error) {
+// Empty scalar content without annotations omits a redundant empty text part so
+// empty, tool-only, and refusal-only turns normalize identically to null.
+func decodeAssistantContentParts(raw jsontext.Value, msgAnns []wireAnnotation) ([]ir.Part, error) {
 	trimmed := bytes.TrimSpace(raw)
 	anns := decodeWireAnnotations(msgAnns)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -627,9 +721,9 @@ func decodeAssistantContentParts(raw jsontext.Value, msgAnns []wireAnnotation, h
 		if err := unmarshalJSONValue(trimmed, &s); err != nil {
 			return nil, fmt.Errorf("decode assistant content string: %w", err)
 		}
-		// Drop empty scalar content on tool-calling or refusal turns so content:""
-		// and content:null normalize to identical IR assistant messages.
-		if s == "" && len(anns) == 0 && hasCallsOrRefusal {
+		// Drop empty scalar content when no annotations exist so content:"" and
+		// content:null normalize to identical IR assistant messages.
+		if s == "" && len(anns) == 0 {
 			return nil, nil
 		}
 		return []ir.Part{{
@@ -660,8 +754,9 @@ func decodeAssistantContentParts(raw jsontext.Value, msgAnns []wireAnnotation, h
 
 // decodeToolResultMessage converts a role="tool" or legacy role="function"
 // message into a dedicated ir.RoleTool turn containing one PartToolResult.
-// Structured two-key error JSON strings unpack into ToolResult.IsError=true.
-func decodeToolResultMessage(callID string, m wireMessage) (ir.Message, error) {
+// Structured two-key error JSON strings unpack into ToolResult.IsError=true,
+// and preserveName retains RawName in Message.Extra for role="tool" messages.
+func decodeToolResultMessage(callID string, m wireInboundMessage, preserveName bool) (ir.Message, error) {
 	trimmed := bytes.TrimSpace(m.Content)
 	var resultParts []ir.Part
 	var isError bool
@@ -692,6 +787,10 @@ func decodeToolResultMessage(callID string, m wireMessage) (ir.Message, error) {
 		return ir.Message{}, errors.New("tool content must be string, array, or null")
 	}
 
+	extra := toExtra(m.Unknown)
+	if preserveName {
+		extra = messageExtraWithName(m.Unknown, m.RawName)
+	}
 	return ir.Message{
 		Role: ir.RoleTool,
 		Parts: []ir.Part{{
@@ -702,7 +801,7 @@ func decodeToolResultMessage(callID string, m wireMessage) (ir.Message, error) {
 				IsError: isError,
 			},
 		}},
-		Extra: toExtra(m.Unknown),
+		Extra: extra,
 	}, nil
 }
 
@@ -727,8 +826,8 @@ func unpackToolErrorJSON(s string) (string, bool) {
 }
 
 // decodeMessageContentParts parses scalar string, part-array, or null content
-// on system, developer, or user messages into ordered ir.Part elements. Absent
-// or null content returns (nil, nil), whereas non-string/non-array JSON fails.
+// on system, developer, or user messages into ordered ir.Part elements. Absent,
+// null, or empty scalar strings return (nil, nil), whereas non-string/non-array JSON fails.
 func decodeMessageContentParts(raw jsontext.Value, role ir.Role) ([]ir.Part, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -738,6 +837,9 @@ func decodeMessageContentParts(raw jsontext.Value, role ir.Role) ([]ir.Part, err
 		var s string
 		if err := unmarshalJSONValue(trimmed, &s); err != nil {
 			return nil, fmt.Errorf("decode %s content string: %w", role, err)
+		}
+		if s == "" {
+			return nil, nil
 		}
 		return []ir.Part{{Kind: ir.PartText, Text: s}}, nil
 	}
@@ -890,12 +992,16 @@ func decodeImageURLPart(raw jsontext.Value) (*ir.Media, error) {
 }
 
 // decodeInputAudioPart converts a Chat input_audio object into an ir.Media
-// audio value. Missing objects or empty base64 payloads return an error.
+// audio value. Missing objects, empty base64 payloads, or non-audio MIME formats
+// return an error.
 func decodeInputAudioPart(audio *wireInputAudio) (*ir.Media, error) {
 	if audio == nil || strings.TrimSpace(audio.Data) == "" {
 		return nil, errors.New("input_audio requires non-empty base64 data")
 	}
-	mime := audioFormatToMIME(audio.Format)
+	mime, err := audioFormatToMIME(audio.Format)
+	if err != nil {
+		return nil, err
+	}
 	return &ir.Media{
 		Type:   ir.MediaAudio,
 		MIME:   mime,
@@ -904,20 +1010,24 @@ func decodeInputAudioPart(audio *wireInputAudio) (*ir.Media, error) {
 	}, nil
 }
 
-// audioFormatToMIME normalizes a Chat input_audio format label into a MIME type.
-// Blank labels default to "audio/wav", while existing "type/sub" strings pass through.
-func audioFormatToMIME(format string) string {
+// audioFormatToMIME normalizes a Chat input_audio format label into a canonical
+// audio MIME type. Blank or wave labels map to "audio/wav", mpeg labels map to
+// "audio/mp3", and slash-containing strings outside "audio/*" return an error.
+func audioFormatToMIME(format string) (string, error) {
 	f := strings.ToLower(strings.TrimSpace(format))
+	if after, ok := strings.CutPrefix(f, "audio/"); ok {
+		f = strings.TrimSpace(after)
+	}
+	if strings.Contains(f, "/") {
+		return "", fmt.Errorf("invalid input_audio format %q", format)
+	}
 	switch f {
-	case "", "wav":
-		return "audio/wav"
-	case "mp3":
-		return "audio/mp3"
+	case "", "wav", "x-wav", "wave":
+		return "audio/wav", nil
+	case "mp3", "mpeg":
+		return "audio/mp3", nil
 	default:
-		if strings.Contains(f, "/") {
-			return f
-		}
-		return "audio/" + f
+		return "audio/" + f, nil
 	}
 }
 

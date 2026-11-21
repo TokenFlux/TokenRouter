@@ -32,7 +32,7 @@ type wireUsageWrite struct {
 	CompletionTokensDetails *wireCompletionTokensDetailsWrite `json:"completion_tokens_details,omitzero"` // reasoning, audio, and prediction details
 }
 
-// wirePromptTokensDetailsWrite serializes prompt_tokens_details on Chat responses.
+// wirePromptTokensDetailsWrite serializes cached, cache-write, audio, and image sub-counters inside prompt_tokens_details.
 type wirePromptTokensDetailsWrite struct {
 	CachedTokens     int64 `json:"cached_tokens"`               // prompt tokens served from cache
 	CacheWriteTokens int64 `json:"cache_write_tokens,omitzero"` // prompt tokens written to cache
@@ -40,7 +40,7 @@ type wirePromptTokensDetailsWrite struct {
 	ImageTokens      int64 `json:"image_tokens,omitzero"`       // prompt image input tokens
 }
 
-// wireCompletionTokensDetailsWrite serializes completion_tokens_details on Chat responses.
+// wireCompletionTokensDetailsWrite serializes reasoning, audio, image, and prediction sub-counters inside completion_tokens_details.
 type wireCompletionTokensDetailsWrite struct {
 	ReasoningTokens          int64 `json:"reasoning_tokens"`                    // reasoning tokens within completion
 	AudioTokens              int64 `json:"audio_tokens,omitzero"`               // generated audio output tokens

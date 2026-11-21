@@ -293,3 +293,124 @@ func TestEssenceCrossStageIndicesAndConsecutiveDrops(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+// TestVerifyEssenceRelocatedToolMediaMarkerAndOutputDescription verifies that
+// LossMediaRelocated strips synthetic Chat role="tool" relocation markers on
+// both text-plus-media and media-only tool results. Approximating OutputFormat
+// descriptions must also reconcile cleanly via LossOutputFormatApproximated.
+func TestVerifyEssenceRelocatedToolMediaMarkerAndOutputDescription(t *testing.T) {
+	imgPart := ir.EssencePart{
+		Kind: ir.PartMedia,
+		Media: &ir.EssenceMedia{
+			Type:        ir.MediaImage,
+			MIME:        "image/png",
+			Source:      ir.MediaSourceBase64,
+			ContentHash: "png_hash_1",
+		},
+	}
+	src := ir.EssenceDoc{
+		Output: &ir.EssenceOutputFormat{
+			Kind:        "json_schema",
+			Name:        "report",
+			Description: "Detailed report",
+			SchemaHash:  "sch_1",
+		},
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{Kind: ir.PartToolCall, Call: &ir.EssenceToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "snap"}, Arguments: "{}"}},
+					{Kind: ir.PartToolCall, Call: &ir.EssenceToolCall{CallID: "c2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "raw"}, Arguments: "{}"}},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{{
+					Kind: ir.PartToolResult,
+					Result: &ir.EssenceToolResult{
+						CallID: "c1",
+						Content: []ir.EssencePart{
+							{Kind: ir.PartText, Text: "Captured chart."},
+							imgPart,
+						},
+					},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{{
+					Kind: ir.PartToolResult,
+					Result: &ir.EssenceToolResult{
+						CallID:  "c2",
+						Content: []ir.EssencePart{imgPart},
+					},
+				}},
+			},
+		},
+	}
+
+	dst := ir.EssenceDoc{
+		Output: &ir.EssenceOutputFormat{
+			Kind:       "json_schema",
+			Name:       "report",
+			SchemaHash: "sch_1",
+		},
+		Messages: []ir.EssenceMessage{
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.EssencePart{
+					{Kind: ir.PartToolCall, Call: &ir.EssenceToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "snap"}, Arguments: "{}"}},
+					{Kind: ir.PartToolCall, Call: &ir.EssenceToolCall{CallID: "c2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "raw"}, Arguments: "{}"}},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{{
+					Kind: ir.PartToolResult,
+					Result: &ir.EssenceToolResult{
+						CallID: "c1",
+						Content: []ir.EssencePart{
+							{Kind: ir.PartText, Text: "Captured chart.\n" + relocatedToolMediaMarker},
+						},
+					},
+				}},
+			},
+			{
+				Role: ir.RoleUser,
+				Parts: []ir.EssencePart{
+					{Kind: ir.PartText, Text: "[Tool output media for call c1]"},
+					imgPart,
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.EssencePart{{
+					Kind: ir.PartToolResult,
+					Result: &ir.EssenceToolResult{
+						CallID: "c2",
+						Content: []ir.EssencePart{
+							{Kind: ir.PartText, Text: relocatedToolMediaMarker},
+						},
+					},
+				}},
+			},
+			{
+				Role: ir.RoleUser,
+				Parts: []ir.EssencePart{
+					{Kind: ir.PartText, Text: "[Tool output media for call c2]"},
+					imgPart,
+				},
+			},
+		},
+	}
+
+	losses := []ir.Loss{
+		{Kind: ir.LossOutputFormatApproximated, Path: "output", Detail: "description"},
+		{Kind: ir.LossMediaRelocated, Path: "messages[1].parts[0]"},
+		{Kind: ir.LossMediaRelocated, Path: "messages[2].parts[0]"},
+	}
+
+	diffs, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+}

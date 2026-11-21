@@ -292,11 +292,12 @@ type ReasoningConfig struct {
 
 // OutputFormat specifies structured response formatting and text verbosity.
 type OutputFormat struct {
-	Kind      string         `json:"kind,omitzero"`      // "", text, json_object, or json_schema
-	Name      string         `json:"name,omitzero"`      // JSON schema name
-	Schema    jsontext.Value `json:"schema,omitzero"`    // raw JSON schema definition
-	Strict    *bool          `json:"strict,omitzero"`    // strict schema enforcement flag
-	Verbosity string         `json:"verbosity,omitzero"` // text verbosity preference
+	Kind        string         `json:"kind,omitzero"`        // "", text, json_object, or json_schema
+	Name        string         `json:"name,omitzero"`        // JSON schema name
+	Description string         `json:"description,omitzero"` // optional JSON schema description
+	Schema      jsontext.Value `json:"schema,omitzero"`      // raw JSON schema definition
+	Strict      *bool          `json:"strict,omitzero"`      // strict schema enforcement flag
+	Verbosity   string         `json:"verbosity,omitzero"`   // text verbosity preference
 }
 
 // IsZero reports whether e carries no unmodeled JSON object members. Returning

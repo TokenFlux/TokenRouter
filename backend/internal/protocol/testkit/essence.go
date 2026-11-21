@@ -31,6 +31,10 @@ const (
 	approximatedHashSentinel = "<approximated_schema>"
 	loweredToolSentinel      = "<lowered_tool>"
 	loweredArgsSentinel      = "<lowered_arguments>"
+
+	// relocatedToolMediaMarker matches the synthetic placeholder written onto Chat
+	// role="tool" messages when tool-result media moves to a following user message.
+	relocatedToolMediaMarker = "[Tool output media moved to the following user message]"
 )
 
 // lossDispatch maps each supported ir.LossKind constant to the phase-one
@@ -829,6 +833,11 @@ func recordOutputFormatApproximated(doc *trackedDoc, loss ir.Loss) error {
 		if *doc.output == (ir.EssenceOutputFormat{}) {
 			doc.output = nil
 		}
+	case "description":
+		doc.output.Description = ""
+		if *doc.output == (ir.EssenceOutputFormat{}) {
+			doc.output = nil
+		}
 	case "strict":
 		doc.output.Strict = nil
 	default:
@@ -866,7 +875,7 @@ func recordIDRewritten(doc *trackedDoc, loss ir.Loss) error {
 	if err != nil {
 		return err
 	}
-	steps = trimTrailingFieldSteps(steps, "id", "call_id")
+	steps = trimTrailingFieldSteps(steps, "id", "call_id", "call", "result")
 	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
 		idx := steps[0].index
 		if idx >= len(doc.messages) {
@@ -1027,13 +1036,15 @@ func alignSurvivingTools(tools []trackedTool, dst *ir.EssenceDoc, hasDst bool) (
 // tool_result media attachments into the immediately following user turn.
 func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst bool) []materializedMsg {
 	type pendingMsg struct {
-		msg        materializedMsg // compacted turn before media relocation
-		movedMedia []trackedPart   // media parts extracted from tool_result content
+		msg              materializedMsg // compacted turn before media relocation
+		movedMedia       []trackedPart   // media parts extracted from tool_result content
+		relocatedCallIDs []string        // CallIDs whose tool_result media moved out
 	}
 	var stage []pendingMsg
 	for _, m := range msgs {
 		var liveParts []trackedPart
 		var moved []trackedPart
+		var relocatedCallIDs []string
 		for _, tp := range m.parts {
 			if tp.dropped {
 				continue
@@ -1041,15 +1052,20 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			copied := tp
 			if copied.part.Result != nil {
 				var keptContent []ir.EssencePart
+				sawMoved := false
 				for _, child := range copied.nestedContent {
 					if child.dropped {
 						continue
 					}
 					if copied.relocateMedia && child.part.Kind == ir.PartMedia {
 						moved = append(moved, trackedPart{part: child.part})
+						sawMoved = true
 						continue
 					}
 					keptContent = append(keptContent, child.part)
+				}
+				if sawMoved && copied.part.Result.CallID != "" {
+					relocatedCallIDs = append(relocatedCallIDs, copied.part.Result.CallID)
 				}
 				resCopy := *copied.part.Result
 				resCopy.Content = keptContent
@@ -1069,7 +1085,8 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 				idRewritten:    m.idRewritten,
 				partsReordered: m.partsReordered,
 			},
-			movedMedia: moved,
+			movedMedia:       moved,
+			relocatedCallIDs: relocatedCallIDs,
 		})
 	}
 
@@ -1083,7 +1100,7 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			continue
 		}
 		if hasDst {
-			stripRelocatedMediaAttributionOnDst(dst, unwrapTrackedParts(cur.movedMedia))
+			stripRelocatedMediaAttributionOnDst(dst, unwrapTrackedParts(cur.movedMedia), cur.relocatedCallIDs)
 		}
 		if i+1 < len(stage) && stage[i+1].msg.role == ir.RoleUser {
 			stage[i+1].msg.parts = append(slices.Clone(cur.movedMedia), stage[i+1].msg.parts...)
@@ -1204,6 +1221,10 @@ func alignPartSlice(parts []trackedPart, allMsgs []materializedMsg, allRoot []tr
 			dPart = findNthPartOfKind(dstParts, origKind, ord)
 		}
 
+		if tp.relocateMedia && hasDst && dPart != nil && dPart.Result != nil {
+			stripRelocatedMediaMarkerOnResult(dPart.Result)
+		}
+
 		if tp.toolLowered {
 			if tp.part.Call != nil {
 				tp.part.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
@@ -1239,6 +1260,7 @@ func alignPartSlice(parts []trackedPart, allMsgs []materializedMsg, allRoot []tr
 			switch {
 			case tp.part.Call != nil:
 				oldSrcID := tp.part.Call.CallID
+				tp.part.Call.CallID = sentinel
 				rewriteCallIDInMaterialized(allMsgs, allRoot, oldSrcID, sentinel)
 				if hasDst {
 					if dPart == nil || dPart.Call == nil || dPart.Call.CallID == "" {
@@ -1326,17 +1348,30 @@ func rewriteCallIDAcrossDoc(doc *ir.EssenceDoc, oldID, newID string) {
 	}
 }
 
-// stripRelocatedMediaAttributionOnDst removes synthetic "[Tool output image...]"
-// attribution text parts adjacent to relocated media hashes on dst. Only user
-// turns containing at least one relocated media ContentHash are modified.
-func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssencePart) {
+// stripRelocatedMediaAttributionOnDst removes synthetic "[Tool output media...]"
+// attribution text parts adjacent to relocated media hashes on dst user turns
+// and strips relocatedToolMediaMarker from correlated dst RoleTool results.
+func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssencePart, relocatedCallIDs []string) {
 	hashes := make(map[string]bool, len(moved))
 	for _, m := range moved {
 		if m.Media != nil && m.Media.ContentHash != "" {
 			hashes[m.Media.ContentHash] = true
 		}
 	}
+	callIDSet := make(map[string]bool, len(relocatedCallIDs))
+	for _, cid := range relocatedCallIDs {
+		callIDSet[cid] = true
+	}
 	for mIdx := range dst.Messages {
+		if dst.Messages[mIdx].Role == ir.RoleTool && len(callIDSet) > 0 {
+			for pIdx := range dst.Messages[mIdx].Parts {
+				res := dst.Messages[mIdx].Parts[pIdx].Result
+				if res != nil && callIDSet[res.CallID] {
+					stripRelocatedMediaMarkerOnResult(res)
+				}
+			}
+			continue
+		}
 		if dst.Messages[mIdx].Role != ir.RoleUser {
 			continue
 		}
@@ -1358,6 +1393,33 @@ func stripRelocatedMediaAttributionOnDst(dst *ir.EssenceDoc, moved []ir.EssenceP
 			filtered = append(filtered, p)
 		}
 		dst.Messages[mIdx].Parts = filtered
+	}
+}
+
+// stripRelocatedMediaMarkerOnResult removes standalone or newline-appended
+// relocatedToolMediaMarker strings from res.Content so relocated tool results
+// reconcile against source ToolResult text parts.
+func stripRelocatedMediaMarkerOnResult(res *ir.EssenceToolResult) {
+	if res == nil || len(res.Content) == 0 {
+		return
+	}
+	suffix := "\n" + relocatedToolMediaMarker
+	filtered := make([]ir.EssencePart, 0, len(res.Content))
+	for _, p := range res.Content {
+		if p.Kind == ir.PartText {
+			if p.Text == relocatedToolMediaMarker {
+				continue
+			}
+			if after, ok := strings.CutSuffix(p.Text, suffix); ok {
+				p.Text = after
+			}
+		}
+		filtered = append(filtered, p)
+	}
+	if len(filtered) == 0 {
+		res.Content = nil
+	} else {
+		res.Content = filtered
 	}
 }
 
