@@ -1,0 +1,131 @@
+{
+  "model": "gpt-5",
+  "messages": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "Find the incident pager tools, check sev1 incidents, then search for slack notification tools and check sev2 incidents."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "parts": [
+        {
+          "kind": "tool_call",
+          "id": "tsc_pager_1",
+          "call": {
+            "call_id": "call_search_1",
+            "tool": {
+              "kind": "client_search",
+              "name": ""
+            },
+            "arguments": "{\"query\":\"incident pager\",\"limit\":5}"
+          },
+          "extra": {
+            "origin": "openai_responses",
+            "members": {
+              "execution": "client",
+              "status": "completed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "parts": [
+        {
+          "kind": "tool_result",
+          "id": "tso_pager_1",
+          "result": {
+            "call_id": "call_search_1",
+            "tool": {
+              "kind": "client_search",
+              "name": ""
+            },
+            "content": [
+              {
+                "kind": "text",
+                "text": "[{\"type\":\"namespace\",\"name\":\"pager\",\"description\":\"Incident paging connector.\",\"tools\":[{\"type\":\"function\",\"name\":\"list_incidents\",\"description\":\"List active incidents filtered by severity.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"severity\":{\"type\":\"string\"}},\"required\":[\"severity\"]},\"strict\":false}]}]"
+              }
+            ]
+          },
+          "extra": {
+            "origin": "openai_responses",
+            "members": {
+              "execution": "client",
+              "status": "completed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "parts": [
+        {
+          "kind": "tool_call",
+          "id": "fc_inc_1",
+          "call": {
+            "call_id": "call_inc_1",
+            "tool": {
+              "kind": "function",
+              "namespace": "pager",
+              "name": "list_incidents"
+            },
+            "arguments": "{\"severity\":\"sev1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "parts": [
+        {
+          "kind": "tool_result",
+          "result": {
+            "call_id": "call_inc_1",
+            "content": [
+              {
+                "kind": "text",
+                "text": "{\"incidents\":[{\"id\":\"INC-402\",\"service\":\"payments\"}]}"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "kind": "client_search",
+      "name": ""
+    },
+    {
+      "kind": "function",
+      "name": "read_file",
+      "description": "Read a local file.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "strict": false,
+      "defer_loading": true
+    }
+  ],
+  "tool_choice": {
+    "mode": "auto"
+  },
+  "parallel_tool_calls": true,
+  "max_output_tokens": 512
+}

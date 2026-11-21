@@ -414,3 +414,72 @@ func TestVerifyEssenceRelocatedToolMediaMarkerAndOutputDescription(t *testing.T)
 	require.NoError(t, err)
 	require.Empty(t, diffs, FormatJSONDiff(diffs))
 }
+
+// TestVerifyEssenceSeparatesPartIDFromCallIDOnToolParts checks that reporting
+// LossIDRewritten at ".id" versus ".call_id" on tool_call and tool_result parts
+// normalizes Part.ID independently of CallID. Synthesizing a Responses item ID
+// while keeping CallID intact, or rewriting both fields together, must pass
+// VerifyEssence without masking an unreported CallID change.
+func TestVerifyEssenceSeparatesPartIDFromCallIDOnToolParts(t *testing.T) {
+	src := ir.EssenceDoc{
+		Parts: []ir.EssencePart{
+			{
+				Kind: ir.PartToolCall,
+				ID:   "",
+				Call: &ir.EssenceToolCall{
+					CallID:    "call_kept",
+					Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "ping"},
+					Arguments: "{}",
+				},
+			},
+			{
+				Kind: ir.PartToolCall,
+				ID:   "",
+				Call: &ir.EssenceToolCall{
+					CallID:    "",
+					Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "pong"},
+					Arguments: "{}",
+				},
+			},
+		},
+	}
+	dst := ir.EssenceDoc{
+		Parts: []ir.EssencePart{
+			{
+				Kind: ir.PartToolCall,
+				ID:   "fc_synth_0",
+				Call: &ir.EssenceToolCall{
+					CallID:    "call_kept",
+					Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "ping"},
+					Arguments: "{}",
+				},
+			},
+			{
+				Kind: ir.PartToolCall,
+				ID:   "fc_synth_1",
+				Call: &ir.EssenceToolCall{
+					CallID:    "call_synth_1",
+					Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "pong"},
+					Arguments: "{}",
+				},
+			},
+		},
+	}
+
+	losses := []ir.Loss{
+		{Kind: ir.LossIDRewritten, Path: "parts[0].id"},
+		{Kind: ir.LossIDRewritten, Path: "parts[1].id"},
+		{Kind: ir.LossIDRewritten, Path: "parts[1].call_id"},
+	}
+	diffs, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+
+	// Mutating CallID when only ".id" was reported must still be flagged.
+	tampered, err := cloneEssenceDoc(dst)
+	require.NoError(t, err)
+	tampered.Parts[0].Call.CallID = "call_silently_changed"
+	diffs, err = VerifyEssence(src, tampered, losses)
+	require.NoError(t, err)
+	require.NotEmpty(t, diffs)
+}

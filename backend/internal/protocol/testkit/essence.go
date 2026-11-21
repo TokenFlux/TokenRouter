@@ -54,14 +54,15 @@ type irPathStep struct {
 // trackedPart wraps an ir.EssencePart with tombstone and deferred alignment flags
 // so sibling indices stay fixed throughout phase-one loss recording.
 type trackedPart struct {
-	part          ir.EssencePart // current normalized part state
-	nestedContent []trackedPart  // tracked Result.Content slots for tool_result parts
-	dropped       bool           // true when a loss omitted this part
-	inlined       bool           // true after reasoning_text_inlined converted this part
-	toolLowered   bool           // true when tool_lowered targeted this call or result
-	wasCustom     bool           // true when a lowered call originated as ToolCustom
-	idRewritten   bool           // true when id_rewritten targeted this part or call
-	relocateMedia bool           // true when media_relocated targeted this tool_result
+	part            ir.EssencePart // current normalized part state
+	nestedContent   []trackedPart  // tracked Result.Content slots for tool_result parts
+	dropped         bool           // true when a loss omitted this part
+	inlined         bool           // true after reasoning_text_inlined converted this part
+	toolLowered     bool           // true when tool_lowered targeted this call or result
+	wasCustom       bool           // true when a lowered call originated as ToolCustom
+	partIDRewritten bool           // true when id_rewritten targeted Part.ID
+	callIDRewritten bool           // true when id_rewritten targeted CallID on call or result
+	relocateMedia   bool           // true when media_relocated targeted this tool_result
 }
 
 // trackedMsg wraps an ir.EssenceMessage with fixed part slots and turn-level flags.
@@ -868,12 +869,17 @@ func recordCandidateCountIgnored(doc *trackedDoc, _ ir.Loss) error {
 }
 
 // recordIDRewritten flags a message or part slot for identifier normalization.
-// Phase two rewrites its wire ID or CallID to a distinct paired sentinel across
-// source and target turns.
+// Phase two rewrites its wire Part.ID or tool CallID to a distinct paired
+// sentinel across source and target turns, distinguishing ".id" from ".call_id"
+// when a tool_call or tool_result carries both identifiers.
 func recordIDRewritten(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
+	}
+	var leafField string
+	if len(steps) > 0 && !steps[len(steps)-1].hasIndex {
+		leafField = steps[len(steps)-1].field
 	}
 	steps = trimTrailingFieldSteps(steps, "id", "call_id", "call", "result")
 	if len(steps) == 1 && steps[0].field == "messages" && steps[0].hasIndex {
@@ -888,7 +894,18 @@ func recordIDRewritten(doc *trackedDoc, loss ir.Loss) error {
 	if err != nil {
 		return err
 	}
-	tp.idRewritten = true
+	switch leafField {
+	case "id":
+		tp.partIDRewritten = true
+	case "call_id":
+		tp.callIDRewritten = true
+	default:
+		if tp.part.Call != nil || tp.part.Result != nil {
+			tp.callIDRewritten = true
+		} else {
+			tp.partIDRewritten = true
+		}
+	}
 	return nil
 }
 
@@ -1039,8 +1056,10 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 		msg              materializedMsg // compacted turn before media relocation
 		movedMedia       []trackedPart   // media parts extracted from tool_result content
 		relocatedCallIDs []string        // CallIDs whose tool_result media moved out
+		hadDroppedBefore bool            // whether an entire preceding turn was tombstoned
 	}
 	var stage []pendingMsg
+	sawDroppedTurn := false
 	for _, m := range msgs {
 		var liveParts []trackedPart
 		var moved []trackedPart
@@ -1074,6 +1093,7 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			liveParts = append(liveParts, copied)
 		}
 		if len(liveParts) == 0 && len(moved) == 0 {
+			sawDroppedTurn = true
 			continue
 		}
 		stage = append(stage, pendingMsg{
@@ -1087,14 +1107,18 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			},
 			movedMedia:       moved,
 			relocatedCallIDs: relocatedCallIDs,
+			hadDroppedBefore: sawDroppedTurn,
 		})
+		sawDroppedTurn = false
 	}
 
 	var out []materializedMsg
+	var hadGapBefore []bool
 	for i := range stage {
 		cur := stage[i]
 		if len(cur.msg.parts) > 0 {
 			out = append(out, cur.msg)
+			hadGapBefore = append(hadGapBefore, cur.hadDroppedBefore)
 		}
 		if len(cur.movedMedia) == 0 {
 			continue
@@ -1109,7 +1133,27 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 				role:  ir.RoleUser,
 				parts: cur.movedMedia,
 			})
+			hadGapBefore = append(hadGapBefore, false)
 		}
+	}
+
+	// Protocols that flatten or merge adjacent turns (Responses, Messages, Gemini)
+	// coalesce two metadata-free same-role turns when an intervening turn was
+	// completely tombstoned by pairing repair or unsupported-part drops.
+	if hasDst && len(out) > len(dst.Messages) {
+		coalesced := make([]materializedMsg, 0, len(out))
+		for i, m := range out {
+			if len(coalesced) > 0 && hadGapBefore[i] && len(coalesced)+(len(out)-i) > len(dst.Messages) {
+				prev := &coalesced[len(coalesced)-1]
+				if prev.role == m.role && prev.id == "" && m.id == "" && !prev.hasExtra && !m.hasExtra {
+					prev.parts = append(prev.parts, m.parts...)
+					prev.partsReordered = prev.partsReordered || m.partsReordered
+					continue
+				}
+			}
+			coalesced = append(coalesced, m)
+		}
+		out = coalesced
 	}
 	return out
 }
@@ -1193,7 +1237,7 @@ func alignSurvivingMessagesAndParts(msgs []materializedMsg, rootParts []trackedP
 		if hasDst && mIdx < len(dst.Messages) {
 			dstParts = dst.Messages[mIdx].Parts
 		}
-		if err := alignPartSlice(msgs[mIdx].parts, msgs, rootParts, dstParts, dst, hasDst, nextID); err != nil {
+		if err := alignPartSlice(msgs[mIdx].parts, mIdx, msgs, rootParts, dstParts, dst, hasDst, nextID); err != nil {
 			return fmt.Errorf("messages[%d]: %w", mIdx, err)
 		}
 	}
@@ -1202,13 +1246,13 @@ func alignSurvivingMessagesAndParts(msgs []materializedMsg, rootParts []trackedP
 	if hasDst {
 		dstRoot = dst.Parts
 	}
-	return alignPartSlice(rootParts, msgs, rootParts, dstRoot, dst, hasDst, nextID)
+	return alignPartSlice(rootParts, -1, msgs, rootParts, dstRoot, dst, hasDst, nextID)
 }
 
 // alignPartSlice applies toolLowered and idRewritten flags across one part
 // slice. Per-kind ordinals locate counterparts inside dstParts even when target
 // legalization reordered parts across kinds.
-func alignPartSlice(parts []trackedPart, allMsgs []materializedMsg, allRoot []trackedPart, dstParts []ir.EssencePart, dst *ir.EssenceDoc, hasDst bool, nextID *int) error {
+func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMsg, allRoot []trackedPart, dstParts []ir.EssencePart, dst *ir.EssenceDoc, hasDst bool, nextID *int) error {
 	kindOrdinals := make(map[ir.PartKind]int)
 	for pIdx := range parts {
 		tp := &parts[pIdx]
@@ -1232,7 +1276,7 @@ func alignPartSlice(parts []trackedPart, allMsgs []materializedMsg, allRoot []tr
 					tp.part.Call.Arguments = loweredArgsSentinel
 				}
 			}
-			if tp.part.Result != nil && tp.part.Result.Tool.Name != "" {
+			if tp.part.Result != nil && (tp.part.Result.Tool.Kind != "" || tp.part.Result.Tool.Name != "") {
 				tp.part.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
 			}
 			if hasDst {
@@ -1248,25 +1292,34 @@ func alignPartSlice(parts []trackedPart, allMsgs []materializedMsg, allRoot []tr
 						dPart.Call.Arguments = loweredArgsSentinel
 					}
 				}
-				if dPart.Result != nil && dPart.Result.Tool.Name != "" {
+				if dPart.Result != nil && (dPart.Result.Tool.Kind != "" || dPart.Result.Tool.Name != "") {
 					dPart.Result.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: loweredToolSentinel}
 				}
 			}
 		}
 
-		if tp.idRewritten {
+		if tp.partIDRewritten {
+			sentinel := fmt.Sprintf("<rewritten_part_id_%d>", *nextID)
+			*nextID++
+			tp.part.ID = sentinel
+			if hasDst && dPart != nil {
+				dPart.ID = sentinel
+			}
+		}
+
+		if tp.callIDRewritten {
 			sentinel := fmt.Sprintf("<rewritten_id_%d>", *nextID)
 			*nextID++
 			switch {
 			case tp.part.Call != nil:
 				oldSrcID := tp.part.Call.CallID
 				tp.part.Call.CallID = sentinel
-				rewriteCallIDInMaterialized(allMsgs, allRoot, oldSrcID, sentinel)
+				rewriteCallIDInMaterialized(allMsgs, curMsgIdx, pIdx, oldSrcID, sentinel)
 				if hasDst {
 					if dPart == nil || dPart.Call == nil || dPart.Call.CallID == "" {
 						return fmt.Errorf("target call (ordinal %d) missing rewritten call_id", ord)
 					}
-					rewriteCallIDAcrossDoc(dst, dPart.Call.CallID, sentinel)
+					rewriteCallIDAcrossDoc(dst, curMsgIdx, dPart.Call.CallID, sentinel)
 				}
 			case tp.part.Result != nil:
 				tp.part.Result.CallID = sentinel
@@ -1299,51 +1352,59 @@ func findNthPartOfKind(parts []ir.EssencePart, wantKind ir.PartKind, ordinal int
 	return nil
 }
 
-// rewriteCallIDInMaterialized replaces matching tool CallIDs and correlated
-// Result CallIDs across materialized source turns and root response parts.
-func rewriteCallIDInMaterialized(msgs []materializedMsg, rootParts []trackedPart, oldID, newID string) {
-	if oldID == "" {
+// rewriteCallIDInMaterialized replaces correlated Result CallIDs following the
+// call at (startMsg, startPart) until another call reuses oldID so multi-turn
+// call_id reuse never cross-wires distinct turn pairs.
+func rewriteCallIDInMaterialized(msgs []materializedMsg, startMsg, startPart int, oldID, newID string) {
+	if oldID == "" || startMsg < 0 {
 		return
 	}
-	for mIdx := range msgs {
-		for pIdx := range msgs[mIdx].parts {
+	for mIdx := startMsg; mIdx < len(msgs); mIdx++ {
+		pStart := 0
+		if mIdx == startMsg {
+			pStart = startPart + 1
+		}
+		for pIdx := pStart; pIdx < len(msgs[mIdx].parts); pIdx++ {
 			p := &msgs[mIdx].parts[pIdx].part
 			if p.Call != nil && p.Call.CallID == oldID {
-				p.Call.CallID = newID
+				return
 			}
 			if p.Result != nil && p.Result.CallID == oldID {
 				p.Result.CallID = newID
 			}
-		}
-	}
-	for pIdx := range rootParts {
-		p := &rootParts[pIdx].part
-		if p.Call != nil && p.Call.CallID == oldID {
-			p.Call.CallID = newID
 		}
 	}
 }
 
 // rewriteCallIDAcrossDoc replaces matching tool CallIDs and correlated Result
-// CallIDs across doc so call-to-result pairing stays intact after normalization.
-func rewriteCallIDAcrossDoc(doc *ir.EssenceDoc, oldID, newID string) {
+// CallIDs from startMsg onward until another call reuses oldID.
+func rewriteCallIDAcrossDoc(doc *ir.EssenceDoc, startMsg int, oldID, newID string) {
 	if oldID == "" {
 		return
 	}
-	for mIdx := range doc.Messages {
+	if startMsg < 0 {
+		for pIdx := range doc.Parts {
+			if doc.Parts[pIdx].Call != nil && doc.Parts[pIdx].Call.CallID == oldID {
+				doc.Parts[pIdx].Call.CallID = newID
+			}
+		}
+		return
+	}
+	sawTargetCall := false
+	for mIdx := startMsg; mIdx < len(doc.Messages); mIdx++ {
 		for pIdx := range doc.Messages[mIdx].Parts {
 			p := &doc.Messages[mIdx].Parts[pIdx]
 			if p.Call != nil && p.Call.CallID == oldID {
+				if sawTargetCall {
+					return
+				}
+				sawTargetCall = true
 				p.Call.CallID = newID
+				continue
 			}
 			if p.Result != nil && p.Result.CallID == oldID {
 				p.Result.CallID = newID
 			}
-		}
-	}
-	for pIdx := range doc.Parts {
-		if doc.Parts[pIdx].Call != nil && doc.Parts[pIdx].Call.CallID == oldID {
-			doc.Parts[pIdx].Call.CallID = newID
 		}
 	}
 }
