@@ -251,3 +251,73 @@ func TestAssertLegacyBaselineWriteAndVerify(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 693, embedded.Summary.Total)
 }
+
+// TestAssertLegacyGatewayBaselinePreservesSections reproduces sequential golden
+// updates from both protocol/bridge and internal/app against one shared
+// legacy_baseline.json file. It verifies that each writer preserves the sibling
+// section and that read mode rejects divergences in either section independently.
+func TestAssertLegacyGatewayBaselinePreservesSections(t *testing.T) {
+	dir := t.TempDir()
+	matrix := LegacyBaseline{
+		Version: 1,
+		Summary: LegacyBaselineSummary{Total: 1, Passed: 1},
+		Entries: []LegacyBaselineEntry{{
+			Route:    "chat_to_responses",
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Scenario: "text_basic",
+			Law:      "Q3",
+			Status:   BaselineStatusPass,
+		}},
+	}
+	gateway := LegacyGatewayBaseline{
+		Summary: LegacyBaselineSummary{Total: 2, Passed: 1, Failed: 1},
+		Entries: []LegacyBaselineEntry{
+			{
+				Route:    "messages_via_openai",
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Scenario: "text_basic",
+				Law:      "T5_STREAM",
+				Status:   BaselineStatusPass,
+			},
+			{
+				Route:    "messages_via_anthropic",
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Scenario: "reasoning_carrier_native",
+				Law:      "T5_STREAM",
+				Status:   BaselineStatusFail,
+				Rules:    []string{"unstripped_trc1_carrier"},
+				Reason:   "Legacy native passthrough forwards trc1: replay carrier envelopes without unwrapping or stripping.",
+			},
+		},
+	}
+
+	t.Setenv(GoldenUpdateEnv, "1")
+	AssertLegacyBaseline(t, dir, matrix)
+	AssertLegacyGatewayBaseline(t, dir, gateway)
+	// Re-running pure matrix update must keep the gateway_routes section intact.
+	AssertLegacyBaseline(t, dir, matrix)
+
+	t.Setenv(GoldenUpdateEnv, "")
+	AssertLegacyBaseline(t, dir, matrix)
+	AssertLegacyGatewayBaseline(t, dir, gateway)
+
+	badGateway := gateway
+	badGateway.Summary = LegacyBaselineSummary{Total: 2, Passed: 2, Failed: 0}
+	badGateway.Entries = append([]LegacyBaselineEntry(nil), gateway.Entries...)
+	badGateway.Entries[1] = LegacyBaselineEntry{
+		Route:    "messages_via_anthropic",
+		Client:   protocol.ProtocolAnthropicMessages,
+		Upstream: protocol.ProtocolAnthropicMessages,
+		Scenario: "reasoning_carrier_native",
+		Law:      "T5_STREAM",
+		Status:   BaselineStatusPass,
+	}
+	failed, msg := runRecordingTB(t, func(tb testing.TB) {
+		AssertLegacyGatewayBaseline(tb, dir, badGateway)
+	})
+	require.True(t, failed)
+	require.Contains(t, msg, LegacyBaselineFile)
+}

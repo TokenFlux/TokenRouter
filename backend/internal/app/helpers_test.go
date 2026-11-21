@@ -28,12 +28,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/apikey/httpapi/dto"
+	keytestkit "github.com/TokenFlux/TokenRouter/internal/apikey/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	routeaudit "github.com/TokenFlux/TokenRouter/internal/audit/httpapi"
 	routebackup "github.com/TokenFlux/TokenRouter/internal/backup/httpapi"
 	batchhttp "github.com/TokenFlux/TokenRouter/internal/batchimage/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	routebilling "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -54,8 +56,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -67,7 +72,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	redisinfra "github.com/TokenFlux/TokenRouter/internal/infra/redis"
+	infratelemetry "github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	catalogtest "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	routemoderation "github.com/TokenFlux/TokenRouter/internal/moderation/httpapi"
 	moderationadapter "github.com/TokenFlux/TokenRouter/internal/moderation/provider"
@@ -76,6 +83,7 @@ import (
 	routeops "github.com/TokenFlux/TokenRouter/internal/ops/httpapi"
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	routepromotion "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
@@ -101,8 +109,11 @@ import (
 	teamhttpapi "github.com/TokenFlux/TokenRouter/internal/team/httpapi"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagehttp "github.com/TokenFlux/TokenRouter/internal/usage/httpapi"
 	routeusageadmin "github.com/TokenFlux/TokenRouter/internal/usage/httpapi/admin"
@@ -844,6 +855,151 @@ type mixedHTTPTransport struct {
 	// mu before network forwarding so call recording does not serialize HTTP exchanges.
 	mu        sync.Mutex // Provider observation access lock.
 	providers []int64    // Observed provider request order.
+}
+
+// heartbeatRouteOptions adjusts model, transport budgets, and telemetry hooks
+// for keepalive and Gemini SDK route fixtures.
+type heartbeatRouteOptions struct {
+	FallbackURL   string                             // optional second provider URL
+	Model         string                             // optional fixture model
+	Stall         time.Duration                      // upstream idle budget
+	HeaderTimeout time.Duration                      // upstream header budget
+	Ops           *opscore.OpsService                // optional Ops logger service
+	OpsQueue      gatewayhttp.OpsErrorLogQueue       // optional synchronous Ops capture queue
+	OnTelemetry   func(infratelemetry.RequestRecord) // optional request record observer
+}
+
+// labProvider declares one provider candidate for newProtocolLabRouter, which
+// fills missing IDs, names, auth types, and concurrency slots in buildProtocolLabProviderRecord.
+type labProvider struct {
+	ID               int64                     // optional explicit provider ID
+	Name             string                    // optional provider display name
+	Platform         string                    // capability platform identifier
+	Type             string                    // capability provider auth type
+	BaseURL          string                    // local upstream server base URL
+	Model            string                    // single whitelisted model name
+	Models           []string                  // whitelisted model identifiers
+	ModelMapping     map[string]string         // optional client-to-upstream model mapping
+	EnabledProtocols []protocolcore.ProtocolID // optional explicit upstream_protocols list
+	Priority         int                       // scheduler priority (lower values win)
+	Concurrency      int                       // maximum concurrent request slots
+	Credentials      map[string]any            // optional extra credential entries
+	Extra            map[string]any            // optional provider Extra settings
+}
+
+// labOptions configures providers, group protocol routing, timeouts, and
+// conversion engine wiring for newProtocolLabRouter.
+type labOptions struct {
+	Providers         []labProvider                                         // ordered provider candidates bound to the lab group
+	AllowedProtocols  []protocolcore.ProtocolID                             // optional group allowed_protocols override
+	ProtocolFallbacks map[protocolcore.ProtocolID][]protocolcore.ProtocolID // optional group protocol_fallbacks map
+	// UseIRConversion activates the IR conversion path on gateway executors once
+	// Stage 2+ wiring lands; Stage 0 rejects true with tb.Fatalf.
+	UseIRConversion     bool                               // enables Stage 2+ IR conversion path
+	MaxProviderSwitches int                                // optional failover provider switch cap
+	KeepaliveInterval   time.Duration                      // downstream SSE keepalive ping interval
+	StallTimeout        time.Duration                      // downstream SSE data idle timeout
+	HeaderTimeout       time.Duration                      // upstream HTTP response header timeout
+	Ops                 *opscore.OpsService                // optional Ops error service
+	OpsQueue            gatewayhttp.OpsErrorLogQueue       // optional Ops error capture queue
+	OnTelemetry         func(infratelemetry.RequestRecord) // optional request record capture hook
+	Pricing             map[string]*pricing.ModelPricing   // optional model price overrides
+}
+
+// protocolLabRouter bundles the assembled Gin gateway engine with in-memory
+// session, turn-origin, provider, and usage-recording handles for T5 and T6 tests.
+type protocolLabRouter struct {
+	*gin.Engine // embedded HTTP handler for httptest.NewServer
+
+	Origins *session.CodexTurnOrigins // shared Codex turn-state ownership tracker
+	Cache   *protocolLabGatewayCache  // in-memory session and reasoning-content cache
+	APIKey  string                    // bearer credential accepted by lab routes
+
+	// groupMu serializes dynamic reads and updates of group across concurrent
+	// HTTP request admission and multi-turn provider-switch helpers.
+	groupMu     sync.RWMutex                        // active routing group lock
+	group       *routing.Group                      // active routing group configuration
+	providers   *protocolLabProviderStore           // mutable in-memory provider repository
+	usageStore  *protocolLabUsageStore              // thread-safe captured UsageLog store
+	settlements *protocolLabSettlementStore         // thread-safe captured billing command store
+	qoderClient *protocolLabQoderClient             // Qoder stream client bound to lab pool
+	qoderTokens *provideradapter.QoderTokenProvider // in-memory Qoder session cache
+}
+
+// protocolLabTransport executes outbound upstream HTTP requests through a real
+// httpclient.UpstreamPool with a bounded response-header timeout.
+type protocolLabTransport struct {
+	httpclient.UpstreamTransport // unimplemented interface methods remain unused
+	// pool owns local HTTP keep-alive connections and closes idle sockets in test cleanup.
+	pool          *httpclient.UpstreamPool // real outbound connection pool
+	headerTimeout time.Duration            // response header wait budget
+}
+
+// protocolLabNoSearch disables external web searchers while keeping search-tool
+// emulation wired as in production.
+type protocolLabNoSearch struct{}
+
+// protocolLabGatewayCache implements session.GatewayCache and
+// session.ReasoningContentCache in memory with mutex synchronization.
+type protocolLabGatewayCache struct {
+	// mu serializes concurrent reads and writes across sessionBindings,
+	// ownerGroups, and reasoningByItem during parallel HTTP requests.
+	mu              sync.Mutex        // guards all maps below
+	sessionBindings map[string]int64  // "groupID\x00hash" -> providerID
+	ownerGroups     map[string]int64  // "userID\x00source\x00hash" -> groupID
+	reasoningByItem map[string]string // reasoning item ID -> plain reasoning text
+}
+
+// protocolLabGroupRepo serves cloned snapshots of protocolLabRouter's active
+// routing group to generic and Gemini selectors.
+type protocolLabGroupRepo struct {
+	routing.GroupRepository                    // unused repository mutation methods
+	router                  *protocolLabRouter // owning lab router holding groupMu and group
+}
+
+// protocolLabProviderStore serves thread-safe provider queries, model-list
+// catalogue reads, and health/rate-limit updates in memory.
+type protocolLabProviderStore struct {
+	gatewayprovider.ExecutionProviderStore // unused persistence methods
+
+	// mu protects values, rateLimited, errorsByID, and tempUnsched across
+	// concurrent HTTP selection, health updates, and SetProviders calls.
+	mu          sync.RWMutex                        // guards provider slices and health maps
+	values      []gatewayprovider.ExecutionProvider // active execution providers
+	rateLimited map[int64]time.Time                 // recorded rate-limit reset deadlines
+	errorsByID  map[int64]string                    // recorded permanent provider error messages
+	tempUnsched map[int64]time.Time                 // recorded temporary cooldown deadlines
+}
+
+// protocolLabUsageStore records deep-copied usage.UsageLog entries across both
+// Forward and OpenAI completion recorders under a mutex.
+type protocolLabUsageStore struct {
+	usage.UsageLogRepository // unused query methods
+
+	// mu serializes concurrent appends and snapshot reads of logs across HTTP completion recorders.
+	mu   sync.Mutex       // settled usage slice lock
+	logs []usage.UsageLog // chronological settled usage logs
+}
+
+// protocolLabSettlementStore records cloned billing.UsageBillingCommand entries
+// and synthesizes applied balance or subscription outcomes under a mutex.
+type protocolLabSettlementStore struct {
+	completion.Store // unused persistence methods
+
+	// mu serializes concurrent billing command appends and ResetUsageLogs resets.
+	mu       sync.Mutex                    // billing command slice lock
+	commands []billing.UsageBillingCommand // chronological applied billing commands
+}
+
+// protocolLabQoderClient forwards Qoder stream requests through the lab HTTP
+// pool when a provider BaseURL is configured, or returns a minimal valid SSE
+// stream when BaseURL is empty.
+type protocolLabQoderClient struct {
+	pool    *httpclient.UpstreamPool // shared outbound HTTP connection pool
+	timeout time.Duration            // response header timeout
+	// mu guards baseURL when SetProviders updates Qoder provider endpoints.
+	mu      sync.RWMutex // upstream base URL lock
+	baseURL string       // active Qoder upstream base URL
 }
 
 // GetValue reads one fixture setting and distinguishes absence from storage failure.
@@ -4002,4 +4158,1355 @@ func mixedUpstreamResponse(w http.ResponseWriter, r *http.Request, failAnthropic
 			_, _ = io.WriteString(w, response)
 		}
 	}
+}
+
+// Do executes req through the lab UpstreamPool with the configured header timeout.
+func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ int) (*http.Response, error) {
+	return t.pool.Do(req, httpclient.UpstreamRequestOptions{
+		ProxyURL:   proxy,
+		ProviderID: id,
+		Settings:   httpclient.UpstreamSettings{ResponseHeaderTimeout: t.headerTimeout},
+	})
+}
+
+// DoWithTLS delegates fingerprinted outbound requests to Do over local HTTP test servers.
+func (t *protocolLabTransport) DoWithTLS(req *http.Request, proxy string, id int64, n int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return t.Do(req, proxy, id, n)
+}
+
+// Current reports that no external search provider is configured in the lab fixture.
+func (protocolLabNoSearch) Current() searchtools.Searcher { return nil }
+
+// newProtocolLabGatewayCache constructs an empty concurrency-safe in-memory
+// GatewayCache and ReasoningContentCache.
+func newProtocolLabGatewayCache() *protocolLabGatewayCache {
+	return &protocolLabGatewayCache{
+		sessionBindings: make(map[string]int64),
+		ownerGroups:     make(map[string]int64),
+		reasoningByItem: make(map[string]string),
+	}
+}
+
+// GetSessionProviderID looks up the sticky provider ID bound to (groupID, sessionHash)
+// under c.mu. Unbound session hashes return a non-nil error so selectors fall
+// back to normal candidate scheduling.
+func (c *protocolLabGatewayCache) GetSessionProviderID(_ context.Context, groupID int64, sessionHash string) (int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := fmt.Sprintf("%d\x00%s", groupID, sessionHash)
+	if id, ok := c.sessionBindings[key]; ok {
+		return id, nil
+	}
+	return 0, errors.New("session binding not found")
+}
+
+// SetSessionProviderID binds (groupID, sessionHash) to providerID in memory under c.mu.
+func (c *protocolLabGatewayCache) SetSessionProviderID(_ context.Context, groupID int64, sessionHash string, providerID int64, _ time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sessionBindings[fmt.Sprintf("%d\x00%s", groupID, sessionHash)] = providerID
+	return nil
+}
+
+// RefreshSessionTTL accepts sticky-session TTL refresh calls as a no-op in memory.
+func (c *protocolLabGatewayCache) RefreshSessionTTL(context.Context, int64, string, time.Duration) error {
+	return nil
+}
+
+// DeleteSessionProviderID removes any sticky provider binding recorded for (groupID, sessionHash).
+func (c *protocolLabGatewayCache) DeleteSessionProviderID(_ context.Context, groupID int64, sessionHash string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.sessionBindings, fmt.Sprintf("%d\x00%s", groupID, sessionHash))
+	return nil
+}
+
+// SetSessionOwnerGroupID claims (userID, source, sessionHash) for groupID with
+// SetNX semantics under c.mu. Subsequent claims for an already-owned session
+// return false without overwriting the first owner.
+func (c *protocolLabGatewayCache) SetSessionOwnerGroupID(_ context.Context, userID int64, source, sessionHash string, groupID int64, _ time.Duration) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := fmt.Sprintf("%d\x00%s\x00%s", userID, source, sessionHash)
+	if _, exists := c.ownerGroups[key]; exists {
+		return false, nil
+	}
+	c.ownerGroups[key] = groupID
+	return true, nil
+}
+
+// GetSessionOwnerGroupID reads the owning group ID for (userID, source, sessionHash)
+// under c.mu. Unclaimed keys return a non-nil error so session-owner guards see a miss.
+func (c *protocolLabGatewayCache) GetSessionOwnerGroupID(_ context.Context, userID int64, source, sessionHash string) (int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := fmt.Sprintf("%d\x00%s\x00%s", userID, source, sessionHash)
+	if id, exists := c.ownerGroups[key]; exists {
+		return id, nil
+	}
+	return 0, errors.New("session owner not found")
+}
+
+// RefreshSessionOwnerTTL accepts session-owner TTL refresh calls as a no-op in memory.
+func (c *protocolLabGatewayCache) RefreshSessionOwnerTTL(context.Context, int64, string, string, time.Duration) error {
+	return nil
+}
+
+// SetReasoningContent stores plain reasoning text keyed by itemID under c.mu.
+// Empty item IDs or empty reasoning strings are ignored without mutating the map.
+func (c *protocolLabGatewayCache) SetReasoningContent(_ context.Context, itemID, content string, _ time.Duration) error {
+	if itemID == "" || content == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reasoningByItem[itemID] = content
+	return nil
+}
+
+// GetReasoningContent looks up cached plain reasoning text for itemID under c.mu.
+// Empty or unknown item IDs return session.ErrReasoningContentNotFound.
+func (c *protocolLabGatewayCache) GetReasoningContent(_ context.Context, itemID string) (string, error) {
+	if itemID == "" {
+		return "", session.ErrReasoningContentNotFound
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if text, ok := c.reasoningByItem[itemID]; ok {
+		return text, nil
+	}
+	return "", session.ErrReasoningContentNotFound
+}
+
+// GetByID returns a detached copy of the lab router's active group when id matches.
+func (g protocolLabGroupRepo) GetByID(_ context.Context, id int64) (*routing.Group, error) {
+	return g.router.cloneGroup(id), nil
+}
+
+// GetByIDLite returns a detached copy of the lab router's active group when id matches.
+func (g protocolLabGroupRepo) GetByIDLite(_ context.Context, id int64) (*routing.Group, error) {
+	return g.router.cloneGroup(id), nil
+}
+
+// completeGroupProjection marks protocolLabProviderStore as carrying explicit
+// group memberships so withSelectionGroupFixture does not wrap it.
+func (*protocolLabProviderStore) completeGroupProjection() {}
+
+// GetByID returns a detached ExecutionProvider copy when id exists in s.values.
+// Unknown provider IDs return (nil, nil) so retry cooldown and selection callers treat them as absent.
+func (s *protocolLabProviderStore) GetByID(_ context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			return gatewayprovider.NewExecutionProvider(&s.values[i].Record), nil
+		}
+	}
+	return nil, nil
+}
+
+// GetByIDs returns detached ExecutionProvider copies for every found ID in ids.
+// Missing IDs are skipped while preserving the caller's requested slice order.
+func (s *protocolLabProviderStore) GetByIDs(ctx context.Context, ids []int64) ([]*gatewayprovider.ExecutionProvider, error) {
+	var out []*gatewayprovider.ExecutionProvider
+	for _, id := range ids {
+		// GetByID returns a nil error in memory; skip absent IDs while keeping found entries in order.
+		val, _ := s.GetByID(ctx, id)
+		if val != nil {
+			out = append(out, val)
+		}
+	}
+	return out, nil
+}
+
+// ListSchedulable returns converted ExecutionProvider entries for all active schedulable records.
+func (s *protocolLabProviderStore) ListSchedulable(_ context.Context) ([]gatewayprovider.ExecutionProvider, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		if s.values[i].Record.IsSchedulable() {
+			out = append(out, *gatewayprovider.NewExecutionProvider(&s.values[i].Record))
+		}
+	}
+	return out, nil
+}
+
+// ListSchedulableByGroupID returns converted ExecutionProvider entries belonging to groupID.
+func (s *protocolLabProviderStore) ListSchedulableByGroupID(_ context.Context, groupID int64) ([]gatewayprovider.ExecutionProvider, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.IsSchedulable() && slices.Contains(rec.GroupIDs, groupID) {
+			out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+		}
+	}
+	return out, nil
+}
+
+// catalogueRecords returns cloned schedulable provider.Record values filtered
+// by optional groupID for model-list catalogue queries.
+func (s *protocolLabProviderStore) catalogueRecords(groupID *int64) []providercore.Record {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []providercore.Record
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if !rec.IsSchedulable() {
+			continue
+		}
+		if groupID != nil && !slices.Contains(rec.GroupIDs, *groupID) {
+			continue
+		}
+		out = append(out, *providercore.CloneRecord(rec))
+	}
+	return out
+}
+
+// ListSchedulableByGroupIDAndPlatforms returns converted ExecutionProvider entries
+// belonging to groupID whose Platform appears in platforms.
+func (s *protocolLabProviderStore) ListSchedulableByGroupIDAndPlatforms(_ context.Context, groupID int64, platforms []string) ([]gatewayprovider.ExecutionProvider, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.IsSchedulable() && slices.Contains(rec.GroupIDs, groupID) && slices.Contains(platforms, rec.Platform) {
+			out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+		}
+	}
+	return out, nil
+}
+
+// ListSchedulableByGroupIDAndPlatform delegates single-platform group queries to ListSchedulableByGroupIDAndPlatforms.
+func (s *protocolLabProviderStore) ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]gatewayprovider.ExecutionProvider, error) {
+	return s.ListSchedulableByGroupIDAndPlatforms(ctx, groupID, []string{platform})
+}
+
+// ListByPlatform returns converted ExecutionProvider entries matching platform regardless of group.
+func (s *protocolLabProviderStore) ListByPlatform(_ context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		if s.values[i].Record.Platform == platform {
+			out = append(out, *gatewayprovider.NewExecutionProvider(&s.values[i].Record))
+		}
+	}
+	return out, nil
+}
+
+// ListSchedulableByPlatform returns active schedulable ExecutionProvider entries matching platform.
+func (s *protocolLabProviderStore) ListSchedulableByPlatform(ctx context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
+	return s.ListSchedulableByPlatforms(ctx, []string{platform})
+}
+
+// ListSchedulableByPlatforms returns active schedulable ExecutionProvider entries
+// matching any listed platform, or nil when platforms is empty.
+func (s *protocolLabProviderStore) ListSchedulableByPlatforms(_ context.Context, platforms []string) ([]gatewayprovider.ExecutionProvider, error) {
+	if len(platforms) == 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.IsSchedulable() && slices.Contains(platforms, rec.Platform) {
+			out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+		}
+	}
+	return out, nil
+}
+
+// ListSchedulableUngroupedByPlatform returns ungrouped schedulable ExecutionProvider entries for platform.
+func (s *protocolLabProviderStore) ListSchedulableUngroupedByPlatform(ctx context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
+	return s.ListSchedulableUngroupedByPlatforms(ctx, []string{platform})
+}
+
+// ListSchedulableUngroupedByPlatforms returns ungrouped schedulable ExecutionProvider
+// entries matching platforms, or nil when platforms is empty.
+func (s *protocolLabProviderStore) ListSchedulableUngroupedByPlatforms(_ context.Context, platforms []string) ([]gatewayprovider.ExecutionProvider, error) {
+	if len(platforms) == 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.IsSchedulable() && len(rec.GroupIDs) == 0 && slices.Contains(platforms, rec.Platform) {
+			out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+		}
+	}
+	return out, nil
+}
+
+// ListModelAvailabilityCandidates returns active schedulable ExecutionProvider
+// entries filtered by groupID and platforms for selection-failure diagnostics.
+// When groupID is nil and includeGrouped is false, grouped providers are excluded.
+func (s *protocolLabProviderStore) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, includeGrouped bool) ([]gatewayprovider.ExecutionProvider, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.Status != billing.StatusActive || !rec.Schedulable {
+			continue
+		}
+		if len(platforms) > 0 && !slices.Contains(platforms, rec.Platform) {
+			continue
+		}
+		if groupID != nil {
+			if !slices.Contains(rec.GroupIDs, *groupID) {
+				continue
+			}
+		} else if !includeGrouped && len(rec.GroupIDs) > 0 {
+			continue
+		}
+		out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+	}
+	return out, nil
+}
+
+// Update accepts provider record persistence calls as a no-op in memory.
+func (s *protocolLabProviderStore) Update(context.Context, *gatewayprovider.ExecutionProvider) error {
+	return nil
+}
+
+// ClearError deletes any recorded permanent error message for id under s.mu.
+func (s *protocolLabProviderStore) ClearError(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.errorsByID, id)
+	return nil
+}
+
+// SetModelRateLimit accepts model-scoped rate-limit writes as a no-op in memory.
+func (s *protocolLabProviderStore) SetModelRateLimit(context.Context, int64, string, time.Time, ...string) error {
+	return nil
+}
+
+// SetOverloaded records an overload cooldown deadline for id in s.tempUnsched under s.mu.
+func (s *protocolLabProviderStore) SetOverloaded(_ context.Context, id int64, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tempUnsched[id] = until
+	return nil
+}
+
+// ClearRateLimit deletes any recorded rate-limit reset deadline for id under s.mu.
+func (s *protocolLabProviderStore) ClearRateLimit(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rateLimited, id)
+	return nil
+}
+
+// ClearAntigravityQuotaScopes accepts Antigravity quota-scope resets as a no-op in memory.
+func (s *protocolLabProviderStore) ClearAntigravityQuotaScopes(context.Context, int64) error {
+	return nil
+}
+
+// ClearModelRateLimits accepts model rate-limit resets as a no-op in memory.
+func (s *protocolLabProviderStore) ClearModelRateLimits(context.Context, int64) error { return nil }
+
+// UpdateSessionWindow accepts session-window metadata updates as a no-op in memory.
+func (s *protocolLabProviderStore) UpdateSessionWindow(context.Context, int64, *time.Time, *time.Time, string) error {
+	return nil
+}
+
+// UpdateSessionWindowEnd accepts session-window end timestamp updates as a no-op in memory.
+func (s *protocolLabProviderStore) UpdateSessionWindowEnd(context.Context, int64, time.Time) error {
+	return nil
+}
+
+// UpdateExtra accepts provider Extra map persistence calls as a no-op in memory.
+func (s *protocolLabProviderStore) UpdateExtra(context.Context, int64, map[string]any) error {
+	return nil
+}
+
+// IncrementQuotaUsed accepts provider quota usage increments as a no-op in memory.
+func (s *protocolLabProviderStore) IncrementQuotaUsed(context.Context, int64, float64) error {
+	return nil
+}
+
+// BulkUpdate reports len(ids) affected rows without mutating in-memory provider records.
+func (s *protocolLabProviderStore) BulkUpdate(_ context.Context, ids []int64, _ providercore.ProviderBulkUpdate) (int64, error) {
+	return int64(len(ids)), nil
+}
+
+// SetRateLimited records a rate-limit reset timestamp for id under s.mu without disabling other providers.
+func (s *protocolLabProviderStore) SetRateLimited(_ context.Context, id int64, resetAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rateLimited[id] = resetAt
+	return nil
+}
+
+// SetError records a permanent provider error message for id under s.mu.
+func (s *protocolLabProviderStore) SetError(_ context.Context, id int64, msg string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.errorsByID[id] = msg
+	return nil
+}
+
+// SetTempUnschedulable records a temporary cooldown deadline for id under s.mu.
+func (s *protocolLabProviderStore) SetTempUnschedulable(_ context.Context, id int64, until time.Time, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tempUnsched[id] = until
+	return nil
+}
+
+// ClearTempUnschedulable deletes any recorded temporary cooldown deadline for id under s.mu.
+func (s *protocolLabProviderStore) ClearTempUnschedulable(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tempUnsched, id)
+	return nil
+}
+
+// UpdateLastUsed accepts provider activity timestamp updates as a no-op in memory.
+func (s *protocolLabProviderStore) UpdateLastUsed(context.Context, int64) error { return nil }
+
+// BatchUpdateLastUsed accepts batched provider activity timestamp updates as a no-op in memory.
+func (s *protocolLabProviderStore) BatchUpdateLastUsed(context.Context, map[int64]time.Time) error {
+	return nil
+}
+
+// Create appends a detached copy of log under s.mu and reports whether a row
+// was inserted. Nil log pointers return (false, nil) without mutating s.logs.
+func (s *protocolLabUsageStore) Create(_ context.Context, log *usage.UsageLog) (bool, error) {
+	if log == nil {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, cloneLabUsageLog(*log))
+	return true, nil
+}
+
+// CreateBestEffort appends a detached copy of log under s.mu for best-effort
+// completion paths. Nil log pointers are ignored and return nil.
+func (s *protocolLabUsageStore) CreateBestEffort(_ context.Context, log *usage.UsageLog) error {
+	if log != nil {
+		s.mu.Lock()
+		s.logs = append(s.logs, cloneLabUsageLog(*log))
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+// Apply records a copy of cmd under s.mu and returns an applied settlement
+// result. Subscription billing routes BillableAmountUSD to SubscriptionAmountUSD,
+// while all other modes populate BalanceAmountUSD.
+func (s *protocolLabSettlementStore) Apply(_ context.Context, cmd *billing.UsageBillingCommand) (*billing.UsageBillingApplyResult, error) {
+	res := &billing.UsageBillingApplyResult{Applied: true}
+	if cmd != nil {
+		s.mu.Lock()
+		s.commands = append(s.commands, *cmd)
+		s.mu.Unlock()
+		if cmd.BillingType == usage.BillingTypeSubscription {
+			res.SubscriptionAmountUSD = cmd.BillableAmountUSD
+		} else {
+			res.BalanceAmountUSD = cmd.BillableAmountUSD
+		}
+	}
+	return res, nil
+}
+
+// ResolveUsableSubscriptionForGroup reports no active subscription so lab balance billing applies.
+func (s *protocolLabSettlementStore) ResolveUsableSubscriptionForGroup(context.Context, int64, int64) (*billing.UserSubscription, error) {
+	return nil, nil
+}
+
+// StreamRequestContext dispatches Qoder streaming requests through c.pool when
+// a provider BaseURL is configured on c. When BaseURL is empty, it returns an
+// in-memory HTTP 200 SSE stream carrying one text delta, usage, and [DONE].
+func (c *protocolLabQoderClient) StreamRequestContext(ctx context.Context, _ *qoder.SessionContext, reqPath string, body []byte, headers map[string]string) (*http.Response, error) {
+	c.mu.RLock()
+	base := c.baseURL
+	c.mu.RUnlock()
+	// Synthesize a minimal Qoder SSE stream when no upstream URL was supplied
+	// so endpoint-wiring smoke tests can verify Qoder routing without an external server.
+	if base == "" {
+		canned := "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok-qoder\\\"}}]}\"}\n\n" +
+			"data: {\"body\":\"{\\\"usage\\\":{\\\"prompt_tokens\\\":8,\\\"completion_tokens\\\":2,\\\"total_tokens\\\":10}}\"}\n\n" +
+			"data: {\"body\":\"[DONE]\"}\n\n"
+		respHeaders := make(http.Header)
+		respHeaders.Set("Content-Type", "text/event-stream")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     respHeaders,
+			Body:       io.NopCloser(strings.NewReader(canned)),
+		}, nil
+	}
+	target := strings.TrimRight(base, "/") + "/" + strings.TrimLeft(reqPath, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	return c.pool.Do(req, httpclient.UpstreamRequestOptions{
+		Settings: httpclient.UpstreamSettings{ResponseHeaderTimeout: c.timeout},
+	})
+}
+
+// UsageLogs returns detached copies of all settled UsageLog rows recorded so far under usageStore.mu.
+func (r *protocolLabRouter) UsageLogs() []usage.UsageLog {
+	r.usageStore.mu.Lock()
+	defer r.usageStore.mu.Unlock()
+	out := make([]usage.UsageLog, len(r.usageStore.logs))
+	for i, row := range r.usageStore.logs {
+		out[i] = cloneLabUsageLog(row)
+	}
+	return out
+}
+
+// ResetUsageLogs clears all previously recorded UsageLog and settlement command entries in memory.
+func (r *protocolLabRouter) ResetUsageLogs() {
+	r.usageStore.mu.Lock()
+	r.usageStore.logs = nil
+	r.usageStore.mu.Unlock()
+	r.settlements.mu.Lock()
+	r.settlements.commands = nil
+	r.settlements.mu.Unlock()
+}
+
+// SetProviders replaces the active provider list on r's group in memory and
+// clears recorded rate-limit, error, and temporary cooldown state. Multi-turn
+// tests call SetProviders between turns to switch upstream protocols or accounts
+// on the same router instance.
+func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
+	tb.Helper()
+	r.groupMu.RLock()
+	groupID := r.group.ID
+	r.groupMu.RUnlock()
+
+	execProviders := make([]gatewayprovider.ExecutionProvider, 0, len(specs))
+	var qoderBase string
+	for i, spec := range specs {
+		rec := buildProtocolLabProviderRecord(tb, i, groupID, spec)
+		if rec.Platform == capability.PlatformQoder {
+			if qoderBase == "" {
+				qoderBase = strings.TrimSpace(rec.GetCredential("base_url"))
+			}
+			r.qoderTokens.Core.Sessions[rec.ID] = providercore.QoderSessionCacheEntry[*qoder.SessionContext]{
+				CredentialsHash: providercore.QoderCredentialsHash(rec.Credentials),
+				Session:         &qoder.SessionContext{Identity: &qoder.AuthIdentity{SecurityOauthToken: "lab-qoder-token"}},
+			}
+		}
+		execProviders = append(execProviders, *gatewayprovider.NewExecutionProvider(rec))
+	}
+
+	r.qoderClient.mu.Lock()
+	r.qoderClient.baseURL = qoderBase
+	r.qoderClient.mu.Unlock()
+
+	// Replace active providers and clear prior rate-limit or cooldown entries
+	// atomically under providers.mu so subsequent turns schedule from a clean slate.
+	r.providers.mu.Lock()
+	r.providers.values = execProviders
+	clear(r.providers.rateLimited)
+	clear(r.providers.errorsByID)
+	clear(r.providers.tempUnsched)
+	r.providers.mu.Unlock()
+}
+
+// SetProtocolFallbacks replaces the active group's protocol_fallbacks map with a deep copy under groupMu.
+func (r *protocolLabRouter) SetProtocolFallbacks(fallbacks map[protocolcore.ProtocolID][]protocolcore.ProtocolID) {
+	r.groupMu.Lock()
+	defer r.groupMu.Unlock()
+	r.group.ProtocolFallbacks = cloneProtocolFallbacksMap(fallbacks)
+}
+
+// cloneGroup returns a detached copy of r.group when id matches r.group.ID or
+// id is nonpositive. Mismatched positive group IDs return nil.
+func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
+	r.groupMu.RLock()
+	defer r.groupMu.RUnlock()
+	if r.group == nil || (id > 0 && id != r.group.ID) {
+		return nil
+	}
+	cp := *r.group
+	cp.AllowedProtocols = slices.Clone(r.group.AllowedProtocols)
+	cp.ProtocolFallbacks = cloneProtocolFallbacksMap(r.group.ProtocolFallbacks)
+	return &cp
+}
+
+// newProtocolLabRouter assembles the production gateway HTTP route graph over
+// in-memory stores, a real httpclient.UpstreamPool, and configurable provider
+// candidates. All twelve RouteEndpoints (including ModelsHandler,
+// CountTokensHandler, OpenAITokensHandler, MessagesHandler, GeminiNativeHandler,
+// OpenAITextHandler, Antigravity, and Qoder) plus an in-memory
+// session.GatewayCache are wired so client protocols and real CLI subprocesses
+// exercise authentic routing, SSE framing, keepalive, failover, and usage
+// recording without PostgreSQL or Redis.
+//
+// Zero-valued labOptions fields default to all four text protocols, a 10s
+// keepalive interval, 5s stall and header timeouts, and max(len(Providers), 1)
+// failover switches, and background workers register tb.Cleanup hooks. Setting
+// opts.UseIRConversion to true fails immediately via tb.Fatalf in Stage 0
+// because gateway executor wiring for the IR engine lands in Stage 2.
+func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
+	tb.Helper()
+	if opts.UseIRConversion {
+		tb.Fatalf("newProtocolLabRouter: UseIRConversion requires Stage 2+ gateway executor wiring; Stage 0 runs legacy conversion only")
+	}
+
+	const (
+		groupID = int64(42)
+		userID  = int64(7)
+		keyID   = int64(8)
+	)
+
+	allowed := opts.AllowedProtocols
+	if allowed == nil {
+		allowed = []protocolcore.ProtocolID{
+			protocolcore.ProtocolAnthropicMessages,
+			protocolcore.ProtocolOpenAIResponses,
+			protocolcore.ProtocolOpenAIChatCompletions,
+			protocolcore.ProtocolGeminiGenerateContent,
+		}
+	} else {
+		allowed = slices.Clone(allowed)
+	}
+
+	stall := opts.StallTimeout
+	if stall <= 0 {
+		stall = 5 * time.Second
+	}
+	headerTimeout := opts.HeaderTimeout
+	if headerTimeout <= 0 {
+		headerTimeout = 5 * time.Second
+	}
+	keepaliveInterval := opts.KeepaliveInterval
+	if keepaliveInterval == 0 {
+		keepaliveInterval = 10 * time.Second
+	}
+	maxSwitches := opts.MaxProviderSwitches
+	if maxSwitches <= 0 {
+		maxSwitches = max(len(opts.Providers), 1)
+	}
+
+	cfg := &config.Config{}
+	cfg.Billing.FallbackRateMultiplier = 1
+	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
+	cfg.Security.URLAllowlist.AllowPrivateHosts = true
+	cfg.Gateway.Failover.MaxProviderSwitches = maxSwitches
+	cfg.Gateway.Failover.MaxProviderSwitchesGemini = maxSwitches
+	cfg.Gateway.MaxRequestBodyBytes = 4 << 20
+	cfg.Gateway.TextMaxRequestBodyBytes = 4 << 20
+	cfg.Gateway.UpstreamResponseMaxBytes = 16 << 20
+	cfg.Gateway.Streaming.DataIdleTimeoutSeconds = max(int(stall/time.Second), 1)
+
+	group := &routing.Group{
+		ID:                groupID,
+		Hydrated:          true,
+		Name:              "protocol-lab",
+		Status:            billing.StatusActive,
+		RateMultiplier:    1,
+		AllowedProtocols:  allowed,
+		ProtocolFallbacks: cloneProtocolFallbacksMap(opts.ProtocolFallbacks),
+	}
+
+	cache := newProtocolLabGatewayCache()
+	providerStore := &protocolLabProviderStore{
+		rateLimited: make(map[int64]time.Time),
+		errorsByID:  make(map[int64]string),
+		tempUnsched: make(map[int64]time.Time),
+	}
+	usageStore := &protocolLabUsageStore{}
+	settlementStore := &protocolLabSettlementStore{}
+
+	transport := &protocolLabTransport{
+		pool:          httpclient.NewUpstreamPool(),
+		headerTimeout: headerTimeout,
+	}
+	tb.Cleanup(transport.pool.CloseIdleConnections)
+
+	qoderTokens := provideradapter.NewQoderTokenProvider(qoder.SessionBuilder{})
+	qoderTokens.Core.Sessions = make(map[int64]providercore.QoderSessionCacheEntry[*qoder.SessionContext])
+	qoderClient := &protocolLabQoderClient{pool: transport.pool, timeout: headerTimeout}
+
+	lab := &protocolLabRouter{
+		Cache:       cache,
+		APIKey:      "lab-api-key",
+		group:       group,
+		providers:   providerStore,
+		usageStore:  usageStore,
+		settlements: settlementStore,
+		qoderClient: qoderClient,
+		qoderTokens: qoderTokens,
+	}
+	lab.SetProviders(tb, opts.Providers)
+
+	groupRepo := protocolLabGroupRepo{router: lab}
+	readers := gatewaytestkit.RuntimeReaders(nil)
+	health := newAppHealthObserverFixture(providerStore, cfg)
+	concurrency := scheduler.NewConcurrencyService(&fakeConcurrencyCache{})
+
+	pricingConfigs := routing.NewPricingConfigService(modelCatalogueEmptyPrices{}, nil, routing.PricingConfigOptions{
+		ReadGroup:    groupRepo.GetByID,
+		Warn:         slog.Warn,
+		Now:          time.Now,
+		LoadLocation: pricingprovider.LoadPricingLocation,
+	})
+	calculator := billingtestkit.Calculator(nil, buildProtocolLabPriceMap(opts))
+	prices := billingtestkit.PriceResolver(pricingConfigs, calculator)
+	planner := gatewayprovider.NewRoutePlanner(pricingConfigs)
+	stateStore := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	schedulerState := &schedulerSharedState{
+		Sticky:   &scheduler.StickyStats{},
+		Feedback: scheduler.NewRuntimeStats(time.Now),
+	}
+	selectionReads := selection.Reads{Providers: providerStore, Groups: groupRepo}
+	selectionShared := selection.Shared{
+		Cache:         cache,
+		Concurrency:   concurrency,
+		Health:        health,
+		GroupPolicies: pricingConfigs,
+		Feedback:      schedulerState.Feedback,
+	}
+	genericChoices := selection.NewGeneric(selection.GenericDependencies{
+		Reads:            selectionReads,
+		Shared:           selectionShared,
+		SetProviderError: providerStore.SetError,
+	}, selectionOptions(cfg))
+	geminiChoices := provideGeminiSelection(selectionReads, selectionShared, cfg, nil)
+
+	source, _, credentials := newOpenAIExecutionAndSelectionFixture(
+		providerStore, cache, cfg, nil, concurrency, health, transport, nil,
+		&providercore.DeferredService{}, nil, nil, prices, pricingConfigs,
+		readers, nil, nil, stateStore, nil, nil,
+	)
+	blocks := providercore.NewRuntimeBlockState(time.Now)
+	compatChoices := selection.NewCompatible(selection.CompatibleDependencies{
+		Generic:        genericChoices,
+		Gemini:         geminiChoices,
+		Reads:          selectionReads,
+		Shared:         selectionShared,
+		Responses:      stateStore,
+		QuotaSettings:  readers.Quota,
+		RuntimeBlocks:  blocks,
+		ModelTransient: provideSelectionModelTransient(),
+		ProxyCircuit:   provideSelectionProxyCircuit(cfg),
+		StickyStats:    schedulerState.Sticky,
+	}, selectionOptions(cfg))
+
+	origins := session.NewCodexTurnOrigins(time.Now)
+	lab.Origins = origins
+	turns := &gatewayhttp.CodexTurnStateHeaders{Origins: origins}
+	source.Requests.Turns = turns
+	source.Text.Output.Turns = turns
+	source.Responses.Output.Turns = turns
+
+	recording := gatewaytestkit.NewRecording(usageStore, settlementStore, nil, false)
+	recording.Options.DefaultMultiplier = 1
+	recording.Dependencies.Calculator = calculator
+	recording.Dependencies.Prices = prices
+	recording.GroupPolicies = pricingConfigs
+	recorders := GatewayCompletionRecorders{
+		Forward: recording.Core(nil, false),
+		OpenAI:  recording.Core(nil, true),
+	}
+	source.Recorder = recorders.OpenAI
+
+	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("protocol-lab-activity")}
+	msgOptions := messageExecutionOptions(cfg)
+	msgOptions.StreamInterval = stall
+	messagesExec := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
+		Credentials:   &providercore.MessageCredentialSource{},
+		Transport:     transport,
+		Health:        health,
+		Prices:        prices,
+		GroupPolicies: pricingConfigs,
+		Settings:      readers.Gateway,
+		Attributes:    readers.Attributes,
+		ProviderState: providerStore,
+		Deferred:      &providercore.DeferredService{},
+		Search:        searchtools.NewEmulator(protocolLabNoSearch{}, nil, nil, nil, nil, nil),
+		Enter:         activity.Enter,
+	}, msgOptions), nil)
+
+	dailyReset := func() *int64 {
+		val := time.Now().Add(24 * time.Hour).Unix()
+		return &val
+	}
+	googleOpts := googleForwardOptions(cfg)
+	googleOpts.StreamInterval = max(int(stall/time.Second), 1)
+	geminiRuntime := &googleforward.Gemini{
+		Attributes: readers.Attributes,
+		Options:    googleOpts,
+		Health:     health,
+		Transport:  transport,
+		Enter:      activity.Enter,
+		Errors: &provideradapter.GeminiErrorObserver{
+			Other:          health,
+			SetRateLimited: providerStore.SetRateLimited,
+			DailyReset:     dailyReset,
+			ResetTime:      func(body []byte) *int64 { return gemini.ParseGeminiRateLimitResetTime(body, dailyReset) },
+		},
+	}
+	geminiExec := provideGeminiExecutor(geminiRuntime)
+
+	antigravityExec := buildProtocolLabAntigravityExecutor(providerStore, transport, health, readers, cache, googleOpts, dailyReset, activity)
+	qoderRuntime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
+		Attributes:    readers.Attributes,
+		Tokens:        qoderTokens,
+		Client:        qoderClient,
+		Conversations: qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
+	})
+	qoderRuntime.BindAttemptActivity(activity.Enter)
+
+	unified := provideUnifiedTextExecutor(
+		source.Responses, messagesExec, geminiExec, antigravityExec,
+		qoderRuntime, nil, nil, nil, cfg, prices,
+	)
+
+	eligibility := newBillingEligibilityFixture(cfg)
+	tb.Cleanup(eligibility.Stop)
+	funding := newFundingAdmissionFixture(eligibility, cfg)
+	keys := keytestkit.NewService(nil, nil, nil, nil, nil, nil, cfg)
+	tb.Cleanup(keys.Stop)
+
+	availability := newExecutionAvailabilityForTest(providerStore, pricingConfigs, nil)
+	resources := provideOpenAIHTTPResources(concurrency, cfg)
+	endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
+		Source:       source,
+		Native:       unified,
+		Generic:      genericChoices,
+		Credentials:  credentials,
+		Availability: availability,
+		Choices:      compatChoices,
+		Config:       cfg,
+		Funding:      funding,
+		Keys:         keys,
+		Concurrency:  resources.Concurrency,
+		Images:       resources.Images,
+		MaxSwitches:  maxSwitches,
+		Recorder:     recorders.OpenAI,
+		Ops:          opts.Ops,
+		Queue:        opts.OpsQueue,
+	})
+
+	retryCooldown := providercore.NewRetryCooldown(fixtureRetryStore{providerStore}, providercore.RetryCooldownOptions{})
+	msgBindings := provideMessageHTTPBindings(planner, cache, schedulerState, funding, nil, nil, readers.Gateway, nil, concurrency, cfg, genericChoices, keys, nil)
+	digest := session.NewDigestSessionStore()
+	msgRuntime := provideMessageAttemptRuntime(
+		retryCooldown, digest, messagesExec, antigravityExec, geminiExec,
+		funding, keys, recorders, msgBindings, nil, nil, nil, cfg,
+		availability, genericChoices, nil, cache, prices,
+	)
+	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
+	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices)
+	countTokensHTTP := provideCountTokensHTTP(
+		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
+		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, msgBindings,
+	)
+	openAITokensHTTP := provideOpenAITokensHTTP(
+		source.Auxiliary, funding, keys, concurrency, nil, cfg, activity,
+		nil, availability, compatChoices, planner,
+	)
+
+	catalogue := &routing.RequestableCatalogue{
+		Read: func(_ context.Context, id *int64) ([]routing.CatalogueProvider, error) {
+			return gatewayprovider.CatalogueProviders(providerStore.catalogueRecords(id)), nil
+		},
+		Resolver: routing.RequestableResolver{
+			Attributes:    readers.Attributes,
+			GroupPolicies: pricingConfigs,
+			Warn:          slog.Warn,
+		},
+		Warn: slog.Warn,
+	}
+	modelsCatalog := catalogtest.New(
+		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-6",
+		"gpt-5", "gpt-5.4", "gpt-4o",
+		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash",
+		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
+		"grok-4.5", "ultimate", "auto",
+	)
+	modelsHTTP := modelsHTTP(modelsCatalog, catalogue, geminiRuntime, activity, geminiChoices, readers.Attributes)
+
+	commonOpenAI := provideOpenAIAttemptBindings(
+		source.Responses, keys, resources, gatewayhttp.NewBoundCyberHandler(source.Blocks, nil, moderationflow.Runtime{Recorder: recorders.OpenAI, Blocks: source.Blocks, Tasks: fixtureCyberTasks{source}}),
+		nil, nil, recorders, nil, availability, compatChoices, unified, genericChoices, funding, nil, planner, cache,
+	)
+	mediaRuntime := mediaentry.New(mediaBindings(
+		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
+		source.Grok, provideGrokVideoTasks(cache, cfg), source.Auxiliary,
+		provideOpenAIImages(source.Text, activity), planner, cache, nil,
+	))
+	mediaHTTP := provideMediaHTTP(mediaRuntime, activity)
+	auxiliaryHTTP := provideAuxiliaryHTTP(mediaRuntime, activity)
+	liveHTTP := provideLiveHTTP(nil, nil, nil, nil, nil)
+	searchHTTP := gatewayhttp.NewSearchHandler(gatewayhttp.SearchPorts{})
+	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
+		Key: keyhttp.GetAPIKeyFromContext,
+		Billing: func(c *gin.Context) (*billing.APIKeyBillingContext, bool) {
+			return gatewayhttp.GetAPIKeyBillingContext(c)
+		},
+		Subscription: gatewayhttp.SubscriptionFromContext,
+	}, timezone.NewCalendar(time.UTC)).Usage
+
+	user := &identity.User{ID: userID, Balance: 1000, Status: billing.StatusActive, Concurrency: 16}
+	auth := keyhttp.APIKeyAuthMiddleware(func(c *gin.Context) {
+		grp := lab.cloneGroup(groupID)
+		gid := groupID
+		key := &apikey.APIKey{
+			ID:          keyID,
+			Key:         lab.APIKey,
+			Status:      billing.StatusActive,
+			UserID:      userID,
+			User:        user,
+			GroupID:     &gid,
+			Group:       grp,
+			BillingMode: apikey.APIKeyBillingModeBalance,
+		}
+		c.Set(string(keyhttp.ContextKeyAPIKey), key)
+		c.Set(string(gatewayhttp.ContextKeyAPIKeyBilling), &billing.APIKeyBillingContext{
+			Mode:      apikey.APIKeyBillingModeBalance,
+			Source:    "balance",
+			Available: true,
+		})
+		authctx.SetPrincipal(c, identity.Principal{UserID: userID}, 0, "")
+		c.Next()
+	})
+	// Leave legacyRouteMiddleware's Ops argument nil so its typed-nil concrete
+	// ErrorLogQueue stays inactive while router-level OpsErrorLoggerMiddleware
+	// dispatches captured entries to the caller's OpsQueue interface.
+	middleware := legacyRouteMiddleware(auth, keys, nil, nil, readers.Routing, cfg)
+	middleware.GoogleAPIKeyAuth = gin.HandlerFunc(auth)
+	if keepaliveInterval > 0 {
+		middleware.DownstreamKeepalive = gatewayhttp.DownstreamSSEKeepalive(keepaliveInterval, stall)
+	}
+
+	router := gin.New()
+	if opts.OnTelemetry != nil {
+		router.Use(func(c *gin.Context) {
+			ctx := infratelemetry.WithRequestCapture(c.Request.Context(), infratelemetry.RequestRecord{State: "completed"}, opts.OnTelemetry)
+			c.Request = c.Request.WithContext(ctx)
+			c.Next()
+		})
+	}
+	if opts.Ops != nil && opts.OpsQueue != nil {
+		router.Use(gatewayhttp.OpsErrorLoggerMiddleware(opts.Ops, opts.OpsQueue, gatewayhttp.OpsObservationAccess{}))
+	}
+
+	gatewayhttp.RegisterGatewayRoutes(router, gatewayhttp.RouteEndpoints{
+		CountTokens:  countTokensHTTP,
+		GeminiNative: geminiNativeHTTP,
+		OpenAIText:   endpoints.textHandler(),
+		OpenAITokens: openAITokensHTTP,
+		ResponsesWS:  endpoints.ResponsesWebSocket,
+		Models:       modelsHTTP,
+		Messages:     messagesHTTP,
+		Media:        mediaHTTP,
+		Auxiliary:    auxiliaryHTTP,
+		Live:         liveHTTP,
+		Search:       searchHTTP,
+		PublicUsage:  publicUsage,
+	}, middleware, func(*gin.RouterGroup) {})
+
+	lab.Engine = router
+	return lab
+}
+
+// newHeartbeatRouteRouter preserves the single-kind keepalive and SDK route
+// helper as a thin wrapper around newProtocolLabRouter. Synthetic kind values
+// such as "openai_passthrough" and "openai_chat" populate provider Extra flags,
+// and an optional FallbackURL appends a priority-1 secondary candidate.
+func newHeartbeatRouteRouter(t *testing.T, url, kind string, interval time.Duration, overrides ...heartbeatRouteOptions) (*gin.Engine, *session.CodexTurnOrigins) {
+	t.Helper()
+	platform := kind
+	if strings.HasPrefix(kind, "openai_") {
+		platform = capability.PlatformOpenAI
+	}
+	defaultModel := map[string]string{
+		"anthropic": "claude-sonnet-4-5-20250929",
+		"openai":    "gpt-5.4",
+		"gemini":    "gemini-2.5-flash",
+		"grok":      "grok-4.5",
+	}[platform]
+	limits := heartbeatRouteOptions{
+		Model:         defaultModel,
+		Stall:         time.Second,
+		HeaderTimeout: 2 * time.Second,
+	}
+	if len(overrides) > 0 {
+		limits.FallbackURL = overrides[0].FallbackURL
+		limits.Ops = overrides[0].Ops
+		limits.OpsQueue = overrides[0].OpsQueue
+		limits.OnTelemetry = overrides[0].OnTelemetry
+		if overrides[0].Model != "" {
+			limits.Model = overrides[0].Model
+		}
+		if overrides[0].Stall > 0 {
+			limits.Stall = overrides[0].Stall
+		}
+		if overrides[0].HeaderTimeout > 0 {
+			limits.HeaderTimeout = overrides[0].HeaderTimeout
+		}
+	}
+
+	var extra map[string]any
+	switch kind {
+	case "openai_passthrough":
+		extra = map[string]any{"openai_passthrough": true}
+	case "openai_chat":
+		extra = map[string]any{"openai_text_route_mode": "force_chat_completions"}
+	}
+
+	providers := []labProvider{{
+		ID:          1,
+		Name:        platform,
+		Platform:    platform,
+		Type:        capability.ProviderTypeAPIKey,
+		BaseURL:     url,
+		Model:       limits.Model,
+		Priority:    0,
+		Concurrency: 1,
+		Extra:       extra,
+	}}
+	if limits.FallbackURL != "" {
+		providers = append(providers, labProvider{
+			ID:          2,
+			Name:        platform + "-fallback",
+			Platform:    platform,
+			Type:        capability.ProviderTypeAPIKey,
+			BaseURL:     limits.FallbackURL,
+			Model:       limits.Model,
+			Priority:    1,
+			Concurrency: 1,
+			Extra:       maps.Clone(extra),
+		})
+	}
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:           providers,
+		MaxProviderSwitches: 1,
+		KeepaliveInterval:   interval,
+		StallTimeout:        limits.Stall,
+		HeaderTimeout:       limits.HeaderTimeout,
+		Ops:                 limits.Ops,
+		OpsQueue:            limits.OpsQueue,
+		OnTelemetry:         limits.OnTelemetry,
+	})
+	return lab.Engine, lab.Origins
+}
+
+// buildProtocolLabAntigravityExecutor constructs a local-HTTP-capable
+// AntigravityExecutor wired to store, transport, health, and cache. Provider
+// records with a non-empty base_url credential route v1internal requests to
+// local httptest servers instead of live Antigravity endpoints.
+func buildProtocolLabAntigravityExecutor(
+	store *protocolLabProviderStore,
+	transport httpclient.UpstreamTransport,
+	health *provideradapter.UpstreamHealth,
+	readers *gatewayprovider.RuntimeReaders,
+	cache session.GatewayCache,
+	opts googleforward.Options,
+	dailyReset func() *int64,
+	activity *gatewayRequestActivity,
+) *gatewayhttp.AntigravityExecutor {
+	agHealth := &providercore.AntigravityHealth{
+		Store:     store,
+		ModelKeys: provideradapter.AntigravityModelLimitKeys,
+		Error:     slog.Error,
+		Warn:      slog.Warn,
+		Info:      slog.Info,
+		Logf: func(format string, args ...any) {
+			logging.LegacyPrintf("service.antigravity_gateway", format, args...)
+		},
+	}
+	resolveBase := func(value *providercore.Record) string {
+		if value != nil {
+			if custom := strings.TrimSpace(value.GetCredential("base_url")); custom != "" {
+				return custom
+			}
+		}
+		return antigravity.ResolveAntigravityForwardBaseURL("auto", provideradapter.AntigravityPaidTier(value))
+	}
+	retry := &provideradapter.AntigravityRetry{
+		Health:  agHealth,
+		Policy:  health.Core,
+		Do:      transport.Do,
+		BaseURL: resolveBase,
+		BaseURLs: func(value *providercore.Record) []string {
+			return []string{resolveBase(value)}
+		},
+		BodyLimit:      func() int64 { return 512 << 10 },
+		LogConfig:      opts.LogConfig,
+		TruncateString: logredact.TruncateUTF8,
+		SafeURL:        logredact.SafeUpstreamURL,
+		Capacity:       antigravity.NewCapacityTracker(),
+	}
+	observer := &provideradapter.AntigravityErrorObserver{
+		Health:          agHealth,
+		Other:           health,
+		LogConfig:       opts.LogConfig,
+		TruncateString:  logredact.TruncateUTF8,
+		ResetTime:       func(body []byte) *int64 { return gemini.ParseGeminiRateLimitResetTime(body, dailyReset) },
+		DefaultDuration: func() time.Duration { return provideradapter.AntigravityFallbackDuration(0) },
+		SetRateLimited:  store.SetRateLimited,
+	}
+	return provideAntigravityExecutor(&googleforward.Antigravity{
+		Attributes: readers.Attributes,
+		Options:    opts,
+		Tokens:     &providercore.AntigravityTokenSource{},
+		Retry:      retry,
+		Errors:     observer,
+		Store:      store,
+		Transport:  transport,
+		Gateway:    readers.Gateway,
+		Routing:    readers.Routing,
+		Sticky:     cache,
+		Enter:      activity.Enter,
+	})
+}
+
+// buildProtocolLabProviderRecord normalizes one labProvider specification into
+// an active schedulable provider.Record bound to groupID. Missing IDs, names,
+// auth types, credentials, model whitelists, and multi-slot api_base_urls
+// entries receive deterministic lab defaults, and empty Platform values fail tb.
+func buildProtocolLabProviderRecord(tb testing.TB, index int, groupID int64, spec labProvider) *providercore.Record {
+	tb.Helper()
+	if strings.TrimSpace(spec.Platform) == "" {
+		tb.Fatalf("labProvider[%d] has empty Platform", index)
+	}
+	id := spec.ID
+	if id <= 0 {
+		id = int64(index + 1)
+	}
+	providerType := spec.Type
+	if providerType == "" {
+		switch spec.Platform {
+		case capability.PlatformAntigravity:
+			providerType = capability.ProviderTypeOAuth
+		case capability.PlatformQoder:
+			providerType = capability.ProviderTypeCosy
+		default:
+			providerType = capability.ProviderTypeAPIKey
+		}
+	}
+	name := spec.Name
+	if name == "" {
+		name = fmt.Sprintf("%s-%d", spec.Platform, id)
+	}
+	conc := spec.Concurrency
+	if conc <= 0 {
+		conc = 4
+	}
+
+	creds := make(map[string]any)
+	maps.Copy(creds, spec.Credentials)
+	if spec.BaseURL != "" {
+		creds["base_url"] = spec.BaseURL
+	}
+	switch providerType {
+	case capability.ProviderTypeAPIKey, capability.ProviderTypeUpstream:
+		if _, ok := creds["api_key"]; !ok {
+			creds["api_key"] = "lab-fixture-key"
+		}
+	case capability.ProviderTypeOAuth:
+		if spec.Platform == capability.PlatformAntigravity {
+			if _, ok := creds["access_token"]; !ok {
+				creds["access_token"] = "lab-antigravity-token"
+			}
+			if _, ok := creds["project_id"]; !ok {
+				creds["project_id"] = "lab-antigravity-project"
+			}
+			if _, ok := creds["expires_at"]; !ok {
+				creds["expires_at"] = time.Now().Add(24 * time.Hour).Format(time.RFC3339)
+			}
+		}
+	}
+
+	var whitelist []string
+	if spec.Model != "" {
+		whitelist = append(whitelist, spec.Model)
+	}
+	for _, m := range spec.Models {
+		if m != "" && !slices.Contains(whitelist, m) {
+			whitelist = append(whitelist, m)
+		}
+	}
+	if len(spec.ModelMapping) > 0 {
+		mapping := make(map[string]any, len(spec.ModelMapping))
+		for src, dst := range spec.ModelMapping {
+			mapping[src] = dst
+			if dst != "" && !slices.Contains(whitelist, dst) {
+				whitelist = append(whitelist, dst)
+			}
+		}
+		creds["model_mapping"] = mapping
+	}
+	if _, hasWhitelist := creds["model_whitelist"]; !hasWhitelist && len(whitelist) > 0 {
+		creds["model_whitelist"] = whitelist
+	}
+
+	if spec.EnabledProtocols != nil {
+		rawProtos := make([]string, len(spec.EnabledProtocols))
+		for i, p := range spec.EnabledProtocols {
+			rawProtos[i] = string(p)
+		}
+		creds[providercore.UpstreamProtocolsKey] = rawProtos
+		// Unified protocol records on multi-slot platforms resolve protocol roots
+		// from api_base_urls before falling back to live internet defaults.
+		if spec.BaseURL != "" {
+			if _, hasSlots := creds["api_base_urls"]; !hasSlots {
+				switch spec.Platform {
+				case capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformOpenCode:
+					creds["api_base_urls"] = map[string]any{
+						providercore.APIProtocolChatCompletions: spec.BaseURL,
+						providercore.APIProtocolAnthropic:       spec.BaseURL,
+						providercore.APIProtocolResponses:       spec.BaseURL,
+						"gemini":                                spec.BaseURL,
+						"systemone":                             spec.BaseURL,
+					}
+				}
+			}
+		}
+	}
+
+	rec := &providercore.Record{
+		ID:           id,
+		Name:         name,
+		Platform:     spec.Platform,
+		Type:         providerType,
+		Status:       billing.StatusActive,
+		Schedulable:  true,
+		Priority:     spec.Priority,
+		Concurrency:  conc,
+		GroupIDs:     []int64{groupID},
+		Credentials:  creds,
+		Extra:        maps.Clone(spec.Extra),
+		LoadLocation: time.LoadLocation,
+	}
+	if spec.Platform == capability.PlatformQoder {
+		if rec.Extra == nil || rec.Extra[providercore.QoderCatalogExtraKey] == nil {
+			gatewaytestkit.SetQoderCatalog(rec)
+		}
+	}
+	return rec
+}
+
+// buildProtocolLabPriceMap merges embedded historical prices with default token
+// rates for canonical fixture models and declared provider models. Explicit
+// entries in opts.Pricing override both historical and default rates with
+// detached ModelPricing copies.
+func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing {
+	prices := billingtestkit.HistoricalPrices()
+	defaultRate := &pricing.ModelPricing{
+		InputPricePerToken:         1e-6,
+		OutputPricePerToken:        2e-6,
+		CacheCreationPricePerToken: 1.25e-6,
+		CacheReadPricePerToken:     0.1e-6,
+		CacheCreation5mPrice:       1.25e-6,
+		CacheCreation1hPrice:       2e-6,
+		SupportsCacheBreakdown:     true,
+		SupportsServiceTier:        true,
+	}
+	canonicalModels := []string{
+		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-6", "claude-fable-5",
+		"gpt-5", "gpt-5.4", "gpt-4o",
+		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
+		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
+		"kimi-k2", "k3", "k3-256k", "glm-5", "grok-4.5", "grok-4.6", "auto", "ultimate",
+	}
+	for _, name := range canonicalModels {
+		if _, exists := prices[name]; !exists {
+			cp := *defaultRate
+			prices[name] = &cp
+		}
+	}
+	for _, p := range opts.Providers {
+		if p.Model != "" {
+			if _, exists := prices[p.Model]; !exists {
+				cp := *defaultRate
+				prices[p.Model] = &cp
+			}
+		}
+		for _, m := range p.Models {
+			if m != "" {
+				if _, exists := prices[m]; !exists {
+					cp := *defaultRate
+					prices[m] = &cp
+				}
+			}
+		}
+		for src, dst := range p.ModelMapping {
+			for _, m := range []string{src, dst} {
+				if m != "" {
+					if _, exists := prices[m]; !exists {
+						cp := *defaultRate
+						prices[m] = &cp
+					}
+				}
+			}
+		}
+	}
+	for name, rate := range opts.Pricing {
+		if rate != nil {
+			cp := *rate
+			prices[name] = &cp
+		}
+	}
+	return prices
+}
+
+// cloneProtocolFallbacksMap returns a deep copy of in with cloned protocol
+// slices, preserving nil outer maps and nil slice values for explicit empty overrides.
+func cloneProtocolFallbacksMap(in map[protocolcore.ProtocolID][]protocolcore.ProtocolID) map[protocolcore.ProtocolID][]protocolcore.ProtocolID {
+	if in == nil {
+		return nil
+	}
+	out := make(map[protocolcore.ProtocolID][]protocolcore.ProtocolID, len(in))
+	for k, v := range in {
+		if v == nil {
+			out[k] = nil
+		} else {
+			out[k] = slices.Clone(v)
+		}
+	}
+	return out
+}
+
+// cloneLabUsageLog returns a shallow copy of row with newly allocated copies of
+// every optional scalar pointer field so assertions cannot alias recorder state.
+func cloneLabUsageLog(row usage.UsageLog) usage.UsageLog {
+	out := row
+	if row.UpstreamModel != nil {
+		v := *row.UpstreamModel
+		out.UpstreamModel = &v
+	}
+	if row.UpstreamResponseModel != nil {
+		v := *row.UpstreamResponseModel
+		out.UpstreamResponseModel = &v
+	}
+	if row.UpstreamModelMismatch != nil {
+		v := *row.UpstreamModelMismatch
+		out.UpstreamModelMismatch = &v
+	}
+	if row.GroupID != nil {
+		v := *row.GroupID
+		out.GroupID = &v
+	}
+	if row.CacheCreation30mTokens != nil {
+		v := *row.CacheCreation30mTokens
+		out.CacheCreation30mTokens = &v
+	}
+	if row.CacheCreation12hTokens != nil {
+		v := *row.CacheCreation12hTokens
+		out.CacheCreation12hTokens = &v
+	}
+	return out
 }

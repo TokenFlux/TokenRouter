@@ -1,0 +1,2232 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
+)
+
+// protocol_lab_scenario_test.go exercises gateway HTTP route registration,
+// protocol selection, streaming conversion wrappers, pre-first-byte failover,
+// mid-stream disconnects, client error envelopes, usage settlement, and
+// multi-turn provider switching over the assembled Gin gateway router. Rather
+// than driving conversion packages in isolation, these scenarios send real HTTP
+// requests through middleware, admission, attempt loops, and completion
+// recorders so transport-level framing and accounting bugs surface together.
+//
+// Each subtest pairs newProtocolLabRouter with local mockupstream HTTP servers
+// so httpclient.UpstreamPool sockets, DownstreamSSEKeepalive heartbeats, strict
+// upstream request validators, and protocol stream grammar checks run end to
+// end without external services. Verified legacy conversion defects are
+// recorded with single-line root-cause explanations inside the gateway_routes
+// section of testkit/testdata/legacy_baseline.json until Stage 8 retires
+// protocol/bridge.
+
+const (
+	// protocolLabBaselineDir points from backend/internal/app to
+	// backend/internal/protocol/testkit/testdata where legacy_baseline.json lives.
+	protocolLabBaselineDir = "../protocol/testkit/testdata"
+
+	// T5 law identifiers partition stream, usage, fault, error, and multi-turn
+	// gateway route checks inside the gateway_routes section of legacy_baseline.json.
+	lawT5Stream            = "T5_STREAM"               // canonical scenario request and SSE grammar law
+	lawT5Usage             = "T5_USAGE"                // client-visible vs settled UsageLog bucket law
+	lawT5Failover          = "T5_FAILOVER"             // pre-first-byte provider switch law
+	lawT5MidstreamTruncate = "T5_MIDSTREAM_DISCONNECT" // post-output mid-stream socket disconnect law
+	lawT5ErrorFormat       = "T5_ERROR_FORMAT"         // client-protocol HTTP JSON error envelope law
+	lawT5SwitchToNative    = "T5_SWITCH_TO_NATIVE"     // Turn 1 converted -> Turn 2 native replay law
+	lawT5SwitchFromNative  = "T5_SWITCH_FROM_NATIVE"   // Turn 1 native -> Turn 2 converted replay law
+
+	// Synthetic scenario slugs identify T5 gateway failover, mid-stream
+	// truncation, and upstream HTTP error cells outside the 33 wire fixtures.
+	scenarioPreByteFailover     = "failover_pre_first_byte" // primary fails before first byte, secondary succeeds
+	scenarioDisconnectAfterData = "disconnect_after_output" // primary truncates stream after emitting partial text
+	scenarioUpstreamHTTPError   = "upstream_http_error"     // upstream returns HTTP 400 JSON error body
+
+	// T5 violation codes supplement testkit request-rule and stream-grammar
+	// identifiers when gateway-level lifecycle or accounting invariants fail.
+	ruleMissingFaultErrorTermination = "missing_fault_error_termination" // faulted stream ended without client error event
+	ruleUnstrippedTRC1Carrier        = "unstripped_trc1_carrier"         // trc1: replay carrier leaked to upstream wire
+	ruleForeignReplayTokenLeaked     = "foreign_replay_token_leaked"     // foreign signature or ciphertext leaked across families
+	ruleRequestRejectedBeforeStream  = "request_rejected_before_stream"  // upstream rejected request before streaming usage
+	ruleMissingUsageLog              = "missing_usage_log"               // expected UsageLog row was not settled
+	ruleDuplicateUsageLogs           = "duplicate_usage_logs"            // extra UsageLog row was settled unexpectedly
+	ruleMissingClientUsage           = "missing_client_usage"            // client SSE stream omitted terminal usage counters
+	ruleUsageInputMismatch           = "usage_input_mismatch"            // client input token count disagreed with UsageLog
+	ruleUsageCacheReadMismatch       = "usage_cache_read_mismatch"       // client cache-read token count disagreed with UsageLog
+	ruleUsageCacheWriteMismatch      = "usage_cache_write_mismatch"      // client cache-write token count disagreed with UsageLog
+	ruleUsageOutputMismatch          = "usage_output_mismatch"           // client output token count disagreed with UsageLog
+	ruleFallbackContactedAfterOutput = "fallback_contacted_after_output" // secondary provider was called after partial output
+	ruleMissingPartialContent        = "missing_partial_content"         // partial text emitted before disconnect disappeared
+	ruleWrongClientErrorEnvelope     = "wrong_client_error_envelope"     // HTTP error body did not match client protocol envelope
+)
+
+var (
+	// protocolLabScenarios lists all 33 canonical section 5.5 wire scenarios in
+	// catalog order so T5 visits the exact same scenario set as pure matrix laws.
+	protocolLabScenarios = []string{
+		"text_basic",
+		"text_unicode_split",
+		"system_roles",
+		"tool_single",
+		"tool_parallel",
+		"tool_parallel_interleaved",
+		"tool_args_fragmented",
+		"tool_args_empty",
+		"tool_result_image",
+		"tool_result_error",
+		"tool_ids_missing",
+		"reasoning_summary",
+		"reasoning_tool_replay",
+		"reasoning_token_foreign",
+		"reasoning_carrier_roundtrip",
+		"reasoning_carrier_native",
+		"reasoning_encrypted_only",
+		"legacy_history",
+		"tools_custom",
+		"tools_namespace",
+		"tools_search",
+		"tools_hosted_search",
+		"image_input",
+		"document_input",
+		"structured_output",
+		"stop_sequence",
+		"max_tokens",
+		"refusal",
+		"usage_cache",
+		"stream_truncated",
+		"stream_error_event",
+		"upstream_sse_quirks",
+		"empty_response",
+	}
+
+	// protocolLabProviders defines the five section 5.6.3 upstream provider kinds:
+	// Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, Google Gemini,
+	// and DeepSeek's compatible Anthropic Messages endpoint.
+	protocolLabProviders = []labProviderKindSpec{
+		{
+			kind:             "anthropic",
+			platform:         capability.PlatformAnthropic,
+			providerType:     capability.ProviderTypeAPIKey,
+			upstreamProtocol: protocol.ProtocolAnthropicMessages,
+			upstreamModel:    "claude-sonnet-4-5-20250929",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+			validation: testkit.RequestValidationOptions{
+				StrictTopLevel: true,
+			},
+			failoverStatus: 529,
+		},
+		{
+			kind:             "openai",
+			platform:         capability.PlatformOpenAI,
+			providerType:     capability.ProviderTypeAPIKey,
+			upstreamProtocol: protocol.ProtocolOpenAIResponses,
+			upstreamModel:    "gpt-5.4",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+			failoverStatus:   529,
+		},
+		{
+			kind:             "openai_chat",
+			platform:         capability.PlatformOpenAI,
+			providerType:     capability.ProviderTypeAPIKey,
+			upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+			upstreamModel:    "gpt-4o",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+			extra:            map[string]any{"openai_text_route_mode": "force_chat_completions"},
+			failoverStatus:   529,
+		},
+		{
+			kind:             "gemini",
+			platform:         capability.PlatformGemini,
+			providerType:     capability.ProviderTypeAPIKey,
+			upstreamProtocol: protocol.ProtocolGeminiGenerateContent,
+			upstreamModel:    "gemini-2.5-pro",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature"},
+			},
+			// Gemini internal HTTP exchange sleeps across 429/5xx retries; 401
+			// enters outer provider failover immediately without multi-second sleep.
+			failoverStatus: http.StatusUnauthorized,
+		},
+		{
+			kind:             "deepseek_anthropic",
+			platform:         capability.PlatformDeepseek,
+			providerType:     capability.ProviderTypeAPIKey,
+			upstreamProtocol: protocol.ProtocolAnthropicMessages,
+			upstreamModel:    "deepseek-reasoner",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+			validation: testkit.RequestValidationOptions{
+				StrictTopLevel: true,
+				DialectRules:   []string{"passback"},
+			},
+			failoverStatus: 529,
+		},
+	}
+
+	// protocolLabClients lists the four inbound text client protocols paired
+	// with their default fixture models and native passthrough provider kinds.
+	protocolLabClients = []labClientSpec{
+		{
+			slug:         "messages",
+			protocol:     protocol.ProtocolAnthropicMessages,
+			defaultModel: "claude-sonnet-4-5",
+			nativeKind:   "anthropic",
+		},
+		{
+			slug:         "responses",
+			protocol:     protocol.ProtocolOpenAIResponses,
+			defaultModel: "gpt-5",
+			nativeKind:   "openai",
+		},
+		{
+			slug:         "chat",
+			protocol:     protocol.ProtocolOpenAIChatCompletions,
+			defaultModel: "gpt-4o",
+			nativeKind:   "openai_chat",
+		},
+		{
+			slug:         "gemini",
+			protocol:     protocol.ProtocolGeminiGenerateContent,
+			defaultModel: "gemini-2.5-pro",
+			nativeKind:   "gemini",
+		},
+	}
+)
+
+// labProviderKindSpec describes one upstream provider archetype in the T5 matrix.
+type labProviderKindSpec struct {
+	kind             string                           // stable provider kind identifier
+	platform         string                           // capability platform name
+	providerType     string                           // capability provider auth type
+	upstreamProtocol protocol.ProtocolID              // target wire protocol on upstream
+	upstreamModel    string                           // mapped model sent to upstream
+	enabledProtocols []protocol.ProtocolID            // explicit upstream_protocols list
+	extra            map[string]any                   // optional provider Extra settings
+	validation       testkit.RequestValidationOptions // base strict validator options
+	failoverStatus   int                              // pre-byte HTTP status triggering immediate switch
+}
+
+// labClientSpec describes one inbound client protocol entry point in the T5 matrix.
+type labClientSpec struct {
+	slug         string              // short route prefix ("messages", "responses", "chat", "gemini")
+	protocol     protocol.ProtocolID // canonical client protocol identifier
+	defaultModel string              // client model appearing in wire fixtures
+	nativeKind   string              // provider kind serving native passthrough for this client
+}
+
+// labRouteCombo pairs one client protocol with one eligible upstream provider kind.
+type labRouteCombo struct {
+	slug     string              // stable route cell name "<client>_via_<provider_kind>"
+	client   labClientSpec       // inbound client protocol spec
+	provider labProviderKindSpec // outbound provider kind spec
+}
+
+// clientObservedUsage holds token counts extracted from client-visible SSE frames.
+type clientObservedUsage struct {
+	present       bool // whether any usage payload appeared in client frames
+	input         int  // fresh input tokens (Messages/Gemini) or total input (Responses/Chat)
+	cacheRead     int  // cached prompt read tokens
+	cacheWrite    int  // cache creation tokens when exposed by the client protocol
+	hasCacheWrite bool // whether the client wire format exposes a separate cache-write field
+	output        int  // output tokens including reasoning
+}
+
+// labFatalRecorder intercepts tb.Fatalf calls in negative guard assertions.
+type labFatalRecorder struct {
+	testing.TB
+	failed  bool   // whether Fatalf or Fatal was invoked
+	message string // formatted fatal message
+}
+
+// Fatalf records the formatted failure message on r and unwinds the guarded
+// call frame by panicking with r. Callers recover r at their boundary so
+// negative guard tests can assert fatal messages without aborting the outer test.
+func (r *labFatalRecorder) Fatalf(format string, args ...any) {
+	r.failed = true
+	r.message = fmt.Sprintf(format, args...)
+	panic(r)
+}
+
+// TestProtocolLabRouterEndpointsAndCache exercises newProtocolLabRouter's Stage
+// 0 guard, in-memory session and reasoning caches, group protocol_fallbacks
+// gating, and auxiliary endpoint wiring. It protects non-nil route registration
+// across models, count_tokens, input_tokens, Antigravity, and Qoder paths.
+func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
+	t.Run("UseIRConversion rejected in Stage 0", func(t *testing.T) {
+		rec := &labFatalRecorder{TB: t}
+		func() {
+			defer func() {
+				if p := recover(); p != nil && p != rec {
+					panic(p)
+				}
+			}()
+			_ = newProtocolLabRouter(rec, labOptions{UseIRConversion: true})
+		}()
+		require.True(t, rec.failed)
+		require.Contains(t, rec.message, "UseIRConversion")
+		require.Contains(t, rec.message, "Stage 2")
+	})
+
+	t.Run("in-memory GatewayCache and ReasoningContentCache", func(t *testing.T) {
+		cache := newProtocolLabGatewayCache()
+		ctx := t.Context()
+
+		_, err := cache.GetSessionProviderID(ctx, 42, "sess-1")
+		require.Error(t, err)
+		require.NoError(t, cache.SetSessionProviderID(ctx, 42, "sess-1", 9, time.Minute))
+		gotID, err := cache.GetSessionProviderID(ctx, 42, "sess-1")
+		require.NoError(t, err)
+		require.Equal(t, int64(9), gotID)
+		require.NoError(t, cache.DeleteSessionProviderID(ctx, 42, "sess-1"))
+		_, err = cache.GetSessionProviderID(ctx, 42, "sess-1")
+		require.Error(t, err)
+
+		claimed, err := cache.SetSessionOwnerGroupID(ctx, 7, "messages", "hash-a", 42, time.Minute)
+		require.NoError(t, err)
+		require.True(t, claimed)
+		claimedAgain, err := cache.SetSessionOwnerGroupID(ctx, 7, "messages", "hash-a", 99, time.Minute)
+		require.NoError(t, err)
+		require.False(t, claimedAgain)
+		ownerGroup, err := cache.GetSessionOwnerGroupID(ctx, 7, "messages", "hash-a")
+		require.NoError(t, err)
+		require.Equal(t, int64(42), ownerGroup)
+
+		_, err = cache.GetReasoningContent(ctx, "rs_1")
+		require.ErrorIs(t, err, session.ErrReasoningContentNotFound)
+		require.NoError(t, cache.SetReasoningContent(ctx, "rs_1", "step-by-step thought", time.Hour))
+		thought, err := cache.GetReasoningContent(ctx, "rs_1")
+		require.NoError(t, err)
+		require.Equal(t, "step-by-step thought", thought)
+	})
+
+	t.Run("models count_tokens input_tokens antigravity and qoder routes", func(t *testing.T) {
+		auxUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			_ = r.Body.Close()
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/messages/count_tokens"):
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"input_tokens":17}`)
+			case strings.HasSuffix(r.URL.Path, "/responses/input_tokens"):
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"object":"response.input_tokens","input_tokens":23}`)
+			case strings.Contains(r.URL.Path, "v1internal:streamGenerateContent"):
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ag-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2,\"totalTokenCount\":7}}}\n\n")
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(auxUpstream.Close)
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{
+				{
+					ID:               1,
+					Platform:         capability.PlatformAnthropic,
+					Type:             capability.ProviderTypeAPIKey,
+					BaseURL:          auxUpstream.URL,
+					Models:           []string{"claude-sonnet-4-5"},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+				},
+				{
+					ID:               2,
+					Platform:         capability.PlatformOpenAI,
+					Type:             capability.ProviderTypeAPIKey,
+					BaseURL:          auxUpstream.URL,
+					Models:           []string{"gpt-5"},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				},
+				{
+					ID:               3,
+					Platform:         capability.PlatformGemini,
+					Type:             capability.ProviderTypeAPIKey,
+					BaseURL:          auxUpstream.URL,
+					Models:           []string{"gemini-2.5-flash"},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
+				},
+				{
+					ID:       4,
+					Platform: capability.PlatformAntigravity,
+					Type:     capability.ProviderTypeOAuth,
+					BaseURL:  auxUpstream.URL,
+					Models:   []string{"claude-sonnet-4-5", "gemini-3-flash"},
+					ModelMapping: map[string]string{
+						"claude-sonnet-4-5": "claude-sonnet-4-5",
+						"gemini-3-flash":    "gemini-3-flash",
+					},
+				},
+				{
+					ID:       5,
+					Platform: capability.PlatformQoder,
+					Type:     capability.ProviderTypeCosy,
+					Models:   []string{"ultimate"},
+				},
+			},
+		})
+		srv := httptest.NewServer(lab)
+		t.Cleanup(srv.Close)
+		client := srv.Client()
+
+		for _, modelPath := range []string{"/v1/models", "/models", "/v1beta/models", "/antigravity/models", "/antigravity/v1/models"} {
+			resp, err := client.Get(srv.URL + modelPath)
+			require.NoError(t, err, modelPath)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", modelPath, string(body))
+			require.NotEmpty(t, body, modelPath)
+		}
+
+		for _, countPath := range []string{"/v1/messages/count_tokens", "/messages/count_tokens"} {
+			resp, err := client.Post(
+				srv.URL+countPath,
+				"application/json",
+				strings.NewReader(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"count me"}]}`),
+			)
+			require.NoError(t, err, countPath)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", countPath, string(body))
+			require.Equal(t, int64(17), gjson.GetBytes(body, "input_tokens").Int())
+		}
+
+		for _, inputTokPath := range []string{"/v1/responses/input_tokens", "/responses/input_tokens"} {
+			resp, err := client.Post(
+				srv.URL+inputTokPath,
+				"application/json",
+				strings.NewReader(`{"model":"gpt-5","input":"count responses input"}`),
+			)
+			require.NoError(t, err, inputTokPath)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", inputTokPath, string(body))
+			require.Greater(t, gjson.GetBytes(body, "input_tokens").Int(), int64(0), string(body))
+		}
+
+		agMsgResp, err := client.Post(
+			srv.URL+"/antigravity/v1/messages",
+			"application/json",
+			strings.NewReader(`{"model":"claude-sonnet-4-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hello antigravity"}]}`),
+		)
+		require.NoError(t, err)
+		agMsgBody, err := io.ReadAll(agMsgResp.Body)
+		require.NoError(t, agMsgResp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, agMsgResp.StatusCode, string(agMsgBody))
+		require.Contains(t, string(agMsgBody), "ag-ok")
+
+		agGemResp, err := client.Post(
+			srv.URL+"/antigravity/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse",
+			"application/json",
+			strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hello gemini antigravity"}]}]}`),
+		)
+		require.NoError(t, err)
+		agGemBody, err := io.ReadAll(agGemResp.Body)
+		require.NoError(t, agGemResp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, agGemResp.StatusCode, string(agGemBody))
+		require.Contains(t, string(agGemBody), "ag-ok")
+
+		qoderResp, err := client.Post(
+			srv.URL+"/v1/chat/completions",
+			"application/json",
+			strings.NewReader(`{"model":"ultimate","stream":true,"messages":[{"role":"user","content":"hello qoder"}]}`),
+		)
+		require.NoError(t, err)
+		qoderBody, err := io.ReadAll(qoderResp.Body)
+		require.NoError(t, qoderResp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, qoderResp.StatusCode, string(qoderBody))
+		require.Contains(t, string(qoderBody), "ok-qoder")
+	})
+
+	t.Run("protocol_fallbacks empty disables conversion and gemini client rejects non-gemini upstream", func(t *testing.T) {
+		mockH := mockupstream.New(testkit.Script{
+			Name:    "unused",
+			Default: testkit.Reply{Raw: "wire/openai_responses/stream/text_basic.sse"},
+		})
+		upSrv := httptest.NewServer(mockH)
+		t.Cleanup(upSrv.Close)
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{{
+				ID:               1,
+				Platform:         capability.PlatformOpenAI,
+				Type:             capability.ProviderTypeAPIKey,
+				BaseURL:          upSrv.URL,
+				Models:           []string{"gpt-5.4"},
+				ModelMapping:     map[string]string{"claude-sonnet-4-5": "gpt-5.4", "gemini-2.5-pro": "gpt-5.4"},
+				EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+			}},
+			ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
+				protocol.ProtocolAnthropicMessages: {},
+			},
+		})
+		srv := httptest.NewServer(lab)
+		t.Cleanup(srv.Close)
+		client := srv.Client()
+
+		msgResp, err := client.Post(
+			srv.URL+"/v1/messages",
+			"application/json",
+			strings.NewReader(`{"model":"claude-sonnet-4-5","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		)
+		require.NoError(t, err)
+		msgBody, err := io.ReadAll(msgResp.Body)
+		require.NoError(t, msgResp.Body.Close())
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, msgResp.StatusCode, 400)
+		require.True(t, hasClientErrorEnvelope(protocol.ProtocolAnthropicMessages, msgBody), string(msgBody))
+		require.Empty(t, mockH.Requests())
+
+		gemResp, err := client.Post(
+			srv.URL+"/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+			"application/json",
+			strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`),
+		)
+		require.NoError(t, err)
+		gemBody, err := io.ReadAll(gemResp.Body)
+		require.NoError(t, gemResp.Body.Close())
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, gemResp.StatusCode, 400)
+		require.True(t, hasClientErrorEnvelope(protocol.ProtocolGeminiGenerateContent, gemBody), string(gemBody))
+		require.Empty(t, mockH.Requests())
+	})
+}
+
+// TestProtocolLabLegacyGatewayMatrixBaseline runs the T5 gateway route matrix
+// across all 16 active (client protocol x provider kind) combinations on the
+// legacy conversion engine, covering all 33 canonical scenarios (T5_STREAM and
+// T5_USAGE) plus pre-byte failover, post-output disconnect, client error
+// formatting, and two-turn mixed-route replay continuity. Outcomes must match
+// the gateway_routes section of testkit/testdata/legacy_baseline.json.
+func TestProtocolLabLegacyGatewayMatrixBaseline(t *testing.T) {
+	got := evaluateLegacyGatewayMatrix(t)
+
+	if testkit.GoldenUpdateEnabled() {
+		testkit.AssertLegacyGatewayBaseline(t, protocolLabBaselineDir, got)
+	}
+
+	var expectedByKey map[string]testkit.LegacyBaselineEntry
+	if !testkit.GoldenUpdateEnabled() {
+		embedded, err := testkit.ReadEmbeddedLegacyBaseline()
+		require.NoError(t, err)
+		require.NotNil(t, embedded.GatewayRoutes, "legacy_baseline.json must contain gateway_routes; set %s=1 to populate", testkit.GoldenUpdateEnv)
+		expectedByKey = make(map[string]testkit.LegacyBaselineEntry, len(embedded.GatewayRoutes.Entries))
+		for _, e := range embedded.GatewayRoutes.Entries {
+			expectedByKey[e.Route+"|"+e.Scenario+"|"+e.Law] = e
+		}
+	}
+
+	for _, entry := range got.Entries {
+		cellName := entry.Route + "/" + entry.Scenario + "/" + entry.Law
+		t.Run(cellName, func(t *testing.T) {
+			if expectedByKey != nil {
+				key := entry.Route + "|" + entry.Scenario + "|" + entry.Law
+				want, ok := expectedByKey[key]
+				if !ok {
+					t.Fatalf("gateway baseline cell %s missing from legacy_baseline.json; set %s=1 to update", cellName, testkit.GoldenUpdateEnv)
+				}
+				if entry.Status != want.Status || !slices.Equal(entry.Rules, want.Rules) || !slices.Equal(entry.FailedCuts, want.FailedCuts) {
+					t.Fatalf(
+						"legacy gateway baseline mismatch for %s:\n  got:  status=%s rules=%v reason=%q\n  want: status=%s rules=%v reason=%q",
+						cellName,
+						entry.Status, entry.Rules, entry.Reason,
+						want.Status, want.Rules, want.Reason,
+					)
+				}
+			}
+			if entry.Status == testkit.BaselineStatusSkip {
+				t.Skipf("skipping %s: fixture or law intentionally absent for (%s -> %s)", cellName, entry.Client, entry.Upstream)
+			}
+		})
+	}
+
+	if !testkit.GoldenUpdateEnabled() {
+		testkit.AssertLegacyGatewayBaseline(t, protocolLabBaselineDir, got)
+	}
+}
+
+// activeLabRouteCombos enumerates the 16 supported (client protocol x provider kind)
+// route pairs across protocolLabClients and protocolLabProviders in deterministic
+// order. Gemini GenerateContent clients pair only with Gemini upstreams because
+// the gateway intentionally disables cross-protocol conversion for Gemini ingress.
+func activeLabRouteCombos() []labRouteCombo {
+	var out []labRouteCombo
+	for _, client := range protocolLabClients {
+		for _, prov := range protocolLabProviders {
+			if client.protocol == protocol.ProtocolGeminiGenerateContent && prov.upstreamProtocol != protocol.ProtocolGeminiGenerateContent {
+				continue
+			}
+			out = append(out, labRouteCombo{
+				slug:     client.slug + "_via_" + prov.kind,
+				client:   client,
+				provider: prov,
+			})
+		}
+	}
+	return out
+}
+
+// findLabProviderKind looks up a labProviderKindSpec by its kind slug in
+// protocolLabProviders. Unknown kind identifiers panic immediately as a test
+// wiring bug.
+func findLabProviderKind(kind string) labProviderKindSpec {
+	for _, p := range protocolLabProviders {
+		if p.kind == kind {
+			return p
+		}
+	}
+	panic("unknown lab provider kind: " + kind)
+}
+
+// evaluateLegacyGatewayMatrix executes every T5 scenario and lifecycle law
+// across all 16 active route combinations. Every failing cell must match a
+// verified single-line root-cause explanation in describeLegacyGatewayFailureReason
+// or t fails immediately.
+func evaluateLegacyGatewayMatrix(t *testing.T) testkit.LegacyGatewayBaseline {
+	t.Helper()
+	corpus := testkit.DefaultCorpus()
+	combos := activeLabRouteCombos()
+
+	var entries []testkit.LegacyBaselineEntry
+	var summary testkit.LegacyBaselineSummary
+	var unclassified []string
+
+	record := func(entry testkit.LegacyBaselineEntry) {
+		if entry.Status == testkit.BaselineStatusFail {
+			reason := describeLegacyGatewayFailureReason(entry.Route, entry.Scenario, entry.Law, entry.Rules)
+			if reason == "" {
+				unclassified = append(unclassified, fmt.Sprintf("%s/%s/%s rules=%v", entry.Route, entry.Scenario, entry.Law, entry.Rules))
+			}
+			entry.Reason = reason
+		}
+		summary.Total++
+		switch entry.Status {
+		case testkit.BaselineStatusPass:
+			summary.Passed++
+		case testkit.BaselineStatusFail:
+			summary.Failed++
+		case testkit.BaselineStatusSkip:
+			summary.Skipped++
+		}
+		entries = append(entries, entry)
+	}
+
+	for _, combo := range combos {
+		for _, scenario := range protocolLabScenarios {
+			streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
+			record(streamEntry)
+			record(usageEntry)
+		}
+		record(runLabPreByteFailoverCell(t, corpus, combo))
+		record(runLabMidstreamDisconnectCell(t, corpus, combo))
+		record(runLabErrorFormatCell(t, corpus, combo))
+		if combo.client.protocol != combo.provider.upstreamProtocol {
+			record(runLabSwitchRouteReplayCell(t, corpus, combo, true))
+			record(runLabSwitchRouteReplayCell(t, corpus, combo, false))
+		}
+	}
+
+	if len(unclassified) > 0 {
+		t.Fatalf(
+			"unclassified legacy gateway failures (%d):\n  %s",
+			len(unclassified),
+			strings.Join(unclassified, "\n  "),
+		)
+	}
+
+	return testkit.LegacyGatewayBaseline{
+		Summary: summary,
+		Entries: entries,
+	}
+}
+
+// runLabScenarioCell executes one canonical wire scenario over combo and returns
+// its T5_STREAM and T5_USAGE baseline entries. Scenarios without matching
+// client request or upstream stream fixtures, as well as fault scenarios on
+// T5_USAGE, return BaselineStatusSkip.
+func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, scenario string) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
+	t.Helper()
+	baseStream := testkit.LegacyBaselineEntry{
+		Route:    combo.slug,
+		Client:   combo.client.protocol,
+		Upstream: combo.provider.upstreamProtocol,
+		Scenario: scenario,
+		Law:      lawT5Stream,
+	}
+	baseUsage := testkit.LegacyBaselineEntry{
+		Route:    combo.slug,
+		Client:   combo.client.protocol,
+		Upstream: combo.provider.upstreamProtocol,
+		Scenario: scenario,
+		Law:      lawT5Usage,
+	}
+
+	reqMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.client.protocol,
+		Kind:     testkit.FixtureRequest,
+		Scenario: scenario,
+	})
+	require.NoError(t, err)
+	streamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.provider.upstreamProtocol,
+		Kind:     testkit.FixtureStream,
+		Scenario: scenario,
+	})
+	require.NoError(t, err)
+
+	// reasoning_carrier_native applies only to native passthrough routes.
+	if scenario == "reasoning_carrier_native" && combo.client.protocol != combo.provider.upstreamProtocol {
+		baseStream.Status = testkit.BaselineStatusSkip
+		baseUsage.Status = testkit.BaselineStatusSkip
+		return baseStream, baseUsage
+	}
+	if len(reqMatches) == 0 || len(streamMatches) == 0 {
+		baseStream.Status = testkit.BaselineStatusSkip
+		baseUsage.Status = testkit.BaselineStatusSkip
+		return baseStream, baseUsage
+	}
+
+	valOpts := validationOptionsForLabCombo(combo, reqMatches[0].Data)
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    scenario,
+			Default: testkit.Reply{Raw: streamMatches[0].Path},
+		},
+		Validation: valOpts,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	providerID := int64(101)
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{makeLabProviderSpec(providerID, 0, upSrv.URL, combo.provider)},
+	})
+	gwSrv := httptest.NewServer(lab)
+	defer gwSrv.Close()
+
+	reqBody := prepareLabStreamRequestBody(combo.client.protocol, reqMatches[0].Data)
+	status, contentType, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
+
+	var streamRules []string
+	for _, v := range mockH.Violations() {
+		for _, rv := range v.RuleViolations {
+			streamRules = appendUniqueLabRule(streamRules, rv.RuleID)
+		}
+		for range v.CheckErrors {
+			streamRules = appendUniqueLabRule(streamRules, "mockupstream_check_error")
+		}
+	}
+
+	if scenario == "reasoning_carrier_native" && combo.client.protocol == combo.provider.upstreamProtocol {
+		for _, rec := range mockH.Requests() {
+			if hasUnstrippedCarrierInTokenPaths(combo.provider.upstreamProtocol, rec.Body) {
+				streamRules = appendUniqueLabRule(streamRules, ruleUnstrippedTRC1Carrier)
+			}
+			// Literal "trc1:" inside user prompt text must never be stripped.
+			require.Contains(t, string(rec.Body), "trc1:", "user literal trc1: text must remain intact")
+		}
+	}
+
+	isFaultScenario := scenario == "stream_truncated" || scenario == "stream_error_event"
+	var frames []sse.Frame
+	isEmptyHTTP200 := status == http.StatusOK && len(respBody) == 0
+	isValidSSE200 := status == http.StatusOK && (strings.Contains(strings.ToLower(contentType), "text/event-stream") || isEmptyHTTP200)
+	if !isValidSSE200 {
+		if len(streamRules) == 0 {
+			streamRules = appendUniqueLabRule(streamRules, fmt.Sprintf("gateway_http_%d", status))
+		}
+	} else {
+		parsedFrames, frameErr := readAllSSEFrames(respBody)
+		frames = parsedFrames
+		if frameErr != nil {
+			streamRules = appendUniqueLabRule(streamRules, "client_sse_read_error")
+		}
+		grammarViolations := testkit.ValidateStreamGrammar(
+			combo.client.protocol,
+			frames,
+			testkit.GrammarOptions{AllowAbnormal: isFaultScenario},
+		)
+		for _, gv := range grammarViolations {
+			streamRules = appendUniqueLabRule(streamRules, gv.Rule)
+		}
+		if isFaultScenario && !hasLabAbnormalTerminalErrorFrame(combo.client.protocol, frames) {
+			streamRules = appendUniqueLabRule(streamRules, ruleMissingFaultErrorTermination)
+		}
+	}
+
+	if len(streamRules) > 0 {
+		baseStream.Status = testkit.BaselineStatusFail
+		baseStream.Rules = streamRules
+	} else {
+		baseStream.Status = testkit.BaselineStatusPass
+	}
+
+	if isFaultScenario {
+		baseUsage.Status = testkit.BaselineStatusSkip
+		return baseStream, baseUsage
+	}
+
+	if !isValidSSE200 {
+		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Rules = []string{ruleRequestRejectedBeforeStream}
+		return baseStream, baseUsage
+	}
+
+	usageRules := compareClientAndSettledUsage(combo.client.protocol, frames, lab.UsageLogs())
+	if len(usageRules) > 0 {
+		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Rules = usageRules
+	} else {
+		baseUsage.Status = testkit.BaselineStatusPass
+	}
+	return baseStream, baseUsage
+}
+
+// runLabPreByteFailoverCell verifies that when Provider 1 fails before writing
+// any semantic output, the gateway switches to Provider 2 and delivers a clean
+// client stream with no leaked bytes from Provider 1 and one settled UsageLog
+// attributed to Provider 2.
+func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+	t.Helper()
+	entry := testkit.LegacyBaselineEntry{
+		Route:    combo.slug,
+		Client:   combo.client.protocol,
+		Upstream: combo.provider.upstreamProtocol,
+		Scenario: scenarioPreByteFailover,
+		Law:      lawT5Failover,
+	}
+
+	reqMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.client.protocol,
+		Kind:     testkit.FixtureRequest,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+	streamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.provider.upstreamProtocol,
+		Kind:     testkit.FixtureStream,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+
+	sentinel := "provider-one-prebyte-sentinel"
+	primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "failover_primary",
+			Turns: []testkit.Turn{{
+				Fault: &testkit.Fault{
+					Status:    combo.provider.failoverStatus,
+					ErrorBody: formatUpstreamJSONError(combo.provider.upstreamProtocol, combo.provider.failoverStatus, sentinel),
+				},
+			}},
+		},
+		Validation: combo.provider.validation,
+	})
+	fallbackH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    "failover_secondary",
+			Default: testkit.Reply{Raw: streamMatches[0].Path},
+		},
+		Validation: combo.provider.validation,
+	})
+	primarySrv := httptest.NewServer(primaryH)
+	defer primarySrv.Close()
+	fallbackSrv := httptest.NewServer(fallbackH)
+	defer fallbackSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{
+			makeLabProviderSpec(1, 0, primarySrv.URL, combo.provider),
+			makeLabProviderSpec(2, 1, fallbackSrv.URL, combo.provider),
+		},
+		MaxProviderSwitches: 2,
+	})
+	gwSrv := httptest.NewServer(lab)
+	defer gwSrv.Close()
+
+	reqBody := prepareLabStreamRequestBody(combo.client.protocol, reqMatches[0].Data)
+	status, contentType, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
+
+	var rules []string
+	for _, h := range []*mockupstream.Handler{primaryH, fallbackH} {
+		for _, v := range h.Violations() {
+			for _, rv := range v.RuleViolations {
+				rules = appendUniqueLabRule(rules, rv.RuleID)
+			}
+		}
+	}
+	if len(primaryH.Requests()) == 0 {
+		rules = appendUniqueLabRule(rules, "primary_not_contacted")
+	}
+	if len(fallbackH.Requests()) != 1 {
+		rules = appendUniqueLabRule(rules, "fallback_not_selected")
+	}
+	if bytes.Contains(respBody, []byte(sentinel)) {
+		rules = appendUniqueLabRule(rules, "primary_content_leaked")
+	}
+	if status != http.StatusOK || !strings.Contains(strings.ToLower(contentType), "text/event-stream") {
+		rules = appendUniqueLabRule(rules, fmt.Sprintf("gateway_http_%d", status))
+	} else {
+		frames, frameErr := readAllSSEFrames(respBody)
+		if frameErr != nil {
+			rules = appendUniqueLabRule(rules, "client_sse_read_error")
+		}
+		for _, gv := range testkit.ValidateStreamGrammar(combo.client.protocol, frames, testkit.GrammarOptions{}) {
+			rules = appendUniqueLabRule(rules, gv.Rule)
+		}
+		logs := lab.UsageLogs()
+		if len(logs) != 1 || logs[0].ProviderID != 2 {
+			rules = appendUniqueLabRule(rules, "failover_usage_attribution_mismatch")
+		}
+	}
+
+	if len(rules) > 0 {
+		entry.Status = testkit.BaselineStatusFail
+		entry.Rules = rules
+	} else {
+		entry.Status = testkit.BaselineStatusPass
+	}
+	return entry
+}
+
+// runLabMidstreamDisconnectCell verifies that when Provider 1 disconnects after
+// emitting initial usage and partial semantic text, the gateway does not switch
+// to Provider 2, emits a client-protocol terminal error frame, and still settles
+// the observed partial usage.
+func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+	t.Helper()
+	entry := testkit.LegacyBaselineEntry{
+		Route:    combo.slug,
+		Client:   combo.client.protocol,
+		Upstream: combo.provider.upstreamProtocol,
+		Scenario: scenarioDisconnectAfterData,
+		Law:      lawT5MidstreamTruncate,
+	}
+
+	reqMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.client.protocol,
+		Kind:     testkit.FixtureRequest,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+
+	rawStream, cutAfter := partialStreamWithEarlyUsage(combo.provider.upstreamProtocol)
+	primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "midstream_disconnect",
+			Turns: []testkit.Turn{{
+				Reply: testkit.Reply{Raw: rawStream},
+				Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
+			}},
+		},
+		Validation: combo.provider.validation,
+	})
+	fallbackH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    "unused_fallback",
+			Default: testkit.Reply{Raw: rawStream},
+		},
+		Validation: combo.provider.validation,
+	})
+	primarySrv := httptest.NewServer(primaryH)
+	defer primarySrv.Close()
+	fallbackSrv := httptest.NewServer(fallbackH)
+	defer fallbackSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{
+			makeLabProviderSpec(1, 0, primarySrv.URL, combo.provider),
+			makeLabProviderSpec(2, 1, fallbackSrv.URL, combo.provider),
+		},
+		MaxProviderSwitches: 2,
+	})
+	gwSrv := httptest.NewServer(lab)
+	defer gwSrv.Close()
+
+	reqBody := prepareLabStreamRequestBody(combo.client.protocol, reqMatches[0].Data)
+	status, contentType, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
+
+	var rules []string
+	for _, v := range primaryH.Violations() {
+		for _, rv := range v.RuleViolations {
+			rules = appendUniqueLabRule(rules, rv.RuleID)
+		}
+	}
+	if len(fallbackH.Requests()) > 0 {
+		rules = appendUniqueLabRule(rules, ruleFallbackContactedAfterOutput)
+	}
+	if status != http.StatusOK || !strings.Contains(strings.ToLower(contentType), "text/event-stream") {
+		rules = appendUniqueLabRule(rules, fmt.Sprintf("gateway_http_%d", status))
+	} else {
+		if !bytes.Contains(respBody, []byte("partial-midstream-chunk")) {
+			rules = appendUniqueLabRule(rules, ruleMissingPartialContent)
+		}
+		frames, frameErr := readAllSSEFrames(respBody)
+		if frameErr != nil {
+			rules = appendUniqueLabRule(rules, "client_sse_read_error")
+		}
+		for _, gv := range testkit.ValidateStreamGrammar(combo.client.protocol, frames, testkit.GrammarOptions{AllowAbnormal: true}) {
+			rules = appendUniqueLabRule(rules, gv.Rule)
+		}
+		if !hasLabAbnormalTerminalErrorFrame(combo.client.protocol, frames) {
+			rules = appendUniqueLabRule(rules, ruleMissingFaultErrorTermination)
+		}
+	}
+
+	logs := lab.UsageLogs()
+	if len(logs) == 0 {
+		rules = appendUniqueLabRule(rules, ruleMissingUsageLog)
+	} else if len(logs) > 1 {
+		rules = appendUniqueLabRule(rules, ruleDuplicateUsageLogs)
+	} else if logs[0].InputTokens <= 0 {
+		rules = appendUniqueLabRule(rules, ruleUsageInputMismatch)
+	}
+
+	if len(rules) > 0 {
+		entry.Status = testkit.BaselineStatusFail
+		entry.Rules = rules
+	} else {
+		entry.Status = testkit.BaselineStatusPass
+	}
+	return entry
+}
+
+// runLabErrorFormatCell verifies that an upstream HTTP 400 error is formatted
+// in the inbound client protocol's JSON error envelope. Failed pre-stream
+// exchanges must return a 4xx status without settling any UsageLog rows.
+func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+	t.Helper()
+	entry := testkit.LegacyBaselineEntry{
+		Route:    combo.slug,
+		Client:   combo.client.protocol,
+		Upstream: combo.provider.upstreamProtocol,
+		Scenario: scenarioUpstreamHTTPError,
+		Law:      lawT5ErrorFormat,
+	}
+
+	reqMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.client.protocol,
+		Kind:     testkit.FixtureRequest,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "upstream_http_error",
+			Turns: []testkit.Turn{{
+				Fault: &testkit.Fault{
+					Status:    http.StatusBadRequest,
+					ErrorBody: formatUpstreamJSONError(combo.provider.upstreamProtocol, http.StatusBadRequest, "upstream rejected request parameter"),
+				},
+			}},
+		},
+		Validation: combo.provider.validation,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, combo.provider)},
+	})
+	gwSrv := httptest.NewServer(lab)
+	defer gwSrv.Close()
+
+	reqBody := prepareLabStreamRequestBody(combo.client.protocol, reqMatches[0].Data)
+	status, _, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
+
+	var rules []string
+	for _, v := range mockH.Violations() {
+		for _, rv := range v.RuleViolations {
+			rules = appendUniqueLabRule(rules, rv.RuleID)
+		}
+	}
+	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
+		rules = appendUniqueLabRule(rules, fmt.Sprintf("unexpected_error_status_%d", status))
+	}
+	if !hasClientErrorEnvelope(combo.client.protocol, respBody) {
+		rules = appendUniqueLabRule(rules, ruleWrongClientErrorEnvelope)
+	}
+	if len(lab.UsageLogs()) > 0 {
+		rules = appendUniqueLabRule(rules, ruleDuplicateUsageLogs)
+	}
+
+	if len(rules) > 0 {
+		entry.Status = testkit.BaselineStatusFail
+		entry.Rules = rules
+	} else {
+		entry.Status = testkit.BaselineStatusPass
+	}
+	return entry
+}
+
+// runLabSwitchRouteReplayCell executes a two-turn reasoning_tool_replay
+// exchange on one protocolLabRouter instance while switching the active
+// upstream provider family between Turn 1 and Turn 2. When convertedFirst is
+// true, Turn 1 runs on combo.provider and Turn 2 switches to the client's
+// native provider; when false, Turn 1 runs natively and Turn 2 switches to
+// combo.provider.
+//
+// Turn 2's request is synthesized from Turn 1's SSE response via
+// testkit.SimulateNextTurn so cross-provider signatures, encrypted reasoning
+// payloads, and trc1: carriers face strict target-protocol validation.
+func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, convertedFirst bool) testkit.LegacyBaselineEntry {
+	t.Helper()
+	law := lawT5SwitchFromNative
+	if convertedFirst {
+		law = lawT5SwitchToNative
+	}
+	entry := testkit.LegacyBaselineEntry{
+		Route:    combo.slug,
+		Client:   combo.client.protocol,
+		Upstream: combo.provider.upstreamProtocol,
+		Scenario: "reasoning_tool_replay",
+		Law:      law,
+	}
+
+	nativeSpec := findLabProviderKind(combo.client.nativeKind)
+	firstProvSpec := nativeSpec
+	secondProvSpec := combo.provider
+	if convertedFirst {
+		firstProvSpec = combo.provider
+		secondProvSpec = nativeSpec
+	}
+
+	reqMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: combo.client.protocol,
+		Kind:     testkit.FixtureRequest,
+		Scenario: "reasoning_tool_replay",
+	})
+	require.NoError(t, err)
+	firstStreamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: firstProvSpec.upstreamProtocol,
+		Kind:     testkit.FixtureStream,
+		Scenario: "reasoning_tool_replay",
+	})
+	require.NoError(t, err)
+	secondReplyMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: secondProvSpec.upstreamProtocol,
+		Kind:     testkit.FixtureStream,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+
+	turn1ValOpts := validationOptionsForProvider(firstProvSpec, reqMatches[0].Data)
+	turn2ValOpts := validationOptionsForProvider(secondProvSpec, reqMatches[0].Data)
+
+	firstH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    "switch_turn1",
+			Default: testkit.Reply{Raw: firstStreamMatches[0].Path},
+		},
+		Validation: turn1ValOpts,
+	})
+	secondH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    "switch_turn2",
+			Default: testkit.Reply{Raw: secondReplyMatches[0].Path},
+		},
+		Validation: turn2ValOpts,
+	})
+	firstSrv := httptest.NewServer(firstH)
+	defer firstSrv.Close()
+	secondSrv := httptest.NewServer(secondH)
+	defer secondSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{makeLabProviderSpec(101, 0, firstSrv.URL, firstProvSpec)},
+	})
+	gwSrv := httptest.NewServer(lab)
+	defer gwSrv.Close()
+
+	turn1Body := prepareLabStreamRequestBody(combo.client.protocol, reqMatches[0].Data)
+	status1, ct1, resp1 := sendLabClientRequest(t, gwSrv, combo.client, turn1Body)
+
+	var rules []string
+	for _, v := range firstH.Violations() {
+		for _, rv := range v.RuleViolations {
+			rules = appendUniqueLabRule(rules, "turn1_"+rv.RuleID)
+		}
+	}
+	if status1 != http.StatusOK || !strings.Contains(strings.ToLower(ct1), "text/event-stream") {
+		rules = appendUniqueLabRule(rules, fmt.Sprintf("turn1_gateway_http_%d", status1))
+		entry.Status = testkit.BaselineStatusFail
+		entry.Rules = rules
+		return entry
+	}
+	turn1Frames, frameErr := readAllSSEFrames(resp1)
+	if frameErr != nil {
+		rules = appendUniqueLabRule(rules, "turn1_sse_read_error")
+	}
+
+	turn2Raw, simErr := testkit.SimulateNextTurn(combo.client.protocol, testkit.TurnInput{
+		PrevRequest:              turn1Body,
+		ResponseFrames:           turn1Frames,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "Confirm the final inventory decision.",
+	})
+	if simErr != nil {
+		rules = appendUniqueLabRule(rules, "simulate_next_turn_error")
+		entry.Status = testkit.BaselineStatusFail
+		entry.Rules = rules
+		return entry
+	}
+
+	// Switch the group's provider from Turn 1's upstream family to Turn 2's family.
+	lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, secondSrv.URL, secondProvSpec)})
+
+	turn2Body := prepareLabStreamRequestBody(combo.client.protocol, turn2Raw)
+	status2, ct2, resp2 := sendLabClientRequest(t, gwSrv, combo.client, turn2Body)
+
+	for _, v := range secondH.Violations() {
+		for _, rv := range v.RuleViolations {
+			rules = appendUniqueLabRule(rules, rv.RuleID)
+		}
+	}
+	for _, rec := range secondH.Requests() {
+		if hasUnstrippedCarrierInTokenPaths(secondProvSpec.upstreamProtocol, rec.Body) {
+			rules = appendUniqueLabRule(rules, ruleUnstrippedTRC1Carrier)
+		}
+		if hasLeakedForeignReplayToken(secondProvSpec, rec.Body) {
+			rules = appendUniqueLabRule(rules, ruleForeignReplayTokenLeaked)
+		}
+	}
+	if status2 != http.StatusOK || !strings.Contains(strings.ToLower(ct2), "text/event-stream") {
+		if len(secondH.Violations()) == 0 {
+			rules = appendUniqueLabRule(rules, fmt.Sprintf("gateway_http_%d", status2))
+		}
+	} else {
+		turn2Frames, err2 := readAllSSEFrames(resp2)
+		if err2 != nil {
+			rules = appendUniqueLabRule(rules, "client_sse_read_error")
+		}
+		for _, gv := range testkit.ValidateStreamGrammar(combo.client.protocol, turn2Frames, testkit.GrammarOptions{}) {
+			rules = appendUniqueLabRule(rules, gv.Rule)
+		}
+		if len(lab.UsageLogs()) != 2 {
+			rules = appendUniqueLabRule(rules, ruleMissingUsageLog)
+		}
+	}
+
+	if len(rules) > 0 {
+		entry.Status = testkit.BaselineStatusFail
+		entry.Rules = rules
+	} else {
+		entry.Status = testkit.BaselineStatusPass
+	}
+	return entry
+}
+
+// makeLabProviderSpec builds a labProvider mapping canonical client fixture
+// model names onto prov.upstreamModel.
+func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProviderKindSpec) labProvider {
+	mapping := map[string]string{
+		"claude-sonnet-4-5":          prov.upstreamModel,
+		"claude-sonnet-4-5-20250929": prov.upstreamModel,
+		"deepseek-reasoner":          prov.upstreamModel,
+		"gpt-5":                      prov.upstreamModel,
+		"gpt-5.4":                    prov.upstreamModel,
+		"gpt-4o":                     prov.upstreamModel,
+		"gemini-2.5-pro":             prov.upstreamModel,
+		"gemini-2.5-flash":           prov.upstreamModel,
+		prov.upstreamModel:           prov.upstreamModel,
+	}
+	return labProvider{
+		ID:               id,
+		Platform:         prov.platform,
+		Type:             prov.providerType,
+		BaseURL:          baseURL,
+		Models:           []string{prov.upstreamModel},
+		ModelMapping:     mapping,
+		EnabledProtocols: prov.enabledProtocols,
+		Priority:         priority,
+		Concurrency:      4,
+		Extra:            prov.extra,
+	}
+}
+
+// validationOptionsForLabCombo builds strict request validation options for combo
+// and enables deepseek-thinking on Chat upstreams when clientBody enables reasoning.
+func validationOptionsForLabCombo(combo labRouteCombo, clientBody []byte) testkit.RequestValidationOptions {
+	return validationOptionsForProvider(combo.provider, clientBody)
+}
+
+// validationOptionsForProvider clones prov.validation and activates
+// deepseek-thinking on Chat upstreams whenever clientBody requests reasoning.
+// Cloning DialectRules keeps prov.validation immutable across subtests.
+func validationOptionsForProvider(prov labProviderKindSpec, clientBody []byte) testkit.RequestValidationOptions {
+	opts := prov.validation
+	opts.DialectRules = slices.Clone(prov.validation.DialectRules)
+	if prov.upstreamProtocol == protocol.ProtocolOpenAIChatCompletions && labClientBodyEnablesReasoning(clientBody) {
+		if !slices.Contains(opts.DialectRules, "deepseek-thinking") {
+			opts.DialectRules = append(opts.DialectRules, "deepseek-thinking")
+		}
+	}
+	return opts
+}
+
+// labClientBodyEnablesReasoning reports whether a client wire JSON request
+// activates thinking or reasoning controls.
+func labClientBodyEnablesReasoning(body []byte) bool {
+	if tType := strings.TrimSpace(gjson.GetBytes(body, "thinking.type").String()); tType == "enabled" || tType == "adaptive" {
+		return true
+	}
+	if effort := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String()); effort != "" && effort != "none" {
+		return true
+	}
+	if effort := strings.TrimSpace(gjson.GetBytes(body, "reasoning_effort").String()); effort != "" && effort != "none" {
+		return true
+	}
+	if gjson.GetBytes(body, "generationConfig.thinkingConfig.includeThoughts").Bool() {
+		return true
+	}
+	return gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingBudget").Int() > 0
+}
+
+// prepareLabStreamRequestBody clones raw and sets stream=true on non-Gemini
+// JSON requests when absent. Chat Completions requests also receive
+// stream_options.include_usage=true when stream_options is absent so client SSE
+// streams emit terminal usage chunks for T5_USAGE verification.
+func prepareLabStreamRequestBody(clientProto protocol.ProtocolID, raw []byte) []byte {
+	out := bytes.Clone(raw)
+	if clientProto == protocol.ProtocolGeminiGenerateContent {
+		return out
+	}
+	if !gjson.GetBytes(out, "stream").Exists() {
+		out = appendTopLevelJSONMember(out, `"stream":true`)
+	}
+	if clientProto == protocol.ProtocolOpenAIChatCompletions && !gjson.GetBytes(out, "stream_options").Exists() {
+		out = appendTopLevelJSONMember(out, `"stream_options":{"include_usage":true}`)
+	}
+	return out
+}
+
+// appendTopLevelJSONMember inserts memberJSON right before the final closing
+// brace of obj while preserving all existing JSON member bytes verbatim. Inputs
+// without a closing brace return obj unchanged.
+func appendTopLevelJSONMember(obj []byte, memberJSON string) []byte {
+	before, _, ok := bytes.CutLast(obj, []byte("}"))
+	if !ok {
+		return obj
+	}
+	prefix := bytes.TrimRight(before, " \t\r\n")
+	var buf bytes.Buffer
+	_, _ = buf.Write(prefix)
+	if len(prefix) > 0 && prefix[len(prefix)-1] != '{' {
+		_ = buf.WriteByte(',')
+	}
+	_, _ = buf.WriteString(memberJSON)
+	_ = buf.WriteByte('}')
+	return buf.Bytes()
+}
+
+// sendLabClientRequest dispatches a single HTTP POST to gwSrv using
+// clientSpec's public gateway route and protocol-appropriate API key header. It
+// returns the HTTP status code, Content-Type header, and complete response body.
+func sendLabClientRequest(t *testing.T, gwSrv *httptest.Server, clientSpec labClientSpec, body []byte) (int, string, []byte) {
+	t.Helper()
+	var reqPath string
+	switch clientSpec.protocol {
+	case protocol.ProtocolAnthropicMessages:
+		reqPath = "/v1/messages"
+	case protocol.ProtocolOpenAIResponses:
+		reqPath = "/v1/responses"
+	case protocol.ProtocolOpenAIChatCompletions:
+		reqPath = "/v1/chat/completions"
+	case protocol.ProtocolGeminiGenerateContent:
+		reqPath = "/v1beta/models/" + clientSpec.defaultModel + ":streamGenerateContent?alt=sse"
+	default:
+		t.Fatalf("unsupported client protocol %q", clientSpec.protocol)
+	}
+
+	client := gwSrv.Client()
+	client.Timeout = 10 * time.Second
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, gwSrv.URL+reqPath, bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	if clientSpec.protocol == protocol.ProtocolGeminiGenerateContent {
+		req.Header.Set("x-goog-api-key", "lab-api-key")
+	} else {
+		req.Header.Set("Authorization", "Bearer lab-api-key")
+	}
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	respBytes, readErr := io.ReadAll(resp.Body)
+	require.NoError(t, resp.Body.Close())
+	require.NoError(t, readErr)
+	return resp.StatusCode, resp.Header.Get("Content-Type"), respBytes
+}
+
+// readAllSSEFrames parses all SSE frames from raw using protocol/sse.NewReader.
+func readAllSSEFrames(raw []byte) ([]sse.Frame, error) {
+	reader := sse.NewReader(bytes.NewReader(raw))
+	var frames []sse.Frame
+	for reader.Scan() {
+		frames = append(frames, reader.Frame())
+	}
+	return frames, reader.Err()
+}
+
+// compareClientAndSettledUsage compares client-visible token counters from
+// frames against the single settled UsageLog row in logs under section 3.3's
+// protocol bucket formulas. Anthropic Messages and Gemini compare fresh input
+// tokens directly, whereas OpenAI Responses and Chat compare total input tokens
+// against InputTokens + CacheReadTokens + CacheCreationTokens. Missing or
+// duplicate UsageLog rows, missing client usage payloads, or per-bucket
+// discrepancies return T5 violation rule codes.
+func compareClientAndSettledUsage(clientProto protocol.ProtocolID, frames []sse.Frame, logs []usage.UsageLog) []string {
+	if len(logs) == 0 {
+		return []string{ruleMissingUsageLog}
+	}
+	if len(logs) > 1 {
+		return []string{ruleDuplicateUsageLogs}
+	}
+	settled := logs[0]
+	obs := extractClientStreamUsage(clientProto, frames)
+	if !obs.present {
+		return []string{ruleMissingClientUsage}
+	}
+
+	var rules []string
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		if obs.input != settled.InputTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageInputMismatch)
+		}
+		if obs.cacheRead != settled.CacheReadTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageCacheReadMismatch)
+		}
+		if obs.cacheWrite != settled.CacheCreationTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageCacheWriteMismatch)
+		}
+		if obs.output != settled.OutputTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageOutputMismatch)
+		}
+
+	case protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions:
+		wantTotalInput := settled.InputTokens + settled.CacheReadTokens + settled.CacheCreationTokens
+		if obs.input != wantTotalInput {
+			rules = appendUniqueLabRule(rules, ruleUsageInputMismatch)
+		}
+		if obs.cacheRead != settled.CacheReadTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageCacheReadMismatch)
+		}
+		if obs.hasCacheWrite && obs.cacheWrite != settled.CacheCreationTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageCacheWriteMismatch)
+		}
+		if obs.output != settled.OutputTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageOutputMismatch)
+		}
+
+	case protocol.ProtocolGeminiGenerateContent:
+		if obs.input != settled.InputTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageInputMismatch)
+		}
+		if obs.cacheRead != settled.CacheReadTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageCacheReadMismatch)
+		}
+		if obs.output != settled.OutputTokens {
+			rules = appendUniqueLabRule(rules, ruleUsageOutputMismatch)
+		}
+	}
+	return rules
+}
+
+// extractClientStreamUsage extracts client-visible token counts from frames
+// according to clientProto's streaming usage schema. Anthropic merges
+// message_start and message_delta counters, OpenAI Responses and Chat read
+// terminal usage objects, and Gemini derives fresh input as promptTokenCount
+// minus cachedContentTokenCount and output as candidatesTokenCount plus
+// thoughtsTokenCount. Streams without usage payloads return present=false.
+func extractClientStreamUsage(clientProto protocol.ProtocolID, frames []sse.Frame) clientObservedUsage {
+	var out clientObservedUsage
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		for _, f := range frames {
+			evType := f.Event
+			if evType == "" {
+				evType = gjson.GetBytes(f.Data, "type").String()
+			}
+			switch evType {
+			case "message_start":
+				u := gjson.GetBytes(f.Data, "message.usage")
+				if u.IsObject() {
+					out.present = true
+					out.input = int(u.Get("input_tokens").Int())
+					out.cacheRead = int(u.Get("cache_read_input_tokens").Int())
+					out.cacheWrite = extractAnthropicUsageCacheWrite(u)
+					out.hasCacheWrite = true
+					out.output = int(u.Get("output_tokens").Int())
+				}
+			case "message_delta":
+				u := gjson.GetBytes(f.Data, "usage")
+				if u.IsObject() {
+					out.present = true
+					if u.Get("output_tokens").Exists() {
+						out.output = int(u.Get("output_tokens").Int())
+					}
+					if v := int(u.Get("input_tokens").Int()); v > 0 || (u.Get("input_tokens").Exists() && out.input == 0) {
+						out.input = v
+					}
+					if v := int(u.Get("cache_read_input_tokens").Int()); v > 0 || (u.Get("cache_read_input_tokens").Exists() && out.cacheRead == 0) {
+						out.cacheRead = v
+					}
+					if cw := extractAnthropicUsageCacheWrite(u); cw > 0 {
+						out.cacheWrite = cw
+						out.hasCacheWrite = true
+					}
+				}
+			}
+		}
+
+	case protocol.ProtocolOpenAIResponses:
+		for _, f := range frames {
+			evType := f.Event
+			if evType == "" {
+				evType = gjson.GetBytes(f.Data, "type").String()
+			}
+			if evType != "response.completed" && evType != "response.incomplete" && evType != "response.done" {
+				continue
+			}
+			u := gjson.GetBytes(f.Data, "response.usage")
+			if !u.IsObject() {
+				u = gjson.GetBytes(f.Data, "usage")
+			}
+			if !u.IsObject() {
+				continue
+			}
+			out.present = true
+			out.input = int(u.Get("input_tokens").Int())
+			out.cacheRead = int(u.Get("input_tokens_details.cached_tokens").Int())
+			out.output = int(u.Get("output_tokens").Int())
+			if cwField := u.Get("input_tokens_details.cache_write_tokens"); cwField.Exists() {
+				out.cacheWrite = int(cwField.Int())
+				out.hasCacheWrite = true
+			} else if cwTop := u.Get("cache_creation_input_tokens"); cwTop.Exists() {
+				out.cacheWrite = int(cwTop.Int())
+				out.hasCacheWrite = true
+			}
+		}
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		for _, f := range frames {
+			if bytes.Equal(bytes.TrimSpace(f.Data), []byte("[DONE]")) {
+				continue
+			}
+			u := gjson.GetBytes(f.Data, "usage")
+			if !u.IsObject() {
+				continue
+			}
+			out.present = true
+			out.input = int(u.Get("prompt_tokens").Int())
+			if cached := u.Get("prompt_tokens_details.cached_tokens"); cached.Exists() {
+				out.cacheRead = int(cached.Int())
+			} else {
+				out.cacheRead = int(u.Get("cache_read_input_tokens").Int())
+			}
+			if cw := u.Get("prompt_tokens_details.cache_write_tokens"); cw.Exists() {
+				out.cacheWrite = int(cw.Int())
+				out.hasCacheWrite = true
+			}
+			out.output = int(u.Get("completion_tokens").Int())
+		}
+
+	case protocol.ProtocolGeminiGenerateContent:
+		var prompt, cached, cand, thoughts int
+		for _, f := range frames {
+			u := gjson.GetBytes(f.Data, "usageMetadata")
+			if !u.IsObject() {
+				continue
+			}
+			out.present = true
+			if u.Get("promptTokenCount").Exists() {
+				prompt = int(u.Get("promptTokenCount").Int())
+			}
+			if u.Get("cachedContentTokenCount").Exists() {
+				cached = int(u.Get("cachedContentTokenCount").Int())
+			}
+			if u.Get("candidatesTokenCount").Exists() {
+				cand = int(u.Get("candidatesTokenCount").Int())
+			}
+			if u.Get("thoughtsTokenCount").Exists() {
+				thoughts = int(u.Get("thoughtsTokenCount").Int())
+			}
+		}
+		out.input = prompt - cached
+		out.cacheRead = cached
+		out.output = cand + thoughts
+	}
+	return out
+}
+
+// extractAnthropicUsageCacheWrite resolves aggregate cache creation tokens from
+// an Anthropic usage JSON object. When cache_creation_input_tokens is zero or
+// absent, it sums ephemeral_5m_input_tokens and ephemeral_1h_input_tokens.
+func extractAnthropicUsageCacheWrite(u gjson.Result) int {
+	if agg := int(u.Get("cache_creation_input_tokens").Int()); agg > 0 {
+		return agg
+	}
+	return int(u.Get("cache_creation.ephemeral_5m_input_tokens").Int() + u.Get("cache_creation.ephemeral_1h_input_tokens").Int())
+}
+
+// partialStreamWithEarlyUsage returns an inline upstream SSE payload that emits
+// non-zero usage and "partial-midstream-chunk" before frame cutAfter. Unsupported
+// upstream protocol IDs panic immediately.
+func partialStreamWithEarlyUsage(upstreamProto protocol.ProtocolID) (string, int) {
+	switch upstreamProto {
+	case protocol.ProtocolAnthropicMessages:
+		raw := "event: message_start\n" +
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_mid_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":40,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":10,\"output_tokens\":1}}}\n\n" +
+			"event: content_block_start\n" +
+			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+			"event: content_block_delta\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial-midstream-chunk\"}}\n\n" +
+			"event: content_block_stop\n" +
+			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+			"event: message_delta\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
+			"event: message_stop\n" +
+			"data: {\"type\":\"message_stop\"}\n\n"
+		return raw, 3
+
+	case protocol.ProtocolOpenAIResponses:
+		raw := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_mid_1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n" +
+			"event: response.in_progress\n" +
+			"data: {\"type\":\"response.in_progress\",\"sequence_number\":1,\"response\":{\"id\":\"resp_mid_1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":50,\"output_tokens\":1,\"total_tokens\":51,\"input_tokens_details\":{\"cached_tokens\":10},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":0,\"item\":{\"id\":\"msg_mid_out\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.content_part.added\n" +
+			"data: {\"type\":\"response.content_part.added\",\"sequence_number\":3,\"item_id\":\"msg_mid_out\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n" +
+			"event: response.output_text.delta\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"sequence_number\":4,\"item_id\":\"msg_mid_out\",\"output_index\":0,\"content_index\":0,\"delta\":\"partial-midstream-chunk\"}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"id\":\"resp_mid_1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n"
+		return raw, 5
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		raw := "data: {\"id\":\"chat_mid_1\",\"object\":\"chat.completion.chunk\",\"created\":1760000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial-midstream-chunk\"}}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":3,\"total_tokens\":53,\"prompt_tokens_details\":{\"cached_tokens\":10}}}\n\n" +
+			"data: {\"id\":\"chat_mid_1\",\"object\":\"chat.completion.chunk\",\"created\":1760000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: [DONE]\n\n"
+		return raw, 1
+
+	case protocol.ProtocolGeminiGenerateContent:
+		raw := "data: {\"responseId\":\"gem_mid_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial-midstream-chunk\"}]}}],\"usageMetadata\":{\"promptTokenCount\":50,\"cachedContentTokenCount\":10,\"candidatesTokenCount\":3,\"totalTokenCount\":53}}\n\n" +
+			"data: {\"responseId\":\"gem_mid_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"}]}\n\n"
+		return raw, 1
+
+	default:
+		panic("unsupported upstream protocol: " + string(upstreamProto))
+	}
+}
+
+// formatUpstreamJSONError synthesizes a provider-native HTTP error JSON body
+// for upstreamProto and status. Server statuses (>=500) emit overload or
+// unavailable codes so gateway failover policies treat them as retryable, while
+// 400 emits client request-validation error types.
+func formatUpstreamJSONError(upstreamProto protocol.ProtocolID, status int, message string) string {
+	switch upstreamProto {
+	case protocol.ProtocolAnthropicMessages:
+		errType := "invalid_request_error"
+		switch {
+		case status == 529:
+			errType = "overloaded_error"
+		case status >= 500:
+			errType = "api_error"
+		case status == http.StatusTooManyRequests:
+			errType = "rate_limit_error"
+		case status == http.StatusUnauthorized:
+			errType = "authentication_error"
+		}
+		return fmt.Sprintf(`{"type":"error","error":{"type":%q,"message":%q}}`, errType, message)
+	case protocol.ProtocolGeminiGenerateContent:
+		grpcStatus := "INVALID_ARGUMENT"
+		switch {
+		case status >= 500:
+			grpcStatus = "UNAVAILABLE"
+		case status == http.StatusTooManyRequests:
+			grpcStatus = "RESOURCE_EXHAUSTED"
+		case status == http.StatusUnauthorized:
+			grpcStatus = "UNAUTHENTICATED"
+		}
+		return fmt.Sprintf(`{"error":{"code":%d,"message":%q,"status":%q}}`, status, message, grpcStatus)
+	default:
+		errType := "invalid_request_error"
+		errCode := "invalid_param"
+		switch {
+		case status >= 500:
+			errType = "server_error"
+			errCode = "server_overloaded"
+		case status == http.StatusTooManyRequests:
+			errType = "rate_limit_error"
+			errCode = "rate_limit_exceeded"
+		case status == http.StatusUnauthorized:
+			errType = "authentication_error"
+			errCode = "invalid_api_key"
+		}
+		return fmt.Sprintf(`{"error":{"message":%q,"type":%q,"code":%q}}`, message, errType, errCode)
+	}
+}
+
+// hasClientErrorEnvelope reports whether body is valid JSON matching
+// clientProto's HTTP error envelope. Foreign envelopes (such as Anthropic's
+// outer "type":"error" or Gemini's numeric error.code + error.status on OpenAI
+// routes) return false.
+func hasClientErrorEnvelope(clientProto protocol.ProtocolID, body []byte) bool {
+	if !json.Valid(body) {
+		return false
+	}
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		return gjson.GetBytes(body, "type").String() == "error" &&
+			gjson.GetBytes(body, "error.type").String() != "" &&
+			gjson.GetBytes(body, "error.message").String() != ""
+	case protocol.ProtocolOpenAIResponses:
+		// Responses HTTP errors populate error.message plus either error.code
+		// (conversion output) or error.type without Anthropic or Google wrappers.
+		if gjson.GetBytes(body, "type").String() == "error" {
+			return false
+		}
+		if gjson.GetBytes(body, "error.status").Exists() && gjson.GetBytes(body, "error.code").Type == gjson.Number {
+			return false
+		}
+		return gjson.GetBytes(body, "error.message").String() != "" &&
+			(gjson.GetBytes(body, "error.type").String() != "" || gjson.GetBytes(body, "error.code").String() != "")
+	case protocol.ProtocolOpenAIChatCompletions:
+		// Chat HTTP errors populate top-level error.message and error.type without
+		// Anthropic's outer "type":"error" or Google's integer error.code + status.
+		if gjson.GetBytes(body, "type").String() == "error" {
+			return false
+		}
+		if gjson.GetBytes(body, "error.status").Exists() && gjson.GetBytes(body, "error.code").Type == gjson.Number {
+			return false
+		}
+		return gjson.GetBytes(body, "error.message").String() != "" &&
+			gjson.GetBytes(body, "error.type").String() != ""
+	case protocol.ProtocolGeminiGenerateContent:
+		return gjson.GetBytes(body, "error.code").Type == gjson.Number &&
+			gjson.GetBytes(body, "error.message").String() != ""
+	default:
+		return false
+	}
+}
+
+// hasLabAbnormalTerminalErrorFrame reports whether frames end with an explicit
+// client-protocol SSE error event rather than normal completion. Chat streams
+// inspect the last frame preceding any trailing [DONE] sentinel, and empty
+// streams return false.
+func hasLabAbnormalTerminalErrorFrame(clientProto protocol.ProtocolID, frames []sse.Frame) bool {
+	if len(frames) == 0 {
+		return false
+	}
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		last := frames[len(frames)-1]
+		return last.Event == "error" || gjson.GetBytes(last.Data, "type").String() == "error"
+	case protocol.ProtocolOpenAIResponses:
+		last := frames[len(frames)-1]
+		t := last.Event
+		if t == "" {
+			t = gjson.GetBytes(last.Data, "type").String()
+		}
+		return t == "response.failed" || t == "error"
+	case protocol.ProtocolOpenAIChatCompletions:
+		for _, frame := range slices.Backward(frames) {
+			if bytes.Equal(bytes.TrimSpace(frame.Data), []byte("[DONE]")) {
+				continue
+			}
+			return frame.Event == "error" || gjson.GetBytes(frame.Data, "error").IsObject()
+		}
+		return false
+	case protocol.ProtocolGeminiGenerateContent:
+		last := frames[len(frames)-1]
+		return gjson.GetBytes(last.Data, "error").IsObject()
+	default:
+		return false
+	}
+}
+
+// hasUnstrippedCarrierInTokenPaths reports whether any trc1: replay carrier
+// survived inside upstream protocol token fields instead of being unwrapped or
+// stripped by PrepareNativeReplay. Literal "trc1:" strings inside user or
+// assistant message text are ignored.
+func hasUnstrippedCarrierInTokenPaths(upstreamProto protocol.ProtocolID, body []byte) bool {
+	switch upstreamProto {
+	case protocol.ProtocolAnthropicMessages:
+		for _, msg := range gjson.GetBytes(body, "messages").Array() {
+			if msg.Get("role").String() != "assistant" {
+				continue
+			}
+			for _, part := range msg.Get("content").Array() {
+				switch part.Get("type").String() {
+				case "thinking":
+					if strings.HasPrefix(part.Get("signature").String(), "trc1:") {
+						return true
+					}
+				case "redacted_thinking":
+					if strings.HasPrefix(part.Get("data").String(), "trc1:") {
+						return true
+					}
+				}
+			}
+		}
+	case protocol.ProtocolOpenAIResponses:
+		for _, item := range gjson.GetBytes(body, "input").Array() {
+			if item.Get("type").String() == "reasoning" && strings.HasPrefix(item.Get("encrypted_content").String(), "trc1:") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasLeakedForeignReplayToken reports whether bare replay tokens issued under
+// another upstream scheme leaked into prov's incompatible wire token field.
+// Passback dialects also reject Anthropic EqQB cryptographic signatures.
+func hasLeakedForeignReplayToken(prov labProviderKindSpec, body []byte) bool {
+	switch prov.upstreamProtocol {
+	case protocol.ProtocolAnthropicMessages:
+		for _, msg := range gjson.GetBytes(body, "messages").Array() {
+			if msg.Get("role").String() != "assistant" {
+				continue
+			}
+			for _, part := range msg.Get("content").Array() {
+				if part.Get("type").String() != "thinking" {
+					continue
+				}
+				sig := part.Get("signature").String()
+				// OpenAI gAAAA ciphertext or Gemini CpEB thoughtSignatures are invalid on Anthropic and passback endpoints.
+				if strings.HasPrefix(sig, "gAAAA") || strings.HasPrefix(sig, "CpEB") {
+					return true
+				}
+				if slices.Contains(prov.validation.DialectRules, "passback") && strings.HasPrefix(sig, "EqQB") {
+					return true
+				}
+			}
+		}
+	case protocol.ProtocolOpenAIResponses:
+		for _, item := range gjson.GetBytes(body, "input").Array() {
+			if item.Get("type").String() != "reasoning" {
+				continue
+			}
+			enc := item.Get("encrypted_content").String()
+			// Anthropic EqQB signatures or Gemini CpEB thoughtSignatures are invalid in OpenAI encrypted_content.
+			if strings.HasPrefix(enc, "EqQB") || strings.HasPrefix(enc, "CpEB") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// appendUniqueLabRule appends rule to list unless rule is empty or already present.
+func appendUniqueLabRule(list []string, rule string) []string {
+	if rule == "" || slices.Contains(list, rule) {
+		return list
+	}
+	return append(list, rule)
+}
+
+// describeLegacyGatewayFailureReason maps an audited failing T5 cell to its
+// verified single-line root-cause explanation in the legacy engine. Unknown
+// combinations return "" so evaluateLegacyGatewayMatrix fails immediately.
+func describeLegacyGatewayFailureReason(route, scenario, law string, rules []string) string {
+	_ = scenario
+	only := func(expected ...string) bool {
+		if len(rules) != len(expected) {
+			return false
+		}
+		for _, r := range expected {
+			if !slices.Contains(rules, r) {
+				return false
+			}
+		}
+		return true
+	}
+
+	switch {
+	case strings.HasPrefix(route, "messages_via_"):
+		return describeLegacyMessagesGatewayFailure(route, law, only)
+	case strings.HasPrefix(route, "responses_via_"):
+		return describeLegacyResponsesGatewayFailure(route, law, only)
+	case strings.HasPrefix(route, "chat_via_"):
+		return describeLegacyChatGatewayFailure(route, law, only)
+	case strings.HasPrefix(route, "gemini_via_"):
+		return describeLegacyGeminiGatewayFailure(route, law, only)
+	default:
+		return ""
+	}
+}
+
+// describeLegacyMessagesGatewayFailure maps failing T5 cells on Messages client
+// routes to verified single-line root-cause explanations.
+func describeLegacyMessagesGatewayFailure(route, law string, only func(...string) bool) string {
+	switch route {
+	case "messages_via_anthropic":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only("unexpected_error_event"):
+				return "upstream/anthropic.StreamResponse drops the final message_stop frame when EOF lacks a trailing blank line and appends a synthetic stream_incomplete error event."
+			case only(ruleUnstrippedTRC1Carrier):
+				return "Legacy Anthropic Messages native passthrough forwards trc1: replay carrier envelopes verbatim without calling PrepareNativeReplay to unwrap or strip them."
+			case only("MSG-THINKING"):
+				return "Legacy Anthropic Messages native passthrough forwards legacy empty thinking signatures verbatim without stripping unsigned thinking blocks."
+			case only("dangling_block_before_error"):
+				return "upstream/anthropic.StreamResponse appends a synthetic error event on truncated EOF without first emitting content_block_stop for the open content block."
+			case only("invalid_json", "unexpected_error_event"):
+				return "upstream/anthropic.StreamResponse keeps only the first data: line of multi-line SSE payloads and drops unclosed EOF frames before emitting a stream_incomplete error."
+			}
+		case lawT5Usage:
+			switch {
+			case only(ruleRequestRejectedBeforeStream):
+				return "Strict Anthropic upstream validation rejected the legacy unsigned thinking block with HTTP 400 before any SSE usage stream could run."
+			case only(ruleUsageOutputMismatch):
+				return "upstream/anthropic.StreamResponse drops the unclosed trailing message_delta frame at EOF in upstream_sse_quirks and settles stale initial output_tokens."
+			}
+		case lawT5MidstreamTruncate:
+			if only("dangling_block_before_error") {
+				return "upstream/anthropic.StreamResponse emits a terminal Anthropic error event on mid-stream disconnect without closing the open content block via content_block_stop."
+			}
+		}
+
+	case "messages_via_deepseek_anthropic":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only(ruleUnstrippedTRC1Carrier):
+				return "Legacy compatible Messages native forwarding passes trc1: replay carrier envelopes verbatim without calling PrepareNativeReplay to unwrap or strip them."
+			case only("dangling_block_before_error"):
+				return "Native Anthropic-compatible stream forwarding emits a terminal error event on truncated EOF without closing the open content block via content_block_stop."
+			}
+		case lawT5Usage:
+			if only(ruleUsageOutputMismatch) {
+				return "Native Anthropic-compatible stream forwarding drops the unclosed trailing message_delta frame at EOF in upstream_sse_quirks and misses final output_tokens."
+			}
+		case lawT5MidstreamTruncate:
+			if only("dangling_block_before_error") {
+				return "Native Anthropic-compatible stream forwarding emits a terminal error event on mid-stream disconnect without closing the open content block via content_block_stop."
+			}
+		}
+
+	case "messages_via_openai":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only("dangling_block_before_error"):
+				return "ReadMessagesStreaming emits a terminal Anthropic error event on truncated Responses streams without first closing the open content block via content_block_stop."
+			case only("missing_message_id"):
+				return "ReadMessagesStreaming decodes bare response objects on response.created without ResponseLifecycleNormalizer and emits message_start with an empty message.id."
+			}
+		case lawT5MidstreamTruncate:
+			if only("dangling_block_before_error") {
+				return "ReadMessagesStreaming emits a terminal Anthropic error event on mid-stream disconnect without first closing the open content block via content_block_stop."
+			}
+		case lawT5SwitchToNative:
+			if only(ruleForeignReplayTokenLeaked) {
+				return "ResponsesEventToAnthropicEvents writes OpenAI gAAAA encrypted_content into thinking.signature, leaking a foreign token onto the Turn 2 native Anthropic provider."
+			}
+		case lawT5SwitchFromNative:
+			if only(ruleForeignReplayTokenLeaked) {
+				return "AnthropicToResponses copies non-gAAAA Anthropic thinking signatures verbatim into Responses reasoning.encrypted_content on Turn 2."
+			}
+		}
+
+	case "messages_via_openai_chat":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only("invalid_tool_input_json", ruleMissingFaultErrorTermination):
+				return "ReadCCAsMessagesStreaming treats truncated Chat EOF without [DONE] as normal completion and closes partial non-JSON tool_use input with message_stop."
+			case only(ruleMissingFaultErrorTermination):
+				return "ScanCCStream unmarshals an upstream Chat error SSE frame into an empty chunk and ReadCCAsMessagesStreaming finalizes message_stop instead of an error event."
+			}
+		case lawT5MidstreamTruncate:
+			if only("dangling_block_before_error") {
+				return "ReadCCAsMessagesStreaming emits a terminal Anthropic error event on mid-stream socket disconnect without closing the open content block via content_block_stop."
+			}
+		case lawT5SwitchToNative:
+			if only("MSG-THINKING") {
+				return "ChatCompletionsChunkToAnthropicEvents emits thinking blocks with empty signatures, causing Turn 2 on native Anthropic to fail MSG-THINKING."
+			}
+		}
+
+	case "messages_via_gemini":
+		switch law {
+		case lawT5Stream:
+			if only("dangling_block_before_error") {
+				return "upstream/gemini.HandleStreamingResponse emits a terminal Anthropic error event on Gemini stream failure or missing finishReason without closing the open content block."
+			}
+		case lawT5MidstreamTruncate:
+			if only("dangling_block_before_error") {
+				return "upstream/gemini.HandleStreamingResponse emits a terminal Anthropic error event on mid-stream disconnect without closing the open content block in NativeGeminiMessagesStream."
+			}
+		case lawT5SwitchToNative:
+			if only("MSG-THINKING") {
+				return "NativeGeminiMessagesStream leaves thinking.signature empty for Gemini thoughts, causing Turn 2 on native Anthropic to fail MSG-THINKING."
+			}
+		}
+	}
+	return ""
+}
+
+// describeLegacyResponsesGatewayFailure maps failing T5 cells on Responses
+// client routes to verified single-line root-cause explanations.
+func describeLegacyResponsesGatewayFailure(route, law string, only func(...string) bool) string {
+	switch route {
+	case "responses_via_openai":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only(ruleUnstrippedTRC1Carrier):
+				return "Legacy OpenAI Responses native forwarding passes trc1: replay carrier envelopes verbatim without calling PrepareNativeReplay to unwrap or strip them."
+			case only("missing_response_output"):
+				return "BuildOpenAIResponseFailedSSE rewrites upstream response.failed events into a minimal Response object that omits the required output array."
+			case only("missing_sequence_number", "dangling_item_before_failed"):
+				return "ReadStreamingResponse emits a fallback error event on truncated EOF without sequence_number and without closing open output items."
+			case only("missing_sequence_number", "invalid_output_index", "non_contiguous_sequence_number"):
+				return "ReadStreamingResponse forwards upstream quirk events without synthesizing missing output_item.added frames or normalizing sequence_number gaps."
+			}
+		case lawT5MidstreamTruncate:
+			if only("non_contiguous_sequence_number", "bare_error_after_response_created", ruleMissingUsageLog) {
+				return "ReadStreamingResponse emits a bare unnumbered error event after response.created on mid-stream read errors and ignores non-terminal response.in_progress usage."
+			}
+		}
+
+	case "responses_via_anthropic", "responses_via_deepseek_anthropic":
+		return describeLegacyResponsesViaAnthropicFailure(route, law, only)
+
+	case "responses_via_openai_chat":
+		return describeLegacyResponsesViaChatFailure(law, only)
+
+	case "responses_via_gemini":
+		return describeLegacyResponsesViaGeminiFailure(law, only)
+	}
+	return ""
+}
+
+// describeLegacyResponsesViaAnthropicFailure classifies failing T5 cells when
+// Responses clients target Anthropic or DeepSeek Anthropic-compatible upstreams.
+func describeLegacyResponsesViaAnthropicFailure(route, law string, only func(...string) bool) string {
+	switch law {
+	case lawT5Stream, lawT5Failover:
+		switch {
+		case only("MSG-MAX-TOKENS"):
+			return "ResponsesToAnthropicRequest maps reasoning effort to fixed thinking.budget_tokens >= max_tokens without raising max_tokens above budget_tokens."
+		case only("MSG-MAX-TOKENS", "MSG-THINKING"):
+			return "ResponsesToAnthropicRequest sets thinking.budget_tokens above max_tokens and drops historical reasoning items before assistant tool_use turns."
+		case only("empty_stream"):
+			return "openaiforward.ResponsesFromAnthropicStreaming requires explicit event: lines via ExtractSSEEventLine and drops data-only Anthropic SSE streams completely."
+		case only("missing_input_tokens_details", "missing_output_tokens_details"):
+			return "FinalizeAnthropicResponsesStream omits usage.input_tokens_details.cached_tokens when zero and always omits usage.output_tokens_details.reasoning_tokens on response.completed."
+		case only("missing_output_tokens_details"):
+			return "FinalizeAnthropicResponsesStream omits usage.output_tokens_details.reasoning_tokens on response.completed even when cached_tokens is populated."
+		case only("unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details"):
+			return "AnthropicEventToResponsesEvents attaches a non-standard name field to response.function_call_arguments.delta and omits terminal usage token detail objects."
+		case only("invalid_output_index", "missing_input_tokens_details", "missing_output_tokens_details"):
+			return "AnthropicEventToResponsesEvents skips server_tool_use on content_block_start yet emits function_call_arguments.delta for an unannounced output_index, and omits usage detail objects."
+		case only("unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details", ruleMissingFaultErrorTermination):
+			return "AnthropicEventToResponsesEvents attaches name to arguments deltas, finalizes truncated EOF without message_stop into response.completed, and omits usage detail objects."
+		case only("missing_input_tokens_details", "missing_output_tokens_details", ruleMissingFaultErrorTermination):
+			return "AnthropicEventToResponsesEvents ignores upstream Anthropic error events and finalizes response.completed without terminal usage token detail objects."
+		}
+
+	case lawT5Usage:
+		switch {
+		case only(ruleRequestRejectedBeforeStream):
+			return "Strict Anthropic upstream validation rejected the converted Responses request with HTTP 400 before any SSE usage stream could run."
+		case only(ruleMissingClientUsage):
+			return "openaiforward.ResponsesFromAnthropicStreaming skips data-only SSE lines in upstream_sse_quirks and emits no terminal response.completed usage."
+		}
+
+	case lawT5MidstreamTruncate:
+		if route == "responses_via_anthropic" && only("dangling_item_before_failed") {
+			return "gateway/forward.ResponsesStreaming emits response.failed on mid-stream disconnect without closing open content parts or output items first."
+		}
+		if route == "responses_via_deepseek_anthropic" && only("unclosed_content_part", "missing_output_tokens_details", ruleMissingFaultErrorTermination) {
+			return "openaiforward.ResponsesFromAnthropicStreaming treats mid-stream read errors as normal loop exit and finalizes response.completed over an unclosed content part."
+		}
+
+	case lawT5SwitchToNative:
+		if only("turn1_MSG-MAX-TOKENS", "turn1_MSG-THINKING", "turn1_gateway_http_400") {
+			return "Turn 1 ResponsesToAnthropicRequest sets budget_tokens above max_tokens and drops reasoning before tool_use, failing strict Anthropic validation with HTTP 400."
+		}
+		if only("turn1_MSG-MAX-TOKENS", "turn1_gateway_http_400") {
+			return "Turn 1 ResponsesToAnthropicRequest sets thinking.budget_tokens above max_tokens, failing passback Messages validation with HTTP 400."
+		}
+
+	case lawT5SwitchFromNative:
+		if only("MSG-MAX-TOKENS", "MSG-THINKING") {
+			return "Turn 2 ResponsesToAnthropicRequest sets budget_tokens above max_tokens and drops Turn 1 OpenAI reasoning history before assistant tool_use."
+		}
+		if only("MSG-MAX-TOKENS") {
+			return "Turn 2 ResponsesToAnthropicRequest sets thinking.budget_tokens above max_tokens when converting replayed OpenAI reasoning requests."
+		}
+	}
+	return ""
+}
+
+// describeLegacyResponsesViaChatFailure classifies failing T5 cells when
+// Responses clients target OpenAI Chat Completions upstreams.
+func describeLegacyResponsesViaChatFailure(law string, only func(...string) bool) string {
+	switch law {
+	case lawT5Stream, lawT5Failover, lawT5SwitchFromNative:
+		switch {
+		case only("CHAT-DEEPSEEK-THINKING"):
+			return "ResponsesToChatCompletionsRequestWithMapping cannot recover reasoning_content from summary-less trc1:plain: encrypted_content items."
+		case only("CHAT-ASSISTANT-BODY"):
+			return "ResponsesToChatCompletionsRequestWithMapping ignores assistant refusal parts and emits an assistant message with neither content, refusal, nor tool_calls."
+		case only("missing_input_tokens_details", "missing_output_tokens_details"):
+			return "FinalizeChatCompletionsResponsesStream omits usage.input_tokens_details.cached_tokens when zero and omits usage.output_tokens_details.reasoning_tokens when zero."
+		case only("missing_output_tokens_details"):
+			return "FinalizeChatCompletionsResponsesStream omits usage.output_tokens_details.reasoning_tokens on response.completed when reasoning_tokens is zero."
+		case only("unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details"):
+			return "ChatCompletionsChunkToResponsesEvents attaches a non-standard name field to response.function_call_arguments.delta and omits terminal usage token detail objects."
+		case only("unexpected_name_on_arguments_delta", "missing_sequence_number", "dangling_item_before_failed"):
+			return "ChatCompletionsChunkToResponsesEvents attaches name to arguments deltas, and WriteResponsesFailedSSE emits response.failed on truncated tool JSON without sequence_number or closing open items."
+		case only(ruleMissingFaultErrorTermination):
+			return "ScanCCStream unmarshals an upstream Chat error SSE frame into an empty chunk and ReadCCAsResponsesStreaming finalizes response.completed instead of response.failed."
+		}
+	case lawT5Usage:
+		if only(ruleRequestRejectedBeforeStream) {
+			return "Strict Chat upstream validation rejected the converted Responses request with HTTP 400 before any SSE usage stream could run."
+		}
+	case lawT5MidstreamTruncate:
+		if only("missing_sequence_number", "dangling_item_before_failed") {
+			return "ReadCCAsResponsesStreaming calls WriteResponsesFailedSSE on mid-stream disconnect without sequence_number and without closing open output items."
+		}
+	}
+	return ""
+}
+
+// describeLegacyResponsesViaGeminiFailure classifies failing T5 cells when
+// Responses clients target Google Gemini GenerateContent upstreams.
+func describeLegacyResponsesViaGeminiFailure(law string, only func(...string) bool) string {
+	switch law {
+	case lawT5Stream, lawT5Failover, lawT5SwitchFromNative:
+		switch {
+		case only("missing_input_tokens_details", "missing_output_tokens_details"):
+			return "upstream/gemini.HandleResponsesStreamingResponse chains through FinalizeAnthropicResponsesStream, omitting zero cached_tokens and reasoning_tokens detail objects on response.completed."
+		case only("missing_output_tokens_details"):
+			return "upstream/gemini.HandleResponsesStreamingResponse chains through FinalizeAnthropicResponsesStream, omitting usage.output_tokens_details.reasoning_tokens on response.completed."
+		case only("unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details"):
+			return "upstream/gemini.HandleResponsesStreamingResponse chains Gemini through AnthropicEventToResponsesEvents, attaching name to arguments deltas and omitting usage detail objects."
+		case only("summary_index_mismatch", "missing_input_tokens_details", "missing_output_tokens_details"):
+			return "upstream/gemini.HandleResponsesStreamingResponse chains Gemini thoughts through AnthropicEventToResponsesEvents without reasoning_summary_part.added/done wrappers and omits usage detail objects."
+		case only("summary_index_mismatch", "unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details"):
+			return "upstream/gemini.HandleResponsesStreamingResponse omits reasoning_summary_part wrappers, attaches name to function_call_arguments.delta, and omits terminal usage detail objects."
+		case only("missing_sequence_number", "dangling_item_before_failed"):
+			return "upstream/gemini.HandleResponsesStreamingResponse writes a fallback response.failed event on Gemini stream errors or truncation without sequence_number or closing open items."
+		}
+	case lawT5MidstreamTruncate:
+		if only("missing_sequence_number", "dangling_item_before_failed") {
+			return "upstream/gemini.HandleResponsesStreamingResponse writes a fallback response.failed event on mid-stream disconnect without sequence_number or closing open output items."
+		}
+	}
+	return ""
+}
+
+// describeLegacyChatGatewayFailure maps failing T5 cells on Chat Completions
+// client routes to verified single-line root-cause explanations.
+func describeLegacyChatGatewayFailure(route, law string, only func(...string) bool) string {
+	switch route {
+	case "chat_via_anthropic", "chat_via_deepseek_anthropic":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only("MSG-MAX-TOKENS"):
+				return "Chat-to-Responses-to-Anthropic request chaining maps medium reasoning_effort to budget_tokens 4096 without raising max_tokens 4096 above budget_tokens."
+			case only("MSG-MAX-TOKENS", "MSG-THINKING"):
+				return "ChatCompletionsToResponses wraps reasoning_content in text tags instead of thinking blocks while ResponsesToAnthropicRequest sets budget_tokens 10240 above max_tokens 4096."
+			case only("invalid_tool_arguments_json", ruleMissingFaultErrorTermination):
+				return "Anthropic-to-Chat streaming finalizes truncated streams without message_stop as normal completion and emits finish_reason and [DONE] over partial non-JSON tool arguments."
+			case only(ruleMissingFaultErrorTermination):
+				return "AnthropicEventToResponsesEvents ignores upstream Anthropic error events and Chat streaming closes the client stream with finish_reason stop and [DONE]."
+			}
+		case lawT5Usage:
+			switch {
+			case only(ruleRequestRejectedBeforeStream):
+				return "Strict Anthropic upstream validation rejected the chained Chat-to-Messages request with HTTP 400 before any SSE usage stream could run."
+			case only(ruleMissingClientUsage):
+				return "openaiforward.ChatFromAnthropicStreaming skips data-only SSE lines via ExtractSSEEventLine in upstream_sse_quirks and emits [DONE] without a usage chunk."
+			}
+		case lawT5MidstreamTruncate:
+			if route == "chat_via_deepseek_anthropic" && only(ruleMissingFaultErrorTermination) {
+				return "openaiforward.ChatFromAnthropicStreaming treats mid-stream read errors as normal scanner termination and emits finish_reason stop with [DONE] instead of an error event."
+			}
+		case lawT5SwitchToNative:
+			if only("turn1_MSG-MAX-TOKENS", "turn1_MSG-THINKING", "turn1_gateway_http_400") {
+				return "Turn 1 Chat-to-Anthropic request chaining sets budget_tokens above max_tokens and omits thinking blocks before tool_use, failing Anthropic validation with HTTP 400."
+			}
+			if only("turn1_MSG-MAX-TOKENS", "turn1_gateway_http_400") {
+				return "Turn 1 Chat-to-Anthropic request chaining sets budget_tokens above max_tokens, failing passback Messages validation with HTTP 400."
+			}
+		case lawT5SwitchFromNative:
+			if only("MSG-MAX-TOKENS", "MSG-THINKING") {
+				return "Turn 2 Chat-to-Anthropic request chaining wraps Turn 1 reasoning_content in text tags and sets budget_tokens above max_tokens, failing MSG-THINKING and MSG-MAX-TOKENS."
+			}
+			if only("MSG-MAX-TOKENS") {
+				return "Turn 2 Chat-to-Anthropic request chaining sets budget_tokens above max_tokens when converting replayed Chat reasoning turns."
+			}
+		}
+
+	case "chat_via_openai_chat":
+		switch law {
+		case lawT5Stream:
+			switch {
+			case only("missing_tool_call_id"):
+				return "ReadRawChatStreaming forwards native Chat tool_calls chunks with missing id fields verbatim without synthesizing deterministic call identifiers."
+			case only("frame_after_error"):
+				return "ReadRawChatStreaming forwards an upstream Chat error JSON chunk verbatim and then appends a duplicate synthetic error frame at EOF because [DONE] was absent."
+			}
+		case lawT5MidstreamTruncate:
+			if only("missing_terminal_or_error", ruleMissingFaultErrorTermination) {
+				return "ReadRawChatStreaming ends the client response silently on mid-stream upstream socket disconnect without emitting a terminal Chat error event."
+			}
+		}
+	}
+	return ""
+}
+
+// describeLegacyGeminiGatewayFailure maps failing T5 cells on native Gemini
+// client routes to verified single-line root-cause explanations.
+func describeLegacyGeminiGatewayFailure(route, law string, only func(...string) bool) string {
+	if route == "gemini_via_gemini" && law == lawT5MidstreamTruncate && only(ruleMissingUsageLog) {
+		return "provideGeminiNativeHTTP leaves CompletePartialFailure false on native Gemini execution, discarding observed usageMetadata when an upstream stream disconnects mid-way."
+	}
+	return ""
+}

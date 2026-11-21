@@ -2,9 +2,13 @@ package testkit
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -29,6 +33,10 @@ const (
 	// LegacyBaselineFile names the golden baseline file beneath testkit/testdata/
 	// that tracks legacy conversion pass/fail outcomes through stage 7.
 	LegacyBaselineFile = "legacy_baseline.json"
+
+	// legacyBaselineLockTimeout bounds cross-process lock acquisition when bridge
+	// and gateway suites update sections of legacy_baseline.json concurrently.
+	legacyBaselineLockTimeout = 10 * time.Second
 )
 
 // SSEFrame aliases sse.Frame so legacy protocol/bridge test adapters can
@@ -131,27 +139,107 @@ type LegacyBaselineEntry struct {
 	Reason string `json:"reason,omitzero"`
 }
 
+// LegacyGatewayBaseline records T5 gateway route matrix and fault, failover,
+// usage, and replay outcomes stored alongside the pure conversion matrix inside
+// legacy_baseline.json.
+type LegacyGatewayBaseline struct {
+	Summary LegacyBaselineSummary `json:"summary"` // aggregate pass, fail, and skip counts for gateway route cells
+	Entries []LegacyBaselineEntry `json:"entries"` // ordered gateway route scenario-law records
+}
+
 // LegacyBaseline represents the serialized testdata/legacy_baseline.json snapshot
 // consumed by legacy bridge matrix tests and gateway route suites until stage 8.
 type LegacyBaseline struct {
 	Version int                   `json:"version"` // schema version (currently 1)
 	Summary LegacyBaselineSummary `json:"summary"` // aggregate pass, fail, and skip counts
 	Entries []LegacyBaselineEntry `json:"entries"` // ordered scenario-route-law records
+	// GatewayRoutes holds optional T5 gateway route baseline cells; nil omits
+	// the section when marshaling, while AssertLegacyBaseline preserves any
+	// existing on-disk section during pure matrix updates.
+	GatewayRoutes *LegacyGatewayBaseline `json:"gateway_routes,omitzero"`
 }
 
 // AssertLegacyBaseline validates got for structural invariants and required
 // single-line failure reasons, then compares or writes <baselineDir>/legacy_baseline.json
-// through GoldenInDir. When TOKENROUTER_UPDATE_GOLDEN=1 is set, the formatted
-// snapshot is written to disk; otherwise any divergence from the recorded
-// baseline fails t immediately.
+// while preserving any existing GatewayRoutes section when got.GatewayRoutes is
+// nil. When TOKENROUTER_UPDATE_GOLDEN=1 is set, the formatted snapshot is
+// written atomically under a directory lock; otherwise any divergence from the
+// recorded pure conversion matrix fails t immediately.
 func AssertLegacyBaseline(t testing.TB, baselineDir string, got LegacyBaseline) {
 	t.Helper()
 	if err := ValidateLegacyBaseline(got); err != nil {
 		t.Fatalf("invalid legacy baseline: %v", err)
 	}
+	targetPath, err := resolveGoldenPath(baselineDir, LegacyBaselineFile)
+	if err != nil {
+		t.Fatalf("invalid baseline path: %v", err)
+	}
+
+	if GoldenUpdateEnabled() {
+		unlock := acquireBaselineLock(t, baselineDir)
+		defer unlock()
+		if got.GatewayRoutes == nil {
+			if existing, ok := readOptionalBaselineFile(t, targetPath); ok && existing.GatewayRoutes != nil {
+				got.GatewayRoutes = existing.GatewayRoutes
+			}
+		}
+		writeAtomicBaselineFile(t, targetPath, got)
+		return
+	}
+
+	if got.GatewayRoutes == nil {
+		if existing, ok := readOptionalBaselineFile(t, targetPath); ok && existing.GatewayRoutes != nil {
+			got.GatewayRoutes = existing.GatewayRoutes
+		}
+	}
 	raw, err := MarshalDeterministicIndent(got)
 	if err != nil {
 		t.Fatalf("marshal legacy baseline: %v", err)
+	}
+	GoldenInDir(t, baselineDir, LegacyBaselineFile, raw)
+}
+
+// AssertLegacyGatewayBaseline validates got for structural invariants and
+// required single-line failure reasons, then compares or updates the
+// gateway_routes section of <baselineDir>/legacy_baseline.json while preserving
+// the pure conversion matrix Summary and Entries recorded by protocol/bridge.
+// Missing files or missing gateway_routes sections in read mode fail t
+// immediately; TOKENROUTER_UPDATE_GOLDEN=1 merges and writes atomically under a
+// directory lock.
+func AssertLegacyGatewayBaseline(t testing.TB, baselineDir string, got LegacyGatewayBaseline) {
+	t.Helper()
+	if err := ValidateLegacyGatewayBaseline(got); err != nil {
+		t.Fatalf("invalid legacy gateway baseline: %v", err)
+	}
+	targetPath, err := resolveGoldenPath(baselineDir, LegacyBaselineFile)
+	if err != nil {
+		t.Fatalf("invalid baseline path: %v", err)
+	}
+
+	if GoldenUpdateEnabled() {
+		unlock := acquireBaselineLock(t, baselineDir)
+		defer unlock()
+		merged := LegacyBaseline{Version: 1}
+		if existing, ok := readOptionalBaselineFile(t, targetPath); ok {
+			merged = existing
+		}
+		merged.GatewayRoutes = &got
+		writeAtomicBaselineFile(t, targetPath, merged)
+		return
+	}
+
+	existing, ok := readOptionalBaselineFile(t, targetPath)
+	if !ok {
+		t.Fatalf("golden file %s does not exist; run with %s=1 to create it", targetPath, GoldenUpdateEnv)
+	}
+	if existing.GatewayRoutes == nil {
+		t.Fatalf("golden file %s has no gateway_routes section; run with %s=1 to populate it", targetPath, GoldenUpdateEnv)
+	}
+	merged := existing
+	merged.GatewayRoutes = &got
+	raw, err := MarshalDeterministicIndent(merged)
+	if err != nil {
+		t.Fatalf("marshal legacy gateway baseline: %v", err)
 	}
 	GoldenInDir(t, baselineDir, LegacyBaselineFile, raw)
 }
@@ -176,22 +264,45 @@ func ReadEmbeddedLegacyBaseline() (LegacyBaseline, error) {
 }
 
 // ValidateLegacyBaseline checks version, summary arithmetic, cell uniqueness,
-// and mandatory single-line failure explanations across b. Every "fail" entry
-// must supply a non-empty single-line Reason and at least one violated rule or
-// conversion error code, while "pass" and "skip" entries must omit failure fields.
+// and mandatory single-line failure explanations across b and its optional
+// GatewayRoutes section. Every "fail" entry must supply a non-empty single-line
+// Reason and at least one violated rule or conversion error code, while "pass"
+// and "skip" entries must omit failure fields.
 func ValidateLegacyBaseline(b LegacyBaseline) error {
 	if b.Version != 1 {
 		return fmt.Errorf("unsupported legacy baseline version %d, want 1", b.Version)
 	}
+	if err := validateLegacyBaselineSection("entries", b.Summary, b.Entries); err != nil {
+		return err
+	}
+	if b.GatewayRoutes != nil {
+		if err := ValidateLegacyGatewayBaseline(*b.GatewayRoutes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateLegacyGatewayBaseline checks summary arithmetic, cell uniqueness, and
+// mandatory single-line failure explanations across a T5 gateway route baseline.
+func ValidateLegacyGatewayBaseline(g LegacyGatewayBaseline) error {
+	return validateLegacyBaselineSection("gateway_routes.entries", g.Summary, g.Entries)
+}
+
+// validateLegacyBaselineSection checks summary counts, non-empty cell keys,
+// duplicate cell absence, and mandatory single-line failure reasons for one
+// slice of LegacyBaselineEntry records identified by label. Passing and skipped
+// cells must omit failure fields, whereas failing cells require both Rules and Reason.
+func validateLegacyBaselineSection(label string, summary LegacyBaselineSummary, entries []LegacyBaselineEntry) error {
 	var passed, failed, skipped int
-	seen := make(map[string]bool, len(b.Entries))
-	for i, e := range b.Entries {
+	seen := make(map[string]bool, len(entries))
+	for i, e := range entries {
 		if e.Route == "" || e.Client == "" || e.Upstream == "" || e.Scenario == "" || e.Law == "" {
-			return fmt.Errorf("entries[%d] has empty key field: %+v", i, e)
+			return fmt.Errorf("%s[%d] has empty key field: %+v", label, i, e)
 		}
 		key := e.Route + "|" + e.Scenario + "|" + e.Law
 		if seen[key] {
-			return fmt.Errorf("duplicate baseline cell %q at entries[%d]", key, i)
+			return fmt.Errorf("duplicate baseline cell %q at %s[%d]", key, label, i)
 		}
 		seen[key] = true
 
@@ -199,36 +310,126 @@ func ValidateLegacyBaseline(b LegacyBaseline) error {
 		case BaselineStatusPass:
 			passed++
 			if e.Reason != "" || len(e.Rules) > 0 || len(e.FailedCuts) > 0 {
-				return fmt.Errorf("pass cell %s must omit reason, rules, and failed_cuts", key)
+				return fmt.Errorf("pass cell %s in %s must omit reason, rules, and failed_cuts", key, label)
 			}
 		case BaselineStatusSkip:
 			skipped++
 			if e.Reason != "" || len(e.Rules) > 0 || len(e.FailedCuts) > 0 {
-				return fmt.Errorf("skip cell %s must omit reason, rules, and failed_cuts", key)
+				return fmt.Errorf("skip cell %s in %s must omit reason, rules, and failed_cuts", key, label)
 			}
 		case BaselineStatusFail:
 			failed++
 			trimmed := strings.TrimSpace(e.Reason)
 			if trimmed == "" {
-				return fmt.Errorf("fail cell %s (rules=%v) is missing a required reason", key, e.Rules)
+				return fmt.Errorf("fail cell %s in %s (rules=%v) is missing a required reason", key, label, e.Rules)
 			}
 			if strings.ContainsAny(e.Reason, "\r\n") {
-				return fmt.Errorf("fail cell %s reason must be a single line", key)
+				return fmt.Errorf("fail cell %s in %s reason must be a single line", key, label)
 			}
 			if len(e.Rules) == 0 {
-				return fmt.Errorf("fail cell %s must record at least one violated rule or error code", key)
+				return fmt.Errorf("fail cell %s in %s must record at least one violated rule or error code", key, label)
 			}
 		default:
-			return fmt.Errorf("entries[%d] (%s) has unrecognized status %q", i, key, e.Status)
+			return fmt.Errorf("%s[%d] (%s) has unrecognized status %q", label, i, key, e.Status)
 		}
 	}
-	if b.Summary.Total != len(b.Entries) || b.Summary.Passed != passed || b.Summary.Failed != failed || b.Summary.Skipped != skipped {
+	if summary.Total != len(entries) || summary.Passed != passed || summary.Failed != failed || summary.Skipped != skipped {
 		return fmt.Errorf(
-			"summary %+v disagrees with entries (total=%d passed=%d failed=%d skipped=%d)",
-			b.Summary, len(b.Entries), passed, failed, skipped,
+			"%s summary %+v disagrees with entries (total=%d passed=%d failed=%d skipped=%d)",
+			label, summary, len(entries), passed, failed, skipped,
 		)
 	}
 	return nil
+}
+
+// acquireBaselineLock creates an exclusive directory lockfile inside baselineDir
+// so concurrent go test binaries updating legacy_baseline.json serialize their
+// read-modify-write steps cleanly. Failed acquisition within
+// legacyBaselineLockTimeout fails t immediately, and callers must invoke the
+// returned unlock callback to remove the lockfile.
+func acquireBaselineLock(t testing.TB, baselineDir string) func() {
+	t.Helper()
+	if err := os.MkdirAll(baselineDir, 0o755); err != nil {
+		t.Fatalf("create baseline directory %s: %v", baselineDir, err)
+	}
+	lockPath := filepath.Join(baselineDir, ".legacy_baseline.lock")
+	deadline := time.Now().Add(legacyBaselineLockTimeout)
+	// Poll exclusive lockfile creation until the sibling test process removes
+	// its lock or legacyBaselineLockTimeout expires so updates never interleave.
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(lockPath) }
+		}
+		if !errors.Is(err, os.ErrExist) {
+			t.Fatalf("open baseline lock %s: %v", lockPath, err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for baseline lock %s", lockPath)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// readOptionalBaselineFile parses and validates an existing legacy_baseline.json
+// at targetPath when present. Missing files return false without failing t,
+// whereas read errors, malformed JSON, or schema violations fail t immediately.
+func readOptionalBaselineFile(t testing.TB, targetPath string) (LegacyBaseline, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(targetPath)
+	if err != nil {
+		// Treat a missing baseline file as an uninitialized state so golden
+		// creation can bootstrap a fresh snapshot while surfacing real I/O errors.
+		if errors.Is(err, os.ErrNotExist) {
+			return LegacyBaseline{}, false
+		}
+		t.Fatalf("read baseline file %s: %v", targetPath, err)
+	}
+	var parsed LegacyBaseline
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("parse baseline file %s: %v", targetPath, err)
+	}
+	if err := ValidateLegacyBaseline(parsed); err != nil {
+		t.Fatalf("existing baseline file %s is invalid: %v", targetPath, err)
+	}
+	return parsed, true
+}
+
+// writeAtomicBaselineFile validates b, formats deterministic JSON, writes a
+// sibling temporary file, and renames it onto targetPath. Concurrent readers
+// never observe a partially written snapshot, and any validation or filesystem
+// failure removes temporary artifacts before failing t.
+func writeAtomicBaselineFile(t testing.TB, targetPath string, b LegacyBaseline) {
+	t.Helper()
+	if err := ValidateLegacyBaseline(b); err != nil {
+		t.Fatalf("invalid merged legacy baseline: %v", err)
+	}
+	raw, err := MarshalDeterministicIndent(b)
+	if err != nil {
+		t.Fatalf("marshal legacy baseline: %v", err)
+	}
+	dir := filepath.Dir(targetPath)
+	tmp, err := os.CreateTemp(dir, ".legacy_baseline.tmp.*")
+	if err != nil {
+		t.Fatalf("create temporary baseline file in %s: %v", dir, err)
+	}
+	tmpPath := tmp.Name()
+	// Close and unlink the sibling temporary file before failing so aborted
+	// updates do not leave stale temporary files inside testdata.
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		t.Fatalf("write temporary baseline file %s: %v", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		t.Fatalf("close temporary baseline file %s: %v", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		_ = os.Remove(tmpPath)
+		t.Fatalf("rename temporary baseline file %s -> %s: %v", tmpPath, targetPath, err)
+	}
 }
 
 // RunStream feeds all upstreamFrames into sc followed by Close(cause) and
