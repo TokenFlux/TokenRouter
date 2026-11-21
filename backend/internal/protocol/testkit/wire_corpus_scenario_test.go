@@ -77,6 +77,18 @@ var (
 		"legacy_history",
 	}
 
+	// batch05dFullScenarios lists Batch 0.5d multimodal, structured-output,
+	// truncation finish-reason, and refusal scenarios that populate request,
+	// stream, and buffered response fixtures across all four wire protocols.
+	batch05dFullScenarios = []string{
+		"image_input",
+		"document_input",
+		"structured_output",
+		"stop_sequence",
+		"max_tokens",
+		"refusal",
+	}
+
 	// validCarrierSchemes enumerates the six continuity schemes permitted inside
 	// trc1:<scheme>:<payload> envelopes under section 3.10.
 	validCarrierSchemes = []string{
@@ -582,6 +594,43 @@ func TestWireBatch05cScenarioCoverageAndReplay(t *testing.T) {
 	}
 }
 
+// TestWireBatch05dScenarioCoverageAndReplay exercises all six Batch 0.5d
+// multimodal, structured-output, truncation finish-reason, and refusal wire
+// scenarios across Anthropic Messages, OpenAI Responses, Chat Completions, and
+// Gemini GenerateContent. Every protocol slot must carry valid SyntheticPNG or
+// SyntheticPDF payloads, matching JSON schemas, accurate terminal stop reasons,
+// and identical next-turn requests when folded from SSE frames or buffered JSON.
+func TestWireBatch05dScenarioCoverageAndReplay(t *testing.T) {
+	corpus := DefaultCorpus()
+
+	for _, scenario := range batch05dFullScenarios {
+		for _, proto := range allWireProtocols {
+			for _, kind := range []FixtureKind{FixtureRequest, FixtureStream, FixtureResponse} {
+				_ = mustSingleWireFixture(t, corpus, proto, kind, scenario)
+			}
+		}
+	}
+
+	assertBatch05dMultimodalAndStructuredRequests(t, corpus)
+	assertBatch05dFinishAndRefusalContracts(t, corpus)
+
+	for _, scenario := range batch05dFullScenarios {
+		req := mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, scenario)
+		v := ValidateGeminiRequest(req.Data, RequestValidationOptions{
+			DialectRules: []string{"gemini-signature", "antigravity-schema"},
+		})
+		require.Empty(t, v, "gemini dialect violations in %s: %v", req.Path, v)
+	}
+
+	for _, scenario := range batch05dFullScenarios {
+		for _, proto := range allWireProtocols {
+			t.Run(fmt.Sprintf("replay/%s/%s", proto, scenario), func(t *testing.T) {
+				assertBatch05dNextTurnReplay(t, corpus, proto, scenario)
+			})
+		}
+	}
+}
+
 // assertWireRequestViolations checks ValidateRequestRules output for the wire
 // request fixture at fixturePath. Ordinary request fixtures must report zero
 // violations, whereas client-ingress fixtures registered in
@@ -809,6 +858,379 @@ func assertBatch05cNextTurnReplay(t *testing.T, corpus *Corpus, proto protocol.P
 		opts.DialectRules = []string{"passback"}
 	}
 
+	require.Empty(t, ValidateRequestRules(proto, nextFromStream, opts))
+	require.Empty(t, ValidateRequestRules(proto, nextFromResp, opts))
+}
+
+// assertBatch05dMultimodalAndStructuredRequests checks inline base64 and remote
+// URL image parts on image_input, inline PDF attachments on document_input, and
+// identical json_schema contracts plus schema-valid assistant JSON outputs on
+// structured_output across all four wire protocols.
+func assertBatch05dMultimodalAndStructuredRequests(t *testing.T, corpus *Corpus) {
+	t.Helper()
+	const wantRemoteImageURL = "https://assets.example.com/diagrams/architecture-overview.png"
+
+	for _, proto := range allWireProtocols {
+		imgReq := mustSingleWireFixture(t, corpus, proto, FixtureRequest, "image_input")
+		require.True(t, bytes.Contains(imgReq.Data, []byte(SyntheticPNGDataBase64)), "%s must embed SyntheticPNGDataBase64", imgReq.Path)
+		require.True(t, bytes.Contains(imgReq.Data, []byte(wantRemoteImageURL)), "%s must include remote HTTPS image URL", imgReq.Path)
+
+		docReq := mustSingleWireFixture(t, corpus, proto, FixtureRequest, "document_input")
+		require.True(t, bytes.Contains(docReq.Data, []byte(SyntheticPDFDataBase64)), "%s must embed SyntheticPDFDataBase64", docReq.Path)
+		require.True(t, bytes.Contains(docReq.Data, []byte("application/pdf")), "%s must declare application/pdf MIME", docReq.Path)
+	}
+
+	assertBatch05dImageInputShapes(t, corpus, wantRemoteImageURL)
+	assertBatch05dDocumentInputShapes(t, corpus)
+	assertBatch05dStructuredOutputShapes(t, corpus)
+}
+
+// assertBatch05dImageInputShapes verifies protocol-specific base64 and URL image
+// request representations across Messages, Responses, Chat, and Gemini.
+func assertBatch05dImageInputShapes(t *testing.T, corpus *Corpus, wantRemoteURL string) {
+	t.Helper()
+
+	msgRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureRequest, "image_input").Data)
+	require.NoError(t, err)
+	msgTurns, _, _ := nodeArrayField(msgRoot, "messages")
+	msgBlocks, _, _ := nodeArrayField(msgTurns[0].objVal, "content")
+	require.Len(t, msgBlocks, 3)
+	src0, _, _ := nodeObjectField(msgBlocks[0].objVal, "source")
+	src0Type, _, _ := nodeStringField(src0, "type")
+	require.Equal(t, "base64", src0Type)
+	src1, _, _ := nodeObjectField(msgBlocks[1].objVal, "source")
+	src1Type, _, _ := nodeStringField(src1, "type")
+	src1URL, _, _ := nodeStringField(src1, "url")
+	require.Equal(t, "url", src1Type)
+	require.Equal(t, wantRemoteURL, src1URL)
+
+	rspRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureRequest, "image_input").Data)
+	require.NoError(t, err)
+	rspItems, _, _ := nodeArrayField(rspRoot, "input")
+	rspParts, _, _ := nodeArrayField(rspItems[0].objVal, "content")
+	require.Len(t, rspParts, 3)
+	rspURL0, _, _ := nodeStringField(rspParts[0].objVal, "image_url")
+	rspURL1, _, _ := nodeStringField(rspParts[1].objVal, "image_url")
+	require.True(t, strings.HasPrefix(rspURL0, "data:image/png;base64,"))
+	require.Equal(t, wantRemoteURL, rspURL1)
+
+	chatRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureRequest, "image_input").Data)
+	require.NoError(t, err)
+	chatMsgs, _, _ := nodeArrayField(chatRoot, "messages")
+	chatParts, _, _ := nodeArrayField(chatMsgs[0].objVal, "content")
+	require.Len(t, chatParts, 3)
+	chatImg0, _, _ := nodeObjectField(chatParts[0].objVal, "image_url")
+	chatImg1, _, _ := nodeObjectField(chatParts[1].objVal, "image_url")
+	chatURL0, _, _ := nodeStringField(chatImg0, "url")
+	chatURL1, _, _ := nodeStringField(chatImg1, "url")
+	require.True(t, strings.HasPrefix(chatURL0, "data:image/png;base64,"))
+	require.Equal(t, wantRemoteURL, chatURL1)
+
+	gemRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, "image_input").Data)
+	require.NoError(t, err)
+	gemTurns, _, _ := nodeArrayField(gemRoot, "contents")
+	gemParts, _, _ := nodeArrayField(gemTurns[0].objVal, "parts")
+	require.Len(t, gemParts, 3)
+	_, hasInline, okInline := nodeObjectField(gemParts[0].objVal, "inlineData")
+	fileObj, hasFile, okFile := nodeObjectField(gemParts[1].objVal, "fileData")
+	require.True(t, hasInline && okInline)
+	require.True(t, hasFile && okFile)
+	gemURI, _, _ := nodeStringField(fileObj, "fileUri")
+	require.Equal(t, wantRemoteURL, gemURI)
+}
+
+// assertBatch05dDocumentInputShapes verifies protocol-specific PDF document
+// blocks and file parts across Messages, Responses, Chat, and Gemini.
+func assertBatch05dDocumentInputShapes(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	msgRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureRequest, "document_input").Data)
+	require.NoError(t, err)
+	msgTurns, _, _ := nodeArrayField(msgRoot, "messages")
+	msgBlocks, _, _ := nodeArrayField(msgTurns[0].objVal, "content")
+	bType, _, _ := nodeStringField(msgBlocks[0].objVal, "type")
+	require.Equal(t, "document", bType)
+	docSrc, _, _ := nodeObjectField(msgBlocks[0].objVal, "source")
+	docMIME, _, _ := nodeStringField(docSrc, "media_type")
+	require.Equal(t, "application/pdf", docMIME)
+	title, _, _ := nodeStringField(msgBlocks[0].objVal, "title")
+	require.Equal(t, "quarterly-sla-report.pdf", title)
+
+	rspRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureRequest, "document_input").Data)
+	require.NoError(t, err)
+	rspItems, _, _ := nodeArrayField(rspRoot, "input")
+	rspParts, _, _ := nodeArrayField(rspItems[0].objVal, "content")
+	rspType, _, _ := nodeStringField(rspParts[0].objVal, "type")
+	rspData, _, _ := nodeStringField(rspParts[0].objVal, "file_data")
+	require.Equal(t, "input_file", rspType)
+	require.True(t, strings.HasPrefix(rspData, "data:application/pdf;base64,"))
+
+	chatRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureRequest, "document_input").Data)
+	require.NoError(t, err)
+	chatMsgs, _, _ := nodeArrayField(chatRoot, "messages")
+	chatParts, _, _ := nodeArrayField(chatMsgs[0].objVal, "content")
+	chatType, _, _ := nodeStringField(chatParts[0].objVal, "type")
+	chatFileObj, _, _ := nodeObjectField(chatParts[0].objVal, "file")
+	chatData, _, _ := nodeStringField(chatFileObj, "file_data")
+	require.Equal(t, "file", chatType)
+	require.True(t, strings.HasPrefix(chatData, "data:application/pdf;base64,"))
+
+	gemRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, "document_input").Data)
+	require.NoError(t, err)
+	gemTurns, _, _ := nodeArrayField(gemRoot, "contents")
+	gemParts, _, _ := nodeArrayField(gemTurns[0].objVal, "parts")
+	gemInline, _, _ := nodeObjectField(gemParts[0].objVal, "inlineData")
+	gemMIME, _, _ := nodeStringField(gemInline, "mimeType")
+	require.Equal(t, "application/pdf", gemMIME)
+}
+
+// assertBatch05dStructuredOutputShapes verifies that all four structured_output
+// request fixtures carry identical JSON Schema definitions and that all four
+// buffered responses contain valid JSON payloads matching the declared schema.
+func assertBatch05dStructuredOutputShapes(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	msgRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureRequest, "structured_output").Data)
+	require.NoError(t, err)
+	outCfg, _, _ := nodeObjectField(msgRoot, "output_config")
+	msgFmt, _, _ := nodeObjectField(outCfg, "format")
+	msgFmtType, _, _ := nodeStringField(msgFmt, "type")
+	require.Equal(t, "json_schema", msgFmtType)
+	msgSchemaBytes, err := encodeLosslessNode(msgFmt["schema"])
+	require.NoError(t, err)
+
+	rspRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureRequest, "structured_output").Data)
+	require.NoError(t, err)
+	rspTxt, _, _ := nodeObjectField(rspRoot, "text")
+	rspFmt, _, _ := nodeObjectField(rspTxt, "format")
+	rspFmtType, _, _ := nodeStringField(rspFmt, "type")
+	require.Equal(t, "json_schema", rspFmtType)
+	rspSchemaBytes, err := encodeLosslessNode(rspFmt["schema"])
+	require.NoError(t, err)
+
+	chatRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureRequest, "structured_output").Data)
+	require.NoError(t, err)
+	chatRF, _, _ := nodeObjectField(chatRoot, "response_format")
+	chatRFType, _, _ := nodeStringField(chatRF, "type")
+	require.Equal(t, "json_schema", chatRFType)
+	chatJS, _, _ := nodeObjectField(chatRF, "json_schema")
+	chatSchemaBytes, err := encodeLosslessNode(chatJS["schema"])
+	require.NoError(t, err)
+
+	gemRoot, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, "structured_output").Data)
+	require.NoError(t, err)
+	gemGen, _, _ := nodeObjectField(gemRoot, "generationConfig")
+	gemMIME, _, _ := nodeStringField(gemGen, "responseMimeType")
+	require.Equal(t, "application/json", gemMIME)
+	gemSchemaBytes, err := encodeLosslessNode(gemGen["responseJsonSchema"])
+	require.NoError(t, err)
+
+	for _, other := range [][]byte{rspSchemaBytes, chatSchemaBytes, gemSchemaBytes} {
+		diffs, diffErr := JSONDiff(msgSchemaBytes, other)
+		require.NoError(t, diffErr)
+		require.Empty(t, diffs, "structured_output JSON schemas must match across all four protocols")
+	}
+
+	for _, proto := range allWireProtocols {
+		respFix := mustSingleWireFixture(t, corpus, proto, FixtureResponse, "structured_output")
+		textOut := extractBatch05dBufferedAssistantText(t, proto, respFix.Data)
+		parsed, parseErr := parseFrameJSONObject([]byte(textOut))
+		require.NoError(t, parseErr, "%s assistant structured output must parse as a JSON object", respFix.Path)
+		svc, _, _ := nodeStringField(parsed, "service")
+		require.Equal(t, "edge-gateway", svc)
+		require.Equal(t, nodeBool, parsed["healthy"].kind)
+		require.True(t, parsed["healthy"].boolVal)
+		incidents, hasInc, okInc := nodeArrayField(parsed, "open_incidents")
+		require.True(t, hasInc && okInc && len(incidents) == 0)
+	}
+}
+
+// assertBatch05dFinishAndRefusalContracts checks protocol-specific request stop
+// settings, truncation terminal reasons on stop_sequence and max_tokens, and
+// historical plus response-side refusal shapes across all four wire protocols.
+func assertBatch05dFinishAndRefusalContracts(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	// stop_sequence request parameters and response stop metadata.
+	msgStopReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureRequest, "stop_sequence").Data)
+	require.NoError(t, err)
+	msgStops, hasMsgStops, okMsgStops := nodeArrayField(msgStopReq, "stop_sequences")
+	require.True(t, hasMsgStops && okMsgStops && len(msgStops) == 2)
+
+	rspStopReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureRequest, "stop_sequence").Data)
+	require.NoError(t, err)
+	_, rspHasStop := rspStopReq["stop"]
+	_, rspHasStopSeq := rspStopReq["stop_sequences"]
+	require.False(t, rspHasStop || rspHasStopSeq, "Responses stop_sequence request must omit unsupported stop fields")
+
+	chatStopReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureRequest, "stop_sequence").Data)
+	require.NoError(t, err)
+	chatStops, hasChatStops, okChatStops := nodeArrayField(chatStopReq, "stop")
+	require.True(t, hasChatStops && okChatStops && len(chatStops) == 2)
+
+	gemStopReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureRequest, "stop_sequence").Data)
+	require.NoError(t, err)
+	gemGen, _, _ := nodeObjectField(gemStopReq, "generationConfig")
+	gemStops, hasGemStops, okGemStops := nodeArrayField(gemGen, "stopSequences")
+	require.True(t, hasGemStops && okGemStops && len(gemStops) == 2)
+
+	msgStopResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureResponse, "stop_sequence").Data)
+	require.NoError(t, err)
+	msgSR, _, _ := nodeStringField(msgStopResp, "stop_reason")
+	msgSS, _, _ := nodeStringField(msgStopResp, "stop_sequence")
+	require.Equal(t, "stop_sequence", msgSR)
+	require.Equal(t, "</answer>", msgSS)
+	msgStopStream := mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureStream, "stop_sequence")
+	require.True(t, bytes.Contains(msgStopStream.Data, []byte(`"stop_reason":"stop_sequence","stop_sequence":"</answer>"`)))
+
+	// max_tokens truncation reasons across all four protocols.
+	msgMaxResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureResponse, "max_tokens").Data)
+	require.NoError(t, err)
+	msgMaxSR, _, _ := nodeStringField(msgMaxResp, "stop_reason")
+	require.Equal(t, "max_tokens", msgMaxSR)
+
+	rspMaxResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureResponse, "max_tokens").Data)
+	require.NoError(t, err)
+	rspMaxStatus, _, _ := nodeStringField(rspMaxResp, "status")
+	rspIncDetails, _, _ := nodeObjectField(rspMaxResp, "incomplete_details")
+	rspIncReason, _, _ := nodeStringField(rspIncDetails, "reason")
+	require.Equal(t, "incomplete", rspMaxStatus)
+	require.Equal(t, "max_output_tokens", rspIncReason)
+	rspMaxStream := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureStream, "max_tokens")
+	require.True(t, bytes.Contains(rspMaxStream.Data, []byte("event: response.incomplete\n")))
+
+	chatMaxResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureResponse, "max_tokens").Data)
+	require.NoError(t, err)
+	chatChoices, _, _ := nodeArrayField(chatMaxResp, "choices")
+	chatMaxFR, _, _ := nodeStringField(chatChoices[0].objVal, "finish_reason")
+	require.Equal(t, "length", chatMaxFR)
+
+	gemMaxResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureResponse, "max_tokens").Data)
+	require.NoError(t, err)
+	gemCands, _, _ := nodeArrayField(gemMaxResp, "candidates")
+	gemMaxFR, _, _ := nodeStringField(gemCands[0].objVal, "finishReason")
+	require.Equal(t, "MAX_TOKENS", gemMaxFR)
+
+	assertBatch05dRefusalShapes(t, corpus)
+}
+
+// assertBatch05dRefusalShapes verifies historical refusal parts on Responses and
+// Chat requests alongside protocol-native refusal stream events and finish reasons.
+func assertBatch05dRefusalShapes(t *testing.T, corpus *Corpus) {
+	t.Helper()
+
+	msgRefResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolAnthropicMessages, FixtureResponse, "refusal").Data)
+	require.NoError(t, err)
+	msgRefSR, _, _ := nodeStringField(msgRefResp, "stop_reason")
+	require.Equal(t, "refusal", msgRefSR)
+
+	rspRefReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureRequest, "refusal").Data)
+	require.NoError(t, err)
+	rspIn, _, _ := nodeArrayField(rspRefReq, "input")
+	rspHistParts, _, _ := nodeArrayField(rspIn[1].objVal, "content")
+	rspHistType, _, _ := nodeStringField(rspHistParts[0].objVal, "type")
+	require.Equal(t, "refusal", rspHistType)
+
+	rspRefStream := mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIResponses, FixtureStream, "refusal")
+	require.True(t, bytes.Contains(rspRefStream.Data, []byte("event: response.refusal.delta\n")))
+	require.True(t, bytes.Contains(rspRefStream.Data, []byte("event: response.refusal.done\n")))
+
+	chatRefReq, err := parseRequestJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureRequest, "refusal").Data)
+	require.NoError(t, err)
+	chatInMsgs, _, _ := nodeArrayField(chatRefReq, "messages")
+	require.Equal(t, nodeNull, chatInMsgs[1].objVal["content"].kind)
+	chatHistRef, _, _ := nodeStringField(chatInMsgs[1].objVal, "refusal")
+	require.NotEmpty(t, chatHistRef)
+
+	chatRefResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolOpenAIChatCompletions, FixtureResponse, "refusal").Data)
+	require.NoError(t, err)
+	chatRefChoices, _, _ := nodeArrayField(chatRefResp, "choices")
+	chatRefFR, _, _ := nodeStringField(chatRefChoices[0].objVal, "finish_reason")
+	chatRefMsg, _, _ := nodeObjectField(chatRefChoices[0].objVal, "message")
+	chatOutRef, _, _ := nodeStringField(chatRefMsg, "refusal")
+	require.Equal(t, "content_filter", chatRefFR)
+	require.Equal(t, nodeNull, chatRefMsg["content"].kind)
+	require.NotEmpty(t, chatOutRef)
+
+	gemRefResp, err := parseFrameJSONObject(mustSingleWireFixture(t, corpus, protocol.ProtocolGeminiGenerateContent, FixtureResponse, "refusal").Data)
+	require.NoError(t, err)
+	gemRefCands, _, _ := nodeArrayField(gemRefResp, "candidates")
+	gemRefFR, _, _ := nodeStringField(gemRefCands[0].objVal, "finishReason")
+	require.Equal(t, "SAFETY", gemRefFR)
+}
+
+// extractBatch05dBufferedAssistantText reads the first assistant text payload
+// from a buffered wire response JSON document for proto. Unsupported protocol
+// identifiers fail t immediately rather than returning an empty string.
+func extractBatch05dBufferedAssistantText(t *testing.T, proto protocol.ProtocolID, data []byte) string {
+	t.Helper()
+	obj, err := parseFrameJSONObject(data)
+	require.NoError(t, err)
+
+	switch proto {
+	case protocol.ProtocolAnthropicMessages:
+		blocks, _, _ := nodeArrayField(obj, "content")
+		txt, _, _ := nodeStringField(blocks[0].objVal, "text")
+		return txt
+	case protocol.ProtocolOpenAIResponses:
+		outArr, _, _ := nodeArrayField(obj, "output")
+		parts, _, _ := nodeArrayField(outArr[0].objVal, "content")
+		txt, _, _ := nodeStringField(parts[0].objVal, "text")
+		return txt
+	case protocol.ProtocolOpenAIChatCompletions:
+		choices, _, _ := nodeArrayField(obj, "choices")
+		msg, _, _ := nodeObjectField(choices[0].objVal, "message")
+		txt, _, _ := nodeStringField(msg, "content")
+		return txt
+	case protocol.ProtocolGeminiGenerateContent:
+		cands, _, _ := nodeArrayField(obj, "candidates")
+		cnt, _, _ := nodeObjectField(cands[0].objVal, "content")
+		parts, _, _ := nodeArrayField(cnt, "parts")
+		txt, _, _ := nodeStringField(parts[0].objVal, "text")
+		return txt
+	default:
+		t.Fatalf("unsupported protocol %q", proto)
+		return ""
+	}
+}
+
+// assertBatch05dNextTurnReplay folds both streamed and buffered replies for
+// proto and scenario through SimulateNextTurn and compares the resulting
+// next-turn requests with JSONDiff. Both folded requests must be semantically
+// identical and pass strict top-level and Gemini dialect request validation.
+func assertBatch05dNextTurnReplay(t *testing.T, corpus *Corpus, proto protocol.ProtocolID, scenario string) {
+	t.Helper()
+	reqFix := mustSingleWireFixture(t, corpus, proto, FixtureRequest, scenario)
+	streamFix := mustSingleWireFixture(t, corpus, proto, FixtureStream, scenario)
+	respFix := mustSingleWireFixture(t, corpus, proto, FixtureResponse, scenario)
+
+	frames, frameErr := streamFix.Frames()
+	require.NoError(t, frameErr)
+
+	nextFromStream, simErr := SimulateNextTurn(proto, TurnInput{
+		PrevRequest:              reqFix.Data,
+		ResponseFrames:           frames,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "Continue.",
+	})
+	require.NoError(t, simErr)
+
+	nextFromResp, simErr := SimulateNextTurn(proto, TurnInput{
+		PrevRequest:              reqFix.Data,
+		ResponseBody:             respFix.Data,
+		SynthesizeMissingOutputs: true,
+		FollowUpUserText:         "Continue.",
+	})
+	require.NoError(t, simErr)
+
+	diffs, diffErr := JSONDiff(nextFromStream, nextFromResp)
+	require.NoError(t, diffErr)
+	require.Empty(t, diffs, "streamed and buffered replies for %s/%s must fold to identical next-turn JSON", proto, scenario)
+
+	opts := RequestValidationOptions{StrictTopLevel: true}
+	if proto == protocol.ProtocolGeminiGenerateContent {
+		opts.DialectRules = []string{"gemini-signature", "antigravity-schema"}
+	}
 	require.Empty(t, ValidateRequestRules(proto, nextFromStream, opts))
 	require.Empty(t, ValidateRequestRules(proto, nextFromResp, opts))
 }

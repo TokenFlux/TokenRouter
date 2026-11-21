@@ -45,3 +45,43 @@ func TestSimulateChatNextTurn(t *testing.T) {
 	require.Empty(t, ValidateChatRequest(droppedReq, RequestValidationOptions{}))
 	require.NotContains(t, string(droppedReq), "reasoning_content")
 }
+
+// TestSimulateChatNextTurn_RefusalFoldsNullContent folds a refusal-only Chat
+// Completions SSE stream alongside its buffered JSON counterpart. Both paths
+// must keep assistant content as JSON null, preserve the refusal string, and
+// produce zero semantic JSON differences on the next-turn request.
+func TestSimulateChatNextTurn_RefusalFoldsNullContent(t *testing.T) {
+	prevReq := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"Restricted request"}]}`)
+	frames := []sse.Frame{
+		{Data: []byte(`{"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":null,"refusal":"I cannot "},"finish_reason":null}]}`)},
+		{Data: []byte(`{"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"refusal":"comply."},"finish_reason":null}]}`)},
+		{Data: []byte(`{"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`)},
+		{Data: []byte("[DONE]")},
+	}
+	buffered := []byte(`{
+		"id": "c2",
+		"object": "chat.completion",
+		"created": 1,
+		"model": "gpt-4o",
+		"choices": [{"index": 0, "message": {"role": "assistant", "content": null, "refusal": "I cannot comply."}, "finish_reason": "content_filter"}],
+		"usage": {"prompt_tokens": 8, "completion_tokens": 4, "total_tokens": 12}
+	}`)
+
+	fromStream, err := SimulateNextTurn(protocol.ProtocolOpenAIChatCompletions, TurnInput{
+		PrevRequest:      prevReq,
+		ResponseFrames:   frames,
+		FollowUpUserText: "Understood.",
+	})
+	require.NoError(t, err)
+	require.Empty(t, ValidateChatRequest(fromStream, RequestValidationOptions{}))
+
+	fromBuffered, err := SimulateNextTurn(protocol.ProtocolOpenAIChatCompletions, TurnInput{
+		PrevRequest:      prevReq,
+		ResponseBody:     buffered,
+		FollowUpUserText: "Understood.",
+	})
+	require.NoError(t, err)
+	diffs, diffErr := JSONDiff(fromStream, fromBuffered)
+	require.NoError(t, diffErr)
+	require.Empty(t, diffs)
+}

@@ -143,7 +143,9 @@ func reconstructChatMessageFromJSON(body []byte) (jsonNode, []*simChatCall, erro
 }
 
 // reconstructChatMessageFromSSE folds Chat Completions SSE chunks into one
-// assistant message object and ordered tool calls.
+// assistant message object and ordered tool calls. Tool-only and refusal-only
+// replies without text deltas encode content as JSON null so streamed and
+// buffered Chat Completions messages share identical wire shapes.
 func reconstructChatMessageFromSSE(frames []sse.Frame) (jsonNode, []*simChatCall, error) {
 	var contentBuf, reasoningBuf, refusalBuf strings.Builder
 	sawReasoning := false
@@ -227,7 +229,7 @@ func reconstructChatMessageFromSSE(frames []sse.Frame) (jsonNode, []*simChatCall
 	msgObj := map[string]jsonNode{
 		"role": makeStringNode("assistant"),
 	}
-	if contentBuf.Len() > 0 || len(calls) == 0 {
+	if contentBuf.Len() > 0 || (len(calls) == 0 && refusalBuf.Len() == 0) {
 		msgObj["content"] = makeStringNode(contentBuf.String())
 	} else {
 		msgObj["content"] = jsonNode{kind: nodeNull}
