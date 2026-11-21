@@ -1346,6 +1346,7 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 		"deepseek-reasoner":          prov.upstreamModel,
 		"gpt-5":                      prov.upstreamModel,
 		"gpt-5.4":                    prov.upstreamModel,
+		"gpt-5.5":                    prov.upstreamModel,
 		"gpt-4o":                     prov.upstreamModel,
 		"gemini-2.5-pro":             prov.upstreamModel,
 		"gemini-2.5-flash":           prov.upstreamModel,

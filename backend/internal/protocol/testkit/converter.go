@@ -17,18 +17,19 @@ import (
 
 // converter.go defines the engine-neutral Converter and StreamConverter harness
 // contracts together with the LegacyBaseline snapshot schema shared by legacy
-// protocol/bridge matrix tests, gateway route suites, and the new IR conversion
-// engine until stage 8 retires bridge. Keeping per-exchange state, prefix
-// truncation execution, and baseline validation behind one narrow testkit
-// contract lets identical matrix laws execute against both conversion engines.
+// protocol/bridge matrix tests, gateway route suites, client laboratory suites,
+// and the new IR conversion engine until stage 8 retires bridge. Keeping
+// per-exchange state, prefix truncation execution, and baseline validation
+// behind one narrow testkit contract lets identical matrix laws execute against
+// both conversion engines.
 //
-// Because separate go test binaries in protocol/bridge and internal/app update
-// pure conversion matrix entries and gateway_routes entries inside one shared
-// legacy_baseline.json file, golden updates coordinate through an exclusive
-// directory lockfile and sibling temporary-file rename. Each section writer
-// merges the existing sibling section before validating and atomically
-// replacing the file so concurrent or single-package updates preserve unrelated
-// baseline cells without exposing partial snapshots.
+// Because separate go test runs in protocol/bridge and internal/app update pure
+// conversion matrix entries, gateway_routes entries, and client_lab entries
+// inside one shared legacy_baseline.json file, golden updates coordinate
+// through an exclusive directory lockfile and sibling temporary-file rename.
+// Each section writer merges existing sibling sections before validating and
+// atomically replacing the file so concurrent or single-package updates
+// preserve unrelated baseline cells without exposing partial snapshots.
 
 const (
 	// BaselineStatusPass, BaselineStatusFail, and BaselineStatusSkip classify each
@@ -155,8 +156,16 @@ type LegacyGatewayBaseline struct {
 	Entries []LegacyBaselineEntry `json:"entries"` // ordered gateway route scenario-law records
 }
 
+// LegacyClientLabBaseline records T6 real CLI client scenario outcomes across
+// native control and conversion routes inside legacy_baseline.json.
+type LegacyClientLabBaseline struct {
+	Summary LegacyBaselineSummary `json:"summary"` // aggregate pass, fail, and skip counts for client lab cells
+	Entries []LegacyBaselineEntry `json:"entries"` // ordered client lab route-scenario records
+}
+
 // LegacyBaseline represents the serialized testdata/legacy_baseline.json snapshot
-// consumed by legacy bridge matrix tests and gateway route suites until stage 8.
+// consumed by legacy bridge matrix tests, gateway route suites, and client lab
+// suites until stage 8.
 type LegacyBaseline struct {
 	Version int                   `json:"version"` // schema version (currently 1)
 	Summary LegacyBaselineSummary `json:"summary"` // aggregate pass, fail, and skip counts
@@ -165,18 +174,22 @@ type LegacyBaseline struct {
 	// the section when marshaling, while AssertLegacyBaseline preserves any
 	// existing on-disk section during pure matrix updates.
 	GatewayRoutes *LegacyGatewayBaseline `json:"gateway_routes,omitzero"` // optional T5 gateway route baseline section
+	// ClientLab holds optional T6 real-client baseline cells; nil omits the
+	// section when marshaling, while AssertLegacyBaseline and
+	// AssertLegacyGatewayBaseline preserve any existing on-disk section.
+	ClientLab *LegacyClientLabBaseline `json:"client_lab,omitzero"` // optional T6 client laboratory baseline section
 }
 
 // AssertLegacyBaseline validates got for structural invariants and required
 // single-line failure reasons, then compares or updates the pure conversion
 // matrix inside <baselineDir>/legacy_baseline.json. In default read mode, any
 // divergence from the recorded pure conversion matrix summary or entries fails
-// t immediately while ignoring unrelated gateway_routes cells.
+// t immediately while ignoring unrelated gateway_routes and client_lab cells.
 //
 // When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertLegacyBaseline acquires the
-// directory lockfile, preserves any existing on-disk GatewayRoutes section when
-// got.GatewayRoutes is nil, and writes the merged snapshot atomically so T5
-// gateway route baselines survive pure matrix regeneration.
+// directory lockfile, preserves any existing on-disk GatewayRoutes and
+// ClientLab sections when those fields on got are nil, and writes the merged
+// snapshot atomically so T5 and T6 baselines survive pure matrix regeneration.
 func AssertLegacyBaseline(t testing.TB, baselineDir string, got LegacyBaseline) {
 	t.Helper()
 	if err := ValidateLegacyBaseline(got); err != nil {
@@ -190,18 +203,28 @@ func AssertLegacyBaseline(t testing.TB, baselineDir string, got LegacyBaseline) 
 	if GoldenUpdateEnabled() {
 		unlock := acquireBaselineLock(t, baselineDir)
 		defer unlock()
-		if got.GatewayRoutes == nil {
-			if existing, ok := readOptionalBaselineFile(t, targetPath); ok && existing.GatewayRoutes != nil {
-				got.GatewayRoutes = existing.GatewayRoutes
+		if got.GatewayRoutes == nil || got.ClientLab == nil {
+			if existing, ok := readOptionalBaselineFile(t, targetPath); ok {
+				if got.GatewayRoutes == nil && existing.GatewayRoutes != nil {
+					got.GatewayRoutes = existing.GatewayRoutes
+				}
+				if got.ClientLab == nil && existing.ClientLab != nil {
+					got.ClientLab = existing.ClientLab
+				}
 			}
 		}
 		writeAtomicBaselineFile(t, targetPath, got)
 		return
 	}
 
-	if got.GatewayRoutes == nil {
-		if existing, ok := readOptionalBaselineFile(t, targetPath); ok && existing.GatewayRoutes != nil {
-			got.GatewayRoutes = existing.GatewayRoutes
+	if got.GatewayRoutes == nil || got.ClientLab == nil {
+		if existing, ok := readOptionalBaselineFile(t, targetPath); ok {
+			if got.GatewayRoutes == nil && existing.GatewayRoutes != nil {
+				got.GatewayRoutes = existing.GatewayRoutes
+			}
+			if got.ClientLab == nil && existing.ClientLab != nil {
+				got.ClientLab = existing.ClientLab
+			}
 		}
 	}
 	raw, err := MarshalDeterministicIndent(got)
@@ -215,12 +238,12 @@ func AssertLegacyBaseline(t testing.TB, baselineDir string, got LegacyBaseline) 
 // required single-line failure reasons, then compares or updates the
 // gateway_routes section of <baselineDir>/legacy_baseline.json. Missing files,
 // absent gateway_routes sections, or cell divergences in default read mode fail
-// t immediately without altering the recorded pure conversion matrix.
+// t immediately without altering recorded pure matrix or client_lab sections.
 //
 // When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertLegacyGatewayBaseline acquires
 // the directory lockfile, merges got onto any existing pure conversion matrix
-// Summary and Entries on disk, and replaces the file atomically so concurrent
-// package updates never clobber sibling sections.
+// and client_lab sections on disk, and replaces the file atomically so
+// concurrent or partial suite updates never clobber sibling sections.
 func AssertLegacyGatewayBaseline(t testing.TB, baselineDir string, got LegacyGatewayBaseline) {
 	t.Helper()
 	if err := ValidateLegacyGatewayBaseline(got); err != nil {
@@ -259,6 +282,54 @@ func AssertLegacyGatewayBaseline(t testing.TB, baselineDir string, got LegacyGat
 	GoldenInDir(t, baselineDir, LegacyBaselineFile, raw)
 }
 
+// AssertLegacyClientLabBaseline validates got for structural invariants and
+// required single-line failure reasons, then compares or updates the client_lab
+// section of <baselineDir>/legacy_baseline.json. Missing files, absent
+// client_lab sections, or cell divergences in default read mode fail t
+// immediately without altering recorded pure matrix or gateway_routes sections.
+//
+// When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertLegacyClientLabBaseline
+// acquires the directory lockfile, merges got onto any existing pure conversion
+// matrix and gateway_routes sections on disk, and replaces the file atomically
+// so T6 baseline updates leave T3 and T5 sections intact.
+func AssertLegacyClientLabBaseline(t testing.TB, baselineDir string, got LegacyClientLabBaseline) {
+	t.Helper()
+	if err := ValidateLegacyClientLabBaseline(got); err != nil {
+		t.Fatalf("invalid legacy client lab baseline: %v", err)
+	}
+	targetPath, err := resolveGoldenPath(baselineDir, LegacyBaselineFile)
+	if err != nil {
+		t.Fatalf("invalid baseline path: %v", err)
+	}
+
+	if GoldenUpdateEnabled() {
+		unlock := acquireBaselineLock(t, baselineDir)
+		defer unlock()
+		merged := LegacyBaseline{Version: 1}
+		if existing, ok := readOptionalBaselineFile(t, targetPath); ok {
+			merged = existing
+		}
+		merged.ClientLab = &got
+		writeAtomicBaselineFile(t, targetPath, merged)
+		return
+	}
+
+	existing, ok := readOptionalBaselineFile(t, targetPath)
+	if !ok {
+		t.Fatalf("golden file %s does not exist; run with %s=1 to create it", targetPath, GoldenUpdateEnv)
+	}
+	if existing.ClientLab == nil {
+		t.Fatalf("golden file %s has no client_lab section; run with %s=1 to populate it", targetPath, GoldenUpdateEnv)
+	}
+	merged := existing
+	merged.ClientLab = &got
+	raw, err := MarshalDeterministicIndent(merged)
+	if err != nil {
+		t.Fatalf("marshal legacy client lab baseline: %v", err)
+	}
+	GoldenInDir(t, baselineDir, LegacyBaselineFile, raw)
+}
+
 // ReadEmbeddedLegacyBaseline loads and validates testdata/legacy_baseline.json
 // from DefaultCorpus so downstream suites can inspect recorded legacy outcomes
 // without relative filesystem paths. It returns an error when the embedded file
@@ -280,9 +351,9 @@ func ReadEmbeddedLegacyBaseline() (LegacyBaseline, error) {
 
 // ValidateLegacyBaseline checks version, summary arithmetic, cell uniqueness,
 // and mandatory single-line failure explanations across b and its optional
-// GatewayRoutes section. Every "fail" entry must supply a non-empty single-line
-// Reason and at least one violated rule or conversion error code, while "pass"
-// and "skip" entries must omit failure fields.
+// GatewayRoutes and ClientLab sections. Every "fail" entry must supply a
+// non-empty single-line Reason and at least one violated rule or conversion
+// error code, while "pass" and "skip" entries must omit failure fields.
 func ValidateLegacyBaseline(b LegacyBaseline) error {
 	if b.Version != 1 {
 		return fmt.Errorf("unsupported legacy baseline version %d, want 1", b.Version)
@@ -295,6 +366,11 @@ func ValidateLegacyBaseline(b LegacyBaseline) error {
 			return err
 		}
 	}
+	if b.ClientLab != nil {
+		if err := ValidateLegacyClientLabBaseline(*b.ClientLab); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -302,6 +378,12 @@ func ValidateLegacyBaseline(b LegacyBaseline) error {
 // mandatory single-line failure explanations across a T5 gateway route baseline.
 func ValidateLegacyGatewayBaseline(g LegacyGatewayBaseline) error {
 	return validateLegacyBaselineSection("gateway_routes.entries", g.Summary, g.Entries)
+}
+
+// ValidateLegacyClientLabBaseline checks summary arithmetic, cell uniqueness,
+// and mandatory single-line failure explanations across a T6 client lab baseline.
+func ValidateLegacyClientLabBaseline(c LegacyClientLabBaseline) error {
+	return validateLegacyBaselineSection("client_lab.entries", c.Summary, c.Entries)
 }
 
 // validateLegacyBaselineSection checks summary counts, non-empty cell keys,

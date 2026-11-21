@@ -17558,5 +17558,434 @@
         "status": "pass"
       }
     ]
+  },
+  "client_lab": {
+    "summary": {
+      "total": 50,
+      "passed": 48,
+      "failed": 2,
+      "skipped": 0
+    },
+    "entries": [
+      {
+        "route": "codex_via_openai",
+        "client": "openai_responses",
+        "upstream": "openai_responses",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "codex_via_openai",
+        "client": "openai_responses",
+        "upstream": "openai_responses",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "codex_via_openai_chat",
+        "client": "openai_responses",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "codex_via_openai_chat",
+        "client": "openai_responses",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "codex_via_anthropic",
+        "client": "openai_responses",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "fail",
+        "rules": [
+          "MSG-MAX-TOKENS",
+          "t6_client_exit_nonzero",
+          "t6_client_error_event",
+          "t6_missing_expected_text",
+          "t6_usage_settlement_mismatch"
+        ],
+        "reason": "ResponsesToAnthropicRequest treats reasoning.effort \"none\" from Codex CLI as unrecognized high-effort thinking with budget_tokens 10240 above default max_tokens 8192."
+      },
+      {
+        "route": "codex_via_anthropic",
+        "client": "openai_responses",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "fail",
+        "rules": [
+          "MSG-MAX-TOKENS",
+          "t6_client_exit_nonzero",
+          "t6_client_error_event",
+          "t6_missing_expected_text",
+          "t6_tool_file_mismatch",
+          "t6_tool_exec_count_mismatch",
+          "t6_missing_turn2_tool_result",
+          "t6_usage_settlement_mismatch"
+        ],
+        "reason": "ResponsesToAnthropicRequest treats reasoning.effort \"none\" from Codex CLI as unrecognized high-effort thinking with budget_tokens 10240 above default max_tokens 8192."
+      },
+      {
+        "route": "codex_via_gemini",
+        "client": "openai_responses",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "codex_via_gemini",
+        "client": "openai_responses",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_anthropic",
+        "client": "anthropic_messages",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_anthropic",
+        "client": "anthropic_messages",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_openai",
+        "client": "anthropic_messages",
+        "upstream": "openai_responses",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_openai",
+        "client": "anthropic_messages",
+        "upstream": "openai_responses",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_openai_chat",
+        "client": "anthropic_messages",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_openai_chat",
+        "client": "anthropic_messages",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_gemini",
+        "client": "anthropic_messages",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_bare_via_gemini",
+        "client": "anthropic_messages",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_anthropic",
+        "client": "anthropic_messages",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_anthropic",
+        "client": "anthropic_messages",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_openai",
+        "client": "anthropic_messages",
+        "upstream": "openai_responses",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_openai",
+        "client": "anthropic_messages",
+        "upstream": "openai_responses",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_openai_chat",
+        "client": "anthropic_messages",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_openai_chat",
+        "client": "anthropic_messages",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_gemini",
+        "client": "anthropic_messages",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "claude_default_via_gemini",
+        "client": "anthropic_messages",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_openai_chat",
+        "client": "openai_chat_completions",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_openai_chat",
+        "client": "openai_chat_completions",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_openai",
+        "client": "openai_chat_completions",
+        "upstream": "openai_responses",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_openai",
+        "client": "openai_chat_completions",
+        "upstream": "openai_responses",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_anthropic",
+        "client": "openai_chat_completions",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_anthropic",
+        "client": "openai_chat_completions",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_gemini",
+        "client": "openai_chat_completions",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_chat_via_gemini",
+        "client": "openai_chat_completions",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_openai",
+        "client": "openai_responses",
+        "upstream": "openai_responses",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_openai",
+        "client": "openai_responses",
+        "upstream": "openai_responses",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_openai_chat",
+        "client": "openai_responses",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_openai_chat",
+        "client": "openai_responses",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_anthropic",
+        "client": "openai_responses",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_anthropic",
+        "client": "openai_responses",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_gemini",
+        "client": "openai_responses",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_responses_via_gemini",
+        "client": "openai_responses",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_anthropic",
+        "client": "anthropic_messages",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_anthropic",
+        "client": "anthropic_messages",
+        "upstream": "anthropic_messages",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_openai",
+        "client": "anthropic_messages",
+        "upstream": "openai_responses",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_openai",
+        "client": "anthropic_messages",
+        "upstream": "openai_responses",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_openai_chat",
+        "client": "anthropic_messages",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_openai_chat",
+        "client": "anthropic_messages",
+        "upstream": "openai_chat_completions",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_gemini",
+        "client": "anthropic_messages",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_messages_via_gemini",
+        "client": "anthropic_messages",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_gemini_via_gemini",
+        "client": "gemini_generate_content",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_text",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      },
+      {
+        "route": "pi_gemini_via_gemini",
+        "client": "gemini_generate_content",
+        "upstream": "gemini_generate_content",
+        "scenario": "lab_tool",
+        "law": "T6_CLIENT",
+        "status": "pass"
+      }
+    ]
   }
 }

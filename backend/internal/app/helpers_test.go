@@ -5237,7 +5237,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 	modelsCatalog := catalogtest.New(
 		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-6",
-		"gpt-5", "gpt-5.4", "gpt-4o",
+		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash",
 		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
 		"grok-4.5", "ultimate", "auto",
@@ -5625,7 +5625,7 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 	}
 	canonicalModels := []string{
 		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-6", "claude-fable-5",
-		"gpt-5", "gpt-5.4", "gpt-4o",
+		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
 		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
 		"kimi-k2", "k3", "k3-256k", "glm-5", "grok-4.5", "grok-4.6", "auto", "ultimate",

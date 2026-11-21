@@ -253,9 +253,9 @@ func TestAssertLegacyBaselineWriteAndVerify(t *testing.T) {
 }
 
 // TestAssertLegacyGatewayBaselinePreservesSections reproduces sequential golden
-// updates from both protocol/bridge and internal/app against one shared
-// legacy_baseline.json file. It verifies that each writer preserves the sibling
-// section and that read mode rejects divergences in either section independently.
+// updates across pure matrix, gateway_routes, and client_lab sections against
+// one shared legacy_baseline.json file. It verifies that each writer preserves
+// sibling sections and that read mode rejects divergences in any section independently.
 func TestAssertLegacyGatewayBaselinePreservesSections(t *testing.T) {
 	dir := t.TempDir()
 	matrix := LegacyBaseline{
@@ -293,16 +293,42 @@ func TestAssertLegacyGatewayBaselinePreservesSections(t *testing.T) {
 			},
 		},
 	}
+	clientLab := LegacyClientLabBaseline{
+		Summary: LegacyBaselineSummary{Total: 2, Passed: 1, Failed: 1},
+		Entries: []LegacyBaselineEntry{
+			{
+				Route:    "codex_via_openai",
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Scenario: "lab_text",
+				Law:      "T6_CLIENT",
+				Status:   BaselineStatusPass,
+			},
+			{
+				Route:    "codex_via_gemini",
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Scenario: "lab_tool",
+				Law:      "T6_CLIENT",
+				Status:   BaselineStatusFail,
+				Rules:    []string{"GEM-SCHEMA"},
+				Reason:   "Legacy Responses-to-Gemini request conversion leaves unsupported schema keywords inside FunctionDeclaration.parameters.",
+			},
+		},
+	}
 
 	t.Setenv(GoldenUpdateEnv, "1")
 	AssertLegacyBaseline(t, dir, matrix)
 	AssertLegacyGatewayBaseline(t, dir, gateway)
-	// Re-running pure matrix update must keep the gateway_routes section intact.
+	AssertLegacyClientLabBaseline(t, dir, clientLab)
+	// Re-running pure matrix and gateway updates must keep client_lab intact.
 	AssertLegacyBaseline(t, dir, matrix)
+	AssertLegacyGatewayBaseline(t, dir, gateway)
 
 	t.Setenv(GoldenUpdateEnv, "")
 	AssertLegacyBaseline(t, dir, matrix)
 	AssertLegacyGatewayBaseline(t, dir, gateway)
+	AssertLegacyClientLabBaseline(t, dir, clientLab)
 
 	badGateway := gateway
 	badGateway.Summary = LegacyBaselineSummary{Total: 2, Passed: 2, Failed: 0}
@@ -320,4 +346,21 @@ func TestAssertLegacyGatewayBaselinePreservesSections(t *testing.T) {
 	})
 	require.True(t, failed)
 	require.Contains(t, msg, LegacyBaselineFile)
+
+	badClientLab := clientLab
+	badClientLab.Summary = LegacyBaselineSummary{Total: 2, Passed: 2, Failed: 0}
+	badClientLab.Entries = append([]LegacyBaselineEntry(nil), clientLab.Entries...)
+	badClientLab.Entries[1] = LegacyBaselineEntry{
+		Route:    "codex_via_gemini",
+		Client:   protocol.ProtocolOpenAIResponses,
+		Upstream: protocol.ProtocolGeminiGenerateContent,
+		Scenario: "lab_tool",
+		Law:      "T6_CLIENT",
+		Status:   BaselineStatusPass,
+	}
+	failedCL, msgCL := runRecordingTB(t, func(tb testing.TB) {
+		AssertLegacyClientLabBaseline(tb, dir, badClientLab)
+	})
+	require.True(t, failedCL)
+	require.Contains(t, msgCL, LegacyBaselineFile)
 }
