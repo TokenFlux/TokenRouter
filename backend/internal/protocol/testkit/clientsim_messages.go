@@ -91,6 +91,7 @@ func SimulateMessagesNextTurn(in TurnInput) ([]byte, error) {
 	}
 	msgsArr = append(msgsArr, asstMsg)
 
+	// callInfo pairs a reconstructed Anthropic tool_use block ID with its function name.
 	type callInfo struct {
 		id   string // emitted tool_use block ID
 		name string // emitted tool_use function name

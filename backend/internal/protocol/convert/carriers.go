@@ -25,9 +25,13 @@ import (
 // CallMemory stores upstream tool-call identifiers and call-bound replay tokens
 // that client wire protocols cannot carry inside assistant tool_call items.
 type CallMemory interface {
-	// Remember binds clientCallID to its originating upstream call identity and token.
+	// Remember records the upstream call identifier and optional replay token in
+	// binding under clientCallID. A nil binding.Token marks an observed call that
+	// carried no upstream signature so later turns skip placeholder injection.
 	Remember(clientCallID string, binding CallBinding)
 	// Recall looks up a previously recorded upstream CallBinding for clientCallID.
+	// It returns (CallBinding{}, false) when clientCallID was not observed in the
+	// current scoped session or has already expired.
 	Recall(clientCallID string) (CallBinding, bool)
 }
 

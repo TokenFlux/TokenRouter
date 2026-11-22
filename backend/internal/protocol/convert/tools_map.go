@@ -67,8 +67,9 @@ type customWrapperWrite struct {
 	Input string `json:"input"` // verbatim freeform custom tool input
 }
 
-// MarshalText encodes n as "<namespace>/<name>" or bare "<name>" using JSON
-// array quoting when needed so map[NamespacedName]string marshals losslessly.
+// MarshalText encodes n as a two-element JSON string array [Namespace, Name] so
+// map[NamespacedName]string fields inside ToolMap marshal deterministically.
+// Any underlying JSON encoding failure returns a non-nil error.
 func (n NamespacedName) MarshalText() ([]byte, error) {
 	raw, err := json.Marshal([2]string{n.Namespace, n.Name})
 	if err != nil {
@@ -77,7 +78,9 @@ func (n NamespacedName) MarshalText() ([]byte, error) {
 	return raw, nil
 }
 
-// UnmarshalText decodes a two-element JSON string array written by MarshalText back into n.
+// UnmarshalText decodes a two-element JSON string array produced by MarshalText
+// back into n.Namespace and n.Name. Malformed JSON syntax or non-array text
+// inputs return a descriptive unmarshaling error.
 func (n *NamespacedName) UnmarshalText(text []byte) error {
 	var pair [2]string
 	if err := json.Unmarshal(text, &pair); err != nil {
@@ -150,6 +153,7 @@ func (m *ToolMap) IsCustomTool(upstreamName string) bool {
 
 // LookupCustomTool returns the original client (Namespace, Name) identity for a
 // lowered custom tool name, falling back to bare upstreamName when unsanitized.
+// Nil maps or unrecognized upstream names return (NamespacedName{}, false).
 func (m *ToolMap) LookupCustomTool(upstreamName string) (NamespacedName, bool) {
 	trimmed := strings.TrimSpace(upstreamName)
 	if m == nil || !m.CustomTools[trimmed] {
@@ -171,7 +175,8 @@ func (m *ToolMap) IsToolSearchProxy(upstreamName string) bool {
 }
 
 // LookupNamespaceTool returns the original (Namespace, Name) pair for a
-// flattened function name when present in m.NamespaceTools.
+// flattened function name when present in m.NamespaceTools. Nil maps or
+// unmapped bare function names return (NamespacedName{}, false).
 func (m *ToolMap) LookupNamespaceTool(upstreamName string) (NamespacedName, bool) {
 	if m == nil || len(m.NamespaceTools) == 0 {
 		return NamespacedName{}, false

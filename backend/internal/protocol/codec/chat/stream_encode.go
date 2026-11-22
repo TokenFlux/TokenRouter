@@ -42,8 +42,8 @@ type StreamEncoder struct {
 }
 
 // NewStreamEncoder constructs a client-facing Chat Completions StreamEncoder
-// configured from view. Usage tail chunks emit only when view.Request explicitly
-// sets IncludeUsage to true.
+// configured from view. Usage tail chunks emit only when view.Request
+// explicitly enables IncludeUsage, and callers allocate one encoder per stream.
 func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	inc := view.Request != nil && view.Request.IncludeUsage != nil && *view.Request.IncludeUsage
 	return &StreamEncoder{
@@ -52,7 +52,9 @@ func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	}
 }
 
-// NewStreamEncoder constructs a client-facing Chat Completions StreamEncoder configured from view.
+// NewStreamEncoder constructs a client-facing Chat Completions StreamEncoder
+// configured from view by delegating to the package-level NewStreamEncoder.
+// Callers must allocate a separate encoder instance for each client stream.
 func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return NewStreamEncoder(view)
 }

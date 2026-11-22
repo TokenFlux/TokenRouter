@@ -166,13 +166,16 @@ func (s Scenario) SupportsRoute(client, upstream protocol.ProtocolID) bool {
 	return true
 }
 
-// LoadScenarios reads all *.json scenario files from DefaultCorpus's scenarios/
-// directory in deterministic name order.
+// LoadScenarios reads all *.json scenario definitions from DefaultCorpus's
+// scenarios/ directory in deterministic name order. Missing scenarios/ returns
+// nil without error, whereas malformed JSON files return an error.
 func LoadScenarios() ([]Scenario, error) {
 	return DefaultCorpus().LoadScenarios()
 }
 
-// LoadScenario reads a single named scenario ("<name>.json") from DefaultCorpus.
+// LoadScenario reads a single named scenario ("<name>.json") from
+// DefaultCorpus's scenarios/ directory and populates its Name stem. Empty
+// names, missing files, or JSON syntax errors return a non-nil error.
 func LoadScenario(name string) (Scenario, error) {
 	return DefaultCorpus().LoadScenario(name)
 }
@@ -208,8 +211,8 @@ func (c *Corpus) LoadScenarios() ([]Scenario, error) {
 }
 
 // LoadScenario reads scenarios/<name>.json from c and populates Scenario.Name
-// from the filename stem when omitted in JSON. Empty names or missing files
-// return errors.
+// from the filename stem when omitted in JSON. Empty names, missing scenario
+// files, or JSON unmarshaling failures return a non-nil error.
 func (c *Corpus) LoadScenario(name string) (Scenario, error) {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(name), ".json")
 	if trimmed == "" {

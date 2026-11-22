@@ -35,38 +35,54 @@ var (
 // StreamDecoder incrementally decodes upstream SSE frames into canonical sequential IR events.
 type StreamDecoder interface {
 	// Decode parses one upstream SSE frame into zero or more sequential IR events.
+	// Blank keepalive frames or post-terminal sentinels return (nil, nil), whereas
+	// malformed wire payloads return an error.
 	Decode(frame sse.Frame) ([]ir.Event, error)
-	// Close flushes trailing events at EOF when cause is nil or emits abnormal
-	// part closures and a terminal EventError when cause is non-nil.
+	// Close flushes any buffered trailing events when the upstream SSE reader
+	// reaches EOF with a nil cause. When cause is non-nil or no protocol
+	// termination arrived, Close closes open parts and appends a terminal EventError.
 	Close(cause error) []ir.Event
 }
 
 // StreamEncoder incrementally encodes canonical sequential IR events into client SSE frames.
 type StreamEncoder interface {
 	// Encode converts one sequential IR event into zero or more client SSE frames
-	// alongside any incurred information-loss records.
+	// alongside any incurred information-loss records. Events supplied after a
+	// terminal response or error event return nil slices without emitting frames.
 	Encode(event ir.Event) ([]sse.Frame, []ir.Loss, error)
 }
 
 // clientCodec defines the request-decoding and response-encoding half required
 // for a wire protocol to act on the client-facing side of an Exchange.
 type clientCodec interface {
-	// DecodeRequest parses a raw client request JSON body into a validated ir.Request.
+	// DecodeRequest parses a raw client request JSON body into a validated
+	// ir.Request structure. Malformed JSON syntax, duplicate object keys, or IR
+	// invariant violations return a non-nil error.
 	DecodeRequest(body []byte) (*ir.Request, error)
-	// EncodeResponse serializes a buffered ir.Response into client wire JSON bytes.
+	// EncodeResponse serializes a buffered ir.Response into client wire JSON bytes
+	// using view for model naming and echoed fields, returning all incurred losses.
+	// Nil responses or serialization failures return an error.
 	EncodeResponse(resp *ir.Response, view ClientView) ([]byte, []ir.Loss, error)
-	// NewStreamEncoder allocates a per-stream encoder configured with view.
+	// NewStreamEncoder allocates a fresh per-stream encoder configured with model
+	// naming and request echo fields from view. Callers must allocate an
+	// independent StreamEncoder for each downstream client SSE stream.
 	NewStreamEncoder(view ClientView) StreamEncoder
 }
 
 // upstreamCodec defines the request-encoding and response-decoding half required
 // for a wire protocol to act on the upstream-facing side of an Exchange.
 type upstreamCodec interface {
-	// EncodeRequest serializes req into deterministic upstream wire JSON bytes under dialect.
+	// EncodeRequest serializes req into deterministic upstream wire JSON bytes
+	// under dialect and returns all incurred information-loss records. Nil requests
+	// or unsupported dialect settings return an error without mutating req.
 	EncodeRequest(req *ir.Request, dialect Dialect) ([]byte, []ir.Loss, error)
-	// DecodeResponse parses a buffered upstream JSON response body into an ir.Response.
+	// DecodeResponse parses a buffered upstream JSON response body into a validated
+	// ir.Response structure. Malformed JSON, upstream error envelopes, or invalid
+	// tool-call arguments return a non-nil error.
 	DecodeResponse(body []byte) (*ir.Response, error)
-	// NewStreamDecoder allocates a per-stream decoder for upstream SSE frames.
+	// NewStreamDecoder allocates a fresh stateful per-stream decoder for upstream
+	// SSE frames. Callers must allocate an independent StreamDecoder for each
+	// upstream stream attempt so Sequencer and usage state stay isolated.
 	NewStreamDecoder() StreamDecoder
 }
 
@@ -85,32 +101,44 @@ type chatCodecAdapter struct {
 	chat.Codec // embedded stateless OpenAI Chat Completions codec
 }
 
-// NewStreamDecoder allocates a fresh Anthropic Messages upstream StreamDecoder.
+// NewStreamDecoder allocates a fresh Anthropic Messages upstream StreamDecoder
+// wrapped to satisfy convert.StreamDecoder. Callers must construct a separate
+// decoder instance for each upstream Anthropic SSE stream attempt.
 func (messagesCodecAdapter) NewStreamDecoder() StreamDecoder {
 	return messages.NewStreamDecoder()
 }
 
-// NewStreamEncoder allocates a fresh Anthropic Messages client StreamEncoder bound to view.
+// NewStreamEncoder allocates a fresh Anthropic Messages client StreamEncoder
+// bound to view and wrapped as convert.StreamEncoder. Callers must construct a
+// separate encoder for each downstream client SSE stream.
 func (messagesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 	return messages.NewStreamEncoder(view)
 }
 
-// NewStreamDecoder allocates a fresh OpenAI Responses upstream StreamDecoder.
+// NewStreamDecoder allocates a fresh OpenAI Responses upstream StreamDecoder
+// wrapped to satisfy convert.StreamDecoder. Callers must construct a separate
+// decoder instance for each upstream Responses SSE stream attempt.
 func (responsesCodecAdapter) NewStreamDecoder() StreamDecoder {
 	return responses.NewStreamDecoder()
 }
 
-// NewStreamEncoder allocates a fresh OpenAI Responses client StreamEncoder bound to view.
+// NewStreamEncoder allocates a fresh OpenAI Responses client StreamEncoder
+// bound to view and wrapped as convert.StreamEncoder. Callers must construct a
+// separate encoder for each downstream client SSE stream.
 func (responsesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 	return responses.NewStreamEncoder(view)
 }
 
-// NewStreamDecoder allocates a fresh OpenAI Chat Completions upstream StreamDecoder.
+// NewStreamDecoder allocates a fresh OpenAI Chat Completions upstream
+// StreamDecoder wrapped as convert.StreamDecoder. Callers must construct a
+// separate decoder for each upstream Chat SSE stream attempt.
 func (chatCodecAdapter) NewStreamDecoder() StreamDecoder {
 	return chat.NewStreamDecoder()
 }
 
-// NewStreamEncoder allocates a fresh OpenAI Chat Completions client StreamEncoder bound to view.
+// NewStreamEncoder allocates a fresh OpenAI Chat Completions client
+// StreamEncoder bound to view and wrapped as convert.StreamEncoder. Callers
+// must construct a separate encoder for each downstream client SSE stream.
 func (chatCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 	return chat.NewStreamEncoder(view)
 }

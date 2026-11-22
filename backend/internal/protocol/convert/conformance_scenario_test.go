@@ -20,23 +20,12 @@ import (
 )
 
 // conformance_scenario_test.go verifies T3 cross-protocol conversion laws and
-// T4 recorded client/upstream corpus replay laws (Q3, Q4, Q5, S3, S4, S5, S6,
-// S7, S8), the section 3.4 Extra.Members and gjson/sjson anti-abuse source
-// scans, section 5.3 unmodeled field census goldens (golden/census), and route
-// loss report goldens (golden/loss) across all thirteen production files:
-//   - exchange.go
-//   - stream.go
-//   - buffer.go
-//   - registry.go
-//   - dialect.go
-//   - tools_lower.go
-//   - tools_raise.go
-//   - tools_map.go
-//   - tools_responses.go
-//   - carriers.go
-//   - native_replay.go
-//   - markers.go
-//   - output_meaning.go
+// T4 recorded client and upstream corpus replay laws (Q3, Q4, Q5, S3, S4, S5,
+// S6, S7, S8) alongside section 3.4 Extra.Members and gjson/sjson source scans.
+// It also checks unmodeled field census and route loss goldens across
+// exchange.go, stream.go, buffer.go, registry.go, dialect.go, tools_lower.go,
+// tools_raise.go, tools_map.go, tools_responses.go, carriers.go,
+// native_replay.go, markers.go, and output_meaning.go.
 
 // lossReportEntry records all reported conversion losses for one fixture on one route.
 type lossReportEntry struct {

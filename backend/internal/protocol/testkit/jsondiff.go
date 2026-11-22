@@ -87,16 +87,18 @@ type jsonNode struct {
 	objKeys []string            // object member names in wire scan order
 }
 
-// WithAllowInvalidUTF8 configures JSONDiff to accept invalid UTF-8 bytes inside
-// JSON strings when comparing tolerant client request payloads.
+// WithAllowInvalidUTF8 configures JSONDiff and JSONEqual to accept invalid
+// UTF-8 byte sequences inside JSON strings when comparing tolerant client
+// request payloads. By default, invalid UTF-8 string bytes fail decoding.
 func WithAllowInvalidUTF8(allow bool) JSONDiffOption {
 	return func(cfg *jsonDiffConfig) {
 		cfg.allowInvalidUTF8 = allow
 	}
 }
 
-// WithIgnorePaths configures JSONDiff to skip exact JSON paths such as "$.id"
-// or "$.created_at" during structural comparison.
+// WithIgnorePaths configures JSONDiff and JSONEqual to skip exact JSONPath
+// locations such as "$.id" or "$.created_at" during structural comparison.
+// Multiple WithIgnorePaths options merge their ignored path sets additively.
 func WithIgnorePaths(paths ...string) JSONDiffOption {
 	return func(cfg *jsonDiffConfig) {
 		if cfg.ignorePaths == nil {
@@ -145,7 +147,9 @@ func JSONEqual(want, got []byte, opts ...JSONDiffOption) (bool, string, error) {
 	return false, FormatJSONDiff(diffs), nil
 }
 
-// FormatJSONDiff renders items as one human-readable line per JSON path difference.
+// FormatJSONDiff renders items as one human-readable diagnostic line per JSON
+// path difference in slice order. Empty or nil diff slices return an empty
+// string without trailing newlines.
 func FormatJSONDiff(items []JSONDiffItem) string {
 	if len(items) == 0 {
 		return ""
@@ -185,7 +189,9 @@ func CanonicalJSON(raw []byte) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// CanonicalJSONHash returns the lowercase SHA-256 hex digest of CanonicalJSON(raw).
+// CanonicalJSONHash returns the lowercase SHA-256 hex digest of
+// CanonicalJSON(raw) for order-independent JSON equality checks. Malformed JSON
+// or duplicate object member names return an empty string and an error.
 func CanonicalJSONHash(raw []byte) (string, error) {
 	canon, err := CanonicalJSON(raw)
 	if err != nil {

@@ -278,7 +278,7 @@ type wireFunctionCallWrite struct {
 // wireResponse represents a non-streaming OpenAI Chat Completions JSON response.
 type wireResponse struct {
 	ID          string                    `json:"id"`                    // upstream chat completion identifier
-	Object      string                    `json:"object"`                // "chat.completion"
+	Object      string                    `json:"object"`                // literal "chat.completion" object tag
 	Created     int64                     `json:"created"`               // Unix creation timestamp in seconds
 	Model       string                    `json:"model"`                 // upstream model name identifier
 	Choices     []wireChoice              `json:"choices"`               // completion candidate choice entries
@@ -297,7 +297,7 @@ type wireChoice struct {
 
 // wireResponseMessage serializes a completed assistant message inside choices[0].message.
 type wireResponseMessage struct {
-	Role             string              `json:"role"`                       // "assistant"
+	Role             string              `json:"role"`                       // literal "assistant" speaker role
 	Content          jsontext.Value      `json:"content"`                    // string or explicit null
 	ReasoningContent string              `json:"reasoning_content,omitzero"` // optional plaintext reasoning text
 	Refusal          string              `json:"refusal,omitzero"`           // optional safety refusal text
@@ -309,7 +309,7 @@ type wireResponseMessage struct {
 // wireResponseWrite serializes an outgoing non-streaming Chat Completions JSON response.
 type wireResponseWrite struct {
 	ID          string                    `json:"id"`                    // client-facing completion identifier
-	Object      string                    `json:"object"`                // "chat.completion"
+	Object      string                    `json:"object"`                // literal "chat.completion" object tag
 	Created     int64                     `json:"created"`               // Unix creation timestamp in seconds
 	Model       string                    `json:"model"`                 // presented client model name
 	ServiceTier string                    `json:"service_tier,omitzero"` // optional processing service tier
@@ -328,7 +328,7 @@ type wireChoiceWrite struct {
 // wireStreamChunk represents an incoming or outgoing Chat Completions SSE JSON chunk.
 type wireStreamChunk struct {
 	ID          string            `json:"id"`                    // consistent stream completion identifier
-	Object      string            `json:"object"`                // "chat.completion.chunk"
+	Object      string            `json:"object"`                // literal "chat.completion.chunk" object tag
 	Created     int64             `json:"created"`               // Unix creation timestamp in seconds
 	Model       string            `json:"model"`                 // upstream model name identifier
 	ServiceTier string            `json:"service_tier,omitzero"` // optional processing service tier
@@ -340,7 +340,7 @@ type wireStreamChunk struct {
 // wireStreamChunkWrite serializes an outgoing Chat Completions SSE chunk.
 type wireStreamChunkWrite struct {
 	ID          string                 `json:"id"`                    // stream completion identifier string
-	Object      string                 `json:"object"`                // "chat.completion.chunk"
+	Object      string                 `json:"object"`                // literal "chat.completion.chunk" object tag
 	Created     int64                  `json:"created"`               // Unix creation timestamp in seconds
 	Model       string                 `json:"model"`                 // presented client model name
 	ServiceTier string                 `json:"service_tier,omitzero"` // optional processing service tier

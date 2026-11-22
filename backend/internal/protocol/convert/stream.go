@@ -13,6 +13,12 @@ import (
 // restores lowered client tool calls, seals cross-protocol trc1 continuity
 // envelopes, updates stream Summary telemetry, and encodes client SSE frames
 // annotated with structured Semantic and Terminal flags.
+//
+// Upstream frames can arrive fragmented or terminate abruptly, so Stream holds
+// per-attempt decoder, raiser, sealer, encoder, and outputObserver state until
+// Close runs once. Response-side losses accumulate locally during streaming and
+// commit onto the owning Exchange at closure so concurrent readers of
+// Exchange.Losses never observe half-written stream slices.
 
 // Summary captures stream lifecycle metadata, terminal completion state,
 // client-visible merged token usage, and content presence flags observed by Stream.

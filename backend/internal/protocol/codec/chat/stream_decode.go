@@ -61,12 +61,16 @@ type StreamDecoder struct {
 	negToolOffset      int                     // sequential key allocator for negative fuzz indices
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Chat SSE attempt.
+// NewStreamDecoder constructs a stateful StreamDecoder for one upstream Chat
+// Completions SSE attempt. Each decoder owns mutable Sequencer and usage
+// accumulation state and must not be shared concurrently across streams.
 func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Chat SSE attempt.
+// NewStreamDecoder constructs a fresh StreamDecoder for one upstream Chat
+// Completions SSE attempt so Codec satisfies the streaming decoder contract.
+// Callers must allocate an independent decoder per upstream stream attempt.
 func (Codec) NewStreamDecoder() *StreamDecoder {
 	return NewStreamDecoder()
 }

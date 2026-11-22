@@ -15,17 +15,10 @@ import (
 )
 
 // conformance_scenario_test.go verifies T2 single-protocol conformance laws
-// (Q1, Q2, Q5, S1, S2, S3, S6, S7), the section 3.4 Extra.Members anti-abuse
-// source scan, and decoded IR golden snapshots across all nine production files:
-//   - wire.go
-//   - request_decode.go
-//   - request_encode.go
-//   - legalize.go
-//   - response.go
-//   - stream_decode.go
-//   - stream_encode.go
-//   - usage.go
-//   - finish.go
+// (Q1, Q2, Q5, S1, S2, S3, S6, S7) and the section 3.4 Extra.Members anti-abuse
+// source scan. It also checks decoded IR golden snapshots across wire.go,
+// request_decode.go, request_encode.go, legalize.go, response.go,
+// stream_decode.go, stream_encode.go, usage.go, and finish.go.
 
 // allMessagesRequestFixtures loads every hand-written wire Messages request
 // fixture and every recorded Claude Code and pi Messages corpus request fixture

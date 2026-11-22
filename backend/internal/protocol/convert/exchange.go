@@ -64,8 +64,9 @@ type Exchange struct {
 	origReq      *ir.Request   // immutable decoded client request for ClientView echoing
 	info         RequestInfo   // pre-stripping client request metadata
 
-	// reqOnce guards one-time execution of prepareUpstreamRequest; mu protects
-	// appending response or buffer losses onto recordedLosses after request encoding.
+	// reqOnce initializes upstreamBytes, upstreamErr, and toolMap at most once
+	// during prepareUpstreamRequest, while mu guards appending response or buffer
+	// loss records onto recordedLosses after initial request preparation finishes.
 	reqOnce        sync.Once  // ensures UpstreamRequest encodes at most once
 	upstreamBytes  []byte     // cached deterministic upstream request JSON bytes
 	upstreamErr    error      // cached error from upstream request preparation

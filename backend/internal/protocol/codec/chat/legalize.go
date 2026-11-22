@@ -293,6 +293,7 @@ func prepareAssistantToolCall(
 // pendingUserPrefix until the next surviving turn, merging into an immediately
 // following user message or synthesizing a dedicated user message beforehand.
 func pairAndEncodeStages(stages []stageTurn, dialect ir.Dialect, losses *[]ir.Loss) ([]wireOutMessage, error) {
+	// resolvedAssistant pairs surviving assistant tool calls with their claimed reply slots.
 	type resolvedAssistant struct {
 		keptCalls []trackedToolCallCandidate // calls with matched replies
 		replies   []*trackedToolResultSlot   // matched replies in keptCalls order
@@ -726,6 +727,7 @@ func encodeAssistantStageTurn(
 	dialect ir.Dialect,
 	losses *[]ir.Loss,
 ) (wireOutMessage, bool, error) {
+	// trackedRefusal retains refusal text and same-origin Extra fields across an assistant turn.
 	type trackedRefusal struct {
 		text    string                    // refusal message text
 		unknown map[string]jsontext.Value // preserved same-origin refusal Extra members

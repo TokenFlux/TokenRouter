@@ -97,12 +97,16 @@ type StreamConverter interface {
 // suites can drive both legacy bridge adapters and convert.Exchange identically.
 type Converter interface {
 	// ConvertRequest converts clientBody from the client wire protocol into the
-	// upstream wire protocol for route.
+	// upstream wire protocol for route. Malformed client requests or unsupported
+	// route settings return an error.
 	ConvertRequest(route ConvertRoute, clientBody []byte) (ConvertedRequest, error)
 	// ConvertResponse converts a buffered upstream response body back into the
-	// client wire protocol for route.
+	// client wire protocol using request context from req. Malformed upstream
+	// payloads or unconvertible responses return an error.
 	ConvertResponse(route ConvertRoute, req ConvertedRequest, upstreamBody []byte) (ConvertedResponse, error)
-	// NewStream opens a stateful streaming converter for one converted request.
+	// NewStream opens a stateful streaming converter bound to route and req for
+	// one upstream SSE attempt. Callers must allocate an independent
+	// StreamConverter per stream and invoke Close once at termination.
 	NewStream(route ConvertRoute, req ConvertedRequest) (StreamConverter, error)
 }
 
@@ -376,12 +380,14 @@ func ValidateLegacyBaseline(b LegacyBaseline) error {
 
 // ValidateLegacyGatewayBaseline checks summary arithmetic, cell uniqueness, and
 // mandatory single-line failure explanations across a T5 gateway route baseline.
+// Any count mismatch, duplicate cell, or missing failure reason returns an error.
 func ValidateLegacyGatewayBaseline(g LegacyGatewayBaseline) error {
 	return validateLegacyBaselineSection("gateway_routes.entries", g.Summary, g.Entries)
 }
 
 // ValidateLegacyClientLabBaseline checks summary arithmetic, cell uniqueness,
 // and mandatory single-line failure explanations across a T6 client lab baseline.
+// Any count mismatch, duplicate cell, or missing failure reason returns an error.
 func ValidateLegacyClientLabBaseline(c LegacyClientLabBaseline) error {
 	return validateLegacyBaselineSection("client_lab.entries", c.Summary, c.Entries)
 }

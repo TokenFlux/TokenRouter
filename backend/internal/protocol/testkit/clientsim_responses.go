@@ -58,6 +58,7 @@ func SimulateResponsesNextTurn(in TurnInput) ([]byte, error) {
 	outputItems = applyResponsesSimVariant(outputItems, in.Variant)
 	inputItems = append(inputItems, outputItems...)
 
+	// respCall captures the item discriminator, call_id, and tool name of an emitted call item.
 	type respCall struct {
 		itemType string // call item type discriminator
 		callID   string // correlated call_id string
@@ -162,6 +163,7 @@ func reconstructResponsesOutputFromJSON(body []byte) ([]jsonNode, error) {
 // reconstructResponsesOutputFromSSE extracts output items from response.completed/incomplete
 // when populated, falling back to completed output_item.done events ordered by output_index.
 func reconstructResponsesOutputFromSSE(frames []sse.Frame) ([]jsonNode, error) {
+	// indexedItem associates an output_item.done JSON node with its stream output_index.
 	type indexedItem struct {
 		idx  int64    // stream output_index position
 		item jsonNode // completed output item object

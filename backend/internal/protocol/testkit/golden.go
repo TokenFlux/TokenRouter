@@ -57,7 +57,8 @@ func GoldenJSON(t testing.TB, name string, v any) {
 }
 
 // MarshalDeterministicIndent encodes v with sorted object keys, two-space
-// indentation, and a single trailing LF for stable golden files.
+// indentation, and a single trailing LF for stable golden files. Values that
+// fail JSON serialization return nil alongside the marshal error.
 func MarshalDeterministicIndent(v any) ([]byte, error) {
 	raw, err := json.Marshal(v, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {

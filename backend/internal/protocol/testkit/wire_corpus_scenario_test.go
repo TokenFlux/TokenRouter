@@ -2013,7 +2013,9 @@ func validateBufferedWireResponse(proto protocol.ProtocolID, data []byte) error 
 	}
 }
 
-// validateBufferedMessagesResponse checks non-streaming Anthropic Messages envelope fields.
+// validateBufferedMessagesResponse checks mandatory envelope, stop_reason, and
+// non-negative usage counters on a non-streaming Anthropic Messages JSON object.
+// Any missing or out-of-range field returns a descriptive validation error.
 func validateBufferedMessagesResponse(obj map[string]jsonNode) error {
 	if id, _, _ := nodeStringField(obj, "id"); id == "" {
 		return fmt.Errorf("messages response missing non-empty id")
@@ -2046,7 +2048,9 @@ func validateBufferedMessagesResponse(obj map[string]jsonNode) error {
 	return nil
 }
 
-// validateBufferedResponsesResponse checks non-streaming OpenAI Responses envelope fields.
+// validateBufferedResponsesResponse checks mandatory envelope and nested usage
+// detail fields on a non-streaming OpenAI Responses JSON object. Detected
+// envelope violations return an error citing the first failed rule.
 func validateBufferedResponsesResponse(obj map[string]jsonNode) error {
 	var violations []Violation
 	validateResponsesEnvelope(0, "response", map[string]jsonNode{
@@ -2067,7 +2071,10 @@ func validateBufferedResponsesResponse(obj map[string]jsonNode) error {
 	return nil
 }
 
-// validateBufferedChatResponse checks non-streaming OpenAI Chat Completions envelope fields.
+// validateBufferedChatResponse checks mandatory completion envelope fields,
+// non-empty choices, valid finish_reason values, and non-negative usage
+// counters on a buffered OpenAI Chat Completions JSON object. Any structural
+// or counter violation returns a descriptive error.
 func validateBufferedChatResponse(obj map[string]jsonNode) error {
 	if id, _, _ := nodeStringField(obj, "id"); id == "" {
 		return fmt.Errorf("chat response missing non-empty id")
@@ -2104,7 +2111,9 @@ func validateBufferedChatResponse(obj map[string]jsonNode) error {
 	return nil
 }
 
-// validateBufferedGeminiResponse checks non-streaming Gemini GenerateContent envelope fields.
+// validateBufferedGeminiResponse checks candidate array presence, finishReason
+// validity, model role, response parts, and usageMetadata on a buffered Gemini
+// GenerateContent JSON object. Any structural or part violation returns an error.
 func validateBufferedGeminiResponse(obj map[string]jsonNode) error {
 	cands, hasCands, okCands := nodeArrayField(obj, "candidates")
 	if !hasCands || !okCands || len(cands) == 0 || cands[0].kind != nodeObject {

@@ -26,7 +26,9 @@ type Accumulator struct {
 	finished    bool         // true once EventResponseEnd or EventError was observed
 }
 
-// NewAccumulator constructs an empty Accumulator ready to fold stream Events.
+// NewAccumulator constructs an empty stateful Accumulator ready to fold
+// sequential stream Events into a buffered Response. Callers must allocate a
+// separate Accumulator instance for each upstream stream attempt.
 func NewAccumulator() *Accumulator {
 	return &Accumulator{}
 }

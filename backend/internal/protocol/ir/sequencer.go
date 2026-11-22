@@ -48,7 +48,9 @@ type seqSlot struct {
 	incomplete     bool            // true when finalized abnormally during error abort
 }
 
-// NewSequencer constructs an empty Sequencer ready to serialize upstream stream events.
+// NewSequencer constructs an empty stateful Sequencer ready to serialize
+// interleaved upstream stream events into single-open-part order. Callers must
+// allocate a separate Sequencer per upstream stream attempt.
 func NewSequencer() *Sequencer {
 	return &Sequencer{}
 }

@@ -78,6 +78,7 @@ func SimulateGeminiNextTurn(in TurnInput) ([]byte, error) {
 		},
 	})
 
+	// gemCall pairs a reconstructed Gemini functionCall identifier with its declaration name.
 	type gemCall struct {
 		id   string // optional Gemini functionCall ID
 		name string // invoked FunctionDeclaration name

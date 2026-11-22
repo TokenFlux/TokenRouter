@@ -17,9 +17,11 @@ import (
 // cases ensures uncategorized or malformed diff entries cannot land in
 // testkit/testdata/diff_ledger.json across Stages 1 through 7.
 
-// TestDiffLedgerValidationAndScopedPersistence verifies that BuildDiffLedger,
-// ValidateDiffLedger, and AssertDiffLedgerScope enforce D1-through-D10 rules
-// while preserving sibling stage scopes across golden updates.
+// TestDiffLedgerValidationAndScopedPersistence reproduces multi-scope golden
+// updates alongside malformed categories, missing D3 citations, multiline
+// summaries, and duplicate tuples. BuildDiffLedger, ValidateDiffLedger, and
+// AssertDiffLedgerScope must reject invalid entries while preserving sibling
+// stage scopes across atomic writes.
 func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 	require.Len(t, AllDiffCategories(), 10)
 	require.True(t, DiffD1.IsValid())

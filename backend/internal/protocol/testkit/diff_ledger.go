@@ -29,13 +29,13 @@ import (
 // ledger invariants and exact per-scope equality.
 
 const (
-	// DiffLedgerVersion identifies the current JSON schema version written to
-	// diff_ledger.json.
-	DiffLedgerVersion = 1 // schema version for DiffLedger snapshots
+	// DiffLedgerVersion identifies the current JSON schema version required on
+	// serialized diff_ledger.json acceptance snapshots across all test stages.
+	DiffLedgerVersion = 1 // current schema version for DiffLedger snapshots
 
-	// DiffLedgerFile names the canonical acceptance ledger file beneath
-	// testkit/testdata/.
-	DiffLedgerFile = "diff_ledger.json" // filename inside testkit/testdata
+	// DiffLedgerFile names the canonical acceptance ledger file stored beneath
+	// testkit/testdata/ and verified by AssertDiffLedgerScope.
+	DiffLedgerFile = "diff_ledger.json" // canonical ledger filename inside testkit/testdata
 
 	// diffLedgerLockTimeout bounds exclusive lockfile polling when concurrent
 	// test packages update scoped entries inside diff_ledger.json.
@@ -63,7 +63,8 @@ const (
 	DiffDirNativeReplay = "native_replay" // same-protocol PrepareNativeReplay carrier comparison
 )
 
-// allDiffCategories lists all valid section 6.2.4 acceptance categories in canonical order.
+// allDiffCategories lists all ten valid section 6.2.4 acceptance categories in
+// canonical D1-through-D10 sort order for validation and summary ranking.
 var allDiffCategories = []DiffCategory{
 	DiffD1,
 	DiffD2,
@@ -104,7 +105,8 @@ type DiffLedgerEntry struct {
 	Reference string `json:"reference,omitzero"`
 }
 
-// DiffLedger represents the complete serialized diff_ledger.json document.
+// DiffLedger represents the complete serialized diff_ledger.json acceptance
+// document across all recorded conversion scopes.
 type DiffLedger struct {
 	Version int               `json:"version"` // schema version (DiffLedgerVersion)
 	Summary DiffLedgerSummary `json:"summary"` // aggregate counts across Entries
@@ -185,8 +187,9 @@ func ValidateDiffLedger(ledger DiffLedger) error {
 }
 
 // ReadEmbeddedDiffLedger parses and validates the compiled-in
-// testdata/diff_ledger.json snapshot from embeddedTestdata. Missing, malformed,
-// or schema-invalid snapshots return a descriptive error.
+// testdata/diff_ledger.json snapshot from embeddedTestdata and returns the
+// decoded DiffLedger value. Missing files, malformed JSON syntax, or schema
+// validation failures return a descriptive error to the caller.
 func ReadEmbeddedDiffLedger() (DiffLedger, error) {
 	raw, err := embeddedTestdata.ReadFile("testdata/" + DiffLedgerFile)
 	if err != nil {

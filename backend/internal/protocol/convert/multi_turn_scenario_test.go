@@ -13,24 +13,12 @@ import (
 )
 
 // multi_turn_scenario_test.go verifies Law M1 (two-turn conversion and replay
-// continuity) across all six Stage 1 cross-protocol routes over every
-// applicable wire scenario and recorded client corpus fixture, all client SDK
-// replay variants, cross-scheme and cross-account provider switches, pre-upgrade
-// legacy_history sessions, and Turn 2 native PrepareNativeReplay passthrough
-// covering:
-//   - exchange.go
-//   - stream.go
-//   - buffer.go
-//   - registry.go
-//   - dialect.go
-//   - tools_lower.go
-//   - tools_raise.go
-//   - tools_map.go
-//   - tools_responses.go
-//   - carriers.go
-//   - native_replay.go
-//   - markers.go
-//   - output_meaning.go
+// continuity) across all six Stage 1 cross-protocol routes over applicable wire
+// scenarios, recorded client corpus fixtures, and client SDK replay variants.
+// It exercises cross-scheme and cross-account switches, legacy_history turns,
+// and Turn 2 PrepareNativeReplay across exchange.go, stream.go, buffer.go,
+// registry.go, dialect.go, tools_lower.go, tools_raise.go, tools_map.go,
+// tools_responses.go, carriers.go, native_replay.go, markers.go, and output_meaning.go.
 
 var (
 	// m1ExcludedWireScenarios lists single-turn abnormal or native-only wire

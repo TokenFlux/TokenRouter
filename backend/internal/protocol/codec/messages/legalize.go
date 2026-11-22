@@ -577,6 +577,7 @@ func pairAndSerializeStages(
 	dialect ir.Dialect,
 	losses *[]ir.Loss,
 ) ([]wireOutMessage, error) {
+	// resolvedAssistant pairs surviving assistant tool_use IDs with claimed tool_result slots.
 	type resolvedAssistant struct {
 		keptByID map[string]bool          // CallIDs with matched tool_result slots
 		replies  []*trackedToolResultSlot // matched replies in source appearance order

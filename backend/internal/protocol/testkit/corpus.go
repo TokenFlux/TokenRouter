@@ -132,7 +132,8 @@ func DefaultCorpus() *Corpus {
 }
 
 // NewCorpus constructs a Corpus reading from fsys, which callers root at a
-// testdata-compatible directory layout.
+// testdata-compatible directory layout containing wire/, corpus/, or scenarios/.
+// Subsequent fixture queries and file reads traverse fsys without mutating it.
 func NewCorpus(fsys fs.FS) *Corpus {
 	return &Corpus{fsys: fsys}
 }
@@ -206,7 +207,9 @@ func (f Fixture) Frames() ([]sse.Frame, error) {
 	return ParseSSEBytes(f.Data)
 }
 
-// ParseSSEBytes scans raw through sse.NewReader and returns every emitted Frame.
+// ParseSSEBytes scans raw through sse.NewReader and returns every emitted Frame
+// in arrival order. Oversized frames or underlying reader errors return nil
+// alongside the scanner error.
 func ParseSSEBytes(raw []byte) ([]sse.Frame, error) {
 	rd := sse.NewReader(bytes.NewReader(raw))
 	var frames []sse.Frame
@@ -220,7 +223,8 @@ func ParseSSEBytes(raw []byte) ([]sse.Frame, error) {
 }
 
 // WireFixtures queries DefaultCorpus for hand-written wire fixtures matching
-// proto, kind, and all optional tags.
+// proto, kind, and all optional tags in deterministic lexical path order.
+// Filesystem or metadata parsing failures inside DefaultCorpus return an error.
 func WireFixtures(proto protocol.ProtocolID, kind FixtureKind, tags ...string) ([]Fixture, error) {
 	return DefaultCorpus().QueryFixtures(FixtureQuery{
 		Protocol: proto,
@@ -231,7 +235,8 @@ func WireFixtures(proto protocol.ProtocolID, kind FixtureKind, tags ...string) (
 }
 
 // CorpusRequests queries DefaultCorpus for sanitized client request recordings
-// matching proto and all optional tags.
+// matching proto and all optional tags in deterministic lexical path order.
+// Malformed capture metadata or read failures return an error.
 func CorpusRequests(proto protocol.ProtocolID, tags ...string) ([]Fixture, error) {
 	return DefaultCorpus().QueryFixtures(FixtureQuery{
 		Protocol: proto,
@@ -242,7 +247,8 @@ func CorpusRequests(proto protocol.ProtocolID, tags ...string) ([]Fixture, error
 }
 
 // CorpusStreams queries DefaultCorpus for sanitized upstream stream recordings
-// matching proto and all optional tags.
+// matching proto and all optional tags in deterministic lexical path order.
+// Malformed capture metadata or read failures return an error.
 func CorpusStreams(proto protocol.ProtocolID, tags ...string) ([]Fixture, error) {
 	return DefaultCorpus().QueryFixtures(FixtureQuery{
 		Protocol: proto,
@@ -252,13 +258,16 @@ func CorpusStreams(proto protocol.ProtocolID, tags ...string) ([]Fixture, error)
 	})
 }
 
-// ReadTestdataFile reads relPath from DefaultCorpus's embedded testdata tree.
+// ReadTestdataFile reads relPath from DefaultCorpus's embedded testdata tree and
+// returns an independent cloned byte slice. Empty strings, parent-directory
+// traversal segments, or missing files return a non-nil error.
 func ReadTestdataFile(relPath string) ([]byte, error) {
 	return DefaultCorpus().ReadFile(relPath)
 }
 
 // ParseProtocolDirName maps a canonical protocol ID or short codec directory
-// alias to its protocol.ProtocolID constant.
+// alias to its protocol.ProtocolID constant after trimming whitespace.
+// Unrecognized directory labels return an empty ProtocolID and false.
 func ParseProtocolDirName(name string) (protocol.ProtocolID, bool) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case string(protocol.ProtocolAnthropicMessages), "messages", "anthropic":

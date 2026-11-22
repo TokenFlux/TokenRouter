@@ -29,7 +29,7 @@ import (
 
 // wireAllowedToolsEnvelope decodes Chat tool_choice selector objects whose type discriminator equals allowed_tools.
 type wireAllowedToolsEnvelope struct {
-	Type         string                 `json:"type"`           // "allowed_tools"
+	Type         string                 `json:"type"`           // literal "allowed_tools" selector discriminator
 	Mode         string                 `json:"mode,omitzero"`  // flat fallback mode
 	Tools        []wireAllowedToolEntry `json:"tools,omitzero"` // flat fallback allowed tools
 	AllowedTools *struct {
@@ -172,7 +172,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	return req, nil
 }
 
-// DecodeRequest parses an OpenAI Chat Completions JSON request body into a validated ir.Request.
+// DecodeRequest parses an OpenAI Chat Completions JSON request body into a
+// validated ir.Request by delegating to the package-level DecodeRequest.
+// Malformed JSON, duplicate keys, or IR invariant violations return an error.
 func (Codec) DecodeRequest(body []byte) (*ir.Request, error) {
 	return DecodeRequest(body)
 }

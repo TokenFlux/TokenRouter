@@ -72,7 +72,9 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	return resp, nil
 }
 
-// DecodeResponse parses a non-streaming OpenAI Chat Completions JSON response body.
+// DecodeResponse parses a non-streaming OpenAI Chat Completions JSON response
+// body into a validated ir.Response by delegating to the package-level
+// DecodeResponse. Malformed JSON, error envelopes, or invalid tool arguments return an error.
 func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
 	return DecodeResponse(body)
 }
@@ -379,7 +381,9 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 	return encoded, losses, nil
 }
 
-// EncodeResponse serializes resp into deterministic OpenAI Chat Completions JSON bytes.
+// EncodeResponse serializes resp into deterministic OpenAI Chat Completions
+// JSON bytes under view by delegating to the package-level EncodeResponse. Nil
+// responses return an error without invoking Runtime callbacks.
 func (Codec) EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error) {
 	return EncodeResponse(resp, view)
 }

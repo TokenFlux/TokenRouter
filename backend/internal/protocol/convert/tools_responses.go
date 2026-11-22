@@ -51,7 +51,9 @@ type responsesActiveProxyCall struct {
 	argBuf       strings.Builder // accumulated function argument fragments
 }
 
-// NewResponsesToolStream allocates a stateful native Responses SSE restorer for tools.
+// NewResponsesToolStream allocates a stateful native Responses SSE restorer
+// initialized with a detached clone of tools. Nil or restoration-free tool maps
+// pass incoming frames through while preserving Semantic and Terminal annotations.
 func NewResponsesToolStream(tools *ToolMap) *ResponsesToolStream {
 	return &ResponsesToolStream{
 		tools:    tools.Clone(),

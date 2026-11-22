@@ -30,7 +30,7 @@ type wireNamedFunctionRef struct {
 
 // wireFunctionToolChoiceWrite serializes a Chat tool_choice object forcing invocation of one named function.
 type wireFunctionToolChoiceWrite struct {
-	Type     string               `json:"type"`     // "function"
+	Type     string               `json:"type"`     // literal "function" selector discriminator
 	Function wireNamedFunctionRef `json:"function"` // selected function reference object
 }
 
@@ -42,7 +42,7 @@ type wireAllowedToolsBodyWrite struct {
 
 // wireAllowedToolsChoiceWrite serializes an outgoing Chat tool_choice envelope restricting calls to allowed_tools.
 type wireAllowedToolsChoiceWrite struct {
-	Type         string                    `json:"type"`          // "allowed_tools"
+	Type         string                    `json:"type"`          // literal "allowed_tools" selector discriminator
 	AllowedTools wireAllowedToolsBodyWrite `json:"allowed_tools"` // nested selector configuration object
 }
 
@@ -168,7 +168,9 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	return encoded, losses, nil
 }
 
-// EncodeRequest serializes req into deterministic OpenAI Chat Completions JSON bytes.
+// EncodeRequest serializes req into deterministic OpenAI Chat Completions JSON
+// bytes under dialect by delegating to the package-level EncodeRequest. Nil
+// requests or unsupported reasoning effort values return an error without mutating req.
 func (Codec) EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	return EncodeRequest(req, dialect)
 }
