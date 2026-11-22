@@ -188,6 +188,8 @@ func StripMessagesSignatureBlocksForRetryBytes(body []byte, passback bool) ([]by
 // stripAssistantSignatureBlocksInMessage rewrites one assistant message element
 // to remove rejected thinking signatures or reasoning blocks while leaving user
 // messages, string content, and unrelated members byte-for-byte untouched.
+// Emptied assistant content arrays receive signatureRetryAssistantPlaceholder
+// so Anthropic does not reject empty content on retry.
 func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool) (jsontext.Value, bool, error) {
 	if len(elem) == 0 || elem.Kind() != '{' {
 		return elem, false, nil
@@ -289,6 +291,7 @@ func isSignatureTopThinkingEnabled(rootMembers []rawSignatureMember) bool {
 // signatureToolLoopLacksLeadingThinking reports whether the trailing pair of
 // messages forms an active [assistant(tool_use), user(tool_result)] loop whose
 // assistant turn does not start with a thinking or redacted_thinking block.
+// Shorter histories or non-tool turns return false with a nil error.
 func signatureToolLoopLacksLeadingThinking(msgs []jsontext.Value) (bool, error) {
 	if len(msgs) < 2 {
 		return false, nil
@@ -326,7 +329,8 @@ func signatureToolLoopLacksLeadingThinking(msgs []jsontext.Value) (bool, error) 
 
 // inspectSignatureMessageBlocks scans content[] in msgMembers and reports
 // whether it contains tool_result blocks, tool_use blocks, and a leading
-// thinking or redacted_thinking block at index zero.
+// thinking or redacted_thinking block at index zero. String or absent content
+// fields return all-false flags with a nil error.
 func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool, bool, error) {
 	rawContent, ok := findSignatureMember(msgMembers, "content")
 	if !ok || len(rawContent) == 0 || rawContent.Kind() != '[' {
@@ -363,7 +367,8 @@ func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool,
 
 // stripClearThinkingContextStrategyMembers removes clear_thinking_20251015 edit
 // entries from context_management.edits when top-level thinking is deleted on
-// retry, deleting context_management completely when no edits or sibling keys remain.
+// retry. When no edits or sibling keys remain, context_management is removed
+// completely so Anthropic does not reject an empty edits array.
 func stripClearThinkingContextStrategyMembers(rootMembers []rawSignatureMember) []rawSignatureMember {
 	rawCM, ok := findSignatureMember(rootMembers, "context_management")
 	if !ok || len(rawCM) == 0 || rawCM.Kind() != '{' {
@@ -419,7 +424,8 @@ func stripClearThinkingContextStrategyMembers(rootMembers []rawSignatureMember) 
 }
 
 // parseOrderedSignatureObject decodes one top-level JSON object into ordered raw
-// members with invalid UTF-8 permitted and trailing data rejected.
+// members with invalid UTF-8 permitted. Non-object roots, truncated members, or
+// trailing tokens after the closing brace return an error.
 func parseOrderedSignatureObject(raw []byte) ([]rawSignatureMember, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -477,7 +483,8 @@ func encodeOrderedSignatureObject(members []rawSignatureMember) (jsontext.Value,
 }
 
 // parseSignatureArray decodes a JSON array slice into cloned element values with
-// invalid UTF-8 permitted.
+// invalid UTF-8 permitted. Non-array roots or malformed elements return an
+// error before modifying caller slices.
 func parseSignatureArray(raw jsontext.Value) ([]jsontext.Value, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -519,7 +526,8 @@ func encodeSignatureArray(elems []jsontext.Value) (jsontext.Value, error) {
 	return jsontext.Value(bytes.TrimRight(buf.Bytes(), "\n")), nil
 }
 
-// findSignatureMember returns the last raw JSON value matching name in members.
+// findSignatureMember scans members from back to front and returns the last raw
+// JSON value matching name. Missing keys return nil and false without copying bytes.
 func findSignatureMember(members []rawSignatureMember, name string) (jsontext.Value, bool) {
 	for _, m := range slices.Backward(members) {
 		if m.name == name {
@@ -529,7 +537,9 @@ func findSignatureMember(members []rawSignatureMember, name string) (jsontext.Va
 	return nil, false
 }
 
-// readSignatureMemberString decodes a string member named name from members when present.
+// readSignatureMemberString decodes the last string member named name from
+// members with invalid UTF-8 tolerated. Absent keys or non-string values return
+// an empty string and false.
 func readSignatureMemberString(members []rawSignatureMember, name string) (string, bool) {
 	raw, ok := findSignatureMember(members, name)
 	if !ok || len(raw) == 0 || raw.Kind() != '"' {
@@ -542,8 +552,9 @@ func readSignatureMemberString(members []rawSignatureMember, name string) (strin
 	return s, true
 }
 
-// setSignatureMember updates an existing member named name in place or appends
-// it at the end of members when absent.
+// setSignatureMember replaces the first member named name in place while
+// dropping later duplicates, or appends it at the end of members when absent.
+// Unchanged sibling values keep their existing raw slices.
 func setSignatureMember(members []rawSignatureMember, name string, val jsontext.Value) []rawSignatureMember {
 	out := make([]rawSignatureMember, 0, len(members)+1)
 	replaced := false

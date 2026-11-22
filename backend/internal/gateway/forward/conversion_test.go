@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
@@ -88,8 +89,9 @@ type asConvertedTestPorts struct {
 	decision    ErrorDecision   // provider health decision for HTTP >= 400
 	failoverErr error           // failover sentinel returned by FailoverError
 
-	// Recorded observations verify phase ordering, built request bodies,
-	// closed responses, and captured effort across one or two dispatches.
+	// events, builtBodies, closeCount, sigRetryCount, readEffort, and clientStatus
+	// record callback order, request bodies, closed responses, and final outcomes
+	// across initial and signature-retry dispatches.
 	events        []string // chronological callback names
 	builtBodies   [][]byte // request bodies passed to Build
 	closeCount    int      // number of Response.Close invocations
@@ -3145,7 +3147,7 @@ func (p *asConvertedTestPorts) ResolveDialect(_ context.Context, _ string, _ []b
 	return p.dialect, p.passback, nil
 }
 
-// ConversionRuntime returns convert.DefaultRuntime for deterministic exchange setup.
+// ConversionRuntime returns convert.DefaultRuntime for deterministic exchange IDs and clocks.
 func (*asConvertedTestPorts) ConversionRuntime() convert.Runtime {
 	return convert.DefaultRuntime()
 }
@@ -3165,7 +3167,7 @@ func (p *asConvertedTestPorts) ModelNotice(_, _, _ string, _ bool) {
 	p.events = append(p.events, "model_notice")
 }
 
-// Mimic records OAuth preparation and attaches an ephemeral system cache marker.
+// Mimic records OAuth preparation in p.events and returns body unchanged.
 func (p *asConvertedTestPorts) Mimic(_ context.Context, body []byte, _ json.RawMessage, _ string) []byte {
 	p.events = append(p.events, "mimic")
 	return body
@@ -3177,7 +3179,7 @@ func (p *asConvertedTestPorts) CacheLimit(body []byte) []byte {
 	return body
 }
 
-// Credential records provider credential resolution in p.events.
+// Credential records provider credential resolution in p.events and returns nil.
 func (p *asConvertedTestPorts) Credential(context.Context) error {
 	p.events = append(p.events, "credential")
 	return nil
@@ -3239,7 +3241,7 @@ func (p *asConvertedTestPorts) Health(context.Context, int, []byte, string) Erro
 	return p.decision
 }
 
-// FailoverNotice records provider failover telemetry in p.events.
+// FailoverNotice appends failover_notice to p.events for provider switch telemetry checks.
 func (p *asConvertedTestPorts) FailoverNotice(int, string) {
 	p.events = append(p.events, "failover_notice")
 }
@@ -3331,4 +3333,26 @@ func TestAsConverted_SignatureRetryAndOrderInvariants(t *testing.T) {
 	require.ErrorIs(t, gotErr, routeErr)
 	require.Nil(t, nilRes)
 	require.Equal(t, []string{"resolve_model"}, errPorts.events)
+
+	// Verify ultra effort and invalid client JSON write HTTP 400 via WriteClientError
+	// and return MODEL_CAPABILITY_UNSUPPORTED without contacting credentials or Build.
+	ultraPorts := &asConvertedTestPorts{
+		mappedModel: "claude-opus-4-6",
+		dialect: convert.Dialect{
+			Tools:            convert.ToolSupportFunction,
+			ToolNameMaxBytes: 128,
+		},
+	}
+	ultraRes, ultraErr := AsConverted(
+		context.Background(),
+		protocolcore.ProtocolOpenAIResponses,
+		ultraPorts,
+		ConversionInput{},
+		[]byte(`{"model":"gpt-5","reasoning":{"effort":"ultra"},"input":"hi"}`),
+	)
+	require.Error(t, ultraErr)
+	require.Nil(t, ultraRes)
+	require.Equal(t, 400, ultraPorts.clientStatus)
+	require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(ultraErr))
+	require.Equal(t, []string{"normalize", "resolve_model", "resolve_dialect", "write_client_error"}, ultraPorts.events)
 }

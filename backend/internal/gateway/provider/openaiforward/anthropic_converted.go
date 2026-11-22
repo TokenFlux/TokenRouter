@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -40,7 +40,8 @@ import (
 // ConvertedAnthropicPorts when UseIRConversion is enabled on the HTTP executor.
 type ConvertedAnthropicCarrier interface {
 	// IRConvertedAnthropicPorts returns the merged IR Anthropic conversion ports
-	// and true when UseIRConversion is enabled, or (nil, false) for legacy paths.
+	// and true when UseIRConversion is enabled on the executor. Disabled or nil
+	// adapters return nil and false so legacy conversion paths stay active.
 	IRConvertedAnthropicPorts() (ConvertedAnthropicPorts, bool)
 }
 
@@ -50,52 +51,64 @@ type ConvertedAnthropicPorts interface {
 	// Profile returns the selected provider's platform, credential, and OAuth
 	// capability snapshot for this attempt.
 	Profile() MessagesProfile
-	// BillingModel resolves the billing model from caller model and fallback.
+	// BillingModel resolves the effective billing model from caller model and
+	// fallback. Non-empty fallback values take precedence when model mapping applies.
 	BillingModel(model, fallback string) string
 	// UpstreamModel normalizes the billing model into the wire model sent upstream.
 	UpstreamModel(model string) string
 	// ResolveAnthropicDialect resolves catalog attributes and model rules from
 	// raw client bytes and returns the target convert.Dialect plus passback mode.
+	// Attribute lookup errors stop execution before request conversion begins.
 	ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (convert.Dialect, bool, error)
 	// ConversionRuntime returns the clock and ID generator passed to convert.NewExchange.
 	ConversionRuntime() convert.Runtime
 	// SourceError writes a client-protocol rejection, promoting to an untimed
 	// terminal SSE error when CommittedSSE is already true on the active stream.
+	// Uncommitted responses mark semantic commitment before writing HTTP JSON.
 	SourceError(source protocol.ProtocolID, status int, kind, message string)
 	// Debug logs structured attempt diagnostics through the execution logger.
 	Debug(msg string, fields ...zap.Field)
 	// Mimic applies optional OAuth system, metadata, cache, and tool preparation
 	// to converted Anthropic Messages bytes before cache breakpoint limiting.
+	// Ineligible API-key routes return the supplied body slice unchanged.
 	Mimic(ctx context.Context, body []byte, system json.RawMessage, model string) []byte
 	// FilterSearch removes incompatible web-search history blocks for the target model.
 	FilterSearch(body []byte, model string) []byte
 	// CacheLimit enforces Anthropic cache-control validity and breakpoint limits.
 	CacheLimit(body []byte) []byte
 	// PrepareModel applies selected-model attribute parameters to prepared
-	// Anthropic Messages request bytes before 1h cache TTL injection.
+	// Anthropic Messages request bytes before 1h cache TTL injection. Returned
+	// errors abort the attempt before building or dispatching the HTTP request.
 	PrepareModel(ctx context.Context, body []byte, model string) ([]byte, error)
 	// CacheTTL rewrites existing ephemeral cache_control markers to a 1h lifetime
 	// when the API Key and target Claude model qualify for forced 1h caching.
+	// Ineligible targets return body unchanged.
 	CacheTTL(ctx context.Context, body []byte, model string) []byte
-	// ProtocolAPIKey returns the configured Anthropic-compatible API credential for this attempt.
+	// ProtocolAPIKey returns the configured Anthropic-compatible API credential
+	// for this attempt. Empty strings abort forwarding before network dispatch.
 	ProtocolAPIKey() string
 	// TargetURL resolves and validates the provider's Anthropic Messages URL.
+	// Validation failures abort the attempt before building the HTTP request.
 	TargetURL() (string, error)
 	// PrepareTransport resolves provider proxy settings prior to request dispatch.
 	PrepareTransport()
 	// StreamContext detaches client cancellation for streaming upstream requests
 	// and returns its release callback invoked right after request construction.
+	// Non-streaming contexts remain attached to caller deadlines.
 	StreamContext(ctx context.Context, stream bool) (context.Context, context.CancelFunc)
 	// BuildConvertedNative constructs an authenticated Anthropic HTTP request and
 	// returns its adopted sanitized wire body bytes alongside the request.
+	// Construction errors stop forwarding before SendNative is called.
 	BuildConvertedNative(ctx context.Context, body []byte, key, url string) (*http.Request, []byte, error)
 	// SendNative dispatches req through the selected provider transport and proxy.
+	// Callers close the returned response body after reading or error handling ends.
 	SendNative(req *http.Request) (*http.Response, error)
 	// TransportErrorNative classifies network transport failures into cancellation
-	// or sanitized provider failover errors.
+	// or sanitized provider failover errors for outer retry handling.
 	TransportErrorNative(ctx context.Context, err error) error
-	// ReadUpstreamError reads bounded error bytes, installs a replayable response
-	// body, and returns captured bytes alongside a query-sanitized summary string.
+	// ReadUpstreamError reads bounded error bytes, closes the network body, and
+	// installs a replayable reader for downstream health checks. It returns
+	// captured bytes alongside a query-sanitized summary string.
 	ReadUpstreamError(resp *http.Response) ([]byte, string)
 	// IsSignatureError reports whether captured HTTP 400 bytes indicate a thinking
 	// signature rejection eligible for one lossless signature-stripping retry.
@@ -104,7 +117,8 @@ type ConvertedAnthropicPorts interface {
 	// stripped-signature retry on the same provider.
 	ObserveSignatureRetry(resp *http.Response, body []byte, msg string)
 	// FailoverHTTP evaluates provider failure policy on HTTP >= 400 and returns
-	// a non-nil failover error when outer provider switching is permitted.
+	// a non-nil failover error when outer provider switching is permitted. Nil
+	// returns proceed to final client error presentation.
 	FailoverHTTP(ctx context.Context, resp *http.Response, body []byte, msg, model string) error
 	// MapStatus maps upstream >= 500 statuses to 502 for client error presentation.
 	MapStatus(status int) int
@@ -113,12 +127,13 @@ type ConvertedAnthropicPorts interface {
 	// ChatEffort extracts normalized OpenAI Chat effort from client bytes.
 	ChatEffort(body []byte, models ...string) *string
 	// ThinkingFallback derives display effort when thinking is enabled without an
-	// explicit recorded effort observation.
+	// explicit recorded effort observation. Present pointers remain unchanged.
 	ThinkingFallback(effort *string, body []byte, model string) *string
 	// Sink returns the synchronous OutputSink backing NewDeferredOutputContext on this attempt.
 	Sink() upstream.OutputSink
 	// ConvertedOutputOptions binds merged Anthropic reader callbacks, single-pass
 	// stream failure policy, and untimed terminal SSE writers to this attempt.
+	// Callers keep the HTTP context and response alive until reading finishes.
 	ConvertedOutputOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, requestBodyLen int) ConvertedAnthropicOutputOptions
 }
 
@@ -152,7 +167,7 @@ func ForwardConvertedAnthropic(
 		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-			return nil, err
+			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
 		}
 		if normalized {
 			body = normalizedBody
@@ -162,18 +177,19 @@ func ForwardConvertedAnthropic(
 	clientInfo, ok := inspectConvertedClientBody(body)
 	if !ok {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-		return nil, fmt.Errorf("parse %s request: invalid JSON object", source)
+		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
 
 	originalModel := clientInfo.model
 	if strings.TrimSpace(originalModel) == "" {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "model is required")
-		return nil, errors.New("missing model in request")
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
 	}
 
 	if err := requeststate.ValidateOpenAIReasoningEffort(body, originalModel); err != nil {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, err
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
 	}
 
 	billingModel := p.BillingModel(originalModel, defaultMappedModel)
@@ -195,13 +211,13 @@ func ForwardConvertedAnthropic(
 	})
 	if err != nil {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, fmt.Errorf("convert %s to anthropic: %w", source, err)
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("convert %s to anthropic: %w", source, err))
 	}
 
 	baseAnthropicBody, err := exchange.UpstreamRequest()
 	if err != nil {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, fmt.Errorf("encode converted anthropic request: %w", err)
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted anthropic request: %w", err))
 	}
 
 	baseAnthropicBody, err = patchConvertedAnthropicBodyBytes(baseAnthropicBody, upstreamModel)
@@ -311,7 +327,7 @@ func ForwardConvertedAnthropic(
 	}
 
 	var reasoningEffort *string
-	if source == protocol.ProtocolOpenAIResponses {
+	if source == protocol.ProtocolOpenAIResponses || (!clientInfo.hasMessages && clientInfo.hasInput) {
 		reasoningEffort = p.ResponsesEffort(body, upstreamModel, billingModel, originalModel)
 	} else {
 		reasoningEffort = p.ChatEffort(body, upstreamModel, billingModel, originalModel)
@@ -346,9 +362,10 @@ func ForwardConvertedAnthropic(
 	return result, readErr
 }
 
-// patchConvertedAnthropicBodyBytes sets top-level model to upstreamModel and
-// stream to true on an encoded Anthropic Messages JSON object via jsontext
-// ordered members without disturbing unknown Extra fields or 64-bit integers.
+// patchConvertedAnthropicBodyBytes sets top-level model to upstreamModel (when
+// non-empty) and stream to true on an encoded Anthropic Messages JSON object via
+// ordered jsontext members. Unknown Extra fields and 64-bit integer literals
+// remain intact; malformed JSON objects return a decoding error.
 func patchConvertedAnthropicBodyBytes(body []byte, upstreamModel string) ([]byte, error) {
 	members, err := readConvertedObjectMembers(body)
 	if err != nil {
@@ -365,8 +382,9 @@ func patchConvertedAnthropicBodyBytes(body []byte, upstreamModel string) ([]byte
 	return encodeConvertedObjectMembers(members)
 }
 
-// extractConvertedAnthropicSystemBytes returns the raw JSON value of top-level
-// "system" from body via jsontext, or nil when absent.
+// extractConvertedAnthropicSystemBytes returns a cloned raw JSON value of
+// top-level "system" from body via jsontext. Absent system fields or malformed
+// JSON objects return nil so OAuth mimicry skips empty system extraction.
 func extractConvertedAnthropicSystemBytes(body []byte) json.RawMessage {
 	members, err := readConvertedObjectMembers(body)
 	if err != nil {
@@ -379,7 +397,9 @@ func extractConvertedAnthropicSystemBytes(body []byte) json.RawMessage {
 }
 
 // extractConvertedAnthropicEffortBytes extracts and normalizes top-level
-// output_config.effort from body via jsontext, returning nil when absent.
+// output_config.effort from body via jsontext. Missing output_config objects,
+// non-string effort fields, or unrecognized effort levels return nil so caller
+// effort observations remain intact.
 func extractConvertedAnthropicEffortBytes(body []byte) *string {
 	members, err := readConvertedObjectMembers(body)
 	if err != nil {
@@ -405,7 +425,8 @@ func extractConvertedAnthropicEffortBytes(body []byte) *string {
 }
 
 // extractConvertedAnthropicSpeedBytes reads top-level "speed" from wireBody via
-// jsontext, returning a trimmed string or empty when absent.
+// jsontext and returns its trimmed string value. Missing fields, non-string
+// values, or malformed objects return an empty string.
 func extractConvertedAnthropicSpeedBytes(wireBody []byte) string {
 	members, err := readConvertedObjectMembers(wireBody)
 	if err != nil {

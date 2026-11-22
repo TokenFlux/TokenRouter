@@ -114,64 +114,75 @@ type ConvertedMessagesPorts interface {
 	ResolveModel(context.Context, string) (string, error)
 	// ResolveDialect resolves model capabilities and execution rules for the
 	// mapped model and client bytes, returning the target convert.Dialect and
-	// whether SignatureMode selects passback unsigned thinking blocks.
+	// passback mode. Attribute lookup errors abort conversion before encoding.
 	ResolveDialect(context.Context, string, []byte) (convert.Dialect, bool, error)
 	// ConversionRuntime returns the wall-clock and cryptographic ID runtime passed
 	// to convert.NewExchange for this conversion attempt.
 	ConversionRuntime() convert.Runtime
 	// Effort extracts recorded OpenAI reasoning effort from client bytes for the
-	// first nonblank model candidate, distinguishing Chat top-level aliases via
-	// the boolean flag.
+	// first nonblank model candidate. The boolean distinguishes Chat top-level
+	// aliases from nested Responses reasoning configuration.
 	Effort([]byte, bool, ...string) *string
 	// ThinkingFallback retains a present effort pointer and otherwise derives
-	// display effort when model-specific thinking is enabled for the target model.
+	// display effort when model-specific thinking is enabled. Absent thinking
+	// configuration leaves a nil effort pointer nil.
 	ThinkingFallback(*string, []byte, string) *string
 	// ModelNotice logs logical and mapped model identities alongside the client
 	// streaming flag for diagnostic tracing.
 	ModelNotice(string, string, string, bool)
 	// Mimic applies Anthropic OAuth system, metadata, cache, and tool-name
 	// preparation to converted Messages bytes when OAuth mimicry is enabled.
+	// Implementations retain tool-name restoration state for ReadConverted.
 	Mimic(context.Context, []byte, json.RawMessage, string) []byte
 	// CacheLimit enforces Anthropic total cache-control breakpoint limits after
 	// optional OAuth mimicry and before Build injects one-hour cache lifetimes.
+	// Returned bytes feed Build directly.
 	CacheLimit([]byte) []byte
 	// Credential resolves and stores provider authentication (OAuth, Setup Token,
 	// API Key, Vertex token, or Bedrock SigV4/API-key credentials) before Build.
+	// Resolution errors stop conversion before building or sending the request.
 	Credential(context.Context) error
 	// Build applies final model-attribute parameters, wire effort stripping, and
 	// 1h cache TTL injection before constructing the Anthropic, Vertex, or Bedrock
-	// HTTP request, returning wire bytes for fast-tier speed attribution.
+	// HTTP request. Returned wire bytes supply fast-tier speed attribution only
+	// when the target platform supports Anthropic fast mode.
 	Build(context.Context, []byte, string, bool, bool) ([]byte, error)
 	// Send dispatches the request retained by Build and returns response status
-	// and cleanup handles; transport errors close any returned body before returning.
+	// and cleanup handles. Transport errors close any returned body before
+	// returning so callers own Close only on nil error.
 	Send(context.Context) (Response, error)
-	// ReadErrorBody captures bounded upstream error bytes and installs a replayable
-	// body reader so health classification and diagnostics inspect identical bytes.
+	// ReadErrorBody captures bounded upstream error bytes, closes the network
+	// reader, and installs a replayable body reader. Health classification and
+	// diagnostics inspect the same captured slice even after partial read errors.
 	ReadErrorBody() ([]byte, error)
 	// ErrorMessage extracts and query-sanitizes the upstream error message from
 	// captured HTTP error bytes.
 	ErrorMessage([]byte) string
 	// IsSignatureError reports whether an upstream HTTP 400 error body represents
-	// a rejected thinking signature or malformed reasoning block eligible for one
-	// lossless signature-stripping retry.
+	// a rejected thinking signature or malformed reasoning block. Matching
+	// responses trigger at most one lossless signature-stripping retry on the same provider.
 	IsSignatureError(context.Context, []byte) bool
 	// ObserveSignatureRetry records diagnostic telemetry when an HTTP 400
 	// signature rejection triggers a lossless stripped-thinking retry on the same provider.
 	ObserveSignatureRetry(int, []byte, string)
 	// Health evaluates provider error policy from upstream status, captured error
-	// bytes, and mapped model before generic error or failover presentation.
+	// bytes, and mapped model. Returned Generic, Failover, and RetrySameProvider
+	// flags govern final client error or outer provider switching.
 	Health(context.Context, int, []byte, string) ErrorDecision
 	// FailoverNotice records provider failover telemetry before returning a
 	// recovery error to the outer provider selection loop.
 	FailoverNotice(int, string)
 	// FailoverError constructs a gateway UpstreamFailoverError carrying source
-	// status, captured error bytes, and same-provider retry eligibility.
+	// status, captured error bytes, and same-provider retry eligibility. Outer
+	// attempt loops inspect this signal to select a replacement provider.
 	FailoverError(int, []byte, bool) error
 	// WriteClientError presents an unrecoverable HTTP error in the active client
-	// protocol, promoting to an untimed terminal SSE error when CommittedSSE is true.
+	// protocol, promoting to an untimed terminal SSE error when CommittedSSE is
+	// true. Uncommitted responses mark semantic commitment before writing JSON.
 	WriteClientError(int, string, string)
 	// ReadConverted reads the accepted upstream response stream through the shared
-	// merged streaming or buffered converter and returns usage and model observations.
+	// merged streaming or buffered converter and returns usage and model
+	// observations. Partial usage observations can accompany returned stream errors.
 	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*Result, error)
 }
 

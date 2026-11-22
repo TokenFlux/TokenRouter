@@ -284,13 +284,16 @@ func (b *MessageForwardBoundary) WriteHeaders(dst, src http.Header, passthrough 
 }
 
 // CommittedSSE reports whether downstream HTTP 200 text/event-stream headers
-// have already been committed on b.context (including by waiting heartbeats).
+// have already been committed on b.context, including by waiting heartbeats.
+// Nil boundaries or absent Gin contexts return false.
 func (b *MessageForwardBoundary) CommittedSSE() bool {
 	return b.Present() && CommittedSSE(b.context)
 }
 
 // WriteConvertedError writes an uncommitted client-protocol HTTP JSON error on
-// b.context or promotes to an untimed terminal SSE error when CommittedSSE is true.
+// b.context or promotes to an untimed terminal SSE error when CommittedSSE is
+// true. Uncommitted responses mark semantic commitment before writing JSON, and
+// nil boundaries return without side effects.
 func (b *MessageForwardBoundary) WriteConvertedError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string) {
 	if !b.Present() {
 		return
@@ -308,7 +311,9 @@ func (b *MessageForwardBoundary) WriteConvertedError(source protocol.ProtocolID,
 }
 
 // WriteLocalTerminalError writes an untimed client-protocol terminal SSE error
-// onto b.context, emitting synthetic response.failed frames on Responses streams.
+// onto b.context, emitting synthetic response.failed frames on Responses
+// streams. Nil boundaries return without side effects, and failed synthetic
+// Responses writes fall back to generic OpenAI SSE error frames.
 func (b *MessageForwardBoundary) WriteLocalTerminalError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string) {
 	if !b.Present() {
 		return
@@ -328,6 +333,7 @@ func (b *MessageForwardBoundary) WriteLocalTerminalError(source protocol.Protoco
 
 // WriteRawTerminalSSE delivers pre-encoded terminal SSE frame bytes through the
 // untimed terminal barrier on b.context and reports whether delivery succeeded.
+// Nil boundaries return false so callers fall back to WriteLocalTerminalError.
 func (b *MessageForwardBoundary) WriteRawTerminalSSE(data []byte) bool {
 	if !b.Present() {
 		return false

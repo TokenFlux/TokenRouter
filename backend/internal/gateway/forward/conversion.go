@@ -14,6 +14,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
@@ -68,7 +69,8 @@ func AsConverted(
 	if source == protocolcore.ProtocolOpenAIResponses {
 		normalizedBody, normalized, err := p.NormalizeResponses(body)
 		if err != nil {
-			return nil, err
+			p.WriteClientError(400, "invalid_request_error", "Failed to parse request body")
+			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
 		}
 		if normalized {
 			body = normalizedBody
@@ -77,7 +79,13 @@ func AsConverted(
 
 	originalModel, ok := extractConvertedClientModelBytes(body)
 	if !ok {
-		return nil, fmt.Errorf("parse %s request: invalid JSON object", source)
+		p.WriteClientError(400, "invalid_request_error", "Failed to parse request body")
+		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
+	}
+	if strings.TrimSpace(originalModel) == "" {
+		p.WriteClientError(400, "invalid_request_error", "model is required")
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
 	}
 
 	mappedModel, err := p.ResolveModel(ctx, originalModel)
@@ -103,12 +111,14 @@ func AsConverted(
 		Runtime:     p.ConversionRuntime(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("convert %s to anthropic: %w", source, err)
+		p.WriteClientError(400, "invalid_request_error", err.Error())
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("convert %s to anthropic: %w", source, err))
 	}
 
 	baseAnthropicBody, err := exchange.UpstreamRequest()
 	if err != nil {
-		return nil, fmt.Errorf("encode converted anthropic request: %w", err)
+		p.WriteClientError(400, "invalid_request_error", err.Error())
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted anthropic request: %w", err))
 	}
 
 	baseAnthropicBody, err = patchConvertedMessagesBodyBytes(baseAnthropicBody, mappedModel)
@@ -250,8 +260,8 @@ func handleConvertedHTTPError(
 }
 
 // extractConvertedClientModelBytes scans a top-level client JSON object via
-// jsontext with invalid UTF-8 tolerated and returns its string model field and
-// whether body is a syntactically valid JSON object.
+// jsontext with invalid UTF-8 tolerated and returns its string model field. The
+// boolean reports whether body is a syntactically valid top-level JSON object.
 func extractConvertedClientModelBytes(body []byte) (string, bool) {
 	members, err := parseForwardJSONObject(body)
 	if err != nil {
@@ -272,7 +282,8 @@ func extractConvertedClientModelBytes(body []byte) (string, bool) {
 
 // patchConvertedMessagesBodyBytes sets top-level model to mappedModel and
 // stream to true on an encoded Anthropic Messages JSON object via ordered
-// jsontext members, preserving unknown Extra fields and 64-bit integer literals.
+// jsontext members. Unknown Extra fields and 64-bit integer literals survive
+// verbatim, while malformed JSON objects return a decoding error.
 func patchConvertedMessagesBodyBytes(body []byte, mappedModel string) ([]byte, error) {
 	members, err := parseForwardJSONObject(body)
 	if err != nil {
@@ -287,8 +298,9 @@ func patchConvertedMessagesBodyBytes(body []byte, mappedModel string) ([]byte, e
 	return encodeForwardJSONObject(members)
 }
 
-// extractConvertedMessagesSystemBytes extracts the raw JSON value of top-level
-// "system" from an Anthropic Messages body via jsontext, returning nil when absent.
+// extractConvertedMessagesSystemBytes extracts a cloned raw JSON value of
+// top-level "system" from an Anthropic Messages body via jsontext. Absent
+// system fields or malformed JSON objects return nil.
 func extractConvertedMessagesSystemBytes(body []byte) json.RawMessage {
 	members, err := parseForwardJSONObject(body)
 	if err != nil {
@@ -303,8 +315,9 @@ func extractConvertedMessagesSystemBytes(body []byte) json.RawMessage {
 }
 
 // extractConvertedMessagesEffortBytes extracts and normalizes top-level
-// output_config.effort from an Anthropic Messages body via jsontext, returning
-// nil when output_config or effort is absent or unrecognized.
+// output_config.effort from an Anthropic Messages body via jsontext. Missing
+// output_config objects, non-string effort fields, or unrecognized effort
+// levels return nil so earlier caller observations remain intact.
 func extractConvertedMessagesEffortBytes(body []byte) *string {
 	members, err := parseForwardJSONObject(body)
 	if err != nil {
@@ -333,7 +346,8 @@ func extractConvertedMessagesEffortBytes(body []byte) *string {
 }
 
 // extractConvertedMessagesSpeedBytes reads top-level "speed" from wireBody via
-// jsontext, returning a trimmed string or empty when absent or non-object.
+// jsontext and returns its trimmed string value. Missing fields, non-string
+// values, or non-object payloads return an empty string.
 func extractConvertedMessagesSpeedBytes(wireBody []byte) string {
 	members, err := parseForwardJSONObject(wireBody)
 	if err != nil {
@@ -352,7 +366,8 @@ func extractConvertedMessagesSpeedBytes(wireBody []byte) string {
 }
 
 // parseForwardJSONObject decodes one top-level JSON object into ordered raw
-// members with invalid UTF-8 permitted and trailing tokens rejected.
+// members with invalid UTF-8 permitted. Empty slices, non-object roots, or
+// trailing tokens after the closing brace return an error.
 func parseForwardJSONObject(raw []byte) ([]rawForwardJSONMember, error) {
 	if len(raw) == 0 {
 		return nil, io.ErrUnexpectedEOF
@@ -390,8 +405,9 @@ func parseForwardJSONObject(raw []byte) ([]rawForwardJSONMember, error) {
 	return members, nil
 }
 
-// upsertForwardJSONMember replaces an existing member named name in place or
-// appends it at the end of members when absent.
+// upsertForwardJSONMember replaces the first existing member named name in
+// place while dropping duplicate keys, or appends it at the end of members when
+// absent. Unrelated member slices remain shared with the input slice.
 func upsertForwardJSONMember(members []rawForwardJSONMember, name string, val jsontext.Value) []rawForwardJSONMember {
 	out := make([]rawForwardJSONMember, 0, len(members)+1)
 	replaced := false

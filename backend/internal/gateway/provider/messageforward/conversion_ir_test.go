@@ -238,7 +238,7 @@ func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 		boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 		provider := buildTestSigV4BedrockProvider("us-east-1")
 
-		reqBody := []byte(`{"model":"claude-sonnet-4-6","stream":true,"input":"greet me"}`)
+		reqBody := []byte(`{"model":"claude-sonnet-4-6","stream":true,"service_tier":"priority","input":"greet me"}`)
 		res, err := svc.Responses(context.Background(), boundary, provider, reqBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
@@ -254,11 +254,13 @@ func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 		assert.Equal(t, "bedrock-2023-05-31", sentMap["anthropic_version"])
 		assert.Nil(t, sentMap["model"])
 		assert.Nil(t, sentMap["stream"])
+		assert.Nil(t, sentMap["speed"], "Bedrock Invoke payload must strip unsupported top-level speed")
 
 		assert.Equal(t, "amzn-req-sigv4", res.RequestID)
 		assert.Equal(t, "claude-sonnet-4-6", res.Model)
 		assert.Equal(t, "us.anthropic.claude-sonnet-4-6", res.UpstreamModel)
 		assert.Equal(t, "us.anthropic.claude-sonnet-4-6", res.UpstreamResponseModel)
+		assert.Empty(t, res.Usage.Speed, "Bedrock conversion must not record fast-mode speed billing")
 		assert.Equal(t, 44, res.Usage.InputTokens)
 		assert.Equal(t, 9, res.Usage.OutputTokens)
 		assert.Contains(t, rec.Body.String(), "Hello from Bedrock")
@@ -542,7 +544,7 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 			},
 		}
 
-		res, err := svc.Responses(context.Background(), boundary, provider, []byte(`{"model":"claude-sonnet-4-6","stream":true,"input":"hello vertex"}`))
+		res, err := svc.Responses(context.Background(), boundary, provider, []byte(`{"model":"claude-sonnet-4-6","stream":true,"service_tier":"priority","input":"hello vertex"}`))
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, capture.requests, 1)
@@ -550,6 +552,8 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 		assert.Contains(t, capture.requests[0].URL.Path, "projects/demo-vertex-proj/locations/us-east5/publishers/anthropic/models/")
 		assert.Contains(t, capture.requests[0].URL.Path, ":streamRawPredict")
 		assert.Equal(t, "Bearer ya29.vertex-token", anthropic.GetHeaderRaw(capture.requests[0].Header, "authorization"))
+		assert.NotContains(t, string(capture.bodies[0]), `"speed"`)
+		assert.Empty(t, res.Usage.Speed, "Vertex conversion must not record fast-mode speed billing")
 		assert.Contains(t, rec.Body.String(), "Vertex OK")
 	})
 

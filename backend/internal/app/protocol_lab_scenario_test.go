@@ -1678,6 +1678,124 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 			require.Equal(t, "Verify Kimi tool result before replying.", gjson.GetBytes(reqs[0].Body, "messages.1.content.0.thinking").String())
 			require.False(t, gjson.GetBytes(reqs[0].Body, "messages.1.content.0.signature").Exists())
 		})
+
+		t.Run("cursor_input_shaped_chat_completions_via_compat_anthropic", func(t *testing.T) {
+			carrier, err := ir.FormatCarrier(ir.Carrier{
+				Scheme: ir.SchemeAnthropic,
+				Data:   "EqQBCursorAnthropicSig",
+				Text:   "Plan patch before calling custom tool.",
+			})
+			require.NoError(t, err)
+
+			cursorReplySSE := "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_cur_anth\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"usage\":{\"input_tokens\":18,\"output_tokens\":0}}}\n\n" +
+				"event: content_block_start\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_cur_1\",\"name\":\"apply_patch\",\"input\":{}}}\n\n" +
+				"event: content_block_delta\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"input\\\":\\\"*** Begin Patch\\\"}\"}}\n\n" +
+				"event: content_block_stop\n" +
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":6}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n"
+
+			anthSpec := findLabProviderKind("anthropic")
+			upH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "cursor_compat_anth", Default: testkit.Reply{Raw: cursorReplySSE}},
+				Validation: anthSpec.validation,
+			})
+			upSrv := httptest.NewServer(upH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID:               1,
+					Name:             "opencode-claude",
+					Platform:         capability.PlatformOpenCode,
+					Type:             capability.ProviderTypeAPIKey,
+					BaseURL:          upSrv.URL,
+					Model:            "claude-opus-4-6",
+					ModelMapping:     map[string]string{"gpt-4o": "claude-opus-4-6"},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+				}},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			cursorReq := []byte(fmt.Sprintf(`{
+				"model":"gpt-4o",
+				"stream":true,
+				"stream_options":{"include_usage":true},
+				"reasoning":{"effort":"high"},
+				"input":[
+					{"type":"message","role":"user","content":"patch file"},
+					{"type":"reasoning","id":"rs_cur","summary":[],"encrypted_content":%q},
+					{"type":"custom_tool_call","call_id":"call_c1","name":"apply_patch","input":"*** Prior Patch"},
+					{"type":"custom_tool_call_output","call_id":"call_c1","output":"applied"}
+				],
+				"tools":[{"type":"custom","name":"apply_patch","description":"apply unified patch"}]
+			}`, carrier))
+
+			status, ct, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[2], cursorReq)
+			require.Equal(t, http.StatusOK, status)
+			require.Contains(t, strings.ToLower(ct), "text/event-stream")
+			require.Empty(t, upH.Violations())
+
+			// Confirm the single-hop Exchange preserved trc1:anthropic on the wire without an extra Chat hop.
+			reqs := upH.Requests()
+			require.Len(t, reqs, 1)
+			require.Equal(t, "EqQBCursorAnthropicSig", gjson.GetBytes(reqs[0].Body, "messages.1.content.0.signature").String())
+
+			frames, fErr := readAllSSEFrames(respBytes)
+			require.NoError(t, fErr)
+			require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
+			require.Contains(t, string(respBytes), `"apply_patch"`)
+		})
+
+		t.Run("ultra_effort_returns_client_400_without_provider_penalty", func(t *testing.T) {
+			for _, tc := range []struct {
+				name     string
+				platform string
+			}{
+				{name: "native_anthropic", platform: capability.PlatformAnthropic},
+				{name: "compat_anthropic", platform: capability.PlatformOpenCode},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						t.Errorf("upstream must not be contacted for rejected ultra effort on %s", tc.name)
+						w.WriteHeader(http.StatusInternalServerError)
+					}))
+					defer upSrv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{{
+							ID:               1,
+							Name:             tc.name,
+							Platform:         tc.platform,
+							Type:             capability.ProviderTypeAPIKey,
+							BaseURL:          upSrv.URL,
+							Model:            "claude-opus-4-6",
+							ModelMapping:     map[string]string{"gpt-5": "claude-opus-4-6"},
+							EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+						}},
+						UseIRConversion: true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					status, _, respBytes := sendLabClientRequest(
+						t,
+						gwSrv,
+						protocolLabClients[1],
+						[]byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"ultra"},"input":"hello"}`),
+					)
+					require.Equal(t, http.StatusBadRequest, status)
+					require.Equal(t, "invalid_request_error", gjson.GetBytes(respBytes, "error.type").String())
+				})
+			}
+		})
 	})
 }
 

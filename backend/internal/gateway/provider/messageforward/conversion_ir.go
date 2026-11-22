@@ -50,16 +50,19 @@ import (
 // and untimed terminal SSE error writers for IR-converted responses.
 type ConvertedHTTPBoundary interface {
 	// CommittedSSE reports whether downstream HTTP 200 text/event-stream headers
-	// have already been committed (including by waiting keepalive heartbeats).
+	// have already been committed, including by waiting keepalive heartbeats.
 	CommittedSSE() bool
 	// WriteConvertedError writes an uncommitted client-protocol HTTP JSON error
 	// or promotes to an untimed terminal SSE error when CommittedSSE is true.
+	// Uncommitted responses mark semantic commitment before writing HTTP JSON.
 	WriteConvertedError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string)
 	// WriteLocalTerminalError writes an untimed terminal SSE error frame in
-	// source's client protocol (emitting response.failed on Responses clients).
+	// source's client protocol, emitting response.failed on Responses clients.
+	// Callers invoke it only on streams whose HTTP 200 SSE headers are committed.
 	WriteLocalTerminalError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string)
 	// WriteRawTerminalSSE delivers pre-encoded terminal SSE bytes through the
-	// untimed response barrier and reports whether delivery was handled.
+	// untimed response barrier and reports whether delivery was handled. False
+	// returns let callers fall back to WriteLocalTerminalError.
 	WriteRawTerminalSSE(data []byte) bool
 }
 
@@ -73,15 +76,17 @@ type convertedAttempt struct {
 	requestBodyLen int                                // raw client request byte length
 	state          *AttemptState                      // per-attempt tool and beta preparation state
 
+	// ResolveModel populates originalModel, mappedModel, and bedrockRegion before
+	// dialect resolution, request construction, or error callbacks read them.
 	originalModel string // logical client model extracted before provider mapping
 	mappedModel   string // resolved upstream or regional Bedrock model ID
+	bedrockRegion string // resolved AWS source region for Bedrock Invoke URLs
 
-	// Credential and transport fields store resolved authentication and proxy
-	// state between Credential, Build, and Send within one synchronous attempt.
+	// Credential populates token, tokenType, bedrockAPIKey, and bedrockSigner,
+	// while Build resolves proxyURL so Send dispatches with consistent auth state.
 	token         string                 // OAuth, Setup Token, API Key, or Vertex bearer token
 	tokenType     string                 // resolved credential category label
 	proxyURL      string                 // provider proxy URL when configured
-	bedrockRegion string                 // resolved AWS source region for Bedrock Invoke URLs
 	bedrockAPIKey string                 // bearer API key for Bedrock API-key mode
 	bedrockSigner *bedrock.BedrockSigner // SigV4 request signer for Bedrock IAM mode
 
@@ -111,8 +116,8 @@ func newBedrockEventStreamSSEReader(raw io.ReadCloser) io.ReadCloser {
 
 // Read decodes binary EventStream chunks until at least one non-empty Anthropic
 // SSE frame is buffered in r.pending, normalizing amazon-bedrock-invocationMetrics
-// into standard Messages usage counters and translating EventStream exception
-// frames into standard Anthropic error SSE events before framing.
+// into standard Messages usage counters. EventStream exception frames become one
+// Anthropic error SSE frame followed by io.EOF on the next Read call.
 func (r *bedrockEventStreamSSEReader) Read(p []byte) (int, error) {
 	for r.pending.Len() == 0 {
 		if r.eof {
@@ -142,7 +147,8 @@ func (r *bedrockEventStreamSSEReader) Read(p []byte) (int, error) {
 }
 
 // Close closes the underlying HTTP response body to release network sockets and
-// unblock any concurrent reader waiting on upstream EventStream bytes.
+// unblock any concurrent reader waiting on upstream EventStream bytes. Nil raw
+// readers return nil without error.
 func (r *bedrockEventStreamSSEReader) Close() error {
 	if r.raw == nil {
 		return nil
@@ -186,8 +192,8 @@ func (a *convertedAttempt) ResolveModel(ctx context.Context, model string) (stri
 }
 
 // ResolveDialect resolves model attributes and execution rules for mappedModel
-// and clientBody, publishing base capabilities onto a.provider and returning
-// the target convert.Dialect alongside passback signature mode.
+// and clientBody, publishing base capabilities onto a.provider. It returns the
+// target convert.Dialect and passback mode, or stops conversion on lookup error.
 func (a *convertedAttempt) ResolveDialect(ctx context.Context, mappedModel string, clientBody []byte) (convert.Dialect, bool, error) {
 	res, err := gatewayprovider.ResolveModelAttributes(ctx, a.provider, mappedModel, a.s.dependencies.Attributes, "anthropic_messages")
 	if err != nil {
@@ -217,7 +223,9 @@ func (*convertedAttempt) ThinkingFallback(effort *string, body []byte, model str
 	return gatewayprovider.ApplyThinkingEnabledFallback(effort, body, model)
 }
 
-// ModelNotice logs structured provider, logical model, and mapped model fields.
+// ModelNotice logs structured provider, logical model, mapped model, and client
+// streaming fields at debug level. Nil providers record provider_id zero
+// without panicking during synthetic or unit attempts.
 func (a *convertedAttempt) ModelNotice(message, original, mapped string, stream bool) {
 	var id int64
 	if a.provider != nil {
@@ -244,6 +252,8 @@ func (*convertedAttempt) CacheLimit(body []byte) []byte {
 
 // Credential resolves Bedrock API-key or SigV4 credentials on Bedrock targets
 // and delegates to MessageCredentialSource on Anthropic and Vertex targets.
+// Successful lookups populate a.bedrockAPIKey, a.bedrockSigner, or a.token
+// before Build constructs the HTTP request.
 func (a *convertedAttempt) Credential(ctx context.Context) error {
 	if a.provider != nil && a.provider.View().IsBedrock() {
 		if a.provider.View().IsBedrockAPIKey() {
@@ -270,8 +280,9 @@ func (a *convertedAttempt) Credential(ctx context.Context) error {
 
 // Build prepares model attributes, wire effort stripping, and 1h cache TTL
 // injection before constructing an Anthropic, Vertex, or signed Bedrock HTTP
-// request. Bedrock Invoke requests are re-signed on every Build call so HTTP
-// 400 signature-stripping retries carry valid payload hashes.
+// request. Bedrock and Vertex targets strip unsupported top-level speed hints
+// from both outbound payloads and returned wire bytes, and Bedrock Invoke
+// requests re-sign on every Build call so signature retries carry valid hashes.
 func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string, stream, mimic bool) ([]byte, error) {
 	if a.provider != nil && a.provider.Record.ProxyID != nil && a.provider.Record.Proxy != nil {
 		a.proxyURL = a.provider.Record.Proxy.URL()
@@ -287,6 +298,9 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 			return nil, err
 		}
 		body = stripAnthropicWireEffortIfMatched(ctx, a.provider, body, a.originalModel)
+		// Strip top-level speed hints via jsontext before Bedrock preparation so
+		// Invoke payloads avoid ValidationException and billing omits fast-mode rates.
+		body = stripTopLevelMessagesMemberBytes(body, "speed")
 		// Apply 1h cache lifetimes before Bedrock capability sanitization so Claude
 		// 4.5+ routes retain 1h while older Bedrock models strip unsupported TTLs.
 		if a.s.injectTTL(ctx, a.provider, model, a.originalModel) {
@@ -318,18 +332,32 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 			return nil, err
 		}
 		a.request = req
-		return body, nil
+		return bedrockBody, nil
+	}
+
+	isVertex := a.provider != nil &&
+		a.provider.Record.Platform == capability.PlatformAnthropic &&
+		a.provider.Record.Type == capability.ProviderTypeServiceAccount
+	if isVertex {
+		// Remove converted fast-tier speed hints on Vertex service accounts so
+		// returned wire bytes match Vertex's sanitized non-fast billing behavior.
+		body = stripTopLevelMessagesMemberBytes(body, "speed")
 	}
 
 	upstreamCtx, release := detachedStreamContext(ctx, stream)
 	request, wire, err := a.s.buildRequest(upstreamCtx, a.c, a.state, a.provider, body, a.token, a.tokenType, model, stream, mimic)
 	release()
+	if isVertex {
+		wire = stripTopLevelMessagesMemberBytes(wire, "speed")
+	}
 	a.request = request
 	return wire, err
 }
 
 // Send dispatches a.request through the runtime transport, normalizes Bedrock
-// request IDs, and wraps HTTP 2xx Bedrock responses in newBedrockEventStreamSSEReader.
+// request IDs, and wraps HTTP 2xx Bedrock bodies in newBedrockEventStreamSSEReader.
+// Transport failures close any returned response body before delegating classification,
+// whereas successful callers invoke the returned Close callback when finished.
 func (a *convertedAttempt) Send(ctx context.Context) (forwardcore.Response, error) {
 	if a.state != nil && !a.state.PrepareRecorded && !a.state.PrepareStartedAt.IsZero() && a.request != nil {
 		a.state.PrepareRecorded = true
@@ -377,8 +405,9 @@ func (a *convertedAttempt) Send(ctx context.Context) (forwardcore.Response, erro
 	}, nil
 }
 
-// ReadErrorBody captures bounded diagnostic bytes from a.response and installs
-// a replayable body reader for downstream health checks.
+// ReadErrorBody captures bounded diagnostic bytes from a.response, closes the
+// consumed network body, and installs a replayable reader. Downstream health
+// checks inspect the same captured slice even when reading reported an error.
 func (a *convertedAttempt) ReadErrorBody() ([]byte, error) {
 	body, err := a.s.readErrorBody(a.response)
 	_ = a.response.Body.Close()
@@ -400,8 +429,9 @@ func (a *convertedAttempt) IsSignatureError(ctx context.Context, body []byte) bo
 	return a.s.signaturePattern(ctx, a.provider, body)
 }
 
-// ObserveSignatureRetry records an Ops notice before AsConverted re-dispatches
-// a stripped-signature retry on the same provider.
+// ObserveSignatureRetry records an Ops signature_error notice before AsConverted
+// re-dispatches a stripped-signature retry on the same provider. Nil boundaries
+// or providers return without recording, and body details obey LogErrorBodyMaxBytes.
 func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, message string) {
 	if a.c == nil || a.provider == nil {
 		return
@@ -435,7 +465,8 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 }
 
 // Health evaluates provider error policy and optional persisted health
-// observation for HTTP >= 400 responses.
+// observation for HTTP >= 400 responses. Absent Health dependencies compute
+// Generic, Failover, and RetrySameProvider decisions without persistence writes.
 func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, model string) forwardcore.ErrorDecision {
 	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
@@ -457,7 +488,9 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 	}
 }
 
-// FailoverNotice records provider failover telemetry on the active HTTP boundary.
+// FailoverNotice records provider failover telemetry on the active HTTP
+// boundary before outer provider switching runs. Nil boundaries or providers
+// return immediately without recording diagnostic events.
 func (a *convertedAttempt) FailoverNotice(status int, message string) {
 	if a.c == nil || a.provider == nil {
 		return
@@ -487,7 +520,8 @@ func (*convertedAttempt) FailoverError(status int, body []byte, retry bool) erro
 }
 
 // WriteClientError presents an unrecoverable HTTP error in a.source's client
-// envelope, promoting to an untimed terminal SSE error when CommittedSSE is true.
+// envelope, promoting to an untimed terminal SSE error when CommittedSSE is
+// true. Boundaries without ConvertedHTTPBoundary fall back to ConversionOutput.Error.
 func (a *convertedAttempt) WriteClientError(status int, kind, message string) {
 	if cb, ok := a.c.(ConvertedHTTPBoundary); ok {
 		cb.WriteConvertedError(a.source, a.originalModel, status, kind, "", message)
@@ -498,8 +532,8 @@ func (a *convertedAttempt) WriteClientError(status int, kind, message string) {
 }
 
 // ReadConverted delegates streaming or buffered response conversion to the
-// shared openaiforward readers over NewDeferredOutputContext and projects the
-// resulting native token buckets into forward.Result.
+// shared openaiforward readers over NewDeferredOutputContext. Nil reader results
+// return nil with err, while non-nil results project native token buckets into forward.Result.
 func (a *convertedAttempt) ReadConverted(
 	ctx context.Context,
 	exchange *convert.Exchange,
@@ -548,7 +582,9 @@ func (a *convertedAttempt) ReadConverted(
 
 // convertedOutputOptions builds openaiforward.ConvertedAnthropicOutputOptions
 // with single-pass stream failure classification, OAuth tool-name restoration,
-// cache TTL bucket overrides, and untimed terminal SSE writers.
+// cache TTL bucket overrides, and untimed terminal SSE writers. Non-positive
+// MaxLineSize settings default to 500 MiB, and boundaries lacking
+// ConvertedHTTPBoundary fall back to ConversionOutput.Error.
 func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel string) openaiforward.ConvertedAnthropicOutputOptions {
 	maxFrameBytes := 500 * 1024 * 1024
 	if a.s.options.MaxLineSize > 0 {
@@ -742,6 +778,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 
 // mapAnthropicStreamErrorStatus maps an Anthropic SSE error.type identifier to
 // its corresponding HTTP status code for health and failover classification.
+// Unrecognized or blank error types default to HTTP 403 Forbidden.
 func mapAnthropicStreamErrorStatus(errType string) int {
 	switch strings.ToLower(strings.TrimSpace(errType)) {
 	case "overloaded_error":
@@ -767,6 +804,7 @@ func mapAnthropicStreamErrorStatus(errType string) int {
 
 // extractBedrockChunkEventTypeBytes extracts top-level "type" from decoded
 // Bedrock chunk JSON bytes via jsontext without map or gjson allocation.
+// Non-object payloads, missing keys, or non-string values return an empty string.
 func extractBedrockChunkEventTypeBytes(data []byte) string {
 	dec := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowInvalidUTF8(true))
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
@@ -794,7 +832,8 @@ func extractBedrockChunkEventTypeBytes(data []byte) string {
 }
 
 // extractAnthropicErrorTypeBytes extracts nested error.type from an Anthropic
-// SSE error JSON object via jsontext without map or gjson decoding.
+// SSE error JSON object via jsontext without map or gjson decoding. Malformed
+// tokens, missing error objects, or non-string types return an empty string.
 func extractAnthropicErrorTypeBytes(payload []byte) string {
 	dec := jsontext.NewDecoder(bytes.NewReader(payload), jsontext.AllowInvalidUTF8(true))
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
@@ -840,7 +879,8 @@ func extractAnthropicErrorTypeBytes(payload []byte) string {
 }
 
 // buildSyntheticStreamFailureBytes encodes a minimal Anthropic JSON error
-// payload via jsonv2 for pre-output read failure failover diagnostics.
+// payload via jsonv2 for pre-output read failure failover diagnostics. Nil or
+// blank cause strings use a default interruption message with queries sanitized.
 func buildSyntheticStreamFailureBytes(cause error) []byte {
 	// synthErrInner represents the inner Anthropic error object on synthetic failover payloads.
 	type synthErrInner struct {
@@ -849,7 +889,7 @@ func buildSyntheticStreamFailureBytes(cause error) []byte {
 	}
 	// synthErrEnvelope wraps synthErrInner in an Anthropic error envelope.
 	type synthErrEnvelope struct {
-		Type  string        `json:"type"`  // literal "error"
+		Type  string        `json:"type"`  // literal "error" event tag
 		Error synthErrInner `json:"error"` // nested error details
 	}
 	msg := "Upstream stream interrupted before semantic output"
@@ -868,10 +908,65 @@ func buildSyntheticStreamFailureBytes(cause error) []byte {
 	return encoded
 }
 
+// stripTopLevelMessagesMemberBytes removes every top-level member named
+// targetKey from a JSON object slice via jsontext while preserving invalid
+// UTF-8, key order, and 64-bit integer literals. Non-object inputs or unchanged
+// objects return body unmodified.
+func stripTopLevelMessagesMemberBytes(body []byte, targetKey string) []byte {
+	if len(body) == 0 || targetKey == "" {
+		return body
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return body
+	}
+	// rawMember pairs one top-level object key with its verbatim JSON value slice.
+	type rawMember struct {
+		name  string         // decoded object member key
+		value jsontext.Value // cloned raw JSON value bytes
+	}
+	var kept []rawMember
+	removed := false
+	for dec.PeekKind() != '}' {
+		kTok, kErr := dec.ReadToken()
+		if kErr != nil {
+			return body
+		}
+		key := kTok.String()
+		val, vErr := dec.ReadValue()
+		if vErr != nil {
+			return body
+		}
+		if key == targetKey {
+			removed = true
+			continue
+		}
+		kept = append(kept, rawMember{name: key, value: val.Clone()})
+	}
+	if !removed {
+		return body
+	}
+	var buf bytes.Buffer
+	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
+	if enc.WriteToken(jsontext.BeginObject) != nil {
+		return body
+	}
+	for _, m := range kept {
+		if enc.WriteToken(jsontext.String(m.name)) != nil || enc.WriteValue(m.value) != nil {
+			return body
+		}
+	}
+	if enc.WriteToken(jsontext.EndObject) != nil {
+		return body
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
 // translateBedrockStreamExceptionSSE converts an AWS EventStream exception or
 // error frame returned by BedrockEventStreamDecoder.Decode into a normalized
-// Anthropic SSE error frame so pre-semantic failover and mid-stream terminal
-// error reporting classify Bedrock exceptions by semantic error category.
+// Anthropic SSE error frame. Non-exception transport errors return nil and
+// false so callers propagate socket resets and CRC corruption directly.
 func translateBedrockStreamExceptionSSE(err error) ([]byte, bool) {
 	if err == nil {
 		return nil, false
@@ -910,7 +1005,7 @@ func translateBedrockStreamExceptionSSE(err error) ([]byte, bool) {
 	}
 	// bedrockSSEErrEnvelope wraps bedrockSSEErrInner in an Anthropic SSE error object.
 	type bedrockSSEErrEnvelope struct {
-		Type  string             `json:"type"`  // literal "error"
+		Type  string             `json:"type"`  // literal "error" event tag
 		Error bedrockSSEErrInner `json:"error"` // nested mapped error details
 	}
 	encoded, mErr := jsonv2.Marshal(bedrockSSEErrEnvelope{
@@ -925,6 +1020,7 @@ func translateBedrockStreamExceptionSSE(err error) ([]byte, bool) {
 
 // mapBedrockExceptionToAnthropicType maps AWS Bedrock EventStream exception
 // identifiers onto standard Anthropic Messages SSE error.type categories.
+// Unknown or internal exception names default to "api_error" for 5xx classification.
 func mapBedrockExceptionToAnthropicType(excType string) string {
 	switch strings.ToLower(strings.TrimSpace(excType)) {
 	case "throttlingexception":

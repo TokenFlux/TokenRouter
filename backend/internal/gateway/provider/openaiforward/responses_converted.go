@@ -573,10 +573,16 @@ func runConvertedChatToResponses(
 	}
 	isResponsesShape := !clientInfo.hasMessages && clientInfo.hasInput
 
-	// When a fixed non-Responses upstream protocol receives a Cursor input-shaped
-	// Chat request, decode as Responses and encode as Chat Completions via Exchange
-	// before delegating to the target route.
-	if profile.Protocol != "" && profile.Protocol != protocol.ProtocolOpenAIResponses && isResponsesShape {
+	// When a fixed non-Responses, non-Anthropic upstream protocol receives a
+	// Cursor input-shaped Chat request, decode as Responses and encode as Chat
+	// Completions via Exchange before delegating to the target route. Anthropic
+	// Messages routes skip this hop so ForwardConvertedAnthropic converts input
+	// directly in one Exchange without losing trc1:anthropic signatures or ToolMap.
+	if profile.Protocol != "" &&
+		profile.Protocol != protocol.ProtocolOpenAIResponses &&
+		profile.Protocol != protocol.ProtocolAnthropicMessages &&
+		!profile.Anthropic &&
+		isResponsesShape {
 		convertedChatBody, convErr := p.ConvertCursorResponsesToChat(body)
 		if convErr != nil {
 			return nil, convErr
@@ -634,13 +640,6 @@ func runConvertedChatToResponses(
 	}
 
 	if profile.Anthropic {
-		if isResponsesShape {
-			chatBody, convErr := p.ConvertCursorResponsesToChat(body)
-			if convErr != nil {
-				return nil, fmt.Errorf("convert responses-shaped chat completions request: %w", convErr)
-			}
-			body = chatBody
-		}
 		return p.DispatchChat(ctx, DispatchAnthropic, body, promptCacheKey, defaultMappedModel)
 	}
 	if profile.RawChat || (!profile.ProtocolSlotDefaults && p.DefaultChat()) {

@@ -88,7 +88,8 @@ type ConvertedAnthropicOutputOptions struct {
 	// HandleTimeout records provider stream-timeout health when an upstream stream
 	// exceeds StreamInterval while the downstream client remains connected.
 	HandleTimeout func(ctx context.Context, model string)
-	// Warn writes structured non-fatal reader diagnostics when non-nil.
+	// Warn writes structured non-fatal reader diagnostics when non-nil; a nil
+	// callback falls back to logging.L().Warn so reader anomalies remain visible.
 	Warn func(msg string, fields ...zap.Field)
 }
 
@@ -475,8 +476,14 @@ func ReadConvertedAnthropicStreaming(
 		}
 		closingFrames, closeErr := stream.Close(cause)
 		logAnthropicExchangeLossesDebug(exchange, requestID)
-		// Fall back to WriteLocalTerminalError when stream.Close already ran or
-		// produced no frames so started client streams always end with an error frame.
+		// Suppress fallback terminal error frames when stream.Close reports a
+		// clean prior finish without error so completed responses never append
+		// a duplicate response.failed or error chunk after [DONE].
+		if closeErr == nil && len(closingFrames) == 0 && stream.Summary().Finish.Reason != "" && stream.Summary().Err == nil {
+			return
+		}
+		// Fall back to WriteLocalTerminalError when stream.Close failed or emitted
+		// no frames on an unfinished stream so started clients receive one error frame.
 		if closeErr != nil || len(closingFrames) == 0 {
 			if options.WriteLocalTerminalError != nil {
 				options.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
@@ -547,6 +554,9 @@ func ReadConvertedAnthropicStreaming(
 		clientOutputStarted = true
 	}
 
+	sawMessageStart := false
+	sawStop := false
+
 	processFrame := func(frame sse.Frame) bool {
 		trimmed := bytes.TrimSpace(frame.Data)
 		info := inspectAnthropicSSEFrame(frame.Event, trimmed)
@@ -602,6 +612,12 @@ func ReadConvertedAnthropicStreaming(
 			)
 			return false
 		}
+		if info.eventType == "message_start" {
+			sawMessageStart = true
+		}
+		if info.sawStopReason {
+			sawStop = true
+		}
 		if clientDisconnected {
 			return false
 		}
@@ -650,28 +666,32 @@ func ReadConvertedAnthropicStreaming(
 				zap.String("request_id", requestID),
 			)
 		}
-		if errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
-			if clientOutputStarted {
-				emitStartedAbortFrames(&ir.StreamError{
-					Type:    errTypeDefault,
-					Code:    "upstream_stream_error",
-					Message: "Stream interrupted before completion",
-					Status:  http.StatusBadGateway,
-				})
-			} else if isSSECommitted() && options.WriteLocalTerminalError != nil {
-				_, _ = stream.Close(scanErr)
-				logAnthropicExchangeLossesDebug(exchange, requestID)
-				options.WriteLocalTerminalError(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Stream interrupted before completion")
+		// Retain a completed or stop_reason-finalized reply when a trailing socket
+		// error arrives before EOF, unless a frame exceeded the configured size cap.
+		if !sawMessageStart || !sawStop || errors.Is(scanErr, sse.ErrFrameTooLarge) {
+			if errors.Is(scanErr, context.Canceled) || errors.Is(scanErr, context.DeadlineExceeded) {
+				if clientOutputStarted {
+					emitStartedAbortFrames(&ir.StreamError{
+						Type:    errTypeDefault,
+						Code:    "upstream_stream_error",
+						Message: "Stream interrupted before completion",
+						Status:  http.StatusBadGateway,
+					})
+				} else if isSSECommitted() && options.WriteLocalTerminalError != nil {
+					_, _ = stream.Close(scanErr)
+					logAnthropicExchangeLossesDebug(exchange, requestID)
+					options.WriteLocalTerminalError(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Stream interrupted before completion")
+				}
+				return collector.Result(clientDisconnected), scanErr
 			}
+			if !isContentWritten() && !errors.Is(scanErr, sse.ErrFrameTooLarge) && options.PreOutputReadFailure != nil {
+				if foErr := options.PreOutputReadFailure(scanErr); foErr != nil {
+					return nil, foErr
+				}
+			}
+			deliverFailure(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream could not be read completely")
 			return collector.Result(clientDisconnected), scanErr
 		}
-		if !isContentWritten() && !errors.Is(scanErr, sse.ErrFrameTooLarge) && options.PreOutputReadFailure != nil {
-			if foErr := options.PreOutputReadFailure(scanErr); foErr != nil {
-				return nil, foErr
-			}
-		}
-		deliverFailure(http.StatusBadGateway, errTypeDefault, "upstream_stream_error", "Upstream stream could not be read completely")
-		return collector.Result(clientDisconnected), scanErr
 	}
 
 	closingFrames, closeErr := stream.Close(nil)
@@ -716,7 +736,10 @@ func ReadConvertedAnthropicStreaming(
 		}
 	}
 
-	return collector.Result(clientDisconnected), nil
+	if clientDisconnected {
+		return collector.Result(true), nil
+	}
+	return collector.Result(false), scanErr
 }
 
 // scanAnthropicSSEFrames scans body via sse.NewReaderLimit and invokes onFrame
@@ -859,7 +882,8 @@ func (c *convertedAnthropicUsageCollector) Observe(
 }
 
 // Result builds a detached Result snapshot carrying inclusive OpenAI Usage, a
-// detached NativeUsage copy, and the pre-conversion UpstreamResponseModel.
+// separate NativeUsage copy, and the pre-conversion UpstreamResponseModel.
+// Later collector updates do not mutate previously returned Result values.
 func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *Result {
 	out := c.identity
 	usageCopy := c.usage
@@ -872,8 +896,8 @@ func (c *convertedAnthropicUsageCollector) Result(clientDisconnect bool) *Result
 }
 
 // PartialResult returns c.Result(false) when positive token counters or a raw
-// upstream model declaration were observed prior to buffered failure, or nil
-// when no upstream response metadata arrived.
+// upstream model declaration were observed prior to buffered failure. Absent
+// usage and model observations return nil so unstarted failures record nothing.
 func (c *convertedAnthropicUsageCollector) PartialResult() *Result {
 	if c.usage == (upstream.TokenUsage{}) && c.models.Model() == "" {
 		return nil
@@ -883,7 +907,8 @@ func (c *convertedAnthropicUsageCollector) PartialResult() *Result {
 
 // inspectAnthropicSSEFrame scans eventHeader and raw JSON payload bytes via
 // jsontext to extract the effective event type, nested error details, and
-// stop_reason presence without map or gjson decoding.
+// stop_reason presence without map or gjson decoding. Empty or non-object
+// payloads retain the trimmed SSE eventHeader with empty error metadata.
 func inspectAnthropicSSEFrame(eventHeader string, payload []byte) convertedAnthropicFrameInfo {
 	out := convertedAnthropicFrameInfo{
 		eventType: strings.TrimSpace(eventHeader),
@@ -926,8 +951,9 @@ func inspectAnthropicSSEFrame(eventHeader string, payload []byte) convertedAnthr
 	return out
 }
 
-// parseAnthropicNestedErrorObject extracts type and message strings from a raw
-// Anthropic error JSON object via jsontext.
+// parseAnthropicNestedErrorObject extracts trimmed type and message strings
+// from a raw Anthropic error JSON object via jsontext. Empty, non-object, or
+// malformed values return empty strings for any unread fields.
 func parseAnthropicNestedErrorObject(raw jsontext.Value) (string, string) {
 	if len(raw) == 0 || raw.Kind() != '{' {
 		return "", ""
@@ -958,7 +984,8 @@ func parseAnthropicNestedErrorObject(raw jsontext.Value) (string, string) {
 }
 
 // parseAnthropicDeltaHasStopReason reports whether a raw message_delta.delta
-// JSON object contains a non-empty string stop_reason field.
+// JSON object contains a non-empty string stop_reason field. Empty slices,
+// non-object values, null stop reasons, or malformed tokens return false without error.
 func parseAnthropicDeltaHasStopReason(raw jsontext.Value) bool {
 	if len(raw) == 0 || raw.Kind() != '{' {
 		return false
@@ -988,7 +1015,9 @@ func parseAnthropicDeltaHasStopReason(raw jsontext.Value) bool {
 }
 
 // classifyConvertedAnthropicStreamFailure delegates to options.StreamFailure
-// when present or constructs a fallback HTTP 502 client failure otherwise.
+// when present and fills non-positive status, empty type, or empty message
+// defaults on non-failover results. Absent callbacks return HTTP 502 with
+// rawErrType or defaultErrType so unit callers still emit structured errors.
 func classifyConvertedAnthropicStreamFailure(
 	ctx context.Context,
 	options ConvertedAnthropicOutputOptions,
@@ -1025,8 +1054,10 @@ func classifyConvertedAnthropicStreamFailure(
 	}
 }
 
-// writeConvertedAnthropicUnstartedError writes a client error before content
-// starts, promoting to WriteLocalTerminalError when CommittedSSE is true.
+// writeConvertedAnthropicUnstartedError writes a client error before semantic
+// content starts, promoting to WriteLocalTerminalError when CommittedSSE is
+// true. When neither callback is installed on an unwritten writer, it encodes a
+// typed JSON error envelope directly via jsonv2.
 func writeConvertedAnthropicUnstartedError(
 	c *upstream.OutputContext,
 	options ConvertedAnthropicOutputOptions,
@@ -1048,7 +1079,7 @@ func writeConvertedAnthropicUnstartedError(
 			Code    string `json:"code,omitzero"` // optional machine-readable error code
 			Message string `json:"message"`       // client-facing error message
 		}
-		// fallbackErrorEnvelope wraps fallbackErrorDetail under top-level "error".
+		// fallbackErrorEnvelope wraps fallbackErrorDetail under the top-level OpenAI JSON "error" key.
 		type fallbackErrorEnvelope struct {
 			Error fallbackErrorDetail `json:"error"` // top-level OpenAI error envelope
 		}
@@ -1065,8 +1096,9 @@ func writeConvertedAnthropicUnstartedError(
 	}
 }
 
-// anthropicResponseRequestID returns x-request-id from headers or falls back to
-// Bedrock's x-amzn-requestid correlation header when x-request-id is empty.
+// anthropicResponseRequestID returns trimmed x-request-id from headers or falls
+// back to Bedrock's x-amzn-requestid correlation header when x-request-id is
+// absent. Nil header maps return an empty string.
 func anthropicResponseRequestID(headers http.Header) string {
 	if headers == nil {
 		return ""
@@ -1077,8 +1109,9 @@ func anthropicResponseRequestID(headers http.Header) string {
 	return strings.TrimSpace(headers.Get("x-amzn-requestid"))
 }
 
-// readAnthropicStreamInterval invokes fn when non-nil and clamps negative
-// durations to zero.
+// readAnthropicStreamInterval invokes fn when non-nil and returns positive idle
+// timeout durations for SSE frame polling. Nil callbacks or non-positive
+// durations return zero so scanAnthropicSSEFrames runs synchronously without timers.
 func readAnthropicStreamInterval(fn func() time.Duration) time.Duration {
 	if fn == nil {
 		return 0
@@ -1089,8 +1122,9 @@ func readAnthropicStreamInterval(fn func() time.Duration) time.Duration {
 	return 0
 }
 
-// defaultAnthropicConvertedErrorType returns configured when non-empty and
-// otherwise defaults to "server_error" for OpenAI client protocols.
+// defaultAnthropicConvertedErrorType returns trimmed configured when non-empty
+// for client error envelopes. Blank or whitespace-only configuration defaults
+// to "server_error" across OpenAI Responses and Chat Completions client protocols.
 func defaultAnthropicConvertedErrorType(configured string, _ convert.RequestInfo) string {
 	if trimmed := strings.TrimSpace(configured); trimmed != "" {
 		return trimmed
@@ -1098,8 +1132,9 @@ func defaultAnthropicConvertedErrorType(configured string, _ convert.RequestInfo
 	return "server_error"
 }
 
-// warnConvertedAnthropic routes structured warnings to customWarn when provided
-// or falls back to the shared zap logger otherwise.
+// warnConvertedAnthropic routes structured reader warnings to customWarn when
+// provided by caller options. Nil callbacks fall back to logging.L().Warn so
+// unexpected stream anomalies still surface in gateway logs.
 func warnConvertedAnthropic(customWarn func(string, ...zap.Field), msg string, fields ...zap.Field) {
 	if customWarn != nil {
 		customWarn(msg, fields...)
@@ -1109,7 +1144,8 @@ func warnConvertedAnthropic(customWarn func(string, ...zap.Field), msg string, f
 }
 
 // logAnthropicExchangeLossesDebug logs total and per-kind IR conversion Loss
-// counts at debug level after response conversion completes.
+// counts at debug level after response conversion completes. Nil exchanges or
+// zero recorded losses return immediately without allocating a summary map.
 func logAnthropicExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 	if exchange == nil {
 		return

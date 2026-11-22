@@ -15,8 +15,16 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
+
+// trailingErrReader delivers data completely before returning trailingErr on
+// the next Read so tests can simulate post-message_stop socket resets.
+type trailingErrReader struct {
+	data        *strings.Reader // initial valid SSE payload bytes
+	trailingErr error           // non-EOF error returned after data drains
+}
 
 // anthropicConvertedTestSink captures committed headers, status, regular event
 // writes, untimed raw terminal writes, and optional simulated disconnect errors.
@@ -28,6 +36,21 @@ type anthropicConvertedTestSink struct {
 	buf             bytes.Buffer // concatenated output bytes accepted by Emit
 	rawTerminals    [][]byte     // terminal SSE frames delivered via WriteRawTerminalSSE
 }
+
+// Read serves remaining bytes from r.data and returns r.trailingErr once empty.
+func (r *trailingErrReader) Read(p []byte) (int, error) {
+	n, err := r.data.Read(p)
+	if n > 0 {
+		return n, nil
+	}
+	if errors.Is(err, io.EOF) && r.trailingErr != nil {
+		return 0, r.trailingErr
+	}
+	return 0, err
+}
+
+// Close satisfies io.ReadCloser as a no-op for in-memory test readers.
+func (*trailingErrReader) Close() error { return nil }
 
 // Begin records the committed HTTP status and clones response headers onto s.
 func (s *anthropicConvertedTestSink) Begin(head upstream.OutputHead) error {
@@ -330,5 +353,106 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 		require.Equal(t, "*** Begin Patch", gjson.GetBytes(sink.buf.Bytes(), "output.0.input").String())
 		require.Equal(t, 20, res.NativeUsage.CacheCreation5mTokens, "OverrideCache 5m must reclassify 1h billing buckets")
 		require.Zero(t, res.NativeUsage.CacheCreation1hTokens)
+	})
+
+	t.Run("trailing_reset_after_message_stop_or_stop_reason_omits_duplicate_error_frame", func(t *testing.T) {
+		completeSSE := "event: message_start\n" +
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_tail_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":14,\"output_tokens\":0}}}\n\n" +
+			"event: content_block_start\n" +
+			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+			"event: content_block_delta\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"finished\"}}\n\n" +
+			"event: content_block_stop\n" +
+			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+			"event: message_delta\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n" +
+			"event: message_stop\n" +
+			"data: {\"type\":\"message_stop\"}\n\n"
+
+		sink := &anthropicConvertedTestSink{}
+		outCtx := upstream.NewDeferredOutputContext(sink)
+		ex := newTestResponsesToAnthropicExchange(t, []byte(`{"model":"gpt-5","stream":true,"input":"hi"}`))
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body: &trailingErrReader{
+				data:        strings.NewReader(completeSSE),
+				trailingErr: io.ErrUnexpectedEOF,
+			},
+		}
+
+		localTerminals := 0
+		res, err := ReadConvertedAnthropicStreaming(
+			context.Background(),
+			resp,
+			outCtx,
+			ex,
+			ConvertedAnthropicOutputOptions{
+				DefaultErrorType: "server_error",
+				WriteLocalTerminalError: func(int, string, string, string) {
+					localTerminals++
+				},
+				WriteRawTerminalSSE: func(data []byte) bool {
+					sink.rawTerminals = append(sink.rawTerminals, bytes.Clone(data))
+					return true
+				},
+			},
+			"gpt-5",
+			"claude-sonnet-4-6",
+			"claude-sonnet-4-6",
+			nil,
+			time.Now(),
+		)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.NotNil(t, res)
+		require.Zero(t, localTerminals, "completed stream must not emit WriteLocalTerminalError on trailing reset")
+		require.Empty(t, sink.rawTerminals, "completed stream must not emit extra terminal error frames")
+		require.NotContains(t, sink.buf.String(), "response.failed")
+
+		// Parse all emitted client SSE frames and confirm response.completed is the final event.
+		var frames []sse.Frame
+		sc := sse.NewReader(bytes.NewReader(sink.buf.Bytes()))
+		for sc.Scan() {
+			f := sc.Frame()
+			frames = append(frames, sse.Frame{Event: f.Event, Data: bytes.Clone(f.Data)})
+		}
+		require.NoError(t, sc.Err())
+		require.NotEmpty(t, frames)
+		require.Equal(t, "response.completed", frames[len(frames)-1].Event)
+
+		// Verify stop_reason arrival before a missing message_stop also finalizes response.completed cleanly.
+		stopReasonOnlySSE := strings.TrimSuffix(completeSSE, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		sink2 := &anthropicConvertedTestSink{}
+		outCtx2 := upstream.NewDeferredOutputContext(sink2)
+		ex2 := newTestResponsesToAnthropicExchange(t, []byte(`{"model":"gpt-5","stream":true,"input":"hi"}`))
+		resp2 := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body: &trailingErrReader{
+				data:        strings.NewReader(stopReasonOnlySSE),
+				trailingErr: io.ErrUnexpectedEOF,
+			},
+		}
+		res2, err2 := ReadConvertedAnthropicStreaming(
+			context.Background(),
+			resp2,
+			outCtx2,
+			ex2,
+			ConvertedAnthropicOutputOptions{
+				DefaultErrorType: "server_error",
+				WriteLocalTerminalError: func(int, string, string, string) {
+					t.Fatal("WriteLocalTerminalError must not fire when stop_reason and block closures completed")
+				},
+			},
+			"gpt-5",
+			"claude-sonnet-4-6",
+			"claude-sonnet-4-6",
+			nil,
+			time.Now(),
+		)
+		require.ErrorIs(t, err2, io.ErrUnexpectedEOF)
+		require.NotNil(t, res2)
+		require.Contains(t, sink2.buf.String(), "event: response.completed")
+		require.NotContains(t, sink2.buf.String(), "response.failed")
 	})
 }

@@ -234,7 +234,8 @@ func (p *openAINativeAnthropicAdapter) OutputOptions() forward.AnthropicOutputOp
 }
 
 // IRConvertedAnthropicPorts returns p and true when UseIRConversion is enabled
-// for this converted Chat or Responses attempt; otherwise it returns nil and false.
+// for this converted Chat or Responses attempt. Nil or disabled adapters return
+// nil and false so legacy Anthropic conversion paths stay active.
 func (p *openAINativeAnthropicAdapter) IRConvertedAnthropicPorts() (forward.ConvertedAnthropicPorts, bool) {
 	if p == nil || !p.enabled {
 		return nil, false
@@ -244,7 +245,8 @@ func (p *openAINativeAnthropicAdapter) IRConvertedAnthropicPorts() (forward.Conv
 
 // ResolveAnthropicDialect resolves catalog model attributes and execution rules
 // from raw client bytes and builds the target Anthropic Messages convert.Dialect
-// alongside passback signature mode.
+// alongside passback mode. Nil contexts fall back to p.c.Request.Context() or
+// context.Background(), and successful lookups publish p.provider.Capabilities.
 func (p *openAINativeAnthropicAdapter) ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (convert.Dialect, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -267,6 +269,8 @@ func (*openAINativeAnthropicAdapter) ConversionRuntime() convert.Runtime {
 
 // SourceError writes a client-protocol rejection on p.c, promoting to an
 // untimed terminal SSE error when waiting heartbeats already committed 200 SSE.
+// Uncommitted responses mark semantic commitment before writing JSON, and nil
+// Gin contexts return immediately without side effects.
 func (p *openAINativeAnthropicAdapter) SourceError(source protocol.ProtocolID, status int, kind, message string) {
 	if p.c == nil {
 		return
@@ -296,20 +300,23 @@ func (p *openAINativeAnthropicAdapter) SourceError(source protocol.ProtocolID, s
 	}
 }
 
-// Mimic returns body unchanged on OpenAI-compatible Anthropic endpoints, which
-// authenticate via protocol API keys rather than Claude Code OAuth sessions.
+// Mimic returns body unchanged on OpenAI-compatible Anthropic endpoints because
+// compatible targets authenticate via protocol API keys rather than Claude Code
+// OAuth sessions. Callers still pass the returned slice into CacheLimit.
 func (*openAINativeAnthropicAdapter) Mimic(_ context.Context, body []byte, _ json.RawMessage, _ string) []byte {
 	return body
 }
 
 // BuildConvertedNative constructs an authenticated Anthropic Messages HTTP
 // request and returns both the request and its adopted sanitized wire body.
+// Attribute or header-policy errors return before SendNative is invoked.
 func (p *openAINativeAnthropicAdapter) BuildConvertedNative(ctx context.Context, body []byte, key, url string) (*http.Request, []byte, error) {
 	return p.s.Requests.BuildAnthropic(ctx, p.c, p.provider, body, key, url)
 }
 
 // IsSignatureError reports whether captured HTTP 400 bytes match an Anthropic
-// thinking-block signature validation failure eligible for lossless stripping retry.
+// thinking-block signature validation failure eligible for lossless stripping
+// retry. Non-empty matcher diagnostics are logged under service.gateway.
 func (*openAINativeAnthropicAdapter) IsSignatureError(_ context.Context, body []byte) bool {
 	matched, diagnostic := anthropic.IsThinkingBlockSignatureError(upstream.ExtractErrorMessage(body))
 	if diagnostic != "" {
@@ -319,7 +326,9 @@ func (*openAINativeAnthropicAdapter) IsSignatureError(_ context.Context, body []
 }
 
 // ObserveSignatureRetry records an Ops signature_error event on p.c before
-// ForwardConvertedAnthropic re-dispatches the stripped-signature retry.
+// ForwardConvertedAnthropic re-dispatches the stripped-signature retry. Nil Gin
+// contexts or providers return without recording telemetry, and body excerpts
+// obey LogUpstreamErrorBodyMaxBytes when body logging is enabled.
 func (p *openAINativeAnthropicAdapter) ObserveSignatureRetry(resp *http.Response, body []byte, msg string) {
 	if p.c == nil || p.provider == nil {
 		return
@@ -352,6 +361,7 @@ func (p *openAINativeAnthropicAdapter) ObserveSignatureRetry(resp *http.Response
 
 // ConvertedOutputOptions binds merged Anthropic conversion readers and
 // single-pass stream failure classification to this attempt's HTTP context.
+// Callers keep p.c, p.provider, and resp alive until reading completes.
 func (p *openAINativeAnthropicAdapter) ConvertedOutputOptions(
 	resp *http.Response,
 	source protocol.ProtocolID,

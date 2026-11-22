@@ -29,19 +29,19 @@ import (
 // ConvertedAnthropicPorts to verify carrier dispatch, phase order, and HTTP 400
 // signature-stripping retries in unit tests.
 type fakeConvertedAnthropicPorts struct {
-	irEnabled     bool                // whether IRConvertedAnthropicPorts returns true
-	profile       MessagesProfile     // provider profile snapshot
-	upstreamModel string              // mapped upstream model returned by UpstreamModel
-	dialect       convert.Dialect     // target dialect returned by ResolveAnthropicDialect
-	passback      bool                // whether passback signature stripping applies
-	force1h       bool                // whether CacheTTL rewrites ephemeral markers to 1h
-	responses     []*http.Response    // HTTP responses returned sequentially by SendNative
-	phases        []string            // chronological preparation and send phase labels
-	sentBodies    [][]byte            // outbound Messages request bodies passed to SendNative
-	sigRetries    int                 // count of ObserveSignatureRetry invocations
-	errSource     protocol.ProtocolID // client source passed to SourceError
-	errStatus     int                 // HTTP status passed to SourceError
-	sink          anthropicConvertedTestSink
+	irEnabled     bool                       // whether IRConvertedAnthropicPorts returns true
+	profile       MessagesProfile            // provider profile snapshot
+	upstreamModel string                     // mapped upstream model returned by UpstreamModel
+	dialect       convert.Dialect            // target dialect returned by ResolveAnthropicDialect
+	passback      bool                       // whether passback signature stripping applies
+	force1h       bool                       // whether CacheTTL rewrites ephemeral markers to 1h
+	responses     []*http.Response           // HTTP responses returned sequentially by SendNative
+	phases        []string                   // chronological preparation and send phase labels
+	sentBodies    [][]byte                   // outbound Messages request bodies passed to SendNative
+	sigRetries    int                        // count of ObserveSignatureRetry invocations
+	errSource     protocol.ProtocolID        // client source passed to SourceError
+	errStatus     int                        // HTTP status passed to SourceError
+	sink          anthropicConvertedTestSink // recorded output sink bytes and status
 }
 
 // IRConvertedAnthropicPorts returns f and true when f.irEnabled is active.
@@ -252,12 +252,12 @@ func (*fakeConvertedAnthropicPorts) AdaptResponsesTools(body []byte) ([]byte, br
 	return forwardcore.AdaptResponsesClientToolsForAnthropic(body)
 }
 
-// ResponsesToAnthropic delegates legacy Responses-to-Anthropic conversion to protocol/bridge.
+// ResponsesToAnthropic delegates legacy Responses request conversion to bridge.ResponsesToAnthropicRequest.
 func (*fakeConvertedAnthropicPorts) ResponsesToAnthropic(r *protocolopenai.ResponsesRequest) (*protocolanthropic.AnthropicRequest, error) {
 	return bridge.ResponsesToAnthropicRequest(r)
 }
 
-// ChatToResponses delegates legacy Chat-to-Responses conversion to protocol/bridge.
+// ChatToResponses delegates legacy Chat request conversion to bridge.ChatCompletionsToResponses.
 func (*fakeConvertedAnthropicPorts) ChatToResponses(r *protocolopenai.ChatCompletionsRequest) (*protocolopenai.ResponsesRequest, error) {
 	return bridge.ChatCompletionsToResponses(r, forwardcore.ConversionOptionsForModel(r.Model))
 }
