@@ -119,7 +119,8 @@ func (s *Stream) Losses() []ir.Loss {
 }
 
 // processEvents runs token tagging, tool raising, carrier sealing, summary
-// observation, and client frame encoding across events.
+// observation, and client frame encoding across events in arrival order. Empty
+// event slices return (nil, nil), and incurred losses accumulate on s.losses.
 func (s *Stream) processEvents(events []ir.Event) ([]sse.Frame, error) {
 	if len(events) == 0 {
 		return nil, nil

@@ -335,7 +335,9 @@ func (d *StreamDecoder) captureEnvelopeMeta(resp wireResponse) {
 	}
 }
 
-// ensureStarted emits the unique leading EventResponseStart when not yet started.
+// ensureStarted emits the unique leading EventResponseStart populated with
+// captured response metadata when d.seq has not yet started. Subsequent calls
+// return nil without emitting duplicate response-start events.
 func (d *StreamDecoder) ensureStarted() []ir.Event {
 	if d.seq.Started() {
 		return nil
@@ -529,8 +531,9 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 	}
 }
 
-// ensureItemSlotStarted pushes EventPartStart to ir.Sequencer once for a
-// non-message reasoning or tool_call slot.
+// ensureItemSlotStarted starts the response stream if needed, assigns a
+// Sequencer slot key, and pushes EventPartStart once for a non-message
+// reasoning, tool_call, or opaque slot. Already-started or closed slots return nil.
 func (d *StreamDecoder) ensureItemSlotStarted(slot *streamOutputItemSlot) []ir.Event {
 	if slot.started || slot.closed {
 		return nil
@@ -698,8 +701,9 @@ func (d *StreamDecoder) getOrCreateContentSlot(slot *streamOutputItemSlot, cIdx 
 	return cs
 }
 
-// ensureContentSlotStarted allocates a Sequencer slot and pushes EventPartStart
-// once for a message content block.
+// ensureContentSlotStarted starts the response stream if needed, allocates a
+// Sequencer slot key, and pushes EventPartStart once for a message content
+// block. Already-started or closed content slots return nil without emitting events.
 func (d *StreamDecoder) ensureContentSlotStarted(cs *streamContentSlot) []ir.Event {
 	if cs.started || cs.closed {
 		return nil
@@ -721,7 +725,10 @@ func (d *StreamDecoder) ensureContentSlotStarted(cs *streamContentSlot) []ir.Eve
 	return out
 }
 
-// handleContentDelta appends a text or refusal delta fragment to its content slot.
+// handleContentDelta appends a text or refusal delta fragment to its target
+// message content_index slot and routes EventPartDelta through Sequencer.
+// Empty deltas ensure stream startup without opening empty content blocks, and
+// non-message output_index collisions return an error.
 func (d *StreamDecoder) handleContentDelta(ev wireStreamEvent, kind ir.PartKind) ([]ir.Event, error) {
 	if ev.Delta == nil || *ev.Delta == "" {
 		return d.ensureStarted(), nil
@@ -752,7 +759,9 @@ func (d *StreamDecoder) handleContentDelta(ev wireStreamEvent, kind ir.PartKind)
 	return out, nil
 }
 
-// handleContentTextDone reconciles unstreamed suffix text on output_text.done or refusal.done.
+// handleContentTextDone reconciles any unstreamed suffix on output_text.done
+// or refusal.done guarded by strings.HasPrefix without closing the content
+// slot. Non-message output_index targets return an error, and closed slots return nil.
 func (d *StreamDecoder) handleContentTextDone(ev wireStreamEvent, kind ir.PartKind) ([]ir.Event, error) {
 	finalPtr := ev.Text
 	wireType := "output_text"
@@ -791,7 +800,9 @@ func (d *StreamDecoder) handleContentTextDone(ev wireStreamEvent, kind ir.PartKi
 	return out, nil
 }
 
-// handleContentPartDone closes a message content_index slot with its final Part snapshot.
+// handleContentPartDone parses the final content_part.done snapshot and closes
+// the targeted message content_index slot. Malformed part JSON or non-message
+// output_index targets return an error before mutating Sequencer state.
 func (d *StreamDecoder) handleContentPartDone(ev wireStreamEvent) ([]ir.Event, error) {
 	var pb parsedResponseBlock
 	wireType := "output_text"
@@ -892,7 +903,9 @@ func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs
 	return out
 }
 
-// handleReasoningDelta streams incremental reasoning summary or raw text fragments.
+// handleReasoningDelta opens or reuses the reasoning slot at ev.OutputIndex
+// and routes non-empty summary or raw reasoning text deltas into Sequencer.
+// Targeting an output_index bound to a non-reasoning item type returns an error.
 func (d *StreamDecoder) handleReasoningDelta(ev wireStreamEvent, summary bool) ([]ir.Event, error) {
 	outIdx := derefIndex(ev.OutputIndex)
 	slot := d.getOrCreateItemSlot(outIdx, "reasoning")
@@ -916,7 +929,9 @@ func (d *StreamDecoder) handleReasoningDelta(ev wireStreamEvent, summary bool) (
 	return out, nil
 }
 
-// handleReasoningSegmentDone flushes any unstreamed text on single-segment *.done events.
+// handleReasoningSegmentDone flushes unstreamed reasoning text on segment index
+// 0 when an upstream skips reasoning deltas and sends *.done directly.
+// Non-reasoning output_index collisions return an error without mutating Sequencer.
 func (d *StreamDecoder) handleReasoningSegmentDone(ev wireStreamEvent, summary bool) ([]ir.Event, error) {
 	outIdx := derefIndex(ev.OutputIndex)
 	slot := d.getOrCreateItemSlot(outIdx, "reasoning")
@@ -944,7 +959,9 @@ func (d *StreamDecoder) handleReasoningSegmentDone(ev wireStreamEvent, summary b
 	return out, nil
 }
 
-// handleToolArgumentsDelta streams incremental function_call or custom_tool_call argument fragments into Sequencer.
+// handleToolArgumentsDelta opens or reuses the function_call or custom_tool_call
+// slot at ev.OutputIndex and streams non-empty argument fragments into
+// Sequencer. Incompatible item types on the targeted output_index return an error.
 func (d *StreamDecoder) handleToolArgumentsDelta(ev wireStreamEvent, defaultItemType string) ([]ir.Event, error) {
 	outIdx := derefIndex(ev.OutputIndex)
 	slot := d.getOrCreateItemSlot(outIdx, defaultItemType)
@@ -965,7 +982,9 @@ func (d *StreamDecoder) handleToolArgumentsDelta(ev wireStreamEvent, defaultItem
 	return out, nil
 }
 
-// handleToolArgumentsDone flushes any unstreamed argument suffix on *_arguments.done or *_input.done.
+// handleToolArgumentsDone reconciles any unstreamed argument suffix on
+// *_arguments.done or *_input.done guarded by strings.HasPrefix before item
+// closure. Incompatible item types or malformed JSON string escapes return an error.
 func (d *StreamDecoder) handleToolArgumentsDone(ev wireStreamEvent, evType string) ([]ir.Event, error) {
 	defaultType := "function_call"
 	if strings.Contains(evType, "custom_tool_call") {
@@ -1002,8 +1021,9 @@ func (d *StreamDecoder) handleToolArgumentsDone(ev wireStreamEvent, evType strin
 	return out, nil
 }
 
-// handleOutputItemDone finalizes an output item from response.output_item.done,
-// synthesizing missing start/delta steps when an upstream skipped output_item.added.
+// handleOutputItemDone parses response.output_item.done and delegates final
+// slot completion or one-shot synthesis to completeItemFromSnapshot. Malformed
+// item JSON or missing item.type discriminators return an error.
 func (d *StreamDecoder) handleOutputItemDone(ev wireStreamEvent) ([]ir.Event, error) {
 	rawItem := bytes.TrimSpace(ev.Item)
 	var item wireResponseOutputItem

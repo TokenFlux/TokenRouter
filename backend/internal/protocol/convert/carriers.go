@@ -462,8 +462,10 @@ func sealResponseCarriers(
 	return nil
 }
 
-// sealEvents records tool-call bindings into s.calls and wraps completed
-// reasoning parts on EventPartEnd into trc1 carrier envelopes.
+// sealEvents synthesizes missing client call_ids at EventPartStart when CallMemory
+// is configured, records upstream CallBindings on EventPartEnd, and seals
+// cross-protocol reasoning tokens into trc1 carrier envelopes. Hosted tool calls
+// and events without Part snapshots are skipped without recording bindings.
 func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) error {
 	for i := range events {
 		ev := &events[i]

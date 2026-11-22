@@ -65,7 +65,7 @@ type Exchange struct {
 	info         RequestInfo   // pre-stripping client request metadata
 
 	// reqOnce initializes upstreamBytes, upstreamErr, and toolMap at most once
-	// during prepareUpstreamRequest, while mu guards appending response or buffer
+	// during ensureUpstreamPrepared, while mu guards appending response or buffer
 	// loss records onto recordedLosses after initial request preparation finishes.
 	reqOnce        sync.Once  // ensures UpstreamRequest encodes at most once
 	upstreamBytes  []byte     // cached deterministic upstream request JSON bytes
@@ -251,7 +251,9 @@ func (x *Exchange) Buffer() *Buffer {
 }
 
 // ensureUpstreamPrepared executes x's request IR transformation and upstream
-// encoding pipeline once.
+// encoding pipeline at most once on a detached clone of origReq. Cached
+// upstreamBytes, upstreamErr, toolMap, and initial recordedLosses persist for
+// all subsequent UpstreamRequest, Response, Stream, Buffer, and Losses calls.
 func (x *Exchange) ensureUpstreamPrepared() {
 	x.reqOnce.Do(func() {
 		work := x.origReq.Clone()

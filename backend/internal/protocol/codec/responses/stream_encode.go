@@ -290,7 +290,9 @@ func (e *StreamEncoder) appendEvent(frames *[]sse.Frame, evType string, payload 
 	return nil
 }
 
-// initEnvelopeMeta locks response ID, created_at, model, and initial service_tier once.
+// initEnvelopeMeta locks response ID, created_at, presented model, and initial
+// service_tier once from meta and view.Runtime defaults. Repeated calls after id
+// has been assigned return immediately without overwriting established fields.
 func (e *StreamEncoder) initEnvelopeMeta(meta *ir.ResponseMeta) {
 	if e.id != "" {
 		return
@@ -352,7 +354,10 @@ func (e *StreamEncoder) buildEnvelope(
 	}
 }
 
-// ensureStarted emits response.created and response.in_progress once at stream start.
+// ensureStarted initializes response envelope metadata from meta and emits
+// response.created followed by response.in_progress once at stream start.
+// Subsequent calls preserve the established envelope and adopt a non-empty
+// meta.ServiceTier only when serviceTier is still unset.
 func (e *StreamEncoder) ensureStarted(meta *ir.ResponseMeta, frames *[]sse.Frame) error {
 	if e.started {
 		if meta != nil && meta.ServiceTier != "" && e.serviceTier == "" {
@@ -379,7 +384,10 @@ func (e *StreamEncoder) ensureStarted(meta *ir.ResponseMeta, frames *[]sse.Frame
 	}, false, false)
 }
 
-// closeOpenMessage emits response.output_item.done for an open assistant message item.
+// closeOpenMessage emits response.output_item.done for an active assistant
+// message item, records the completed item in completedOutputs, and resets
+// open message tracking fields. Calls when no assistant message item is open
+// return nil without emitting frames.
 func (e *StreamEncoder) closeOpenMessage(frames *[]sse.Frame) error {
 	if !e.openMsgActive {
 		return nil
@@ -417,7 +425,11 @@ func (e *StreamEncoder) closeOpenMessage(frames *[]sse.Frame) error {
 	return nil
 }
 
-// handlePartStart opens the SSE item or content_part lifecycle for ev.Part.
+// handlePartStart opens the Responses SSE output_item or content_part lifecycle
+// for ev.Part, reusing an open assistant message across adjacent text and
+// refusal parts unless explicit Part.IDs differ. Reasoning, callable tool, and
+// same-origin opaque parts first close any open message item, whereas hosted
+// tools and foreign opaque parts mark openSkipped without emitting frames.
 func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error {
 	if ev.Part == nil {
 		return nil
@@ -644,7 +656,10 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 	}
 }
 
-// handlePartDelta emits incremental text, refusal, reasoning, or tool argument deltas.
+// handlePartDelta emits incremental output_text, refusal, reasoning summary, or
+// tool argument deltas for the active part. Nil deltas, empty fragments, skipped
+// parts, and client tool_search calls (which deliver structured JSON arguments
+// on output_item.done) return nil without emitting frames.
 func (e *StreamEncoder) handlePartDelta(ev ir.Event, frames *[]sse.Frame) error {
 	if ev.Delta == nil || e.openSkipped {
 		return nil
@@ -690,7 +705,10 @@ func (e *StreamEncoder) emitContentDelta(text string, frames *[]sse.Frame) error
 	}, true, false)
 }
 
-// emitReasoningDelta opens summary_index 0 if needed and emits reasoning_summary_text.delta.
+// emitReasoningDelta lazily opens summary_index 0 via
+// response.reasoning_summary_part.added on the first non-empty fragment and
+// appends a response.reasoning_summary_text.delta frame. Summary-less reasoning
+// items that never invoke emitReasoningDelta omit summary_part wrappers.
 func (e *StreamEncoder) emitReasoningDelta(text string, frames *[]sse.Frame) error {
 	if !e.summaryPartOpen {
 		if err := e.appendEvent(frames, "response.reasoning_summary_part.added", wireSummaryPartEventWrite{
@@ -992,8 +1010,10 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 	}
 }
 
-// handleResponseEnd closes any open message item and emits response.completed,
-// response.incomplete, or response.failed with Terminal=true.
+// handleResponseEnd closes any open assistant message item before emitting the
+// terminal response.completed, response.incomplete, or response.failed frame
+// with Terminal=true. Marking terminated prevents any subsequent Encode calls
+// from emitting trailing SSE frames.
 func (e *StreamEncoder) handleResponseEnd(ev ir.Event, frames *[]sse.Frame) error {
 	if err := e.closeOpenMessage(frames); err != nil {
 		return err
@@ -1016,8 +1036,10 @@ func (e *StreamEncoder) handleResponseEnd(ev ir.Event, frames *[]sse.Frame) erro
 	}, false, true)
 }
 
-// handleStreamError closes all open nested summary, content, and item lifecycles
-// and emits a synthetic response.failed frame with Terminal=true.
+// handleStreamError initializes fallback envelope metadata when no event has
+// started, closes all open summary, content, and output_item lifecycles, and
+// emits a terminal response.failed frame with Terminal=true. Marking terminated
+// causes any subsequent Encode calls to return nil slices immediately.
 func (e *StreamEncoder) handleStreamError(se *ir.StreamError, frames *[]sse.Frame) error {
 	e.initEnvelopeMeta(nil)
 	if err := e.closeOpenLifecyclesForAbort(frames); err != nil {

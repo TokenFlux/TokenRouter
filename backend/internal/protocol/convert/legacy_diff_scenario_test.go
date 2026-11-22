@@ -37,9 +37,9 @@ import (
 // accumulated ResponseEssence, Finish, client-visible Usage, and per-frame
 // Semantic/Terminal flag sequences, billing usage comparisons enforce strictly
 // zero TokenUsage divergence against legacy accumulators, tool-name comparisons
-// emit a deterministic golden report, and every recorded difference must belong
-// to categories D1 through D10 in testkit/testdata/diff_ledger.json with
-// programmatic per-category acceptance checks and zero uncategorized diffs.
+// emit a deterministic golden report, and every difference must belong either to
+// categories D1 through D10 in testkit/testdata/diff_ledger.json or to an
+// explicit P1..P7 pending-confirmation item with zero uncategorized diffs.
 
 const (
 	// stage1LedgerScope and diffLedgerTestdataDir locate the Stage 1 slice inside
@@ -54,6 +54,34 @@ const (
 	refOpenAIChatSpec      = "https://platform.openai.com/docs/api-reference/chat"      // OpenAI Chat Completions API specification
 	refAnthropicSpec       = "https://docs.anthropic.com/en/api/messages"               // Anthropic Messages API specification
 )
+
+// expectedStage1PendingIDs enumerates the exact P1..P7 pending-confirmation
+// identifiers documented at the end of protocol-conversion-ir-refactor.md.
+var expectedStage1PendingIDs = []string{
+	"P1_document_input",
+	"P1_image_input",
+	"P2_stop_sequence",
+	"P2_structured_output",
+	"P3_tool_result_error",
+	"P3_tool_result_image",
+	"P4_codex_pi_controls_and_roles",
+	"P4_developer_role",
+	"P4_multiblock_text",
+	"P4_prompt_cache_key",
+	"P4_service_tier_and_multiblock",
+	"P4_store_false",
+	"P5_disabled_thinking_effort_none",
+	"P5_history_none_drops_plaintext_reasoning",
+	"P6_chat_responses_quirks",
+	"P6_refusal_request",
+	"P6_refusal_stream",
+	"P6_stream_client_tools",
+	"P6_stream_hosted_search_opaque",
+	"P7_messages_chat_live_tool_deltas",
+	"P7_messages_chat_plain_signature_delta",
+	"P7_responses_chat_sequential_item_closure",
+	"P7_responses_messages_redacted_carrier_item",
+}
 
 // deterministicBridgeRuntime supplies repeatable timestamps and pseudo-random
 // bytes to legacy bridge stream converters during differential runs.
@@ -144,10 +172,11 @@ type toolNameDiffReport struct {
 }
 
 // ledgerAccumulator collects deduplicated Stage 1 DiffLedgerEntry records and
-// tracks seen keys so repeated classifications on one fixture never duplicate.
+// section 6.2.4 item-3 pending-confirmation group identifiers across subtests.
 type ledgerAccumulator struct {
 	entries []testkit.DiffLedgerEntry // collected Stage 1 ledger entries
 	seen    map[string]bool           // deduplication set keyed by category|route|dir|fixture
+	pending map[string]bool           // observed P1..P7 pending-confirmation IDs
 }
 
 // toolDiffInput pairs a fixture identifier with its raw Responses JSON request bytes.
@@ -169,35 +198,41 @@ type nativeReplaySpec struct {
 	dialects []nativeDialectCheck // dialect variants exercised by PrepareNativeReplay
 }
 
-// streamFlagAlignmentPlan records the exact verified D1, D3, D6, or P6 causes
-// authorized to align frame sequences on one stream evaluation.
+// streamFlagAlignmentPlan records the exact verified D3 ledger causes and
+// documented P6/P7 pending-confirmation causes authorized to align frame
+// sequences on one stream evaluation.
 type streamFlagAlignmentPlan struct {
-	d1InterleavedItems     bool // D1: ir.Sequencer serializes interleaved output_index items
-	d1LiveToolInputDeltas  bool // D1: convert streams tool_use input_json_delta chunks live vs legacy EOF join
-	d3FlagBug              bool // D3: legacy CompatOutputMeaning misflagged frames or emitted trailing [DONE]
-	d3LifecycleViolation   bool // D3: legacy stream violated structural ValidateStreamGrammar rules
-	d3AbnormalMissingError bool // D3: legacy swallowed upstream fault into normal completion
-	d3IncludeUsage         bool // D3: legacy emitted unsolicited usage chunk when include_usage=false
-	d3MissingInProgress    bool // D3: legacy omitted OpenAI Responses response.in_progress frame
-	d3IncompleteLabel      bool // D3: legacy emitted response.completed instead of response.incomplete
-	d3EmptyToolArgs        bool // D3: legacy left zero-argument function call as non-JSON "" instead of "{}"
-	d3CustomToolUnwrap     bool // D3: raiseTools unwraps custom_tool_call input into a single delta at closure
-	d6PlainSignatureDelta  bool // D6: convert emits trc1:plain signature_delta frame ahead of thinking stop
-	p6RefusalStream        bool // P6: single-hop refusal stream content preserved vs legacy omission
-	p6StreamSearchTool     bool // P6: cross-protocol tool_search_call lowered vs legacy omission
-	p6HostedSearchOpaque   bool // P6: foreign hosted web_search_call dropped as OpaqueItem
-	p6ChatResponsesQuirks  bool // P6: one-shot response.output_item.done text recovered on chat_to_responses
+	d3FlagBug                    bool // D3: legacy CompatOutputMeaning misflagged frames or emitted trailing [DONE]
+	d3AbnormalLifecycle          bool // D3: legacy fault stream violated structural ValidateStreamGrammar rules
+	d3AbnormalMissingError       bool // D3: legacy swallowed upstream fault into normal completion
+	d3SummaryPartLifecycle       bool // D3: legacy omitted reasoning_summary_part.added/done wrappers
+	d3UnannouncedServerToolDelta bool // D3: legacy emitted function_call_arguments.delta for unannounced server_tool_use
+	d3CustomToolWrap             bool // D3: convert wraps raw custom_tool_call text chunks into one JSON delta
+	d3QuirkOneShotItem           bool // D3: convert recovers missing message.id and unannounced output_item.done text
+	d3IncludeUsage               bool // D3: legacy emitted unsolicited usage chunk when include_usage=false
+	d3MissingInProgress          bool // D3: legacy omitted OpenAI Responses response.in_progress frame
+	d3IncompleteLabel            bool // D3: legacy emitted response.completed instead of response.incomplete
+	d3EmptyToolArgs              bool // D3: legacy left zero-argument function call as non-JSON "" instead of "{}"
+	p6RefusalStream              bool // P6: single-hop refusal stream content preserved vs legacy omission
+	p6StreamSearchTool           bool // P6: cross-protocol tool_search_call lowered vs legacy omission
+	p6HostedSearchOpaque         bool // P6: foreign hosted web_search_call dropped as OpaqueItem
+	p6ChatResponsesQuirks        bool // P6: one-shot response.output_item.done text recovered on chat_to_responses
+	p7LiveToolInputDeltas        bool // P7: messages_to_chat streams input_json_delta chunks live vs legacy EOF join
+	p7PlainSignatureDelta        bool // P7: messages_to_chat emits trc1:plain signature_delta frame ahead of stop
+	p7RedactedCarrierItem        bool // P7: responses_to_messages emits summary-less trc1:anthropic:r reasoning item
+	p7SequentialItemClosure      bool // P7: responses_to_chat closes active output_index before opening next item
 }
 
 // TestLegacyDiffScenarios runs full Stage 1 differential verification between
 // protocol/bridge and protocol/convert across requests, streams, per-frame
 // Semantic/Terminal flags, billing TokenUsage accumulators, lowered tool names,
 // and native carrier replay. It enforces zero billing usage divergence,
-// per-path residual diff consumption, and programmatic D1-through-D10
-// acceptance checks in diff_ledger.json.
+// per-path residual diff consumption, exact P1..P7 pending-ID correspondence,
+// and programmatic D1-through-D10 acceptance checks in diff_ledger.json.
 func TestLegacyDiffScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
-		seen: make(map[string]bool),
+		seen:    make(map[string]bool),
+		pending: make(map[string]bool),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -215,6 +250,9 @@ func TestLegacyDiffScenarios(t *testing.T) {
 	t.Run("native_replay", func(t *testing.T) {
 		diffStage1NativeReplay(t, acc)
 	})
+
+	require.Equal(t, expectedStage1PendingIDs, acc.pendingIDs(),
+		"observed Stage 1 pendingIDs must match documented P1..P7 catalog in protocol-conversion-ir-refactor.md")
 
 	// Ensure every category present in Stage 1 entries is valid and persist or
 	// assert the Stage 1 scope inside testkit/testdata/diff_ledger.json.
@@ -306,6 +344,24 @@ func TestLegacyDiffHelpersCatchReasoningAndFlagGaps(t *testing.T) {
 	}
 	require.Contains(t, projectAlignedFrameTokens(t, respCtx, respFrames, streamFlagAlignmentPlan{}, false, false), "response.in_progress(false,false)",
 		"response.in_progress must never be stripped unless d3MissingInProgress is authorized")
+
+	// Verify d3SummaryPartLifecycle strips only reasoning_summary_part wrappers while keeping shared frames intact.
+	summaryFrames := []sse.Frame{
+		{Event: "response.created", Data: []byte(`{"type":"response.created","response":{"id":"r2","object":"response","created_at":1,"status":"in_progress","model":"gpt-5","output":[]}}`), Semantic: false, Terminal: false},
+		{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[]}}`), Semantic: false, Terminal: false},
+		{Event: "response.reasoning_summary_part.added", Data: []byte(`{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":""}}`), Semantic: false, Terminal: false},
+		{Event: "response.reasoning_summary_text.delta", Data: []byte(`{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"step"}`), Semantic: true, Terminal: false},
+		{Event: "response.reasoning_summary_part.done", Data: []byte(`{"type":"response.reasoning_summary_part.done","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":"step"}}`), Semantic: false, Terminal: false},
+		{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"step"}]}}`), Semantic: false, Terminal: false},
+		{Event: "response.completed", Data: []byte(`{"type":"response.completed","response":{"id":"r2","object":"response","created_at":1,"status":"completed","model":"gpt-5","output":[]}}`), Semantic: false, Terminal: true},
+	}
+	require.Equal(t, []string{
+		"response.created(false,false)",
+		"response.output_item.added(false,false)",
+		"response.reasoning_summary_text.delta(true,false)",
+		"response.output_item.done(false,false)",
+		"response.completed(false,true)",
+	}, projectAlignedFrameTokens(t, respCtx, summaryFrames, streamFlagAlignmentPlan{d3SummaryPartLifecycle: true}, false, false))
 }
 
 // add appends entry to a if its (Category, Route, Direction, Fixture) key has
@@ -319,6 +375,27 @@ func (a *ledgerAccumulator) add(entry testkit.DiffLedgerEntry) bool {
 	a.seen[key] = true
 	a.entries = append(a.entries, entry)
 	return true
+}
+
+// addPending records a documented section 6.2.4 item-3 pending-confirmation ID.
+func (a *ledgerAccumulator) addPending(id string) {
+	if id == "" {
+		return
+	}
+	if a.pending == nil {
+		a.pending = make(map[string]bool)
+	}
+	a.pending[id] = true
+}
+
+// pendingIDs returns all recorded pending-confirmation IDs in lexical order.
+func (a *ledgerAccumulator) pendingIDs() []string {
+	out := make([]string, 0, len(a.pending))
+	for id := range a.pending {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // bridgeRuntime constructs a deterministic bridge.Runtime backed by SHA-256
@@ -505,6 +582,9 @@ func evalOneRequestFixture(
 		"unexplained residual request JSON diff on %s | %s (matched ledger=%d pending=%v):\n%s",
 		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedJSON))
 
+	for _, id := range pendingIDs {
+		acc.addPending(id)
+	}
 	for _, entry := range ledgerEntries {
 		verifyRequestLedgerAcceptance(t, entry, ctx, registeredRules)
 		acc.add(entry)
@@ -660,7 +740,7 @@ func matchRequestDiffs(
 	}
 
 	// 5. Section 6.2.4 item-3 pending-confirmation single-hop Section 4 contract differences
-	// (documented in protocol-conversion-ir-refactor.md -> 进度记录 -> 待确认差异).
+	// (documented in the P1..P6 catalog at the end of protocol-conversion-ir-refactor.md).
 	out = append(out, matchPendingRequestContractDiffs(spec, fixturePath, scenario)...)
 
 	return out
@@ -669,7 +749,7 @@ func matchRequestDiffs(
 // matchPendingRequestContractDiffs enumerates exact path-scoped exemptions for
 // single-hop Section 4 feature-preservation and normalization contracts where
 // legacy subset structs dropped or altered legal fields without violating
-// target validators (tracked under 待确认差异 P1..P6 in protocol-conversion-ir-refactor.md).
+// target validators (tracked under P1..P6 in protocol-conversion-ir-refactor.md).
 func matchPendingRequestContractDiffs(
 	spec routeSpec,
 	fixturePath string,
@@ -1414,8 +1494,8 @@ func evalStreamContentDiffs(
 		}
 	}
 
-	// 2. Independent usage-envelope and client stream grammar D3 checks
-	// (exempt ONLY grammar/usage unless a specific D3 defect corrupted tools/text).
+	// 2. Independent usage-envelope, finish-status, and client stream grammar D3 checks
+	// (exempt ONLY grammar/usage/finish unless a specific D3 defect corrupted tools/text).
 	if ctx.spec.slug == "chat_to_responses" && !usageEq && legDecErr == nil {
 		addD3Cause("Honors client stream_options.include_usage=false on Chat Completions streams instead of emitting an unsolicited trailing usage chunk.", refOpenAIChatSpec)
 		explainedUsage = true
@@ -1425,6 +1505,10 @@ func evalStreamContentDiffs(
 		require.NotEmpty(t, usageRules, "Responses terminal usage detail D3 requires grammar violation rule on %s (%s)", ctx.fixturePath, ctx.spec.slug)
 		addD3Cause("Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes.", strings.Join(usageRules, ", "))
 		explainedUsage = true
+	}
+	if ctx.scenario == "refusal" && ctx.spec.slug == "responses_to_messages" && !finEq && legDecErr == nil {
+		addD3Cause("Maps Anthropic stop_reason=refusal onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed.", refOpenAIResponsesSpec)
+		explainedFinish = true
 	}
 	if legDecErr != nil {
 		require.NotEmpty(t, legRules, "unparseable legacy stream must trigger grammar rules on %s (%s)", ctx.fixturePath, ctx.spec.slug)
@@ -1459,7 +1543,7 @@ func evalStreamContentDiffs(
 	}
 
 	// 4. Section 6.2.4 item-3 pending-confirmation single-hop stream contract differences (P6).
-	if ctx.scenario == "refusal" && ctx.spec.slug != "chat_to_messages" {
+	if ctx.scenario == "refusal" && ctx.spec.slug != "chat_to_messages" && ctx.spec.slug != "responses_to_messages" {
 		pendingIDs = append(pendingIDs, "P6_refusal_stream")
 		explainedText = true
 		explainedFinish = true
@@ -1521,6 +1605,9 @@ func evalStreamContentDiffs(
 		}
 	}
 
+	for _, id := range pendingIDs {
+		acc.addPending(id)
+	}
 	for _, entry := range matched {
 		verifyStreamLedgerAcceptance(t, entry, ctx)
 		acc.add(entry)
@@ -1529,9 +1616,10 @@ func evalStreamContentDiffs(
 
 // evalStreamFlagDiffs compares per-frame role and (Semantic, Terminal) flag
 // sequences between legacy CompatOutputMeaning and convert/output_meaning.go.
-// Every frame-sequence or flag divergence must map to an explicit D3, D6, or D1
-// stream_flags entry in diff_ledger.json (or a documented P6 pending stream
-// segment with shared-frame flag alignment verified), with zero silent drops.
+// Per section 6.2.4, stream_flags ledger entries may belong only to D3, while
+// non-D3 frame-sequence differences from pending single-hop or streaming
+// design contracts must be tracked by explicit P6/P7 pendingIDs with shared
+// frame flags verified 1-to-1.
 func evalStreamFlagDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -1549,10 +1637,11 @@ func evalStreamFlagDiffs(
 	}
 
 	var matched []testkit.DiffLedgerEntry
-	emitFlagEntry := func(cat testkit.DiffCategory, summary, ref string) {
+	var pendingIDs []string
+	emitD3FlagEntry := func(summary, ref string) {
 		matched = append(matched, testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
-			Category:  cat,
+			Category:  testkit.DiffD3,
 			Route:     ctx.spec.slug,
 			Client:    ctx.spec.route.Client,
 			Upstream:  ctx.spec.route.Upstream,
@@ -1567,11 +1656,22 @@ func evalStreamFlagDiffs(
 	structuralGrammarRules := filterStructuralStreamGrammarRules(collectGrammarRules(legViol))
 
 	plan := streamFlagAlignmentPlan{
-		d3FlagBug:            len(legFlagBugs) > 0,
-		d3LifecycleViolation: len(structuralGrammarRules) > 0,
+		d3FlagBug:           len(legFlagBugs) > 0,
+		d3AbnormalLifecycle: ctx.abnormal && len(structuralGrammarRules) > 0,
 		d3AbnormalMissingError: ctx.abnormal &&
 			!hasWireErrorFrame(ctx.spec.route.Client, ctx.legFrames) &&
 			hasWireErrorFrame(ctx.spec.route.Client, ctx.newFrames),
+		d3SummaryPartLifecycle: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
+			slices.Contains(structuralGrammarRules, "summary_index_mismatch"),
+		d3UnannouncedServerToolDelta: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
+			slices.Contains(structuralGrammarRules, "invalid_output_index"),
+		d3CustomToolWrap: !ctx.abnormal && ctx.scenario == "tools_custom" &&
+			(ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses") &&
+			(slices.Contains(structuralGrammarRules, "invalid_tool_input_json") ||
+				slices.Contains(structuralGrammarRules, "invalid_tool_arguments_json")),
+		d3QuirkOneShotItem: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
+			ctx.spec.slug == "messages_to_responses" &&
+			slices.Contains(structuralGrammarRules, "missing_message_id"),
 		d3IncludeUsage: ctx.spec.slug == "chat_to_responses" && !ctx.abnormal &&
 			!ctx.clientIncludeUsage && hasLegacyChatUsageOnlyFrame(ctx.legFrames),
 		d3MissingInProgress: !ctx.abnormal &&
@@ -1585,17 +1685,6 @@ func evalStreamFlagDiffs(
 		d3EmptyToolArgs: !ctx.abnormal && ctx.scenario == "tool_args_empty" &&
 			(ctx.spec.slug == "chat_to_messages" || ctx.spec.slug == "chat_to_responses" ||
 				ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat"),
-		d3CustomToolUnwrap: !ctx.abnormal && ctx.scenario == "tools_custom" &&
-			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat") &&
-			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "response.custom_tool_call_input.delta") !=
-				countWireFrameRole(ctx.spec.route.Client, ctx.newFrames, "response.custom_tool_call_input.delta"),
-		d6PlainSignatureDelta: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
-			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
-			countPlainCarrierSignatureDeltas(ctx.newFrames) > 0,
-		d1InterleavedItems: !ctx.abnormal && ctx.spec.slug == "responses_to_chat" &&
-			hasInterleavedResponsesOutputIndices(ctx.legFrames),
-		d1LiveToolInputDeltas: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
-			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
 		p6RefusalStream: !ctx.abnormal && ctx.scenario == "refusal" &&
 			ctx.spec.slug != "chat_to_messages" && ctx.spec.slug != "responses_to_messages",
 		p6StreamSearchTool: !ctx.abnormal && ctx.scenario == "tools_search" &&
@@ -1604,6 +1693,24 @@ func evalStreamFlagDiffs(
 			ctx.spec.slug == "messages_to_responses",
 		p6ChatResponsesQuirks: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
 			ctx.spec.slug == "chat_to_responses",
+		p7LiveToolInputDeltas: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
+			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
+		p7PlainSignatureDelta: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
+			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
+			countPlainCarrierSignatureDeltas(ctx.newFrames) > 0,
+		p7RedactedCarrierItem: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
+			countRedactedAnthropicCarrierItems(ctx.legFrames) == 0 &&
+			countRedactedAnthropicCarrierItems(ctx.newFrames) > 0,
+		p7SequentialItemClosure: !ctx.abnormal && ctx.spec.slug == "responses_to_chat" &&
+			hasInterleavedResponsesOutputIndices(ctx.legFrames),
+	}
+
+	if !ctx.abnormal && len(structuralGrammarRules) > 0 {
+		require.True(t,
+			plan.d3SummaryPartLifecycle || plan.d3UnannouncedServerToolDelta ||
+				plan.d3CustomToolWrap || plan.d3QuirkOneShotItem,
+			"unhandled normal-stream structural grammar rule %v on %s (%s)",
+			structuralGrammarRules, ctx.fixturePath, ctx.spec.slug)
 	}
 
 	var d3Summaries []string
@@ -1626,9 +1733,9 @@ func evalStreamFlagDiffs(
 			selectProtocolSpecRef(ctx.spec.route.Client),
 		)
 	}
-	if plan.d3LifecycleViolation {
+	if plan.d3AbnormalLifecycle {
 		addD3(
-			fmt.Sprintf("Emits spec-compliant %s stream lifecycle frames whereas legacy stream violated [%s].", ctx.spec.route.Client, strings.Join(structuralGrammarRules, ", ")),
+			fmt.Sprintf("Emits spec-compliant %s stream lifecycle frames on fault termination whereas legacy stream violated [%s].", ctx.spec.route.Client, strings.Join(structuralGrammarRules, ", ")),
 			strings.Join(structuralGrammarRules, ", "),
 		)
 	}
@@ -1636,6 +1743,30 @@ func evalStreamFlagDiffs(
 		addD3(
 			fmt.Sprintf("Emits a terminal %s error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.", ctx.spec.route.Client),
 			selectProtocolSpecRef(ctx.spec.route.Client),
+		)
+	}
+	if plan.d3SummaryPartLifecycle {
+		addD3(
+			"Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+			"summary_index_mismatch",
+		)
+	}
+	if plan.d3UnannouncedServerToolDelta {
+		addD3(
+			"Drops foreign Anthropic server_tool_use blocks cleanly instead of emitting unannounced function_call_arguments.delta frames that violated [invalid_output_index].",
+			"invalid_output_index",
+		)
+	}
+	if plan.d3CustomToolWrap {
+		addD3(
+			fmt.Sprintf("Wraps free-form custom_tool_call input into a single valid {\"input\":...} JSON delta frame instead of streaming raw non-JSON text chunks that violated [%s].", strings.Join(structuralGrammarRules, ", ")),
+			strings.Join(structuralGrammarRules, ", "),
+		)
+	}
+	if plan.d3QuirkOneShotItem {
+		addD3(
+			"Normalizes bare response.created IDs and recovers unannounced response.output_item.done text blocks whereas legacy stream violated [missing_message_id].",
+			"missing_message_id",
 		)
 	}
 	if plan.d3IncludeUsage {
@@ -1666,52 +1797,46 @@ func evalStreamFlagDiffs(
 			ruleRef,
 		)
 	}
-	if !ctx.abnormal && !hasAnySemanticFrame(ctx.legFrames) && hasAnySemanticFrame(ctx.newFrames) {
-		addD3(
-			"Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
-			selectProtocolSpecRef(ctx.spec.route.Client),
-		)
+	if len(d3Summaries) > 0 {
+		emitD3FlagEntry(strings.Join(d3Summaries, " "), strings.Join(d3Refs, ", "))
+	}
+
+	if plan.p6RefusalStream {
+		pendingIDs = append(pendingIDs, "P6_refusal_stream")
 	}
 	if plan.p6StreamSearchTool {
-		addD3(
-			"Emits Semantic=true tool_search invocation frames when lowering upstream tool_search_call items whereas legacy stream dropped tool_search_call.",
-			selectProtocolSpecRef(ctx.spec.route.Client),
-		)
+		pendingIDs = append(pendingIDs, "P6_stream_client_tools")
 	}
-	if len(d3Summaries) > 0 {
-		emitFlagEntry(testkit.DiffD3, strings.Join(d3Summaries, " "), strings.Join(d3Refs, ", "))
+	if plan.p6HostedSearchOpaque {
+		pendingIDs = append(pendingIDs, "P6_stream_hosted_search_opaque")
 	}
-
-	if plan.d6PlainSignatureDelta {
-		emitFlagEntry(
-			testkit.DiffD6,
-			"Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks.",
-			"",
-		)
+	if plan.p6ChatResponsesQuirks {
+		pendingIDs = append(pendingIDs, "P6_chat_responses_quirks")
 	}
-
-	if plan.d1InterleavedItems {
-		emitFlagEntry(
-			testkit.DiffD1,
-			"Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames.",
-			"",
-		)
-	} else if plan.d1LiveToolInputDeltas {
-		emitFlagEntry(
-			testkit.DiffD1,
-			"Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta.",
-			"",
-		)
+	if plan.p7LiveToolInputDeltas {
+		pendingIDs = append(pendingIDs, "P7_messages_chat_live_tool_deltas")
+	}
+	if plan.p7PlainSignatureDelta {
+		pendingIDs = append(pendingIDs, "P7_messages_chat_plain_signature_delta")
+	}
+	if plan.p7RedactedCarrierItem {
+		pendingIDs = append(pendingIDs, "P7_responses_messages_redacted_carrier_item")
+	}
+	if plan.p7SequentialItemClosure {
+		pendingIDs = append(pendingIDs, "P7_responses_chat_sequential_item_closure")
 	}
 
-	require.True(t, len(matched) > 0 || plan.p6HostedSearchOpaque,
+	require.True(t, len(matched) > 0 || len(pendingIDs) > 0,
 		"unaccounted stream_flags divergence on %s | %s:\nleg=%s\nnew=%s",
 		ctx.spec.slug, ctx.fixturePath, legDetailed, newDetailed)
 
-	// Align corresponding frames using ONLY the exact ledger-backed plan flags
-	// above and verify zero residual non-D3 (Semantic, Terminal) mismatch!
+	// Align corresponding frames using ONLY the exact D3 ledger flags and
+	// documented P6/P7 pending flags above, verifying zero residual mismatch!
 	assertAlignedFrameFlagsMatch(t, ctx, plan)
 
+	for _, id := range pendingIDs {
+		acc.addPending(id)
+	}
 	for _, entry := range matched {
 		verifyStreamLedgerAcceptance(t, entry, ctx)
 		acc.add(entry)
@@ -1727,8 +1852,8 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 		entry.Category, entry.Fixture, entry.Route, viol)
 	verifyNewStreamFlagInvariants(t, ctx)
 	if entry.Direction == testkit.DiffDirStreamFlags {
-		require.Contains(t, []testkit.DiffCategory{testkit.DiffD1, testkit.DiffD3, testkit.DiffD6}, entry.Category,
-			"stream_flags entries must belong to D1, D3, or D6 (%s | %s)", entry.Route, entry.Fixture)
+		require.Equal(t, testkit.DiffD3, entry.Category,
+			"stream_flags entries must belong to D3 per section 6.2.4 (%s | %s)", entry.Route, entry.Fixture)
 	}
 
 	switch entry.Category {
@@ -3982,7 +4107,7 @@ func hasInterleavedResponsesOutputIndices(frames []sse.Frame) bool {
 }
 
 // extractCanonicalMessagesToolInputs reconstructs the canonicalized JSON object
-// for every tool_use block in frames so D1 streaming-granularity alignment
+// for every tool_use block in frames so P7 streaming-granularity alignment
 // proves identical accumulated tool arguments per block.
 func extractCanonicalMessagesToolInputs(t *testing.T, frames []sse.Frame, fixturePath string) []string {
 	t.Helper()
@@ -4037,10 +4162,50 @@ func extractCanonicalMessagesToolInputs(t *testing.T, frames []sse.Frame, fixtur
 	return results
 }
 
+// isRedactedAnthropicCarrierDoneFrame reports whether f is a summary-less
+// OpenAI Responses reasoning output_item.done frame carrying a redacted
+// trc1:anthropic continuity carrier, returning its output_index when matched.
+func isRedactedAnthropicCarrierDoneFrame(f sse.Frame) (int, bool) {
+	var p struct {
+		Type        string `json:"type"`
+		OutputIndex *int   `json:"output_index"`
+		Item        struct {
+			Type             string           `json:"type"`
+			Summary          []jsontext.Value `json:"summary"`
+			Content          []jsontext.Value `json:"content"`
+			EncryptedContent string           `json:"encrypted_content"`
+		} `json:"item"`
+	}
+	if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) != nil || p.OutputIndex == nil {
+		return 0, false
+	}
+	if p.Type != "response.output_item.done" || p.Item.Type != "reasoning" ||
+		len(p.Item.Summary) > 0 || len(p.Item.Content) > 0 {
+		return 0, false
+	}
+	c, ok := ir.ParseCarrier(p.Item.EncryptedContent)
+	if !ok || c.Scheme != ir.SchemeAnthropic || !c.Redacted {
+		return 0, false
+	}
+	return *p.OutputIndex, true
+}
+
+// countRedactedAnthropicCarrierItems counts summary-less OpenAI Responses
+// reasoning output_item.done frames carrying redacted trc1:anthropic carriers.
+func countRedactedAnthropicCarrierItems(frames []sse.Frame) int {
+	n := 0
+	for _, f := range frames {
+		if _, ok := isRedactedAnthropicCarrierDoneFrame(f); ok {
+			n++
+		}
+	}
+	return n
+}
+
 // assertAlignedFrameFlagsMatch verifies that every frame-sequence divergence
-// between ctx.legFrames and ctx.newFrames is accounted for by an explicit
-// ledger-backed flag in plan (or an exact documented P6 stream segment) and
-// that all shared frames carry zero non-D3 (Semantic, Terminal) mismatch.
+// between ctx.legFrames and ctx.newFrames on normal streams is accounted for by
+// an explicit D3 ledger cause or documented P6/P7 pending cause in plan and
+// that all remaining shared frames carry zero (Semantic, Terminal) mismatch.
 func assertAlignedFrameFlagsMatch(
 	t *testing.T,
 	ctx streamEvalContext,
@@ -4048,18 +4213,18 @@ func assertAlignedFrameFlagsMatch(
 ) {
 	t.Helper()
 
-	// Abnormal fault scenarios or streams with genuine D3 structural grammar
-	// lifecycle violations already failed legacy lifecycle rules; newFrames was
-	// verified frame-by-frame and end-to-end via verifyNewStreamFlagInvariants.
-	if ctx.abnormal || plan.d3LifecycleViolation || plan.d3AbnormalMissingError {
+	// Intentional fault scenarios (stream_truncated / stream_error_event) abort
+	// mid-stream; newFrames was verified frame-by-frame and end-to-end via
+	// verifyNewStreamFlagInvariants.
+	if ctx.abnormal {
 		return
 	}
 
-	if plan.d1LiveToolInputDeltas {
+	if plan.p7LiveToolInputDeltas {
 		legInputs := extractCanonicalMessagesToolInputs(t, ctx.legFrames, ctx.fixturePath)
 		newInputs := extractCanonicalMessagesToolInputs(t, ctx.newFrames, ctx.fixturePath)
 		require.Equal(t, legInputs, newInputs,
-			"D1 live input_json_delta alignment requires identical canonical tool_use JSON per block on %s", ctx.fixturePath)
+			"P7 live input_json_delta alignment requires identical canonical tool_use JSON per block on %s", ctx.fixturePath)
 	}
 
 	omitChatRoleOnQuirk := plan.p6ChatResponsesQuirks &&
@@ -4087,15 +4252,15 @@ func projectAlignedFrameTokens(
 	omitChatRoleOnQuirk bool,
 ) []string {
 	t.Helper()
-	if isLegacy && plan.d1InterleavedItems {
+	if isLegacy && plan.p7SequentialItemClosure {
 		frames = groupResponsesFramesByOutputIndex(frames)
 	}
 
-	filtered := exciseAuthorizedSegmentFrames(ctx.spec.route.Client, frames, plan, isLegacy)
+	filtered := exciseAuthorizedSegmentFrames(t, ctx.spec.route.Client, frames, plan, isLegacy)
 
 	var out []string
-	inD1MessagesToolBlock := false
-	emittedD1ToolPlaceholder := false
+	inP7MessagesToolBlock := false
+	emittedP7ToolPlaceholder := false
 	for _, f := range filtered {
 		lbl, wantSem, wantTerm, valid := expectedWireFrameOutputMeaning(ctx.spec.route.Client, f)
 		sem := f.Semantic
@@ -4112,12 +4277,19 @@ func projectAlignedFrameTokens(
 			lbl = "response.incomplete"
 		}
 		if !isLegacy && plan.d3MissingInProgress && lbl == "response.in_progress" {
+			require.False(t, sem || term, "response.in_progress must carry (Semantic=false,Terminal=false)")
+			continue
+		}
+		if !isLegacy && plan.d3SummaryPartLifecycle &&
+			(lbl == "response.reasoning_summary_part.added" || lbl == "response.reasoning_summary_part.done") {
+			require.False(t, sem || term, "%s must carry (Semantic=false,Terminal=false)", lbl)
 			continue
 		}
 		if isLegacy && plan.d3IncludeUsage && lbl == "chat_usage" {
 			continue
 		}
-		if !isLegacy && plan.d6PlainSignatureDelta && isPlainCarrierSignatureDeltaFrame(f) {
+		if !isLegacy && plan.p7PlainSignatureDelta && isPlainCarrierSignatureDeltaFrame(f) {
+			require.True(t, sem && !term, "trc1:plain signature_delta must carry (Semantic=true,Terminal=false)")
 			continue
 		}
 		if !isLegacy && plan.d3EmptyToolArgs && isEmptyZeroSlotToolArgsDelta(ctx.spec.route.Client, f, lbl) {
@@ -4129,34 +4301,35 @@ func projectAlignedFrameTokens(
 			}
 		}
 
-		if plan.d1LiveToolInputDeltas && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
+		if plan.p7LiveToolInputDeltas && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
 			switch lbl {
 			case "content_block_start:tool_use":
-				inD1MessagesToolBlock = true
-				emittedD1ToolPlaceholder = false
+				inP7MessagesToolBlock = true
+				emittedP7ToolPlaceholder = false
 			case "content_block_delta:input_json_delta":
-				if inD1MessagesToolBlock {
-					require.True(t, sem && !term, "D1 input_json_delta must carry (Semantic=true,Terminal=false)")
-					if !emittedD1ToolPlaceholder {
+				if inP7MessagesToolBlock {
+					require.True(t, sem && !term, "P7 input_json_delta must carry (Semantic=true,Terminal=false)")
+					if !emittedP7ToolPlaceholder {
 						out = append(out, "content_block_delta:input_json_delta(true,false)")
-						emittedD1ToolPlaceholder = true
+						emittedP7ToolPlaceholder = true
 					}
 					continue
 				}
 			case "content_block_stop":
-				if inD1MessagesToolBlock {
-					if !emittedD1ToolPlaceholder {
+				if inP7MessagesToolBlock {
+					if !emittedP7ToolPlaceholder {
 						out = append(out, "content_block_delta:input_json_delta(true,false)")
 					}
-					inD1MessagesToolBlock = false
-					emittedD1ToolPlaceholder = false
+					inP7MessagesToolBlock = false
+					emittedP7ToolPlaceholder = false
 				}
 			}
 		}
 
 		tok := fmt.Sprintf("%s(%v,%v)", lbl, sem, term)
-		if plan.d3CustomToolUnwrap && lbl == "response.custom_tool_call_input.delta" &&
-			sem && !term && len(out) > 0 && out[len(out)-1] == tok {
+		if isLegacy && plan.d3CustomToolWrap && sem && !term &&
+			(lbl == "chat_tool_args_delta" || lbl == "content_block_delta:input_json_delta") &&
+			len(out) > 0 && out[len(out)-1] == tok {
 			continue
 		}
 		out = append(out, tok)
@@ -4207,14 +4380,17 @@ func isEmptyZeroSlotToolArgsDelta(clientProto protocol.ProtocolID, f sse.Frame, 
 }
 
 // exciseAuthorizedSegmentFrames removes ONLY the specific multi-frame block
-// segment attributable to a documented P6 stream contract difference so all
-// remaining leading, sibling-item, and trailing frames compare 1-to-1.
+// segment attributable to an authorized D3 structural repair or documented
+// P6/P7 pending stream difference so all remaining leading, sibling-item, and
+// trailing frames compare 1-to-1.
 func exciseAuthorizedSegmentFrames(
+	t *testing.T,
 	clientProto protocol.ProtocolID,
 	frames []sse.Frame,
 	plan streamFlagAlignmentPlan,
 	isLegacy bool,
 ) []sse.Frame {
+	t.Helper()
 	switch clientProto {
 	case protocol.ProtocolAnthropicMessages:
 		if isLegacy && plan.p6HostedSearchOpaque {
@@ -4222,7 +4398,7 @@ func exciseAuthorizedSegmentFrames(
 				return blockType == "server_tool_use" || blockType == "web_search_tool_result"
 			})
 		}
-		if !isLegacy && plan.p6RefusalStream {
+		if !isLegacy && (plan.p6RefusalStream || plan.d3QuirkOneShotItem) {
 			return filterMessagesBlocks(frames, func(blockType, _ string) bool {
 				return blockType == "text"
 			})
@@ -4234,6 +4410,52 @@ func exciseAuthorizedSegmentFrames(
 		}
 
 	case protocol.ProtocolOpenAIResponses:
+		if isLegacy && plan.d3UnannouncedServerToolDelta {
+			announced := make(map[int]bool)
+			var out []sse.Frame
+			for _, f := range frames {
+				lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
+				var probe struct {
+					OutputIndex *int `json:"output_index"`
+				}
+				_ = jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &probe, jsontext.AllowInvalidUTF8(true))
+				if lbl == "response.output_item.added" && probe.OutputIndex != nil {
+					announced[*probe.OutputIndex] = true
+				}
+				if lbl == "response.function_call_arguments.delta" && probe.OutputIndex != nil && !announced[*probe.OutputIndex] {
+					continue
+				}
+				out = append(out, f)
+			}
+			frames = out
+		}
+		if !isLegacy && plan.p7RedactedCarrierItem {
+			redactedIdx := make(map[int]bool)
+			for _, f := range frames {
+				if outIdx, ok := isRedactedAnthropicCarrierDoneFrame(f); ok {
+					require.True(t, f.Semantic && !f.Terminal,
+						"redacted trc1:anthropic output_item.done must carry (Semantic=true,Terminal=false)")
+					redactedIdx[outIdx] = true
+				}
+			}
+			var out []sse.Frame
+			for _, f := range frames {
+				var probe struct {
+					OutputIndex *int `json:"output_index"`
+				}
+				if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &probe, jsontext.AllowInvalidUTF8(true)) == nil &&
+					probe.OutputIndex != nil && redactedIdx[*probe.OutputIndex] {
+					lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
+					if lbl == "response.output_item.added" {
+						require.False(t, f.Semantic || f.Terminal,
+							"redacted reasoning output_item.added must carry (Semantic=false,Terminal=false)")
+					}
+					continue
+				}
+				out = append(out, f)
+			}
+			frames = out
+		}
 		if !isLegacy && plan.p6RefusalStream {
 			var out []sse.Frame
 			skipOutputZero := false
@@ -4262,6 +4484,7 @@ func exciseAuthorizedSegmentFrames(
 			}
 			return out
 		}
+		return frames
 
 	case protocol.ProtocolOpenAIChatCompletions:
 		if !isLegacy && plan.p6RefusalStream {
@@ -4269,6 +4492,7 @@ func exciseAuthorizedSegmentFrames(
 			for _, f := range frames {
 				lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
 				if lbl == "chat_refusal_delta" {
+					require.True(t, f.Semantic && !f.Terminal, "chat_refusal_delta must carry (Semantic=true,Terminal=false)")
 					continue
 				}
 				out = append(out, f)

@@ -182,7 +182,10 @@ func (s *ResponsesToolStream) RestorePayload(payload []byte) ([][]byte, bool, er
 	}
 }
 
-// handleOutputItemAdded restores custom, search, or namespace item headers on response.output_item.added.
+// handleOutputItemAdded restores custom_tool_call, tool_search_call, or
+// namespaced function_call headers on response.output_item.added and registers
+// active proxy calls for downstream delta buffering. Non-function or unmapped
+// items pass through unchanged aside from optional sequence renumbering.
 func (s *ResponsesToolStream) handleOutputItemAdded(
 	origPayload []byte,
 	members []rawMember,
@@ -267,7 +270,9 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 	}
 }
 
-// handleFunctionArgsDelta buffers proxy argument deltas or restores namespace names.
+// handleFunctionArgsDelta buffers incoming JSON wrapper fragments for active
+// custom or tool_search proxy calls without advancing sequence_number, or
+// restores bare function names on namespaced calls. Unmapped calls pass through.
 func (s *ResponsesToolStream) handleFunctionArgsDelta(
 	origPayload []byte,
 	members []rawMember,
@@ -289,7 +294,10 @@ func (s *ResponsesToolStream) handleFunctionArgsDelta(
 	return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 }
 
-// handleFunctionArgsDone expands custom tool argument completion into custom_tool_call_input.delta + done.
+// handleFunctionArgsDone unwraps buffered JSON wrappers for custom proxy calls
+// into response.custom_tool_call_input.delta and done frames, and suppresses
+// function_call_arguments.done on tool_search proxy calls. Namespaced and
+// unmapped function calls emit their restored or original completion event.
 func (s *ResponsesToolStream) handleFunctionArgsDone(
 	origPayload []byte,
 	members []rawMember,
@@ -331,7 +339,10 @@ func (s *ResponsesToolStream) handleFunctionArgsDone(
 	return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 }
 
-// handleOutputItemDone finalizes custom, search, or namespaced output items on response.output_item.done.
+// handleOutputItemDone rewrites completed function_call items on
+// response.output_item.done back into custom_tool_call, tool_search_call, or
+// namespaced function_call items, synthesizing input deltas when args.done was
+// omitted. Non-function or unmapped items pass through with sequence continuity.
 func (s *ResponsesToolStream) handleOutputItemDone(
 	origPayload []byte,
 	members []rawMember,

@@ -97,7 +97,9 @@ func (b *Buffer) Losses() []ir.Loss {
 	return slices.Clone(b.losses)
 }
 
-// foldEvents runs token tagging, tool raising, carrier sealing, and Accumulator.Add.
+// foldEvents runs token tagging, tool raising, carrier sealing, and
+// Accumulator.Add across events in arrival order. Empty slices return nil
+// without mutating accumulator state, while carrier losses append onto b.losses.
 func (b *Buffer) foldEvents(events []ir.Event) error {
 	if len(events) == 0 {
 		return nil

@@ -264,9 +264,10 @@ func normalizeCrossProtocolToolStrict(req *ir.Request, coords *sourceCoords, rou
 }
 
 // injectMessagesToChatDefaults populates cross-protocol Chat Completions
-// defaults for Anthropic Messages requests, enforcing the 128-token positive
-// completion floor, enabling parallel_tool_calls when unspecified, and
-// resolving default or disabled reasoning_effort tiers.
+// defaults for Anthropic Messages requests, enabling parallel_tool_calls when
+// unspecified, enforcing the 128-token positive completion floor, and
+// resolving default or disabled reasoning_effort tiers. Unsupported "ultra"
+// effort values return an error unless dialect.StripEffort suppresses effort emission.
 func injectMessagesToChatDefaults(req *ir.Request, dialect Dialect) error {
 	if req.Reasoning != nil && !dialect.StripEffort {
 		trimmedEffort := strings.TrimSpace(req.Reasoning.Effort)
