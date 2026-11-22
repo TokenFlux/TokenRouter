@@ -23,9 +23,10 @@ func TestNewOpenAIGatewayService_InitializesOpenAIWSResolver(t *testing.T) {
 	require.Equal(t, "protocol_http", decision.Reason)
 }
 
-// TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion verifies that
-// per-turn Runtime parameter snapshots replace Options without clearing
-// UseIRConversion on the copied executor dependencies.
+// TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion constructs a
+// WebSocket executor bound to a live Runtime and UseIRConversion enabled, then
+// snapshots turn parameters via forTurn. The copied turn executor must apply
+// the updated ReadTimeoutSeconds snapshot while keeping UseIRConversion true.
 func TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion(t *testing.T) {
 	defaults := gatewayws.DefaultParameters()
 	defaults.ReadTimeoutSeconds = 42

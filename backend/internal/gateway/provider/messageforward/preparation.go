@@ -137,9 +137,10 @@ func NewRuntime(dependencies Dependencies, options Options) *Runtime {
 	return &Runtime{dependencies: dependencies, options: options}
 }
 
-// UseIRConversion reports whether Messages conversion and native carrier replay
-// use protocol/convert. A nil runtime returns false so unconfigured callers
-// retain legacy conversion behavior.
+// UseIRConversion reports whether Messages cross-protocol conversion, Bedrock
+// conversion, and native carrier replay use protocol/convert. A nil runtime
+// returns false so unconfigured callers retain legacy Messages conversion
+// behavior.
 func (r *Runtime) UseIRConversion() bool {
 	return r != nil && r.options.UseIRConversion
 }

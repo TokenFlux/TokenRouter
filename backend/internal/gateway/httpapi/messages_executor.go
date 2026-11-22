@@ -37,7 +37,8 @@ func NewMessagesExecutor(runtime *messageforward.Runtime, filter *egress.Compile
 
 // UseIRConversion reports whether the bound Messages runtime uses
 // protocol/convert for cross-protocol conversion and native carrier replay. A
-// nil executor or absent runtime returns false.
+// nil executor or absent runtime returns false so unconfigured callers retain
+// the legacy Messages forwarding path.
 func (e *MessagesExecutor) UseIRConversion() bool {
 	return e != nil && e.runtime.UseIRConversion()
 }

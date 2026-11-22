@@ -96,9 +96,10 @@ func (r *QoderRuntime) BindAttemptActivity(enter func() (func(), error)) {
 	r.enter = enter
 }
 
-// UseIRConversion reports whether this Qoder runtime configures its executor to
-// use protocol/convert. A nil runtime returns false so unconfigured callers
-// retain legacy Qoder conversion.
+// UseIRConversion reports whether this Qoder runtime configures its lazily
+// constructed executor to parse requests and stream responses through
+// protocol/convert. A nil runtime returns false so unconfigured callers retain
+// legacy Qoder conversion.
 func (r *QoderRuntime) UseIRConversion() bool {
 	return r != nil && r.options.UseIRConversion
 }
