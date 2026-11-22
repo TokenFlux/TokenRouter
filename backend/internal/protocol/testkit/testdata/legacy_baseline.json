@@ -2,8 +2,8 @@
   "version": 1,
   "summary": {
     "total": 693,
-    "passed": 367,
-    "failed": 208,
+    "passed": 364,
+    "failed": 211,
     "skipped": 118
   },
   "entries": [
@@ -4203,7 +4203,11 @@
       "upstream": "openai_chat_completions",
       "scenario": "reasoning_token_foreign",
       "law": "Q3",
-      "status": "pass"
+      "status": "fail",
+      "rules": [
+        "CHAT-DEEPSEEK-THINKING"
+      ],
+      "reason": "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
     },
     {
       "route": "responses_to_chat",
@@ -4290,7 +4294,11 @@
       "upstream": "openai_chat_completions",
       "scenario": "reasoning_carrier_native",
       "law": "Q3",
-      "status": "pass"
+      "status": "fail",
+      "rules": [
+        "CHAT-DEEPSEEK-THINKING"
+      ],
+      "reason": "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
     },
     {
       "route": "responses_to_chat",
@@ -4360,7 +4368,11 @@
       "upstream": "openai_chat_completions",
       "scenario": "legacy_history",
       "law": "Q3",
-      "status": "pass"
+      "status": "fail",
+      "rules": [
+        "CHAT-DEEPSEEK-THINKING"
+      ],
+      "reason": "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
     },
     {
       "route": "responses_to_chat",
@@ -7543,8 +7555,8 @@
   "gateway_routes": {
     "summary": {
       "total": 1126,
-      "passed": 683,
-      "failed": 205,
+      "passed": 681,
+      "failed": 207,
       "skipped": 238
     },
     "entries": [
@@ -12099,11 +12111,9 @@
         "law": "T5_STREAM",
         "status": "fail",
         "rules": [
-          "unexpected_name_on_arguments_delta",
-          "missing_input_tokens_details",
-          "missing_output_tokens_details"
+          "CHAT-DEEPSEEK-THINKING"
         ],
-        "reason": "ChatCompletionsChunkToResponsesEvents attaches a non-standard name field to response.function_call_arguments.delta and omits terminal usage token detail objects."
+        "reason": "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
       },
       {
         "route": "responses_via_openai_chat",
@@ -12111,7 +12121,11 @@
         "upstream": "openai_chat_completions",
         "scenario": "reasoning_token_foreign",
         "law": "T5_USAGE",
-        "status": "pass"
+        "status": "fail",
+        "rules": [
+          "request_rejected_before_stream"
+        ],
+        "reason": "Strict Chat upstream validation rejected the converted Responses request with HTTP 400 before any SSE usage stream could run."
       },
       {
         "route": "responses_via_openai_chat",
@@ -12182,10 +12196,9 @@
         "law": "T5_STREAM",
         "status": "fail",
         "rules": [
-          "missing_input_tokens_details",
-          "missing_output_tokens_details"
+          "CHAT-DEEPSEEK-THINKING"
         ],
-        "reason": "FinalizeChatCompletionsResponsesStream omits usage.input_tokens_details.cached_tokens when zero and omits usage.output_tokens_details.reasoning_tokens when zero."
+        "reason": "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
       },
       {
         "route": "responses_via_openai_chat",
@@ -12193,7 +12206,11 @@
         "upstream": "openai_chat_completions",
         "scenario": "legacy_history",
         "law": "T5_USAGE",
-        "status": "pass"
+        "status": "fail",
+        "rules": [
+          "request_rejected_before_stream"
+        ],
+        "reason": "Strict Chat upstream validation rejected the converted Responses request with HTTP 400 before any SSE usage stream could run."
       },
       {
         "route": "responses_via_openai_chat",

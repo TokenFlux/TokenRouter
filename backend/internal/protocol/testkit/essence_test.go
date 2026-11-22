@@ -713,3 +713,61 @@ func TestVerifyEssenceRefusalInlinedCarrierTokensAndSearchPromotion(t *testing.T
 	require.NoError(t, err)
 	require.NotEmpty(t, diffsMismatch)
 }
+
+// TestVerifyEssence_StrictToggleAndHostedConfigHash reproduces cross-protocol
+// tool Strict defaults and hosted web-search sub-configuration translations.
+// Unreported Strict=false omissions or silent HostedConfigHash changes must
+// fail VerifyEssence, whereas explicit schema_approximated(strict) and
+// tool_lowered losses reconcile cleanly.
+func TestVerifyEssence_StrictToggleAndHostedConfigHash(t *testing.T) {
+	strictFalse := false
+	srcStrict := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{{Kind: ir.ToolFunction, Name: "fn", SchemaHash: "h1", Strict: nil}},
+	}
+	dstStrict := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{{Kind: ir.ToolFunction, Name: "fn", SchemaHash: "h1", Strict: &strictFalse}},
+	}
+
+	// Unreported nil -> false transition must surface as an Essence diff.
+	unreportedDiffs, err := VerifyEssence(srcStrict, dstStrict, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, unreportedDiffs)
+
+	// Reported schema_approximated(strict) reconciles nil -> false, and fails if dst remained nil.
+	strictLoss := []ir.Loss{{Kind: ir.LossSchemaApproximated, Path: "tools[0]", Detail: "strict"}}
+	okDiffs, err := VerifyEssence(srcStrict, dstStrict, strictLoss)
+	require.NoError(t, err)
+	require.Empty(t, okDiffs)
+
+	_, err = VerifyEssence(srcStrict, srcStrict, strictLoss)
+	require.Error(t, err, "missing strict=false on target must fail strict normalization check")
+
+	// Hosted config hash changes require tool_lowered when translating across protocols.
+	srcHosted := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{{
+			Kind:             ir.ToolHosted,
+			Name:             "web_search",
+			HostedType:       "anthropic_messages:web_search_20250305",
+			HostedConfigHash: "hash_with_max_uses_3",
+		}},
+	}
+	dstHosted := ir.EssenceDoc{
+		Tools: []ir.EssenceTool{{
+			Kind:             ir.ToolHosted,
+			Name:             "web_search",
+			HostedType:       "openai_responses:web_search",
+			HostedConfigHash: "hash_bare_web_search",
+		}},
+	}
+	hostedUnreported, err := VerifyEssence(srcHosted, dstHosted, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, hostedUnreported)
+
+	hostedLowered, err := VerifyEssence(srcHosted, dstHosted, []ir.Loss{{
+		Kind:   ir.LossToolLowered,
+		Path:   "tools[0]",
+		Detail: "hosted_web_search",
+	}})
+	require.NoError(t, err)
+	require.Empty(t, hostedLowered)
+}

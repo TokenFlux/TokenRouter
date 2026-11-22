@@ -76,4 +76,14 @@ func TestValidateMessagesRequest(t *testing.T) {
 	require.Equal(t, "MSG-STRICT-TOP-LEVEL", v[0].RuleID)
 	require.Equal(t, "$.zeta_extra", v[0].Path)
 	require.Equal(t, "$.alpha_extra", v[1].Path)
+
+	// output_config.effort accepts documented Anthropic tiers and rejects "none".
+	validEffort := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`)
+	require.Empty(t, ValidateMessagesRequest(validEffort, RequestValidationOptions{StrictTopLevel: true}))
+
+	noneEffort := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"output_config":{"effort":"none"},"messages":[{"role":"user","content":"hi"}]}`)
+	v = ValidateMessagesRequest(noneEffort, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "MSG-THINKING", v[0].RuleID)
+	require.Equal(t, "$.output_config.effort", v[0].Path)
 }

@@ -81,6 +81,7 @@ type trackedTool struct {
 	dropped            bool           // true when hosted_tool_dropped or opaque_item_dropped hit
 	lowered            bool           // true when tool_lowered targeted this declaration
 	schemaApproximated bool           // true when schema_approximated targeted this declaration
+	strictNormalized   bool           // true when schema_approximated(strict) targeted this declaration
 }
 
 // trackedDoc holds the fixed-index shadow tree mutated during phase-one loss recording.
@@ -766,7 +767,11 @@ func recordSchemaApproximated(doc *trackedDoc, loss ir.Loss) error {
 		if idx >= len(doc.tools) {
 			return fmt.Errorf("tools index %d out of range", idx)
 		}
-		doc.tools[idx].schemaApproximated = true
+		if loss.Detail == "strict" {
+			doc.tools[idx].strictNormalized = true
+		} else {
+			doc.tools[idx].schemaApproximated = true
+		}
 		return nil
 	}
 	if len(steps) == 1 && steps[0].field == "output" && !steps[0].hasIndex {
@@ -1088,8 +1093,7 @@ func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.
 		}
 		sIdx := len(out)
 		t := st.tool
-		switch {
-		case st.lowered:
+		if st.lowered {
 			origKind := t.Kind
 			if origKind == ir.ToolClientSearch {
 				searchLowered = true
@@ -1110,6 +1114,13 @@ func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.
 				t.Kind = dKind
 				t.Strict = cloneEssenceBoolPtr(dst.Tools[sIdx].Strict)
 				t.DeferLoading = cloneEssenceBoolPtr(dst.Tools[sIdx].DeferLoading)
+				if origKind == ir.ToolHosted && dKind == ir.ToolHosted {
+					if dst.Tools[sIdx].HostedType == "" || dst.Tools[sIdx].HostedConfigHash == "" {
+						return nil, fmt.Errorf("dst.Tools[%d] missing hosted metadata after tool_lowered", sIdx)
+					}
+					t.HostedType = dst.Tools[sIdx].HostedType
+					t.HostedConfigHash = dst.Tools[sIdx].HostedConfigHash
+				}
 				dst.Tools[sIdx].Namespace = ""
 				dst.Tools[sIdx].Name = loweredToolSentinel
 				dst.Tools[sIdx].FormatHash = ""
@@ -1118,16 +1129,31 @@ func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.
 				// the target tool description, so align descriptions after schema lowering.
 				dst.Tools[sIdx].Description = t.Description
 			}
-		case st.schemaApproximated:
-			t.SchemaHash = approximatedHashSentinel
-			if hasDst {
-				if sIdx >= len(dst.Tools) || dst.Tools[sIdx].SchemaHash == "" {
-					return nil, fmt.Errorf("dst.Tools[%d] missing schema hash after schema_approximated", sIdx)
+		} else {
+			if st.schemaApproximated {
+				t.SchemaHash = approximatedHashSentinel
+				if hasDst {
+					if sIdx >= len(dst.Tools) || dst.Tools[sIdx].SchemaHash == "" {
+						return nil, fmt.Errorf("dst.Tools[%d] missing schema hash after schema_approximated", sIdx)
+					}
+					dst.Tools[sIdx].SchemaHash = approximatedHashSentinel
+					// Antigravity and Gemini schema approximation may append constraint hints
+					// onto tool descriptions when stripping unsupported validation keywords.
+					dst.Tools[sIdx].Description = t.Description
 				}
-				dst.Tools[sIdx].SchemaHash = approximatedHashSentinel
-				// Antigravity and Gemini schema approximation may append constraint hints
-				// onto tool descriptions when stripping unsupported validation keywords.
-				dst.Tools[sIdx].Description = t.Description
+			}
+			if st.strictNormalized && hasDst {
+				if sIdx >= len(dst.Tools) {
+					return nil, fmt.Errorf("dst.Tools has %d items, want surviving tool at %d", len(dst.Tools), sIdx)
+				}
+				srcStrict := t.Strict
+				dstStrict := dst.Tools[sIdx].Strict
+				validToggle := (srcStrict == nil && dstStrict != nil && !*dstStrict) ||
+					(srcStrict != nil && !*srcStrict && dstStrict == nil)
+				if !validToggle {
+					return nil, fmt.Errorf("dst.Tools[%d].Strict = %v after strict normalization from %v; expected toggle between nil and false", sIdx, dstStrict, srcStrict)
+				}
+				t.Strict = cloneEssenceBoolPtr(dstStrict)
 			}
 		}
 		out = append(out, t)

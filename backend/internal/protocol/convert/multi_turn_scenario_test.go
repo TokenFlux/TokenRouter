@@ -380,11 +380,17 @@ func verifyTurn2NativePath(
 
 	valOpts := target.validation
 	if clientProto == protocol.ProtocolOpenAIChatCompletions {
-		// Native Chat passthrough does not inject DeepSeek reasoning_content on
-		// non-reasoning sessions or when the client simulator stripped reasoning.
-		if variant != testkit.SimVariantChatPreserveReasoning ||
-			!strings.HasPrefix(scenario, "reasoning_") ||
-			scenario == "reasoning_encrypted_only" {
+		// Native Chat passthrough leaves client messages untouched: under DeepSeek
+		// thinking mode, clients preserve reasoning_content on active tool_calls
+		// turns (SimVariantChatPreserveReasoning) and strip reasoning_content once a
+		// non-tool turn completes (SimVariantChatDropUnknown).
+		turn1HasToolCalls := strings.Contains(string(nativeBody), `"tool_calls"`)
+		validDeepSeekClientVariant := (turn1HasToolCalls &&
+			variant == testkit.SimVariantChatPreserveReasoning &&
+			strings.HasPrefix(scenario, "reasoning_") &&
+			scenario != "reasoning_encrypted_only") ||
+			(!turn1HasToolCalls && variant == testkit.SimVariantChatDropUnknown)
+		if !validDeepSeekClientVariant {
 			valOpts = testkit.RequestValidationOptions{}
 		}
 	}

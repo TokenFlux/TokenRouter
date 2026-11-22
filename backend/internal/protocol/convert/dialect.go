@@ -180,7 +180,7 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 		return losses, nil
 	}
 
-	normalizeCrossProtocolToolStrict(req, route)
+	losses = append(losses, normalizeCrossProtocolToolStrict(req, coords, route)...)
 	if route.Client == protocol.ProtocolAnthropicMessages &&
 		(route.Upstream == protocol.ProtocolOpenAIResponses || route.Upstream == protocol.ProtocolOpenAIChatCompletions) {
 		// Anthropic metadata.user_id carries long JSON client fingerprints (over 64
@@ -225,7 +225,10 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 // normalizeCrossProtocolToolStrict aligns non-strict function tool defaults
 // across protocols so OpenAI Responses' server-side strict=true default never
 // rejects standard schemas and Anthropic endpoints omit redundant strict=false.
-func normalizeCrossProtocolToolStrict(req *ir.Request, route Route) {
+// Every rewritten declaration with a non-negative original index records a
+// LossSchemaApproximated("strict") entry so VerifyEssence reconciles the toggle.
+func normalizeCrossProtocolToolStrict(req *ir.Request, coords *sourceCoords, route Route) []ir.Loss {
+	var losses []ir.Loss
 	switch {
 	case route.Upstream == protocol.ProtocolOpenAIResponses ||
 		(route.Client == protocol.ProtocolAnthropicMessages && route.Upstream == protocol.ProtocolOpenAIChatCompletions):
@@ -233,6 +236,13 @@ func normalizeCrossProtocolToolStrict(req *ir.Request, route Route) {
 			if req.Tools[i].Kind == ir.ToolFunction && req.Tools[i].Strict == nil {
 				strictFalse := false
 				req.Tools[i].Strict = &strictFalse
+				if origIdx := coords.origToolIndex(i); origIdx >= 0 {
+					losses = append(losses, ir.Loss{
+						Kind:   ir.LossSchemaApproximated,
+						Path:   fmt.Sprintf("tools[%d]", origIdx),
+						Detail: "strict",
+					})
+				}
 			}
 		}
 
@@ -240,9 +250,17 @@ func normalizeCrossProtocolToolStrict(req *ir.Request, route Route) {
 		for i := range req.Tools {
 			if req.Tools[i].Kind == ir.ToolFunction && req.Tools[i].Strict != nil && !*req.Tools[i].Strict {
 				req.Tools[i].Strict = nil
+				if origIdx := coords.origToolIndex(i); origIdx >= 0 {
+					losses = append(losses, ir.Loss{
+						Kind:   ir.LossSchemaApproximated,
+						Path:   fmt.Sprintf("tools[%d]", origIdx),
+						Detail: "strict",
+					})
+				}
 			}
 		}
 	}
+	return losses
 }
 
 // injectMessagesToChatDefaults populates cross-protocol Chat Completions

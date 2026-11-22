@@ -1982,7 +1982,6 @@ func appendUniqueLabRule(list []string, rule string) []string {
 // root-cause explanation in the legacy engine. Unrecognized failure signatures
 // return an empty string so evaluateLegacyGatewayMatrix fails immediately.
 func describeLegacyGatewayFailureReason(route, scenario, law string, rules []string) string {
-	_ = scenario
 	only := func(expected ...string) bool {
 		if len(rules) != len(expected) {
 			return false
@@ -1999,7 +1998,7 @@ func describeLegacyGatewayFailureReason(route, scenario, law string, rules []str
 	case strings.HasPrefix(route, "messages_via_"):
 		return describeLegacyMessagesGatewayFailure(route, law, only)
 	case strings.HasPrefix(route, "responses_via_"):
-		return describeLegacyResponsesGatewayFailure(route, law, only)
+		return describeLegacyResponsesGatewayFailure(route, scenario, law, only)
 	case strings.HasPrefix(route, "chat_via_"):
 		return describeLegacyChatGatewayFailure(route, law, only)
 	case strings.HasPrefix(route, "gemini_via_"):
@@ -2127,7 +2126,7 @@ func describeLegacyMessagesGatewayFailure(route, law string, only func(...string
 // Responses client routes to verified single-line root-cause explanations.
 // Unrecognized route, law, or rule combinations return an empty string so
 // evaluateLegacyGatewayMatrix rejects unclassified failures.
-func describeLegacyResponsesGatewayFailure(route, law string, only func(...string) bool) string {
+func describeLegacyResponsesGatewayFailure(route, scenario, law string, only func(...string) bool) string {
 	switch route {
 	case "responses_via_openai":
 		switch law {
@@ -2152,7 +2151,7 @@ func describeLegacyResponsesGatewayFailure(route, law string, only func(...strin
 		return describeLegacyResponsesViaAnthropicFailure(route, law, only)
 
 	case "responses_via_openai_chat":
-		return describeLegacyResponsesViaChatFailure(law, only)
+		return describeLegacyResponsesViaChatFailure(scenario, law, only)
 
 	case "responses_via_gemini":
 		return describeLegacyResponsesViaGeminiFailure(law, only)
@@ -2225,12 +2224,15 @@ func describeLegacyResponsesViaAnthropicFailure(route, law string, only func(...
 // describeLegacyResponsesViaChatFailure classifies failing T5 cells when OpenAI
 // Responses clients target OpenAI Chat Completions upstreams. Unrecognized law
 // or rule sets return an empty string.
-func describeLegacyResponsesViaChatFailure(law string, only func(...string) bool) string {
+func describeLegacyResponsesViaChatFailure(scenario, law string, only func(...string) bool) string {
 	switch law {
 	case lawT5Stream, lawT5Failover, lawT5SwitchFromNative:
 		switch {
 		case only("CHAT-DEEPSEEK-THINKING"):
-			return "ResponsesToChatCompletionsRequestWithMapping cannot recover reasoning_content from summary-less trc1:plain: encrypted_content items."
+			if scenario == "reasoning_encrypted_only" {
+				return "ResponsesToChatCompletionsRequestWithMapping cannot recover reasoning_content from summary-less trc1:plain: encrypted_content items."
+			}
+			return "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
 		case only("CHAT-ASSISTANT-BODY"):
 			return "ResponsesToChatCompletionsRequestWithMapping ignores assistant refusal parts and emits an assistant message with neither content, refusal, nor tool_calls."
 		case only("missing_input_tokens_details", "missing_output_tokens_details"):

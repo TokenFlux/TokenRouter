@@ -57,4 +57,18 @@ func TestValidateChatRequest(t *testing.T) {
 	v = ValidateChatRequest(missingResult, RequestValidationOptions{})
 	require.Len(t, v, 1)
 	require.Equal(t, "CHAT-TOOL-PAIRING", v[0].RuleID)
+
+	// deepseek-thinking dialect rejects reasoning_content on non-tool assistant turns.
+	nonToolReasoning := []byte(`{
+		"model": "deepseek-reasoner",
+		"messages": [
+			{"role": "user", "content": "Hello"},
+			{"role": "assistant", "content": "Hi there", "reasoning_content": "Prior completed turn reasoning"},
+			{"role": "user", "content": "Follow up"}
+		]
+	}`)
+	require.Empty(t, ValidateChatRequest(nonToolReasoning, RequestValidationOptions{}))
+	v = ValidateChatRequest(nonToolReasoning, RequestValidationOptions{DialectRules: []string{"deepseek-thinking"}})
+	require.Len(t, v, 1)
+	require.Equal(t, "CHAT-DEEPSEEK-THINKING", v[0].RuleID)
 }

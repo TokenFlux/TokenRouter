@@ -34,7 +34,7 @@ type toolStreamRaiser struct {
 	tools      *ToolMap        // immutable ToolMap captured when Exchange opened
 	mode       raiseCallMode   // active restoration mode for the currently open part
 	customName string          // original custom tool name during raiseModeCustom
-	nsIdent    NamespacedName  // original (namespace, name) during raiseModeNamespace
+	nsIdent    NamespacedName  // original (namespace, name) during raiseModeCustom or raiseModeNamespace
 	argBuf     strings.Builder // buffered JSON wrapper fragments during raiseModeCustom
 }
 

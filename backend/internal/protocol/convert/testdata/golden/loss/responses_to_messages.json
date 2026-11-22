@@ -26,6 +26,11 @@
           "path": "messages[3].parts[0]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "id_rewritten",
           "path": "messages[1].parts[1].id"
         },
@@ -60,6 +65,11 @@
           "path": "messages[3].parts[0]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "id_rewritten",
           "path": "messages[1].parts[1].id"
         },
@@ -84,6 +94,16 @@
         {
           "kind": "replay_token_dropped",
           "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
         },
         {
           "kind": "id_rewritten",
@@ -111,6 +131,11 @@
       "fixture": "wire/openai_responses/request/reasoning_encrypted_only.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
         {
           "kind": "id_rewritten",
           "path": "messages[1].parts[1].id"
@@ -140,6 +165,11 @@
         {
           "kind": "replay_token_dropped",
           "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
         },
         {
           "kind": "id_rewritten",
@@ -174,6 +204,11 @@
         {
           "kind": "replay_token_dropped",
           "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
         },
         {
           "kind": "id_rewritten",
@@ -256,20 +291,56 @@
     },
     {
       "fixture": "wire/openai_responses/request/tool_args_empty.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_responses/request/tool_args_fragmented.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_responses/request/tool_ids_missing.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_responses/request/tool_parallel.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
         {
           "kind": "id_rewritten",
           "path": "messages[1].parts[0].id"
@@ -282,12 +353,29 @@
     },
     {
       "fixture": "wire/openai_responses/request/tool_parallel_interleaved.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_responses/request/tool_result_error.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
         {
           "kind": "id_rewritten",
           "path": "messages[1].parts[0].id"
@@ -299,6 +387,11 @@
       "kind": "request",
       "losses": [
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "id_rewritten",
           "path": "messages[1].parts[0].id"
         }
@@ -308,6 +401,11 @@
       "fixture": "wire/openai_responses/request/tool_single.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
         {
           "kind": "id_rewritten",
           "path": "messages[1].parts[0].id"
@@ -360,6 +458,11 @@
         {
           "kind": "annotation_dropped",
           "path": "messages[1].parts[1]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[0]",
+          "detail": "hosted_web_search"
         }
       ]
     },
@@ -394,6 +497,21 @@
         {
           "kind": "tool_lowered",
           "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
         },
         {
           "kind": "id_rewritten",
@@ -432,6 +550,11 @@
         {
           "kind": "tool_lowered",
           "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
         },
         {
           "kind": "id_rewritten",
@@ -480,6 +603,41 @@
           "path": "tools[8]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
           "kind": "id_rewritten",
           "path": "messages[0].id"
         },
@@ -502,6 +660,11 @@
         {
           "kind": "id_rewritten",
           "path": "messages[3].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "hosted_web_search"
         },
         {
           "kind": "output_format_approximated",
@@ -531,6 +694,41 @@
           "path": "tools[8]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
           "kind": "id_rewritten",
           "path": "messages[0].id"
         },
@@ -553,6 +751,11 @@
         {
           "kind": "id_rewritten",
           "path": "messages[3].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "hosted_web_search"
         },
         {
           "kind": "output_format_approximated",
@@ -580,6 +783,41 @@
         {
           "kind": "tool_lowered",
           "path": "tools[8]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
         },
         {
           "kind": "id_rewritten",
@@ -616,6 +854,11 @@
         {
           "kind": "id_rewritten",
           "path": "messages[5].parts[0].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "hosted_web_search"
         },
         {
           "kind": "output_format_approximated",

@@ -503,6 +503,11 @@ func encodeSingleResponsesTool(
 				return jsontext.Value(bytes.Clone(t.Hosted.Raw)), true, nil
 			}
 			if isResponsesWebSearchType(t.Hosted.Type) {
+				*losses = append(*losses, ir.Loss{
+					Kind:   ir.LossToolLowered,
+					Path:   tPath,
+					Detail: "hosted_web_search",
+				})
 				return jsontext.Value(`{"type":"web_search"}`), true, nil
 			}
 		}

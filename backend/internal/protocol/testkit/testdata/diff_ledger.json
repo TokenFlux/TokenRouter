@@ -1,16 +1,15 @@
 {
   "version": 1,
   "summary": {
-    "total": 299,
+    "total": 195,
     "by_category": {
-      "D1": 26,
+      "D1": 1,
       "D10": 7,
       "D2": 8,
-      "D3": 207,
-      "D4": 3,
-      "D5": 2,
-      "D6": 34,
-      "D7": 7,
+      "D3": 131,
+      "D5": 4,
+      "D6": 28,
+      "D7": 11,
       "D8": 3,
       "D9": 2
     }
@@ -114,31 +113,9 @@
       "route": "chat_to_messages",
       "client": "openai_chat_completions",
       "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_chat_completions/request/tool_result_error.json",
-      "summary": "Direct Chat-to-Messages conversion unwraps structured error tool replies into tool_result.is_error=true instead of leaving raw JSON wrapper text from chaining."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_messages",
-      "client": "openai_chat_completions",
-      "upstream": "anthropic_messages",
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/refusal.sse",
-      "summary": "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_messages",
-      "client": "openai_chat_completions",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/stream_error_event.sse",
-      "summary": "Emits terminal Chat error(0T) frame on upstream Anthropic stream error or truncation instead of fabricating stop and [DONE].",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
+      "summary": "Direct Chat-to-Messages stream conversion preserves finish_reason=content_filter for Anthropic refusal stops instead of losing it across the intermediate Responses hop."
     },
     {
       "scope": "stage1_text",
@@ -148,73 +125,18 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/stream_truncated.sse",
-      "summary": "Emits terminal Chat error(0T) frame on upstream Anthropic stream error or truncation instead of fabricating stop and [DONE].",
+      "summary": "Emits spec-compliant openai_chat_completions stream lifecycle frames whereas legacy stream violated [invalid_tool_arguments_json].",
       "reference": "invalid_tool_arguments_json"
     },
     {
       "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_messages",
+      "category": "D7",
+      "route": "chat_to_messages_passback",
       "client": "openai_chat_completions",
       "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_args_empty.sse",
-      "summary": "Emits canonical empty-object arguments delta on parameterless tool_use blocks.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/openai_chat_completions/request/image_input.json",
-      "summary": "Preserves Chat image_url.detail hints (high, auto) on Responses input_image items per OpenAI Responses specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D7",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
       "direction": "request",
       "fixture": "wire/openai_chat_completions/request/reasoning_tool_replay.json",
-      "summary": "Drops unsigned Chat reasoning_content under HistoryNone instead of injecting synthetic <thinking> XML tags into assistant output_text."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/openai_chat_completions/request/refusal.json",
-      "summary": "Maps Chat assistant refusal fields onto Responses message refusal content blocks per OpenAI Responses specification instead of dropping the turn.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/openai_chat_completions/request/system_roles.json",
-      "summary": "Preserves mid-conversation developer message role on Responses per OpenAI Responses specification instead of downgrading developer turns to user.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/openai_chat_completions/request/usage_cache.json",
-      "summary": "Preserves prompt_cache_key on OpenAI Responses per OpenAI prompt caching specification instead of dropping cache routing keys.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Replays Chat tool-turn reasoning_content as an unsigned thinking block ahead of tool_use on passback Messages upstreams instead of <thinking> text tags."
     },
     {
       "scope": "stage1_text",
@@ -257,7 +179,7 @@
       "upstream": "openai_responses",
       "direction": "stream",
       "fixture": "wire/openai_responses/stream/refusal.sse",
-      "summary": "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.",
+      "summary": "Honors client stream_options.include_usage=false on Chat Completions streams instead of emitting an unsolicited trailing usage chunk.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -367,41 +289,8 @@
       "upstream": "openai_responses",
       "direction": "stream",
       "fixture": "wire/openai_responses/stream/tools_custom.sse",
-      "summary": "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of emitting raw non-JSON text.",
+      "summary": "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of raw non-JSON text.",
       "reference": "invalid_tool_arguments_json"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "stream",
-      "fixture": "wire/openai_responses/stream/tools_namespace.sse",
-      "summary": "Flattens namespaced Responses function_call items into bounded executable tool names instead of dropping the namespace prefix.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "stream",
-      "fixture": "wire/openai_responses/stream/tools_search.sse",
-      "summary": "Lowers Responses tool_search_call stream items into tool_search function calls instead of silently dropping client search calls.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "stream",
-      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
-      "summary": "Normalizes bare Response SSE payloads and legacy response.done terminal events so streamed text and message IDs survive.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -411,7 +300,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/document_input.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -422,7 +311,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/image_input.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -433,7 +322,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/max_tokens.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -444,7 +333,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/refusal.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -455,7 +344,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stop_sequence.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -466,7 +355,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stream_error_event.sse",
-      "summary": "Marks Chat SSE error frame Terminal=true on upstream failure or truncation unlike CompatOutputMeaning.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](chat_error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -477,7 +366,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stream_truncated.sse",
-      "summary": "Marks Chat SSE error frame Terminal=true on upstream failure or truncation unlike CompatOutputMeaning.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](chat_error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -488,7 +377,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/structured_output.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -499,7 +388,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/system_roles.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -510,7 +399,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/text_basic.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -521,7 +410,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tool_args_empty.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -532,7 +421,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tool_parallel.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -543,7 +432,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tool_result_error.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -554,7 +443,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tool_result_image.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -565,7 +454,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tool_single.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -576,30 +465,8 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tools_custom.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
+      "summary": "Emits spec-compliant openai_chat_completions stream lifecycle frames whereas legacy stream violated [invalid_tool_arguments_json].",
       "reference": "invalid_tool_arguments_json"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_responses/stream/tools_search.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "chat_to_responses",
-      "client": "openai_chat_completions",
-      "upstream": "openai_responses",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
-      "summary": "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
       "scope": "stage1_text",
@@ -633,79 +500,6 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Chat reasoning_effort=none instead of forcing medium effort alongside temperature=1.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Chat reasoning_effort=none instead of forcing medium effort alongside temperature=1.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Chat reasoning_effort=none instead of forcing medium effort alongside temperature=1.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
-    },
-    {
-      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -714,37 +508,6 @@
       "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Chat reasoning_effort=none instead of forcing medium effort alongside temperature=1.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
     },
     {
       "scope": "stage1_text",
@@ -775,28 +538,6 @@
       "client": "anthropic_messages",
       "upstream": "openai_chat_completions",
       "direction": "request",
-      "fixture": "wire/anthropic_messages/request/document_input.json",
-      "summary": "Encodes base64 PDF attachments as Chat type=file content parts per OpenAI Chat Completions specification instead of dropping documents.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/image_input.json",
-      "summary": "Preserves URL-sourced image parts as Chat image_url content blocks per OpenAI Chat Completions specification instead of dropping remote images.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_native.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-ASSISTANT-BODY].",
       "reference": "CHAT-ASSISTANT-BODY"
@@ -809,39 +550,7 @@
       "upstream": "openai_chat_completions",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_native.json",
-      "summary": "Drops foreign trc1:anthropic carrier cleanly and retains trc1:openai tool-turn reasoning text under HistoryToolTurns."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/stop_sequence.json",
-      "summary": "Maps Messages stop_sequences onto Chat stop array per OpenAI Chat Completions specification instead of dropping custom stops.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/structured_output.json",
-      "summary": "Maps Messages output_config.format onto Chat response_format.json_schema per OpenAI Chat Structured Outputs specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/system_roles.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
+      "summary": "Drops foreign trc1:anthropic carrier with replay_token_dropped and recalls trc1:openai tool-turn reasoning text under HistoryToolTurns."
     },
     {
       "scope": "stage1_text",
@@ -867,16 +576,6 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/tool_result_image.json",
-      "summary": "Relocates tool-result media to the following user turn with explicit call attribution markers matching Responses-to-Chat."
-    },
-    {
-      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -899,24 +598,13 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D1",
+      "category": "D5",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
       "upstream": "openai_chat_completions",
       "direction": "request",
-      "fixture": "wire/anthropic_messages/request/usage_cache.json",
-      "summary": "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/usage_cache.json",
-      "summary": "Maps Messages speed=fast onto Chat service_tier=priority per OpenAI Chat Completions service_tier specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
+      "fixture": "wire/anthropic_messages/request/tools_hosted_search.json",
+      "summary": "Drops origin-only opaque history items with identical semantic upstream output to legacy while recording opaque_item_dropped."
     },
     {
       "scope": "stage1_text",
@@ -977,17 +665,6 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
       "summary": "Seals tokenless Chat reasoning_content into a trc1:plain carrier inside Messages thinking.signature instead of leaving signature empty."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream",
-      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
       "scope": "stage1_text",
@@ -998,108 +675,6 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
       "summary": "Seals tokenless Chat reasoning_content into a trc1:plain carrier inside Messages thinking.signature instead of leaving signature empty."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D6",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
-      "summary": "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D6",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D6",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
-      "summary": "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D6",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
-      "summary": "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
-      "summary": "Streams tool_use input_json_delta(S0) frames incrementally as Chat chunks arrive instead of buffering until finalization."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D6",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
-      "summary": "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
-      "summary": "Streams tool_use input_json_delta(S0) frames incrementally as Chat chunks arrive instead of buffering until finalization."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D6",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
-      "summary": "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Streams refusal text deltas with Semantic=true instead of dropping Chat delta.refusal.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/stream_error_event.sse",
-      "summary": "Emits terminal Messages error(0T) on upstream stream error or truncation instead of fabricating message_stop(0T).",
-      "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
       "scope": "stage1_text",
@@ -1109,216 +684,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stream_truncated.sse",
-      "summary": "Emits terminal Messages error(0T) on upstream stream error or truncation instead of fabricating message_stop(0T).",
+      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [invalid_tool_input_json].",
       "reference": "invalid_tool_input_json"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tool_args_fragmented.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tool_single.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tools_custom.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "messages_to_chat",
-      "client": "anthropic_messages",
-      "upstream": "openai_chat_completions",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
-      "summary": "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
-      "summary": "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D5",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "synthetic/messages/server_tool_use_history.json",
-      "summary": "Drops Anthropic-only server_tool_use and web_search_tool_result history blocks on Responses upstream with identical messages and records opaque_item_dropped."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D4",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "synthetic/messages/unindexed_reasoning_carrier_id.json",
-      "summary": "Derives deterministic SHA-256 rs_ item ID for unpacked reasoning items under DefaultRuntime instead of random IDs."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/document_input.json",
-      "summary": "Encodes base64 PDF attachments as Responses input_file items per OpenAI Responses specification instead of dropping document parts.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/image_input.json",
-      "summary": "Preserves URL-sourced image parts as Responses input_image items per OpenAI Responses specification instead of dropping remote images.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -1333,33 +700,13 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D4",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/reasoning_carrier_native.json",
-      "summary": "Derives deterministic rs_ reasoning item ID from content hash instead of random request item IDs."
-    },
-    {
-      "scope": "stage1_text",
       "category": "D7",
       "route": "messages_to_responses",
       "client": "anthropic_messages",
       "upstream": "openai_responses",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_native.json",
-      "summary": "Drops foreign trc1:anthropic carrier with replay_token_dropped and unpacks matching trc1:openai carrier into raw encrypted_content."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D4",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
-      "summary": "Derives deterministic rs_ reasoning item ID from content hash for unpacked carrier replay."
+      "summary": "Drops foreign trc1:anthropic carrier with replay_token_dropped and unpacks matching provider-101 trc1:openai carrier into raw encrypted_content."
     },
     {
       "scope": "stage1_text",
@@ -1369,7 +716,7 @@
       "upstream": "openai_responses",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
-      "summary": "Drops non-issuer trc1:plain reasoning under HistoryNone and unpacks matching provider-101 trc1:openai carrier into raw encrypted_content."
+      "summary": "Unpacks matching provider-101 trc1:openai carrier into raw encrypted_content and drops non-issuer trc1:plain reasoning text under HistoryNone."
     },
     {
       "scope": "stage1_text",
@@ -1389,29 +736,7 @@
       "upstream": "openai_responses",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_tool_replay.json",
-      "summary": "Drops bare unknown-scheme Anthropic thinking signature instead of copying non-gAAAA strings into Responses encrypted_content."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/structured_output.json",
-      "summary": "Maps Messages output_config.format onto Responses text.format json_schema per OpenAI Responses Structured Outputs specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/tool_result_error.json",
-      "summary": "Encodes Messages tool_result.is_error=true inside structured JSON error output so error status survives conversion.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Drops bare unknown-scheme Anthropic thinking signature with replay_token_dropped instead of copying non-gAAAA strings into Responses encrypted_content."
     },
     {
       "scope": "stage1_text",
@@ -1425,6 +750,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D5",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/tools_hosted_search.json",
+      "summary": "Drops origin-only opaque history items with identical semantic upstream output to legacy while recording opaque_item_dropped."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D6",
       "route": "messages_to_responses",
       "client": "anthropic_messages",
@@ -1500,19 +835,8 @@
       "client": "anthropic_messages",
       "upstream": "openai_responses",
       "direction": "stream",
-      "fixture": "wire/openai_responses/stream/refusal.sse",
-      "summary": "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream",
       "fixture": "wire/openai_responses/stream/tools_custom.sse",
-      "summary": "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of emitting raw non-JSON text.",
+      "summary": "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of raw non-JSON text.",
       "reference": "invalid_tool_input_json"
     },
     {
@@ -1522,41 +846,8 @@
       "client": "anthropic_messages",
       "upstream": "openai_responses",
       "direction": "stream",
-      "fixture": "wire/openai_responses/stream/tools_hosted_search.sse",
-      "summary": "Omits Responses-only web_search_call opaque items on Messages client stream instead of emitting empty server_tool_use blocks without id or name.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream",
-      "fixture": "wire/openai_responses/stream/tools_namespace.sse",
-      "summary": "Flattens namespaced Responses function_call items into bounded executable tool names instead of dropping the namespace prefix.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream",
-      "fixture": "wire/openai_responses/stream/tools_search.sse",
-      "summary": "Lowers Responses tool_search_call stream items into tool_search function calls instead of silently dropping client search calls.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream",
       "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
-      "summary": "Normalizes bare Response SSE payloads and legacy response.done terminal events so streamed text and message IDs survive.",
+      "summary": "Normalizes bare Response SSE payloads and legacy response.done terminal events so message.id and streamed text survive.",
       "reference": "missing_message_id"
     },
     {
@@ -1567,7 +858,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/legacy_history.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1578,7 +869,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/reasoning_carrier_native.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1589,7 +880,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1600,7 +891,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/reasoning_encrypted_only.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1611,7 +902,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/reasoning_summary.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1622,7 +913,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/reasoning_token_foreign.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1633,18 +924,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/reasoning_tool_replay.sse",
-      "summary": "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_responses/stream/refusal.sse",
-      "summary": "Emits spec-compliant Messages content block lifecycle frames for refusal, custom/search/hosted tools, and quirky Responses streams.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](content_block_delta:signature_delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1655,7 +935,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stream_error_event.sse",
-      "summary": "Closes open content blocks before terminal error and marks Messages event=error frame Terminal=true unlike CompatOutputMeaning.",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -1666,8 +946,8 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stream_truncated.sse",
-      "summary": "Closes open content blocks before terminal error and marks Messages event=error frame Terminal=true unlike CompatOutputMeaning.",
-      "reference": "dangling_block_before_error"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
       "scope": "stage1_text",
@@ -1677,7 +957,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tools_custom.sse",
-      "summary": "Emits spec-compliant Messages content block lifecycle frames for refusal, custom/search/hosted tools, and quirky Responses streams.",
+      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [invalid_tool_input_json].",
       "reference": "invalid_tool_input_json"
     },
     {
@@ -1687,31 +967,29 @@
       "client": "anthropic_messages",
       "upstream": "openai_responses",
       "direction": "stream_flags",
-      "fixture": "wire/openai_responses/stream/tools_hosted_search.sse",
-      "summary": "Emits spec-compliant Messages content block lifecycle frames for refusal, custom/search/hosted tools, and quirky Responses streams.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream_flags",
-      "fixture": "wire/openai_responses/stream/tools_search.sse",
-      "summary": "Emits spec-compliant Messages content block lifecycle frames for refusal, custom/search/hosted tools, and quirky Responses streams.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "messages_to_responses",
-      "client": "anthropic_messages",
-      "upstream": "openai_responses",
-      "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
-      "summary": "Emits spec-compliant Messages content block lifecycle frames for refusal, custom/search/hosted tools, and quirky Responses streams.",
+      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [missing_message_id].",
       "reference": "missing_message_id"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D7",
+      "route": "messages_to_responses_cross_account",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/messages/cross_account_openai_carrier.json",
+      "summary": "Drops cross-account trc1:openai carrier (p=101 targeting ProviderID=999) locally with replay_token_dropped instead of forwarding foreign account ciphertext."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D7",
+      "route": "messages_to_responses_xai_cross_account",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/messages/cross_account_xai_carrier.json",
+      "summary": "Drops cross-account trc1:xai carrier (p=202 targeting ProviderID=999) locally with replay_token_dropped."
     },
     {
       "scope": "stage1_text",
@@ -1765,58 +1043,6 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D1",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
-      "summary": "Preserves discrete content parts on multi-part developer messages instead of flattening them into a single joined string."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
-      "summary": "Preserves Responses store=false, prompt_cache_key, and developer role on Chat Completions per OpenAI Chat specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-      "summary": "Preserves discrete content parts on multi-part developer messages instead of flattening them into a single joined string."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-      "summary": "Preserves Responses store=false, prompt_cache_key, and developer role on Chat Completions per OpenAI Chat specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-      "summary": "Preserves discrete content parts on multi-part developer messages instead of flattening them into a single joined string."
-    },
-    {
-      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1825,28 +1051,6 @@
       "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
-      "summary": "Preserves Responses store=false, prompt_cache_key, and developer role on Chat Completions per OpenAI Chat specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
-      "summary": "Preserves Responses store=false, prompt_cache_key, and developer role on Chat Completions per OpenAI Chat specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
       "scope": "stage1_text",
@@ -1866,31 +1070,9 @@
       "client": "openai_responses",
       "upstream": "openai_chat_completions",
       "direction": "request",
-      "fixture": "wire/openai_responses/request/document_input.json",
-      "summary": "Encodes base64 PDF attachments as Chat type=file content parts per OpenAI Chat Completions specification instead of dropping documents.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/image_input.json",
-      "summary": "Preserves input_image detail hints (high, auto) on Chat image_url objects per OpenAI Chat Completions specification.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
       "fixture": "wire/openai_responses/request/legacy_history.json",
-      "summary": "Omits reasoning_content on completed non-tool assistant turns per DeepSeek thinking-mode history rules and preserves store=false.",
-      "reference": "https://api-docs.deepseek.com/guides/thinking_mode"
+      "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
+      "reference": "CHAT-DEEPSEEK-THINKING"
     },
     {
       "scope": "stage1_text",
@@ -1900,8 +1082,8 @@
       "upstream": "openai_chat_completions",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_carrier_native.json",
-      "summary": "Omits reasoning_content on completed non-tool assistant turns per DeepSeek thinking-mode multi-turn rules and preserves store=false.",
-      "reference": "https://api-docs.deepseek.com/guides/thinking_mode"
+      "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
+      "reference": "CHAT-DEEPSEEK-THINKING"
     },
     {
       "scope": "stage1_text",
@@ -1932,7 +1114,7 @@
       "upstream": "openai_chat_completions",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_encrypted_only.json",
-      "summary": "Recovers tool-turn reasoning_content from trc1:plain encrypted_content without Redis lookup and preserves store=false."
+      "summary": "Recovers tool-turn reasoning_content from trc1:plain encrypted_content without Redis lookup."
     },
     {
       "scope": "stage1_text",
@@ -1942,8 +1124,8 @@
       "upstream": "openai_chat_completions",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
-      "summary": "Omits reasoning_content on completed non-tool assistant turns per DeepSeek thinking-mode history rules.",
-      "reference": "https://api-docs.deepseek.com/guides/thinking_mode"
+      "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
+      "reference": "CHAT-DEEPSEEK-THINKING"
     },
     {
       "scope": "stage1_text",
@@ -1955,17 +1137,6 @@
       "fixture": "wire/openai_responses/request/refusal.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-ASSISTANT-BODY].",
       "reference": "CHAT-ASSISTANT-BODY"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/system_roles.json",
-      "summary": "Preserves developer message role on Chat Completions per OpenAI Chat specification instead of downgrading developer turns to system.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
       "scope": "stage1_text",
@@ -2024,6 +1195,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D5",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/tools_hosted_search.json",
+      "summary": "Drops origin-only opaque history items with identical semantic upstream output to legacy while recording opaque_item_dropped."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -2050,17 +1231,6 @@
       "route": "responses_to_chat",
       "client": "openai_responses",
       "upstream": "openai_chat_completions",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/usage_cache.json",
-      "summary": "Preserves prompt_cache_key on Chat Completions per OpenAI prompt caching specification instead of dropping cache routing keys.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
       "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
@@ -2148,7 +1318,7 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
       "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -2169,7 +1339,7 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
       "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -2180,17 +1350,6 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
       "summary": "Seals tokenless Chat reasoning_content into a trc1:plain carrier on Responses reasoning.encrypted_content."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_chat",
-      "client": "openai_responses",
-      "upstream": "openai_chat_completions",
-      "direction": "stream",
-      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2232,8 +1391,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/document_input.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2243,8 +1402,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/empty_response.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.completed): premature Terminal=true before final frame; frame[2]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2254,8 +1413,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/image_input.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2265,8 +1424,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2276,8 +1435,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/max_tokens.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2287,8 +1446,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2298,8 +1457,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2309,8 +1468,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2320,8 +1479,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2331,8 +1490,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2342,8 +1501,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.completed): premature Terminal=true before final frame; frame[2]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2353,8 +1512,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stop_sequence.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2364,7 +1523,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stream_error_event.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses].",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -2375,8 +1534,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stream_truncated.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_sequence_number, dangling_item_before_failed"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](response.failed): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2386,8 +1545,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/structured_output.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2397,8 +1556,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/system_roles.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2408,8 +1567,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/text_basic.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2419,8 +1578,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/text_unicode_split.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[12](response.completed): premature Terminal=true before final frame; frame[13]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2430,8 +1589,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2441,8 +1600,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_args_fragmented.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[16](response.completed): premature Terminal=true before final frame; frame[17]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2452,8 +1611,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[10](response.completed): premature Terminal=true before final frame; frame[11]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2463,8 +1622,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[11](response.completed): premature Terminal=true before final frame; frame[12]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2474,8 +1633,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2485,8 +1644,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_result_error.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2496,8 +1655,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_result_image.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2507,8 +1666,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_single.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](response.completed): premature Terminal=true before final frame; frame[7]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2518,8 +1677,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tools_custom.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[5](response.completed): premature Terminal=true before final frame; frame[6]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2529,8 +1688,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[10](response.completed): premature Terminal=true before final frame; frame[11]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2540,8 +1699,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2551,8 +1710,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[14](response.completed): premature Terminal=true before final frame; frame[15]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2562,8 +1721,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/usage_cache.sse",
-      "summary": "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].",
-      "reference": "missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2583,8 +1742,8 @@
       "upstream": "anthropic_messages",
       "direction": "request",
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
-      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output emitted invalid fields (decode output_config.effort: unsupported value \"none\").",
-      "reference": "MSG-MAX-TOKENS"
+      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
+      "reference": "MSG-MAX-TOKENS, MSG-THINKING"
     },
     {
       "scope": "stage1_text",
@@ -2594,8 +1753,8 @@
       "upstream": "anthropic_messages",
       "direction": "request",
       "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output emitted invalid fields (decode output_config.effort: unsupported value \"none\").",
-      "reference": "MSG-MAX-TOKENS"
+      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
+      "reference": "MSG-MAX-TOKENS, MSG-THINKING"
     },
     {
       "scope": "stage1_text",
@@ -2605,40 +1764,8 @@
       "upstream": "anthropic_messages",
       "direction": "request",
       "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output emitted invalid fields (decode output_config.effort: unsupported value \"none\").",
+      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
       "reference": "MSG-MAX-TOKENS, MSG-THINKING"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D5",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "synthetic/responses/unknown_mcp_call_item.json",
-      "summary": "Drops Responses-only mcp_call history item on Messages upstream with identical converted messages and records opaque_item_dropped."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/document_input.json",
-      "summary": "Encodes base64 input_file PDFs as Anthropic document content blocks per Messages specification instead of dropping files.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/image_input.json",
-      "summary": "Preserves URL-sourced input_image items as Anthropic url image sources per Messages specification instead of dropping remote images.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
       "scope": "stage1_text",
@@ -2718,6 +1845,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D7",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
+      "summary": "Drops foreign trc1:openai carrier targeting Anthropic Messages with replay_token_dropped."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -2729,46 +1866,13 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D3",
+      "category": "D5",
       "route": "responses_to_messages",
       "client": "openai_responses",
       "upstream": "anthropic_messages",
       "direction": "request",
-      "fixture": "wire/openai_responses/request/refusal.json",
-      "summary": "Preserves assistant refusal turns as Messages assistant text blocks instead of dropping the assistant turn and merging adjacent user turns.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/structured_output.json",
-      "summary": "Maps Responses text.format json_schema onto Messages output_config.format per Anthropic Structured Outputs specification.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D1",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/system_roles.json",
-      "summary": "Preserves separate system text blocks from instructions and leading developer turns instead of joining them into one scalar string."
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/tool_result_error.json",
-      "summary": "Restores structured error tool outputs onto Messages tool_result.is_error=true per Anthropic Messages specification.",
-      "reference": "https://docs.anthropic.com/en/api/messages"
+      "fixture": "wire/openai_responses/request/tools_hosted_search.json",
+      "summary": "Drops origin-only opaque history items with identical semantic upstream output to legacy while recording opaque_item_dropped."
     },
     {
       "scope": "stage1_text",
@@ -2847,19 +1951,8 @@
       "client": "openai_responses",
       "upstream": "anthropic_messages",
       "direction": "stream",
-      "fixture": "wire/anthropic_messages/stream/refusal.sse",
-      "summary": "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/tools_hosted_search.sse",
-      "summary": "Emits valid openai_responses SSE stream whereas legacy stream failed decoding (decode output_item.added: conflicting item at output_index 0).",
+      "summary": "Emits valid openai_responses SSE stream whereas legacy stream failed grammar [invalid_output_index, missing_input_tokens_details, missing_output_tokens_details] and decoding (decode output_item.added: conflicting item at output_index 0).",
       "reference": "invalid_output_index, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -2869,42 +1962,9 @@
       "client": "openai_responses",
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/document_input.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/empty_response.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/image_input.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/legacy_history.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -2914,8 +1974,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/max_tokens.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.incomplete): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2925,8 +1985,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_carrier_native.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -2936,8 +1996,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -2947,8 +2007,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_encrypted_only.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -2958,8 +2018,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_summary.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -2969,8 +2029,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_token_foreign.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -2980,162 +2040,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_tool_replay.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/refusal.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/stop_sequence.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/stream_error_event.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/stream_truncated.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/structured_output.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/system_roles.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/text_basic.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/text_unicode_split.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_args_empty.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_args_fragmented.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_parallel.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_result_error.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_result_image.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tool_single.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
+      "reference": "summary_index_mismatch"
     },
     {
       "scope": "stage1_text",
@@ -3145,8 +2051,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/tools_custom.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -3156,19 +2062,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/tools_hosted_search.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "invalid_output_index, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/tools_namespace.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [invalid_output_index].",
+      "reference": "invalid_output_index"
     },
     {
       "scope": "stage1_text",
@@ -3178,30 +2073,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/tools_search.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/upstream_sse_quirks.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D3",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "stream_flags",
-      "fixture": "wire/anthropic_messages/stream/usage_cache.sse",
-      "summary": "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.",
-      "reference": "missing_output_tokens_details"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -3212,6 +2085,16 @@
       "direction": "tool_names",
       "fixture": "synthetic/responses/custom_punctuation_and_disappeared_history.json",
       "summary": "Sanitizes lowered custom tool identifier to target-legal [a-zA-Z0-9_-] characters while restoring identical client tool names (declared_tool[0]: \"code.exec\" -> \"code_exec\"; history_call[call_exec_1]: \"code.exec\" -> \"code_exec\")."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D7",
+      "route": "responses_to_messages_passback",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/reasoning_tool_replay.json",
+      "summary": "Replays unsigned thinking blocks ahead of tool_use on passback Messages upstreams instead of dropping historical reasoning items."
     }
   ]
 }

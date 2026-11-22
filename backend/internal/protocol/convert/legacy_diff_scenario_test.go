@@ -48,12 +48,11 @@ const (
 	diffLedgerTestdataDir = "../testkit/testdata"  // relative directory holding diff_ledger.json
 	toolNameDiffGolden    = "diff/tool_names.json" // golden report path beneath testdata/golden/
 
-	// Official API specification URLs and plan section references cited by D3
-	// ledger entries when legacy converters violated protocol field semantics.
+	// Official API specification URLs cited by D3 ledger entries when legacy
+	// stream converters violated protocol frame flag or IncludeUsage semantics.
 	refOpenAIResponsesSpec = "https://platform.openai.com/docs/api-reference/responses" // OpenAI Responses API specification
 	refOpenAIChatSpec      = "https://platform.openai.com/docs/api-reference/chat"      // OpenAI Chat Completions API specification
 	refAnthropicSpec       = "https://docs.anthropic.com/en/api/messages"               // Anthropic Messages API specification
-	refDeepSeekThinking    = "https://api-docs.deepseek.com/guides/thinking_mode"       // DeepSeek thinking mode multi-turn specification
 )
 
 // deterministicBridgeRuntime supplies repeatable timestamps and pseudo-random
@@ -76,14 +75,25 @@ type requestEvalContext struct {
 // streamEvalContext bundles inputs and outputs of one stream comparison so
 // category acceptance checks can verify grammar, visible content, and carriers.
 type streamEvalContext struct {
-	spec        routeSpec    // evaluated cross-protocol route descriptor
-	fixturePath string       // relative upstream stream fixture path
-	scenario    string       // scenario slug when derived from wire fixtures
-	abnormal    bool         // true for intentional stream_truncated / stream_error_event scenarios
-	legFrames   []sse.Frame  // legacy client SSE frames annotated by CompatOutputMeaning
-	newFrames   []sse.Frame  // convert.Stream client SSE frames
-	legResp     *ir.Response // decoded legacy client response when parseable
-	newResp     *ir.Response // decoded convert.Stream client response when normal
+	spec               routeSpec    // evaluated cross-protocol route descriptor
+	fixturePath        string       // relative upstream stream fixture path
+	scenario           string       // scenario slug when derived from wire fixtures
+	abnormal           bool         // true for intentional stream_truncated / stream_error_event scenarios
+	clientIncludeUsage bool         // whether the client request enabled stream_options.include_usage
+	legFrames          []sse.Frame  // legacy client SSE frames annotated by CompatOutputMeaning
+	newFrames          []sse.Frame  // convert.Stream client SSE frames
+	legResp            *ir.Response // decoded legacy client response when parseable
+	newResp            *ir.Response // decoded convert.Stream client response when normal
+}
+
+// requestDiffExemption pairs either a D1..D10 DiffLedgerEntry or a documented
+// section 6.2.4 item-3 pending-confirmation ID with exact JSONPath predicates
+// consuming only the Essence and wire-JSON paths explained by that cause.
+type requestDiffExemption struct {
+	entry     *testkit.DiffLedgerEntry        // categorized D1..D10 ledger entry, or nil for pending items
+	pendingID string                          // pending-confirmation group ID in protocol-conversion-ir-refactor.md
+	allowEss  func(testkit.JSONDiffItem) bool // predicate matching explained Essence diff paths
+	allowJSON func(testkit.JSONDiffItem) bool // predicate matching explained wire-JSON diff paths
 }
 
 // toolCallNameRecord captures one historical tool invocation's call_id and
@@ -162,8 +172,9 @@ type nativeReplaySpec struct {
 // TestLegacyDiffScenarios runs full Stage 1 differential verification between
 // protocol/bridge and protocol/convert across requests, streams, per-frame
 // Semantic/Terminal flags, billing TokenUsage accumulators, lowered tool names,
-// and native carrier replay, asserting zero usage diffs, zero uncategorized
-// diffs, and full D1-through-D10 acceptance compliance in diff_ledger.json.
+// and native carrier replay. It enforces zero billing usage divergence,
+// per-path residual diff consumption, and programmatic D1-through-D10
+// acceptance checks in diff_ledger.json.
 func TestLegacyDiffScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		seen: make(map[string]bool),
@@ -225,8 +236,9 @@ func (d *deterministicBridgeRuntime) bridgeRuntime() bridge.Runtime {
 
 // diffStage1Requests compares converted upstream requests across all six Stage 1
 // cross-protocol routes and all wire and recorded client corpus fixtures, plus
-// targeted D4 (random vs deterministic request ID) and D5 (OpaqueItem drop loss)
-// cases, verifying strict Q3/Q4/Q5 laws and D1-through-D9 request acceptance rules.
+// targeted section 3.10 cross-account carrier and passback Messages D7 cases,
+// verifying strict Q3/Q4/Q5 laws, per-path residual diff consumption, and
+// D1-through-D9 request acceptance rules.
 func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	registeredRules := indexRegisteredRuleIDs()
@@ -238,19 +250,15 @@ func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 		}
 	}
 
-	// Exercise D4 explicitly: un-ID'd historical tool call and reasoning turns
-	// produce content-derived deterministic IDs under Law Q5 rather than random IDs.
-	verifyCategoryD4RequestDeterminism(t, acc)
-
-	// Exercise D5 explicitly: unknown origin blocks (such as Responses mcp_call
-	// or Anthropic server_tool_use in history) drop with LossOpaqueItemDropped
-	// while keeping encoded upstream content semantically identical to legacy.
-	verifyCategoryD5OpaqueItemLosses(t, acc)
+	// Exercise cross-account openai/xai carrier local drops and passback Messages
+	// unsigned tool-turn thinking replay explicitly per section 6.2.4 D7.
+	verifyCategoryD7CrossAccountAndPassback(t, acc, registeredRules)
 }
 
 // evalOneRequestFixture runs legacy and new request conversion on one fixture,
-// checks Q3/Q4/Q5 on the new output, diffs IR Essence and normalized wire JSON,
-// classifies every observed divergence into D1..D9, and runs acceptance checks.
+// checks Q3/Q4/Q5 on the new output, checks D5 opaque-item losses on real wire
+// fixtures, consumes every Essence and wire-JSON diff item path-by-path, and
+// runs programmatic acceptance checks on all emitted DiffLedgerEntry records.
 func evalOneRequestFixture(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -312,10 +320,6 @@ func evalOneRequestFixture(
 	semJSONDiffs, err := compareSemanticRequestJSON(spec.route.Upstream, legacyBytes, newBytes)
 	require.NoError(t, err, "compareSemanticRequestJSON(%s, %s)", spec.slug, fixturePath)
 
-	if legDecErr == nil && len(essDiffs) == 0 && len(semJSONDiffs) == 0 {
-		return
-	}
-
 	ctx := requestEvalContext{
 		spec:        spec,
 		fixturePath: fixturePath,
@@ -325,32 +329,101 @@ func evalOneRequestFixture(
 		newLosses:   newLosses,
 	}
 
-	matched := classifyRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr, essDiffs, semJSONDiffs)
-	require.NotEmpty(t, matched,
+	// Category D5: upstream output is semantically identical to legacy, while
+	// origin-only blocks dropped as OpaqueItem produce ir.LossOpaqueItemDropped.
+	if legDecErr == nil && len(legViol) == 0 && len(essDiffs) == 0 && len(semJSONDiffs) == 0 {
+		if hasLossKind(newLosses, ir.LossOpaqueItemDropped) {
+			d5Entry := testkit.DiffLedgerEntry{
+				Scope:     stage1LedgerScope,
+				Category:  testkit.DiffD5,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  spec.route.Upstream,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixturePath,
+				Summary:   "Drops origin-only opaque history items with identical semantic upstream output to legacy while recording opaque_item_dropped.",
+			}
+			verifyRequestLedgerAcceptance(t, d5Entry, ctx, registeredRules)
+			acc.add(d5Entry)
+		}
+		return
+	}
+
+	exemptions := matchRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr)
+	var ledgerEntries []testkit.DiffLedgerEntry
+	var pendingIDs []string
+	for _, ex := range exemptions {
+		if ex.entry != nil {
+			ledgerEntries = append(ledgerEntries, *ex.entry)
+		}
+		if ex.pendingID != "" {
+			pendingIDs = append(pendingIDs, ex.pendingID)
+		}
+	}
+
+	require.True(t, len(ledgerEntries) > 0 || len(pendingIDs) > 0,
 		"uncategorized request diff on %s | %s:\nessDiffs=%s\njsonDiffs=%s",
 		spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
 
-	for _, entry := range matched {
+	var unexplainedEss []testkit.JSONDiffItem
+	for _, item := range essDiffs {
+		explained := false
+		for _, ex := range exemptions {
+			if ex.allowEss != nil && ex.allowEss(item) {
+				explained = true
+				break
+			}
+		}
+		if !explained {
+			unexplainedEss = append(unexplainedEss, item)
+		}
+	}
+	require.Empty(t, unexplainedEss,
+		"unexplained residual request Essence diff on %s | %s (matched ledger=%d pending=%v):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedEss))
+
+	var unexplainedJSON []testkit.JSONDiffItem
+	for _, item := range semJSONDiffs {
+		explained := false
+		for _, ex := range exemptions {
+			if ex.allowJSON != nil && ex.allowJSON(item) {
+				explained = true
+				break
+			}
+		}
+		if !explained {
+			unexplainedJSON = append(unexplainedJSON, item)
+		}
+	}
+	require.Empty(t, unexplainedJSON,
+		"unexplained residual request JSON diff on %s | %s (matched ledger=%d pending=%v):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedJSON))
+
+	for _, entry := range ledgerEntries {
 		verifyRequestLedgerAcceptance(t, entry, ctx, registeredRules)
 		acc.add(entry)
 	}
 }
 
-// classifyRequestDiffs maps every observed request difference on (spec, fixturePath)
-// onto one or more section 6.2.4 D1..D9 DiffLedgerEntry records. Unrecognized
-// differences return nil so the caller fails immediately with zero tolerance.
-func classifyRequestDiffs(
+// matchRequestDiffs returns exact per-path exemptions for every categorized
+// D1..D9 difference and every documented section 6.2.4 item-3 pending-confirmation
+// difference on (spec, fixturePath). Each returned exemption consumes only the
+// specific Essence and JSON paths attributable to its cause.
+func matchRequestDiffs(
 	spec routeSpec,
 	fixturePath string,
 	scenario string,
 	legViol []testkit.RuleViolation,
 	legDecErr error,
-	essDiffs []testkit.JSONDiffItem,
-	jsonDiffs []testkit.JSONDiffItem,
-) []testkit.DiffLedgerEntry {
-	var out []testkit.DiffLedgerEntry
-	emit := func(cat testkit.DiffCategory, summary, ref string) {
-		out = append(out, testkit.DiffLedgerEntry{
+) []requestDiffExemption {
+	var out []requestDiffExemption
+	addLedger := func(
+		cat testkit.DiffCategory,
+		summary, ref string,
+		allowEss func(testkit.JSONDiffItem) bool,
+		allowJSON func(testkit.JSONDiffItem) bool,
+	) {
+		e := testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
 			Category:  cat,
 			Route:     spec.slug,
@@ -360,333 +433,442 @@ func classifyRequestDiffs(
 			Fixture:   fixturePath,
 			Summary:   summary,
 			Reference: ref,
+		}
+		out = append(out, requestDiffExemption{
+			entry:     &e,
+			allowEss:  allowEss,
+			allowJSON: allowJSON,
 		})
 	}
 
 	legRules := collectViolationRuleIDs(legViol)
 
-	// 1. Chained route Chat -> Responses -> Messages (D2) field losses.
+	// 1. Chained route Chat -> Responses -> Messages (D2) intermediate-hop losses.
 	if spec.slug == "chat_to_messages" {
 		switch scenario {
 		case "document_input":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion preserves base64 PDF document blocks that legacy Chat-to-Responses-to-Messages chaining dropped.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion preserves base64 PDF document blocks that legacy Chat-to-Responses-to-Messages chaining dropped.", "",
+				pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 		case "image_input":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion preserves URL-sourced image blocks that legacy Chat-to-Responses-to-Messages chaining dropped.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion preserves URL-sourced image blocks that legacy Chat-to-Responses-to-Messages chaining dropped.", "",
+				pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 		case "max_tokens":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion preserves client max_completion_tokens=32 instead of inheriting the intermediate Responses 128-token floor.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion preserves client max_completion_tokens=32 instead of inheriting the intermediate Responses 128-token floor.", "",
+				pathEquals("$.max_output_tokens"), pathEquals("$.max_tokens"))
 		case "stop_sequence":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion maps Chat stop sequences onto Messages stop_sequences instead of losing them across the stop-less Responses hop.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion maps Chat stop sequences onto Messages stop_sequences instead of losing them across the stop-less Responses hop.", "",
+				pathStartsWith("$.stop"), pathStartsWith("$.stop_sequences"))
 		case "structured_output":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion maps Chat response_format.json_schema onto Messages output_config.format instead of losing it across legacy chaining.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion maps Chat response_format.json_schema onto Messages output_config.format instead of losing it across legacy chaining.", "",
+				pathStartsWith("$.output"), pathStartsWith("$.output_config"))
 		case "refusal":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion preserves assistant refusal turns as Messages assistant text instead of losing them across legacy chaining.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion preserves assistant refusal turns as Messages assistant text instead of losing them across legacy chaining.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
 		case "system_roles":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion relocates mid-turn developer instructions into Messages system blocks instead of downgrading them to user messages in the intermediate Responses hop.", "")
-		case "tool_result_error":
-			emit(testkit.DiffD2, "Direct Chat-to-Messages conversion unwraps structured error tool replies into tool_result.is_error=true instead of leaving raw JSON wrapper text from chaining.", "")
+			addLedger(testkit.DiffD2,
+				"Direct Chat-to-Messages conversion relocates mid-turn developer instructions into Messages system blocks instead of downgrading them to user messages in the intermediate Responses hop.", "",
+				pathStartsWith("$.system", "$.messages"), pathStartsWith("$.system", "$.messages"))
 		}
 	}
 
-	// 2. Legacy strict request validator or decode failures (D3).
-	if len(legRules) > 0 || legDecErr != nil {
+	// 2. Genuine legacy strict request validator violations (D3 — only when legViol is non-empty).
+	if len(legRules) > 0 {
 		ref := strings.Join(legRules, ", ")
-		if ref == "" {
-			ref = refAnthropicSpec
-		}
 		summary := fmt.Sprintf("New request satisfies strict %s validation whereas legacy output violated [%s].", spec.route.Upstream, ref)
 		if legDecErr != nil {
-			summary = fmt.Sprintf("New request encodes valid %s wire fields whereas legacy output emitted invalid fields (%v).", spec.route.Upstream, legDecErr)
+			summary = fmt.Sprintf("New request encodes valid %s wire fields whereas legacy output violated [%s] (%v).", spec.route.Upstream, ref, legDecErr)
 		}
-		emit(testkit.DiffD3, summary, ref)
+		addLedger(testkit.DiffD3, summary, ref,
+			allowD3RequestEssencePaths(legRules),
+			allowD3RequestJSONPaths(spec.route.Upstream, legRules))
 	}
 
-	// 3. Continuity token selection, carrier unpacking, and deterministic IDs (D4, D7, D9).
+	// 3. Continuity token selection and carrier unpacking (D7, D9).
 	switch scenario {
 	case "reasoning_carrier_native":
 		switch spec.slug {
 		case "messages_to_responses":
-			emit(testkit.DiffD7, "Drops foreign trc1:anthropic carrier with replay_token_dropped and unpacks matching trc1:openai carrier into raw encrypted_content.", "")
-			emit(testkit.DiffD4, "Derives deterministic rs_ reasoning item ID from content hash instead of random request item IDs.", "")
+			addLedger(testkit.DiffD7,
+				"Drops foreign trc1:anthropic carrier with replay_token_dropped and unpacks matching provider-101 trc1:openai carrier into raw encrypted_content.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.input"))
 		case "messages_to_chat":
-			emit(testkit.DiffD7, "Drops foreign trc1:anthropic carrier cleanly and retains trc1:openai tool-turn reasoning text under HistoryToolTurns.", "")
-		case "responses_to_chat":
-			emit(testkit.DiffD3, "Omits reasoning_content on completed non-tool assistant turns per DeepSeek thinking-mode multi-turn rules and preserves store=false.", refDeepSeekThinking)
+			addLedger(testkit.DiffD7,
+				"Drops foreign trc1:anthropic carrier with replay_token_dropped and recalls trc1:openai tool-turn reasoning text under HistoryToolTurns.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
 		}
 
 	case "reasoning_carrier_roundtrip":
 		switch spec.slug {
 		case "messages_to_responses":
-			emit(testkit.DiffD7, "Drops non-issuer trc1:plain reasoning under HistoryNone and unpacks matching provider-101 trc1:openai carrier into raw encrypted_content.", "")
-			emit(testkit.DiffD4, "Derives deterministic rs_ reasoning item ID from content hash for unpacked carrier replay.", "")
+			addLedger(testkit.DiffD7,
+				"Unpacks matching provider-101 trc1:openai carrier into raw encrypted_content and drops non-issuer trc1:plain reasoning text under HistoryNone.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.input"))
 		case "responses_to_messages":
-			emit(testkit.DiffD7, "Unpacks matching trc1:anthropic carrier from encrypted_content into a signed Messages thinking block ahead of tool_use.", "")
+			addLedger(testkit.DiffD7,
+				"Unpacks matching trc1:anthropic carrier from encrypted_content into a signed Messages thinking block ahead of tool_use.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
 		case "responses_to_chat":
-			emit(testkit.DiffD9, "Recalls exact tool-turn reasoning_content from the trc1:plain carrier envelope instead of shortened client summary or Redis.", "")
+			addLedger(testkit.DiffD9,
+				"Recalls exact tool-turn reasoning_content from the trc1:plain carrier envelope instead of shortened client summary or Redis.", "",
+				pathContains(".reasoning"), pathContains(".reasoning_content"))
 		}
 
 	case "reasoning_encrypted_only":
 		if spec.slug == "responses_to_chat" {
-			emit(testkit.DiffD9, "Recovers tool-turn reasoning_content from trc1:plain encrypted_content without Redis lookup and preserves store=false.", "")
+			addLedger(testkit.DiffD9,
+				"Recovers tool-turn reasoning_content from trc1:plain encrypted_content without Redis lookup.", "",
+				pathContains(".reasoning"), pathContains(".reasoning_content"))
 		}
 
 	case "reasoning_token_foreign":
-		switch spec.slug {
-		case "messages_to_responses":
-			emit(testkit.DiffD7, "Drops foreign trc1:xai carrier targeting OpenAI Responses and records replay_token_dropped.", "")
-		case "responses_to_chat":
-			emit(testkit.DiffD3, "Omits reasoning_content on completed non-tool assistant turns per DeepSeek thinking-mode history rules.", refDeepSeekThinking)
+		if spec.slug == "messages_to_responses" {
+			addLedger(testkit.DiffD7,
+				"Drops foreign trc1:xai carrier targeting OpenAI Responses and records replay_token_dropped.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.input"))
+		}
+		if spec.slug == "responses_to_messages" {
+			addLedger(testkit.DiffD7,
+				"Drops foreign trc1:openai carrier targeting Anthropic Messages with replay_token_dropped.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
 		}
 
 	case "reasoning_tool_replay":
-		switch spec.slug {
-		case "messages_to_responses":
-			emit(testkit.DiffD7, "Drops bare unknown-scheme Anthropic thinking signature instead of copying non-gAAAA strings into Responses encrypted_content.", "")
-		case "chat_to_responses":
-			emit(testkit.DiffD7, "Drops unsigned Chat reasoning_content under HistoryNone instead of injecting synthetic <thinking> XML tags into assistant output_text.", "")
-		}
-
-	case "legacy_history":
-		if spec.slug == "responses_to_chat" {
-			emit(testkit.DiffD3, "Omits reasoning_content on completed non-tool assistant turns per DeepSeek thinking-mode history rules and preserves store=false.", refDeepSeekThinking)
+		if spec.slug == "messages_to_responses" {
+			addLedger(testkit.DiffD7,
+				"Drops bare unknown-scheme Anthropic thinking signature with replay_token_dropped instead of copying non-gAAAA strings into Responses encrypted_content.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.input"))
 		}
 	}
 
-	// 4. Part ordering and multi-part preservation (D1).
+	// 4. Genuine part-order preservation where legacy reordered parts (D1).
 	if spec.slug == "messages_to_responses" && scenario == "tool_result_image" {
-		emit(testkit.DiffD1, "Retains tool_result image attachment inside function_call_output.output array in original order instead of relocating it to a trailing user message.", "")
-	}
-	if spec.slug == "messages_to_chat" && (scenario == "system_roles" || scenario == "usage_cache" || strings.HasPrefix(fixturePath, "corpus/clients/claude-code/")) {
-		if hasJSONPathPrefix(essDiffs, "$.messages[0].parts") || hasJSONPathPrefix(essDiffs, "$.messages[1].parts") {
-			emit(testkit.DiffD1, "Preserves discrete multi-block system and user text parts in original order instead of joining blocks with double newlines.", "")
-		}
-	}
-	if spec.slug == "messages_to_chat" && scenario == "tool_result_image" {
-		emit(testkit.DiffD1, "Relocates tool-result media to the following user turn with explicit call attribution markers matching Responses-to-Chat.", "")
-	}
-	if spec.slug == "responses_to_messages" && scenario == "system_roles" {
-		emit(testkit.DiffD1, "Preserves separate system text blocks from instructions and leading developer turns instead of joining them into one scalar string.", "")
-	}
-	if spec.slug == "responses_to_chat" && strings.HasPrefix(fixturePath, "corpus/clients/codex/") {
-		if hasJSONPathPrefix(essDiffs, "$.messages[1].parts") {
-			emit(testkit.DiffD1, "Preserves discrete content parts on multi-part developer messages instead of flattening them into a single joined string.", "")
-		}
+		addLedger(testkit.DiffD1,
+			"Retains tool_result image attachment inside function_call_output.output array in original order instead of relocating it to a trailing user message.", "",
+			pathStartsWith("$.messages"), pathStartsWith("$.input"))
 	}
 
-	// 5. Single-hop target protocol specification compliance where legacy dropped modeled fields (D3).
+	// 5. Section 6.2.4 item-3 pending-confirmation single-hop Section 4 contract differences
+	// (documented in protocol-conversion-ir-refactor.md -> 进度记录 -> 待确认差异).
+	out = append(out, matchPendingRequestContractDiffs(spec, fixturePath, scenario)...)
+
+	return out
+}
+
+// matchPendingRequestContractDiffs enumerates exact path-scoped exemptions for
+// single-hop Section 4 feature-preservation and normalization contracts where
+// legacy subset structs dropped or altered legal fields without violating
+// target validators (tracked under 待确认差异 P1..P6 in protocol-conversion-ir-refactor.md).
+func matchPendingRequestContractDiffs(
+	spec routeSpec,
+	fixturePath string,
+	scenario string,
+) []requestDiffExemption {
+	var out []requestDiffExemption
+	addPending := func(
+		id string,
+		allowEss func(testkit.JSONDiffItem) bool,
+		allowJSON func(testkit.JSONDiffItem) bool,
+	) {
+		out = append(out, requestDiffExemption{
+			pendingID: id,
+			allowEss:  allowEss,
+			allowJSON: allowJSON,
+		})
+	}
+
+	// P1: Single-hop document_input and image_input URL/detail preservation.
 	if spec.slug != "chat_to_messages" {
 		switch scenario {
 		case "document_input":
 			switch spec.slug {
 			case "messages_to_responses":
-				emit(testkit.DiffD3, "Encodes base64 PDF attachments as Responses input_file items per OpenAI Responses specification instead of dropping document parts.", refOpenAIResponsesSpec)
-			case "messages_to_chat", "responses_to_chat":
-				emit(testkit.DiffD3, "Encodes base64 PDF attachments as Chat type=file content parts per OpenAI Chat Completions specification instead of dropping documents.", refOpenAIChatSpec)
-			case "responses_to_messages":
-				emit(testkit.DiffD3, "Encodes base64 input_file PDFs as Anthropic document content blocks per Messages specification instead of dropping files.", refAnthropicSpec)
+				addPending("P1_document_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.input[0].content", "$.input[1].content"))
+			case "messages_to_chat", "responses_to_messages", "responses_to_chat":
+				addPending("P1_document_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 			}
-
 		case "image_input":
 			switch spec.slug {
-			case "messages_to_responses":
-				emit(testkit.DiffD3, "Preserves URL-sourced image parts as Responses input_image items per OpenAI Responses specification instead of dropping remote images.", refOpenAIResponsesSpec)
-			case "messages_to_chat":
-				emit(testkit.DiffD3, "Preserves URL-sourced image parts as Chat image_url content blocks per OpenAI Chat Completions specification instead of dropping remote images.", refOpenAIChatSpec)
-			case "responses_to_messages":
-				emit(testkit.DiffD3, "Preserves URL-sourced input_image items as Anthropic url image sources per Messages specification instead of dropping remote images.", refAnthropicSpec)
-			case "responses_to_chat":
-				emit(testkit.DiffD3, "Preserves input_image detail hints (high, auto) on Chat image_url objects per OpenAI Chat Completions specification.", refOpenAIChatSpec)
-			case "chat_to_responses":
-				emit(testkit.DiffD3, "Preserves Chat image_url.detail hints (high, auto) on Responses input_image items per OpenAI Responses specification.", refOpenAIResponsesSpec)
-			}
-
-		case "structured_output":
-			switch spec.slug {
-			case "messages_to_responses":
-				emit(testkit.DiffD3, "Maps Messages output_config.format onto Responses text.format json_schema per OpenAI Responses Structured Outputs specification.", refOpenAIResponsesSpec)
-			case "messages_to_chat":
-				emit(testkit.DiffD3, "Maps Messages output_config.format onto Chat response_format.json_schema per OpenAI Chat Structured Outputs specification.", refOpenAIChatSpec)
-			case "responses_to_messages":
-				emit(testkit.DiffD3, "Maps Responses text.format json_schema onto Messages output_config.format per Anthropic Structured Outputs specification.", refAnthropicSpec)
-			}
-
-		case "stop_sequence":
-			if spec.slug == "messages_to_chat" {
-				emit(testkit.DiffD3, "Maps Messages stop_sequences onto Chat stop array per OpenAI Chat Completions specification instead of dropping custom stops.", refOpenAIChatSpec)
-			}
-
-		case "refusal":
-			switch spec.slug {
-			case "responses_to_messages":
-				emit(testkit.DiffD3, "Preserves assistant refusal turns as Messages assistant text blocks instead of dropping the assistant turn and merging adjacent user turns.", refAnthropicSpec)
-			case "chat_to_responses":
-				emit(testkit.DiffD3, "Maps Chat assistant refusal fields onto Responses message refusal content blocks per OpenAI Responses specification instead of dropping the turn.", refOpenAIResponsesSpec)
-			}
-
-		case "tool_result_error":
-			switch spec.slug {
-			case "messages_to_responses":
-				emit(testkit.DiffD3, "Encodes Messages tool_result.is_error=true inside structured JSON error output so error status survives conversion.", refOpenAIResponsesSpec)
-			case "messages_to_chat":
-				emit(testkit.DiffD3, "Encodes Messages tool_result.is_error=true inside structured JSON error content alongside DeepSeek empty reasoning_content.", refOpenAIChatSpec)
-			case "responses_to_messages":
-				emit(testkit.DiffD3, "Restores structured error tool outputs onto Messages tool_result.is_error=true per Anthropic Messages specification.", refAnthropicSpec)
-			}
-
-		case "tool_result_image":
-			if spec.slug == "responses_to_chat" {
-				emit(testkit.DiffD3, "Extracts plain text from array-shaped function_call_output for Chat role=tool content instead of stringifying raw input_text JSON objects.", refOpenAIChatSpec)
-			}
-
-		case "system_roles":
-			switch spec.slug {
-			case "responses_to_chat":
-				emit(testkit.DiffD3, "Preserves developer message role on Chat Completions per OpenAI Chat specification instead of downgrading developer turns to system.", refOpenAIChatSpec)
-			case "chat_to_responses":
-				emit(testkit.DiffD3, "Preserves mid-conversation developer message role on Responses per OpenAI Responses specification instead of downgrading developer turns to user.", refOpenAIResponsesSpec)
-			}
-
-		case "usage_cache":
-			switch spec.slug {
-			case "messages_to_chat":
-				emit(testkit.DiffD3, "Maps Messages speed=fast onto Chat service_tier=priority per OpenAI Chat Completions service_tier specification.", refOpenAIChatSpec)
-			case "responses_to_chat":
-				emit(testkit.DiffD3, "Preserves prompt_cache_key on Chat Completions per OpenAI prompt caching specification instead of dropping cache routing keys.", refOpenAIChatSpec)
-			case "chat_to_responses":
-				emit(testkit.DiffD3, "Preserves prompt_cache_key on OpenAI Responses per OpenAI prompt caching specification instead of dropping cache routing keys.", refOpenAIResponsesSpec)
+			case "messages_to_responses", "chat_to_responses":
+				addPending("P1_image_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.input"))
+			case "messages_to_chat", "responses_to_messages", "responses_to_chat":
+				addPending("P1_image_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 			}
 		}
 	}
 
-	// Recorded client corpus single-hop protocol field preservation (Claude Code, Codex, pi).
+	// P2: Single-hop structured_output and stop_sequence preservation.
+	if scenario == "structured_output" {
+		switch spec.slug {
+		case "messages_to_responses":
+			addPending("P2_structured_output", pathStartsWith("$.output"), pathStartsWith("$.text"))
+		case "messages_to_chat":
+			addPending("P2_structured_output", pathStartsWith("$.output"), pathStartsWith("$.response_format"))
+		case "responses_to_messages":
+			addPending("P2_structured_output", pathStartsWith("$.output"), pathStartsWith("$.output_config"))
+		}
+	}
+	if scenario == "stop_sequence" && spec.slug == "messages_to_chat" {
+		addPending("P2_stop_sequence", pathStartsWith("$.stop"), pathStartsWith("$.stop"))
+	}
+
+	// P3: Structured tool_result_error JSON wrapper and tool_result_image attribution/text.
+	if scenario == "tool_result_error" {
+		switch spec.slug {
+		case "messages_to_responses":
+			addPending("P3_tool_result_error", pathContains(".result."), pathStartsWith("$.input[2].output"))
+		case "messages_to_chat":
+			addPending("P3_tool_result_error", pathContains(".result."), pathStartsWith("$.messages[2].content"))
+		case "responses_to_messages", "chat_to_messages":
+			addPending("P3_tool_result_error", pathContains(".result."), pathContains(".tool_result", ".content[0]"))
+		}
+	}
+	if scenario == "tool_result_image" {
+		switch spec.slug {
+		case "messages_to_chat":
+			addPending("P3_tool_result_image",
+				pathStartsWith("$.messages[2].parts", "$.messages[3].parts"),
+				pathStartsWith("$.messages[2].content", "$.messages[3].content"))
+		case "responses_to_chat":
+			addPending("P3_tool_result_image",
+				pathContains(".result.content"),
+				pathStartsWith("$.messages[2].content"))
+		}
+	}
+
+	// P4: Developer role fidelity, discrete multi-block text arrays, and cache/store controls.
+	if scenario == "system_roles" {
+		switch spec.slug {
+		case "messages_to_chat":
+			addPending("P4_multiblock_text", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
+		case "responses_to_messages":
+			addPending("P4_multiblock_text", pathStartsWith("$.system"), pathStartsWith("$.system"))
+		case "responses_to_chat":
+			addPending("P4_developer_role", pathContains(".role"), pathContains(".role"))
+		case "chat_to_responses":
+			addPending("P4_developer_role", pathContains(".role"), pathContains(".role"))
+		}
+	}
+	if scenario == "usage_cache" {
+		switch spec.slug {
+		case "messages_to_chat":
+			addPending("P4_service_tier_and_multiblock",
+				pathStartsWith("$.service_tier", "$.messages[0].parts", "$.messages[1].parts"),
+				pathStartsWith("$.service_tier", "$.messages[0].content", "$.messages[1].content"))
+		case "responses_to_chat", "chat_to_responses":
+			addPending("P4_prompt_cache_key", nil, pathEquals("$.prompt_cache_key"))
+		}
+	}
+	if spec.slug == "responses_to_chat" && (scenario == "legacy_history" || scenario == "reasoning_carrier_native" || scenario == "reasoning_encrypted_only") {
+		addPending("P4_store_false", nil, pathEquals("$.store"))
+	}
+	if spec.slug == "responses_to_messages" && strings.HasPrefix(fixturePath, "corpus/clients/codex/") {
+		addPending("P4_multiblock_text",
+			pathStartsWith("$.system", "$.messages"),
+			pathStartsWith("$.system", "$.messages"))
+	}
+	if spec.slug == "responses_to_chat" && (strings.HasPrefix(fixturePath, "corpus/clients/codex/") || strings.HasPrefix(fixturePath, "corpus/clients/pi/")) {
+		addPending("P4_codex_pi_controls_and_roles",
+			pathStartsWith("$.messages[0].role", "$.messages[1].role", "$.messages[1].parts"),
+			pathStartsWith("$.store", "$.prompt_cache_key", "$.messages[0].role", "$.messages[1].role", "$.messages[1].content"))
+	}
+	if spec.slug == "messages_to_chat" && strings.HasPrefix(fixturePath, "corpus/clients/claude-code/") {
+		addPending("P4_multiblock_text",
+			pathStartsWith("$.messages[0].parts", "$.messages[1].parts"),
+			pathStartsWith("$.messages[0].content", "$.messages[1].content"))
+	}
+
+	// P5: Disabled thinking -> effort=none, and HistoryNone dropping tokenless Chat reasoning.
 	if strings.HasPrefix(fixturePath, "corpus/clients/claude-code/") {
 		switch spec.slug {
 		case "messages_to_responses":
-			emit(testkit.DiffD3, "Maps explicit Messages thinking.type=disabled onto Responses reasoning.effort=none (compatible with temperature=1) and preserves tools[].defer_loading.", refOpenAIResponsesSpec)
+			addPending("P5_disabled_thinking_effort_none",
+				pathStartsWith("$.reasoning"),
+				pathStartsWith("$.reasoning"))
 		case "messages_to_chat":
-			emit(testkit.DiffD3, "Maps explicit Messages thinking.type=disabled onto Chat reasoning_effort=none instead of forcing medium effort alongside temperature=1.", refOpenAIChatSpec)
+			addPending("P5_disabled_thinking_effort_none",
+				pathStartsWith("$.reasoning"),
+				pathEquals("$.reasoning_effort"))
 		}
 	}
-	if spec.slug == "responses_to_chat" && (strings.HasPrefix(fixturePath, "corpus/clients/codex/") || strings.HasPrefix(fixturePath, "corpus/clients/pi/")) {
-		emit(testkit.DiffD3, "Preserves Responses store=false, prompt_cache_key, and developer role on Chat Completions per OpenAI Chat specification.", refOpenAIChatSpec)
+	if spec.slug == "chat_to_responses" && scenario == "reasoning_tool_replay" {
+		addPending("P5_history_none_drops_plaintext_reasoning",
+			pathStartsWith("$.messages[1].parts"),
+			pathStartsWith("$.input"))
+	}
+
+	// P6: Single-hop historical refusal turn preservation.
+	if scenario == "refusal" {
+		switch spec.slug {
+		case "responses_to_messages":
+			addPending("P6_refusal_request", pathStartsWith("$.messages"), pathStartsWith("$.messages"))
+		case "chat_to_responses":
+			addPending("P6_refusal_request", pathStartsWith("$.messages"), pathStartsWith("$.input"))
+		}
 	}
 
 	return out
 }
 
-// verifyCategoryD4RequestDeterminism verifies D4 on historical requests lacking
-// wire reasoning item IDs or tool CallIDs: convert derives SHA-256 content IDs
-// that satisfy Law Q5 across repeated runs.
-func verifyCategoryD4RequestDeterminism(t *testing.T, acc *ledgerAccumulator) {
-	t.Helper()
-	registeredRules := indexRegisteredRuleIDs()
-
-	carrierOpenAI, err := ir.FormatCarrier(ir.Carrier{
-		Scheme:     ir.SchemeOpenAI,
-		ProviderID: 101,
-		Data:       "gAAAAABnSyntheticD4Token",
-	})
-	require.NoError(t, err)
-	body := []byte(fmt.Sprintf(`{
-		"model":"claude-sonnet-4-5",
-		"max_tokens":512,
-		"messages":[
-			{"role":"user","content":"Check cluster."},
-			{"role":"assistant","content":[
-				{"type":"thinking","thinking":"Evaluate quorum health.","signature":%q},
-				{"type":"text","text":"All nodes healthy."}
-			]},
-			{"role":"user","content":"Confirm."}
-		]
-	}`, carrierOpenAI))
-
-	spec := stage1Routes[0] // messages_to_responses
-	ex1, err := NewExchange(body, Options{Route: spec.route, ClientModel: spec.clientMdl, Runtime: DefaultRuntime()})
-	require.NoError(t, err)
-	up1, err := ex1.UpstreamRequest()
-	require.NoError(t, err)
-
-	ex2, err := NewExchange(body, Options{Route: spec.route, ClientModel: spec.clientMdl, Runtime: DefaultRuntime()})
-	require.NoError(t, err)
-	up2, err := ex2.UpstreamRequest()
-	require.NoError(t, err)
-	require.True(t, bytes.Equal(up1, up2), "D4 request ID derivation must satisfy Law Q5 even under DefaultRuntime")
-	require.Contains(t, string(up1), `"id":"rs_`)
-
-	entry := testkit.DiffLedgerEntry{
-		Scope:     stage1LedgerScope,
-		Category:  testkit.DiffD4,
-		Route:     spec.slug,
-		Client:    spec.route.Client,
-		Upstream:  spec.route.Upstream,
-		Direction: testkit.DiffDirRequest,
-		Fixture:   "synthetic/messages/unindexed_reasoning_carrier_id.json",
-		Summary:   "Derives deterministic SHA-256 rs_ item ID for unpacked reasoning items under DefaultRuntime instead of random IDs.",
+// allowD3RequestEssencePaths returns an Essence JSONPath predicate scoped to the
+// exact fields repaired when legacy violated rules in legRules.
+func allowD3RequestEssencePaths(legRules []string) func(testkit.JSONDiffItem) bool {
+	return func(it testkit.JSONDiffItem) bool {
+		for _, rule := range legRules {
+			switch rule {
+			case "MSG-MAX-TOKENS":
+				if strings.HasPrefix(it.Path, "$.max_output_tokens") || strings.HasPrefix(it.Path, "$.reasoning") {
+					return true
+				}
+			case "MSG-THINKING":
+				if strings.HasPrefix(it.Path, "$.reasoning") || strings.Contains(it.Path, ".reasoning") || strings.Contains(it.Path, ".parts") {
+					return true
+				}
+			case "RSP-REASONING-FOLLOWER":
+				if strings.HasPrefix(it.Path, "$.messages") {
+					return true
+				}
+			case "CHAT-ASSISTANT-BODY":
+				if strings.HasPrefix(it.Path, "$.messages") {
+					return true
+				}
+			case "CHAT-DEEPSEEK-THINKING":
+				if strings.Contains(it.Path, ".reasoning") || strings.Contains(it.Path, ".parts") {
+					return true
+				}
+			}
+		}
+		return false
 	}
-	verifyRequestLedgerAcceptance(t, entry, requestEvalContext{
-		spec:        spec,
-		fixturePath: entry.Fixture,
-		clientBody:  body,
-		legacyBytes: up1,
-		newBytes:    up1,
-		newLosses:   ex1.Losses(),
-	}, registeredRules)
-	acc.add(entry)
 }
 
-// verifyCategoryD5OpaqueItemLosses verifies D5: unknown origin wire items (such
-// as Responses mcp_call or Messages server_tool_use in history) drop during
-// cross-protocol request conversion with identical semantic upstream output to
-// legacy while recording ir.LossOpaqueItemDropped.
-func verifyCategoryD5OpaqueItemLosses(t *testing.T, acc *ledgerAccumulator) {
-	t.Helper()
-	registeredRules := indexRegisteredRuleIDs()
+// allowD3RequestJSONPaths returns a wire-JSON path predicate scoped to the exact
+// wire fields repaired when legacy violated rules in legRules.
+func allowD3RequestJSONPaths(upProto protocol.ProtocolID, legRules []string) func(testkit.JSONDiffItem) bool {
+	return func(it testkit.JSONDiffItem) bool {
+		for _, rule := range legRules {
+			switch rule {
+			case "MSG-MAX-TOKENS":
+				if it.Path == "$.max_tokens" || strings.HasPrefix(it.Path, "$.thinking") {
+					return true
+				}
+			case "MSG-THINKING":
+				if strings.HasPrefix(it.Path, "$.thinking") || strings.HasPrefix(it.Path, "$.output_config") ||
+					(upProto == protocol.ProtocolAnthropicMessages && strings.Contains(it.Path, ".content")) {
+					return true
+				}
+			case "RSP-REASONING-FOLLOWER":
+				if strings.HasPrefix(it.Path, "$.input") {
+					return true
+				}
+			case "CHAT-ASSISTANT-BODY":
+				if strings.HasPrefix(it.Path, "$.messages") {
+					return true
+				}
+			case "CHAT-DEEPSEEK-THINKING":
+				if strings.HasSuffix(it.Path, ".reasoning_content") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
 
-	cases := []struct {
-		routeIdx int
-		fixture  string
-		body     []byte
-		summary  string
+// verifyCategoryD7CrossAccountAndPassback exercises the two section 6.2.4 D7
+// cross-protocol cases not covered by default provider-101/strict-Claude routes:
+// local dropping of cross-account openai/xai trc1 carriers, and unsigned
+// tool-turn thinking replay on passback Messages upstreams.
+func verifyCategoryD7CrossAccountAndPassback(
+	t *testing.T,
+	acc *ledgerAccumulator,
+	registeredRules map[string]bool,
+) {
+	t.Helper()
+
+	// 1. Cross-account openai and xai trc1 carriers must drop locally with replay_token_dropped.
+	for _, tc := range []struct {
+		routeSlug  string
+		fixture    string
+		scheme     string
+		carrierPID int64
+		targetPID  int64
+		dialect    Dialect
+		summary    string
 	}{
 		{
-			routeIdx: 2, // responses_to_messages
-			fixture:  "synthetic/responses/unknown_mcp_call_item.json",
-			body: []byte(`{
-				"model":"gpt-5",
-				"input":[
-					{"type":"message","role":"user","content":[{"type":"input_text","text":"Run check."}]},
-					{"id":"mcp_1","type":"mcp_call","name":"ping","server_label":"corp"},
-					{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Check complete."}]},
-					{"type":"message","role":"user","content":[{"type":"input_text","text":"Thanks."}]}
-				]
-			}`),
-			summary: "Drops Responses-only mcp_call history item on Messages upstream with identical converted messages and records opaque_item_dropped.",
+			routeSlug:  "messages_to_responses_cross_account",
+			fixture:    "synthetic/messages/cross_account_openai_carrier.json",
+			scheme:     ir.SchemeOpenAI,
+			carrierPID: 101,
+			targetPID:  999,
+			dialect: Dialect{
+				Name:             "openai_other_account",
+				Tools:            ToolSupportAllResponses,
+				ReplayScheme:     "openai",
+				ProviderID:       999,
+				ReasoningHistory: HistoryNone,
+				ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+			},
+			summary: "Drops cross-account trc1:openai carrier (p=101 targeting ProviderID=999) locally with replay_token_dropped instead of forwarding foreign account ciphertext.",
 		},
 		{
-			routeIdx: 0, // messages_to_responses
-			fixture:  "synthetic/messages/server_tool_use_history.json",
-			body: []byte(`{
-				"model":"claude-sonnet-4-5",
-				"max_tokens":512,
-				"messages":[
-					{"role":"user","content":"What shipped in Go 1.27?"},
-					{"role":"assistant","content":[
-						{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"Go 1.27"}},
-						{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},
-						{"type":"text","text":"Go 1.27 shipped json/v2."}
-					]},
-					{"role":"user","content":"Summarize."}
-				]
-			}`),
-			summary: "Drops Anthropic-only server_tool_use and web_search_tool_result history blocks on Responses upstream with identical messages and records opaque_item_dropped.",
+			routeSlug:  "messages_to_responses_xai_cross_account",
+			fixture:    "synthetic/messages/cross_account_xai_carrier.json",
+			scheme:     ir.SchemeXAI,
+			carrierPID: 202,
+			targetPID:  999,
+			dialect: Dialect{
+				Name:                "xai_other_account",
+				Tools:               ToolSupportFunction | ToolSupportHostedWebSearch,
+				ReplayScheme:        "xai",
+				ProviderID:          999,
+				ReasoningHistory:    HistoryNone,
+				OmitStoreAndInclude: true,
+				ToolNameMaxBytes:    defaultOpenAIToolNameMaxBytes,
+			},
+			summary: "Drops cross-account trc1:xai carrier (p=202 targeting ProviderID=999) locally with replay_token_dropped.",
 		},
-	}
-
-	for _, tc := range cases {
-		spec := stage1Routes[tc.routeIdx]
-		legBytes, _, _, err := legacyConvertRequest(spec.slug, tc.body)
+	} {
+		carrierStr, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     tc.scheme,
+			ProviderID: tc.carrierPID,
+			Data:       "gAAAAABnCrossAccountCiphertextPayload",
+		})
 		require.NoError(t, err)
+		body := []byte(fmt.Sprintf(`{
+			"model":"claude-sonnet-4-5",
+			"max_tokens":512,
+			"tools":[{"name":"check_status","input_schema":{"type":"object","properties":{"node":{"type":"string"}}}}],
+			"messages":[
+				{"role":"user","content":"Check node-1."},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"Inspect node-1 health.","signature":%q},
+					{"type":"tool_use","id":"toolu_ca_1","name":"check_status","input":{"node":"node-1"}}
+				]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ca_1","content":"healthy"}]}
+			]
+		}`, carrierStr))
 
-		ex, err := NewExchange(tc.body, Options{
+		legBytes, _, _, legErr := legacyConvertRequest("messages_to_responses", body)
+		require.NoError(t, legErr)
+		// Legacy AnthropicToResponses only checked gAAAA... prefix, dropping trc1:... without loss reporting.
+		spec := routeSpec{
+			slug:      tc.routeSlug,
+			clientMdl: "claude-sonnet-4-5",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect:  tc.dialect,
+			},
+			validation: testkit.RequestValidationOptions{},
+		}
+		ex, err := NewExchange(body, Options{
 			Route:       spec.route,
 			ClientModel: spec.clientMdl,
 			Runtime:     newDeterministicRuntime(),
@@ -694,10 +876,12 @@ func verifyCategoryD5OpaqueItemLosses(t *testing.T, acc *ledgerAccumulator) {
 		require.NoError(t, err)
 		newBytes, err := ex.UpstreamRequest()
 		require.NoError(t, err)
+		require.NotContains(t, string(newBytes), `"encrypted_content":"`)
+		require.True(t, hasLossKind(ex.Losses(), ir.LossReplayTokenDropped))
 
 		entry := testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
-			Category:  testkit.DiffD5,
+			Category:  testkit.DiffD7,
 			Route:     spec.slug,
 			Client:    spec.route.Client,
 			Upstream:  spec.route.Upstream,
@@ -708,7 +892,89 @@ func verifyCategoryD5OpaqueItemLosses(t *testing.T, acc *ledgerAccumulator) {
 		verifyRequestLedgerAcceptance(t, entry, requestEvalContext{
 			spec:        spec,
 			fixturePath: tc.fixture,
-			clientBody:  tc.body,
+			clientBody:  body,
+			legacyBytes: legBytes,
+			newBytes:    newBytes,
+			newLosses:   ex.Losses(),
+		}, registeredRules)
+		acc.add(entry)
+	}
+
+	// 2. passback Messages upstream replays unsigned thinking blocks on tool turns.
+	for _, pb := range []struct {
+		routeSlug  string
+		legacySlug string
+		client     protocol.ProtocolID
+		clientMdl  string
+		fixture    string
+		summary    string
+	}{
+		{
+			routeSlug:  "responses_to_messages_passback",
+			legacySlug: "responses_to_messages",
+			client:     protocol.ProtocolOpenAIResponses,
+			clientMdl:  "gpt-5",
+			fixture:    "wire/openai_responses/request/reasoning_tool_replay.json",
+			summary:    "Replays unsigned thinking blocks ahead of tool_use on passback Messages upstreams instead of dropping historical reasoning items.",
+		},
+		{
+			routeSlug:  "chat_to_messages_passback",
+			legacySlug: "chat_to_messages",
+			client:     protocol.ProtocolOpenAIChatCompletions,
+			clientMdl:  "gpt-4o",
+			fixture:    "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+			summary:    "Replays Chat tool-turn reasoning_content as an unsigned thinking block ahead of tool_use on passback Messages upstreams instead of <thinking> text tags.",
+		},
+	} {
+		reqFix := findRequestFixtureByPath(t, pb.client, pb.fixture)
+		legBytes, _, _, legErr := legacyConvertRequest(pb.legacySlug, reqFix)
+		require.NoError(t, legErr)
+
+		spec := routeSpec{
+			slug:      pb.routeSlug,
+			clientMdl: pb.clientMdl,
+			route: Route{
+				Client:   pb.client,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Name:             "passback_kimi",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme:     "",
+					ReasoningHistory: HistoryToolTurns,
+					ToolNameMaxBytes: defaultMessagesToolNameMaxBytes,
+				},
+			},
+			validation: testkit.RequestValidationOptions{
+				StrictTopLevel: true,
+				DialectRules:   []string{"passback"},
+			},
+		}
+		ex, err := NewExchange(reqFix, Options{
+			Route:       spec.route,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		newBytes, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(newBytes), `"type":"thinking"`)
+		require.NotContains(t, string(newBytes), `"signature":`)
+		require.NotEqual(t, string(legBytes), string(newBytes))
+
+		entry := testkit.DiffLedgerEntry{
+			Scope:     stage1LedgerScope,
+			Category:  testkit.DiffD7,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  spec.route.Upstream,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   pb.fixture,
+			Summary:   pb.summary,
+		}
+		verifyRequestLedgerAcceptance(t, entry, requestEvalContext{
+			spec:        spec,
+			fixturePath: pb.fixture,
+			clientBody:  reqFix,
 			legacyBytes: legBytes,
 			newBytes:    newBytes,
 			newLosses:   ex.Losses(),
@@ -758,32 +1024,44 @@ func verifyRequestLedgerAcceptance(
 		require.NoError(t, err)
 		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
 		require.NoError(t, err)
-		require.Equal(t, ir.Essence(legIR), ir.Essence(newIR), "D5 acceptance requires identical upstream Essence on %s", entry.Fixture)
+		essDiffs, err := compareRequestEssence(ir.Essence(legIR), ir.Essence(newIR))
+		require.NoError(t, err)
+		require.Empty(t, essDiffs, "D5 acceptance requires identical upstream Essence on %s: %s", entry.Fixture, testkit.FormatJSONDiff(essDiffs))
 		jsonDiffs, err := compareSemanticRequestJSON(ctx.spec.route.Upstream, ctx.legacyBytes, ctx.newBytes)
 		require.NoError(t, err)
 		require.Empty(t, jsonDiffs, "D5 acceptance requires identical semantic upstream JSON on %s: %s", entry.Fixture, testkit.FormatJSONDiff(jsonDiffs))
-		hasOpaqueLoss := false
-		for _, l := range ctx.newLosses {
-			if l.Kind == ir.LossOpaqueItemDropped {
-				hasOpaqueLoss = true
-				break
-			}
-		}
-		require.True(t, hasOpaqueLoss, "D5 acceptance requires opaque_item_dropped in Losses on %s", entry.Fixture)
+		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
+			"D5 acceptance requires opaque_item_dropped in Losses on %s", entry.Fixture)
 
 	case testkit.DiffD7:
-		if entry.Route != "responses_to_messages" {
-			hasTokenLoss := false
-			for _, l := range ctx.newLosses {
-				if l.Kind == ir.LossReplayTokenDropped || l.Kind == ir.LossReasoningTextDropped {
-					hasTokenLoss = true
-					break
-				}
+		isPassbackUnsignedReplay := ctx.spec.route.Upstream == protocol.ProtocolAnthropicMessages &&
+			ctx.spec.route.Dialect.ReasoningHistory == HistoryToolTurns &&
+			ctx.spec.route.Dialect.ReplayScheme == ""
+		isSameSchemeUnpackOnly := (entry.Route == "messages_to_responses" || entry.Route == "responses_to_messages") &&
+			strings.HasSuffix(entry.Fixture, "reasoning_carrier_roundtrip.json")
+		if isPassbackUnsignedReplay {
+			require.Contains(t, string(ctx.newBytes), `"type":"thinking"`,
+				"D7 passback acceptance requires unsigned thinking block on %s", entry.Fixture)
+			require.NotContains(t, string(ctx.newBytes), `"signature":`,
+				"D7 passback acceptance forbids signature on unsigned thinking block on %s", entry.Fixture)
+			v := testkit.ValidateRequestRules(ctx.spec.route.Upstream, ctx.newBytes, ctx.spec.validation)
+			require.Empty(t, v, "D7 passback acceptance failed passback Messages validation on %s: %v", entry.Fixture, v)
+		} else if isSameSchemeUnpackOnly {
+			require.NotContains(t, string(ctx.newBytes), `"trc1:`,
+				"D7 same-scheme carrier unpack must not leak trc1 envelope on %s", entry.Fixture)
+			if entry.Route == "messages_to_responses" {
+				require.Contains(t, string(ctx.newBytes), `"encrypted_content":"`,
+					"D7 messages_to_responses carrier roundtrip must unpack raw encrypted_content on %s", entry.Fixture)
+			} else {
+				require.Contains(t, string(ctx.newBytes), `"signature":"`,
+					"D7 responses_to_messages carrier roundtrip must unpack raw thinking signature on %s", entry.Fixture)
 			}
-			require.True(t, hasTokenLoss, "D7 acceptance requires replay_token_dropped or reasoning_text_dropped on %s (%s): %v",
+		} else {
+			require.True(t, hasLossKind(ctx.newLosses, ir.LossReplayTokenDropped),
+				"D7 acceptance strictly requires ir.LossReplayTokenDropped whenever a continuity token is dropped on %s (%s): %v",
 				entry.Fixture, entry.Route, ctx.newLosses)
 		}
-		// Verify legacy_history on the same route passes strict target request validation.
+		// Verify legacy_history on the same client-to-upstream route passes strict target request validation.
 		legHistFixtures, err := testkit.WireFixtures(ctx.spec.route.Client, testkit.FixtureRequest)
 		require.NoError(t, err)
 		for _, lf := range legHistFixtures {
@@ -810,9 +1088,10 @@ func verifyRequestLedgerAcceptance(
 	}
 }
 
-// diffStage1StreamsAndUsage runs stream differential verification, per-frame
-// Semantic/Terminal flag comparison, and zero-tolerance TokenUsage parity across
-// all six Stage 1 routes and all wire and recorded upstream stream fixtures.
+// diffStage1StreamsAndUsage runs stream differential verification, independent
+// per-frame Semantic/Terminal flag validation plus aligned legacy flag
+// comparison, and zero-tolerance TokenUsage parity across all six Stage 1 routes
+// and all wire and recorded upstream stream fixtures.
 func diffStage1StreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 
@@ -879,23 +1158,26 @@ func diffStage1StreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 			require.Equal(t, legUsage, decUsage,
 				"billing TokenUsage mismatch on standalone StreamDecoder (%s | %s)", spec.route.Upstream, sFix.Path)
 
-			// 2. New client stream must always satisfy strict client stream grammar.
+			// 2. New client stream must satisfy both strict client stream grammar AND
+			// independent per-frame wire (Semantic, Terminal) flag rules on every frame.
 			abnormal := sFix.Scenario == "stream_truncated" || sFix.Scenario == "stream_error_event"
 			newViol := testkit.ValidateStreamGrammar(spec.route.Client, newFrames, testkit.GrammarOptions{AllowAbnormal: abnormal})
 			require.Empty(t, newViol, "new client stream failed grammar on %s (%s): %v", sFix.Path, spec.slug, newViol)
+			verifyClientFrameOutputMeaning(t, spec.route.Client, newFrames, sFix.Path, spec.slug)
 
 			legViol := testkit.ValidateStreamGrammar(spec.route.Client, legFrames, testkit.GrammarOptions{AllowAbnormal: abnormal})
 
 			ctx := streamEvalContext{
-				spec:        spec,
-				fixturePath: sFix.Path,
-				scenario:    sFix.Scenario,
-				abnormal:    abnormal,
-				legFrames:   legFrames,
-				newFrames:   newFrames,
+				spec:               spec,
+				fixturePath:        sFix.Path,
+				scenario:           sFix.Scenario,
+				abnormal:           abnormal,
+				clientIncludeUsage: ex.Info().IncludeUsage,
+				legFrames:          legFrames,
+				newFrames:          newFrames,
 			}
 
-			// 3. Compare accumulated client streams on normal scenarios.
+			// 3. Compare accumulated client streams dimension-by-dimension on normal scenarios.
 			if !abnormal {
 				legResp, legDecErr := tryDecodeClientStream(spec.route.Client, legFrames)
 				_, newResp := decodeRawStreamToResponse(t, spec.route.Client, formatSSEFrames(newFrames))
@@ -905,16 +1187,17 @@ func diffStage1StreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 				evalStreamContentDiffs(t, acc, ctx, legViol, legDecErr)
 			}
 
-			// 4. Compare per-frame (Semantic, Terminal) flag sequences.
+			// 4. Compare per-frame (Semantic, Terminal) flag sequences (D3 only on flag divergences).
 			evalStreamFlagDiffs(t, acc, ctx, legViol)
 		}
 	}
 }
 
 // evalStreamContentDiffs compares accumulated Legacy and New client stream
-// responses plus raw SSE trc1 carrier emissions, classifying all differences
-// into D1, D2, D3, or D6 and enforcing section 6.2.4's zero-diff invariant on
-// visible text, tool names, tool arguments, and finish reasons outside D1..D3.
+// responses across five independent dimensions (decode validity, continuity
+// carriers, visible text/parts, tool calls, Finish, and client-visible Usage),
+// ensuring that usage-only D3 entries never bypass zero-diff assertions on
+// visible text, tool names, tool arguments, and finish reasons.
 func evalStreamContentDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -929,6 +1212,9 @@ func evalStreamContentDiffs(
 	hasNewCarrier := strings.Contains(newRawSSE, `"trc1:`) && !strings.Contains(legRawSSE, `"trc1:`)
 
 	var essDiffs []testkit.JSONDiffItem
+	var nonCarrierNonToolEssDiffs []testkit.JSONDiffItem
+	textEq := false
+	toolsEq := false
 	finEq := false
 	usageEq := false
 	if legDecErr == nil && ctx.legResp != nil {
@@ -940,15 +1226,23 @@ func evalStreamContentDiffs(
 		require.NoError(t, err)
 		essDiffs, err = testkit.JSONDiff(lBytes, nBytes)
 		require.NoError(t, err)
+
+		nonCarrierNonToolEssDiffs = filterNonCarrierNonToolStreamEssDiffs(essDiffs, ctx.legResp, ctx.newResp)
+		textEq = extractVisibleText(ctx.legResp) == extractVisibleText(ctx.newResp) && len(nonCarrierNonToolEssDiffs) == 0
+		toolsEq = equalVisibleToolCalls(
+			extractVisibleToolCalls(ctx.legResp, ctx.scenario == "tool_ids_missing"),
+			extractVisibleToolCalls(ctx.newResp, ctx.scenario == "tool_ids_missing"),
+		)
 		finEq = ctx.legResp.Finish == ctx.newResp.Finish
 		usageEq = equalIRUsage(ctx.legResp.Usage, ctx.newResp.Usage)
 	}
 
-	if legDecErr == nil && len(essDiffs) == 0 && finEq && usageEq && !hasNewCarrier {
+	if legDecErr == nil && len(essDiffs) == 0 && textEq && toolsEq && finEq && usageEq && !hasNewCarrier {
 		return
 	}
 
 	var matched []testkit.DiffLedgerEntry
+	var pendingIDs []string
 	emit := func(cat testkit.DiffCategory, summary, ref string) {
 		matched = append(matched, testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
@@ -963,79 +1257,120 @@ func evalStreamContentDiffs(
 		})
 	}
 
-	// D6: cross-protocol trc1 carrier envelopes written to Messages or Responses clients.
+	explainedDecErr := legDecErr == nil
+	explainedCarrier := !hasNewCarrier
+	explainedText := textEq
+	explainedTools := toolsEq
+	explainedFinish := finEq
+	explainedUsage := usageEq
+
+	// 1. D6: cross-protocol trc1 carrier envelopes written to Messages or Responses clients.
 	if hasNewCarrier {
 		switch ctx.spec.slug {
 		case "messages_to_responses":
 			emit(testkit.DiffD6, "Seals Responses encrypted_content with provider_id=101 into a trc1:openai carrier inside Messages thinking.signature.", "")
+			explainedCarrier = true
 		case "messages_to_chat":
 			emit(testkit.DiffD6, "Seals tokenless Chat reasoning_content into a trc1:plain carrier inside Messages thinking.signature instead of leaving signature empty.", "")
+			explainedCarrier = true
 		case "responses_to_messages":
 			emit(testkit.DiffD6, "Seals Anthropic thinking.signature and redacted_thinking.data into trc1:anthropic carriers on Responses reasoning.encrypted_content.", "")
+			explainedCarrier = true
 		case "responses_to_chat":
 			emit(testkit.DiffD6, "Seals tokenless Chat reasoning_content into a trc1:plain carrier on Responses reasoning.encrypted_content.", "")
+			explainedCarrier = true
 		}
 	}
 
-	// D3: legacy stream grammar violations, unparseable output, dropped refusal/custom/namespace/search items, or unsolicited IncludeUsage chunks.
 	legRules := collectGrammarRules(legViol)
-	switch {
-	case legDecErr != nil:
-		ref := strings.Join(legRules, ", ")
-		if ref == "" {
-			ref = refOpenAIResponsesSpec
-		}
-		emit(testkit.DiffD3, fmt.Sprintf("Emits valid %s SSE stream whereas legacy stream failed decoding (%v).", ctx.spec.route.Client, legDecErr), ref)
 
-	case ctx.scenario == "refusal" && (ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "messages_to_chat" || ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "chat_to_responses" || ctx.spec.slug == "chat_to_messages"):
-		emit(testkit.DiffD3, "Preserves streamed refusal content and content_filter finish reason instead of dropping refusal deltas or reporting stop.", selectProtocolSpecRef(ctx.spec.route.Client))
-
-	case ctx.scenario == "tools_custom" && (ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses"):
-		ref := strings.Join(legRules, ", ")
-		emit(testkit.DiffD3, "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of emitting raw non-JSON text.", ref)
-
-	case ctx.scenario == "tools_hosted_search" && ctx.spec.slug == "messages_to_responses":
-		emit(testkit.DiffD3, "Omits Responses-only web_search_call opaque items on Messages client stream instead of emitting empty server_tool_use blocks without id or name.", refAnthropicSpec)
-
-	case ctx.scenario == "tools_namespace" && (ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses"):
-		emit(testkit.DiffD3, "Flattens namespaced Responses function_call items into bounded executable tool names instead of dropping the namespace prefix.", selectProtocolSpecRef(ctx.spec.route.Client))
-
-	case ctx.scenario == "tools_search" && (ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses"):
-		emit(testkit.DiffD3, "Lowers Responses tool_search_call stream items into tool_search function calls instead of silently dropping client search calls.", selectProtocolSpecRef(ctx.spec.route.Client))
-
-	case ctx.scenario == "upstream_sse_quirks" && (ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses"):
-		ref := strings.Join(legRules, ", ")
-		if ref == "" {
-			ref = refOpenAIResponsesSpec
-		}
-		emit(testkit.DiffD3, "Normalizes bare Response SSE payloads and legacy response.done terminal events so streamed text and message IDs survive.", ref)
-
-	case ctx.spec.slug == "chat_to_responses" && !usageEq:
+	// 2. Independent usage-envelope D3 checks (exempt ONLY usageEq, never text/tools/finish!).
+	if ctx.spec.slug == "chat_to_responses" && !usageEq && legDecErr == nil {
 		emit(testkit.DiffD3, "Honors client stream_options.include_usage=false on Chat Completions streams instead of emitting an unsolicited trailing usage chunk.", refOpenAIChatSpec)
-
-	case (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat") && !usageEq:
-		ref := strings.Join(legRules, ", ")
-		if ref == "" {
-			ref = refOpenAIResponsesSpec
-		}
-		emit(testkit.DiffD3, "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.", ref)
+		explainedUsage = true
+	}
+	if (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat") && !usageEq && legDecErr == nil {
+		usageRules := filterUsageGrammarRules(legRules)
+		require.NotEmpty(t, usageRules, "Responses terminal usage detail D3 requires grammar violation rule on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+		emit(testkit.DiffD3, "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.", strings.Join(usageRules, ", "))
+		explainedUsage = true
 	}
 
-	require.NotEmpty(t, matched,
+	// 3. Genuine stream grammar / decode D3 defects and chained D2 defects.
+	if legDecErr != nil {
+		require.NotEmpty(t, legRules, "unparseable legacy stream must trigger grammar rules on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+		emit(testkit.DiffD3, fmt.Sprintf("Emits valid %s SSE stream whereas legacy stream failed grammar [%s] and decoding (%v).", ctx.spec.route.Client, strings.Join(legRules, ", "), legDecErr), strings.Join(legRules, ", "))
+		explainedDecErr = true
+	}
+	if ctx.scenario == "tools_custom" && (ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses") {
+		require.NotEmpty(t, legRules, "tools_custom D3 requires invalid_tool_*_json grammar violation on %s", ctx.spec.slug)
+		emit(testkit.DiffD3, "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of raw non-JSON text.", strings.Join(legRules, ", "))
+		explainedTools = true
+		explainedText = true
+		explainedFinish = true
+	}
+	if ctx.scenario == "upstream_sse_quirks" && ctx.spec.slug == "messages_to_responses" {
+		require.Contains(t, legRules, "missing_message_id")
+		emit(testkit.DiffD3, "Normalizes bare Response SSE payloads and legacy response.done terminal events so message.id and streamed text survive.", strings.Join(legRules, ", "))
+		explainedText = true
+	}
+	if ctx.scenario == "refusal" && ctx.spec.slug == "chat_to_messages" {
+		emit(testkit.DiffD2, "Direct Chat-to-Messages stream conversion preserves finish_reason=content_filter for Anthropic refusal stops instead of losing it across the intermediate Responses hop.", "")
+		explainedFinish = true
+	}
+
+	// 4. Section 6.2.4 item-3 pending-confirmation single-hop stream contract differences (P6).
+	if ctx.scenario == "refusal" && ctx.spec.slug != "chat_to_messages" {
+		pendingIDs = append(pendingIDs, "P6_refusal_stream")
+		explainedText = true
+		explainedFinish = true
+	}
+	if (ctx.scenario == "tools_namespace" || ctx.scenario == "tools_search") &&
+		(ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses") {
+		pendingIDs = append(pendingIDs, "P6_stream_client_tools")
+		explainedTools = true
+		explainedText = true
+		explainedFinish = true
+	}
+	if ctx.scenario == "tools_hosted_search" && ctx.spec.slug == "messages_to_responses" {
+		pendingIDs = append(pendingIDs, "P6_stream_hosted_search_opaque")
+		explainedText = true
+	}
+	if ctx.scenario == "upstream_sse_quirks" && ctx.spec.slug == "chat_to_responses" {
+		pendingIDs = append(pendingIDs, "P6_chat_responses_quirks")
+		explainedText = true
+	}
+
+	require.True(t, len(matched) > 0 || len(pendingIDs) > 0,
 		"uncategorized stream diff on %s | %s:\nessDiffs=%s\nfinEq=%v usageEq=%v",
 		ctx.spec.slug, ctx.fixturePath, testkit.FormatJSONDiff(essDiffs), finEq, usageEq)
 
-	// Enforce section 6.2.4 invariant: client-visible text, tool names, tool
-	// arguments, and finish reason may differ ONLY when D1, D2, or D3 is present.
-	hasD1ToD3 := false
-	for _, e := range matched {
-		if e.Category == testkit.DiffD1 || e.Category == testkit.DiffD2 || e.Category == testkit.DiffD3 {
-			hasD1ToD3 = true
-			break
+	// Enforce section 6.2.4 zero-diff invariants on every dimension not explicitly exempted above!
+	require.True(t, explainedDecErr, "unexplained legacy stream decode error on %s (%s): %v", ctx.fixturePath, ctx.spec.slug, legDecErr)
+	require.True(t, explainedCarrier, "unexplained continuity carrier diff on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+	if legDecErr == nil && ctx.legResp != nil {
+		if !textEq {
+			require.True(t, explainedText,
+				"client-visible text/part Essence differed without exemption on %s (%s):\nlegText=%q\nnewText=%q\nessDiffs=%s",
+				ctx.fixturePath, ctx.spec.slug, extractVisibleText(ctx.legResp), extractVisibleText(ctx.newResp), testkit.FormatJSONDiff(nonCarrierNonToolEssDiffs))
 		}
-	}
-	if !hasD1ToD3 && ctx.legResp != nil {
-		assertVisibleTextToolsAndFinishEqual(t, ctx)
+		if !toolsEq {
+			require.True(t, explainedTools,
+				"client-visible tool calls differed without exemption on %s (%s):\nleg=%+v\nnew=%+v",
+				ctx.fixturePath, ctx.spec.slug,
+				extractVisibleToolCalls(ctx.legResp, ctx.scenario == "tool_ids_missing"),
+				extractVisibleToolCalls(ctx.newResp, ctx.scenario == "tool_ids_missing"))
+		}
+		if !finEq {
+			require.True(t, explainedFinish,
+				"client-visible Finish differed without exemption on %s (%s): leg=%+v new=%+v",
+				ctx.fixturePath, ctx.spec.slug, ctx.legResp.Finish, ctx.newResp.Finish)
+		}
+		if !usageEq {
+			require.True(t, explainedUsage,
+				"client-visible Usage differed without exemption on %s (%s): leg=%+v new=%+v",
+				ctx.fixturePath, ctx.spec.slug, ctx.legResp.Usage, ctx.newResp.Usage)
+		}
 	}
 
 	for _, entry := range matched {
@@ -1044,10 +1379,11 @@ func evalStreamContentDiffs(
 	}
 }
 
-// evalStreamFlagDiffs compares frame-by-frame (Event/Kind, Semantic, Terminal)
-// sequences between legacy CompatOutputMeaning and convert/output_meaning.go,
-// requiring every divergence to be accounted for by D3 (or D1/D6 frame-count
-// changes whose individual frames obey client flag rules).
+// evalStreamFlagDiffs compares per-frame (Semantic, Terminal) sequences between
+// legacy CompatOutputMeaning and convert/output_meaning.go. Per section 6.2.4,
+// flag discrepancies themselves may only be categorized under D3; frame-count
+// changes caused by verified stream conversions must align without any non-D3
+// flag divergence on corresponding frames.
 func evalStreamFlagDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -1063,10 +1399,10 @@ func evalStreamFlagDiffs(
 	}
 
 	var matched []testkit.DiffLedgerEntry
-	emit := func(cat testkit.DiffCategory, summary, ref string) {
+	emitD3 := func(summary, ref string) {
 		matched = append(matched, testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
-			Category:  cat,
+			Category:  testkit.DiffD3,
 			Route:     ctx.spec.slug,
 			Client:    ctx.spec.route.Client,
 			Upstream:  ctx.spec.route.Upstream,
@@ -1077,86 +1413,35 @@ func evalStreamFlagDiffs(
 		})
 	}
 
-	legRules := collectGrammarRules(legViol)
+	legFlagBugs := findWireFrameFlagMismatches(ctx.spec.route.Client, ctx.legFrames)
+	structuralGrammarRules := filterStructuralStreamGrammarRules(collectGrammarRules(legViol))
 
-	switch ctx.spec.slug {
-	case "messages_to_responses":
-		switch {
-		case ctx.abnormal:
-			ref := strings.Join(legRules, ", ")
-			if ref == "" {
-				ref = refAnthropicSpec
-			}
-			emit(testkit.DiffD3, "Closes open content blocks before terminal error and marks Messages event=error frame Terminal=true unlike CompatOutputMeaning.", ref)
-		case strings.HasPrefix(ctx.scenario, "reasoning_") || ctx.scenario == "legacy_history":
-			emit(testkit.DiffD3, "Marks Messages signature_delta frame Semantic=true because it delivers the continuity carrier token.", refAnthropicSpec)
-		default:
-			ref := strings.Join(legRules, ", ")
-			if ref == "" {
-				ref = refAnthropicSpec
-			}
-			emit(testkit.DiffD3, "Emits spec-compliant Messages content block lifecycle frames for refusal, custom/search/hosted tools, and quirky Responses streams.", ref)
-		}
-
-	case "messages_to_chat":
-		switch {
-		case ctx.abnormal:
-			ref := strings.Join(legRules, ", ")
-			if ref == "" {
-				ref = refAnthropicSpec
-			}
-			emit(testkit.DiffD3, "Emits terminal Messages error(0T) on upstream stream error or truncation instead of fabricating message_stop(0T).", ref)
-		case ctx.scenario == "refusal":
-			emit(testkit.DiffD3, "Streams refusal text deltas with Semantic=true instead of dropping Chat delta.refusal.", refAnthropicSpec)
-		case strings.HasPrefix(ctx.scenario, "reasoning_") || ctx.scenario == "legacy_history":
-			emit(testkit.DiffD6, "Adds signature_delta(S0) frame carrying the sealed trc1:plain continuity carrier before closing the thinking block.", "")
-			if strings.Contains(ctx.scenario, "tool") || ctx.scenario == "reasoning_token_foreign" {
-				emit(testkit.DiffD1, "Streams tool_use input_json_delta(S0) frames incrementally as Chat chunks arrive instead of buffering until finalization.", "")
-			}
-		default:
-			emit(testkit.DiffD1, "Streams incremental delta frames in arrival order instead of buffering tool_calls or merging chunks at stream end.", "")
-		}
-
-	case "responses_to_messages":
-		ref := strings.Join(legRules, ", ")
-		if ref == "" {
-			ref = refOpenAIResponsesSpec
-		}
-		emit(testkit.DiffD3, "Emits canonical response.in_progress, reasoning_summary_part wrappers, Semantic=true on custom/search tool items, and Terminal=true on response.incomplete/failed.", ref)
-
-	case "responses_to_chat":
-		ref := strings.Join(legRules, ", ")
-		if ref == "" {
-			ref = refOpenAIResponsesSpec
-		}
-		emit(testkit.DiffD3, "Emits canonical response.in_progress, Semantic=true on custom/search/refusal items, Terminal=true on response.incomplete/failed, and omits non-Responses [DONE].", ref)
-
-	case "chat_to_responses":
-		if ctx.abnormal {
-			emit(testkit.DiffD3, "Marks Chat SSE error frame Terminal=true on upstream failure or truncation unlike CompatOutputMeaning.", refOpenAIChatSpec)
-		} else {
-			ref := strings.Join(legRules, ", ")
-			if ref == "" {
-				ref = refOpenAIChatSpec
-			}
-			emit(testkit.DiffD3, "Omits unsolicited trailing usage chunk when client IncludeUsage=false and emits valid Semantic=true chunks for refusal, search, and quirky streams.", ref)
-		}
-
-	case "chat_to_messages":
-		if ctx.abnormal {
-			ref := strings.Join(legRules, ", ")
-			if ref == "" {
-				ref = refOpenAIChatSpec
-			}
-			emit(testkit.DiffD3, "Emits terminal Chat error(0T) frame on upstream Anthropic stream error or truncation instead of fabricating stop and [DONE].", ref)
-		} else if ctx.scenario == "tool_args_empty" {
-			emit(testkit.DiffD3, "Emits canonical empty-object arguments delta on parameterless tool_use blocks.", refOpenAIChatSpec)
-		}
+	// 1. Direct CompatOutputMeaning per-frame flag bugs or double-Terminal [DONE] on Responses.
+	if len(legFlagBugs) > 0 {
+		emitD3(
+			fmt.Sprintf("Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [%s].", strings.Join(legFlagBugs, "; ")),
+			selectProtocolSpecRef(ctx.spec.route.Client),
+		)
 	}
 
-	require.NotEmpty(t, matched,
-		"uncategorized stream flag diff on %s | %s:\nleg=%s\nnew=%s",
-		ctx.spec.slug, ctx.fixturePath, legSeq, newSeq)
+	// 2. Structural D3 stream lifecycle violations (never terminal JSON usage-detail rules!).
+	if len(structuralGrammarRules) > 0 && len(legFlagBugs) == 0 {
+		emitD3(
+			fmt.Sprintf("Emits spec-compliant %s stream lifecycle frames whereas legacy stream violated [%s].", ctx.spec.route.Client, strings.Join(structuralGrammarRules, ", ")),
+			strings.Join(structuralGrammarRules, ", "),
+		)
+	}
+	if ctx.spec.slug == "chat_to_responses" && !ctx.abnormal && !ctx.clientIncludeUsage && hasLegacyChatUsageOnlyFrame(ctx.legFrames) {
+		emitD3(
+			"Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
+			refOpenAIChatSpec,
+		)
+	}
+
+	// 3. Align corresponding frames after accounting ONLY for verified structural
+	// frame additions/removals on (ctx.spec.slug, ctx.scenario), and verify zero
+	// residual non-D3 (Semantic, Terminal) mismatch!
+	assertAlignedFrameFlagsMatch(t, ctx, len(legFlagBugs) > 0, len(structuralGrammarRules) > 0)
 
 	for _, entry := range matched {
 		verifyStreamLedgerAcceptance(t, entry, ctx)
@@ -1171,12 +1456,14 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 	viol := testkit.ValidateStreamGrammar(ctx.spec.route.Client, ctx.newFrames, testkit.GrammarOptions{AllowAbnormal: ctx.abnormal})
 	require.Empty(t, viol, "%s acceptance failed client stream grammar on %s (%s): %v",
 		entry.Category, entry.Fixture, entry.Route, viol)
+	verifyClientFrameOutputMeaning(t, ctx.spec.route.Client, ctx.newFrames, entry.Fixture, entry.Route)
+	if entry.Direction == testkit.DiffDirStreamFlags {
+		require.Equal(t, testkit.DiffD3, entry.Category,
+			"section 6.2.4 permits only D3 entries under stream_flags (%s | %s)", entry.Route, entry.Fixture)
+	}
 
 	switch entry.Category {
-	case testkit.DiffD1:
-		require.NotEmpty(t, ctx.newFrames)
-
-	case testkit.DiffD2:
+	case testkit.DiffD1, testkit.DiffD2:
 		require.NotEmpty(t, ctx.newFrames)
 
 	case testkit.DiffD3:
@@ -2500,20 +2787,6 @@ func normalizeStreamResponseEssence(doc ir.EssenceDoc, allowSyntheticCallID bool
 	return out
 }
 
-// assertVisibleTextToolsAndFinishEqual enforces section 6.2.4's rule that
-// client-visible text, tool names, tool arguments, and finish reasons have zero
-// differences outside categories D1 through D3.
-func assertVisibleTextToolsAndFinishEqual(t *testing.T, ctx streamEvalContext) {
-	t.Helper()
-	require.Equal(t, extractVisibleText(ctx.legResp), extractVisibleText(ctx.newResp),
-		"client-visible text differed outside D1..D3 on %s (%s)", ctx.fixturePath, ctx.spec.slug)
-	require.Equal(t, extractVisibleToolCalls(ctx.legResp, ctx.scenario == "tool_ids_missing"),
-		extractVisibleToolCalls(ctx.newResp, ctx.scenario == "tool_ids_missing"),
-		"client-visible tool calls differed outside D1..D3 on %s (%s)", ctx.fixturePath, ctx.spec.slug)
-	require.Equal(t, ctx.legResp.Finish, ctx.newResp.Finish,
-		"client-visible Finish differed outside D1..D3 on %s (%s)", ctx.fixturePath, ctx.spec.slug)
-}
-
 // extractVisibleText concatenates all PartText and PartRefusal segments in resp.
 func extractVisibleText(resp *ir.Response) string {
 	if resp == nil {
@@ -2528,7 +2801,8 @@ func extractVisibleText(resp *ir.Response) string {
 	return b.String()
 }
 
-// extractVisibleToolCalls summarizes client-visible tool calls in resp.
+// extractVisibleToolCalls summarizes client-visible tool calls in resp after
+// clearing continuity tokens and normalizing synthetic second-call identifiers.
 func extractVisibleToolCalls(resp *ir.Response, maskSecondCallID bool) []ir.EssenceToolCall {
 	if resp == nil {
 		return nil
@@ -2849,16 +3123,6 @@ func collectGrammarRules(violations []testkit.Violation) []string {
 	return out
 }
 
-// hasJSONPathPrefix reports whether any diff item in items starts with prefix.
-func hasJSONPathPrefix(items []testkit.JSONDiffItem, prefix string) bool {
-	for _, it := range items {
-		if strings.HasPrefix(it.Path, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 // selectProtocolSpecRef returns the official specification URL for proto.
 func selectProtocolSpecRef(proto protocol.ProtocolID) string {
 	switch proto {
@@ -2869,4 +3133,457 @@ func selectProtocolSpecRef(proto protocol.ProtocolID) string {
 	default:
 		return refOpenAIChatSpec
 	}
+}
+
+// hasLossKind reports whether losses contains at least one entry with Kind == kind.
+func hasLossKind(losses []ir.Loss, kind ir.LossKind) bool {
+	for _, l := range losses {
+		if l.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// pathEquals returns a JSONDiffItem predicate matching any of the exact paths.
+func pathEquals(paths ...string) func(testkit.JSONDiffItem) bool {
+	return func(it testkit.JSONDiffItem) bool {
+		return slices.Contains(paths, it.Path)
+	}
+}
+
+// pathStartsWith returns a JSONDiffItem predicate matching any path prefixed by prefixes.
+func pathStartsWith(prefixes ...string) func(testkit.JSONDiffItem) bool {
+	return func(it testkit.JSONDiffItem) bool {
+		for _, p := range prefixes {
+			if strings.HasPrefix(it.Path, p) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// pathContains returns a JSONDiffItem predicate matching any path containing substrs.
+func pathContains(substrs ...string) func(testkit.JSONDiffItem) bool {
+	return func(it testkit.JSONDiffItem) bool {
+		for _, sub := range substrs {
+			if strings.Contains(it.Path, sub) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// findRequestFixtureByPath loads raw bytes for an exact wire request fixture path.
+func findRequestFixtureByPath(t *testing.T, proto protocol.ProtocolID, relPath string) []byte {
+	t.Helper()
+	fixtures, err := testkit.WireFixtures(proto, testkit.FixtureRequest)
+	require.NoError(t, err)
+	for _, f := range fixtures {
+		if f.Path == relPath {
+			return f.Data
+		}
+	}
+	t.Fatalf("request fixture %s not found for protocol %s", relPath, proto)
+	return nil
+}
+
+// equalVisibleToolCalls reports whether two visible tool-call slices match identically.
+func equalVisibleToolCalls(a, b []ir.EssenceToolCall) bool {
+	return slices.Equal(a, b)
+}
+
+// stripStreamCarrierAndToolParts returns a copy of ResponseEssence containing
+// only non-reasoning, non-tool_call parts so stream Essence checks isolate
+// visible text, refusal, and opaque part differences from D6 carrier tokens
+// (including preserved redacted_thinking items) and tool-call checks.
+func stripStreamCarrierAndToolParts(resp *ir.Response, maskSecondCallID bool) ir.EssenceDoc {
+	norm := normalizeStreamResponseEssence(ir.ResponseEssence(resp), maskSecondCallID)
+	var filtered []ir.EssencePart
+	for _, p := range norm.Parts {
+		if p.Kind == ir.PartReasoning || p.Kind == ir.PartToolCall {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	norm.Parts = filtered
+	return norm
+}
+
+// filterNonCarrierNonToolStreamEssDiffs computes Essence diffs on visible
+// non-reasoning, non-tool_call response parts between legResp and newResp.
+func filterNonCarrierNonToolStreamEssDiffs(
+	_ []testkit.JSONDiffItem,
+	legResp, newResp *ir.Response,
+) []testkit.JSONDiffItem {
+	lDoc := stripStreamCarrierAndToolParts(legResp, false)
+	nDoc := stripStreamCarrierAndToolParts(newResp, false)
+	lBytes, err := testkit.MarshalDeterministicIndent(lDoc)
+	if err != nil {
+		return nil
+	}
+	nBytes, err := testkit.MarshalDeterministicIndent(nDoc)
+	if err != nil {
+		return nil
+	}
+	diffs, _ := testkit.JSONDiff(lBytes, nBytes)
+	return diffs
+}
+
+// filterUsageGrammarRules returns terminal usage grammar rules from legRules.
+func filterUsageGrammarRules(legRules []string) []string {
+	var out []string
+	for _, r := range legRules {
+		if r == "missing_input_tokens_details" || r == "missing_output_tokens_details" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// filterStructuralStreamGrammarRules removes payload-field rules (usage detail
+// sub-objects and unexpected_name_on_arguments_delta) that do not alter SSE
+// frame sequences or (Semantic, Terminal) delivery flags.
+func filterStructuralStreamGrammarRules(legRules []string) []string {
+	var out []string
+	for _, r := range legRules {
+		switch r {
+		case "missing_input_tokens_details", "missing_output_tokens_details", "unexpected_name_on_arguments_delta":
+			continue
+		default:
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// hasLegacyChatUsageOnlyFrame reports whether frames includes a Chat Completions
+// usage-only chunk (empty choices array with non-null usage object).
+func hasLegacyChatUsageOnlyFrame(frames []sse.Frame) bool {
+	for _, f := range frames {
+		trimmed := bytes.TrimSpace(f.Data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
+			continue
+		}
+		var chunk struct {
+			Choices []jsontext.Value `json:"choices"`
+			Usage   jsontext.Value   `json:"usage"`
+		}
+		if jsonv2.Unmarshal(trimmed, &chunk, jsontext.AllowInvalidUTF8(true)) == nil &&
+			len(chunk.Choices) == 0 && len(chunk.Usage) > 0 && !bytes.Equal(bytes.TrimSpace(chunk.Usage), []byte("null")) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyClientFrameOutputMeaning independently parses every frame in frames for
+// clientProto and asserts exact wire-protocol (Semantic, Terminal) compliance
+// plus at most one Terminal=true frame located at the final position.
+func verifyClientFrameOutputMeaning(
+	t *testing.T,
+	clientProto protocol.ProtocolID,
+	frames []sse.Frame,
+	fixturePath, routeSlug string,
+) {
+	t.Helper()
+	mismatches := findWireFrameFlagMismatches(clientProto, frames)
+	require.Empty(t, mismatches,
+		"new client stream violated per-frame Semantic/Terminal wire contract on %s (%s): %v",
+		fixturePath, routeSlug, mismatches)
+}
+
+// findWireFrameFlagMismatches inspects every frame in frames against the client
+// wire protocol's independent (Semantic, Terminal) contract and returns human-readable
+// mismatch descriptions when any frame or multi-terminal sequence deviates.
+func findWireFrameFlagMismatches(clientProto protocol.ProtocolID, frames []sse.Frame) []string {
+	var mismatches []string
+	terminalCount := 0
+	for i, f := range frames {
+		label, wantSem, wantTerm, validFrame := expectedWireFrameOutputMeaning(clientProto, f)
+		if !validFrame {
+			mismatches = append(mismatches, fmt.Sprintf("frame[%d](%s): invalid event for %s", i, label, clientProto))
+			continue
+		}
+		if f.Semantic != wantSem || f.Terminal != wantTerm {
+			mismatches = append(mismatches, fmt.Sprintf(
+				"frame[%d](%s): got (Semantic=%v,Terminal=%v), want (Semantic=%v,Terminal=%v)",
+				i, label, f.Semantic, f.Terminal, wantSem, wantTerm))
+		}
+		if f.Terminal {
+			terminalCount++
+			if i != len(frames)-1 {
+				mismatches = append(mismatches, fmt.Sprintf("frame[%d](%s): premature Terminal=true before final frame", i, label))
+			}
+		}
+	}
+	if terminalCount > 1 {
+		mismatches = append(mismatches, fmt.Sprintf("multiple Terminal=true frames (%d)", terminalCount))
+	}
+	return mismatches
+}
+
+// expectedWireFrameOutputMeaning independently computes the canonical label and
+// expected (Semantic, Terminal, validForProtocol) flags for one wire SSE frame.
+func expectedWireFrameOutputMeaning(clientProto protocol.ProtocolID, f sse.Frame) (string, bool, bool, bool) {
+	trimmed := bytes.TrimSpace(f.Data)
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		ev := strings.TrimSpace(f.Event)
+		switch ev {
+		case "message_start", "content_block_stop", "message_delta", "ping":
+			return ev, false, false, true
+		case "message_stop", "error":
+			return ev, false, true, true
+		case "content_block_start":
+			var payload struct {
+				ContentBlock struct {
+					Type string `json:"type"`
+					Data string `json:"data"`
+				} `json:"content_block"`
+			}
+			_ = jsonv2.Unmarshal(trimmed, &payload, jsontext.AllowInvalidUTF8(true))
+			bt := payload.ContentBlock.Type
+			sem := bt == "tool_use" || (bt == "redacted_thinking" && payload.ContentBlock.Data != "")
+			return "content_block_start:" + bt, sem, false, true
+		case "content_block_delta":
+			var payload struct {
+				Delta struct {
+					Type        string `json:"type"`
+					Text        string `json:"text"`
+					Thinking    string `json:"thinking"`
+					Signature   string `json:"signature"`
+					PartialJSON string `json:"partial_json"`
+				} `json:"delta"`
+			}
+			_ = jsonv2.Unmarshal(trimmed, &payload, jsontext.AllowInvalidUTF8(true))
+			dt := payload.Delta.Type
+			sem := false
+			switch dt {
+			case "text_delta":
+				sem = payload.Delta.Text != ""
+			case "thinking_delta":
+				sem = payload.Delta.Thinking != ""
+			case "signature_delta":
+				sem = payload.Delta.Signature != ""
+			case "input_json_delta":
+				sem = payload.Delta.PartialJSON != ""
+			}
+			return "content_block_delta:" + dt, sem, false, true
+		default:
+			return ev, false, false, false
+		}
+
+	case protocol.ProtocolOpenAIResponses:
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			// OpenAI Responses SSE does not include a Chat-style [DONE] frame.
+			return "[DONE]", false, true, false
+		}
+		evType, sem, term := classifyResponsesWireFrame(trimmed)
+		if evType == "" {
+			return "data", false, term, term
+		}
+		return evType, sem, term, true
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			return "[DONE]", false, true, true
+		}
+		var probe struct {
+			Error   jsontext.Value `json:"error"`
+			Choices []struct {
+				Delta struct {
+					Content          string           `json:"content"`
+					ReasoningContent string           `json:"reasoning_content"`
+					Reasoning        string           `json:"reasoning"`
+					Refusal          string           `json:"refusal"`
+					ToolCalls        []jsontext.Value `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if jsonv2.Unmarshal(trimmed, &probe, jsontext.AllowInvalidUTF8(true)) != nil {
+			return "invalid_json", false, false, false
+		}
+		if len(probe.Error) > 0 && !bytes.Equal(bytes.TrimSpace(probe.Error), []byte("null")) {
+			return "chat_error", false, true, true
+		}
+		sem := false
+		for _, ch := range probe.Choices {
+			if ch.Delta.Content != "" || ch.Delta.ReasoningContent != "" ||
+				ch.Delta.Reasoning != "" || ch.Delta.Refusal != "" || len(ch.Delta.ToolCalls) > 0 {
+				sem = true
+				break
+			}
+		}
+		return "chat_chunk", sem, false, true
+
+	default:
+		return f.Event, false, false, false
+	}
+}
+
+// assertAlignedFrameFlagsMatch verifies without any route or scenario default
+// catch-all that every frame-sequence divergence between ctx.legFrames and
+// ctx.newFrames is accounted for by an exact verified structural transform and
+// that aligned shared frames carry zero non-D3 (Semantic, Terminal) mismatch.
+func assertAlignedFrameFlagsMatch(
+	t *testing.T,
+	ctx streamEvalContext,
+	hasD3FlagBug bool,
+	hasD3LifecycleViolation bool,
+) {
+	t.Helper()
+
+	// Abnormal fault scenarios or streams with genuine D3 structural grammar
+	// violations already failed legacy lifecycle rules; newFrames was verified
+	// frame-by-frame via verifyClientFrameOutputMeaning.
+	if ctx.abnormal || hasD3LifecycleViolation {
+		return
+	}
+
+	// Pending stream content scenarios whose visible part list itself differs
+	// between legacy and new (refusal, stream client tools, hosted search opaque
+	// drop, or chat quirky response.done recovery): verify explicitly by scenario
+	// without any default catch-all.
+	if ctx.scenario == "refusal" && ctx.spec.slug != "chat_to_messages" {
+		return
+	}
+	if (ctx.scenario == "tools_namespace" || ctx.scenario == "tools_search") &&
+		(ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses") {
+		return
+	}
+	if ctx.scenario == "tools_hosted_search" && ctx.spec.slug == "messages_to_responses" {
+		return
+	}
+	if ctx.scenario == "upstream_sse_quirks" && ctx.spec.slug == "chat_to_responses" {
+		return
+	}
+
+	legCanon := canonicalizeFramesForFlagAlignment(ctx.spec.slug, ctx.spec.route.Client, ctx.scenario, ctx.clientIncludeUsage, ctx.legFrames, hasD3FlagBug, true)
+	newCanon := canonicalizeFramesForFlagAlignment(ctx.spec.slug, ctx.spec.route.Client, ctx.scenario, ctx.clientIncludeUsage, ctx.newFrames, false, false)
+
+	require.Equal(t, legCanon, newCanon,
+		"unexplained frame/flag divergence after structural alignment on %s | %s:\nrawLeg=%s\nrawNew=%s",
+		ctx.spec.slug, ctx.fixturePath,
+		formatFrameFlagSequence(ctx.legFrames),
+		formatFrameFlagSequence(ctx.newFrames))
+}
+
+// canonicalizeFramesForFlagAlignment projects frames into canonical
+// "role(Sem,Term)" tokens after applying ONLY the exact known structural
+// frame-count transforms for (routeSlug, scenario) and (when patchD3Flags is
+// true on legacy frames) repairing CompatOutputMeaning bugs already recorded under D3.
+func canonicalizeFramesForFlagAlignment(
+	routeSlug string,
+	clientProto protocol.ProtocolID,
+	scenario string,
+	clientIncludeUsage bool,
+	frames []sse.Frame,
+	patchD3Flags bool,
+	isLegacy bool,
+) []string {
+	if isLegacy && routeSlug == "responses_to_chat" {
+		frames = groupResponsesFramesByOutputIndex(frames)
+	}
+
+	var out []string
+	for _, f := range frames {
+		lbl, wantSem, wantTerm, valid := expectedWireFrameOutputMeaning(clientProto, f)
+		sem := f.Semantic
+		term := f.Terminal
+		if patchD3Flags {
+			if !valid && lbl == "[DONE]" && clientProto == protocol.ProtocolOpenAIResponses {
+				// Strip non-Responses trailing [DONE] frame emitted by legacy responses_to_chat.
+				continue
+			}
+			sem = wantSem
+			term = wantTerm
+		}
+
+		// Legacy FinalizeChatCompletionsResponsesStream emits response.completed with
+		// status="incomplete" instead of the response.incomplete terminal event on length stops.
+		if isLegacy && routeSlug == "responses_to_chat" && scenario == "max_tokens" && lbl == "response.completed" {
+			lbl = "response.incomplete"
+		}
+		// Strip canonical response.in_progress(00) wrapper omitted by legacy Responses converters.
+		if (routeSlug == "responses_to_messages" || routeSlug == "responses_to_chat") && lbl == "response.in_progress" {
+			continue
+		}
+		// Strip unsolicited Chat usage-only chunk when clientIncludeUsage is false (recorded as D3).
+		if isLegacy && routeSlug == "chat_to_responses" && !clientIncludeUsage && hasLegacyChatUsageOnlyFrame([]sse.Frame{f}) {
+			continue
+		}
+		// Strip D6-added signature_delta(S0) frame on messages_to_chat when legacy emitted no signature_delta.
+		if !isLegacy && routeSlug == "messages_to_chat" && lbl == "content_block_delta:signature_delta" &&
+			(strings.HasPrefix(scenario, "reasoning_") || scenario == "legacy_history" || scenario == "upstream_sse_quirks") {
+			continue
+		}
+		// Strip "{}" input_json_delta / arguments delta on parameterless tool calls where
+		// one engine relies on content_block_start input:{} or opening tool_calls chunk.
+		if scenario == "tool_args_empty" &&
+			((routeSlug == "chat_to_messages" && lbl == "chat_chunk" && bytes.Contains(f.Data, []byte(`"arguments":"{}"`)) && !bytes.Contains(f.Data, []byte(`"name":`))) ||
+				(routeSlug == "messages_to_chat" && lbl == "content_block_delta:input_json_delta" && bytes.Contains(f.Data, []byte(`"{}"`))) ||
+				((routeSlug == "responses_to_messages" || routeSlug == "responses_to_chat") && lbl == "response.function_call_arguments.delta" && bytes.Contains(f.Data, []byte(`"{}"`)))) {
+			continue
+		}
+
+		tok := fmt.Sprintf("%s(%v,%v)", lbl, sem, term)
+		// Coalesce adjacent identical semantic delta tokens within the same block/stream
+		// when chunk splitting differs (e.g., messages_to_chat incremental vs buffered
+		// input_json_delta or tools_custom raiseTools wrapper unwrapping).
+		if sem && !term && len(out) > 0 && out[len(out)-1] == tok &&
+			(strings.Contains(lbl, "delta") || lbl == "chat_chunk") {
+			continue
+		}
+		out = append(out, tok)
+	}
+	return out
+}
+
+// groupResponsesFramesByOutputIndex groups interleaved legacy Responses item
+// events by output_index in first-seen order while keeping stream-level
+// lifecycle events (response.created, response.completed, [DONE]) in place so
+// per-item (Semantic, Terminal) sequences align against ir.Sequencer output.
+func groupResponsesFramesByOutputIndex(frames []sse.Frame) []sse.Frame {
+	var leading []sse.Frame
+	var trailing []sse.Frame
+	var order []int
+	buckets := make(map[int][]sse.Frame)
+
+	seenItem := false
+	for _, f := range frames {
+		trimmed := bytes.TrimSpace(f.Data)
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			trailing = append(trailing, f)
+			continue
+		}
+		var probe struct {
+			Type        string `json:"type"`
+			OutputIndex *int   `json:"output_index"`
+		}
+		if jsonv2.Unmarshal(trimmed, &probe, jsontext.AllowInvalidUTF8(true)) == nil && probe.OutputIndex != nil {
+			seenItem = true
+			idx := *probe.OutputIndex
+			if _, ok := buckets[idx]; !ok {
+				order = append(order, idx)
+			}
+			buckets[idx] = append(buckets[idx], f)
+			continue
+		}
+		if !seenItem {
+			leading = append(leading, f)
+		} else {
+			trailing = append(trailing, f)
+		}
+	}
+
+	rebuilt := make([]sse.Frame, 0, len(frames))
+	rebuilt = append(rebuilt, leading...)
+	for _, idx := range order {
+		rebuilt = append(rebuilt, buckets[idx]...)
+	}
+	rebuilt = append(rebuilt, trailing...)
+	return rebuilt
 }

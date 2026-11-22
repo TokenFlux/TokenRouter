@@ -26,6 +26,11 @@
       "kind": "request",
       "losses": [
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "reasoning_text_dropped",
           "path": "messages[1].parts[0]"
         }
@@ -51,7 +56,14 @@
     },
     {
       "fixture": "wire/openai_chat_completions/request/stream_truncated.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/structured_output.json",
@@ -71,35 +83,106 @@
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_args_empty.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_args_fragmented.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_ids_missing.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_parallel.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_parallel_interleaved.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_result_error.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_result_image.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/tool_single.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_chat_completions/request/upstream_sse_quirks.json",
@@ -107,19 +190,92 @@
     },
     {
       "fixture": "wire/openai_chat_completions/request/usage_cache.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/openai_responses/stream/document_input.sse",

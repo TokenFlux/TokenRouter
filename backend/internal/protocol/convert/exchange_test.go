@@ -321,3 +321,139 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 		require.Error(t, ultraErr)
 	})
 }
+
+// TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading reproduces
+// oversized Messages function names, colliding sanitized tool declarations, and
+// orphaned defer_loading flags on OpenAI Responses OAuth and Chat upstreams. It
+// verifies that lowerTools populates ToolMap for 65-128 byte function round-trip
+// restoration, rejects sanitization collisions, and strips orphaned defer_loading.
+func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T) {
+	t.Run("oversized Messages function name round-trips through Responses OAuth ToolSupportAllResponses", func(t *testing.T) {
+		longName := "enterprise_observability_cluster_diagnostics_fetch_regional_latency_histogram_v2"
+		require.Equal(t, 80, len(longName))
+		expectedUp, changed := sanitizeExecutableToolName(longName, defaultOpenAIToolNameMaxBytes)
+		require.True(t, changed)
+		require.Equal(t, 64, len(expectedUp))
+
+		reqBody := []byte(`{
+			"model":"claude-sonnet-4-5",
+			"max_tokens":512,
+			"tools":[{"name":"` + longName + `","description":"Fetch latency.","input_schema":{"type":"object","properties":{"region":{"type":"string"}}}}],
+			"tool_choice":{"type":"tool","name":"` + longName + `"},
+			"messages":[
+				{"role":"user","content":"Check us-east-1."},
+				{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"` + longName + `","input":{"region":"us-east-1"}}]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"p99=12ms"}]}
+			]
+		}`)
+
+		ex, err := NewExchange(reqBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Tools:            ToolSupportAllResponses,
+					ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+
+		upBytes, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upBytes), `"name":"`+expectedUp+`"`)
+		require.NotContains(t, string(upBytes), longName)
+		require.NotNil(t, ex.ToolMap(), "oversized function lowering on ToolSupportAllResponses must populate Exchange.ToolMap")
+
+		origIdent, ok := ex.ToolMap().LookupNamespaceTool(expectedUp)
+		require.True(t, ok)
+		require.Equal(t, NamespacedName{Name: longName}, origIdent)
+
+		// Verify streaming restoration back to the exact 80-byte Messages tool name.
+		st := ex.Stream()
+		var outFrames []sse.Frame
+		upstreamFrames := []sse.Frame{
+			{Event: "response.created", Data: []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_long_1","object":"response","created_at":1760000000,"model":"gpt-5","status":"in_progress","output":[]}}`)},
+			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"fc_01","type":"function_call","call_id":"call_long_1","name":"` + expectedUp + `","arguments":"","status":"in_progress"}}`)},
+			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":2,"output_index":0,"item_id":"fc_01","delta":"{\"region\":\"eu-west-1\"}"}`)},
+			{Event: "response.function_call_arguments.done", Data: []byte(`{"type":"response.function_call_arguments.done","sequence_number":3,"output_index":0,"item_id":"fc_01","arguments":"{\"region\":\"eu-west-1\"}"}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":4,"output_index":0,"item":{"id":"fc_01","type":"function_call","call_id":"call_long_1","name":"` + expectedUp + `","arguments":"{\"region\":\"eu-west-1\"}","status":"completed"}}`)},
+			{Event: "response.completed", Data: []byte(`{"type":"response.completed","sequence_number":5,"response":{"id":"resp_long_1","object":"response","created_at":1760000000,"model":"gpt-5","status":"completed","output":[{"id":"fc_01","type":"function_call","call_id":"call_long_1","name":"` + expectedUp + `","arguments":"{\"region\":\"eu-west-1\"}","status":"completed"}],"usage":{"input_tokens":20,"input_tokens_details":{"cached_tokens":0},"output_tokens":10,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}}`)},
+		}
+		for _, f := range upstreamFrames {
+			batch, wErr := st.Write(f)
+			require.NoError(t, wErr)
+			outFrames = append(outFrames, batch...)
+		}
+		tail, cErr := st.Close(nil)
+		require.NoError(t, cErr)
+		outFrames = append(outFrames, tail...)
+
+		renderedSSE := string(formatSSEFrames(outFrames))
+		require.Contains(t, renderedSSE, `"name":"`+longName+`"`)
+		require.NotContains(t, renderedSSE, expectedUp)
+
+		// Verify buffered response restoration back to the 80-byte Messages tool name.
+		bufResp, rErr := ex.Response([]byte(`{"id":"resp_long_1","object":"response","created_at":1760000000,"model":"gpt-5","status":"completed","output":[{"id":"fc_01","type":"function_call","call_id":"call_long_1","name":"` + expectedUp + `","arguments":"{\"region\":\"eu-west-1\"}","status":"completed"}],"usage":{"input_tokens":20,"input_tokens_details":{"cached_tokens":0},"output_tokens":10,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`))
+		require.NoError(t, rErr)
+		require.Contains(t, string(bufResp), `"name":"`+longName+`"`)
+		require.NotContains(t, string(bufResp), expectedUp)
+	})
+
+	t.Run("sanitized cross-protocol function name collision fails", func(t *testing.T) {
+		req := &ir.Request{
+			Model: "claude-sonnet-4-5",
+			Tools: []ir.Tool{
+				{Kind: ir.ToolFunction, Name: "repo.read", InputSchema: []byte(`{"type":"object"}`)},
+				{Kind: ir.ToolFunction, Name: "repo_read", InputSchema: []byte(`{"type":"object"}`)},
+			},
+			Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "read"}}}},
+		}
+		for _, route := range []Route{
+			{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Dialect:  Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes},
+			},
+			{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect:  Dialect{Tools: ToolSupportAllResponses, ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes},
+			},
+		} {
+			work := req.Clone()
+			_, _, err := lowerTools(work, newSourceCoords(work), route, nil)
+			require.Error(t, err, "colliding sanitized tool names must fail on %s -> %s", route.Client, route.Upstream)
+			require.Contains(t, err.Error(), "conflicts")
+		}
+	})
+
+	t.Run("orphaned defer_loading without tool_search strips on messages_to_responses", func(t *testing.T) {
+		body := []byte(`{
+			"model":"claude-sonnet-4-5",
+			"max_tokens":512,
+			"tools":[
+				{"name":"Bash","description":"Run shell.","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}}}},
+				{"name":"DeferredToolPlaceholder","description":"Placeholder.","defer_loading":true,"input_schema":{"type":"object","properties":{}}}
+			],
+			"messages":[{"role":"user","content":"ping"}]
+		}`)
+		ex, err := NewExchange(body, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Tools:            ToolSupportAllResponses,
+					ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+				},
+			},
+		})
+		require.NoError(t, err)
+		upBytes, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		require.NotContains(t, string(upBytes), `"defer_loading"`)
+		require.Nil(t, ex.ToolMap())
+		require.Contains(t, ex.Losses(), ir.Loss{Kind: ir.LossToolLowered, Path: "tools[1]"})
+	})
+}

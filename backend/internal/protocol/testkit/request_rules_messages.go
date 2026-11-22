@@ -113,6 +113,22 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 		}
 	}
 
+	if ocObj, hasOC, okOC := nodeObjectField(root, "output_config"); hasOC {
+		if !okOC {
+			add("MSG-JSON", "$.output_config", "output_config must be a JSON object")
+		} else if effort, hasEff, okEff := nodeStringField(ocObj, "effort"); hasEff {
+			if !okEff {
+				add("MSG-THINKING", "$.output_config.effort", "output_config.effort must be a string")
+			} else {
+				switch effort {
+				case "low", "medium", "high", "xhigh", "max":
+				default:
+					add("MSG-THINKING", "$.output_config.effort", fmt.Sprintf("unsupported output_config.effort %q (want low, medium, high, xhigh, or max)", effort))
+				}
+			}
+		}
+	}
+
 	validateMessagesSystem(root, add)
 	validateMessagesTools(root, opts, add)
 

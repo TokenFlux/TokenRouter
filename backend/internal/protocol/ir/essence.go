@@ -139,17 +139,18 @@ type EssenceMedia struct {
 
 // EssenceTool summarizes a declared tool and canonical hashes of its schema or grammar.
 type EssenceTool struct {
-	Kind         ToolKind `json:"kind"`                   // declared tool category
-	Namespace    string   `json:"namespace,omitzero"`     // namespace scope when present
-	Name         string   `json:"name"`                   // declared tool name
-	Description  string   `json:"description,omitzero"`   // human-readable tool description
-	SchemaHash   string   `json:"schema_hash,omitzero"`   // SHA-256 hex digest of canonical InputSchema
-	FormatHash   string   `json:"format_hash,omitzero"`   // SHA-256 hex digest of canonical Format
-	Strict       *bool    `json:"strict,omitzero"`        // strict schema flag
-	DeferLoading *bool    `json:"defer_loading,omitzero"` // deferred loading flag
-	HostedType   string   `json:"hosted_type,omitzero"`   // origin:type tag for hosted tools
-	CacheTTL     string   `json:"cache_ttl,omitzero"`     // cache breakpoint TTL or "ephemeral"
-	HasExtra     bool     `json:"has_extra,omitzero"`     // whether Tool.Extra carried members
+	Kind             ToolKind `json:"kind"`                        // declared tool category
+	Namespace        string   `json:"namespace,omitzero"`          // namespace scope when present
+	Name             string   `json:"name"`                        // declared tool name
+	Description      string   `json:"description,omitzero"`        // human-readable tool description
+	SchemaHash       string   `json:"schema_hash,omitzero"`        // SHA-256 hex digest of canonical InputSchema
+	FormatHash       string   `json:"format_hash,omitzero"`        // SHA-256 hex digest of canonical Format
+	Strict           *bool    `json:"strict,omitzero"`             // strict schema flag
+	DeferLoading     *bool    `json:"defer_loading,omitzero"`      // deferred loading flag
+	HostedType       string   `json:"hosted_type,omitzero"`        // origin:type tag for hosted tools
+	HostedConfigHash string   `json:"hosted_config_hash,omitzero"` // SHA-256 hex digest of canonical Hosted.Raw
+	CacheTTL         string   `json:"cache_ttl,omitzero"`          // cache breakpoint TTL or "ephemeral"
+	HasExtra         bool     `json:"has_extra,omitzero"`          // whether Tool.Extra carried members
 }
 
 // EssenceToolChoice summarizes a Request's ToolChoice mode and allowed subset.
@@ -479,15 +480,10 @@ func summarizeToken(tok *ReplayToken) *EssenceToken {
 }
 
 // summarizeTool projects one Tool declaration into an EssenceTool with canonical
-// SHA-256 schema and grammar hashes. Strict records true only when strict mode
-// is enabled so omitted and explicit false wire flags compare identically, and
-// hosted web-search variants normalize to a shared "hosted:web_search" tag.
+// SHA-256 schema, grammar, and hosted configuration hashes. Hosted tools record
+// both their "origin:type" discriminator and raw configuration digest, and all
+// tools preserve detached Strict, DeferLoading, and CacheTTL values.
 func summarizeTool(t Tool) EssenceTool {
-	var strict *bool
-	if t.Strict != nil && *t.Strict {
-		enabled := true
-		strict = &enabled
-	}
 	et := EssenceTool{
 		Kind:         t.Kind,
 		Namespace:    t.Namespace,
@@ -495,27 +491,16 @@ func summarizeTool(t Tool) EssenceTool {
 		Description:  t.Description,
 		SchemaHash:   hashCanonicalOrRaw(t.InputSchema),
 		FormatHash:   hashCanonicalOrRaw(t.Format),
-		Strict:       strict,
+		Strict:       cloneBoolPtr(t.Strict),
 		DeferLoading: cloneBoolPtr(t.DeferLoading),
 		CacheTTL:     summarizeCacheTTL(t.Cache),
 		HasExtra:     !t.Extra.IsZero(),
 	}
 	if t.Hosted != nil {
-		if isHostedWebSearchType(t.Hosted.Type) {
-			et.Name = "web_search"
-			et.HostedType = "hosted:web_search"
-		} else {
-			et.HostedType = formatOriginType(t.Hosted.Origin, t.Hosted.Type)
-		}
+		et.HostedType = formatOriginType(t.Hosted.Origin, t.Hosted.Type)
+		et.HostedConfigHash = hashCanonicalOrRaw(t.Hosted.Raw)
 	}
 	return et
-}
-
-// isHostedWebSearchType reports whether typ names a provider-hosted web search
-// declaration across Anthropic Messages, OpenAI Responses, or Google Gemini.
-func isHostedWebSearchType(typ string) bool {
-	trimmed := strings.TrimSpace(typ)
-	return strings.HasPrefix(trimmed, "web_search") || trimmed == "google_search"
 }
 
 // summarizeCacheTTL maps nil CacheMarks to "", untimed breakpoints with empty

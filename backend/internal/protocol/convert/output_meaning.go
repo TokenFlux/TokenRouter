@@ -32,9 +32,13 @@ type wireResponsesStreamProbe struct {
 	Error jsontext.Value        `json:"error,omitzero"` // top-level error object on bare error frames
 }
 
-// wireResponsesItemTag captures the discriminator of an item on response.output_item.added.
+// wireResponsesItemTag captures the discriminator and summary-less reasoning
+// fields of an item on response.output_item.added or response.output_item.done.
 type wireResponsesItemTag struct {
-	Type string `json:"type"` // function_call, custom_tool_call, tool_search_call, message, or reasoning
+	Type             string           `json:"type"`                       // function_call, custom_tool_call, tool_search_call, message, or reasoning
+	Summary          []jsontext.Value `json:"summary,omitzero"`           // reasoning summary blocks when present
+	Content          []jsontext.Value `json:"content,omitzero"`           // reasoning content blocks when present
+	EncryptedContent string           `json:"encrypted_content,omitzero"` // continuity ciphertext on summary-less reasoning items
 }
 
 // outputObserver tracks cumulative content flags and validates Semantic and
@@ -178,6 +182,13 @@ func classifyResponsesWireFrame(payload []byte) (string, bool, bool) {
 			case "function_call", "custom_tool_call", "tool_search_call":
 				return evType, true, false
 			}
+		}
+		return evType, false, false
+
+	case "response.output_item.done":
+		if probe.Item != nil && strings.TrimSpace(probe.Item.Type) == "reasoning" &&
+			probe.Item.EncryptedContent != "" && len(probe.Item.Summary) == 0 && len(probe.Item.Content) == 0 {
+			return evType, true, false
 		}
 		return evType, false, false
 

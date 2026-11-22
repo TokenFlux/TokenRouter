@@ -1610,7 +1610,7 @@ func evaluateLegacyMatrix(t *testing.T, conv testkit.Converter) testkit.LegacyBa
 	var unclassified []string
 	record := func(entry testkit.LegacyBaselineEntry) {
 		if entry.Status == testkit.BaselineStatusFail {
-			reason := describeLegacyFailureReason(entry.Route, entry.Law, entry.Rules)
+			reason := describeLegacyFailureReason(entry.Route, entry.Scenario, entry.Law, entry.Rules)
 			if reason == "" {
 				unclassified = append(unclassified, fmt.Sprintf("%s/%s/%s rules=%v", entry.Route, entry.Scenario, entry.Law, entry.Rules))
 			}
@@ -1772,9 +1772,9 @@ func evaluateLegacyMatrix(t *testing.T, conv testkit.Converter) testkit.LegacyBa
 	}
 }
 
-// describeLegacyFailureReason maps a failing (routeSlug, law, rules) cell to a
-// single-line root-cause explanation grounded in the legacy bridge and gateway
-// implementations.
+// describeLegacyFailureReason maps a failing (routeSlug, scenario, law, rules)
+// cell to a single-line root-cause explanation grounded in the legacy bridge
+// and gateway implementations.
 //
 // Each branch checks the exact rule combination observed on that route and law
 // so multi-defect cells explain every violated invariant rather than hiding
@@ -1782,7 +1782,7 @@ func evaluateLegacyMatrix(t *testing.T, conv testkit.Converter) testkit.LegacyBa
 //
 // Unrecognized combinations return the empty string, causing evaluateLegacyMatrix
 // to fail immediately until the root cause is audited.
-func describeLegacyFailureReason(routeSlug, law string, rules []string) string {
+func describeLegacyFailureReason(routeSlug, scenario, law string, rules []string) string {
 	only := func(expected ...string) bool {
 		if len(rules) != len(expected) {
 			return false
@@ -1797,7 +1797,7 @@ func describeLegacyFailureReason(routeSlug, law string, rules []string) string {
 
 	switch law {
 	case "Q3":
-		return describeLegacyQ3Failure(routeSlug, only)
+		return describeLegacyQ3Failure(routeSlug, scenario, only)
 	case "S3":
 		return describeLegacyS3Failure(routeSlug, only)
 	case "S7":
@@ -1808,10 +1808,10 @@ func describeLegacyFailureReason(routeSlug, law string, rules []string) string {
 }
 
 // describeLegacyQ3Failure maps a failing Q3 request validation rule set on
-// routeSlug to its verified single-line legacy root-cause explanation.
+// routeSlug and scenario to its verified single-line legacy root-cause explanation.
 // Unrecognized routes or rule combinations return an empty string so
 // evaluateLegacyMatrix fails the test run immediately.
-func describeLegacyQ3Failure(routeSlug string, only func(...string) bool) string {
+func describeLegacyQ3Failure(routeSlug, scenario string, only func(...string) bool) string {
 	switch routeSlug {
 	case "messages_to_responses":
 		if only("RSP-REASONING-FOLLOWER") {
@@ -1830,7 +1830,10 @@ func describeLegacyQ3Failure(routeSlug string, only func(...string) bool) string
 		}
 	case "responses_to_chat":
 		if only("CHAT-DEEPSEEK-THINKING") {
-			return "ResponsesToChatCompletionsRequestWithMapping cannot recover reasoning_content from summary-less encrypted_content without external Redis history."
+			if scenario == "reasoning_encrypted_only" {
+				return "ResponsesToChatCompletionsRequestWithMapping cannot recover reasoning_content from summary-less encrypted_content without external Redis history."
+			}
+			return "ResponsesToChatCompletionsRequestWithMapping attaches reasoning_content onto completed assistant messages without tool_calls."
 		}
 		if only("CHAT-ASSISTANT-BODY") {
 			return "ResponsesToChatCompletionsRequestWithMapping ignores assistant refusal parts and emits an assistant message without content, refusal, or tool_calls."

@@ -178,7 +178,9 @@ func validateChatAssistantMessage(msgIdx int, mObj map[string]jsonNode, maxNameL
 		hasBody = true
 	}
 
+	hasLegacyFC := false
 	if fcObj, hasFC, okFC := nodeObjectField(mObj, "function_call"); hasFC && okFC {
+		hasLegacyFC = true
 		hasBody = true
 		if argsStr, hasArgs, okArgs := nodeStringField(fcObj, "arguments"); !hasArgs || !okArgs {
 			add("CHAT-TOOL-ARGS-JSON", mPath+".function_call.arguments", "function_call.arguments must be a JSON string")
@@ -189,10 +191,12 @@ func validateChatAssistantMessage(msgIdx int, mObj map[string]jsonNode, maxNameL
 
 	var callIDs []string
 	seenID := make(map[string]bool)
+	hasToolCalls := false
 	if tcArr, hasTC, okTC := nodeArrayField(mObj, "tool_calls"); hasTC {
 		if !okTC {
 			add("CHAT-JSON", mPath+".tool_calls", "tool_calls must be an array")
 		} else if len(tcArr) > 0 {
+			hasToolCalls = true
 			hasBody = true
 			if deepseekThinking {
 				if _, hasRC, okRC := nodeStringField(mObj, "reasoning_content"); !hasRC || !okRC {
@@ -234,6 +238,12 @@ func validateChatAssistantMessage(msgIdx int, mObj map[string]jsonNode, maxNameL
 					add("CHAT-TOOL-ARGS-JSON", tcPath+".function.arguments", fmt.Sprintf("function.arguments is not valid JSON: %v", err))
 				}
 			}
+		}
+	}
+
+	if deepseekThinking && !hasToolCalls && !hasLegacyFC {
+		if rcNode, hasRC := mObj["reasoning_content"]; hasRC && rcNode.kind != nodeNull {
+			add("CHAT-DEEPSEEK-THINKING", mPath+".reasoning_content", "deepseek-thinking forbids reasoning_content on completed assistant messages without tool_calls")
 		}
 	}
 

@@ -698,6 +698,11 @@ func encodeMessagesTools(
 					declared[t.Hosted.Type] = true
 				}
 			case t.Hosted != nil && allowWebSearch && isMessagesWebSearchType(t.Hosted.Type):
+				*losses = append(*losses, ir.Loss{
+					Kind:   ir.LossToolLowered,
+					Path:   tPath,
+					Detail: "hosted_web_search",
+				})
 				out = append(out, jsontext.Value(`{"name":"web_search","type":"web_search_20250305"}`))
 				declared["web_search"] = true
 				declared["web_search_20250305"] = true

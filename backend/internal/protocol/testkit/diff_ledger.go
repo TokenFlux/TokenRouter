@@ -132,7 +132,8 @@ func (c DiffCategory) IsValid() bool {
 }
 
 // BuildDiffLedger sorts a cloned copy of entries into canonical order and
-// computes the matching DiffLedgerSummary.
+// computes the matching DiffLedgerSummary. Nil entry slices normalize to an
+// empty non-nil slice so JSON marshaling always emits "entries": [].
 func BuildDiffLedger(entries []DiffLedgerEntry) DiffLedger {
 	sorted := slices.Clone(entries)
 	sortDiffLedgerEntries(sorted)
@@ -394,8 +395,11 @@ func diffCategoryRank(cat DiffCategory) int {
 	return idx
 }
 
-// acquireDiffLedgerLock creates an exclusive .diff_ledger.lock file in
-// ledgerDir and returns its cleanup callback so concurrent scope updates serialize.
+// acquireDiffLedgerLock creates ledgerDir when absent, opens an exclusive
+// .diff_ledger.lock file inside it, and returns the release callback that
+// deletes the lockfile. Callers must invoke the returned function once their
+// scoped read-merge-write sequence finishes; lock contention past
+// diffLedgerLockTimeout fails t fatally.
 func acquireDiffLedgerLock(t testing.TB, ledgerDir string) func() {
 	t.Helper()
 	if err := os.MkdirAll(ledgerDir, 0o755); err != nil {
@@ -421,8 +425,10 @@ func acquireDiffLedgerLock(t testing.TB, ledgerDir string) func() {
 	}
 }
 
-// readOptionalDiffLedgerFile reads and validates targetPath when present on
-// disk, returning false when the file does not yet exist.
+// readOptionalDiffLedgerFile reads, unmarshals, and validates an existing
+// DiffLedger at targetPath before a scoped golden merge. When targetPath does
+// not exist yet on disk it returns (DiffLedger{}, false), whereas I/O errors,
+// malformed JSON, or schema-invalid snapshots fail t fatally.
 func readOptionalDiffLedgerFile(t testing.TB, targetPath string) (DiffLedger, bool) {
 	t.Helper()
 	raw, err := os.ReadFile(targetPath)
@@ -443,7 +449,9 @@ func readOptionalDiffLedgerFile(t testing.TB, targetPath string) (DiffLedger, bo
 }
 
 // writeAtomicDiffLedgerFile validates ledger, serializes deterministic indented
-// JSON, and atomically replaces targetPath via a sibling temporary file.
+// JSON into a sibling temporary file in targetPath's directory, and atomically
+// renames it over targetPath. Validation, write, close, or rename failures
+// unlink any temporary file and fail t fatally so partial snapshots never leak.
 func writeAtomicDiffLedgerFile(t testing.TB, targetPath string, ledger DiffLedger) {
 	t.Helper()
 	if err := ValidateDiffLedger(ledger); err != nil {
@@ -459,6 +467,8 @@ func writeAtomicDiffLedgerFile(t testing.TB, targetPath string, ledger DiffLedge
 		t.Fatalf("create temporary diff ledger in %s: %v", dir, err)
 	}
 	tmpPath := tmp.Name()
+	// Flush and close the temporary descriptor before renaming so buffered
+	// writes land on disk, and unlink tmpPath on any error to avoid stale artifacts.
 	if _, err := tmp.Write(raw); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)

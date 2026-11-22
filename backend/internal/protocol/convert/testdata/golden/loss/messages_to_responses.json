@@ -28,6 +28,11 @@
           "path": "messages[1].parts[0]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "reasoning_text_dropped",
           "path": "messages[1].parts[0]"
         },
@@ -54,6 +59,11 @@
           "path": "messages[1].parts[1]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "reasoning_text_dropped",
           "path": "messages[1].parts[0]"
         },
@@ -67,6 +77,16 @@
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
         {
           "kind": "reasoning_text_dropped",
           "path": "messages[1].parts[0]"
@@ -94,6 +114,11 @@
           "path": "messages[1].parts[1]"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
           "kind": "reasoning_text_dropped",
           "path": "messages[1].parts[0]"
         }
@@ -110,6 +135,11 @@
         {
           "kind": "replay_token_dropped",
           "path": "messages[1].parts[1]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
         },
         {
           "kind": "reasoning_text_dropped",
@@ -137,7 +167,14 @@
     },
     {
       "fixture": "wire/anthropic_messages/request/stream_truncated.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/structured_output.json",
@@ -170,35 +207,106 @@
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_args_empty.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_args_fragmented.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_ids_missing.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_parallel.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_parallel_interleaved.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_result_error.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_result_image.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tool_single.json",
-      "kind": "request"
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
     },
     {
       "fixture": "wire/anthropic_messages/request/tools_hosted_search.json",
@@ -217,6 +325,11 @@
         {
           "kind": "extra_dropped",
           "path": "messages[1].parts[2]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[0]",
+          "detail": "hosted_web_search"
         }
       ]
     },
@@ -228,6 +341,11 @@
       "fixture": "wire/anthropic_messages/request/usage_cache.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
         {
           "kind": "system_relocated",
           "path": "system"
@@ -260,6 +378,70 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "tool_lowered",
+          "path": "tools[10]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "strict"
+        },
+        {
           "kind": "system_relocated",
           "path": "system"
         },
@@ -285,6 +467,21 @@
           "kind": "client_marker_dropped",
           "path": "system[0]",
           "detail": "x-anthropic-billing-header"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
         },
         {
           "kind": "system_relocated",
@@ -314,6 +511,70 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "tool_lowered",
+          "path": "tools[10]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "strict"
+        },
+        {
           "kind": "system_relocated",
           "path": "system"
         },
@@ -339,6 +600,70 @@
           "kind": "client_marker_dropped",
           "path": "system[0]",
           "detail": "x-anthropic-billing-header"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[10]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "strict"
         },
         {
           "kind": "system_relocated",
@@ -368,6 +693,21 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
           "kind": "system_relocated",
           "path": "system"
         },
@@ -395,6 +735,21 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
           "kind": "system_relocated",
           "path": "system"
         },
@@ -416,6 +771,26 @@
       "fixture": "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
         {
           "kind": "system_relocated",
           "path": "system"
@@ -455,6 +830,26 @@
       "kind": "request",
       "losses": [
         {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
           "kind": "system_relocated",
           "path": "system"
         },
@@ -492,6 +887,26 @@
       "fixture": "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
         {
           "kind": "system_relocated",
           "path": "system"

@@ -62,17 +62,20 @@ type wireDiscoveredTool struct {
 }
 
 // lowerTools lowers custom, namespace, and client_search tools unsupported by
-// route.Dialect on req in place, updating coords and returning the resulting
-// ToolMap alongside original-coordinate ir.Loss entries. Nil requests or routes
+// route.Dialect and sanitizes cross-protocol function identifiers on req in
+// place, updating coords and returning the resulting ToolMap alongside
+// original-coordinate ir.Loss entries. Nil requests or same-protocol routes
 // whose Dialect natively supports custom, namespace, and client_search tools
 // return nil without mutating req.
 //
 // Discovered declarations inside historical tool_search_output items promote
-// into req.Tools before identity allocation, scoped names flatten within
-// Dialect.ToolNameMaxBytes with collision detection, and inherited WebSocket
-// mappings carry forward when a continuation turn omits tools declarations.
-// Source-kind extension fields on lowered custom and search declarations clear
-// with LossExtraDropped so same-origin encoders never emit stale attributes.
+// into req.Tools before identity allocation, scoped and cross-protocol names
+// flatten and sanitize within Dialect.ToolNameMaxBytes with collision
+// detection, orphaned defer_loading flags strip when no client_search tool
+// survives, and inherited WebSocket mappings carry forward when a continuation
+// turn omits tools declarations. Source-kind extension fields on lowered custom
+// and search declarations clear with LossExtraDropped so same-origin encoders
+// never emit stale attributes.
 func lowerTools(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -86,7 +89,8 @@ func lowerTools(
 	needCustom := !support.Has(ToolSupportCustom)
 	needNamespace := !support.Has(ToolSupportNamespace)
 	needSearch := !support.Has(ToolSupportClientSearch)
-	if !needCustom && !needNamespace && !needSearch {
+	needSanitize := route.Client != route.Upstream
+	if !needCustom && !needNamespace && !needSearch && !needSanitize {
 		return nil, nil, nil
 	}
 
@@ -99,7 +103,7 @@ func lowerTools(
 
 	var losses []ir.Loss
 	if len(req.Tools) == 0 && len(req.Namespaces) == 0 {
-		return lowerToollessHistory(req, coords, route, maxBytes, needCustom, needNamespace, needSearch, inherited, &losses)
+		return lowerToollessHistory(req, coords, route, maxBytes, needCustom, needNamespace, needSearch, needSanitize, inherited, &losses)
 	}
 
 	var discoveredFunctions map[string]bool
@@ -117,6 +121,7 @@ func lowerTools(
 		needCustom,
 		needNamespace,
 		needSearch,
+		needSanitize,
 		discoveredFunctions,
 		inherited,
 	)
@@ -124,7 +129,7 @@ func lowerTools(
 		return nil, nil, err
 	}
 
-	if err := lowerIRToolChoice(req, tm, maxBytes, needCustom, needNamespace, needSearch, &losses); err != nil {
+	if err := lowerIRToolChoice(req, tm, maxBytes, needCustom, needNamespace, needSearch, needSanitize, &losses); err != nil {
 		return nil, nil, err
 	}
 
@@ -211,12 +216,14 @@ func lowerTools(
 			}
 
 		case ir.ToolFunction:
-			if route.Client != route.Upstream {
+			if needSanitize {
 				sanitized, changed := sanitizeExecutableToolName(t.Name, maxBytes)
 				if changed {
-					if origNS == "" {
-						tm.NamespaceTools[sanitized] = NamespacedName{Name: origName}
+					canon := NamespacedName{Namespace: origNS, Name: origName}
+					if canon.Namespace == defaultFunctionsNamespace {
+						canon.Namespace = ""
 					}
+					tm.NamespaceTools[sanitized] = canon
 					t.Name = sanitized
 					tLowered = true
 				}
@@ -234,9 +241,10 @@ func lowerTools(
 		keptToolIdx = append(keptToolIdx, origIdx)
 	}
 
-	// Strip defer_loading when client search was lowered so function-only
-	// upstreams do not hide tools behind a removed built-in discovery mechanism.
-	if needSearch && !hasClientSearchTool(keptTools) {
+	// Strip defer_loading whenever no client_search declaration survives on a
+	// lowered or cross-protocol request so upstreams do not reject or hide
+	// orphaned deferred tools lacking a discovery mechanism.
+	if (needSearch || needSanitize) && !hasClientSearchTool(keptTools) {
 		for i := range keptTools {
 			if keptTools[i].DeferLoading != nil {
 				keptTools[i].DeferLoading = nil
@@ -256,7 +264,7 @@ func lowerTools(
 		coords.toolIdx = keptToolIdx
 	}
 
-	if err := rewriteIRToolHistory(req, coords, route, tm, maxBytes, needCustom, needNamespace, needSearch, &losses); err != nil {
+	if err := rewriteIRToolHistory(req, coords, route, tm, maxBytes, needCustom, needNamespace, needSearch, needSanitize, &losses); err != nil {
 		return nil, nil, err
 	}
 
@@ -268,6 +276,9 @@ func lowerTools(
 	}
 	if len(tm.NamespaceTools) == 0 {
 		tm.NamespaceTools = nil
+	}
+	if !needCustom && !needNamespace && !needSearch && !tm.HasRestorations() && (inherited == nil || inherited.IsEmpty()) {
+		return nil, losses, nil
 	}
 	if tm.IsEmpty() {
 		return nil, losses, nil
@@ -282,7 +293,7 @@ func lowerToollessHistory(
 	coords *sourceCoords,
 	route Route,
 	maxBytes int,
-	needCustom, needNamespace, needSearch bool,
+	needCustom, needNamespace, needSearch, needSanitize bool,
 	inherited *ToolMap,
 	losses *[]ir.Loss,
 ) (*ToolMap, []ir.Loss, error) {
@@ -299,10 +310,10 @@ func lowerToollessHistory(
 		}
 	}
 
-	if err := lowerIRToolChoice(req, tm, maxBytes, needCustom, needNamespace, needSearch, losses); err != nil {
+	if err := lowerIRToolChoice(req, tm, maxBytes, needCustom, needNamespace, needSearch, needSanitize, losses); err != nil {
 		return nil, nil, err
 	}
-	if err := rewriteIRToolHistory(req, coords, route, tm, maxBytes, needCustom, needNamespace, needSearch, losses); err != nil {
+	if err := rewriteIRToolHistory(req, coords, route, tm, maxBytes, needCustom, needNamespace, needSearch, needSanitize, losses); err != nil {
 		return nil, nil, err
 	}
 	if inherited == nil || inherited.IsEmpty() {
@@ -561,7 +572,7 @@ func fingerprintIRToolShape(kind ir.ToolKind, name, desc string, schema jsontext
 func buildIRToolIdentityMap(
 	req *ir.Request,
 	maxBytes int,
-	needCustom, needNamespace, needSearch bool,
+	needCustom, needNamespace, needSearch, needSanitize bool,
 	discoveredFunctions map[string]bool,
 	inherited *ToolMap,
 ) (*ToolMap, error) {
@@ -602,6 +613,11 @@ func buildIRToolIdentityMap(
 					continue
 				}
 				upstream := flattenNamespaceToolName(t.Namespace, t.Name, maxBytes)
+				if t.Kind == ir.ToolFunction && needSanitize {
+					upstream, _ = sanitizeExecutableToolName(upstream, maxBytes)
+				} else if t.Kind == ir.ToolCustom && needCustom {
+					upstream, _ = sanitizeExecutableToolName(upstream, maxBytes)
+				}
 				canon := NamespacedName{Namespace: t.Namespace, Name: t.Name}
 				if canon.Namespace == defaultFunctionsNamespace {
 					canon.Namespace = ""
@@ -623,17 +639,19 @@ func buildIRToolIdentityMap(
 						tm.FunctionTools[upstream] = true
 					}
 				} else if needCustom {
-					sanitizedUp, _ := sanitizeExecutableToolName(upstream, maxBytes)
-					tm.CustomTools[sanitizedUp] = true
-					tm.CustomNames[sanitizedUp] = canon
-					tm.CallNames[NamespacedName{Namespace: t.Namespace, Name: t.Name}] = sanitizedUp
+					tm.CustomTools[upstream] = true
+					tm.CustomNames[upstream] = canon
+					tm.CallNames[NamespacedName{Namespace: t.Namespace, Name: t.Name}] = upstream
 				}
 				continue
 			}
 
 			upstream := t.Name
+			sanitizedFn := false
 			if t.Kind == ir.ToolCustom && needCustom {
 				upstream, _ = sanitizeExecutableToolName(t.Name, maxBytes)
+			} else if t.Kind == ir.ToolFunction && needSanitize {
+				upstream, sanitizedFn = sanitizeExecutableToolName(t.Name, maxBytes)
 			}
 			owner := fmt.Sprintf("%s:%q:%q", t.Kind, "", t.Name)
 			if prev, exists := owners[upstream]; exists && prev != owner {
@@ -643,8 +661,11 @@ func buildIRToolIdentityMap(
 			tm.CallNames[NamespacedName{Name: t.Name}] = upstream
 			tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: t.Name}] = upstream
 			if t.Kind == ir.ToolFunction {
-				tm.FunctionTools[t.Name] = true
-				directFunctions[t.Name] = true
+				tm.FunctionTools[upstream] = true
+				directFunctions[upstream] = true
+				if sanitizedFn {
+					tm.NamespaceTools[upstream] = NamespacedName{Name: t.Name}
+				}
 			} else if needCustom {
 				tm.CustomTools[upstream] = true
 				if upstream != t.Name {
@@ -688,12 +709,12 @@ func buildIRToolIdentityMap(
 }
 
 // lowerIRToolChoice rewrites req.ToolChoice when its target or allowed subset
-// references lowered custom, search, or namespaced tools.
+// references lowered custom, search, namespaced, or sanitized function tools.
 func lowerIRToolChoice(
 	req *ir.Request,
 	tm *ToolMap,
 	maxBytes int,
-	needCustom, needNamespace, needSearch bool,
+	needCustom, needNamespace, needSearch, needSanitize bool,
 	losses *[]ir.Loss,
 ) error {
 	if req.ToolChoice == nil {
@@ -704,7 +725,7 @@ func lowerIRToolChoice(
 
 	if len(tc.AllowedTools) > 0 {
 		for i := range tc.AllowedTools {
-			ref, changed, err := lowerSingleToolChoiceRef(tc.AllowedTools[i], tm, maxBytes, needCustom, needNamespace, needSearch)
+			ref, changed, err := lowerSingleToolChoiceRef(tc.AllowedTools[i], tm, maxBytes, needCustom, needNamespace, needSearch, needSanitize)
 			if err != nil {
 				return err
 			}
@@ -716,7 +737,7 @@ func lowerIRToolChoice(
 	}
 
 	if tc.Mode == ir.ToolChoiceTool {
-		ref, changed, err := lowerSingleToolChoiceRef(tc.Tool, tm, maxBytes, needCustom, needNamespace, needSearch)
+		ref, changed, err := lowerSingleToolChoiceRef(tc.Tool, tm, maxBytes, needCustom, needNamespace, needSearch, needSanitize)
 		if err != nil {
 			return err
 		}
@@ -740,7 +761,7 @@ func lowerSingleToolChoiceRef(
 	ref ir.ToolRef,
 	tm *ToolMap,
 	maxBytes int,
-	needCustom, needNamespace, needSearch bool,
+	needCustom, needNamespace, needSearch, needSanitize bool,
 ) (ir.ToolRef, bool, error) {
 	changed := false
 	if needNamespace && ref.Namespace != "" {
@@ -768,20 +789,30 @@ func lowerSingleToolChoiceRef(
 			ref.Namespace = ""
 			changed = true
 		}
+	case ir.ToolFunction:
+		if needSanitize && ref.Namespace == "" {
+			if resolved, err := tm.ResolveCallName("", ref.Name); err == nil && resolved != ref.Name {
+				ref.Name = resolved
+				changed = true
+			} else if sanitized, didChange := sanitizeExecutableToolName(ref.Name, maxBytes); didChange {
+				ref.Name = sanitized
+				changed = true
+			}
+		}
 	}
 	return ref, changed, nil
 }
 
-// rewriteIRToolHistory lowers historical custom, search, and namespaced calls
-// and correlated results across req.Messages, allocating deterministic replay
-// names for disappeared declarations.
+// rewriteIRToolHistory lowers historical custom, search, namespaced, and
+// sanitized cross-protocol calls and correlated results across req.Messages,
+// allocating deterministic replay names for disappeared declarations.
 func rewriteIRToolHistory(
 	req *ir.Request,
 	coords *sourceCoords,
 	route Route,
 	tm *ToolMap,
 	maxBytes int,
-	needCustom, needNamespace, needSearch bool,
+	needCustom, needNamespace, needSearch, needSanitize bool,
 	losses *[]ir.Loss,
 ) error {
 	historyNames, err := allocateIRHistoryNames(req.Messages, tm, maxBytes, needNamespace)
@@ -857,12 +888,17 @@ func rewriteIRToolHistory(
 								return fmt.Errorf("cannot convert historical tool call %q in namespace %q", origName, origNS)
 							}
 						}
+						if needSanitize {
+							resolved, _ = sanitizeExecutableToolName(resolved, maxBytes)
+						}
 						part.Call.Tool.Name = resolved
 						part.Call.Tool.Namespace = ""
 						callLowered = true
-					} else if route.Client != route.Upstream {
-						sanitized, changed := sanitizeExecutableToolName(part.Call.Tool.Name, maxBytes)
-						if changed {
+					} else if needSanitize {
+						if resolved, resolveErr := tm.ResolveCallName("", part.Call.Tool.Name); resolveErr == nil && resolved != part.Call.Tool.Name {
+							part.Call.Tool.Name = resolved
+							callLowered = true
+						} else if sanitized, changed := sanitizeExecutableToolName(part.Call.Tool.Name, maxBytes); changed {
 							part.Call.Tool.Name = sanitized
 							callLowered = true
 						}
@@ -893,7 +929,11 @@ func rewriteIRToolHistory(
 					case ir.ToolClientSearch:
 						resLowered = needSearch
 					case ir.ToolFunction:
-						resLowered = needNamespace && part.Result.Tool.Namespace != ""
+						if needNamespace && part.Result.Tool.Namespace != "" {
+							resLowered = true
+						} else if needSanitize && part.Result.Tool.Name != "" {
+							_, resLowered = sanitizeExecutableToolName(part.Result.Tool.Name, maxBytes)
+						}
 					}
 				}
 				if resLowered {
