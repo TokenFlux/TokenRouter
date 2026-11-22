@@ -91,6 +91,7 @@ func NeedsConversion(route Route) bool {
 // attempt configured by opts. Cursor requests arriving on Chat Completions
 // without "messages" but with top-level "input" decode through OpenAI Responses
 // while keeping Chat Completions as the client response view.
+// @project-doc docs/architecture/protocol_conversion.md#conversion_pipeline
 func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	cCodec, err := lookupClientCodec(opts.Route.Client)
 	if err != nil {

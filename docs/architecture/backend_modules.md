@@ -15,7 +15,7 @@
 <a id="package_map"></a>
 ## 目录与包职责
 
-以下路径相对仓库根。每个含手写 Go 代码的包均有一行说明，包括只在特定构建标签或平台下使用的包，以及测试包。`infra`、`pkg`、`upstream/internal` 是分类目录；Ent 生成子包合并显示。目录同级不代表可以任意相互导入。
+以下路径相对仓库根。每个含手写 Go 代码的包均有一行说明，包括只在特定构建标签或平台下使用的包，以及测试包。`infra`、`pkg`、`protocol/codec`、`upstream/internal` 是分类目录；Ent 生成子包合并显示。目录同级不代表可以任意相互导入。
 
 ```text
 backend/
@@ -202,6 +202,11 @@ backend/
 │   ├── protocol/                                        协议 ID、报文与纯转换
 │   │   ├── anthropic/                                   Messages 报文、beta、签名和用量事件
 │   │   ├── bridge/                                      协议间转换、工具修复与流转换状态
+│   │   ├── codec/                                       单协议 IR 编解码器；分类目录
+│   │   │   ├── chat/                                    OpenAI Chat Completions 请求、响应与流编解码
+│   │   │   ├── messages/                                Anthropic Messages 请求、响应与流编解码
+│   │   │   └── responses/                               OpenAI Responses 请求、响应与流编解码
+│   │   ├── convert/                                     跨协议转换引擎、连续性信封、工具降级与原生重放
 │   │   ├── gemini/                                      Gemini/Code Assist 报文、图片及签名处理
 │   │   ├── google/                                      Google 错误、OAuth、服务账号和共享报文
 │   │   ├── grok/                                        Grok token 估算的协议常量
@@ -450,7 +455,7 @@ app/lifecycle 管理这些组件的启动和关闭。audit 独立记录操作审
 | provider | [提供商能力矩阵](../interfaces/upstream_provider_matrix.md)、[提供商维护](../operations/provider_maintenance.md)、[上游用量](../interfaces/upstream_usage.md) |
 | scheduler | [提供商调度与缓存](provider_scheduling_and_cache.md) |
 | gateway | [请求生命周期](gateway_request_lifecycle.md)、[网关策略](../domains/gateway_policy_controls.md)、[错误策略](../interfaces/gateway_error_policy.md) |
-| protocol、upstream | [协议能力](../interfaces/protocol_capabilities.md)、[接口目录中的平台专题](../interfaces/index.md) |
+| protocol、upstream | [协议转换与中间表示](protocol_conversion.md)、[协议能力](../interfaces/protocol_capabilities.md)、[接口目录中的平台专题](../interfaces/index.md) |
 | egress | [传输安全](../operations/upstream_transport_security.md) |
 | billing | [路由与结算](../domains/routing_and_billing.md)、[支付与权益](../domains/payments_and_entitlements.md) |
 | payment、promotion | [支付与权益](../domains/payments_and_entitlements.md)、[推广与返利](../domains/promotions_and_affiliates.md) |
