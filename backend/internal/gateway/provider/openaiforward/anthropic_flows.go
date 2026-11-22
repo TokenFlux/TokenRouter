@@ -158,6 +158,11 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 // runner owns response closure and returns failover guidance before protocol
 // error output when health handling requests it.
 func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*Result, error) {
+	if carrier, ok := p.(ConvertedAnthropicCarrier); ok {
+		if irPorts, enabled := carrier.IRConvertedAnthropicPorts(); enabled {
+			return ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIResponses, body, defaultMappedModel, irPorts)
+		}
+	}
 	profile := p.Profile()
 	startTime := time.Now()
 
@@ -275,6 +280,11 @@ func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel
 // converted observations beside any reader error, leaving completion
 // eligibility to its caller.
 func ForwardNativeChat(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*Result, error) {
+	if carrier, ok := p.(ConvertedAnthropicCarrier); ok {
+		if irPorts, enabled := carrier.IRConvertedAnthropicPorts(); enabled {
+			return ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIChatCompletions, body, defaultMappedModel, irPorts)
+		}
+	}
 	profile := p.Profile()
 	startTime := time.Now()
 

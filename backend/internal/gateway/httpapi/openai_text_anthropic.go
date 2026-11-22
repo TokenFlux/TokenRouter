@@ -34,9 +34,9 @@ func (s *OpenAITextExecutor) NativeMessages(
 }
 
 // NativeChat executes Chat input through the selected native Anthropic
-// endpoint. The runner converts Chat through Responses into Anthropic and
-// converts returned events back into Chat output; callers inspect the returned
-// result and error for completion eligibility.
+// endpoint. When UseIRConversion is enabled on s, the adapter activates
+// ForwardConvertedAnthropic and records raw UpstreamResponseModel observations;
+// otherwise legacy Chat->Responses->Anthropic conversion runs unchanged.
 func (s *OpenAITextExecutor) NativeChat(
 	ctx context.Context,
 	c *gin.Context,
@@ -44,15 +44,24 @@ func (s *OpenAITextExecutor) NativeChat(
 	body []byte,
 	defaultMappedModel string,
 ) (*forwardcore.OpenAIResult, error) {
-	adapter := &openAINativeAnthropicAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider}, kind: openaiexecution.NativeChat}
+	useIR := s != nil && s.UseIRConversion
+	adapter := &openAINativeAnthropicAdapter{
+		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider},
+		kind:                           openaiexecution.NativeChat,
+		enabled:                        useIR,
+	}
 	result, err := openaiexecution.ForwardNativeChat(ctx, body, defaultMappedModel, adapter)
-	return openaiexecution.ToForwardResult(result), err
+	out := openaiexecution.ToForwardResult(result)
+	if useIR {
+		captureResponseModel(c, out)
+	}
+	return out, err
 }
 
 // NativeResponses executes Responses input through the selected native
-// Anthropic endpoint. The runner converts the request and Anthropic response
-// events for the Responses client, owns the upstream body lifetime, and may
-// return observed usage with a failure.
+// Anthropic endpoint. When UseIRConversion is enabled on s, the adapter
+// activates ForwardConvertedAnthropic and records raw UpstreamResponseModel
+// observations; otherwise legacy Responses->Anthropic conversion runs unchanged.
 func (s *OpenAITextExecutor) NativeResponses(
 	ctx context.Context,
 	c *gin.Context,
@@ -60,7 +69,16 @@ func (s *OpenAITextExecutor) NativeResponses(
 	body []byte,
 	defaultMappedModel string,
 ) (*forwardcore.OpenAIResult, error) {
-	adapter := &openAINativeAnthropicAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider}, kind: openaiexecution.NativeResponses}
+	useIR := s != nil && s.UseIRConversion
+	adapter := &openAINativeAnthropicAdapter{
+		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider},
+		kind:                           openaiexecution.NativeResponses,
+		enabled:                        useIR,
+	}
 	result, err := openaiexecution.ForwardNativeResponses(ctx, body, defaultMappedModel, adapter)
-	return openaiexecution.ToForwardResult(result), err
+	out := openaiexecution.ToForwardResult(result)
+	if useIR {
+		captureResponseModel(c, out)
+	}
+	return out, err
 }

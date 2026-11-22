@@ -782,6 +782,45 @@ func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
 	}
 }
 
+// TestClientLabIRMessagesUpstreamScenarios runs real Codex CLI and pi (Chat and
+// Responses) CLI subprocesses against the Anthropic Messages upstream family
+// (codex_via_anthropic, pi_chat_via_anthropic, pi_responses_via_anthropic) with
+// UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set. Every cell,
+// including codex_via_anthropic which failed under legacy conversion, must pass.
+func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Messages client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted IR Messages T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	visitedCodex := 0
+	for _, route := range buildClientLabRoutes() {
+		if route.isNative || route.provider.kind != "anthropic" {
+			continue
+		}
+		if route.slug == "codex_via_anthropic" {
+			visitedCodex++
+		}
+		for _, scenario := range clientLabScenarios {
+			cellName := route.slug + "/" + scenario
+			t.Run(cellName, func(t *testing.T) {
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					"IR Messages T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
+			})
+		}
+	}
+	require.Equal(t, 1, visitedCodex, "codex_via_anthropic must be exercised under UseIRConversion")
+}
+
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
 // a supported clientLabMode constant. Empty inputs default to
 // clientLabModeScripted, while unrecognized mode names return a descriptive error.

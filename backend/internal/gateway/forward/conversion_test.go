@@ -7,13 +7,17 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
@@ -67,6 +71,31 @@ type conversionHTTPErrorOutput struct {
 	// attempt before any streaming or buffered response adapter begins output.
 	Output
 	ports *conversionHTTPErrorPorts // owning attempt fixture
+}
+
+// asConvertedTestPorts implements ConvertedMessagesPorts to record phase order,
+// built request bodies, signature-retry telemetry, and response cleanup across
+// AsConverted test scenarios.
+type asConvertedTestPorts struct {
+	mappedModel string          // resolved target model returned by ResolveModel
+	resolveErr  error           // optional ResolveModel error simulating Bedrock route rejection
+	dialect     convert.Dialect // target IR dialect returned by ResolveDialect
+	passback    bool            // whether passback signature stripping applies
+	wireSpeed   string          // optional speed field injected during Build
+	statuses    []int           // HTTP statuses returned sequentially by Send
+	errBody     []byte          // error response payload returned by ReadErrorBody
+	sigMatch    bool            // whether IsSignatureError matches errBody
+	decision    ErrorDecision   // provider health decision for HTTP >= 400
+	failoverErr error           // failover sentinel returned by FailoverError
+
+	// Recorded observations verify phase ordering, built request bodies,
+	// closed responses, and captured effort across one or two dispatches.
+	events        []string // chronological callback names
+	builtBodies   [][]byte // request bodies passed to Build
+	closeCount    int      // number of Response.Close invocations
+	sigRetryCount int      // number of ObserveSignatureRetry invocations
+	readEffort    *string  // reasoningEffort received by ReadConverted
+	clientStatus  int      // HTTP status written by WriteClientError
 }
 
 // TestConversionHTTPErrorSequence sends ordinary upstream failures through both
@@ -3096,4 +3125,210 @@ func (o *conversionHTTPErrorOutput) Error(status int, kind, message string) {
 	o.ports.clientStatus = status
 	o.ports.clientKind = kind
 	o.ports.clientMsg = message
+}
+
+// NormalizeResponses records legacy-ingress normalization checks without changing bytes.
+func (p *asConvertedTestPorts) NormalizeResponses(body []byte) ([]byte, bool, error) {
+	p.events = append(p.events, "normalize")
+	return body, false, nil
+}
+
+// ResolveModel returns p.mappedModel or p.resolveErr while recording phase order.
+func (p *asConvertedTestPorts) ResolveModel(_ context.Context, _ string) (string, error) {
+	p.events = append(p.events, "resolve_model")
+	return p.mappedModel, p.resolveErr
+}
+
+// ResolveDialect returns the configured target dialect and passback flag.
+func (p *asConvertedTestPorts) ResolveDialect(_ context.Context, _ string, _ []byte) (convert.Dialect, bool, error) {
+	p.events = append(p.events, "resolve_dialect")
+	return p.dialect, p.passback, nil
+}
+
+// ConversionRuntime returns convert.DefaultRuntime for deterministic exchange setup.
+func (*asConvertedTestPorts) ConversionRuntime() convert.Runtime {
+	return convert.DefaultRuntime()
+}
+
+// Effort extracts normalized OpenAI effort from client bytes using capability rules.
+func (*asConvertedTestPorts) Effort(body []byte, chat bool, models ...string) *string {
+	return ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+}
+
+// ThinkingFallback returns the supplied effort pointer unchanged in unit fixtures.
+func (*asConvertedTestPorts) ThinkingFallback(effort *string, _ []byte, _ string) *string {
+	return effort
+}
+
+// ModelNotice records model mapping notice emission in p.events.
+func (p *asConvertedTestPorts) ModelNotice(_, _, _ string, _ bool) {
+	p.events = append(p.events, "model_notice")
+}
+
+// Mimic records OAuth preparation and attaches an ephemeral system cache marker.
+func (p *asConvertedTestPorts) Mimic(_ context.Context, body []byte, _ json.RawMessage, _ string) []byte {
+	p.events = append(p.events, "mimic")
+	return body
+}
+
+// CacheLimit records Anthropic cache breakpoint enforcement in p.events.
+func (p *asConvertedTestPorts) CacheLimit(body []byte) []byte {
+	p.events = append(p.events, "cache_limit")
+	return body
+}
+
+// Credential records provider credential resolution in p.events.
+func (p *asConvertedTestPorts) Credential(context.Context) error {
+	p.events = append(p.events, "credential")
+	return nil
+}
+
+// Build records the prepared Messages body and optionally injects a wire speed hint.
+func (p *asConvertedTestPorts) Build(_ context.Context, body []byte, _ string, _ bool, _ bool) ([]byte, error) {
+	p.events = append(p.events, "build")
+	cp := append([]byte(nil), body...)
+	p.builtBodies = append(p.builtBodies, cp)
+	if p.wireSpeed != "" {
+		return []byte(`{"speed":"` + p.wireSpeed + `"}`), nil
+	}
+	return cp, nil
+}
+
+// Send returns the next configured HTTP status and tracks response closure.
+func (p *asConvertedTestPorts) Send(context.Context) (Response, error) {
+	p.events = append(p.events, "send")
+	idx := len(p.builtBodies) - 1
+	status := 200
+	if idx >= 0 && idx < len(p.statuses) {
+		status = p.statuses[idx]
+	}
+	return Response{
+		StatusCode: status,
+		Close: func() {
+			p.events = append(p.events, "close")
+			p.closeCount++
+		},
+	}, nil
+}
+
+// ReadErrorBody returns the configured error payload with a nil read error.
+func (p *asConvertedTestPorts) ReadErrorBody() ([]byte, error) {
+	p.events = append(p.events, "read_error_body")
+	return p.errBody, nil
+}
+
+// ErrorMessage returns a fixed summary extracted from the error payload.
+func (p *asConvertedTestPorts) ErrorMessage([]byte) string {
+	return "invalid signature in thinking block"
+}
+
+// IsSignatureError reports whether the fixture marks the HTTP 400 body as a signature failure.
+func (p *asConvertedTestPorts) IsSignatureError(context.Context, []byte) bool {
+	return p.sigMatch
+}
+
+// ObserveSignatureRetry increments sigRetryCount and records the retry notice.
+func (p *asConvertedTestPorts) ObserveSignatureRetry(int, []byte, string) {
+	p.sigRetryCount++
+	p.events = append(p.events, "observe_sig_retry")
+}
+
+// Health returns the configured provider error decision and records health evaluation.
+func (p *asConvertedTestPorts) Health(context.Context, int, []byte, string) ErrorDecision {
+	p.events = append(p.events, "health")
+	return p.decision
+}
+
+// FailoverNotice records provider failover telemetry in p.events.
+func (p *asConvertedTestPorts) FailoverNotice(int, string) {
+	p.events = append(p.events, "failover_notice")
+}
+
+// FailoverError records failover_error and returns the configured failover sentinel error.
+func (p *asConvertedTestPorts) FailoverError(int, []byte, bool) error {
+	p.events = append(p.events, "failover_error")
+	return p.failoverErr
+}
+
+// WriteClientError records the status passed to final client error presentation.
+func (p *asConvertedTestPorts) WriteClientError(status int, _, _ string) {
+	p.events = append(p.events, "write_client_error")
+	p.clientStatus = status
+}
+
+// ReadConverted captures the resolved reasoning effort and returns a minimal Result.
+func (p *asConvertedTestPorts) ReadConverted(_ context.Context, _ *convert.Exchange, stream bool, original, mapped string, effort *string, _ time.Time) (*Result, error) {
+	p.events = append(p.events, "read_converted")
+	p.readEffort = effort
+	return &Result{
+		Model:           original,
+		UpstreamModel:   mapped,
+		ReasoningEffort: effort,
+		Stream:          stream,
+	}, nil
+}
+
+// TestAsConverted_SignatureRetryAndOrderInvariants exercises OAuth Mimic ->
+// CacheLimit -> Build phase ordering and cross-Claude-model HTTP 400 signature
+// stripping with leak-proof response cleanup. It also confirms StripEffort
+// billing preservation, wire fast-speed fallback, and early Bedrock routing
+// error exits without contacting credentials or transport.
+func TestAsConverted_SignatureRetryAndOrderInvariants(t *testing.T) {
+	carrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAnthropic,
+		Data:   "EqQBSonnetSignature",
+		Text:   "Verify sonnet plan before calling tool.",
+	})
+	require.NoError(t, err)
+
+	reqBody := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"max"},"input":[{"type":"message","role":"user","content":"start"},{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"` + carrier + `"},{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{\"id\":9007199254740993}"},{"type":"function_call_output","call_id":"call_1","output":"ok"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"id":{"type":"integer"}}}}]}`)
+
+	ports := &asConvertedTestPorts{
+		mappedModel: "claude-opus-4-6",
+		dialect: convert.Dialect{
+			Tools:            convert.ToolSupportFunction,
+			ToolNameMaxBytes: 128,
+			ReplayScheme:     ir.SchemeAnthropic,
+		},
+		wireSpeed: "fast",
+		statuses:  []int{400, 200},
+		errBody:   []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0.thinking.signature: Invalid signature"}}`),
+		sigMatch:  true,
+	}
+
+	res, err := AsConverted(context.Background(), protocolcore.ProtocolOpenAIResponses, ports, ConversionInput{OAuth: true}, reqBody)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Equal(t, 1, ports.sigRetryCount)
+	require.Equal(t, 2, len(ports.builtBodies))
+	require.Equal(t, 2, ports.closeCount, "both initial 400 response and final 200 response must close")
+	require.Equal(t, "fast", res.Usage.Speed)
+	require.NotNil(t, res.ReasoningEffort)
+	require.Equal(t, "max", *res.ReasoningEffort)
+
+	// Attempt 1 carries the unpacked Anthropic thinking block and signature,
+	// whereas Attempt 2 strips thinking and removes active-tool-loop top-level
+	// thinking while keeping the 64-bit tool input integer literal intact.
+	require.Equal(t, "thinking", gjson.GetBytes(ports.builtBodies[0], "messages.1.content.0.type").String())
+	require.Equal(t, "EqQBSonnetSignature", gjson.GetBytes(ports.builtBodies[0], "messages.1.content.0.signature").String())
+	require.Equal(t, "tool_use", gjson.GetBytes(ports.builtBodies[1], "messages.1.content.0.type").String())
+	require.False(t, gjson.GetBytes(ports.builtBodies[1], "thinking").Exists())
+	require.Equal(t, "9007199254740993", gjson.GetBytes(ports.builtBodies[1], "messages.1.content.0.input.id").Raw)
+
+	// Verify Mimic -> CacheLimit -> Build ordering ran on both dispatches.
+	require.Equal(t, []string{
+		"normalize", "resolve_model", "resolve_dialect", "model_notice", "credential",
+		"mimic", "cache_limit", "build", "send",
+		"read_error_body", "observe_sig_retry", "close",
+		"mimic", "cache_limit", "build", "send",
+		"read_converted", "close",
+	}, ports.events)
+
+	// Verify Bedrock ResolveModel routing errors abort before credentials or Build.
+	routeErr := errors.New("bedrock region unsupported")
+	errPorts := &asConvertedTestPorts{resolveErr: routeErr}
+	nilRes, gotErr := AsConverted(context.Background(), protocolcore.ProtocolOpenAIChatCompletions, errPorts, ConversionInput{Bedrock: true}, []byte(`{"model":"claude-opus-4-6","messages":[{"role":"user","content":"hi"}]}`))
+	require.ErrorIs(t, gotErr, routeErr)
+	require.Nil(t, nilRes)
+	require.Equal(t, []string{"resolve_model"}, errPorts.events)
 }

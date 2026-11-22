@@ -15,6 +15,7 @@ import (
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -91,4 +92,110 @@ func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *
 			}
 		},
 	}
+}
+
+// ConvertedAnthropicOptions binds merged IR Anthropic readers
+// (ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered) to
+// single-pass stream failure classification, OAuth tool-name restoration, and
+// untimed terminal SSE error writers on one HTTP attempt. Callers keep c,
+// provider, and resp alive until reading completes and close resp.Body afterward.
+func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	resp *http.Response,
+	source protocol.ProtocolID,
+	originalModel, _, upstreamModel string,
+	_ int,
+) forward.ConvertedAnthropicOutputOptions {
+	requestID := ""
+	if resp != nil {
+		requestID = resp.Header.Get("x-request-id")
+		if requestID == "" {
+			requestID = resp.Header.Get("request-id")
+		}
+	}
+
+	defaultErrType := "upstream_error"
+	if source == protocol.ProtocolAnthropicMessages {
+		defaultErrType = "api_error"
+	}
+
+	writeLocalTerminal := func(status int, errType, code, message string) {
+		switch {
+		case source == protocol.ProtocolAnthropicMessages:
+			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
+		case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(c):
+			if WriteResponsesFailedSSE(c, errType, code, message, ErrorRequestID(c), firstNonBlankModel(originalModel, ErrorRequestModel(c))) {
+				return
+			}
+			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, false)
+		default:
+			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, false)
+		}
+	}
+
+	writeUnstarted := func(status int, errType, code, message string) {
+		if CommittedSSE(c) {
+			writeLocalTerminal(status, errType, code, message)
+			return
+		}
+		MarkResponseCommitted(c)
+		if source == protocol.ProtocolAnthropicMessages {
+			WriteForwardAnthropicError(c, status, errType, message)
+			return
+		}
+		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, false, false)
+	}
+
+	maxFrameBytes := OpenAIResponseDefaultMaxLineSize
+	if p != nil && p.Options.Configured && p.Options.MaxLineSize > 0 {
+		maxFrameBytes = p.Options.MaxLineSize
+	}
+
+	var providerID int64
+	if provider != nil {
+		providerID = provider.Record.ID
+	}
+
+	opts := forward.ConvertedAnthropicOutputOptions{
+		ProviderID:       providerID,
+		MaxFrameBytes:    maxFrameBytes,
+		DefaultErrorType: defaultErrType,
+		StreamInterval:   p.TextStreamInterval,
+		UpdateWindow: func(ctx context.Context, h http.Header) {
+			if p.Observer != nil {
+				gatewayprovider.ObserveExecutionSessionWindow(ctx, p.Observer, provider, h)
+			}
+		},
+		CopyHeaders: func(dst, src http.Header) {
+			if p.Headers != nil {
+				egressadapter.WriteFilteredHeaders(dst, src, p.Headers)
+			}
+		},
+		RestoreToolNames:        func(body []byte) []byte { return ReverseToolNamesIfPresent(c, body) },
+		CommittedSSE:            func() bool { return CommittedSSE(c) },
+		WriteError:              writeUnstarted,
+		WriteLocalTerminalError: writeLocalTerminal,
+		WriteRawTerminalSSE:     func(data []byte) bool { return emitLocalTerminalSSE(c, data) },
+		StreamFailure: func(_ context.Context, body []byte, message string, started bool) forward.ConvertedAnthropicFailure {
+			classified := p.convertedStreamFailure(c, provider, resp, source, requestID, upstreamModel, body, message, started, false)
+			return forward.ConvertedAnthropicFailure{
+				Failover: classified.Failover,
+				Status:   classified.Status,
+				Type:     classified.Type,
+				Code:     classified.Code,
+				Message:  classified.Message,
+			}
+		},
+		PreOutputReadFailure: func(err error) error {
+			return NewOpenAIRawTruncationFailure(c, provider, requestID, err)
+		},
+		Warn: func(msg string, fields ...zap.Field) { logging.L().Warn(msg, fields...) },
+	}
+	if p.Observer != nil && provider != nil {
+		opts.HandleTimeout = func(ctx context.Context, model string) {
+			p.Observer.Core.HandleStreamTimeout(ctx, gatewayprovider.ExecutionRecord(provider), model)
+		}
+	}
+	return opts
 }

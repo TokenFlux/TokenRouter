@@ -260,6 +260,10 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 	}
 	switch target.Record.Platform {
 	case provider.PlatformAnthropic:
+		if source != protocol.ProtocolAnthropicMessages && e.UseIRConversion && e.Anthropic.UseIRConversion() {
+			result, err = e.Anthropic.ForwardConverted(ctx, c, target, source, body)
+			break
+		}
 		switch source {
 		case protocol.ProtocolAnthropicMessages:
 			result, err = e.Anthropic.Forward(ctx, c, target, parsed)

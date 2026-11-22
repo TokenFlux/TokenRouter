@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -936,8 +937,9 @@ type protocolLabRouter struct {
 type protocolLabTransport struct {
 	httpclient.UpstreamTransport // unimplemented interface methods remain unused
 	// pool owns local HTTP keep-alive connections and closes idle sockets in test cleanup.
-	pool          *httpclient.UpstreamPool // real outbound connection pool
-	headerTimeout time.Duration            // response header wait budget
+	pool          *httpclient.UpstreamPool  // real outbound connection pool
+	headerTimeout time.Duration             // response header wait budget
+	providers     *protocolLabProviderStore // optional provider store for local Bedrock/Vertex endpoint overrides
 }
 
 // protocolLabNoSearch disables external web searchers while keeping search-tool
@@ -4176,13 +4178,50 @@ func mixedUpstreamResponse(w http.ResponseWriter, r *http.Request, failAnthropic
 	}
 }
 
-// Do executes req through the lab UpstreamPool with the configured header timeout.
+// Do executes req through the lab UpstreamPool with the configured header timeout,
+// redirecting fixed-host AWS Bedrock, Google Vertex, and Anthropic OAuth URLs to
+// a provider's local httptest base_url when configured while preserving signed
+// Host and Authorization headers.
 func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ int) (*http.Response, error) {
+	if id > 0 && t.providers != nil && req != nil && req.URL != nil {
+		if base := t.localEndpointOverride(id); base != "" {
+			if parsed, err := url.Parse(base); err == nil && parsed.Host != "" {
+				cloned := req.Clone(req.Context())
+				if cloned.Host == "" {
+					cloned.Host = req.URL.Host
+				}
+				cloned.URL.Scheme = parsed.Scheme
+				cloned.URL.Host = parsed.Host
+				req = cloned
+			}
+		}
+	}
 	return t.pool.Do(req, httpclient.UpstreamRequestOptions{
 		ProxyURL:   proxy,
 		ProviderID: id,
 		Settings:   httpclient.UpstreamSettings{ResponseHeaderTimeout: t.headerTimeout},
 	})
+}
+
+// localEndpointOverride returns a non-empty base_url credential for Bedrock,
+// Vertex service_account, or Anthropic OAuth providers whose request builders
+// otherwise target fixed cloud hostnames.
+func (t *protocolLabTransport) localEndpointOverride(id int64) string {
+	t.providers.mu.RLock()
+	defer t.providers.mu.RUnlock()
+	for i := range t.providers.values {
+		rec := &t.providers.values[i].Record
+		if rec.ID != id {
+			continue
+		}
+		if rec.Type == capability.ProviderTypeBedrock ||
+			rec.Type == capability.ProviderTypeServiceAccount ||
+			(rec.Platform == capability.PlatformAnthropic && (rec.Type == capability.ProviderTypeOAuth || rec.Type == capability.ProviderTypeSetupToken)) {
+			return strings.TrimSpace(rec.GetCredential("base_url"))
+		}
+		return ""
+	}
+	return ""
 }
 
 // DoWithTLS delegates fingerprinted outbound requests to Do over local HTTP test servers.
@@ -4992,6 +5031,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	transport := &protocolLabTransport{
 		pool:          httpclient.NewUpstreamPool(),
 		headerTimeout: headerTimeout,
+		providers:     providerStore,
 	}
 	tb.Cleanup(transport.pool.CloseIdleConnections)
 
@@ -5140,7 +5180,18 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	msgOptions.StreamInterval = stall
 	msgOptions.UseIRConversion = opts.UseIRConversion
 	messagesExec := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
-		Credentials:   &providercore.MessageCredentialSource{},
+		Credentials: &providercore.MessageCredentialSource{
+			Claude: func(_ context.Context, p *providercore.Record) (string, error) {
+				if p == nil {
+					return "", errors.New("provider record is nil")
+				}
+				tok := p.GetCredential("access_token")
+				if tok == "" {
+					return "", errors.New("access_token not found in credentials")
+				}
+				return tok, nil
+			},
+		},
 		Transport:     transport,
 		Health:        health,
 		Prices:        prices,
@@ -5558,6 +5609,38 @@ func buildProtocolLabProviderRecord(tb testing.TB, index int, groupID int64, spe
 			if _, ok := creds["expires_at"]; !ok {
 				creds["expires_at"] = time.Now().Add(24 * time.Hour).Format(time.RFC3339)
 			}
+		} else if _, ok := creds["access_token"]; !ok {
+			creds["access_token"] = "lab-oauth-token"
+		}
+	case capability.ProviderTypeSetupToken:
+		if _, ok := creds["access_token"]; !ok {
+			creds["access_token"] = "lab-setup-token"
+		}
+	case capability.ProviderTypeServiceAccount:
+		if _, ok := creds["access_token"]; !ok {
+			creds["access_token"] = "lab-vertex-token"
+		}
+		if _, ok := creds["project_id"]; !ok {
+			creds["project_id"] = "lab-vertex-project"
+		}
+		if _, ok := creds["location"]; !ok {
+			creds["location"] = "us-east5"
+		}
+	case capability.ProviderTypeBedrock:
+		if authMode, _ := creds["auth_mode"].(string); strings.EqualFold(strings.TrimSpace(authMode), "apikey") {
+			if _, ok := creds["api_key"]; !ok {
+				creds["api_key"] = "lab-bedrock-apikey"
+			}
+		} else {
+			if _, ok := creds["aws_access_key_id"]; !ok {
+				creds["aws_access_key_id"] = "AKIAIOSFODNN7EXAMPLE"
+			}
+			if _, ok := creds["aws_secret_access_key"]; !ok {
+				creds["aws_secret_access_key"] = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+			}
+		}
+		if _, ok := creds["aws_region"]; !ok {
+			creds["aws_region"] = "us-east-1"
 		}
 	}
 
@@ -5647,7 +5730,7 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 		SupportsServiceTier:        true,
 	}
 	canonicalModels := []string{
-		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-6", "claude-fable-5",
+		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6", "us.anthropic.claude-sonnet-4-6", "claude-opus-4-6", "claude-fable-5",
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
 		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",

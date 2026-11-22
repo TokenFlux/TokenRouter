@@ -2,13 +2,17 @@ package app
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +21,12 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -1196,6 +1202,482 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 				require.Empty(t, upH.Violations())
 			})
 		}
+	})
+}
+
+// buildLabEventStreamFrame encodes one binary AWS EventStream frame with typed
+// string headers and IEEE CRC32 prelude and message checksums for T5 Bedrock tests.
+func buildLabEventStreamFrame(headers map[string]string, payload []byte) []byte {
+	var hdrBuf bytes.Buffer
+	for k, v := range headers {
+		_ = hdrBuf.WriteByte(byte(len(k)))
+		_, _ = hdrBuf.WriteString(k)
+		_ = hdrBuf.WriteByte(7)
+		_ = binary.Write(&hdrBuf, binary.BigEndian, uint16(len(v)))
+		_, _ = hdrBuf.WriteString(v)
+	}
+	hdrBytes := hdrBuf.Bytes()
+	totalLen := uint32(12 + len(hdrBytes) + len(payload) + 4)
+
+	var prelude bytes.Buffer
+	_ = binary.Write(&prelude, binary.BigEndian, totalLen)
+	_ = binary.Write(&prelude, binary.BigEndian, uint32(len(hdrBytes)))
+	preludeCRC := crc32.Checksum(prelude.Bytes(), bedrock.Crc32IEEETable)
+
+	var frame bytes.Buffer
+	_, _ = frame.Write(prelude.Bytes())
+	_ = binary.Write(&frame, binary.BigEndian, preludeCRC)
+	_, _ = frame.Write(hdrBytes)
+	_, _ = frame.Write(payload)
+	msgCRC := crc32.Checksum(frame.Bytes(), bedrock.Crc32IEEETable)
+	_ = binary.Write(&frame, binary.BigEndian, msgCRC)
+	return frame.Bytes()
+}
+
+// buildLabBedrockChunkStream wraps Claude JSON events in base64 chunk AWS
+// EventStream frames preceded by an initial-response metadata frame.
+func buildLabBedrockChunkStream(events ...string) []byte {
+	var out bytes.Buffer
+	_, _ = out.Write(buildLabEventStreamFrame(map[string]string{
+		":message-type": "event",
+		":event-type":   "initial-response",
+	}, []byte(`{}`)))
+	for _, ev := range events {
+		b64 := base64.StdEncoding.EncodeToString([]byte(ev))
+		payload := []byte(`{"bytes":"` + b64 + `"}`)
+		_, _ = out.Write(buildLabEventStreamFrame(map[string]string{
+			":message-type": "event",
+			":event-type":   "chunk",
+			":content-type": "application/json",
+		}, payload))
+	}
+	return out.Bytes()
+}
+
+// TestProtocolLabIRMessagesUpstreamMatrix exercises Stage 2 Step 3c's merged
+// Messages-upstream conversion path (responses_via_anthropic, chat_via_anthropic,
+// responses_via_deepseek_anthropic, chat_via_deepseek_anthropic, Google Vertex
+// service_account, and AWS Bedrock EventStream) with UseIRConversion enabled.
+// All 33 canonical scenarios, usage parity, pre-byte and HTTP 200 SSE leading-frame
+// failover, mid-stream disconnect block closure, cross-Claude-model signature 400
+// lossless stripping retries, and Bedrock EventStream decoding must pass.
+func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	var targetCombos []labRouteCombo
+	for _, combo := range activeLabRouteCombos() {
+		switch combo.slug {
+		case "responses_via_anthropic", "chat_via_anthropic",
+			"responses_via_deepseek_anthropic", "chat_via_deepseek_anthropic":
+			targetCombos = append(targetCombos, combo)
+		}
+	}
+	require.Len(t, targetCombos, 4)
+
+	for _, combo := range targetCombos {
+		t.Run(combo.slug, func(t *testing.T) {
+			for _, scenario := range protocolLabScenarios {
+				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+					"IR T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
+				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+					"IR T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
+			}
+
+			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+				"IR T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
+
+			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+				"IR T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
+
+			errFmtEntry := runLabErrorFormatCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+				"IR T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
+
+			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false, true)
+			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
+
+			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
+			if strings.HasPrefix(combo.slug, "chat_via_") {
+				require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+					"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
+			} else {
+				// Native OpenAI Responses PrepareNativeReplay lands in Stage 2 Step 4;
+				// verify Turn 1 and Turn 2 pass every check except unstripped_trc1_carrier.
+				require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
+				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
+					"%s T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4", combo.slug)
+			}
+		})
+	}
+
+	t.Run("http200_sse_leading_frame_staging_failover", func(t *testing.T) {
+		primarySSE := "event: message_start\n" +
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5-20250929\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n" +
+			"event: error\n" +
+			"data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"primary messages overloaded\"}}\n\n"
+		secondarySSE := "event: message_start\n" +
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p2\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5-20250929\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":14,\"output_tokens\":0}}}\n\n" +
+			"event: content_block_start\n" +
+			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+			"event: content_block_delta\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"messages-fallback-p2-ok\"}}\n\n" +
+			"event: content_block_stop\n" +
+			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+			"event: message_delta\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":5}}\n\n" +
+			"event: message_stop\n" +
+			"data: {\"type\":\"message_stop\"}\n\n"
+
+		for _, provKind := range []string{"anthropic", "deepseek_anthropic"} {
+			provSpec := findLabProviderKind(provKind)
+			for _, clientIdx := range []int{1, 2} {
+				clientSpec := protocolLabClients[clientIdx]
+				t.Run(clientSpec.slug+"_via_"+provKind, func(t *testing.T) {
+					primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "msg_p1_sse_fail", Default: testkit.Reply{Raw: primarySSE}},
+						Validation: provSpec.validation,
+					})
+					secondaryH := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "msg_p2_sse_ok", Default: testkit.Reply{Raw: secondarySSE}},
+						Validation: provSpec.validation,
+					})
+					p1Srv := httptest.NewServer(primaryH)
+					defer p1Srv.Close()
+					p2Srv := httptest.NewServer(secondaryH)
+					defer p2Srv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{
+							makeLabProviderSpec(1, 0, p1Srv.URL, provSpec),
+							makeLabProviderSpec(2, 1, p2Srv.URL, provSpec),
+						},
+						MaxProviderSwitches: 2,
+						UseIRConversion:     true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					var reqPayload []byte
+					if clientSpec.protocol == protocol.ProtocolOpenAIResponses {
+						reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"ping"}`)
+					} else {
+						reqPayload = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"ping"}]}`)
+					}
+					status, ct, respBytes := sendLabClientRequest(t, gwSrv, clientSpec, reqPayload)
+					require.Equal(t, http.StatusOK, status)
+					require.Contains(t, strings.ToLower(ct), "text/event-stream")
+					require.Contains(t, string(respBytes), "messages-fallback-p2-ok")
+					require.NotContains(t, string(respBytes), "msg_p1")
+					frames, err := readAllSSEFrames(respBytes)
+					require.NoError(t, err)
+					require.Empty(t, testkit.ValidateStreamGrammar(clientSpec.protocol, frames, testkit.GrammarOptions{}))
+					logs := lab.UsageLogs()
+					require.Len(t, logs, 1)
+					require.Equal(t, int64(2), logs[0].ProviderID)
+				})
+			}
+		}
+	})
+
+	t.Run("cross_claude_model_signature_400_lossless_retry", func(t *testing.T) {
+		carrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAnthropic,
+			Data:   "EqQBCrossModelSig",
+			Text:   "Inspect repository state before answering.",
+		})
+		require.NoError(t, err)
+		reqPayload := []byte(fmt.Sprintf(`{
+			"model":"gpt-5",
+			"stream":true,
+			"reasoning":{"effort":"high"},
+			"input":[
+				{"type":"message","role":"user","content":"check id"},
+				{"type":"reasoning","id":"rs_sig","summary":[],"encrypted_content":%q},
+				{"type":"function_call","call_id":"call_sig","name":"lookup","arguments":"{\"id\":9007199254740993}"},
+				{"type":"function_call_output","call_id":"call_sig","output":"found"}
+			],
+			"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"id":{"type":"integer"}}}}]
+		}`, carrier))
+
+		okSSE := "event: message_start\n" +
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_sig_ok\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-6\",\"content\":[],\"usage\":{\"input_tokens\":22,\"output_tokens\":0}}}\n\n" +
+			"event: content_block_start\n" +
+			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+			"event: content_block_delta\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"sig-retry-ok\"}}\n\n" +
+			"event: content_block_stop\n" +
+			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+			"event: message_delta\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
+			"event: message_stop\n" +
+			"data: {\"type\":\"message_stop\"}\n\n"
+
+		for _, tc := range []struct {
+			name     string
+			platform string
+		}{
+			{name: "native_anthropic", platform: capability.PlatformAnthropic},
+			{name: "compat_anthropic", platform: capability.PlatformOpenCode},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var mu sync.Mutex
+				var bodies [][]byte
+				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, readErr := io.ReadAll(r.Body)
+					if readErr != nil {
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					mu.Lock()
+					idx := len(bodies)
+					bodies = append(bodies, raw)
+					mu.Unlock()
+					if idx == 0 {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `+"`signature`"+` in `+"`thinking`"+` block"}}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, okSSE)
+				}))
+				defer upSrv.Close()
+
+				prov := labProvider{
+					ID:               1,
+					Name:             tc.name,
+					Platform:         tc.platform,
+					Type:             capability.ProviderTypeAPIKey,
+					BaseURL:          upSrv.URL,
+					Model:            "claude-opus-4-6",
+					ModelMapping:     map[string]string{"gpt-5": "claude-opus-4-6"},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+				}
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{prov},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], reqPayload)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, string(respBytes), "sig-retry-ok")
+
+				mu.Lock()
+				captured := slices.Clone(bodies)
+				mu.Unlock()
+				require.Len(t, captured, 2)
+				require.Equal(t, "EqQBCrossModelSig", gjson.GetBytes(captured[0], "messages.1.content.0.signature").String())
+				require.Equal(t, "tool_use", gjson.GetBytes(captured[1], "messages.1.content.0.type").String())
+				require.Equal(t, "9007199254740993", gjson.GetBytes(captured[1], "messages.1.content.0.input.id").Raw)
+				require.Len(t, lab.UsageLogs(), 1)
+			})
+		}
+	})
+
+	t.Run("vertex_and_bedrock_eventstream_end_to_end", func(t *testing.T) {
+		t.Run("vertex_service_account", func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			vertexSSE := "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_vtx_e2e\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"content\":[],\"usage\":{\"input_tokens\":16,\"output_tokens\":0}}}\n\n" +
+				"event: content_block_start\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+				"event: content_block_delta\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"vertex-e2e-ok\"}}\n\n" +
+				"event: content_block_stop\n" +
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n"
+
+			vtxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, vertexSSE)
+			}))
+			defer vtxSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID:           1,
+					Name:         "vertex-e2e",
+					Platform:     capability.PlatformAnthropic,
+					Type:         capability.ProviderTypeServiceAccount,
+					BaseURL:      vtxSrv.URL,
+					Model:        "claude-sonnet-4-6",
+					ModelMapping: map[string]string{"gpt-5": "claude-sonnet-4-6"},
+				}},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","stream":true,"input":"hello vertex"}`))
+			require.Equal(t, http.StatusOK, status)
+			require.Contains(t, string(respBytes), "vertex-e2e-ok")
+			frames, err := readAllSSEFrames(respBytes)
+			require.NoError(t, err)
+			require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, frames, testkit.GrammarOptions{}))
+
+			mu.Lock()
+			gotPaths := slices.Clone(paths)
+			mu.Unlock()
+			require.Len(t, gotPaths, 1)
+			require.Contains(t, gotPaths[0], "/publishers/anthropic/models/")
+			require.Contains(t, gotPaths[0], ":streamRawPredict")
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.Equal(t, 16, logs[0].InputTokens)
+			require.Equal(t, 4, logs[0].OutputTokens)
+		})
+
+		t.Run("bedrock_sigv4_eventstream_streaming_and_buffered", func(t *testing.T) {
+			var mu sync.Mutex
+			var authHeaders []string
+			var paths []string
+			bedrockStream := buildLabBedrockChunkStream(
+				`{"type":"message_start","message":{"id":"msg_bdrk_e2e","type":"message","role":"assistant","model":"us.anthropic.claude-sonnet-4-6","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`,
+				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"bedrock-e2e-ok"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"amazon-bedrock-invocationMetrics":{"inputTokenCount":44,"outputTokenCount":9}}`,
+				`{"type":"message_stop"}`,
+			)
+
+			bdrkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+				w.Header().Set("X-Amzn-Requestid", "amzn-e2e-req")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(bedrockStream)
+			}))
+			defer bdrkSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID:           1,
+					Name:         "bedrock-e2e",
+					Platform:     capability.PlatformAnthropic,
+					Type:         capability.ProviderTypeBedrock,
+					BaseURL:      bdrkSrv.URL,
+					Models:       []string{"claude-sonnet-4-6", "us.anthropic.claude-sonnet-4-6"},
+					ModelMapping: map[string]string{"gpt-5": "claude-sonnet-4-6", "gpt-4o": "claude-sonnet-4-6"},
+				}},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			status1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","stream":true,"input":"hello bedrock"}`))
+			require.Equal(t, http.StatusOK, status1)
+			require.Contains(t, string(resp1), "bedrock-e2e-ok")
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+			require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, frames1, testkit.GrammarOptions{}))
+
+			status2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[2], []byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"hello bedrock chat"}]}`))
+			require.Equal(t, http.StatusOK, status2)
+			require.Equal(t, "bedrock-e2e-ok", gjson.GetBytes(resp2, "choices.0.message.content").String())
+			require.Equal(t, int64(44), gjson.GetBytes(resp2, "usage.prompt_tokens").Int())
+			require.Equal(t, int64(9), gjson.GetBytes(resp2, "usage.completion_tokens").Int())
+
+			mu.Lock()
+			gotAuth := slices.Clone(authHeaders)
+			gotPaths := slices.Clone(paths)
+			mu.Unlock()
+			require.Len(t, gotAuth, 2)
+			require.True(t, strings.HasPrefix(gotAuth[0], "AWS4-HMAC-SHA256 "))
+			require.Contains(t, gotPaths[0], "/invoke-with-response-stream")
+
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 2)
+			require.Equal(t, 44, logs[0].InputTokens)
+			require.Equal(t, 9, logs[0].OutputTokens)
+			require.Equal(t, 44, logs[1].InputTokens)
+			require.Equal(t, 9, logs[1].OutputTokens)
+		})
+
+		t.Run("kimi_passback_unsigned_thinking_replay", func(t *testing.T) {
+			plainCarrier, err := ir.FormatCarrier(ir.Carrier{
+				Scheme: ir.SchemePlain,
+				Text:   "Verify Kimi tool result before replying.",
+			})
+			require.NoError(t, err)
+			kimiSSE := "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_kimi\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"k3\",\"content\":[],\"usage\":{\"input_tokens\":20,\"output_tokens\":0}}}\n\n" +
+				"event: content_block_start\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+				"event: content_block_delta\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"kimi-passback-ok\"}}\n\n" +
+				"event: content_block_stop\n" +
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n"
+
+			kimiH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script: testkit.Script{Name: "kimi_passback", Default: testkit.Reply{Raw: kimiSSE}},
+				Validation: testkit.RequestValidationOptions{
+					StrictTopLevel: true,
+					DialectRules:   []string{"passback"},
+				},
+			})
+			kimiSrv := httptest.NewServer(kimiH)
+			defer kimiSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID:               1,
+					Name:             "kimi-anthropic",
+					Platform:         capability.PlatformKimi,
+					Type:             capability.ProviderTypeAPIKey,
+					BaseURL:          kimiSrv.URL,
+					Model:            "k3",
+					ModelMapping:     map[string]string{"gpt-5": "k3"},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+				}},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			reqBody := []byte(fmt.Sprintf(`{
+				"model":"gpt-5",
+				"stream":true,
+				"reasoning":{"effort":"high"},
+				"input":[
+					{"type":"message","role":"user","content":"check status"},
+					{"type":"reasoning","id":"rs_kimi","summary":[],"encrypted_content":%q},
+					{"type":"function_call","call_id":"call_k1","name":"ping_service","arguments":"{}"},
+					{"type":"function_call_output","call_id":"call_k1","output":"healthy"}
+				],
+				"tools":[{"type":"function","name":"ping_service","parameters":{"type":"object","properties":{}}}]
+			}`, plainCarrier))
+
+			status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], reqBody)
+			require.Equal(t, http.StatusOK, status)
+			require.Empty(t, kimiH.Violations())
+			require.Contains(t, string(respBytes), "kimi-passback-ok")
+			reqs := kimiH.Requests()
+			require.Len(t, reqs, 1)
+			require.Equal(t, "thinking", gjson.GetBytes(reqs[0].Body, "messages.1.content.0.type").String())
+			require.Equal(t, "Verify Kimi tool result before replying.", gjson.GetBytes(reqs[0].Body, "messages.1.content.0.thinking").String())
+			require.False(t, gjson.GetBytes(reqs[0].Body, "messages.1.content.0.signature").Exists())
+		})
 	})
 }
 

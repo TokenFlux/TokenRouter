@@ -10,6 +10,7 @@ import (
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // messages_executor.go creates synchronous HTTP output adapters for calls to
@@ -78,4 +79,11 @@ func (e *MessagesExecutor) ForwardAsChatCompletions(ctx context.Context, c *gin.
 // state.
 func (e *MessagesExecutor) ForwardAsResponses(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, _ *requeststate.ParsedRequest) (*forward.MessagesResult, error) {
 	return e.runtime.Responses(ctx, NewMessageForwardBoundary(c, e.filter), target, body)
+}
+
+// ForwardConverted delegates IR-based OpenAI Chat or Responses conversion across
+// Anthropic, Vertex, and Bedrock providers through e.runtime.Converted with a
+// fresh request-local MessageForwardBoundary.
+func (e *MessagesExecutor) ForwardConverted(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.MessagesResult, error) {
+	return e.runtime.Converted(ctx, NewMessageForwardBoundary(c, e.filter), target, source, body)
 }

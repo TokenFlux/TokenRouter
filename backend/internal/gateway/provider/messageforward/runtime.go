@@ -2,6 +2,7 @@ package messageforward
 
 import (
 	"context"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -55,6 +56,9 @@ func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewa
 // returns Messages completion metadata. Fresh conversion state carries tool
 // restoration; output and target remain usable through synchronous forwarding.
 func (r *Runtime) Chat(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
+	if r.UseIRConversion() {
+		return r.Converted(ctx, output, target, protocol.ProtocolOpenAIChatCompletions, body)
+	}
 	adapter := &conversionAttempt{s: r, c: output, provider: target, state: &AttemptState{}}
 	result, err := forward.AsChat(ctx, adapter, forward.ConversionInput{OAuth: target.View().IsOAuth()}, body)
 	return messagesResult(result), err
@@ -64,8 +68,41 @@ func (r *Runtime) Chat(ctx context.Context, output HTTPBoundary, target *gateway
 // and returns Messages completion metadata. Fresh state carries client tool
 // restoration, and returned partial observations remain paired with any error.
 func (r *Runtime) Responses(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
+	if r.UseIRConversion() {
+		return r.Converted(ctx, output, target, protocol.ProtocolOpenAIResponses, body)
+	}
 	adapter := &conversionAttempt{s: r, c: output, provider: target, responses: true, state: &AttemptState{}}
 	result, err := forward.AsResponses(ctx, adapter, forward.ConversionInput{OAuth: target.View().IsOAuth()}, body)
+	return messagesResult(result), err
+}
+
+// Converted executes one IR-based OpenAI Chat or Responses conversion attempt
+// across Anthropic, Vertex, or AWS Bedrock targets via forward.AsConverted.
+// Optional application attempt admission wraps preparation, exchange, and
+// response reading; returned partial observations remain paired with any error.
+func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.MessagesResult, error) {
+	if r != nil && r.dependencies.Enter != nil {
+		done, err := r.dependencies.Enter()
+		if err != nil {
+			return nil, err
+		}
+		if done != nil {
+			defer done()
+		}
+	}
+	adapter := &convertedAttempt{
+		s:              r,
+		c:              output,
+		provider:       target,
+		source:         source,
+		requestBodyLen: len(body),
+		state:          &AttemptState{PrepareStartedAt: time.Now()},
+	}
+	in := forward.ConversionInput{
+		OAuth:   target != nil && target.View().IsOAuth(),
+		Bedrock: target != nil && target.View().IsBedrock(),
+	}
+	result, err := forward.AsConverted(ctx, source, adapter, in, body)
 	return messagesResult(result), err
 }
 
