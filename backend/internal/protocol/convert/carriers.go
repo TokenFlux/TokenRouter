@@ -418,7 +418,8 @@ func tagPartUpstreamTokens(p *ir.Part, dialect Dialect) {
 
 // sealResponseCarriers records tool-call identities into calls and wraps
 // cross-protocol reasoning tokens or tokenless reasoning text on resp into trc1
-// carrier envelopes before client response encoding.
+// carrier envelopes before client response encoding. Nil responses return nil
+// immediately without modifying losses or writing to calls.
 //
 // Endpoints whose Dialect.ReplayScheme is empty drop bare upstream tokens with
 // LossReplayTokenDropped before sealing, and Chat clients drop sealed reasoning

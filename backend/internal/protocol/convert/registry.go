@@ -127,8 +127,9 @@ func HasUpstreamCodec(proto protocol.ProtocolID) bool {
 	return ok
 }
 
-// DecodeRequest parses body using the registered client codec for proto.
-// Unregistered protocol identifiers return a descriptive lookup error.
+// DecodeRequest parses a raw JSON request body into a validated ir.Request
+// using the registered client codec for proto. Unregistered protocol
+// identifiers or malformed wire payloads return a descriptive error.
 func DecodeRequest(proto protocol.ProtocolID, body []byte) (*ir.Request, error) {
 	c, err := lookupClientCodec(proto)
 	if err != nil {
@@ -137,8 +138,9 @@ func DecodeRequest(proto protocol.ProtocolID, body []byte) (*ir.Request, error) 
 	return c.DecodeRequest(body)
 }
 
-// EncodeRequest serializes req using the registered upstream codec for proto
-// under dialect. Unregistered protocol identifiers return a lookup error.
+// EncodeRequest serializes req into deterministic target wire JSON bytes using
+// the registered upstream codec for proto under dialect. Unregistered protocol
+// identifiers or invalid IR trees return an error without partial output.
 func EncodeRequest(proto protocol.ProtocolID, req *ir.Request, dialect Dialect) ([]byte, []ir.Loss, error) {
 	u, err := lookupUpstreamCodec(proto)
 	if err != nil {
@@ -147,8 +149,9 @@ func EncodeRequest(proto protocol.ProtocolID, req *ir.Request, dialect Dialect) 
 	return u.EncodeRequest(req, dialect)
 }
 
-// DecodeResponse parses body using the registered upstream codec for proto.
-// Unregistered protocol identifiers return a descriptive lookup error.
+// DecodeResponse parses a buffered upstream JSON response body into a validated
+// ir.Response using the registered upstream codec for proto. Unregistered
+// protocol identifiers or malformed response payloads return an error.
 func DecodeResponse(proto protocol.ProtocolID, body []byte) (*ir.Response, error) {
 	u, err := lookupUpstreamCodec(proto)
 	if err != nil {
@@ -157,8 +160,9 @@ func DecodeResponse(proto protocol.ProtocolID, body []byte) (*ir.Response, error
 	return u.DecodeResponse(body)
 }
 
-// EncodeResponse serializes resp using the registered client codec for proto
-// and view. Unregistered protocol identifiers return a descriptive lookup error.
+// EncodeResponse serializes resp into deterministic client wire JSON bytes
+// using the registered client codec for proto and view. Unregistered protocol
+// identifiers or nil responses return a descriptive error.
 func EncodeResponse(proto protocol.ProtocolID, resp *ir.Response, view ClientView) ([]byte, []ir.Loss, error) {
 	c, err := lookupClientCodec(proto)
 	if err != nil {
@@ -167,8 +171,10 @@ func EncodeResponse(proto protocol.ProtocolID, resp *ir.Response, view ClientVie
 	return c.EncodeResponse(resp, view)
 }
 
-// NewStreamDecoder constructs an upstream StreamDecoder for proto, or returns
-// an error when proto has no registered upstream codec.
+// NewStreamDecoder allocates a fresh stateful upstream StreamDecoder instance
+// for proto so callers can incrementally decode SSE frames. Unregistered
+// protocol identifiers return a descriptive lookup error instead of a nil
+// interface value.
 func NewStreamDecoder(proto protocol.ProtocolID) (StreamDecoder, error) {
 	u, err := lookupUpstreamCodec(proto)
 	if err != nil {
@@ -177,8 +183,9 @@ func NewStreamDecoder(proto protocol.ProtocolID) (StreamDecoder, error) {
 	return u.NewStreamDecoder(), nil
 }
 
-// NewStreamEncoder constructs a client StreamEncoder for proto configured with
-// view, or returns an error when proto has no registered client codec.
+// NewStreamEncoder allocates a fresh stateful client StreamEncoder for proto
+// configured with view. Unregistered protocol identifiers return a descriptive
+// lookup error instead of a nil interface value.
 func NewStreamEncoder(proto protocol.ProtocolID, view ClientView) (StreamEncoder, error) {
 	c, err := lookupClientCodec(proto)
 	if err != nil {

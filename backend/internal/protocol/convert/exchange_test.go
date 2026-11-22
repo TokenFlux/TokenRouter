@@ -67,6 +67,74 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 		require.NotContains(t, upStr, `"stop_sequences"`)
 		require.Empty(t, testkit.ValidateMessagesRequest(upReq, testkit.RequestValidationOptions{StrictTopLevel: true}))
 
+		// Verify consumed stream_options and stop caused no spurious top-level extra_dropped,
+		// while OmitStopSequences=true recorded LossStopDropped against decoded.Stop.
+		losses := ex.Losses()
+		for _, l := range losses {
+			require.NotEqual(t, ir.LossExtraDropped, l.Kind, "consumed Cursor Chat controls must not report extra_dropped: %v", losses)
+		}
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossStopDropped, Path: "stop"})
+
+		// With OmitStopSequences=false, Chat stop (array or scalar string) encodes into Messages stop_sequences.
+		exKeepStop, err := NewExchange([]byte(`{
+			"model":"claude-sonnet-4-5",
+			"stream":true,
+			"stream_options":{"include_usage":true},
+			"reasoning_effort":"medium",
+			"stop":"HALT",
+			"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Say hi."}]}]
+		}`), Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Name:         "anthropic",
+					ReplayScheme: ir.SchemeAnthropic,
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		require.Equal(t, "medium", exKeepStop.Info().Effort)
+		require.True(t, exKeepStop.Info().IncludeUsage)
+		upKeepStop, err := exKeepStop.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upKeepStop), `"stop_sequences":["HALT"]`)
+		for _, l := range exKeepStop.Losses() {
+			require.NotEqual(t, ir.LossExtraDropped, l.Kind)
+		}
+
+		// Targeting OpenAI Responses must not leak consumed stream_options or reasoning_effort onto /v1/responses.
+		exToResponses, err := NewExchange([]byte(`{
+			"model":"gpt-5",
+			"stream":true,
+			"stream_options":{"include_usage":true},
+			"reasoning_effort":"high",
+			"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Explain channels."}]}]
+		}`), Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Name:         "openai",
+					ReplayScheme: ir.SchemeOpenAI,
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		require.Equal(t, "high", exToResponses.Info().Effort)
+		upRespBytes, err := exToResponses.UpstreamRequest()
+		require.NoError(t, err)
+		upRespStr := string(upRespBytes)
+		require.NotContains(t, upRespStr, `"stream_options"`)
+		require.NotContains(t, upRespStr, `"reasoning_effort"`)
+		require.Contains(t, upRespStr, `"effort":"high"`)
+		require.Empty(t, testkit.ValidateResponsesRequest(upRespBytes, testkit.RequestValidationOptions{}))
+		for _, l := range exToResponses.Losses() {
+			require.NotEqual(t, ir.LossExtraDropped, l.Kind)
+		}
+
 		// Stream Anthropic reply back to Cursor as valid Chat Completions SSE with usage chunk.
 		stream := ex.Stream()
 		anthSSE := []sse.Frame{

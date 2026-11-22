@@ -91,7 +91,8 @@ func (s *Stream) Close(cause error) ([]sse.Frame, error) {
 }
 
 // Summary returns a detached snapshot of response metadata, finish reason,
-// client-visible Usage, and content flags observed so far on s.
+// client-visible Usage, and content flags observed so far on s. Nested Usage
+// and StreamError pointers are deep-cloned so callers can inspect them safely.
 func (s *Stream) Summary() Summary {
 	out := s.summary
 	out.Usage = s.summary.Usage.Clone()
@@ -105,7 +106,8 @@ func (s *Stream) Summary() Summary {
 	return out
 }
 
-// Losses returns a detached slice of all response-side ir.Loss records emitted on s.
+// Losses returns a detached slice of all response-side ir.Loss records emitted
+// so far on s. Mutating the returned slice never alters s's internal loss log.
 func (s *Stream) Losses() []ir.Loss {
 	return slices.Clone(s.losses)
 }

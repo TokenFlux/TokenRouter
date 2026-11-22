@@ -91,7 +91,8 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 	return encoded, nil
 }
 
-// Losses returns a detached slice of all response-side ir.Loss records emitted on b.
+// Losses returns a detached slice of all response-side ir.Loss records emitted
+// so far on b. Mutating the returned slice never alters b's internal loss log.
 func (b *Buffer) Losses() []ir.Loss {
 	return slices.Clone(b.losses)
 }

@@ -1180,10 +1180,12 @@ func collectPromotedSearchDiscoveries(td *trackedDoc) []string {
 		}
 	}
 
+	// rawDiscoveredChild decodes one child function declaration inside a discovered namespace object.
 	type rawDiscoveredChild struct {
 		Type string `json:"type"` // child tool kind ("function")
 		Name string `json:"name"` // child tool name
 	}
+	// rawDiscoveredTool decodes one top-level discovered tool or namespace entry inside tool_search_output.
 	type rawDiscoveredTool struct {
 		Type     string               `json:"type"`     // "function", "custom", or "namespace"
 		Name     string               `json:"name"`     // tool or namespace name

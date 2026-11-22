@@ -98,7 +98,7 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 			"model":"gpt-5.3-codex",
 			"generate":false,
 			"tools":[
-				{"type":"tool_search"},
+				{"type":"tool_search","description":"Custom workspace connector search."},
 				{"type":"custom","name":"apply_patch","description":"Apply patch"},
 				{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]}
 			],
@@ -129,6 +129,7 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		require.NoError(t, err)
 		require.NotNil(t, tm2)
 		require.Contains(t, string(adapted2), `"git__status"`)
+		require.Contains(t, string(adapted2), `"Custom workspace connector search."`)
 		require.Empty(t, testkit.ValidateResponsesRequest(adapted2, testkit.RequestValidationOptions{
 			DialectRules: []string{"function-only"},
 		}))
@@ -185,11 +186,123 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		require.Contains(t, restoredStr, `"execution":"client"`)
 		require.Contains(t, restoredStr, `"namespace":"git"`)
 
-		// Explicit empty tools: [] resets inherited session state cleanly.
-		resetBody := []byte(`{"model":"gpt-5.3-codex","tools":[],"input":"done"}`)
-		_, tmReset, _, err := AdaptResponsesTools(resetBody, fnOnlyDialect, tm2)
+		// Explicit empty tools: [] with historical calls lowers history via inherited and resets ToolMap.
+		resetWithHistory := []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"summary"}]},
+				{"id":"ctc_r1","type":"custom_tool_call","call_id":"c_p1","name":"apply_patch","input":"*** Begin Patch"},
+				{"type":"custom_tool_call_output","call_id":"c_p1","output":"ok"},
+				{"id":"tsc_r2","type":"tool_search_call","call_id":"c_s1","execution":"client","arguments":{"query":"git"}},
+				{"type":"tool_search_output","call_id":"c_s1","execution":"client","status":"completed","tools":[]},
+				{"id":"fc_r3","type":"function_call","call_id":"c_g1","namespace":"git","name":"status","arguments":"{}"},
+				{"type":"function_call_output","call_id":"c_g1","output":"clean"}
+			]
+		}`)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, resetWithHistory, tm2))
+		adaptedReset, tmReset, _, err := AdaptResponsesTools(resetWithHistory, fnOnlyDialect, tm2)
 		require.NoError(t, err)
 		require.Nil(t, tmReset)
-		_ = bytes.Equal
+		require.Contains(t, string(adaptedReset), `"git__status"`)
+		require.Empty(t, testkit.ValidateResponsesRequest(adaptedReset, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		}))
+
+		// Explicit replacement with ordinary function tools clears inherited ToolMap while lowering history.
+		replaceToolsBody := []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"ping now"}]},
+				{"id":"fc_r4","type":"function_call","call_id":"c_g2","namespace":"git","name":"status","arguments":"{}"},
+				{"type":"function_call_output","call_id":"c_g2","output":"clean"}
+			]
+		}`)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, replaceToolsBody, tm2))
+		adaptedReplace, tmReplace, _, err := AdaptResponsesTools(replaceToolsBody, fnOnlyDialect, tm2)
+		require.NoError(t, err)
+		require.Nil(t, tmReplace)
+		require.Contains(t, string(adaptedReplace), `"git__status"`)
+		require.Empty(t, testkit.ValidateResponsesRequest(adaptedReplace, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		}))
+	})
+
+	t.Run("toolless continuation without inherited and standalone defer_loading lower cleanly", func(t *testing.T) {
+		toollessHistory := []byte(`{
+			"model":"gpt-5.3-codex",
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"summarize"}]},
+				{"id":"ctc_h1","type":"custom_tool_call","call_id":"c_p1","name":"apply_patch","input":"*** Begin Patch"},
+				{"type":"custom_tool_call_output","call_id":"c_p1","output":"patched"},
+				{"id":"tsc_h2","type":"tool_search_call","call_id":"c_s1","execution":"client","arguments":{"query":"db"}},
+				{"type":"tool_search_output","call_id":"c_s1","execution":"client","status":"completed","tools":[]},
+				{"id":"fc_h3","type":"function_call","call_id":"c_n1","namespace":"db","name":"query","arguments":"{}"},
+				{"type":"function_call_output","call_id":"c_n1","output":"rows"}
+			]
+		}`)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, toollessHistory, nil))
+		adaptedToolless, tmToolless, _, err := AdaptResponsesTools(toollessHistory, fnOnlyDialect, nil)
+		require.NoError(t, err)
+		require.Nil(t, tmToolless)
+		require.Contains(t, string(adaptedToolless), `"db__query"`)
+		require.Empty(t, testkit.ValidateResponsesRequest(adaptedToolless, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		}))
+
+		// Standalone defer_loading without tool_search strips defer_loading under function-only dialect.
+		deferOnlyBody := []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[
+				{"type":"function","name":"lookup","defer_loading":true,"parameters":{"type":"object"}},
+				{"type":"custom","name":"apply_patch","defer_loading":true}
+			],
+			"input":"hello"
+		}`)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, deferOnlyBody, nil))
+		adaptedDefer, _, _, err := AdaptResponsesTools(deferOnlyBody, fnOnlyDialect, nil)
+		require.NoError(t, err)
+		require.NotContains(t, string(adaptedDefer), `"defer_loading"`)
+		require.Empty(t, testkit.ValidateResponsesRequest(adaptedDefer, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		}))
+	})
+
+	t.Run("recorded Codex and pi Responses corpus requests preserve or adapt cleanly", func(t *testing.T) {
+		corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolOpenAIResponses)
+		require.NoError(t, err)
+		require.NotEmpty(t, corpusReqs)
+
+		for _, fix := range corpusReqs {
+			t.Run(fix.Path, func(t *testing.T) {
+				needs := NeedsResponsesToolAdaptation(fnOnlyDialect, fix.Data, nil)
+				adapted, _, _, err := AdaptResponsesTools(fix.Data, fnOnlyDialect, nil)
+				require.NoError(t, err)
+				if !needs {
+					require.True(t, bytes.Equal(fix.Data, adapted), "non-adapted corpus fixture %s must remain byte-identical", fix.Path)
+				}
+				require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
+					DialectRules: []string{"function-only"},
+				}))
+
+				// Also verify IR lowerTools via Exchange does not leak tool_search execution:"client" Extra onto function tools.
+				ex, err := NewExchange(fix.Data, Options{
+					Route: Route{
+						Client:   protocol.ProtocolOpenAIResponses,
+						Upstream: protocol.ProtocolOpenAIResponses,
+						Dialect:  fnOnlyDialect,
+					},
+					Runtime: newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				upIRBytes, err := ex.UpstreamRequest()
+				require.NoError(t, err)
+				require.NotContains(t, string(upIRBytes), `"execution":"client"`)
+				require.Empty(t, testkit.ValidateResponsesRequest(upIRBytes, testkit.RequestValidationOptions{
+					DialectRules: []string{"function-only"},
+				}))
+			})
+		}
 	})
 }

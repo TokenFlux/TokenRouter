@@ -163,8 +163,9 @@ func (m *ToolMap) LookupNamespaceTool(upstreamName string) (NamespacedName, bool
 }
 
 // ResolveCallName resolves (namespace, name) to its upstream executable function
-// name using declared or inherited mappings, returning an error when an explicit
-// non-default namespace lacks declaration evidence.
+// name using declared or inherited mappings in m. Bare or default "functions"
+// scope names fall back to name directly, whereas an explicit non-default
+// namespace without declaration or inherited evidence returns an error.
 func (m *ToolMap) ResolveCallName(namespace, name string) (string, error) {
 	if m != nil {
 		if upstream, ok := m.CallNames[NamespacedName{Namespace: namespace, Name: name}]; ok {

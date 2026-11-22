@@ -74,6 +74,14 @@ type Exchange struct {
 	recordedLosses []ir.Loss  // cumulative Loss records in original coordinates
 }
 
+// cursorChatControls holds Chat Completions top-level controls extracted from
+// an input-shaped Cursor request before delegating to the Responses decoder.
+type cursorChatControls struct {
+	includeUsage    *bool    // extracted stream_options.include_usage toggle
+	reasoningEffort string   // extracted top-level reasoning_effort value
+	stop            []string // extracted scalar or array stop sequences
+}
+
 // NeedsConversion reports whether route requires cross-protocol IR conversion.
 func NeedsConversion(route Route) bool {
 	return route.Client != route.Upstream
@@ -94,25 +102,34 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	}
 
 	decodeCodec := cCodec
+	decodeBody := clientBody
+	var cursorControls cursorChatControls
 	cursorChatInput := false
 	if opts.Route.Client == protocol.ProtocolOpenAIChatCompletions &&
 		isResponsesShapedChatBody(clientBody) {
 		// Decode Cursor's input-shaped /v1/chat/completions requests via the
-		// Responses request decoder while retaining Chat response framing.
+		// Responses request decoder after extracting and stripping Chat-only
+		// top-level controls so consumed keys neither leak nor trigger extra_dropped.
 		respCodec, lookupErr := lookupClientCodec(protocol.ProtocolOpenAIResponses)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
+		strippedBody, extracted, prepErr := extractAndStripCursorChatControls(clientBody)
+		if prepErr != nil {
+			return nil, prepErr
+		}
 		decodeCodec = respCodec
+		decodeBody = strippedBody
+		cursorControls = extracted
 		cursorChatInput = true
 	}
 
-	decoded, err := decodeCodec.DecodeRequest(clientBody)
+	decoded, err := decodeCodec.DecodeRequest(decodeBody)
 	if err != nil {
 		return nil, err
 	}
 	if cursorChatInput {
-		supplementCursorChatControls(decoded, clientBody)
+		applyCursorChatControls(decoded, cursorControls)
 	}
 	if err := ir.Validate(decoded); err != nil {
 		return nil, err
@@ -160,7 +177,9 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 }
 
 // Losses returns a detached copy of all ir.Loss entries recorded so far by
-// UpstreamRequest and any completed Response or Buffer conversions on x.
+// UpstreamRequest and any completed Response, Stream, or Buffer conversions on x.
+// Invoking Losses triggers lazy request preparation when UpstreamRequest has not
+// yet run, and mutating the returned slice never alters x's internal loss log.
 func (x *Exchange) Losses() []ir.Loss {
 	x.ensureUpstreamPrepared()
 	x.mu.Lock()
@@ -168,8 +187,10 @@ func (x *Exchange) Losses() []ir.Loss {
 	return slices.Clone(x.recordedLosses)
 }
 
-// ToolMap returns an independent copy of the lowered ToolMap constructed for x,
-// or nil when no client tool lowering was needed.
+// ToolMap returns an independent deep copy of the lowered ToolMap constructed
+// during request preparation on x, or nil when no client tool lowering occurred.
+// Invoking ToolMap triggers lazy request preparation before cloning state so
+// WebSocket sessions can persist the returned value safely across turns.
 func (x *Exchange) ToolMap() *ToolMap {
 	x.ensureUpstreamPrepared()
 	return x.toolMap.Clone()
@@ -212,14 +233,16 @@ func (x *Exchange) Response(upstreamBody []byte) ([]byte, error) {
 }
 
 // Stream opens a stateful streaming converter that translates upstream SSE
-// frames into client SSE frames for this Exchange.
+// frames into client SSE frames for this Exchange. Invoking Stream ensures
+// request preparation has completed so lowered ToolMap restorations apply.
 func (x *Exchange) Stream() *Stream {
 	x.ensureUpstreamPrepared()
 	return newStream(x)
 }
 
 // Buffer opens a streaming-to-buffered accumulator that folds upstream SSE
-// frames into a single client JSON response body for this Exchange.
+// frames into a single client JSON response body for this Exchange. Invoking
+// Buffer ensures request preparation has completed before frame accumulation.
 func (x *Exchange) Buffer() *Buffer {
 	x.ensureUpstreamPrepared()
 	return newBuffer(x)
@@ -326,30 +349,131 @@ func isResponsesShapedChatBody(body []byte) bool {
 	return !sawMessages && sawInput
 }
 
-// supplementCursorChatControls extracts Chat-specific stream_options.include_usage
-// and reasoning_effort fields from an input-shaped Cursor Chat Completions body
-// and removes consumed Chat keys from decoded.Extra so Law Q4 and Chat stream
-// usage tail chunks stay aligned.
-func supplementCursorChatControls(decoded *ir.Request, clientBody []byte) {
+// extractAndStripCursorChatControls extracts Chat-only stream_options.include_usage,
+// reasoning_effort, and stop fields from clientBody and strips consumed members
+// from the returned JSON bytes before Responses request decoding runs. Malformed
+// JSON objects fall back to returning clientBody untouched so DecodeRequest
+// surfaces its standard syntax or duplicate-key error.
+func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatControls, error) {
 	members, err := parseOrderedObject(clientBody)
 	if err != nil {
-		return
+		return clientBody, cursorChatControls{}, nil
 	}
-	if decoded.IncludeUsage == nil {
-		if rawSO, ok := findRawMember(members, "stream_options"); ok && rawSO.Kind() == '{' {
-			if soMembers, err := parseOrderedObject(rawSO); err == nil {
+
+	var out cursorChatControls
+	changed := false
+
+	if rawSO, ok := findRawMember(members, "stream_options"); ok {
+		trimmedSO := bytes.TrimSpace(rawSO)
+		switch {
+		case bytes.Equal(trimmedSO, []byte("null")):
+			members = deleteRawMember(members, "stream_options")
+			changed = true
+		case len(trimmedSO) > 0 && trimmedSO[0] == '{':
+			if soMembers, soErr := parseOrderedObject(trimmedSO); soErr == nil {
 				if inc := readMemberBoolPtr(soMembers, "include_usage"); inc != nil {
-					decoded.IncludeUsage = inc
+					out.includeUsage = inc
+				}
+				if _, hasInc := findRawMember(soMembers, "include_usage"); hasInc {
+					soMembers = deleteRawMember(soMembers, "include_usage")
+					if len(soMembers) == 0 {
+						members = deleteRawMember(members, "stream_options")
+					} else {
+						rebuiltSO, encErr := encodeOrderedObject(soMembers)
+						if encErr != nil {
+							return nil, cursorChatControls{}, encErr
+						}
+						members = setRawMember(members, "stream_options", rebuiltSO)
+					}
+					changed = true
 				}
 			}
 		}
 	}
-	if decoded.Reasoning == nil || decoded.Reasoning.Effort == "" {
-		if effStr, ok := readMemberString(members, "reasoning_effort"); ok && strings.TrimSpace(effStr) != "" {
-			if decoded.Reasoning == nil {
-				decoded.Reasoning = &ir.ReasoningConfig{}
+
+	if rawEff, ok := findRawMember(members, "reasoning_effort"); ok {
+		trimmedEff := bytes.TrimSpace(rawEff)
+		switch {
+		case bytes.Equal(trimmedEff, []byte("null")):
+			members = deleteRawMember(members, "reasoning_effort")
+			changed = true
+		case len(trimmedEff) > 0 && trimmedEff[0] == '"':
+			var effStr string
+			if err := unmarshalPermissive(trimmedEff, &effStr); err != nil {
+				return nil, cursorChatControls{}, err
 			}
-			decoded.Reasoning.Effort = strings.TrimSpace(effStr)
+			effStr = strings.TrimSpace(effStr)
+			if norm := protocol.NormalizeReasoningEffort(effStr); norm != "" {
+				effStr = norm
+			}
+			out.reasoningEffort = effStr
+			members = deleteRawMember(members, "reasoning_effort")
+			changed = true
 		}
+	}
+
+	if rawStop, ok := findRawMember(members, "stop"); ok {
+		stops, stopErr := parseCursorChatStop(rawStop)
+		if stopErr != nil {
+			return nil, cursorChatControls{}, stopErr
+		}
+		out.stop = stops
+		members = deleteRawMember(members, "stop")
+		changed = true
+	}
+
+	if !changed {
+		return clientBody, out, nil
+	}
+	rebuilt, err := encodeOrderedObject(members)
+	if err != nil {
+		return nil, cursorChatControls{}, err
+	}
+	return rebuilt, out, nil
+}
+
+// parseCursorChatStop parses a Chat Completions scalar string, string array, or
+// null stop field into a normalized string slice.
+func parseCursorChatStop(raw jsontext.Value) ([]string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if trimmed[0] == '"' {
+		var single string
+		if err := unmarshalPermissive(trimmed, &single); err != nil {
+			return nil, err
+		}
+		return []string{single}, nil
+	}
+	var list []string
+	if err := unmarshalPermissive(trimmed, &list); err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, nil
+	}
+	return list, nil
+}
+
+// applyCursorChatControls merges extracted Chat Completions controls onto a
+// Responses-decoded ir.Request, giving nested reasoning.effort precedence over
+// top-level reasoning_effort to match Chat Completions decoding rules.
+func applyCursorChatControls(decoded *ir.Request, controls cursorChatControls) {
+	if decoded == nil {
+		return
+	}
+	if decoded.IncludeUsage == nil && controls.includeUsage != nil {
+		v := *controls.includeUsage
+		decoded.IncludeUsage = &v
+	}
+	if (decoded.Reasoning == nil || decoded.Reasoning.Effort == "") && controls.reasoningEffort != "" {
+		if decoded.Reasoning == nil {
+			decoded.Reasoning = &ir.ReasoningConfig{}
+		}
+		decoded.Reasoning.Effort = controls.reasoningEffort
+	}
+	if len(decoded.Stop) == 0 && len(controls.stop) > 0 {
+		decoded.Stop = slices.Clone(controls.stop)
 	}
 }

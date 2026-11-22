@@ -160,9 +160,10 @@ func TestHandlerMultiTurnAndSidecarDefault(t *testing.T) {
 }
 
 // TestHandlerCorpusRawFixturesAndStage0Guard loads Reply.Raw fixture paths from
-// an in-memory Corpus alongside missing-file and Stage 1 IR synthesis cases.
-// Valid .sse and .json fixtures must replay verbatim while missing paths and
-// Events-only replies return HTTP 501 and log check errors.
+// an in-memory Corpus alongside missing-file and Reply.Events or Reply.Response
+// synthesis cases. Valid .sse and .json fixtures replay verbatim and registered
+// text codecs synthesize HTTP 200 replies, while missing paths or unregistered
+// protocol Events replies return HTTP 501 and log check errors.
 func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 	memFS := fstest.MapFS{
 		"wire/responses/stream/basic.sse": &fstest.MapFile{

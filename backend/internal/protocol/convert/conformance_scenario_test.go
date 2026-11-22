@@ -96,9 +96,10 @@ func TestCorpusUnmodeledFieldCensusGolden(t *testing.T) {
 			require.NotEmpty(t, corpusReqs)
 
 			uniqueSet := make(map[string]bool)
+			// fixtureCensus pairs a corpus fixture relative path with its unmodeled path lines.
 			type fixtureCensus struct {
-				name  string
-				items []string
+				name  string   // relative corpus fixture path
+				items []string // sorted unmodeled JSON paths observed on fixture
 			}
 			perFixture := make([]fixtureCensus, 0, len(corpusReqs))
 

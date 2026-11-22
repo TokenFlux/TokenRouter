@@ -504,9 +504,10 @@ func (h *Handler) selectScriptTurn(summary RequestSummary, rawBody []byte) (int,
 }
 
 // deliverReply executes optional Fault delays, pre-stream HTTP error statuses,
-// Reply.Raw lookup, and frame-level SSE truncation for one matched or default
-// turn. Intentional Fault injections leave Violations unchanged while missing
-// Raw fixtures or unsupported Stage 1 IR synthesis fields record check errors.
+// Reply.Raw lookup, IR reply synthesis, and frame-level SSE truncation for one
+// matched or default turn. Intentional Fault injections leave Violations
+// unchanged while missing Raw fixtures, unregistered synthesis codecs, or
+// invalid IR reply payloads record check errors.
 //
 // Request cancellation during DelayMs records the aborted attempt with zero
 // ResponseStatus and returns before writing headers. On completed or truncated

@@ -51,7 +51,7 @@ type existingToolSlot struct {
 type wireDiscoveredTool struct {
 	Type         string                    `json:"type"`                   // "function", "custom", or "namespace"
 	Name         string                    `json:"name,omitzero"`          // tool or namespace group name
-	Description  string                    `json:"description,omitzero"`   // human-readable description
+	Description  string                    `json:"description,omitzero"`   // declared tool description text
 	Parameters   jsontext.Value            `json:"parameters,omitzero"`    // function JSON Schema
 	Strict       *bool                     `json:"strict,omitzero"`        // strict schema flag
 	Format       jsontext.Value            `json:"format,omitzero"`        // custom tool grammar
@@ -63,12 +63,16 @@ type wireDiscoveredTool struct {
 
 // lowerTools lowers custom, namespace, and client_search tools unsupported by
 // route.Dialect on req in place, updating coords and returning the resulting
-// ToolMap alongside original-coordinate ir.Loss entries.
+// ToolMap alongside original-coordinate ir.Loss entries. Nil requests or routes
+// whose Dialect natively supports custom, namespace, and client_search tools
+// return nil without mutating req.
 //
 // Discovered declarations inside historical tool_search_output items promote
 // into req.Tools before identity allocation, scoped names flatten within
 // Dialect.ToolNameMaxBytes with collision detection, and inherited WebSocket
 // mappings carry forward when a continuation turn omits tools declarations.
+// Source-kind extension fields on lowered custom and search declarations clear
+// with LossExtraDropped so same-origin encoders never emit stale attributes.
 func lowerTools(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -153,12 +157,20 @@ func lowerTools(
 				} else {
 					tm.CustomTools[t.Name] = true
 				}
+				hadExtra := !t.Extra.IsZero()
 				t.Kind = ir.ToolFunction
 				t.Name = sanitized
 				t.InputSchema = jsontext.Value(customToolInputSchema)
 				t.Format = nil
 				t.Strict = nil
+				t.Extra = ir.Extra{}
 				tLowered = true
+				if hadExtra && origIdx >= 0 {
+					losses = append(losses, ir.Loss{
+						Kind: ir.LossExtraDropped,
+						Path: fmt.Sprintf("tools[%d]", origIdx),
+					})
+				}
 			}
 
 		case ir.ToolClientSearch:
@@ -178,12 +190,20 @@ func lowerTools(
 				if desc == "" {
 					desc = toolSearchProxyDescription
 				}
+				hadExtra := !t.Extra.IsZero()
 				t.Kind = ir.ToolFunction
 				t.Name = toolSearchProxyName
 				t.Description = desc
 				t.InputSchema = jsontext.Value(toolSearchProxySchema)
 				t.Format = nil
+				t.Extra = ir.Extra{}
 				tLowered = true
+				if hadExtra && origIdx >= 0 {
+					losses = append(losses, ir.Loss{
+						Kind: ir.LossExtraDropped,
+						Path: fmt.Sprintf("tools[%d]", origIdx),
+					})
+				}
 			}
 
 		case ir.ToolFunction:
@@ -508,12 +528,13 @@ func admitDiscoveredSlot(known map[string]existingToolSlot, cand discoveredToolC
 
 // fingerprintIRToolShape computes a deterministic string key over a declaration's normalized shape.
 func fingerprintIRToolShape(kind ir.ToolKind, name, desc string, schema jsontext.Value, strict *bool) string {
+	// fpWire captures normalized tool declaration fields serialized for equality fingerprinting.
 	type fpWire struct {
 		Kind   ir.ToolKind    `json:"kind"`            // normalized tool kind
 		Name   string         `json:"name"`            // bare tool name
-		Desc   string         `json:"desc,omitzero"`   // tool description
+		Desc   string         `json:"desc,omitzero"`   // normalized tool description
 		Schema jsontext.Value `json:"schema,omitzero"` // raw JSON Schema
-		Strict *bool          `json:"strict,omitzero"` // strict toggle
+		Strict *bool          `json:"strict,omitzero"` // strict schema flag
 	}
 	raw, _ := json.Marshal(fpWire{
 		Kind:   kind,

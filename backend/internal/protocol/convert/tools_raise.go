@@ -45,6 +45,8 @@ func newToolStreamRaiser(tools *ToolMap) *toolStreamRaiser {
 
 // Raise transforms sequential upstream IR events in order, restoring custom,
 // search, and namespaced tool identities when tools carries lowered mappings.
+// Nil receivers, empty event slices, or tool maps without active restorations
+// return events unchanged without allocating a replacement slice.
 //
 // Lowered custom tool calls switch back to ToolCustom at EventPartStart while
 // suppressing raw JSON wrapper deltas until EventPartEnd unwraps the inner

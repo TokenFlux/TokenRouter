@@ -451,6 +451,10 @@
           "path": "tools[3]"
         },
         {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
           "kind": "tool_lowered",
           "path": "tools[8]"
         },
@@ -469,10 +473,6 @@
         {
           "kind": "id_rewritten",
           "path": "messages[3].id"
-        },
-        {
-          "kind": "extra_dropped",
-          "path": "tools[8]"
         },
         {
           "kind": "hosted_tool_dropped",
@@ -499,6 +499,10 @@
           "path": "tools[3]"
         },
         {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
           "kind": "tool_lowered",
           "path": "tools[8]"
         },
@@ -517,10 +521,6 @@
         {
           "kind": "id_rewritten",
           "path": "messages[3].id"
-        },
-        {
-          "kind": "extra_dropped",
-          "path": "tools[8]"
         },
         {
           "kind": "hosted_tool_dropped",
@@ -545,6 +545,10 @@
         {
           "kind": "tool_lowered",
           "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
         },
         {
           "kind": "tool_lowered",
@@ -577,10 +581,6 @@
         {
           "kind": "id_rewritten",
           "path": "messages[3].id"
-        },
-        {
-          "kind": "extra_dropped",
-          "path": "tools[8]"
         },
         {
           "kind": "hosted_tool_dropped",
