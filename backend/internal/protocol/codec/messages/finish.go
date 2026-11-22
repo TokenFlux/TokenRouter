@@ -3,6 +3,7 @@ package messages
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -204,10 +205,21 @@ func encodeStreamError(se *ir.StreamError) ([]byte, error) {
 }
 
 // truncatedStreamError constructs the StreamError emitted when an upstream
-// Anthropic Messages SSE stream ends before message_stop arrives. Non-nil
-// transport errors with non-blank messages populate Code="stream_interrupted",
+// Anthropic Messages SSE stream ends before message_stop arrives. Structured
+// *ir.StreamError causes retain their caller-classified Type, Code, Message,
+// and Status fields; other non-nil transport errors populate Code="stream_interrupted",
 // whereas silent upstream EOF produces Code="stream_truncated" with truncatedStreamErrorMessage.
 func truncatedStreamError(cause error) *ir.StreamError {
+	if se, ok := errors.AsType[*ir.StreamError](cause); ok && se != nil {
+		cp := *se
+		if strings.TrimSpace(cp.Type) == "" {
+			cp.Type = "api_error"
+		}
+		if strings.TrimSpace(cp.Message) == "" {
+			cp.Message = defaultStreamErrorMessage
+		}
+		return &cp
+	}
 	if cause != nil && strings.TrimSpace(cause.Error()) != "" {
 		return &ir.StreamError{
 			Type:    "api_error",

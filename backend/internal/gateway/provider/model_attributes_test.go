@@ -530,7 +530,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolOpenAIResponses,
 			wantName:         "openai",
 			wantProviderID:   103,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: ir.SchemeOpenAI,
 			wantHistory:      convert.HistoryNone,
@@ -543,7 +543,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolResponsesWebSocket,
 			wantName:         "openai",
 			wantProviderID:   104,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: ir.SchemeOpenAI,
 			wantHistory:      convert.HistoryNone,
@@ -556,7 +556,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolOpenAIResponses,
 			wantName:         "openai",
 			wantProviderID:   105,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: ir.SchemeOpenAI,
 			wantHistory:      convert.HistoryNone,
@@ -569,7 +569,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolOpenAIResponses,
 			wantName:         "openai",
 			wantProviderID:   106,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: ir.SchemeXAI,
 			wantHistory:      convert.HistoryNone,
@@ -596,7 +596,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolOpenAIResponses,
 			wantName:         "openai",
 			wantProviderID:   108,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: "",
 			wantHistory:      convert.HistoryNone,
@@ -661,7 +661,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolOpenAIResponses,
 			wantName:         "grok",
 			wantProviderID:   301,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: ir.SchemeXAI,
 			wantHistory:      convert.HistoryNone,
@@ -675,7 +675,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			upstream:         protocol.ProtocolOpenAIResponses,
 			wantName:         "grok",
 			wantProviderID:   302,
-			wantTools:        convert.ToolSupportFunction,
+			wantTools:        hostedAndFunction,
 			wantMaxBytes:     64,
 			wantReplayScheme: ir.SchemeXAI,
 			wantHistory:      convert.HistoryNone,
@@ -1358,4 +1358,37 @@ func TestConversionDialect_IntegratesWithConvertEngine(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(upGrokBytes, "store").Exists())
 	require.False(t, gjson.GetBytes(upGrokBytes, "include").Exists())
+
+	// Cross-protocol Messages -> Responses preserves hosted {"type":"web_search"} on
+	// OpenAI API Key and Grok OAuth (including Free-tier companion cache routing).
+	webSearchMsgBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"lookup","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"search news"}]}`)
+	for _, targetProv := range []*ExecutionProvider{
+		{Record: providercore.Record{ID: 41, Platform: "openai", Type: "apikey"}},
+		{Record: providercore.Record{ID: 42, Platform: "grok", Type: "oauth", Credentials: map[string]any{"subscription_tier": "free"}, Extra: map[string]any{"grok_client_tool_cache_enabled": false}}},
+	} {
+		targetModel := "gpt-5.4"
+		if targetProv.Record.Platform == "grok" {
+			targetModel = "grok-4.5"
+		}
+		resWS, wsErr := ResolveModelAttributes(t.Context(), targetProv, targetModel, service, "openai_responses")
+		require.NoError(t, wsErr)
+		dialectWS := ConversionDialect(t.Context(), targetProv, resWS.ForRequest(ModelRequestState(webSearchMsgBody)), protocol.ProtocolOpenAIResponses)
+		exWS, wsErr := convert.NewExchange(webSearchMsgBody, convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect:  dialectWS,
+			},
+		})
+		require.NoError(t, wsErr)
+		upWS, wsErr := exWS.UpstreamRequest()
+		require.NoError(t, wsErr)
+		require.Equal(t, "web_search", gjson.GetBytes(upWS, "tools.0.type").String())
+		require.Equal(t, "function", gjson.GetBytes(upWS, "tools.1.type").String())
+		if targetProv.Record.Platform == "grok" {
+			routedGrok, routeErr := ApplyGrokFreeMessagesFunctionToolCacheRoute(upWS, upWS, targetProv, "grok-cache-id")
+			require.NoError(t, routeErr)
+			require.Equal(t, "x_search", gjson.GetBytes(routedGrok, "tools.2.type").String())
+		}
+	}
 }

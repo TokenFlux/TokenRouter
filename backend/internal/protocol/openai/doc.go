@@ -19,7 +19,7 @@
 //
 // File groups:
 //   - types.go, responses_stream_event_wire.go, compatibility_fields.go: protocol fields and JSON codecs.
-//   - compaction_trigger.go, encrypted_replay.go, input_helpers.go, previous_response_id.go: input items, compaction, and history replay.
+//   - compat_continuation.go, compaction_trigger.go, encrypted_replay.go, input_helpers.go, previous_response_id.go: input items, continuation trimming, compaction, and history replay.
 //   - tool_continuation.go, tool_schema.go: tool continuation and parameter schema cleanup.
 //   - response_forward_wire.go, response_lifecycle.go, response_terminal.go: response reading, lifecycle events, and terminal events.
 //   - sse_data.go, sse_documents.go, chat_stream_compat.go: SSE lines, concatenated documents, and Chat stream compatibility.

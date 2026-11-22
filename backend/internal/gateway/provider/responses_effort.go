@@ -1,6 +1,9 @@
 package provider
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -31,7 +34,20 @@ import (
 // compatible result. Later attribute arguments and upstreamModel do not affect
 // this decision.
 func OpenAICompatAnthropicReasoningEffort(req *protocolanthropic.AnthropicRequest, upstreamModel, convertedEffort string, attributes ...modelcatalog.Attributes) string {
-	if req == nil || req.OutputConfig == nil || !strings.EqualFold(strings.TrimSpace(req.OutputConfig.Effort), "max") {
+	if req == nil || req.OutputConfig == nil {
+		return convertedEffort
+	}
+	return OpenAICompatAnthropicReasoningEffortValue(req.OutputConfig.Effort, upstreamModel, convertedEffort, attributes...)
+}
+
+// OpenAICompatAnthropicReasoningEffortValue reconciles an explicit Messages
+// output_config.effort string with convertedEffort and the first optional model
+// attribute set. Non-max client efforts return convertedEffort unchanged; unknown
+// or supported max returns canonical "max", while known unsupported max maps
+// converted "max" to "xhigh".
+func OpenAICompatAnthropicReasoningEffortValue(clientEffort, upstreamModel, convertedEffort string, attributes ...modelcatalog.Attributes) string {
+	_ = upstreamModel
+	if !strings.EqualFold(strings.TrimSpace(clientEffort), "max") {
 		return convertedEffort
 	}
 	var attrs modelcatalog.Attributes
@@ -47,4 +63,51 @@ func OpenAICompatAnthropicReasoningEffort(req *protocolanthropic.AnthropicReques
 		return "xhigh"
 	}
 	return convertedEffort
+}
+
+// ExtractAnthropicOutputEffortBytes reads output_config.effort from raw
+// Anthropic Messages JSON bytes using jsontext without decoding unrelated
+// request fields. Missing, malformed, or non-string effort fields return "".
+func ExtractAnthropicOutputEffortBytes(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		if keyTok.String() != "output_config" {
+			if err := dec.SkipValue(); err != nil {
+				return ""
+			}
+			continue
+		}
+		subTok, err := dec.ReadToken()
+		if err != nil || subTok.Kind() != '{' {
+			return ""
+		}
+		var effort string
+		for dec.PeekKind() != '}' {
+			subKeyTok, err := dec.ReadToken()
+			if err != nil {
+				return ""
+			}
+			subKey := subKeyTok.String()
+			val, err := dec.ReadValue()
+			if err != nil {
+				return ""
+			}
+			if subKey == "effort" {
+				_ = jsonv2.Unmarshal(val, &effort, jsontext.AllowInvalidUTF8(true))
+			}
+		}
+		return effort
+	}
+	return ""
 }

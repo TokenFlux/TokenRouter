@@ -3,6 +3,7 @@ package responses
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -303,13 +304,19 @@ func (d *StreamDecoder) Decode(frame sse.Frame) ([]ir.Event, error) {
 	}
 }
 
-// Close finalizes the stream when the underlying SSE reader reaches EOF or
-// encounters a transport read error. Already-terminated streams return nil,
-// whereas unterminated streams or buffered standalone error frames close open
-// slots (marking open tool calls Incomplete) and emit a terminal EventError.
+// Close finalizes the stream when the underlying SSE reader reaches EOF,
+// encounters a transport read error, or terminates via caller policy.
+// Already-terminated streams return nil, whereas unterminated streams or
+// buffered standalone error frames close open slots (marking open tool calls
+// Incomplete) and emit a terminal EventError, preferring an explicit
+// *ir.StreamError cause over any raw buffered bare error.
 func (d *StreamDecoder) Close(err error) []ir.Event {
 	if d.done {
 		return nil
+	}
+	if explicit, ok := errors.AsType[*ir.StreamError](err); ok && explicit != nil {
+		d.pendingBareError = nil
+		return d.finishWithError(truncatedResponsesStreamError(explicit))
 	}
 	se := d.pendingBareError
 	d.pendingBareError = nil

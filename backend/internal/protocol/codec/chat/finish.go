@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -169,9 +170,18 @@ func encodeStreamError(se *ir.StreamError) ([]byte, error) {
 }
 
 // truncatedStreamError constructs the StreamError emitted when a Chat stream
-// ends without finish_reason or [DONE]. Non-nil transport causes populate code
-// "stream_interrupted", whereas silent upstream EOF produces "stream_truncated".
+// ends without finish_reason or [DONE]. Structured *ir.StreamError causes retain
+// their caller-classified Type, Code, Message, and Status fields; other non-nil
+// transport causes populate code "stream_interrupted", whereas silent upstream EOF
+// produces "stream_truncated".
 func truncatedStreamError(cause error) *ir.StreamError {
+	if se, ok := errors.AsType[*ir.StreamError](cause); ok && se != nil {
+		cp := *se
+		if strings.TrimSpace(cp.Message) == "" {
+			cp.Message = defaultStreamErrorMessage
+		}
+		return &cp
+	}
 	if cause != nil && strings.TrimSpace(cause.Error()) != "" {
 		return &ir.StreamError{
 			Type:    "stream_error",

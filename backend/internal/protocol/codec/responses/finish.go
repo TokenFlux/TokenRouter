@@ -3,6 +3,7 @@ package responses
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -221,9 +222,17 @@ func encodeErrorBody(se *ir.StreamError) *wireErrorBodyWrite {
 
 // truncatedResponsesStreamError constructs the StreamError emitted when an
 // upstream Responses SSE stream ends without a terminal completion or failure
-// event. Transport errors populate code "stream_interrupted", whereas silent EOF
-// produces code "stream_truncated".
+// event. Structured *ir.StreamError causes retain their caller-classified Type,
+// Code, Message, and Status fields; other transport errors populate code
+// "stream_interrupted", whereas silent EOF produces code "stream_truncated".
 func truncatedResponsesStreamError(cause error) *ir.StreamError {
+	if se, ok := errors.AsType[*ir.StreamError](cause); ok && se != nil {
+		cp := *se
+		if strings.TrimSpace(cp.Message) == "" {
+			cp.Message = defaultResponsesErrorMessage
+		}
+		return &cp
+	}
 	if cause != nil && strings.TrimSpace(cause.Error()) != "" {
 		return &ir.StreamError{
 			Type:    "stream_error",

@@ -81,6 +81,15 @@ func (d *Delta) Clone() *Delta {
 	return &cp
 }
 
+// Error returns e's human-readable Message so *StreamError satisfies error when
+// passed to Stream.Close, returning an empty string for nil receivers.
+func (e *StreamError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
 // Clone returns an independent deep copy of e across Response, Part, Delta,
 // Usage, Finish, and StreamError branches. Buffered sequencer slots and stream
 // accumulators can retain or mutate the copy without sharing underlying storage.

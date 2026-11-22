@@ -1,8 +1,11 @@
 package provider
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"strings"
 
@@ -218,4 +221,409 @@ func DeriveAnthropicCacheControlPromptCacheKey(req *protocolanthropic.AnthropicR
 	sum := sha256.Sum256([]byte("anthropic-cache:" + strings.Join(parts, "\n")))
 	// Hex encoding this prefix keeps the digest suffix at 32 characters.
 	return fmt.Sprintf("anthropic-cache-%x", sum[:16])
+}
+
+// DeriveCompatPromptCacheKeyBytes hashes opening Chat content and request
+// configuration directly from raw JSON bytes using jsontext without decoding
+// into subset structs or map[string]any. Empty or non-object bodies return "".
+//
+// The seed matches DeriveCompatPromptCacheKey's opening-content boundaries:
+// resolved model, non-empty reasoning_effort, tool_choice, non-empty tools and
+// functions arrays, all system messages, and the first user message. Each JSON
+// component is canonicalized via jsontext.Value.Canonicalize so whitespace
+// layout differences hash identically while 64-bit integer precision survives.
+func DeriveCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
+	if len(body) == 0 {
+		return ""
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+
+	var (
+		reqModel        string
+		reasoningEffort string
+		toolChoiceRaw   jsontext.Value
+		toolsRaw        jsontext.Value
+		functionsRaw    jsontext.Value
+		messagesRaw     jsontext.Value
+	)
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "model":
+			_ = jsonv2.Unmarshal(val, &reqModel, jsontext.AllowInvalidUTF8(true))
+		case "reasoning_effort":
+			_ = jsonv2.Unmarshal(val, &reasoningEffort, jsontext.AllowInvalidUTF8(true))
+		case "tool_choice":
+			toolChoiceRaw = bytes.Clone(val)
+		case "tools":
+			toolsRaw = bytes.Clone(val)
+		case "functions":
+			functionsRaw = bytes.Clone(val)
+		case "messages":
+			messagesRaw = bytes.Clone(val)
+		}
+	}
+
+	normalizedModel := strings.TrimSpace(mappedModel)
+	if normalizedModel == "" {
+		normalizedModel = strings.TrimSpace(reqModel)
+	}
+
+	seedParts := []string{"model=" + normalizedModel}
+	if reasoningEffort != "" {
+		seedParts = append(seedParts, "reasoning_effort="+strings.TrimSpace(reasoningEffort))
+	}
+	if len(toolChoiceRaw) > 0 {
+		seedParts = append(seedParts, "tool_choice="+canonicalCompatSeedValue(toolChoiceRaw))
+	}
+	if compatRawArrayNonEmpty(toolsRaw) {
+		seedParts = append(seedParts, "tools="+canonicalCompatSeedValue(toolsRaw))
+	}
+	if compatRawArrayNonEmpty(functionsRaw) {
+		seedParts = append(seedParts, "functions="+canonicalCompatSeedValue(functionsRaw))
+	}
+
+	if len(messagesRaw) > 0 {
+		msgDec := jsontext.NewDecoder(bytes.NewReader(messagesRaw), jsontext.AllowInvalidUTF8(true))
+		if arrTok, err := msgDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
+			firstUserCaptured := false
+			for msgDec.PeekKind() != ']' {
+				msgVal, err := msgDec.ReadValue()
+				if err != nil {
+					break
+				}
+				role, contentVal := extractCompatMessageRoleAndContent(msgVal)
+				switch strings.TrimSpace(role) {
+				case "system":
+					seedParts = append(seedParts, "system="+canonicalCompatSeedValue(contentVal))
+				case "user":
+					if !firstUserCaptured {
+						seedParts = append(seedParts, "first_user="+canonicalCompatSeedValue(contentVal))
+						firstUserCaptured = true
+					}
+				}
+			}
+		}
+	}
+
+	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(seedParts, "|"))
+}
+
+// DeriveAnthropicCompatPromptCacheKeyBytes derives an Anthropic compatibility
+// cache key from raw JSON bytes, preferring explicit ephemeral text anchors
+// before falling back to opening content and configuration seeds.
+func DeriveAnthropicCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
+	if len(body) == 0 {
+		return ""
+	}
+	if anchorKey := DeriveAnthropicCacheControlPromptCacheKeyBytes(body); anchorKey != "" {
+		return anchorKey
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+
+	var (
+		reqModel      string
+		toolChoiceRaw jsontext.Value
+		toolsRaw      jsontext.Value
+		systemRaw     jsontext.Value
+		messagesRaw   jsontext.Value
+	)
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "model":
+			_ = jsonv2.Unmarshal(val, &reqModel, jsontext.AllowInvalidUTF8(true))
+		case "tool_choice":
+			toolChoiceRaw = bytes.Clone(val)
+		case "tools":
+			toolsRaw = bytes.Clone(val)
+		case "system":
+			systemRaw = bytes.Clone(val)
+		case "messages":
+			messagesRaw = bytes.Clone(val)
+		}
+	}
+
+	normalizedModel := strings.TrimSpace(mappedModel)
+	if normalizedModel == "" {
+		normalizedModel = strings.TrimSpace(reqModel)
+	}
+
+	seedParts := []string{"model=" + normalizedModel}
+	if effort := strings.TrimSpace(ExtractAnthropicOutputEffortBytes(body)); effort != "" {
+		seedParts = append(seedParts, "effort="+effort)
+	}
+	if len(toolChoiceRaw) > 0 {
+		seedParts = append(seedParts, "tool_choice="+canonicalCompatSeedValue(toolChoiceRaw))
+	}
+	if compatRawArrayNonEmpty(toolsRaw) {
+		seedParts = append(seedParts, "tools="+canonicalCompatSeedValue(toolsRaw))
+	}
+	if len(systemRaw) > 0 {
+		seedParts = append(seedParts, "system="+canonicalCompatSeedValue(systemRaw))
+	}
+
+	if len(messagesRaw) > 0 {
+		msgDec := jsontext.NewDecoder(bytes.NewReader(messagesRaw), jsontext.AllowInvalidUTF8(true))
+		if arrTok, err := msgDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
+			firstUserCaptured := false
+			for msgDec.PeekKind() != ']' {
+				msgVal, err := msgDec.ReadValue()
+				if err != nil {
+					break
+				}
+				role, contentVal := extractCompatMessageRoleAndContent(msgVal)
+				if strings.TrimSpace(role) != "user" || firstUserCaptured {
+					continue
+				}
+				seedParts = append(seedParts, "first_user="+canonicalCompatSeedValue(contentVal))
+				firstUserCaptured = true
+			}
+		}
+	}
+
+	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(seedParts, "|"))
+}
+
+// DeriveAnthropicCacheControlPromptCacheKeyBytes hashes non-blank ephemeral text
+// anchors from raw Anthropic Messages JSON bytes without decoding into subset
+// structs. Empty or malformed inputs or requests lacking qualifying anchors
+// return "".
+//
+// System and assistant ephemeral text blocks are collected in encounter order
+// and followed by the first user ephemeral text block, producing the identical
+// anthropic-cache- digest as DeriveAnthropicCacheControlPromptCacheKey.
+func DeriveAnthropicCacheControlPromptCacheKeyBytes(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+
+	var systemRaw, messagesRaw jsontext.Value
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "system":
+			systemRaw = bytes.Clone(val)
+		case "messages":
+			messagesRaw = bytes.Clone(val)
+		}
+	}
+
+	var parts []string
+	// Non-array system fields carry no cache_control blocks; ignore them while
+	// still scanning message content arrays for qualifying anchors.
+	for _, text := range collectEphemeralTextAnchors(systemRaw) {
+		parts = append(parts, "system:"+text)
+	}
+
+	firstUserAnchor := ""
+	if len(messagesRaw) > 0 {
+		msgDec := jsontext.NewDecoder(bytes.NewReader(messagesRaw), jsontext.AllowInvalidUTF8(true))
+		if arrTok, err := msgDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
+			for msgDec.PeekKind() != ']' {
+				msgVal, err := msgDec.ReadValue()
+				if err != nil {
+					break
+				}
+				role, contentVal := extractCompatMessageRoleAndContent(msgVal)
+				trimmedRole := strings.TrimSpace(role)
+				// String or malformed message content yields no anchor blocks without
+				// aborting anchor discovery in subsequent conversation messages.
+				for _, text := range collectEphemeralTextAnchors(contentVal) {
+					switch trimmedRole {
+					case "user":
+						if firstUserAnchor == "" {
+							firstUserAnchor = text
+						}
+					case "assistant":
+						parts = append(parts, "assistant:"+text)
+					}
+				}
+			}
+		}
+	}
+	if firstUserAnchor != "" {
+		parts = append(parts, "user_anchor:"+firstUserAnchor)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("anthropic-cache:" + strings.Join(parts, "\n")))
+	// Hex encoding sixteen digest bytes produces the fixed 32-character key suffix.
+	return fmt.Sprintf("anthropic-cache-%x", sum[:16])
+}
+
+// canonicalCompatSeedValue canonicalizes raw JSON value bytes via jsontext so
+// whitespace and object-member order normalize without float64 rounding.
+func canonicalCompatSeedValue(raw jsontext.Value) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	cloned := jsontext.Value(bytes.Clone(raw))
+	if err := cloned.Canonicalize(jsontext.AllowInvalidUTF8(true)); err != nil {
+		// Retain the original byte text when canonicalization fails so malformed
+		// components still distinguish different seeds instead of collapsing to empty.
+		return string(raw)
+	}
+	return string(cloned)
+}
+
+// compatRawArrayNonEmpty reports whether raw is a valid JSON array containing at
+// least one element.
+func compatRawArrayNonEmpty(raw jsontext.Value) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return false
+	}
+	return dec.PeekKind() != ']'
+}
+
+// extractCompatMessageRoleAndContent extracts the string role and raw content
+// value from one Chat or Anthropic message JSON object.
+func extractCompatMessageRoleAndContent(rawMsg jsontext.Value) (string, jsontext.Value) {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawMsg), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return "", nil
+	}
+	var role string
+	var content jsontext.Value
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return "", nil
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return "", nil
+		}
+		switch key {
+		case "role":
+			_ = jsonv2.Unmarshal(val, &role, jsontext.AllowInvalidUTF8(true))
+		case "content":
+			content = bytes.Clone(val)
+		}
+	}
+	return role, content
+}
+
+// collectEphemeralTextAnchors extracts trimmed non-empty text strings from raw
+// content-block arrays whose blocks carry type=="text" and ephemeral cache_control.
+func collectEphemeralTextAnchors(rawBlocks jsontext.Value) []string {
+	if len(rawBlocks) == 0 {
+		return nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(rawBlocks), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return nil
+	}
+	var out []string
+	for dec.PeekKind() != ']' {
+		blockVal, err := dec.ReadValue()
+		if err != nil {
+			return nil
+		}
+		if text, ok := inspectEphemeralTextBlock(blockVal); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// inspectEphemeralTextBlock checks one content block object for type=="text",
+// cache_control.type=="ephemeral", and non-blank text, returning the trimmed text.
+func inspectEphemeralTextBlock(rawBlock jsontext.Value) (string, bool) {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawBlock), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return "", false
+	}
+	var blockType, text, cacheType string
+	hasCacheObj := false
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return "", false
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return "", false
+		}
+		switch key {
+		case "type":
+			_ = jsonv2.Unmarshal(val, &blockType, jsontext.AllowInvalidUTF8(true))
+		case "text":
+			_ = jsonv2.Unmarshal(val, &text, jsontext.AllowInvalidUTF8(true))
+		case "cache_control":
+			cacheDec := jsontext.NewDecoder(bytes.NewReader(val), jsontext.AllowInvalidUTF8(true))
+			if cTok, cErr := cacheDec.ReadToken(); cErr == nil && cTok.Kind() == '{' {
+				hasCacheObj = true
+				for cacheDec.PeekKind() != '}' {
+					ckTok, ckErr := cacheDec.ReadToken()
+					if ckErr != nil {
+						return "", false
+					}
+					ck := ckTok.String()
+					cv, cvErr := cacheDec.ReadValue()
+					if cvErr != nil {
+						return "", false
+					}
+					if ck == "type" {
+						_ = jsonv2.Unmarshal(cv, &cacheType, jsontext.AllowInvalidUTF8(true))
+					}
+				}
+			}
+		}
+	}
+	trimmedText := strings.TrimSpace(text)
+	if blockType != "text" || !hasCacheObj || strings.TrimSpace(cacheType) != "ephemeral" || trimmedText == "" {
+		return "", false
+	}
+	return trimmedText, true
 }

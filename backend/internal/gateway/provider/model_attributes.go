@@ -261,7 +261,7 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 	return convert.Dialect{
 		Name:                name,
 		ProviderID:          providerID,
-		Tools:               conversionTools(target, platform, providerType, upstream),
+		Tools:               conversionTools(target, routeTarget.ServiceID(), platform, providerType, upstream),
 		ToolNameMaxBytes:    toolNameMaxBytes,
 		ReplayScheme:        conversionReplayScheme(routeTarget, result.Rules.SignatureMode, platform, shortModel, upstream),
 		ReasoningHistory:    reasoningHistory,
@@ -279,11 +279,14 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 }
 
 // conversionTools selects the native ToolSupport bitmask for upstream from
-// provider authentication and platform client-tool rules. OpenAI OAuth-like
-// Responses endpoints and compatible endpoints without client-tool lowering
-// retain full Responses tools, while API-key OpenAI, Grok, and DeepSeek lower to functions.
+// provider authentication, service host identity, and platform client-tool rules.
+// OpenAI OAuth-like Responses endpoints and compatible endpoints without
+// client-tool lowering retain full Responses tools; OpenAI API Key and Grok
+// Responses retain hosted web_search alongside functions while lowering custom,
+// namespace, and tool_search items; DeepSeek lowers to functions only.
 func conversionTools(
 	target *ExecutionProvider,
+	serviceID string,
 	platform string,
 	providerType string,
 	upstream protocol.ProtocolID,
@@ -293,10 +296,17 @@ func conversionTools(
 		if platform == "openai" && (providerType == "oauth" || providerType == "setup-token") {
 			return convert.ToolSupportAllResponses
 		}
-		// OpenAI API Key, Grok, and platforms declaring Responses client-tool encoding
-		// reject custom, namespace, and tool_search items unless lowered to functions.
-		if platform == "openai" || platform == "grok" {
-			return convert.ToolSupportFunction
+		if platform == "grok" {
+			return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+		}
+		// Official OpenAI API Key, xAI, and generic OpenAI relays accept hosted
+		// {"type":"web_search"} while lowering custom, namespace, and tool_search items;
+		// DeepSeek hosts accept standard function declarations only.
+		if platform == "openai" {
+			if serviceID == "deepseek" {
+				return convert.ToolSupportFunction
+			}
+			return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
 		}
 		protoRecord := ExecutionProtocolRecord(target)
 		if protoRecord == nil && (platform != "" || providerType != "") {

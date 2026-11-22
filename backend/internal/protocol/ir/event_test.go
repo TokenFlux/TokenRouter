@@ -109,4 +109,7 @@ func TestEventKindPredicatesAndClone(t *testing.T) {
 	require.Equal(t, int64(10), *ev.Usage.CacheWrite5m)
 	require.Equal(t, FinishStop, ev.Finish.Reason)
 	require.Equal(t, "boom", ev.Err.Message)
+	require.Equal(t, "boom", ev.Err.Error())
+	var nilStreamErr *StreamError
+	require.Empty(t, nilStreamErr.Error())
 }
