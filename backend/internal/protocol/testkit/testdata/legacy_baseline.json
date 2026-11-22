@@ -17625,12 +17625,13 @@
         "status": "fail",
         "rules": [
           "MSG-MAX-TOKENS",
+          "MSG-THINKING",
           "t6_client_exit_nonzero",
           "t6_client_error_event",
           "t6_missing_expected_text",
           "t6_usage_settlement_mismatch"
         ],
-        "reason": "ResponsesToAnthropicRequest treats reasoning.effort \"none\" from Codex CLI as unrecognized high-effort thinking with budget_tokens 10240 above default max_tokens 8192."
+        "reason": "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
       },
       {
         "route": "codex_via_anthropic",
@@ -17641,6 +17642,7 @@
         "status": "fail",
         "rules": [
           "MSG-MAX-TOKENS",
+          "MSG-THINKING",
           "t6_client_exit_nonzero",
           "t6_client_error_event",
           "t6_missing_expected_text",
@@ -17649,7 +17651,7 @@
           "t6_missing_turn2_tool_result",
           "t6_usage_settlement_mismatch"
         ],
-        "reason": "ResponsesToAnthropicRequest treats reasoning.effort \"none\" from Codex CLI as unrecognized high-effort thinking with budget_tokens 10240 above default max_tokens 8192."
+        "reason": "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
       },
       {
         "route": "codex_via_gemini",

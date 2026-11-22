@@ -634,12 +634,12 @@ func TestProtocolLabLegacyGatewayMatrixBaseline(t *testing.T) {
 	}
 }
 
-// TestProtocolLabIRResponsesUpstreamMatrix verifies Stage 2 Step 3a's merged
+// TestProtocolLabIRResponsesUpstreamMatrix exercises Stage 2 Step 3a's merged
 // Responses-upstream conversion path (messages_via_openai and chat_via_openai)
-// with UseIRConversion enabled across all 33 canonical scenarios, usage parity,
-// pre-byte and pre-semantic HTTP 200 SSE failover, mid-stream disconnect block
-// closure, client error envelopes, mixed-route carrier replay, and Cursor
-// input-shaped Chat Completions requests.
+// with UseIRConversion enabled. All 33 canonical scenarios, usage parity,
+// pre-byte and pre-semantic SSE failover, mid-stream disconnect block closure,
+// error envelopes, mixed-route carrier replay, and Cursor input-shaped Chat
+// requests must satisfy gateway protocol laws without regressions.
 func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	var targetCombos []labRouteCombo
@@ -682,9 +682,10 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 					"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 			} else {
 				// Native Anthropic PrepareNativeReplay lands in Stage 2 Step 4; verify
-				// Turn 1 sealed a trc1: carrier rather than leaking raw OpenAI gAAAA tokens.
-				require.NotContains(t, toNativeEntry.Rules, ruleForeignReplayTokenLeaked,
-					"Turn 1 on messages_via_openai must seal trc1: carriers rather than raw gAAAA tokens")
+				// Turn 1 and Turn 2 pass every check except the unstripped trc1: carrier.
+				require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
+				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
+					"messages_via_openai T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4")
 			}
 		})
 	}

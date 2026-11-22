@@ -346,6 +346,7 @@ func AnthropicMetadataPromptCacheKeyBytes(body []byte) string {
 
 // extractAnthropicMetadataUserID scans top-level metadata.user_id from body
 // using jsontext while tolerating invalid UTF-8 strings on unrelated fields.
+// Empty, non-object, or malformed payloads return an empty string.
 func extractAnthropicMetadataUserID(body []byte) string {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return ""
@@ -398,6 +399,7 @@ func extractAnthropicMetadataUserID(body []byte) string {
 
 // formatAnthropicMetadataPromptCacheKey parses userID and formats the stable
 // anthropic-metadata hash key when a non-blank session identifier is present.
+// Unrecognized identity strings or blank session IDs return an empty string.
 func formatAnthropicMetadataPromptCacheKey(userID string) string {
 	parsed := protocolanthropic.ParseMetadataUserID(userID)
 	if parsed == nil || strings.TrimSpace(parsed.SessionID) == "" {

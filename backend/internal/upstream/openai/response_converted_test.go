@@ -29,7 +29,8 @@ type convertedTestSink struct {
 	payloadWrites    int                    // count of non-empty payload writes seen so far
 }
 
-// Begin records status and response headers once on s.
+// Begin records HTTP status and cloned response headers on s and marks HTTP
+// commitment true without failing.
 func (s *convertedTestSink) Begin(head upstream.OutputHead) error {
 	s.committed = true
 	s.status = head.Status
@@ -37,7 +38,9 @@ func (s *convertedTestSink) Begin(head upstream.OutputHead) error {
 	return nil
 }
 
-// Emit appends non-empty payload copies onto s.buf or simulates a client write error.
+// Emit appends cloned payload bytes onto s.buf and records retry commitment.
+// When failAfterWrites is positive and payloadWrites reaches that threshold,
+// Emit returns a simulated client disconnect error instead of writing bytes.
 func (s *convertedTestSink) Emit(ev upstream.OutputEvent) error {
 	cp := ev
 	cp.Data = bytes.Clone(ev.Data)
@@ -377,4 +380,106 @@ func TestReadConvertedBuffered_FoldsResponsesSSEAndSealsCarriers(t *testing.T) {
 	require.Contains(t, bodyStr, `"model":"claude-sonnet-4-5"`)
 	require.Contains(t, bodyStr, `"hello buffered"`)
 	require.Contains(t, bodyStr, `trc1:openai:`)
+}
+
+// TestReadConvertedStreaming_HeaderOnlyEventTypesAndLargeChatSemanticRelease
+// streams bare response lifecycle objects and header-only response.refusal.delta
+// frames to a large-request Chat client without usage or terminal output arrays.
+// Semantic output releases held frames immediately, prevents false SilentRefusal
+// failover, and folds cleanly in ReadConvertedBuffered without double wrapping.
+func TestReadConvertedStreaming_HeaderOnlyEventTypesAndLargeChatSemanticRelease(t *testing.T) {
+	sseBody := "event: response.created\n" +
+		"data: {\"id\":\"resp_hdr\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.4-raw\"}\n\n" +
+		"event: response.output_item.added\n" +
+		"data: {\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}\n\n" +
+		"event: response.content_part.added\n" +
+		"data: {\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"refusal\",\"refusal\":\"\"}}\n\n" +
+		"event: response.refusal.delta\n" +
+		"data: {\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"cannot comply\"}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"id\":\"resp_hdr\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.4-raw\",\"output\":[]}\n\n"
+
+	silentSentinel := errors.New("unexpected-silent-refusal")
+	streamSink := &convertedTestSink{}
+	resStream, errStream := ReadConvertedStreaming(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(sseBody))},
+		upstream.NewDeferredOutputContext(streamSink),
+		newTestChatToResponsesExchange(t, false),
+		ConvertedResponseOptions{
+			RequestBodyLen: SilentRefusalMinRequestBodyBytes + 256,
+			SilentRefusal:  func() error { return silentSentinel },
+		},
+		"gpt-5.4", "gpt-5.4", time.Now(),
+	)
+	require.NoError(t, errStream)
+	require.NotNil(t, resStream)
+	require.Equal(t, "gpt-5.4-raw", resStream.UpstreamResponseModel)
+	require.Equal(t, "resp_hdr", resStream.ResponseID)
+	require.Contains(t, streamSink.buf.String(), `"refusal":"cannot comply"`)
+	require.Contains(t, streamSink.buf.String(), "data: [DONE]\n\n")
+
+	bufSink := &convertedTestSink{}
+	resBuf, errBuf := ReadConvertedBuffered(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(sseBody))},
+		upstream.NewDeferredOutputContext(bufSink),
+		newTestChatToResponsesExchange(t, false),
+		ConvertedResponseOptions{},
+		"gpt-5.4", "gpt-5.4", time.Now(),
+	)
+	require.NoError(t, errBuf)
+	require.NotNil(t, resBuf)
+	require.Equal(t, "resp_hdr", resBuf.ResponseID)
+	require.Equal(t, "gpt-5.4-raw", resBuf.UpstreamResponseModel)
+	require.Contains(t, bufSink.buf.String(), `"id":"resp_hdr"`)
+	require.Contains(t, bufSink.buf.String(), `"refusal":"cannot comply"`)
+}
+
+// TestReadConvertedStreaming_CyberPolicyBeforeOutputCommitsHTTP200SSE sends a
+// cyber_policy failure after non-semantic response.created on unstarted deferred
+// writers for both Messages and Chat clients. Both paths commit HTTP 200 SSE
+// rather than HTTP 400 JSON, record MarkCyber, and append data: [DONE] on Chat.
+func TestReadConvertedStreaming_CyberPolicyBeforeOutputCommitsHTTP200SSE(t *testing.T) {
+	cyberSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_cyb\",\"status\":\"in_progress\",\"model\":\"gpt-5.5\"}}\n\n" +
+		"event: response.failed\n" +
+		"data: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_cyb\",\"object\":\"response\",\"status\":\"failed\",\"model\":\"gpt-5.5\",\"output\":[],\"error\":{\"code\":\"cyber_policy\",\"message\":\"flagged for cyber policy\"}}}\n\n"
+
+	cyberSentinel := errors.New("cyber-forwarded")
+	var chatCyber CyberObservation
+	chatSink := &convertedTestSink{}
+	resChat, errChat := ReadConvertedStreaming(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(cyberSSE))},
+		upstream.NewDeferredOutputContext(chatSink),
+		newTestChatToResponsesExchange(t, false),
+		ConvertedResponseOptions{
+			RequestBodyLen:    SilentRefusalMinRequestBodyBytes + 64,
+			AppendDoneOnCyber: true,
+			CyberForwarded:    cyberSentinel,
+			MarkCyber:         func(obs CyberObservation) { chatCyber = obs },
+		},
+		"gpt-5.5", "gpt-5.5", time.Now(),
+	)
+	require.ErrorIs(t, errChat, cyberSentinel)
+	require.NotNil(t, resChat)
+	require.Equal(t, http.StatusOK, chatSink.status)
+	require.Equal(t, "text/event-stream", chatSink.header.Get("Content-Type"))
+	require.Equal(t, "cyber_policy", chatCyber.Code)
+	require.Contains(t, chatSink.buf.String(), `"cyber_policy"`)
+	require.Contains(t, chatSink.buf.String(), "data: [DONE]\n\n")
+
+	msgSink := &convertedTestSink{}
+	resMsg, errMsg := ReadConvertedStreaming(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(cyberSSE))},
+		upstream.NewDeferredOutputContext(msgSink),
+		newTestMessagesToResponsesExchange(t),
+		ConvertedResponseOptions{
+			CyberForwarded: cyberSentinel,
+		},
+		"claude-sonnet-4-5", "gpt-5.5", time.Now(),
+	)
+	require.ErrorIs(t, errMsg, cyberSentinel)
+	require.NotNil(t, resMsg)
+	require.Equal(t, http.StatusOK, msgSink.status)
+	require.Equal(t, "text/event-stream", msgSink.header.Get("Content-Type"))
+	require.Contains(t, msgSink.buf.String(), "event: error")
 }

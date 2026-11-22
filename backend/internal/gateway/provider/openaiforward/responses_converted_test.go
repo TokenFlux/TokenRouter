@@ -35,18 +35,19 @@ type fakeConvertedPorts struct {
 	continuationEnabled bool             // simulated ContinuationEnabled flag
 }
 
-// testForwardSink implements upstream.OutputSink over fakeConvertedPorts.
+// testForwardSink implements upstream.OutputSink over fakeConvertedPorts to
+// capture status codes and response payload bytes during unit tests.
 type testForwardSink struct {
 	owner *fakeConvertedPorts // owning test port stub
 }
 
-// Begin records the HTTP status code on the owning stub.
+// Begin records the committed HTTP status code on the owning test stub.
 func (s *testForwardSink) Begin(head upstream.OutputHead) error {
 	s.owner.sinkStatus = head.Status
 	return nil
 }
 
-// Emit appends payload bytes onto the owning stub's buffer.
+// Emit appends non-empty output payload bytes onto the owning stub's buffer.
 func (s *testForwardSink) Emit(ev upstream.OutputEvent) error {
 	if len(ev.Data) > 0 {
 		_, _ = s.owner.sinkBuf.Write(ev.Data)
@@ -54,48 +55,48 @@ func (s *testForwardSink) Emit(ev upstream.OutputEvent) error {
 	return nil
 }
 
-// PrepareMessages returns configured Messages profile and route.
+// PrepareMessages returns the configured Messages profile and dispatch route without error.
 func (f *fakeConvertedPorts) PrepareMessages(context.Context) (MessagesProfile, Dispatch, error) {
 	return f.msgProfile, f.msgRoute, nil
 }
 
-// DispatchMessages records delegated route and body.
+// DispatchMessages records the delegated route and cloned body on f and returns a stub Result.
 func (f *fakeConvertedPorts) DispatchMessages(_ context.Context, r Dispatch, body []byte, _, _ string) (*Result, error) {
 	f.dispatchedRoute = r
 	f.dispatchedBody = bytes.Clone(body)
 	return &Result{Model: "delegated"}, nil
 }
 
-// PrepareChat returns configured Chat profile.
+// PrepareChat returns the configured Chat attempt profile without error.
 func (f *fakeConvertedPorts) PrepareChat(context.Context) (ChatProfile, error) {
 	return f.chatProfile, nil
 }
 
-// DispatchChat records delegated route and body.
+// DispatchChat records the delegated Chat route and cloned body on f and returns a stub Result.
 func (f *fakeConvertedPorts) DispatchChat(_ context.Context, r Dispatch, body []byte, _, _ string) (*Result, error) {
 	f.dispatchedRoute = r
 	f.dispatchedBody = bytes.Clone(body)
 	return &Result{Model: "delegated"}, nil
 }
 
-// DefaultChat returns false in unit stubs unless RawChat is set on profile.
+// DefaultChat returns false so Chat tests select Responses conversion unless RawChat is set.
 func (f *fakeConvertedPorts) DefaultChat() bool { return false }
 
-// ClientAllowed admits all test requests.
+// ClientAllowed admits every incoming Chat test request unconditionally.
 func (f *fakeConvertedPorts) ClientAllowed(context.Context, []byte) bool { return true }
 
-// PolicyDenied is a no-op stub.
+// PolicyDenied performs no operation in unit test stubs.
 func (f *fakeConvertedPorts) PolicyDenied() {}
 
-// Reject records rejection status on sinkStatus.
+// Reject records the local HTTP rejection status code onto f.sinkStatus.
 func (f *fakeConvertedPorts) Reject(status int, _, _ string) { f.sinkStatus = status }
 
-// SourceError records error status on sinkStatus.
+// SourceError records the local protocol error HTTP status code onto f.sinkStatus.
 func (f *fakeConvertedPorts) SourceError(_ protocol.ProtocolID, status int, _, _ string) {
 	f.sinkStatus = status
 }
 
-// BillingModel returns model or fallback when blank.
+// BillingModel returns model when non-empty or falls back to fallback otherwise.
 func (f *fakeConvertedPorts) BillingModel(model, fallback string) string {
 	if model != "" {
 		return model
@@ -103,7 +104,7 @@ func (f *fakeConvertedPorts) BillingModel(model, fallback string) string {
 	return fallback
 }
 
-// UpstreamModel maps claude-sonnet-4-5 to gpt-5.4 and preserves other names.
+// UpstreamModel maps claude-sonnet-4-5 onto gpt-5.4 and leaves other model names unchanged.
 func (f *fakeConvertedPorts) UpstreamModel(model string) string {
 	if model == "claude-sonnet-4-5" {
 		return "gpt-5.4"
@@ -111,28 +112,28 @@ func (f *fakeConvertedPorts) UpstreamModel(model string) string {
 	return model
 }
 
-// APIKeyID returns a fixed test key ID.
+// APIKeyID returns a deterministic synthetic downstream API key identifier.
 func (f *fakeConvertedPorts) APIKeyID() int64 { return 7 }
 
-// IsolateCacheKey prefixes key with tenant scope.
+// IsolateCacheKey prefixes key with the synthetic API key namespace for isolation tests.
 func (f *fakeConvertedPorts) IsolateCacheKey(key string) string { return "k7:" + key }
 
-// ClaudeSession returns empty so metadata or digest derivation runs.
+// ClaudeSession returns an empty string so metadata or digest cache derivation executes.
 func (f *fakeConvertedPorts) ClaudeSession([]byte) string { return "" }
 
-// FindDigestKey returns no cached match by default.
+// FindDigestKey returns empty strings so tests exercise fresh digest key derivation.
 func (f *fakeConvertedPorts) FindDigestKey(int64, string) (string, string) { return "", "" }
 
-// ContinuationEnabled returns configured continuation support.
+// ContinuationEnabled reports the configured continuation support flag on f.
 func (f *fakeConvertedPorts) ContinuationEnabled(string) bool { return f.continuationEnabled }
 
-// ResponseID returns any configured previous_response_id.
+// ResponseID returns the simulated saved previous_response_id configured on f.
 func (f *fakeConvertedPorts) ResponseID(context.Context, string) string { return f.prevResponseID }
 
-// ContinuationDisabled returns false.
+// ContinuationDisabled returns false so continuation stays eligible unless cleared on f.
 func (f *fakeConvertedPorts) ContinuationDisabled(context.Context, string) bool { return false }
 
-// ResolveResponsesDialect returns an OpenAI API Key dialect supporting web_search.
+// ResolveResponsesDialect returns an OpenAI API Key dialect supporting functions and hosted web_search.
 func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Dialect, error) {
 	return convert.Dialect{
 		Tools:        convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
@@ -141,10 +142,10 @@ func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Di
 	}, nil
 }
 
-// ConversionRuntime returns convert.DefaultRuntime.
+// ConversionRuntime returns the default wall-clock and random ID runtime for test exchanges.
 func (f *fakeConvertedPorts) ConversionRuntime() convert.Runtime { return convert.DefaultRuntime() }
 
-// ConvertCursorResponsesToChat converts an input-shaped Chat body via convert.NewExchange.
+// ConvertCursorResponsesToChat marks cursorConverted and converts body into Chat Completions JSON via Exchange.
 func (f *fakeConvertedPorts) ConvertCursorResponsesToChat(body []byte) ([]byte, error) {
 	f.cursorConverted = true
 	ex, err := convert.NewExchange(body, convert.Options{
@@ -159,92 +160,92 @@ func (f *fakeConvertedPorts) ConvertCursorResponsesToChat(body []byte) ([]byte, 
 	return ex.UpstreamRequest()
 }
 
-// BetaFast returns false.
+// BetaFast returns false so unit tests omit beta priority tier overrides by default.
 func (f *fakeConvertedPorts) BetaFast() bool { return false }
 
-// MessagesEffortValue returns convertedEffort unchanged.
+// MessagesEffortValue returns convertedEffort unchanged during unit test execution.
 func (f *fakeConvertedPorts) MessagesEffortValue(_, _, convertedEffort string) string {
 	return convertedEffort
 }
 
-// ToolNameReverse is a no-op stub.
+// ToolNameReverse performs no operation because unit test fixtures omit Codex tool aliases.
 func (f *fakeConvertedPorts) ToolNameReverse(map[string]string) {}
 
-// ForcedTemplate returns empty.
+// ForcedTemplate returns an empty template string to skip forced Codex instruction rendering.
 func (f *fakeConvertedPorts) ForcedTemplate() string { return "" }
 
-// ForcedInstructions returns unchanged.
+// ForcedInstructions reports no template change and nil error in unit test stubs.
 func (f *fakeConvertedPorts) ForcedInstructions(map[string]any, string, TemplateData) (bool, error) {
 	return false, nil
 }
 
-// ProviderIdentity is a no-op stub.
+// ProviderIdentity performs no operation on decoded Codex maps in unit test stubs.
 func (f *fakeConvertedPorts) ProviderIdentity(map[string]any, int64) {}
 
-// TurnState returns empty.
+// TurnState returns an empty turn-state header string in unit test stubs.
 func (f *fakeConvertedPorts) TurnState(context.Context, string) string { return "" }
 
-// ApplyEffort returns body unchanged.
+// ApplyEffort returns body unchanged with false and nil error in unit test stubs.
 func (f *fakeConvertedPorts) ApplyEffort(_ context.Context, body []byte) ([]byte, bool, error) {
 	return body, false, nil
 }
 
-// ApplyFast returns body unchanged.
+// ApplyFast returns body unchanged without blocking fast-tier requests in unit tests.
 func (f *fakeConvertedPorts) ApplyFast(_ context.Context, _ string, body []byte) ([]byte, error) {
 	return body, nil
 }
 
-// ApplyChatFast returns body unchanged.
+// ApplyChatFast returns body unchanged without blocking Chat fast-tier requests in unit tests.
 func (f *fakeConvertedPorts) ApplyChatFast(_ context.Context, _ string, body []byte) ([]byte, error) {
 	return body, nil
 }
 
-// ResolvedServiceTier returns tier unchanged.
+// ResolvedServiceTier echoes the supplied outbound service tier pointer unchanged.
 func (f *fakeConvertedPorts) ResolvedServiceTier(tier *string) *string { return tier }
 
-// GrokCacheIdentity returns key.
+// GrokCacheIdentity returns key directly as the resolved Grok cache identity in tests.
 func (f *fakeConvertedPorts) GrokCacheIdentity(_ []byte, key, _ string) string { return key }
 
-// PatchGrokBody returns body unchanged.
+// PatchGrokBody returns body unchanged with nil error in unit test stubs.
 func (f *fakeConvertedPorts) PatchGrokBody(body []byte, _ string) ([]byte, error) { return body, nil }
 
-// GrokFreeToolRoute returns body unchanged.
+// GrokFreeToolRoute returns body unchanged with nil error in unit test stubs.
 func (f *fakeConvertedPorts) GrokFreeToolRoute(body, _ []byte, _ string) ([]byte, error) {
 	return body, nil
 }
 
-// Credential returns a synthetic bearer token.
+// Credential returns a fixed synthetic bearer token for Messages test requests.
 func (f *fakeConvertedPorts) Credential(context.Context) (string, error) { return "tok", nil }
 
-// AccessToken returns a synthetic bearer token.
+// AccessToken returns a fixed synthetic bearer token for Chat test requests.
 func (f *fakeConvertedPorts) AccessToken(context.Context) (string, error) { return "tok", nil }
 
-// BindMessagesBridge is a no-op stub.
+// BindMessagesBridge performs no operation in unit test stubs.
 func (f *fakeConvertedPorts) BindMessagesBridge(bool) {}
 
-// Build constructs an HTTP POST carrying body.
+// Build constructs a synthetic HTTP POST request carrying body to the test Responses URL.
 func (f *fakeConvertedPorts) Build(_ context.Context, ctx context.Context, body []byte, _ string, _ bool, _, _ string) (*http.Request, error) {
 	return http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", bytes.NewReader(body))
 }
 
-// BuildChat constructs an HTTP POST carrying body.
+// BuildChat constructs a synthetic HTTP POST request carrying body for Chat bridge tests.
 func (f *fakeConvertedPorts) BuildChat(ctx context.Context, body []byte, _, _ string) (*http.Request, error) {
 	return http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", bytes.NewReader(body))
 }
 
-// IsolatedSessionID returns a deterministic test session UUID.
+// IsolatedSessionID prefixes cache with a deterministic session label for header assertions.
 func (f *fakeConvertedPorts) IsolatedSessionID(_ int64, cache string) string { return "sess-" + cache }
 
-// UpstreamSessionKey returns key.
+// UpstreamSessionKey returns key unchanged as the session seed in unit test stubs.
 func (f *fakeConvertedPorts) UpstreamSessionKey(_ int64, key string) string { return key }
 
-// Header returns empty.
+// Header returns an empty inbound HTTP header value in unit test stubs.
 func (f *fakeConvertedPorts) Header(string) string { return "" }
 
-// PrepareTransport is a no-op stub.
+// PrepareTransport performs no proxy setup in unit test stubs.
 func (f *fakeConvertedPorts) PrepareTransport() {}
 
-// Send records the outbound request body and pops the next queued HTTP response.
+// Send records the outbound request body bytes and returns the next queued HTTP response on f.
 func (f *fakeConvertedPorts) Send(r *http.Request) (*http.Response, error) {
 	raw, _ := io.ReadAll(r.Body)
 	f.sentBodies = append(f.sentBodies, raw)
@@ -253,73 +254,73 @@ func (f *fakeConvertedPorts) Send(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// TransportError returns err unchanged.
+// TransportError returns err unchanged to surface transport failures directly in tests.
 func (f *fakeConvertedPorts) TransportError(_ context.Context, err error) error { return err }
 
-// ReadErrorBody reads all bytes from r.Body.
+// ReadErrorBody reads and returns all bytes from r.Body without closing it.
 func (f *fakeConvertedPorts) ReadErrorBody(r *http.Response) []byte {
 	b, _ := io.ReadAll(r.Body)
 	return b
 }
 
-// ReadUpstreamError reads all bytes from r.Body.
+// ReadUpstreamError reads all bytes from r.Body and returns both raw bytes and text.
 func (f *fakeConvertedPorts) ReadUpstreamError(r *http.Response) ([]byte, string) {
 	b, _ := io.ReadAll(r.Body)
 	return b, string(b)
 }
 
-// IsAgentIdentity returns false.
+// IsAgentIdentity returns false so Agent Identity task recovery stays inactive by default.
 func (f *fakeConvertedPorts) IsAgentIdentity(context.Context) bool { return false }
 
-// RecoverAgentTask returns nil.
+// RecoverAgentTask returns a nil error immediately in unit test stubs.
 func (f *fakeConvertedPorts) RecoverAgentTask(context.Context) error { return nil }
 
-// RedactErrorBody returns body unchanged.
+// RedactErrorBody returns body unchanged without scrubbing bytes in unit test stubs.
 func (f *fakeConvertedPorts) RedactErrorBody(_ context.Context, body []byte) []byte { return body }
 
-// DisableContinuation clears prevResponseID.
+// DisableContinuation clears prevResponseID on f to simulate session continuation disablement.
 func (f *fakeConvertedPorts) DisableContinuation(context.Context, string) { f.prevResponseID = "" }
 
-// DeleteResponseID clears prevResponseID and records deletion.
+// DeleteResponseID clears prevResponseID and records continuation deletion on f.
 func (f *fakeConvertedPorts) DeleteResponseID(context.Context, string) {
 	f.deletedContinuation = true
 	f.prevResponseID = ""
 }
 
-// FailoverHTTP returns nil.
+// FailoverHTTP returns nil so HTTP errors proceed to SourceErrorResponse in tests.
 func (f *fakeConvertedPorts) FailoverHTTP(context.Context, *http.Response, []byte, string, string) error {
 	return nil
 }
 
-// SourceErrorResponse returns a basic HTTP error.
-func (f *fakeConvertedPorts) SourceErrorResponse(_ protocol.ProtocolID, r *http.Response, _ string) (*Result, error) {
+// SourceErrorResponse returns io.ErrUnexpectedEOF to represent terminal upstream HTTP errors.
+func (f *fakeConvertedPorts) SourceErrorResponse(_ protocol.ProtocolID, _ *http.Response, _ string) (*Result, error) {
 	return nil, io.ErrUnexpectedEOF
 }
 
-// UpdateGrokUsage is a no-op stub.
+// UpdateGrokUsage performs no operation on Grok response headers in unit test stubs.
 func (f *fakeConvertedPorts) UpdateGrokUsage(context.Context, string, http.Header, int) {}
 
-// BindTurnState is a no-op stub.
+// BindTurnState performs no operation on turn-state headers in unit test stubs.
 func (f *fakeConvertedPorts) BindTurnState(context.Context, string, string) {}
 
-// Sink returns a testForwardSink writing onto f.
+// Sink returns a testForwardSink writing status and payload bytes onto f.
 func (f *fakeConvertedPorts) Sink() upstream.OutputSink { return &testForwardSink{owner: f} }
 
-// ConvertedResponseOptions returns default ConvertedResponseOptions.
+// ConvertedResponseOptions returns zero-valued ConvertedResponseOptions for unit test readers.
 func (f *fakeConvertedPorts) ConvertedResponseOptions(*http.Response, protocol.ProtocolID, string, string, string, int) openai.ConvertedResponseOptions {
 	return openai.ConvertedResponseOptions{}
 }
 
-// CyberPolicy returns false.
+// CyberPolicy returns false so completions proceed unless cyber rejection is tested directly.
 func (f *fakeConvertedPorts) CyberPolicy() bool { return false }
 
-// BindResponseID records the bound response ID.
+// BindResponseID records the completed response ID bound at turn completion onto f.
 func (f *fakeConvertedPorts) BindResponseID(_ context.Context, _, id string) { f.boundResponseID = id }
 
-// BindDigestKey records the bound digest chain.
+// BindDigestKey records the Anthropic digest prefix chain bound after completion onto f.
 func (f *fakeConvertedPorts) BindDigestKey(_ int64, chain, _, _ string) { f.boundDigestChain = chain }
 
-// UpdateCodexUsage is a no-op stub.
+// UpdateCodexUsage performs no operation on Codex quota headers in unit test stubs.
 func (f *fakeConvertedPorts) UpdateCodexUsage(context.Context, http.Header) {}
 
 // TestRunConvertedResponses_MessagesRecoversPreviousResponseIDAndBindsDigest
@@ -386,9 +387,10 @@ func TestRunConvertedResponses_MessagesRecoversPreviousResponseIDAndBindsDigest(
 }
 
 // TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonResponses
-// verifies both Cursor /v1/chat/completions branches lacking messages: targeting
-// Responses upstream keeps native input while converting SSE back to Chat, and
-// targeting a non-Responses route converts input to Chat messages via Exchange.
+// sends a non-streaming Cursor /v1/chat/completions payload lacking messages to
+// both a Responses upstream and a raw Chat upstream. Targeting Responses forces
+// outbound stream=true while folding SSE back into Chat JSON, whereas targeting
+// raw Chat converts input into Chat messages via Exchange before delegation.
 func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonResponses(t *testing.T) {
 	cursorBody := []byte(`{` +
 		`"model":"gpt-5.4",` +
@@ -424,6 +426,7 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 	require.False(t, respPorts.cursorConverted)
 	require.Len(t, respPorts.sentBodies, 1)
 	sentStr := string(respPorts.sentBodies[0])
+	require.Contains(t, sentStr, `"stream":true`)
 	require.Contains(t, sentStr, `"custom_cursor":9007199254740993`)
 	require.NotContains(t, sentStr, `"prompt_cache_retention"`)
 	require.NotContains(t, sentStr, `"stream_options"`)

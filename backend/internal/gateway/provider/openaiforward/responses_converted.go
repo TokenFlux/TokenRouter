@@ -33,9 +33,10 @@ import (
 // responses_converted.go executes merged IR protocol conversion onto OpenAI-
 // compatible Responses upstreams for both Anthropic Messages and OpenAI Chat
 // Completions clients behind UseIRConversion.
-// Separate per-source runners previously duplicated model mapping, cache-seed
-// derivation, Codex OAuth adaptation, agent-task recovery, and response-reader
-// selection while round-tripping requests through lossy subset structs.
+// Cross-protocol Responses execution requires coordinated model mapping,
+// lossless prompt-cache seeding, Codex OAuth adaptation, continuation recovery,
+// and deferred stream commitment without round-tripping client JSON through
+// subset structs that discard unmodeled Extra fields.
 //
 // RunConvertedResponses parameterizes client-specific admission, continuation
 // trimming, and Grok cache routing by source protocol while sharing one
@@ -104,7 +105,16 @@ func RunConvertedResponses(
 }
 
 // runConvertedMessagesToResponses executes the Messages-source branch of
-// RunConvertedResponses using lossless jsontext cache seeds and replay guards.
+// RunConvertedResponses using lossless jsontext cache seeds, replay guards, and
+// continuation input trimming. Non-Responses routes delegate before parsing,
+// while invalid incoming effort strings write a client 400 rejection.
+//
+// Outgoing requests always stream SSE from the Responses upstream while
+// honoring clientStream for downstream Messages SSE or buffered JSON delivery.
+// Provider-local recoveries retry Grok invalid encrypted_content once in place
+// and recursively rebuild from callerPromptCacheKey on Agent Identity task
+// expiration, unavailable previous_response_id, or Grok thinking-signature
+// rejection before binding response IDs and digest chains on success.
 func runConvertedMessagesToResponses(
 	ctx context.Context,
 	body []byte,
@@ -520,8 +530,15 @@ func runConvertedMessagesToResponses(
 }
 
 // runConvertedChatToResponses executes the Chat-source branch of
-// RunConvertedResponses, preserving Cursor input-shaped Chat handling across
-// Responses and non-Responses target protocols.
+// RunConvertedResponses across Responses and non-Responses provider profiles.
+// Client admission and reasoning-effort validation run before conversion, and
+// API Key compatibility cache seeds isolate by downstream key once.
+//
+// Cursor requests arriving on /v1/chat/completions with top-level input and no
+// messages convert to Chat Completions bytes via ConvertCursorResponsesToChat
+// when targeting raw Chat or Anthropic routes, or patch raw Responses bytes
+// with stream=true when targeting Responses upstreams while converting SSE
+// output back to Chat Completions.
 func runConvertedChatToResponses(
 	ctx context.Context,
 	body []byte,
@@ -664,10 +681,11 @@ func runConvertedChatToResponses(
 	var responsesBody []byte
 	if isResponsesShape {
 		// Cursor input-shaped requests targeting Responses upstream preserve raw
-		// Responses fields while stripping incompatible Cursor extensions and
-		// normalizing service_tier via jsontext.
+		// Responses fields, force stream=true for SSE response readers, strip
+		// incompatible Cursor extensions, and normalize service_tier via jsontext.
 		responsesBody, _, err = patchConvertedResponsesBody(body, convertedResponsesBodyPatch{
 			Model:                upstreamModel,
+			ForceStream:          true,
 			DeleteFields:         CursorResponsesUnsupportedFields,
 			NormalizeServiceTier: true,
 		})
@@ -825,6 +843,8 @@ func runConvertedChatToResponses(
 
 // inspectConvertedClientBody scans top-level model, stream, messages, input,
 // and output_config.effort fields from raw client JSON bytes via jsontext.
+// Non-object payloads, syntax errors, or trailing tokens after the root object
+// return a zero-valued summary and false.
 func inspectConvertedClientBody(body []byte) (convertedClientBodyInfo, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -867,7 +887,9 @@ func inspectConvertedClientBody(body []byte) (convertedClientBodyInfo, bool) {
 
 // patchConvertedResponsesBody applies model, stream, service_tier, effort,
 // continuation, and prompt_cache_key edits onto ordered raw JSON object members
-// without decoding unmodeled fields or rounding large integers.
+// without decoding unmodeled fields or rounding large integers. It returns the
+// updated JSON bytes alongside any resolved canonical service_tier string, or
+// an error when body is not a valid JSON object.
 func patchConvertedResponsesBody(body []byte, patch convertedResponsesBodyPatch) ([]byte, string, error) {
 	members, err := readConvertedObjectMembers(body)
 	if err != nil {
@@ -977,7 +999,8 @@ func patchConvertedResponsesBody(body []byte, patch convertedResponsesBodyPatch)
 }
 
 // extractResponsesBodyTextFormatType reads text.format.type from raw Responses
-// JSON bytes using jsontext without decoding other fields.
+// JSON bytes using jsontext without decoding unrelated request fields. Missing,
+// non-object, malformed, or non-string format members return an empty string.
 func extractResponsesBodyTextFormatType(body []byte) string {
 	members, err := readConvertedObjectMembers(body)
 	if err != nil {
@@ -998,7 +1021,9 @@ func extractResponsesBodyTextFormatType(body []byte) string {
 	return extractSubObjectStringMember(rawFmt, "type")
 }
 
-// extractSubObjectStringMember reads one string member named targetKey from rawObj.
+// extractSubObjectStringMember reads one string member named targetKey from
+// rawObj using permissive UTF-8 decoding. Non-object inputs, malformed tokens,
+// or non-string member values return an empty string.
 func extractSubObjectStringMember(rawObj jsontext.Value, targetKey string) string {
 	dec := jsontext.NewDecoder(bytes.NewReader(rawObj), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -1023,7 +1048,9 @@ func extractSubObjectStringMember(rawObj jsontext.Value, targetKey string) strin
 	return out
 }
 
-// readConvertedObjectMembers parses a JSON object into ordered raw members.
+// readConvertedObjectMembers parses a JSON object into ordered raw members with
+// independently cloned value slices. Non-object inputs or syntax errors return
+// nil alongside the underlying jsontext parse error.
 func readConvertedObjectMembers(raw []byte) ([]rawConvertedMember, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -1055,7 +1082,9 @@ func readConvertedObjectMembers(raw []byte) ([]rawConvertedMember, error) {
 	return members, nil
 }
 
-// encodeConvertedObjectMembers serializes ordered raw JSON object members.
+// encodeConvertedObjectMembers serializes ordered raw JSON object members into
+// compact object bytes while preserving invalid UTF-8 sequences in member
+// values. Write errors return nil alongside the failing jsontext error.
 func encodeConvertedObjectMembers(members []rawConvertedMember) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
@@ -1076,7 +1105,9 @@ func encodeConvertedObjectMembers(members []rawConvertedMember) ([]byte, error) 
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// findConvertedMember returns the raw value of the last member matching name.
+// findConvertedMember scans members from back to front and returns the raw
+// value slice of the last entry matching name. Absent keys return nil and
+// false without allocating slices.
 func findConvertedMember(members []rawConvertedMember, name string) (jsontext.Value, bool) {
 	for _, m := range slices.Backward(members) {
 		if m.name == name {
@@ -1086,8 +1117,9 @@ func findConvertedMember(members []rawConvertedMember, name string) (jsontext.Va
 	return nil, false
 }
 
-// upsertConvertedMember updates the first member matching name in place and
-// removes duplicates, or appends a new member when absent.
+// upsertConvertedMember replaces the first member matching name in place with a
+// cloned val slice and removes later duplicate keys. When name is absent, a new
+// member is appended at the end of the returned slice.
 func upsertConvertedMember(members []rawConvertedMember, name string, val jsontext.Value) []rawConvertedMember {
 	replaced := false
 	out := members[:0]
@@ -1107,7 +1139,8 @@ func upsertConvertedMember(members []rawConvertedMember, name string, val jsonte
 	return out
 }
 
-// deleteConvertedMember removes all members matching name while keeping order.
+// deleteConvertedMember removes all members matching name from members while
+// preserving the relative order of remaining entries.
 func deleteConvertedMember(members []rawConvertedMember, name string) []rawConvertedMember {
 	return slices.DeleteFunc(members, func(m rawConvertedMember) bool {
 		return m.name == name

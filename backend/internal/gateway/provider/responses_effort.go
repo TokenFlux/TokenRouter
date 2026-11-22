@@ -67,7 +67,8 @@ func OpenAICompatAnthropicReasoningEffortValue(clientEffort, upstreamModel, conv
 
 // ExtractAnthropicOutputEffortBytes reads output_config.effort from raw
 // Anthropic Messages JSON bytes using jsontext without decoding unrelated
-// request fields. Missing, malformed, or non-string effort fields return "".
+// request fields or rounding large integers. Empty, non-object, malformed, or
+// non-string effort fields return an empty string.
 func ExtractAnthropicOutputEffortBytes(body []byte) string {
 	if len(body) == 0 {
 		return ""

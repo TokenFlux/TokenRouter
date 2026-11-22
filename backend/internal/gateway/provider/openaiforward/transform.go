@@ -632,19 +632,21 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile Profile, p
 	}, nil
 }
 
-// Error returns the underlying Codex validation error message.
+// Error returns the underlying Codex OAuth validation error message string.
 func (e *convertedCodexValidationError) Error() string {
 	return e.cause.Error()
 }
 
-// Unwrap exposes the underlying Codex validation error for errors.As inspection.
+// Unwrap returns the underlying Codex OAuth validation error for errors.AsType inspection.
 func (e *convertedCodexValidationError) Unwrap() error {
 	return e.cause
 }
 
 // applyConvertedCodexTransform runs wire-level Codex OAuth request preparation
 // on number-preserving decoded JSON for RunConvertedResponses and re-encodes
-// the resulting body alongside normalized model and prompt-cache values.
+// the resulting body alongside normalized upstream model and prompt-cache key
+// strings. Upstream Codex validation failures return a wrapped
+// convertedCodexValidationError so callers present HTTP 400 client rejections.
 func applyConvertedCodexTransform(body []byte, in convertedCodexTransformInput) ([]byte, string, string, error) {
 	reqBody, err := requeststate.DecodeOpenAIRequestBody(body)
 	if err != nil {

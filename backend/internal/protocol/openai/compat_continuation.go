@@ -184,8 +184,9 @@ func InsertResponsesLeadingDeveloperGuardBytes(body []byte, guardText string, ma
 }
 
 // latestCompatResponsesTurnStart computes the starting index of the newest
-// continuation turn in headers, pulling in adjacent function_call_output items
-// and their matching earlier function_call entries.
+// continuation turn in headers. Empty slices return zero, while trailing
+// function_call_output runs and user messages preceded by outputs expand
+// backward to include matching earlier function_call entries.
 func latestCompatResponsesTurnStart(headers []compatResponsesItemHeader) int {
 	if len(headers) == 0 {
 		return 0
@@ -211,7 +212,8 @@ func latestCompatResponsesTurnStart(headers []compatResponsesItemHeader) int {
 
 // expandCompatResponsesToolCallStart walks backward from start to include the
 // nearest earlier function_call item for each trimmed non-empty call_id
-// referenced by function_call_output items in headers[start:].
+// referenced by function_call_output items in headers[start:]. Out-of-range
+// start indices or suffixes without non-blank output IDs return start unchanged.
 func expandCompatResponsesToolCallStart(headers []compatResponsesItemHeader, start int) int {
 	if start < 0 || start >= len(headers) {
 		return start
@@ -247,9 +249,9 @@ func expandCompatResponsesToolCallStart(headers []compatResponsesItemHeader, sta
 	return expandedStart
 }
 
-// inspectCompatResponsesItem reads top-level type, role, call_id, and content
-// members from one raw Responses input item object. Non-object items return a
-// zero-valued header.
+// inspectCompatResponsesItem reads top-level type, role, call_id, and cloned
+// raw content members from one raw Responses input item object. Non-object
+// items or malformed JSON tokens return a zero-valued header without failing.
 func inspectCompatResponsesItem(rawItem jsontext.Value) compatResponsesItemHeader {
 	dec := jsontext.NewDecoder(bytes.NewReader(rawItem), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -284,6 +286,7 @@ func inspectCompatResponsesItem(rawItem jsontext.Value) compatResponsesItemHeade
 
 // rawContentContainsNeedle reports whether rawContent contains needle either in
 // raw UTF-8 bytes or inside any decoded JSON string token within rawContent.
+// Empty rawContent slices or blank needle strings return false immediately.
 func rawContentContainsNeedle(rawContent jsontext.Value, needle string) bool {
 	if len(rawContent) == 0 || needle == "" {
 		return false
@@ -304,7 +307,9 @@ func rawContentContainsNeedle(rawContent jsontext.Value, needle string) bool {
 }
 
 // readResponsesTopLevelMembers parses a root JSON object into ordered raw
-// members and records the index of the top-level input member when present.
+// members and records the last top-level input member index when present.
+// Non-object payloads, syntax errors, or trailing tokens after the root object
+// return nil, -1, and false.
 func readResponsesTopLevelMembers(body []byte) ([]rawResponsesObjectMember, int, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -341,8 +346,9 @@ func readResponsesTopLevelMembers(body []byte) ([]rawResponsesObjectMember, int,
 	return members, inputIdx, true
 }
 
-// readResponsesRawJSONArray splits a raw JSON array value into cloned element
-// slices and returns false for non-arrays or malformed elements.
+// readResponsesRawJSONArray splits a raw JSON array value into independent
+// cloned element slices while permitting invalid UTF-8 bytes. Non-array JSON
+// values or malformed elements return nil and false.
 func readResponsesRawJSONArray(raw jsontext.Value) ([]jsontext.Value, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -364,7 +370,8 @@ func readResponsesRawJSONArray(raw jsontext.Value) ([]jsontext.Value, bool) {
 }
 
 // encodeResponsesRawJSONArray writes cloned raw JSON element values into a
-// compact JSON array while preserving invalid UTF-8 sequences.
+// compact JSON array while preserving invalid UTF-8 sequences. Write errors
+// return nil alongside the failing jsontext error.
 func encodeResponsesRawJSONArray(items []jsontext.Value) (jsontext.Value, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
@@ -383,7 +390,8 @@ func encodeResponsesRawJSONArray(items []jsontext.Value) (jsontext.Value, error)
 }
 
 // encodeResponsesTopLevelMembers writes ordered raw JSON object members into
-// compact root object bytes without re-decoding member values.
+// compact root object bytes without re-decoding member values. Write errors
+// return nil alongside the failing jsontext error.
 func encodeResponsesTopLevelMembers(members []rawResponsesObjectMember) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))

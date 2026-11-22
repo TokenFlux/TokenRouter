@@ -55,11 +55,20 @@ type ConvertedFailure struct {
 // ConvertedResponseOptions binds gateway failure policies, header filters,
 // search counters, and untimed SSE error writers around one Responses attempt.
 type ConvertedResponseOptions struct {
-	RequestContext       context.Context // logger context for unexpected scanner errors
-	RequestBodyLen       int             // client request byte size for Chat silent-refusal gating
-	CodexFailureTerminal bool            // holds standalone error frames for possible response.completed recovery
-	NativeOpenAI         bool            // enables EmptyCompleted failover classification on empty completions
-	DefaultErrorType     string          // fallback client error category when policy omits one
+	RequestContext context.Context // logger context for unexpected scanner errors
+	RequestBodyLen int             // client request byte size for Chat silent-refusal gating
+	// CodexFailureTerminal holds standalone error frames until stream end so a
+	// subsequent response.completed frame can supersede transient Codex errors.
+	CodexFailureTerminal bool
+	// NativeOpenAI enables EmptyCompleted failover classification when a native
+	// OpenAI stream finishes completed without output items or usage tokens.
+	NativeOpenAI bool
+	// AppendDoneOnCyber appends a trailing data: [DONE] SSE terminator after
+	// cyber-policy error frames when the inbound client uses Chat Completions.
+	AppendDoneOnCyber bool
+	// DefaultErrorType supplies the fallback client error category when failure
+	// classification or WriteError receives an empty errType string.
+	DefaultErrorType string
 
 	Scanner        func(io.Reader) *bufio.Scanner // line scanner constructor with configured max line size
 	StreamInterval func() time.Duration           // per-attempt upstream read-idle timeout getter
@@ -232,12 +241,15 @@ func ReadConvertedBuffered(
 
 	var failedImmediateErr error
 	processFrame := func(frame wire.OpenAICompatSSEFrame) bool {
-		rawPayload := []byte(wire.OpenAICompatPayloadWithEventType(frame.Data, frame.EventType))
+		rawPayload := []byte(frame.Data)
 		rawType := wire.EffectiveOpenAISSEEventType(rawPayload, frame.EventType)
 		observeConvertedRawPayload(rawPayload, rawType, &modelTracker, options.Observe)
 
 		restored := restoreConvertedToolNames(rawPayload, options.RestoreToolNames)
 		normalizedData, eventType, duplicateTerminal := lifecycle.NormalizeData(restored, rawType)
+		// Backfill a missing JSON type field after lifecycle normalization wraps bare
+		// response objects so non-lifecycle SSE event headers populate event.Type cleanly.
+		normalizedData = []byte(wire.OpenAICompatPayloadWithEventType(string(normalizedData), eventType))
 		lifecycle.ResolveNormalizedEvent(eventType)
 		if duplicateTerminal {
 			return false
@@ -651,6 +663,7 @@ func ReadConvertedStreaming(
 		for _, f := range frames {
 			if f.Semantic {
 				semanticOutputSeen = true
+				refusalDetector.MarkSemanticOutput()
 			}
 			if !clientOutputStarted {
 				stagedFrames = append(stagedFrames, f)
@@ -673,12 +686,77 @@ func ReadConvertedStreaming(
 		}
 	}
 
+	deliverCyberFailure := func(code, clientMsg string) {
+		if clientDisconnected {
+			return
+		}
+		if !clientOutputStarted && !isSSECommitted() {
+			// Commit HTTP 200 SSE headers explicitly on deferred writers before
+			// emitting cyber-policy rejection frames so unstarted streams stay SSE.
+			writeStreamHeaders()
+			c.Writer.WriteHeaderNow()
+		}
+		cause := &ir.StreamError{
+			Type:    "invalid_request_error",
+			Code:    code,
+			Message: clientMsg,
+			Status:  http.StatusBadRequest,
+		}
+		closingFrames, _ := stream.Close(cause)
+		logExchangeLossesDebug(exchange, requestID)
+
+		var terminalRaw []byte
+		for i, f := range closingFrames {
+			raw := sse.Append(nil, f)
+			if i == len(closingFrames)-1 && f.Terminal {
+				terminalRaw = raw
+				continue
+			}
+			if clientOutputStarted {
+				c.NextEvent(f.Semantic, false)
+				if _, err := c.Writer.Write(raw); err != nil {
+					clientDisconnected = true
+					return
+				}
+			}
+		}
+		if options.AppendDoneOnCyber {
+			if len(terminalRaw) == 0 {
+				terminalRaw = []byte("data: {\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Request blocked by upstream cyber-security policy\"}}\n\n")
+			}
+			terminalRaw = append(terminalRaw, "data: [DONE]\n\n"...)
+			if options.WriteRawTerminalSSE == nil || !options.WriteRawTerminalSSE(terminalRaw) {
+				c.NextEvent(false, true)
+				_, _ = c.Writer.Write(terminalRaw)
+				c.Writer.Flush()
+			}
+			clientOutputStarted = true
+			return
+		}
+		if options.WriteLocalTerminalError != nil {
+			options.WriteLocalTerminalError(http.StatusBadRequest, "invalid_request_error", code, clientMsg)
+			clientOutputStarted = true
+			return
+		}
+		if len(terminalRaw) > 0 {
+			if options.WriteRawTerminalSSE == nil || !options.WriteRawTerminalSSE(terminalRaw) {
+				c.NextEvent(false, true)
+				_, _ = c.Writer.Write(terminalRaw)
+				c.Writer.Flush()
+			}
+		}
+		clientOutputStarted = true
+	}
+
 	processPayload := func(rawPayload []byte, frameEventType string) bool {
 		rawType := wire.EffectiveOpenAISSEEventType(rawPayload, frameEventType)
 		observeConvertedRawPayload(rawPayload, rawType, &modelTracker, options.Observe)
 
 		restored := restoreConvertedToolNames(rawPayload, options.RestoreToolNames)
 		normalizedData, eventType, duplicateTerminal := lifecycle.NormalizeData(restored, rawType)
+		// Backfill a missing JSON type field after lifecycle normalization wraps bare
+		// response objects so header-only delta or error frames retain eventType.
+		normalizedData = []byte(wire.OpenAICompatPayloadWithEventType(string(normalizedData), eventType))
 		lifecycle.ResolveNormalizedEvent(eventType)
 		if duplicateTerminal {
 			return false
@@ -733,10 +811,7 @@ func ReadConvertedStreaming(
 					clientMsg = "Request blocked by upstream cyber-security policy"
 				}
 				if !clientDisconnected {
-					if !clientOutputStarted && !isSSECommitted() {
-						writeStreamHeaders()
-					}
-					deliverFailure(http.StatusBadRequest, "invalid_request_error", code, clientMsg)
+					deliverCyberFailure(code, clientMsg)
 					clientDisconnected = true
 				}
 				if options.CyberForwarded != nil {
@@ -884,7 +959,7 @@ func ReadConvertedStreaming(
 
 		// Evaluate large-request Chat silent refusal before flushing held non-semantic
 		// frames so an empty stop completion can still switch providers cleanly.
-		if !clientDisconnected && !isContentWritten() && refusalDetector.IsSilentRefusal() && options.SilentRefusal != nil {
+		if !clientDisconnected && !isContentWritten() && !semanticOutputSeen && refusalDetector.IsSilentRefusal() && options.SilentRefusal != nil {
 			return nil, options.SilentRefusal()
 		}
 
@@ -1146,7 +1221,12 @@ func ReadConvertedStreaming(
 }
 
 // Observe records a raw response.model candidate from payload before client
-// model rewriting, preferring terminal lifecycle events over non-terminal frames.
+// model rewriting runs. Nil receivers, empty payloads, unparseable JSON, and
+// blank model fields leave existing tracker state unchanged.
+//
+// Non-error terminal lifecycle events establish an authoritative model that
+// overrides any earlier non-terminal value, while conflicting non-terminal
+// models clear the candidate until a terminal frame settles it.
 func (m *convertedResponseModelTracker) Observe(payload []byte, eventType string) {
 	if m == nil || len(payload) == 0 {
 		return
@@ -1189,8 +1269,9 @@ func (m *convertedResponseModelTracker) Observe(payload []byte, eventType string
 	}
 }
 
-// Model returns the terminal response model when observed, or the unanimous
-// non-terminal response model candidate otherwise.
+// Model returns the authoritative terminal response model when observed or the
+// unanimous non-terminal candidate otherwise. Nil receivers and conflicting
+// non-terminal observations without a terminal event return an empty string.
 func (m *convertedResponseModelTracker) Model() string {
 	if m == nil {
 		return ""
@@ -1201,8 +1282,9 @@ func (m *convertedResponseModelTracker) Model() string {
 	return m.nonTerminal
 }
 
-// buildConvertedScanner creates an SSE line scanner using custom when non-nil
-// or a 2 MiB default scanner otherwise.
+// buildConvertedScanner constructs an SSE line scanner using custom when
+// non-nil. When custom is nil, it returns NewCompatSSEScanner with a 2 MiB
+// maximum line size while leaving reader closure to the caller.
 func buildConvertedScanner(r io.Reader, custom func(io.Reader) *bufio.Scanner) *bufio.Scanner {
 	if custom != nil {
 		return custom(r)
@@ -1211,7 +1293,9 @@ func buildConvertedScanner(r io.Reader, custom func(io.Reader) *bufio.Scanner) *
 	return NewCompatSSEScanner(r, 2*1024*1024)
 }
 
-// readConvertedStreamInterval evaluates getter when non-nil and returns zero otherwise.
+// readConvertedStreamInterval evaluates getter when non-nil to obtain the
+// per-attempt upstream read-idle timeout. Nil getters return zero, disabling
+// background interval timers and producer goroutines in stream readers.
 func readConvertedStreamInterval(getter func() time.Duration) time.Duration {
 	if getter != nil {
 		return getter()
@@ -1219,7 +1303,9 @@ func readConvertedStreamInterval(getter func() time.Duration) time.Duration {
 	return 0
 }
 
-// restoreConvertedToolNames runs restorer when non-nil and returns payload unchanged otherwise.
+// restoreConvertedToolNames applies restorer when non-nil to reverse Codex
+// OAuth tool aliases on raw SSE payloads before event decoding. Nil restorers
+// return payload unchanged without allocating a duplicate byte slice.
 func restoreConvertedToolNames(payload []byte, restorer func([]byte) []byte) []byte {
 	if restorer != nil {
 		return restorer(payload)
@@ -1228,7 +1314,8 @@ func restoreConvertedToolNames(payload []byte, restorer func([]byte) []byte) []b
 }
 
 // observeConvertedRawPayload notifies both the attempt-local model tracker and
-// any caller-supplied raw payload observer before protocol conversion runs.
+// any caller-supplied raw payload observer before protocol conversion runs. Nil
+// observers are skipped after tracker updates complete.
 func observeConvertedRawPayload(
 	rawPayload []byte,
 	rawEventType string,
@@ -1241,8 +1328,9 @@ func observeConvertedRawPayload(
 	}
 }
 
-// readConvertedServiceTier prefers the request-context getter when non-empty
-// and falls back to the stream summary tier otherwise.
+// readConvertedServiceTier prefers a trimmed non-empty request-context tier
+// from getter and falls back to the trimmed stream summary tier otherwise. Nil
+// getters return the trimmed fallback string directly.
 func readConvertedServiceTier(getter func() string, fallback string) string {
 	if getter != nil {
 		if tier := strings.TrimSpace(getter()); tier != "" {
@@ -1252,8 +1340,9 @@ func readConvertedServiceTier(getter func() string, fallback string) string {
 	return strings.TrimSpace(fallback)
 }
 
-// truncateConvertedUTF8 delegates to custom when non-nil or truncates s at a
-// valid UTF-8 rune boundary no longer than maxBytes.
+// truncateConvertedUTF8 delegates diagnostic truncation to custom when non-nil.
+// When custom is nil, non-positive limits or short strings return s unchanged,
+// while longer inputs back up to a valid UTF-8 rune start at or below maxBytes.
 func truncateConvertedUTF8(s string, maxBytes int, custom func(string, int) string) string {
 	if custom != nil {
 		return custom(s, maxBytes)
@@ -1267,8 +1356,9 @@ func truncateConvertedUTF8(s string, maxBytes int, custom func(string, int) stri
 	return s[:maxBytes]
 }
 
-// defaultConvertedErrorType returns configured when non-empty or "api_error"
-// as a neutral fallback category.
+// defaultConvertedErrorType returns trimmed configured when non-empty for
+// client error envelopes. Blank configured values fall back to "api_error" so
+// downstream error frames always carry a non-empty category.
 func defaultConvertedErrorType(configured string, _ convert.RequestInfo) string {
 	if strings.TrimSpace(configured) != "" {
 		return strings.TrimSpace(configured)
@@ -1276,8 +1366,9 @@ func defaultConvertedErrorType(configured string, _ convert.RequestInfo) string 
 	return "api_error"
 }
 
-// writeConvertedUnstartedError invokes options.WriteError when configured or
-// writes a minimal JSON error envelope onto c otherwise.
+// writeConvertedUnstartedError delegates unstarted error presentation to
+// options.WriteError when configured. When WriteError is nil, non-nil writers
+// receive a fallback JSON error envelope carrying status, errType, errCode, and message.
 func writeConvertedUnstartedError(
 	c *upstream.OutputContext,
 	options ConvertedResponseOptions,
@@ -1308,8 +1399,9 @@ func writeConvertedUnstartedError(
 	})
 }
 
-// logExchangeLossesDebug emits a debug log entry with the total conversion loss
-// count recorded on exchange when losses are non-empty.
+// logExchangeLossesDebug emits a debug log entry recording the total conversion
+// loss count accumulated on exchange for requestID. Nil exchanges and
+// zero-loss conversions skip debug logging without allocating slices.
 func logExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 	if exchange == nil {
 		return

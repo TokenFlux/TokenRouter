@@ -1889,6 +1889,7 @@ func truncateForDiag(s string, maxBytes int) string {
 func describeLegacyClientLabFailureReason(route, scenario string, rules []string) string {
 	codexTextRules := []string{
 		"MSG-MAX-TOKENS",
+		"MSG-THINKING",
 		ruleT6ClientExitNonZero,
 		ruleT6ClientErrorEvent,
 		ruleT6MissingExpectedText,
@@ -1896,6 +1897,7 @@ func describeLegacyClientLabFailureReason(route, scenario string, rules []string
 	}
 	codexToolRules := []string{
 		"MSG-MAX-TOKENS",
+		"MSG-THINKING",
 		ruleT6ClientExitNonZero,
 		ruleT6ClientErrorEvent,
 		ruleT6MissingExpectedText,
@@ -1905,10 +1907,10 @@ func describeLegacyClientLabFailureReason(route, scenario string, rules []string
 		ruleT6UsageSettlementMismatch,
 	}
 	if route == "codex_via_anthropic" && scenario == clientLabScenarioText && slices.Equal(rules, codexTextRules) {
-		return "ResponsesToAnthropicRequest treats reasoning.effort \"none\" from Codex CLI as unrecognized high-effort thinking with budget_tokens 10240 above default max_tokens 8192."
+		return "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
 	}
 	if route == "codex_via_anthropic" && scenario == clientLabScenarioTool && slices.Equal(rules, codexToolRules) {
-		return "ResponsesToAnthropicRequest treats reasoning.effort \"none\" from Codex CLI as unrecognized high-effort thinking with budget_tokens 10240 above default max_tokens 8192."
+		return "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
 	}
 	return ""
 }

@@ -83,14 +83,16 @@ func CompatPreviousResponseUnsupported(statusCode int, upstreamMsg string, upstr
 
 // ApplyAnthropicCompatFullReplayGuardBytes trims raw Anthropic Messages history
 // to a recent message suffix while keeping paired tool blocks intact and
-// preserving unmodeled JSON fields on retained messages.
+// preserving unmodeled JSON fields. Short or malformed histories return body
+// unchanged with false.
 func ApplyAnthropicCompatFullReplayGuardBytes(body []byte) ([]byte, int, bool) {
 	return protocolanthropic.ApplyAnthropicCompatFullReplayGuardBytes(body)
 }
 
 // TrimCompatResponsesInputToLatestTurnBytes trims raw Responses input arrays to
 // the latest continuation turn and its paired function calls without dropping
-// unmodeled item fields or structured tool outputs.
+// unmodeled item fields or structured tool outputs. Unchanged or unreadable
+// inputs return body verbatim with false.
 func TrimCompatResponsesInputToLatestTurnBytes(body []byte) ([]byte, bool) {
 	return protocolopenai.TrimCompatResponsesInputToLatestTurnBytes(body)
 }

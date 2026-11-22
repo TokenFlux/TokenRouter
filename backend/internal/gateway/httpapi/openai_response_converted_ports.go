@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -30,7 +33,8 @@ type openAIConvertedResponsesAdapter struct {
 }
 
 // newConvertedResponsesAdapter constructs an attempt-scoped adapter that routes
-// RunMessages and RunChat into RunConvertedResponses when s.UseIRConversion is true.
+// RunMessages and RunChat into RunConvertedResponses when s.UseIRConversion is
+// true. Nil executors produce a disabled adapter that leaves legacy paths active.
 func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -49,7 +53,9 @@ func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 	}
 }
 
-// IRConvertedPorts returns p and true when UseIRConversion is active on the executor.
+// IRConvertedPorts returns p and true when UseIRConversion is enabled on the
+// owning executor. Nil or disabled adapters return nil and false so RunMessages
+// and RunChat continue on their legacy execution paths.
 func (p *openAIConvertedResponsesAdapter) IRConvertedPorts() (openaiexecution.ConvertedResponsesPorts, bool) {
 	if p == nil || !p.enabled {
 		return nil, false
@@ -57,17 +63,22 @@ func (p *openAIConvertedResponsesAdapter) IRConvertedPorts() (openaiexecution.Co
 	return p, true
 }
 
-// PrepareMessages resolves the selected provider and route for Messages attempts.
+// PrepareMessages resolves the selected attempt provider, resets request
+// observations, and returns its Messages capability profile and dispatch target.
+// Identity or route lookup errors abort execution before parsing client bytes.
 func (p *openAIConvertedResponsesAdapter) PrepareMessages(ctx context.Context) (openaiexecution.MessagesProfile, openaiexecution.Dispatch, error) {
 	return p.Prepare(ctx)
 }
 
-// DispatchMessages delegates non-Responses Messages routes to NativeMessages or MessagesViaRawChat.
+// DispatchMessages delegates non-Responses Messages routes to NativeMessages or
+// MessagesViaRawChat using the active attempt state and TLS routing matches.
 func (p *openAIConvertedResponsesAdapter) DispatchMessages(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*openaiexecution.Result, error) {
 	return p.Dispatch(ctx, route, body, key, model)
 }
 
-// SourceError commits response state and writes a local error in source's wire format.
+// SourceError marks response commitment on p.c and writes a local error in
+// source's client protocol envelope. Anthropic Messages sources emit Anthropic
+// JSON or SSE errors, while other sources emit OpenAI rejections.
 func (p *openAIConvertedResponsesAdapter) SourceError(source protocol.ProtocolID, status int, kind, message string) {
 	if source == protocol.ProtocolAnthropicMessages {
 		p.Error(status, kind, message)
@@ -76,8 +87,10 @@ func (p *openAIConvertedResponsesAdapter) SourceError(source protocol.ProtocolID
 	p.ChatError(status, kind, message)
 }
 
-// ResolveResponsesDialect resolves model attributes from raw request bytes and
-// builds the target convert.Dialect for OpenAI Responses execution.
+// ResolveResponsesDialect resolves model catalog attributes from raw request
+// bytes and builds the target convert.Dialect for OpenAI Responses execution.
+// Successful attribute lookup updates p.provider.Capabilities on the attempt,
+// and missing HTTP requests fall back to context.Background().
 func (p *openAIConvertedResponsesAdapter) ResolveResponsesDialect(model string, body []byte) (convert.Dialect, error) {
 	ctx := context.Background()
 	if p.c != nil && p.c.Request != nil {
@@ -90,19 +103,33 @@ func (p *openAIConvertedResponsesAdapter) ResolveResponsesDialect(model string, 
 	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIResponses), nil
 }
 
-// ConversionRuntime returns the default wall-clock and crypto/rand ID runtime.
+// ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
+// used by convert.Exchange.
 func (p *openAIConvertedResponsesAdapter) ConversionRuntime() convert.Runtime {
 	return convert.DefaultRuntime()
 }
 
-// ConvertCursorResponsesToChat converts an input-shaped Cursor Chat request
-// into Chat Completions JSON bytes via convert.NewExchange without legacy bridges.
+// ConvertCursorResponsesToChat resolves target Chat Completions model rules for
+// body's mapped model and converts an input-shaped Cursor Chat request into
+// Chat Completions JSON bytes via convert.NewExchange. Capability or syntax
+// errors return before delegating to the target route.
 func (p *openAIConvertedResponsesAdapter) ConvertCursorResponsesToChat(body []byte) ([]byte, error) {
 	ctx := context.Background()
 	if p.c != nil && p.c.Request != nil {
 		ctx = p.c.Request.Context()
 	}
-	dialect := gatewayprovider.ConversionDialect(ctx, p.provider, modelrules.Resolution{}, protocol.ProtocolOpenAIChatCompletions)
+	reqModel := extractCursorRequestModelBytes(body)
+	targetModel := reqModel
+	if p.provider != nil && reqModel != "" {
+		if mapped := p.UpstreamModel(p.BillingModel(reqModel, "")); mapped != "" {
+			targetModel = mapped
+		}
+	}
+	res, err := p.modelResolutionFromBytes(ctx, targetModel, body, "openai_chat_completions")
+	if err != nil {
+		return nil, err
+	}
+	dialect := gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIChatCompletions)
 	ex, err := convert.NewExchange(body, convert.Options{
 		Route: convert.Route{
 			Client:   protocol.ProtocolOpenAIChatCompletions,
@@ -117,7 +144,8 @@ func (p *openAIConvertedResponsesAdapter) ConvertCursorResponsesToChat(body []by
 	return ex.UpstreamRequest()
 }
 
-// MessagesEffortValue reconciles explicit Anthropic max effort against resolved catalog support.
+// MessagesEffortValue reconciles explicit Anthropic max effort against the
+// resolved catalog attributes on p.provider.
 func (p *openAIConvertedResponsesAdapter) MessagesEffortValue(clientEffort, model, convertedEffort string) string {
 	return gatewayprovider.OpenAICompatAnthropicReasoningEffortValue(
 		clientEffort,
@@ -127,7 +155,9 @@ func (p *openAIConvertedResponsesAdapter) MessagesEffortValue(clientEffort, mode
 	)
 }
 
-// SourceErrorResponse formats upstream HTTP >= 400 errors in source's client envelope.
+// SourceErrorResponse formats upstream HTTP >= 400 rejections in source's
+// client envelope using the replayable error body installed on r. Callers
+// retain ownership of closing r.Body after handling returns.
 func (p *openAIConvertedResponsesAdapter) SourceErrorResponse(source protocol.ProtocolID, r *http.Response, model string) (*openaiexecution.Result, error) {
 	if source == protocol.ProtocolAnthropicMessages {
 		return p.ErrorResponse(r, model)
@@ -135,7 +165,9 @@ func (p *openAIConvertedResponsesAdapter) SourceErrorResponse(source protocol.Pr
 	return p.ChatErrorResponse(r, model)
 }
 
-// ConvertedResponseOptions builds merged reader callbacks for ReadConvertedStreaming and ReadConvertedBuffered.
+// ConvertedResponseOptions builds merged reader callbacks for
+// ReadConvertedStreaming and ReadConvertedBuffered on the active HTTP attempt.
+// Callers keep the HTTP context and response alive until reading finishes.
 func (p *openAIConvertedResponsesAdapter) ConvertedResponseOptions(
 	r *http.Response,
 	source protocol.ProtocolID,
@@ -147,6 +179,8 @@ func (p *openAIConvertedResponsesAdapter) ConvertedResponseOptions(
 
 // modelResolutionFromBytes resolves model catalog attributes for model and
 // adjusts them directly against raw request bytes without struct re-marshaling.
+// When p.provider is non-nil, successful base resolution publishes the base
+// Resolution pointer onto p.provider.Capabilities before request-state adjustment.
 func (p *openAIMessagesExecutionAdapter) modelResolutionFromBytes(
 	ctx context.Context,
 	model string,
@@ -161,4 +195,34 @@ func (p *openAIMessagesExecutionAdapter) modelResolutionFromBytes(
 		p.provider.Capabilities = &result
 	}
 	return result.ForRequest(gatewayprovider.ModelRequestState(body)), nil
+}
+
+// extractCursorRequestModelBytes reads the top-level string model field from
+// raw JSON bytes via jsontext while permitting invalid UTF-8 in sibling fields.
+// Empty slices, non-object payloads, or malformed tokens return an empty string.
+func extractCursorRequestModelBytes(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+	var model string
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		k := kTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		if k == "model" {
+			_ = jsonv2.Unmarshal(val, &model, jsontext.AllowInvalidUTF8(true))
+		}
+	}
+	return model
 }

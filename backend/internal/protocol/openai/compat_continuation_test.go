@@ -72,8 +72,6 @@ func TestInsertResponsesLeadingDeveloperGuardBytes_InsertsAfterLeadingDevelopers
 	inserted, ok := InsertResponsesLeadingDeveloperGuardBytes(raw, "<guard>\nrules\n</guard>", "<guard>", "<legacy-guard>")
 	require.True(t, ok)
 	insertedStr := string(inserted)
-	devIdx := len(insertedStr) - len(insertedStr[0:])
-	_ = devIdx
 	require.Regexp(t, `"lead-dev".*"<guard>\\nrules\\n</guard>".*"hello"`, insertedStr)
 	require.Contains(t, insertedStr, `"custom_id":9007199254740993`)
 

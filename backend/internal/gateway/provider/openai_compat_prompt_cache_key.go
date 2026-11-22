@@ -323,8 +323,9 @@ func DeriveCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
 }
 
 // DeriveAnthropicCompatPromptCacheKeyBytes derives an Anthropic compatibility
-// cache key from raw JSON bytes, preferring explicit ephemeral text anchors
-// before falling back to opening content and configuration seeds.
+// cache key from raw JSON bytes without unmarshaling into subset structs.
+// Explicit ephemeral text anchors take precedence over opening-content seeds,
+// while empty or non-object bodies return an empty string.
 func DeriveAnthropicCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
 	if len(body) == 0 {
 		return ""
@@ -493,7 +494,8 @@ func DeriveAnthropicCacheControlPromptCacheKeyBytes(body []byte) string {
 }
 
 // canonicalCompatSeedValue canonicalizes raw JSON value bytes via jsontext so
-// whitespace and object-member order normalize without float64 rounding.
+// whitespace and object-member order normalize without float64 rounding. Empty
+// inputs return "", and malformed tokens fall back to their original raw string.
 func canonicalCompatSeedValue(raw jsontext.Value) string {
 	if len(raw) == 0 {
 		return ""
@@ -508,7 +510,8 @@ func canonicalCompatSeedValue(raw jsontext.Value) string {
 }
 
 // compatRawArrayNonEmpty reports whether raw is a valid JSON array containing at
-// least one element.
+// least one element under permissive UTF-8 scanning. Empty byte slices,
+// non-array tokens, and syntax errors return false without panicking.
 func compatRawArrayNonEmpty(raw jsontext.Value) bool {
 	if len(raw) == 0 {
 		return false
@@ -521,8 +524,9 @@ func compatRawArrayNonEmpty(raw jsontext.Value) bool {
 	return dec.PeekKind() != ']'
 }
 
-// extractCompatMessageRoleAndContent extracts the string role and raw content
-// value from one Chat or Anthropic message JSON object.
+// extractCompatMessageRoleAndContent extracts the string role and cloned raw
+// content value from one Chat or Anthropic message JSON object. Non-object or
+// malformed message tokens return an empty role and nil content slice.
 func extractCompatMessageRoleAndContent(rawMsg jsontext.Value) (string, jsontext.Value) {
 	dec := jsontext.NewDecoder(bytes.NewReader(rawMsg), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -552,7 +556,8 @@ func extractCompatMessageRoleAndContent(rawMsg jsontext.Value) (string, jsontext
 }
 
 // collectEphemeralTextAnchors extracts trimmed non-empty text strings from raw
-// content-block arrays whose blocks carry type=="text" and ephemeral cache_control.
+// content-block arrays whose blocks carry type=="text" and ephemeral
+// cache_control. Empty, non-array, or malformed block arrays return nil.
 func collectEphemeralTextAnchors(rawBlocks jsontext.Value) []string {
 	if len(rawBlocks) == 0 {
 		return nil
@@ -576,7 +581,8 @@ func collectEphemeralTextAnchors(rawBlocks jsontext.Value) []string {
 }
 
 // inspectEphemeralTextBlock checks one content block object for type=="text",
-// cache_control.type=="ephemeral", and non-blank text, returning the trimmed text.
+// cache_control.type=="ephemeral", and non-blank text, returning the trimmed
+// text and true. Other block shapes or malformed objects return "" and false.
 func inspectEphemeralTextBlock(rawBlock jsontext.Value) (string, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(rawBlock), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()

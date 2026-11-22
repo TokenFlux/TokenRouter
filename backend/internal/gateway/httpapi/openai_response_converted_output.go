@@ -39,8 +39,14 @@ import (
 // duplicate fallback error envelopes.
 
 // convertedStreamFailure classifies a Responses stream failure event for any
-// inbound client protocol, permitting provider failover only before client
-// content starts and applying custom presentation rules afterward.
+// inbound client protocol by combining provider health policy with event-level
+// failover predicates. Provider switching is permitted only before client
+// content starts so partial downstream streams never interleave two providers.
+//
+// Once failover is declined or output has begun, Ops records the sanitized
+// failure and custom error presentation rules apply unless health policy
+// selected a generic internal error. Matching rules mark the response committed
+// and return the client status, type, code, and message for terminal delivery.
 func (p *OpenAIResponseOutput) convertedStreamFailure(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -96,8 +102,11 @@ func (p *OpenAIResponseOutput) convertedStreamFailure(
 	}
 }
 
-// ConvertedOptions builds client-protocol-aware reader callbacks for
-// ReadConvertedStreaming and ReadConvertedBuffered on one HTTP attempt.
+// ConvertedOptions binds client-protocol-aware reader, observation, failure,
+// and untimed terminal SSE callbacks to one live HTTP attempt for
+// ReadConvertedStreaming and ReadConvertedBuffered. Callers keep c, provider,
+// and resp alive until the reader returns and retain ownership of closing
+// resp.Body afterward.
 func (p *OpenAIResponseOutput) ConvertedOptions(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -148,6 +157,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 		RequestBodyLen:       requestBodyLen,
 		CodexFailureTerminal: provider != nil && provider.View().IsOpenAIOAuthLike(),
 		NativeOpenAI:         provider != nil && provider.Record.Platform == capability.PlatformOpenAI && source != protocol.ProtocolOpenAIChatCompletions,
+		AppendDoneOnCyber:    source == protocol.ProtocolOpenAIChatCompletions,
 		DefaultErrorType:     defaultErrType,
 		Scanner:              func(r io.Reader) *bufio.Scanner { return p.Scanner(r) },
 		StreamInterval: func() time.Duration {
@@ -259,7 +269,9 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 	return opts
 }
 
-// firstNonBlankModel returns primary when non-blank or fallback otherwise.
+// firstNonBlankModel returns trimmed primary when non-blank and falls back to
+// fallback otherwise. Blank primary strings therefore reuse request-context
+// model labels when synthesizing Responses failure events.
 func firstNonBlankModel(primary, fallback string) string {
 	if strings.TrimSpace(primary) != "" {
 		return strings.TrimSpace(primary)

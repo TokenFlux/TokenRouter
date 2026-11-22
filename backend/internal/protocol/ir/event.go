@@ -81,8 +81,9 @@ func (d *Delta) Clone() *Delta {
 	return &cp
 }
 
-// Error returns e's human-readable Message so *StreamError satisfies error when
-// passed to Stream.Close, returning an empty string for nil receivers.
+// Error returns e's human-readable Message string so *StreamError satisfies
+// the standard error interface when passed as a cause to Stream.Close. Nil
+// receivers safely return an empty string without panicking.
 func (e *StreamError) Error() string {
 	if e == nil {
 		return ""

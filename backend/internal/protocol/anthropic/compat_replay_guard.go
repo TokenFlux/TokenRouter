@@ -128,8 +128,9 @@ func readAnthropicTopLevelMembers(body []byte) ([]rawAnthropicObjectMember, int,
 	return members, messagesIdx, true
 }
 
-// readAnthropicRawJSONArray splits a raw JSON array value into cloned element
-// slices. Non-array values or malformed element tokens return false.
+// readAnthropicRawJSONArray splits a raw JSON array value into independent
+// cloned element slices while permitting invalid UTF-8 bytes. Non-array JSON
+// values or malformed element tokens return nil and false.
 func readAnthropicRawJSONArray(raw jsontext.Value) ([]jsontext.Value, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -292,8 +293,9 @@ func extractAnthropicRawBlockToolFields(rawBlock jsontext.Value) (string, string
 	return blockType, id, toolUseID
 }
 
-// encodeAnthropicRawJSONArray serializes a slice of raw JSON values as a compact
-// JSON array while allowing invalid UTF-8 bytes inside retained elements.
+// encodeAnthropicRawJSONArray serializes a slice of raw JSON values as a
+// compact JSON array while allowing invalid UTF-8 bytes inside retained
+// elements. Token encoding errors return nil alongside the underlying error.
 func encodeAnthropicRawJSONArray(items []jsontext.Value) (jsontext.Value, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
@@ -311,8 +313,9 @@ func encodeAnthropicRawJSONArray(items []jsontext.Value) (jsontext.Value, error)
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// encodeAnthropicTopLevelMembers serializes ordered raw JSON object members into
-// compact object bytes without re-decoding member values.
+// encodeAnthropicTopLevelMembers serializes ordered raw JSON object members
+// into compact object bytes without re-decoding member values. Encoding errors
+// return nil alongside the failing jsontext write error.
 func encodeAnthropicTopLevelMembers(members []rawAnthropicObjectMember) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))

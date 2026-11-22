@@ -59,9 +59,10 @@ func TestAnthropicPromptCacheConcurrentBindings(t *testing.T) {
 	}
 }
 
-// TestBuildAnthropicDigestChainBytesAndMetadataKeyParity compares byte-streamed
-// digest chains and metadata prompt cache keys against legacy struct helpers
-// across spaced JSON, null system fields, large integers, and invalid inputs.
+// TestBuildAnthropicDigestChainBytesAndMetadataKeyParity feeds spaced JSON,
+// null system fields, 64-bit integers, and malformed payloads into the raw-byte
+// prompt-cache helpers. Valid inputs match the legacy struct helpers exactly,
+// while nil, invalid JSON, and session-free metadata return empty strings.
 func TestBuildAnthropicDigestChainBytesAndMetadataKeyParity(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-4-5",
