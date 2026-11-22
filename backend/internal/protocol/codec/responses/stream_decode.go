@@ -1243,7 +1243,14 @@ func (d *StreamDecoder) completeCallSlot(
 		endPart.Call.Arguments = finalArgs
 	}
 
-	if slot.itemType != "custom_tool_call" && strings.TrimSpace(finalArgs) != "" && !isValidSingleJSON([]byte(finalArgs)) {
+	invalidArgs := false
+	switch slot.itemType {
+	case "tool_search_call":
+		invalidArgs = strings.TrimSpace(finalArgs) != "" && !isValidSingleJSONObject([]byte(finalArgs))
+	case "function_call":
+		invalidArgs = strings.TrimSpace(finalArgs) != "" && !isValidSingleJSON([]byte(finalArgs))
+	}
+	if invalidArgs {
 		endPart.Call.Incomplete = true
 		d.invalidToolArgsErr = &ir.StreamError{
 			Type:    "invalid_response_error",
@@ -1442,7 +1449,14 @@ func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 		case "function_call", "custom_tool_call", "tool_search_call":
 			args := slot.emittedBuf.String()
 			incomplete := abnormal
-			if !incomplete && slot.itemType != "custom_tool_call" && strings.TrimSpace(args) != "" && !isValidSingleJSON([]byte(args)) {
+			invalidArgs := false
+			switch slot.itemType {
+			case "tool_search_call":
+				invalidArgs = strings.TrimSpace(args) != "" && !isValidSingleJSONObject([]byte(args))
+			case "function_call":
+				invalidArgs = strings.TrimSpace(args) != "" && !isValidSingleJSON([]byte(args))
+			}
+			if !incomplete && invalidArgs {
 				incomplete = true
 				d.invalidToolArgsErr = &ir.StreamError{
 					Type:    "invalid_response_error",

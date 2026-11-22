@@ -189,6 +189,8 @@ func FuzzRequestDecode(f *testing.F) {
 	f.Add([]byte(`{"model":"0","input":[{"type":"reasoning","encrypted_content":"trc1:plain:eyJ0Ijoi0CJ9"}]}`))
 	f.Add([]byte(`{"model":"0","input":[{"type":"function_call","name":"0"},{"type":"function_call_output"}]}`))
 	f.Add([]byte("{\"model\":\"0\",\"input\":\"\xff\"}"))
+	f.Add([]byte(`{"model":"0","tools":[{"type":"namespace","name":"0"},{"type":"namespace","name":"1","tools":[{"name":"0"}]}],"input":[]}`))
+	f.Add([]byte(`{"model":"0","input":[{"type":"tool_search_call","call_id":"c1","arguments":"\"\""},{"type":"tool_search_output","call_id":"c1","output":"[]"}]}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		dec1, err := DecodeRequest(data)

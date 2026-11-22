@@ -551,6 +551,13 @@ func isValidSingleJSON(raw []byte) bool {
 	return err == io.EOF
 }
 
+// isValidSingleJSONObject reports whether raw encodes one syntactically valid
+// JSON object beginning with '{' and containing no duplicate object keys.
+func isValidSingleJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{' && isValidSingleJSON(trimmed)
+}
+
 // compactRawJSON normalizes raw JSON bytes through json/v2's value encoder
 // without reparsing numbers or reordering object keys. Whitespace-only inputs
 // return nil, while valid values return an owned compacted slice that stays

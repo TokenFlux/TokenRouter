@@ -272,11 +272,11 @@ func encodeResponsesTextConfig(out *ir.OutputFormat, losses *[]ir.Loss) (*wireTe
 //
 // When dialect supports ToolSupportNamespace, contiguous runs of tools sharing a
 // non-empty Namespace re-wrap inside their corresponding namespace declaration
-// object, and any remaining empty namespaces append afterward for lossless Law Q2
-// round-tripping. Restricted dialects flatten namespaced identifiers into 64-byte
-// function names, wrap custom tools in single-field string schemas, lower
-// tool_search declarations into functions, and omit unsupported hosted tools
-// with explicit ir.Loss entries.
+// object while flushing any preceding empty namespaces in declaration order for
+// lossless Law Q2 round-tripping. Restricted dialects flatten namespaced
+// identifiers into 64-byte function names, wrap custom tools in single-field
+// string schemas, lower tool_search declarations into functions, and omit
+// unsupported hosted tools with explicit ir.Loss entries.
 func encodeResponsesTools(
 	tools []ir.Tool,
 	namespaces []ir.Namespace,
@@ -289,24 +289,56 @@ func encodeResponsesTools(
 		return nil, nil
 	}
 
+	var out []jsontext.Value
 	usedNS := make([]bool, len(namespaces))
-	claimNamespace := func(name string) (ir.Namespace, bool) {
+	emitEmptyNamespace := func(ns ir.Namespace) error {
+		if ns.Cache != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: ""})
+		}
+		nsUnk := restoreOrDropExtra(ns.Extra, "", losses)
+		wrapped, err := marshalDeterministic(wireNamespaceTool{
+			Type:         "namespace",
+			Name:         ns.Name,
+			Description:  ns.Description,
+			DeferLoading: ns.DeferLoading,
+			Tools:        []jsontext.Value{},
+			Unknown:      nsUnk,
+		})
+		if err != nil {
+			return err
+		}
+		out = append(out, jsontext.Value(wrapped))
+		return nil
+	}
+	claimNamespace := func(name string) (ir.Namespace, error) {
 		for idx, ns := range namespaces {
 			if !usedNS[idx] && ns.Name == name {
+				// Emit preceding unclaimed empty namespaces before ns so decoded
+				// Namespaces slice order stays invariant under Law Q2 round trips.
+				for prev := range idx {
+					if !usedNS[prev] {
+						usedNS[prev] = true
+						if err := emitEmptyNamespace(namespaces[prev]); err != nil {
+							return ir.Namespace{}, err
+						}
+					}
+				}
 				usedNS[idx] = true
-				return ns, true
+				return ns, nil
 			}
 		}
-		return ir.Namespace{Name: name}, false
+		return ir.Namespace{Name: name}, nil
 	}
 
-	var out []jsontext.Value
 	for i := 0; i < len(tools); {
 		t := tools[i]
 		if t.Namespace != "" && support.Has(ir.ToolSupportNamespace) &&
 			(t.Kind == ir.ToolFunction || (t.Kind == ir.ToolCustom && support.Has(ir.ToolSupportCustom))) {
 			nsName := t.Namespace
-			nsMeta, _ := claimNamespace(nsName)
+			nsMeta, err := claimNamespace(nsName)
+			if err != nil {
+				return nil, err
+			}
 			if nsMeta.Cache != nil {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: fmt.Sprintf("tools[%d]", i)})
 			}
@@ -362,19 +394,10 @@ func encodeResponsesTools(
 			if usedNS[idx] {
 				continue
 			}
-			nsUnk := restoreOrDropExtra(ns.Extra, "", losses)
-			wrapped, err := marshalDeterministic(wireNamespaceTool{
-				Type:         "namespace",
-				Name:         ns.Name,
-				Description:  ns.Description,
-				DeferLoading: ns.DeferLoading,
-				Tools:        []jsontext.Value{},
-				Unknown:      nsUnk,
-			})
-			if err != nil {
+			usedNS[idx] = true
+			if err := emitEmptyNamespace(ns); err != nil {
 				return nil, err
 			}
-			out = append(out, jsontext.Value(wrapped))
 		}
 	}
 

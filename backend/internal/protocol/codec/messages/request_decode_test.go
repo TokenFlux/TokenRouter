@@ -285,6 +285,7 @@ func FuzzRequestDecode(f *testing.F) {
 	f.Add([]byte(`{"model":"claude-opus-4-6","max_tokens":100,"thinking":{"type":"disabled"},"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`))
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"tools":[{"name":"fn_a","input_schema":{"type":"object"}},{"name":"fn_b","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"run"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn_a","input":{}},{"type":"tool_use","id":"t2","name":"fn_b","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"r2"},{"type":"tool_result","tool_use_id":"t1","content":"r1"}]}]}`))
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":1024,"display":"omitted"},"metadata":{"user_id":"u1","team":"core"},"output_config":{"effort":"medium","format":{"type":"json_schema","schema":{"type":"object"},"x_fmt":1},"x_oc":2},"tools":[{"name":"fn","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto","x_tc":3},"messages":[{"role":"user","content":"hi"}]}`))
+	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":" application/pdf ","data":"AAAA"},"x_doc":true},{"type":"0000","0000":"x"}]}]}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		req, err := DecodeRequest(data)

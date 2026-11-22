@@ -1457,8 +1457,8 @@ func decodeInputToolSearchCallItem(raw []byte, path string) (ir.Part, error) {
 }
 
 // decodeToolSearchArguments normalizes object-shaped or JSON-string arguments on
-// a request tool_search_call item into compacted JSON text. Absent, null, or
-// blank string inputs return "", whereas invalid JSON values return an error.
+// a request tool_search_call item into compacted JSON object text. Absent, null,
+// or blank string inputs return "", whereas non-object JSON values return an error.
 func decodeToolSearchArguments(raw jsontext.Value, path string) (string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -1473,13 +1473,13 @@ func decodeToolSearchArguments(raw jsontext.Value, path string) (string, error) 
 		if sTrim == "" {
 			return "", nil
 		}
-		if !isValidSingleJSON([]byte(sTrim)) {
-			return "", fmt.Errorf("decode %s: tool_search_call string arguments must be valid JSON", path)
+		if !isValidSingleJSONObject([]byte(sTrim)) {
+			return "", fmt.Errorf("decode %s: tool_search_call string arguments must be a JSON object", path)
 		}
 		return string(compactRawJSON(jsontext.Value(sTrim))), nil
 	}
-	if !isValidSingleJSON(trimmed) {
-		return "", fmt.Errorf("decode %s: invalid JSON arguments", path)
+	if !isValidSingleJSONObject(trimmed) {
+		return "", fmt.Errorf("decode %s: tool_search_call arguments must be a JSON object", path)
 	}
 	return string(compactRawJSON(trimmed)), nil
 }

@@ -149,6 +149,7 @@ func FuzzResponseDecode(f *testing.F) {
 	f.Add([]byte(`{"output":[{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"s"}],"content":[{"type":"reasoning_text","text":"c"}]}]}`))
 	f.Add([]byte(`{"output":[{"id":"m1","type":"message","text":"msg_lvl","content":[{"type":"output_text","text":"hi","refusal":"extra_ref"}]}]}`))
 	f.Add([]byte(`{"CreAteD_At":[],"usage":{}}`))
+	f.Add([]byte(`{"0000000000000":"","output":[{"type":"tool_search_call","arguments":"\"\""}]}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		resp, err := DecodeResponse(data)

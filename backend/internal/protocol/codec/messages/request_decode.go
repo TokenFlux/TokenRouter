@@ -818,14 +818,15 @@ func decodeMediaRequestBlock(trimmed []byte, modality ir.MediaType, allowOpaqueF
 	media.Type = modality
 	switch mb.Source.Type {
 	case "base64":
-		if strings.TrimSpace(mb.Source.MediaType) == "" {
+		mime := strings.TrimSpace(mb.Source.MediaType)
+		if mime == "" {
 			return ir.Part{}, false, fmt.Errorf("%s base64 source requires non-empty media_type", modality)
 		}
 		if mb.Source.Data == "" {
 			return ir.Part{}, false, fmt.Errorf("%s base64 source requires non-empty data", modality)
 		}
 		media.Source = ir.MediaSourceBase64
-		media.MIME = mb.Source.MediaType
+		media.MIME = mime
 		media.Data = mb.Source.Data
 
 	case "url":

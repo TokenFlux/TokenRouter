@@ -529,7 +529,8 @@ func decodeResponseCustomCallOutput(item wireResponseOutputItem, path string) (i
 
 // decodeResponseToolSearchCallOutput converts a response tool_search_call item
 // into an ir.PartToolCall. Absent, null, or blank arguments normalize to "{}"
-// when validJSON holds, whereas invalid JSON fragments return an error under requireValidJSON.
+// when validJSON holds, whereas non-object or truncated JSON payloads return an
+// error under requireValidJSON.
 func decodeResponseToolSearchCallOutput(item wireResponseOutputItem, requireValidJSON bool, path string) (ir.Part, error) {
 	unk := cloneValueMap(item.Unknown)
 	if item.Execution != "" && item.Execution != "client" {
@@ -539,8 +540,11 @@ func decodeResponseToolSearchCallOutput(item wireResponseOutputItem, requireVali
 	if err != nil {
 		return ir.Part{}, err
 	}
+	if validJSON && strings.TrimSpace(args) != "" && !isValidSingleJSONObject([]byte(args)) {
+		validJSON = false
+	}
 	if requireValidJSON && !validJSON {
-		return ir.Part{}, fmt.Errorf("decode %s.arguments: tool_search_call arguments are not valid single-value JSON", path)
+		return ir.Part{}, fmt.Errorf("decode %s.arguments: tool_search_call arguments must be a valid JSON object", path)
 	}
 	if validJSON {
 		if strings.TrimSpace(args) == "" {
@@ -828,7 +832,7 @@ func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path str
 			delete(cUnk, "execution")
 		}
 		argsRaw := jsontext.Value("{}")
-		if trimmed := strings.TrimSpace(call.Arguments); trimmed != "" && isValidSingleJSON([]byte(trimmed)) {
+		if trimmed := strings.TrimSpace(call.Arguments); trimmed != "" && isValidSingleJSONObject([]byte(trimmed)) {
 			argsRaw = compactRawJSON(jsontext.Value(trimmed))
 		}
 		raw, err := marshalDeterministic(wireResponseToolSearchCallWrite{
