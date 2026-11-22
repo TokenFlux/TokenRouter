@@ -59,6 +59,10 @@ type Options struct {
 	// policy.
 	AllowedHosts      []string // permitted upstream host patterns
 	AllowPrivateHosts bool     // private upstream host permission
+	// UseIRConversion enables protocol/convert and codec/generatecontent for
+	// Gemini and Antigravity cross-protocol conversion and count_tokens
+	// translation independently of Configured; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // Output supplies synchronous HTTP presentation and request-local Google

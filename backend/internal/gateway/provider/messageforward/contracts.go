@@ -49,6 +49,10 @@ type Options struct {
 	//
 	// upstream URL allowlist policy
 	URLValidation egress.ValidationOptions
+	// UseIRConversion enables protocol/convert for Messages cross-protocol
+	// conversion, Bedrock conversion, and native carrier replay independently of
+	// Configured; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // AttemptState keeps beta policy and response restoration data for one attempt.

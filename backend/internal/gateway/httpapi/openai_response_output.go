@@ -67,6 +67,10 @@ type OpenAIResponseOptions struct {
 	// ReadLimit bounds buffered upstream response bytes. Nonpositive limits use
 	// the shared 128 MiB reader default; callers keep positive limits below MaxInt64.
 	ReadLimit int64
+	// UseIRConversion selects protocol/convert response readers and native
+	// input_tokens carrier replay independently of Configured; production assembly
+	// leaves it false.
+	UseIRConversion bool
 }
 
 // OpenAIResponseOutput binds shared response services to synchronous HTTP

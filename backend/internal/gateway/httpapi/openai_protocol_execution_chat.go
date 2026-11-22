@@ -54,6 +54,10 @@ type OpenAITextExecutor struct {
 	// ResponseTTL supplies PromptCache.Bind expiry. Configure this callback before
 	// Messages execution can publish a new digest-chain cache binding.
 	ResponseTTL func() time.Duration
+	// UseIRConversion selects protocol/convert request preparation, response
+	// reading, and native carrier replay when true; production assembly leaves it
+	// false.
+	UseIRConversion bool
 }
 
 // Chat executes Chat Completions using the selected attempt provider and

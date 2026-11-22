@@ -137,6 +137,13 @@ func NewRuntime(dependencies Dependencies, options Options) *Runtime {
 	return &Runtime{dependencies: dependencies, options: options}
 }
 
+// UseIRConversion reports whether Messages conversion and native carrier replay
+// use protocol/convert. A nil runtime returns false so unconfigured callers
+// retain legacy conversion behavior.
+func (r *Runtime) UseIRConversion() bool {
+	return r != nil && r.options.UseIRConversion
+}
+
 // checkBeta stores a successful beta evaluation for this attempt and returns a
 // blocking error when policy rejects the request. A blocked evaluation leaves
 // the attempt state unchanged.

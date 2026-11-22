@@ -251,6 +251,9 @@ type PassthroughOptions struct {
 	WriteTimeout         time.Duration // initial synchronous write budget
 	IdleTimeout          time.Duration // initial upstream silence budget
 	InterTurnIdleTimeout time.Duration // initial client idle budget
+	// UseIRConversion enables protocol/convert native carrier replay on outbound
+	// response.create frames when true; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // PassthroughSession filters requests and matches observed relay turns to

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 )
 
 // TestNewOpenAIGatewayService_InitializesOpenAIWSResolver constructs a WS
@@ -20,4 +21,25 @@ func TestNewOpenAIGatewayService_InitializesOpenAIWSResolver(t *testing.T) {
 	decision := svc.Selection.ResolveTransport(nil)
 	require.Equal(t, egress.OpenAIUpstreamTransportHTTPSSE, decision.Transport)
 	require.Equal(t, "protocol_http", decision.Reason)
+}
+
+// TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion verifies that
+// per-turn Runtime parameter snapshots replace Options without clearing
+// UseIRConversion on the copied executor dependencies.
+func TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion(t *testing.T) {
+	defaults := gatewayws.DefaultParameters()
+	defaults.ReadTimeoutSeconds = 42
+	runtime := gatewayws.NewRuntime(defaults, nil, nil)
+
+	fixture := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}})
+	deps := fixture.OpenAIWSDependencies
+	deps.Runtime = runtime
+	deps.UseIRConversion = true
+
+	svc := NewOpenAIWebSocketExecutor(deps)
+	turn := svc.forTurn()
+	require.NotSame(t, svc, turn)
+	require.True(t, turn.UseIRConversion)
+	require.NotNil(t, turn.Options)
+	require.Equal(t, 42, turn.Options.ReadTimeoutSeconds)
 }

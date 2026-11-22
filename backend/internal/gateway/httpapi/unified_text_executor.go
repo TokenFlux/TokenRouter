@@ -64,6 +64,9 @@ type UnifiedTextExecutor struct {
 	// queue action.
 	MessageQueueMode string
 	MessageQueueWait time.Duration // native message queue wait budget
+	// UseIRConversion selects merged protocol/convert platform entry points for
+	// cross-protocol text attempts when true; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // EnforceClient installs the supplied execution context and checks

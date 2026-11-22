@@ -82,6 +82,9 @@ type ExecuteOptions struct {
 	// release function that Execute invokes on exit; a nil Enter callback skips
 	// activity registration.
 	Enter func() (func(), error) // attempt activity registrar
+	// UseIRConversion selects protocol/convert request decoding and response
+	// streaming when true; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // Executor converts client requests and coordinates upstream output with
@@ -95,6 +98,9 @@ type Executor struct {
 	// it before preparation and releases the returned activity registration when
 	// the attempt exits.
 	enter func() (func(), error) // attempt activity registrar
+	// useIRConversion retains the construction-time IR conversion wiring flag for
+	// request parsing and response streaming; false keeps legacy Qoder conversion.
+	useIRConversion bool
 }
 
 // TargetID returns the provider identifier carried by this attempt target.
@@ -112,10 +118,10 @@ func (t *Target) TargetID() int64 {
 // configuration paths to format the target safely.
 func (t *Target) String() string { return fmt.Sprintf("qoder target provider=%d", t.TargetID()) }
 
-// NewExecutor creates an executor with conversation storage and an execution
-// timeout. Nil storage allocates the default store, nonpositive timeout selects
-// QoderStreamTimeout, and the optional Enter callback is retained for attempt
-// activity registration.
+// NewExecutor creates an executor with conversation storage, an execution
+// timeout, and the configured IR conversion flag. Nil storage allocates the
+// default store, nonpositive timeout selects QoderStreamTimeout, and the
+// optional Enter callback is retained for attempt activity registration.
 func NewExecutor(options ExecuteOptions) *Executor {
 	if options.Conversations == nil {
 		options.Conversations = NewQoderConversationStore(QoderConversationTTL)
@@ -123,7 +129,14 @@ func NewExecutor(options ExecuteOptions) *Executor {
 	if options.Timeout <= 0 {
 		options.Timeout = QoderStreamTimeout
 	}
-	return &Executor{conversations: options.Conversations, timeout: options.Timeout, enter: options.Enter}
+	return &Executor{conversations: options.Conversations, timeout: options.Timeout, enter: options.Enter, useIRConversion: options.UseIRConversion}
+}
+
+// UseIRConversion reports whether this executor parses requests and writes
+// client responses through protocol/convert. A nil executor returns false so
+// unconfigured callers retain legacy Qoder conversion.
+func (e *Executor) UseIRConversion() bool {
+	return e != nil && e.useIRConversion
 }
 
 // PrepareConversation builds a payload and a conversation plan for one selected

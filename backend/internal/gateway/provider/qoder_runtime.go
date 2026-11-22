@@ -53,6 +53,9 @@ type QoderRuntimeOptions struct {
 	// Conversations can supply the app-owned conversation store. Nil selects a
 	// runtime-owned store with QoderConversationTTL when NewQoderRuntime constructs it.
 	Conversations *qoder.QoderConversationStore
+	// UseIRConversion enables protocol/convert and codec/qoderchat in the lazily
+	// constructed Qoder executor when true; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // QoderRuntime lazily owns a shared executor using its bound conversation
@@ -93,16 +96,25 @@ func (r *QoderRuntime) BindAttemptActivity(enter func() (func(), error)) {
 	r.enter = enter
 }
 
+// UseIRConversion reports whether this Qoder runtime configures its executor to
+// use protocol/convert. A nil runtime returns false so unconfigured callers
+// retain legacy Qoder conversion.
+func (r *QoderRuntime) UseIRConversion() bool {
+	return r != nil && r.options.UseIRConversion
+}
+
 // Executor lazily constructs and returns one Qoder executor under the runtime
-// mutex. It captures the conversation store and current activity callback at
-// first construction, so later bindings do not modify that executor.
+// mutex. It captures the conversation store, current activity callback, and
+// UseIRConversion setting at first construction, so later bindings do not
+// modify that executor.
 func (r *QoderRuntime) Executor() *qoder.Executor {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// Capture activity and conversation dependencies exactly when publishing this
-	// executor so every subsequent caller receives the same initialized execution owner.
+	// Capture activity, conversation, and conversion dependencies exactly when
+	// publishing this executor so every subsequent caller receives the same
+	// initialized execution owner.
 	if r.executor == nil {
-		r.executor = qoder.NewExecutor(qoder.ExecuteOptions{Conversations: r.conversations, Enter: r.enter})
+		r.executor = qoder.NewExecutor(qoder.ExecuteOptions{Conversations: r.conversations, Enter: r.enter, UseIRConversion: r.options.UseIRConversion})
 	}
 	return r.executor
 }

@@ -893,9 +893,9 @@ type labOptions struct {
 	Providers         []labProvider                                         // ordered provider candidates bound to the lab group
 	AllowedProtocols  []protocolcore.ProtocolID                             // optional group allowed_protocols override
 	ProtocolFallbacks map[protocolcore.ProtocolID][]protocolcore.ProtocolID // optional group protocol_fallbacks map
-	// UseIRConversion activates the IR conversion path on gateway executors once
-	// Stage 2+ wiring lands; Stage 0 rejects true with tb.Fatalf.
-	UseIRConversion     bool                               // enables Stage 2+ IR conversion path
+	// UseIRConversion enables protocol/convert across all assembled gateway
+	// executors and runtimes when true; omitting it keeps legacy conversion.
+	UseIRConversion     bool                               // enables IR conversion wiring across lab executors
 	MaxProviderSwitches int                                // optional failover provider switch cap
 	KeepaliveInterval   time.Duration                      // downstream SSE keepalive ping interval
 	StallTimeout        time.Duration                      // downstream SSE data idle timeout
@@ -927,6 +927,8 @@ type protocolLabRouter struct {
 	settlements    *protocolLabSettlementStore         // thread-safe captured billing command store
 	qoderClient    *protocolLabQoderClient             // Qoder stream client bound to lab pool
 	qoderTokens    *provideradapter.QoderTokenProvider // in-memory Qoder session cache
+	unified        *gatewayhttp.UnifiedTextExecutor    // assembled unified text executor
+	wsExecutor     *wshttp.OpenAIWebSocketExecutor     // assembled Responses WebSocket executor
 }
 
 // protocolLabTransport executes outbound upstream HTTP requests through a real
@@ -1217,7 +1219,10 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 			input.Source.Responses = &gatewayhttp.OpenAIResponsesExecutor{Requests: input.Source.Requests, Text: input.Source.Text, Lineage: &gatewayhttp.OpenAIEncryptedLineage{Store: session.NewOpenAIWSStateStore(input.Source.Cache, gatewayprovider.LogOpenAIWSModeInfo), TTL: func() time.Duration { return time.Hour }}}
 		}
 		if input.Source.WebSockets == nil {
-			input.Source.WebSockets = &wshttp.OpenAIWebSocketExecutor{OpenAIWSDependencies: wshttp.OpenAIWSDependencies{State: input.Source.Responses.Lineage.Store}}
+			input.Source.WebSockets = &wshttp.OpenAIWebSocketExecutor{OpenAIWSDependencies: wshttp.OpenAIWSDependencies{
+				State:           input.Source.Responses.Lineage.Store,
+				UseIRConversion: input.Source.Text != nil && input.Source.Text.UseIRConversion,
+			}}
 		}
 		responses, sockets, cache = input.Source.Responses, input.Source.WebSockets, input.Source.Cache
 		if input.Source.Planner != nil {
@@ -1258,7 +1263,10 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		// cross-platform executor is supplied, keeping ordinary OpenAI
 		// fixtures usable through unified text entry points.
 		if unified == nil {
-			unified = &gatewayhttp.UnifiedTextExecutor{OpenAI: responses}
+			unified = &gatewayhttp.UnifiedTextExecutor{
+				OpenAI:          responses,
+				UseIRConversion: responses != nil && responses.Text != nil && responses.Text.UseIRConversion,
+			}
 		}
 		bindings := provideOpenAIAttemptBindings(responses, input.Keys, resources(), cyber, input.Rules, input.Moderator, GatewayCompletionRecorders{OpenAI: recorder}, input.Worker, input.Availability, input.Choices, unified, input.Generic, input.Funding, nil, planner, cache)
 		return bindings, cyber, blocks
@@ -4912,15 +4920,12 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 // recording without PostgreSQL or Redis.
 //
 // Zero-valued labOptions fields default to all four text protocols, a 10s
-// keepalive interval, 5s stall and header timeouts, and max(len(Providers), 1)
-// failover switches, and background workers register tb.Cleanup hooks. Setting
-// opts.UseIRConversion to true fails immediately via tb.Fatalf in Stage 0
-// because gateway executor wiring for the IR engine lands in Stage 2.
+// keepalive interval, 5s stall and header timeouts, max(len(Providers), 1)
+// failover switches, and legacy conversion (UseIRConversion false), and
+// background workers register tb.Cleanup hooks. Setting opts.UseIRConversion
+// propagates that flag across all assembled gateway executors and runtimes.
 func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	tb.Helper()
-	if opts.UseIRConversion {
-		tb.Fatalf("newProtocolLabRouter: UseIRConversion requires Stage 2+ gateway executor wiring; Stage 0 runs legacy conversion only")
-	}
 
 	const (
 		groupID = int64(42)
@@ -5094,11 +5099,15 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		provideReasoningHistory(cache),
 		agentIdentity,
 	)
+	output.Options.UseIRConversion = opts.UseIRConversion
 	grokExecutor := provideGrokExecutor(cfg, credRuntime, transport, output, grokHealth, nil, readers, blocks, deferred, providerStore, activity, prices, connections)
+	grokExecutor.UseIRConversion = opts.UseIRConversion
 	text := openAITextExecution(cfg, providerStore, agentIdentity, credRuntime.Source, transport, nil, nil, readers, grokExecutor, output, provideAnthropicPromptCache(), compatChoices.OpenAIHTTPResponseStickyTTL, provideCompactExecutor(cfg))
+	text.UseIRConversion = opts.UseIRConversion
 	lineage := provideOpenAIEncryptedLineage(stateStore, compatChoices)
 	imagePolicy := provideOpenAIImageBridgePolicy(cfg)
 	sockets := provideOpenAIWebSockets(nil, cfg, connections, text, nil, compatChoices, lineage, imagePolicy, cache)
+	sockets.UseIRConversion = opts.UseIRConversion
 	responses := provideOpenAIResponses(text, compatChoices, lineage, imagePolicy)
 	source := &gatewayExecutionFixture{
 		Text:       text,
@@ -5129,6 +5138,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	msgOptions := messageExecutionOptions(cfg)
 	msgOptions.StreamInterval = stall
+	msgOptions.UseIRConversion = opts.UseIRConversion
 	messagesExec := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
 		Credentials:   &providercore.MessageCredentialSource{},
 		Transport:     transport,
@@ -5150,6 +5160,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	googleOpts := googleForwardOptions(cfg)
 	// Truncate stall to whole seconds for Google stream idle polling and clamp sub-second budgets to one second.
 	googleOpts.StreamInterval = max(int(stall/time.Second), 1)
+	googleOpts.UseIRConversion = opts.UseIRConversion
 	geminiRuntime := &googleforward.Gemini{
 		Attributes: readers.Attributes,
 		Options:    googleOpts,
@@ -5167,10 +5178,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	antigravityExec := buildProtocolLabAntigravityExecutor(providerStore, transport, health, readers, cache, googleOpts, dailyReset, activity)
 	qoderRuntime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
-		Attributes:    readers.Attributes,
-		Tokens:        qoderTokens,
-		Client:        qoderClient,
-		Conversations: qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
+		Attributes:      readers.Attributes,
+		Tokens:          qoderTokens,
+		Client:          qoderClient,
+		Conversations:   qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
+		UseIRConversion: opts.UseIRConversion,
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
@@ -5178,6 +5190,9 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		source.Responses, messagesExec, geminiExec, antigravityExec,
 		qoderRuntime, nil, nil, nil, cfg, prices,
 	)
+	unified.UseIRConversion = opts.UseIRConversion
+	lab.unified = unified
+	lab.wsExecutor = sockets
 
 	eligibility := newBillingEligibilityFixture(cfg)
 	tb.Cleanup(eligibility.Stop)

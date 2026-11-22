@@ -256,49 +256,27 @@ type clientObservedUsage struct {
 	output        int  // output tokens including reasoning
 }
 
-// labFatalRecorder intercepts tb.Fatal and tb.Fatalf calls in negative guard assertions.
-type labFatalRecorder struct {
-	testing.TB        // embedded test handle for Helper and unused methods
-	failed     bool   // whether Fatal or Fatalf was invoked
-	message    string // formatted fatal message
-}
-
-// Fatal records the joined failure arguments on r and unwinds the guarded call
-// frame by panicking with r. Callers recover r at their boundary so negative
-// guard tests can assert fatal messages without aborting the outer test.
-func (r *labFatalRecorder) Fatal(args ...any) {
-	r.failed = true
-	r.message = fmt.Sprint(args...)
-	panic(r)
-}
-
-// Fatalf records the formatted failure message on r and unwinds the guarded
-// call frame by panicking with r. Callers recover r at their boundary so
-// negative guard tests can assert fatal messages without aborting the outer test.
-func (r *labFatalRecorder) Fatalf(format string, args ...any) {
-	r.failed = true
-	r.message = fmt.Sprintf(format, args...)
-	panic(r)
-}
-
-// TestProtocolLabRouterEndpointsAndCache exercises newProtocolLabRouter's Stage
-// 0 guard, in-memory session and reasoning caches, group protocol_fallbacks
-// gating, and auxiliary endpoint wiring. It protects non-nil route registration
-// across models, count_tokens, input_tokens, Antigravity, and Qoder paths.
+// TestProtocolLabRouterEndpointsAndCache exercises newProtocolLabRouter's
+// UseIRConversion wiring propagation, in-memory session and reasoning caches,
+// group protocol_fallbacks gating, and auxiliary endpoint wiring. It protects
+// non-nil route registration across models, count_tokens, input_tokens,
+// Antigravity, and Qoder paths.
 func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
-	t.Run("UseIRConversion rejected in Stage 0", func(t *testing.T) {
-		rec := &labFatalRecorder{TB: t}
-		func() {
-			defer func() {
-				if p := recover(); p != nil && p != rec {
-					panic(p)
-				}
-			}()
-			_ = newProtocolLabRouter(rec, labOptions{UseIRConversion: true})
-		}()
-		require.True(t, rec.failed)
-		require.Contains(t, rec.message, "UseIRConversion")
-		require.Contains(t, rec.message, "Stage 2")
+	t.Run("UseIRConversion propagates across lab executors", func(t *testing.T) {
+		for _, enabled := range []bool{false, true} {
+			lab := newProtocolLabRouter(t, labOptions{UseIRConversion: enabled})
+			require.NotNil(t, lab.unified)
+			require.Equal(t, enabled, lab.unified.UseIRConversion)
+			require.Equal(t, enabled, lab.unified.OpenAI.Text.UseIRConversion)
+			require.Equal(t, enabled, lab.unified.OpenAI.Output.Options.UseIRConversion)
+			require.Equal(t, enabled, lab.unified.OpenAI.Grok.UseIRConversion)
+			require.Equal(t, enabled, lab.wsExecutor.UseIRConversion)
+			require.Equal(t, enabled, lab.unified.Anthropic.UseIRConversion())
+			require.Equal(t, enabled, lab.unified.Gemini.Runtime.Options.UseIRConversion)
+			require.Equal(t, enabled, lab.unified.Antigravity.Runtime.Options.UseIRConversion)
+			require.Equal(t, enabled, lab.unified.Qoder.UseIRConversion())
+			require.Equal(t, enabled, lab.unified.Qoder.Executor().UseIRConversion())
+		}
 	})
 
 	t.Run("in-memory GatewayCache and ReasoningContentCache", func(t *testing.T) {

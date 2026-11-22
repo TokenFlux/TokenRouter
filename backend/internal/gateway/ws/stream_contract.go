@@ -66,6 +66,9 @@ type StreamOptions struct {
 	// IngressSession applies the final replay budget and retained-history checks.
 	PreviousRecovery bool // missing continuation recovery permitted
 	Debug            bool // detailed turn diagnostics enabled
+	// UseIRConversion enables protocol/convert native carrier replay before pooled
+	// response.create frames are written upstream; production assembly leaves it false.
+	UseIRConversion bool
 }
 
 // StreamHooks observes upstream warnings while RelayTurn retains current
