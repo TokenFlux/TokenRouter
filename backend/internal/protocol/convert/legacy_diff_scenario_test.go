@@ -37,9 +37,9 @@ import (
 // accumulated ResponseEssence, Finish, client-visible Usage, and per-frame
 // Semantic/Terminal flag sequences, billing usage comparisons enforce strictly
 // zero TokenUsage divergence against legacy accumulators, tool-name comparisons
-// emit a deterministic golden report, and every difference must belong either to
-// categories D1 through D10 in testkit/testdata/diff_ledger.json or to an
-// explicit P1..P7 pending-confirmation item with zero uncategorized diffs.
+// emit a deterministic golden report, and every difference must belong to
+// categories D1 through D12 in testkit/testdata/diff_ledger.json with zero
+// uncategorized diffs and zero pending-confirmation exemptions.
 
 const (
 	// stage1LedgerScope and diffLedgerTestdataDir locate the Stage 1 slice inside
@@ -54,34 +54,6 @@ const (
 	refOpenAIChatSpec      = "https://platform.openai.com/docs/api-reference/chat"      // OpenAI Chat Completions API specification
 	refAnthropicSpec       = "https://docs.anthropic.com/en/api/messages"               // Anthropic Messages API specification
 )
-
-// expectedStage1PendingIDs enumerates the exact P1..P7 pending-confirmation
-// identifiers documented at the end of protocol-conversion-ir-refactor.md.
-var expectedStage1PendingIDs = []string{
-	"P1_document_input",
-	"P1_image_input",
-	"P2_stop_sequence",
-	"P2_structured_output",
-	"P3_tool_result_error",
-	"P3_tool_result_image",
-	"P4_codex_pi_controls_and_roles",
-	"P4_developer_role",
-	"P4_multiblock_text",
-	"P4_prompt_cache_key",
-	"P4_service_tier_and_multiblock",
-	"P4_store_false",
-	"P5_disabled_thinking_effort_none",
-	"P5_history_none_drops_plaintext_reasoning",
-	"P6_chat_responses_quirks",
-	"P6_refusal_request",
-	"P6_refusal_stream",
-	"P6_stream_client_tools",
-	"P6_stream_hosted_search_opaque",
-	"P7_messages_chat_live_tool_deltas",
-	"P7_messages_chat_plain_signature_delta",
-	"P7_responses_chat_sequential_item_closure",
-	"P7_responses_messages_redacted_carrier_item",
-}
 
 // deterministicBridgeRuntime supplies repeatable timestamps and pseudo-random
 // bytes to legacy bridge stream converters during differential runs.
@@ -101,25 +73,26 @@ type requestEvalContext struct {
 }
 
 // streamEvalContext bundles inputs and outputs of one stream comparison so
-// category acceptance checks can verify grammar, visible content, and carriers.
+// category acceptance checks can verify grammar, visible content, losses, and carriers.
 type streamEvalContext struct {
-	spec               routeSpec    // evaluated cross-protocol route descriptor
-	fixturePath        string       // relative upstream stream fixture path
-	scenario           string       // scenario slug when derived from wire fixtures
-	abnormal           bool         // true for intentional stream_truncated / stream_error_event scenarios
-	clientIncludeUsage bool         // whether the client request enabled stream_options.include_usage
-	legFrames          []sse.Frame  // legacy client SSE frames annotated by CompatOutputMeaning
-	newFrames          []sse.Frame  // convert.Stream client SSE frames
-	legResp            *ir.Response // decoded legacy client response when parseable
-	newResp            *ir.Response // decoded convert.Stream client response when normal
+	spec               routeSpec               // evaluated cross-protocol route descriptor
+	fixturePath        string                  // relative upstream stream fixture path
+	scenario           string                  // scenario slug when derived from wire fixtures
+	abnormal           bool                    // true for intentional stream_truncated / stream_error_event scenarios
+	clientIncludeUsage bool                    // whether the client request enabled stream_options.include_usage
+	legFrames          []sse.Frame             // legacy client SSE frames annotated by CompatOutputMeaning
+	newFrames          []sse.Frame             // convert.Stream client SSE frames
+	newLosses          []ir.Loss               // reported request and stream IR losses after Close
+	legResp            *ir.Response            // decoded legacy client response when parseable
+	newResp            *ir.Response            // decoded convert.Stream client response when normal
+	flagPlan           streamFlagAlignmentPlan // authorized D3 and D12 frame-alignment plan for stream_flags checks
 }
 
-// requestDiffExemption pairs either a D1..D10 DiffLedgerEntry or a documented
-// section 6.2.4 item-3 pending-confirmation ID with exact JSONPath predicates
-// consuming only the Essence and wire-JSON paths explained by that cause.
+// requestDiffExemption pairs a categorized D1..D12 DiffLedgerEntry with exact
+// JSONPath predicates consuming only the Essence and wire-JSON paths explained
+// by that cause.
 type requestDiffExemption struct {
-	entry     *testkit.DiffLedgerEntry        // categorized D1..D10 ledger entry, or nil for pending items
-	pendingID string                          // pending-confirmation group ID in protocol-conversion-ir-refactor.md
+	entry     testkit.DiffLedgerEntry         // categorized D1..D12 ledger entry
 	allowEss  func(testkit.JSONDiffItem) bool // predicate matching explained Essence diff paths
 	allowJSON func(testkit.JSONDiffItem) bool // predicate matching explained wire-JSON diff paths
 }
@@ -171,12 +144,11 @@ type toolNameDiffReport struct {
 	Cases         []toolNameDiffCaseEntry `json:"cases"`           // ordered per-case tool-name comparison records
 }
 
-// ledgerAccumulator collects deduplicated Stage 1 DiffLedgerEntry records and
-// section 6.2.4 item-3 pending-confirmation group identifiers across subtests.
+// ledgerAccumulator collects deduplicated Stage 1 DiffLedgerEntry records
+// across subtests and merges distinct summaries sharing a unique ledger key.
 type ledgerAccumulator struct {
-	entries []testkit.DiffLedgerEntry // collected Stage 1 ledger entries
-	seen    map[string]bool           // deduplication set keyed by category|route|dir|fixture
-	pending map[string]bool           // observed P1..P7 pending-confirmation IDs
+	entries    []testkit.DiffLedgerEntry // collected Stage 1 ledger entries
+	indexByKey map[string]int            // entry index keyed by category|route|dir|fixture
 }
 
 // toolDiffInput pairs a fixture identifier with its raw Responses JSON request bytes.
@@ -198,9 +170,8 @@ type nativeReplaySpec struct {
 	dialects []nativeDialectCheck // dialect variants exercised by PrepareNativeReplay
 }
 
-// streamFlagAlignmentPlan records the exact verified D3 ledger causes and
-// documented P6/P7 pending-confirmation causes authorized to align frame
-// sequences on one stream evaluation.
+// streamFlagAlignmentPlan records the exact verified D3 and D12 ledger causes
+// authorized to align frame sequences on one stream evaluation.
 type streamFlagAlignmentPlan struct {
 	d3FlagBug                    bool // D3: legacy CompatOutputMeaning misflagged frames or emitted trailing [DONE]
 	d3AbnormalLifecycle          bool // D3: legacy fault stream violated structural ValidateStreamGrammar rules
@@ -213,26 +184,25 @@ type streamFlagAlignmentPlan struct {
 	d3MissingInProgress          bool // D3: legacy omitted OpenAI Responses response.in_progress frame
 	d3IncompleteLabel            bool // D3: legacy emitted response.completed instead of response.incomplete
 	d3EmptyToolArgs              bool // D3: legacy left zero-argument function call as non-JSON "" instead of "{}"
-	p6RefusalStream              bool // P6: single-hop refusal stream content preserved vs legacy omission
-	p6StreamSearchTool           bool // P6: cross-protocol tool_search_call lowered vs legacy omission
-	p6HostedSearchOpaque         bool // P6: foreign hosted web_search_call dropped as OpaqueItem
-	p6ChatResponsesQuirks        bool // P6: one-shot response.output_item.done text recovered on chat_to_responses
-	p7LiveToolInputDeltas        bool // P7: messages_to_chat streams input_json_delta chunks live vs legacy EOF join
-	p7PlainSignatureDelta        bool // P7: messages_to_chat emits trc1:plain signature_delta frame ahead of stop
-	p7RedactedCarrierItem        bool // P7: responses_to_messages emits summary-less trc1:anthropic:r reasoning item
-	p7SequentialItemClosure      bool // P7: responses_to_chat closes active output_index before opening next item
+	d12RefusalStream             bool // D12: single-hop refusal stream content frames preserved vs legacy omission
+	d12StreamSearchTool          bool // D12: cross-protocol tool_search_call lowered vs legacy omission
+	d12HostedSearchOpaque        bool // D12: foreign hosted web_search_call dropped as OpaqueItem
+	d12ChatResponsesQuirks       bool // D12: one-shot response.output_item.done text recovered on chat_to_responses
+	d12LiveToolInputDeltas       bool // D12: messages_to_chat streams input_json_delta chunks live vs legacy EOF join
+	d12PlainSignatureDelta       bool // D12: messages_to_chat emits trc1:plain signature_delta frame ahead of stop
+	d12RedactedCarrierItem       bool // D12: responses_to_messages emits summary-less trc1:anthropic:r reasoning item
+	d12SequentialItemClosure     bool // D12: responses_to_chat closes active output_index before opening next item
 }
 
 // TestLegacyDiffScenarios runs full Stage 1 differential verification between
 // protocol/bridge and protocol/convert across requests, streams, per-frame
 // Semantic/Terminal flags, billing TokenUsage accumulators, lowered tool names,
 // and native carrier replay. It enforces zero billing usage divergence,
-// per-path residual diff consumption, exact P1..P7 pending-ID correspondence,
-// and programmatic D1-through-D10 acceptance checks in diff_ledger.json.
+// per-path residual diff consumption, zero uncategorized or pending exemptions,
+// and programmatic D1-through-D12 acceptance checks in diff_ledger.json.
 func TestLegacyDiffScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
-		seen:    make(map[string]bool),
-		pending: make(map[string]bool),
+		indexByKey: make(map[string]int),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -250,9 +220,6 @@ func TestLegacyDiffScenarios(t *testing.T) {
 	t.Run("native_replay", func(t *testing.T) {
 		diffStage1NativeReplay(t, acc)
 	})
-
-	require.Equal(t, expectedStage1PendingIDs, acc.pendingIDs(),
-		"observed Stage 1 pendingIDs must match documented P1..P7 catalog in protocol-conversion-ir-refactor.md")
 
 	// Ensure every category present in Stage 1 entries is valid and persist or
 	// assert the Stage 1 scope inside testkit/testdata/diff_ledger.json.
@@ -364,38 +331,33 @@ func TestLegacyDiffHelpersCatchReasoningAndFlagGaps(t *testing.T) {
 	}, projectAlignedFrameTokens(t, respCtx, summaryFrames, streamFlagAlignmentPlan{d3SummaryPartLifecycle: true}, false, false))
 }
 
-// add appends entry to a if its (Category, Route, Direction, Fixture) key has
-// not yet been recorded.
+// add appends entry to a when its (Category, Route, Direction, Fixture) key
+// has not yet been recorded and returns true. Duplicate keys return false after
+// merging any new Summary sentence onto the existing recorded entry.
 func (a *ledgerAccumulator) add(entry testkit.DiffLedgerEntry) bool {
 	entry.Scope = stage1LedgerScope
 	key := fmt.Sprintf("%s|%s|%s|%s", entry.Category, entry.Route, entry.Direction, entry.Fixture)
-	if a.seen[key] {
+	if idx, exists := a.indexByKey[key]; exists {
+		if entry.Summary != "" && !strings.Contains(a.entries[idx].Summary, entry.Summary) {
+			a.entries[idx].Summary = strings.TrimSpace(a.entries[idx].Summary + " " + entry.Summary)
+		}
 		return false
 	}
-	a.seen[key] = true
+	a.indexByKey[key] = len(a.entries)
 	a.entries = append(a.entries, entry)
 	return true
 }
 
-// addPending records a documented section 6.2.4 item-3 pending-confirmation ID.
-func (a *ledgerAccumulator) addPending(id string) {
-	if id == "" {
-		return
-	}
-	if a.pending == nil {
-		a.pending = make(map[string]bool)
-	}
-	a.pending[id] = true
-}
-
-// pendingIDs returns all recorded pending-confirmation IDs in lexical order.
-func (a *ledgerAccumulator) pendingIDs() []string {
-	out := make([]string, 0, len(a.pending))
-	for id := range a.pending {
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
+// hasD12 reports whether p activates at least one D12 frame-sequence alignment rule.
+func (p streamFlagAlignmentPlan) hasD12() bool {
+	return p.d12RefusalStream ||
+		p.d12StreamSearchTool ||
+		p.d12HostedSearchOpaque ||
+		p.d12ChatResponsesQuirks ||
+		p.d12LiveToolInputDeltas ||
+		p.d12PlainSignatureDelta ||
+		p.d12RedactedCarrierItem ||
+		p.d12SequentialItemClosure
 }
 
 // bridgeRuntime constructs a deterministic bridge.Runtime backed by SHA-256
@@ -419,9 +381,10 @@ func (d *deterministicBridgeRuntime) bridgeRuntime() bridge.Runtime {
 
 // diffStage1Requests compares converted upstream requests across all six Stage 1
 // cross-protocol routes and all wire and recorded client corpus fixtures, plus
-// targeted section 3.10 cross-account carrier and passback Messages D7 cases,
-// verifying strict Q3/Q4/Q5 laws, per-path residual diff consumption, and
-// D1-through-D9 request acceptance rules.
+// targeted section 3.10 cross-account carrier/passback D7 cases and section
+// 6.2.4 D11 disabled-thinking capability fallback profiles, verifying strict
+// Q3/Q4/Q5 laws, per-path residual diff consumption, and D1-through-D11
+// request acceptance rules.
 func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	registeredRules := indexRegisteredRuleIDs()
@@ -436,6 +399,10 @@ func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 	// Exercise cross-account openai/xai carrier local drops and passback Messages
 	// unsigned tool-turn thinking replay explicitly per section 6.2.4 D7.
 	verifyCategoryD7CrossAccountAndPassback(t, acc, registeredRules)
+
+	// Exercise disabled-thinking capability fallbacks across GPT-5.4, GPT-5, o3,
+	// GPT-4o, and DeepSeek V4 Pro explicitly per section 6.2.4 D11.
+	verifyCategoryD11DisabledThinkingCapabilities(t, acc, registeredRules)
 }
 
 // evalOneRequestFixture runs legacy and new request conversion on one fixture,
@@ -534,17 +501,19 @@ func evalOneRequestFixture(
 
 	exemptions := matchRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr)
 	var ledgerEntries []testkit.DiffLedgerEntry
-	var pendingIDs []string
+	entryIdxByCat := make(map[testkit.DiffCategory]int, len(exemptions))
 	for _, ex := range exemptions {
-		if ex.entry != nil {
-			ledgerEntries = append(ledgerEntries, *ex.entry)
+		if idx, exists := entryIdxByCat[ex.entry.Category]; exists {
+			if ex.entry.Summary != "" && !strings.Contains(ledgerEntries[idx].Summary, ex.entry.Summary) {
+				ledgerEntries[idx].Summary = strings.TrimSpace(ledgerEntries[idx].Summary + " " + ex.entry.Summary)
+			}
+			continue
 		}
-		if ex.pendingID != "" {
-			pendingIDs = append(pendingIDs, ex.pendingID)
-		}
+		entryIdxByCat[ex.entry.Category] = len(ledgerEntries)
+		ledgerEntries = append(ledgerEntries, ex.entry)
 	}
 
-	require.True(t, len(ledgerEntries) > 0 || len(pendingIDs) > 0,
+	require.NotEmpty(t, ledgerEntries,
 		"uncategorized request diff on %s | %s:\nessDiffs=%s\njsonDiffs=%s",
 		spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
 
@@ -562,8 +531,8 @@ func evalOneRequestFixture(
 		}
 	}
 	require.Empty(t, unexplainedEss,
-		"unexplained residual request Essence diff on %s | %s (matched ledger=%d pending=%v):\n%s",
-		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedEss))
+		"unexplained residual request Essence diff on %s | %s (matched ledger=%d):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), testkit.FormatJSONDiff(unexplainedEss))
 
 	var unexplainedJSON []testkit.JSONDiffItem
 	for _, item := range semJSONDiffs {
@@ -579,12 +548,9 @@ func evalOneRequestFixture(
 		}
 	}
 	require.Empty(t, unexplainedJSON,
-		"unexplained residual request JSON diff on %s | %s (matched ledger=%d pending=%v):\n%s",
-		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedJSON))
+		"unexplained residual request JSON diff on %s | %s (matched ledger=%d):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), testkit.FormatJSONDiff(unexplainedJSON))
 
-	for _, id := range pendingIDs {
-		acc.addPending(id)
-	}
 	for _, entry := range ledgerEntries {
 		verifyRequestLedgerAcceptance(t, entry, ctx, registeredRules)
 		acc.add(entry)
@@ -592,9 +558,8 @@ func evalOneRequestFixture(
 }
 
 // matchRequestDiffs returns exact per-path exemptions for every categorized
-// D1..D9 difference and every documented section 6.2.4 item-3 pending-confirmation
-// difference on (spec, fixturePath). Each returned exemption consumes only the
-// specific Essence and JSON paths attributable to its cause.
+// D1..D11 request difference on (spec, fixturePath). Each returned exemption
+// consumes only the specific Essence and JSON paths attributable to its cause.
 func matchRequestDiffs(
 	spec routeSpec,
 	fixturePath string,
@@ -609,19 +574,18 @@ func matchRequestDiffs(
 		allowEss func(testkit.JSONDiffItem) bool,
 		allowJSON func(testkit.JSONDiffItem) bool,
 	) {
-		e := testkit.DiffLedgerEntry{
-			Scope:     stage1LedgerScope,
-			Category:  cat,
-			Route:     spec.slug,
-			Client:    spec.route.Client,
-			Upstream:  spec.route.Upstream,
-			Direction: testkit.DiffDirRequest,
-			Fixture:   fixturePath,
-			Summary:   summary,
-			Reference: ref,
-		}
 		out = append(out, requestDiffExemption{
-			entry:     &e,
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage1LedgerScope,
+				Category:  cat,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  spec.route.Upstream,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixturePath,
+				Summary:   summary,
+				Reference: ref,
+			},
 			allowEss:  allowEss,
 			allowJSON: allowJSON,
 		})
@@ -739,162 +703,218 @@ func matchRequestDiffs(
 			pathStartsWith("$.messages"), pathStartsWith("$.input"))
 	}
 
-	// 5. Section 6.2.4 item-3 pending-confirmation single-hop Section 4 contract differences
-	// (documented in the P1..P6 catalog at the end of protocol-conversion-ir-refactor.md).
-	out = append(out, matchPendingRequestContractDiffs(spec, fixturePath, scenario)...)
+	// 5. Single-hop feature-preservation (D2) and cross-protocol reasoning control (D11) rules.
+	out = append(out, matchSingleHopRequestContractDiffs(spec, fixturePath, scenario)...)
 
 	return out
 }
 
-// matchPendingRequestContractDiffs enumerates exact path-scoped exemptions for
-// single-hop Section 4 feature-preservation and normalization contracts where
-// legacy subset structs dropped or altered legal fields without violating
-// target validators (tracked under P1..P6 in protocol-conversion-ir-refactor.md).
-func matchPendingRequestContractDiffs(
+// matchSingleHopRequestContractDiffs enumerates exact path-scoped D2 and D11
+// ledger entries for single-hop Section 3 and 4 feature-preservation and
+// reasoning-control contracts where legacy subset structs dropped or altered
+// target-legal fields without violating target syntax validators.
+func matchSingleHopRequestContractDiffs(
 	spec routeSpec,
 	fixturePath string,
 	scenario string,
 ) []requestDiffExemption {
 	var out []requestDiffExemption
-	addPending := func(
-		id string,
+	addLedger := func(
+		cat testkit.DiffCategory,
+		summary string,
 		allowEss func(testkit.JSONDiffItem) bool,
 		allowJSON func(testkit.JSONDiffItem) bool,
 	) {
 		out = append(out, requestDiffExemption{
-			pendingID: id,
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage1LedgerScope,
+				Category:  cat,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  spec.route.Upstream,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixturePath,
+				Summary:   summary,
+			},
 			allowEss:  allowEss,
 			allowJSON: allowJSON,
 		})
 	}
 
-	// P1: Single-hop document_input and image_input URL/detail preservation.
+	// D2: Single-hop document_input and image_input URL/detail preservation.
 	if spec.slug != "chat_to_messages" {
 		switch scenario {
 		case "document_input":
 			switch spec.slug {
 			case "messages_to_responses":
-				addPending("P1_document_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.input[0].content", "$.input[1].content"))
+				addLedger(testkit.DiffD2,
+					"Preserves base64 PDF document attachments as Responses input_file parts instead of dropping them in legacy subset structs.",
+					pathStartsWith("$.messages[0].parts"), pathStartsWith("$.input[0].content", "$.input[1].content"))
 			case "messages_to_chat", "responses_to_messages", "responses_to_chat":
-				addPending("P1_document_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
+				addLedger(testkit.DiffD2,
+					"Preserves base64 PDF document attachments in target-native document/file content blocks instead of dropping them in legacy subset structs.",
+					pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 			}
 		case "image_input":
 			switch spec.slug {
 			case "messages_to_responses", "chat_to_responses":
-				addPending("P1_image_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.input"))
+				addLedger(testkit.DiffD2,
+					"Preserves remote HTTPS image URLs and image detail metadata inside Responses input_image items instead of dropping them in legacy subset structs.",
+					pathStartsWith("$.messages[0].parts"), pathStartsWith("$.input"))
 			case "messages_to_chat", "responses_to_messages", "responses_to_chat":
-				addPending("P1_image_input", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
+				addLedger(testkit.DiffD2,
+					"Preserves remote HTTPS image URLs and image detail metadata in target-native image content blocks instead of dropping them in legacy subset structs.",
+					pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 			}
 		}
 	}
 
-	// P2: Single-hop structured_output and stop_sequence preservation.
+	// D2: Single-hop structured_output and stop_sequence preservation.
 	if scenario == "structured_output" {
 		switch spec.slug {
 		case "messages_to_responses":
-			addPending("P2_structured_output", pathStartsWith("$.output"), pathStartsWith("$.text"))
+			addLedger(testkit.DiffD2,
+				"Maps Messages output_config.format JSON Schema onto Responses text.format instead of dropping structured output constraints.",
+				pathStartsWith("$.output"), pathStartsWith("$.text"))
 		case "messages_to_chat":
-			addPending("P2_structured_output", pathStartsWith("$.output"), pathStartsWith("$.response_format"))
+			addLedger(testkit.DiffD2,
+				"Maps Messages output_config.format JSON Schema onto Chat response_format.json_schema instead of dropping structured output constraints.",
+				pathStartsWith("$.output"), pathStartsWith("$.response_format"))
 		case "responses_to_messages":
-			addPending("P2_structured_output", pathStartsWith("$.output"), pathStartsWith("$.output_config"))
+			addLedger(testkit.DiffD2,
+				"Maps Responses text.format JSON Schema onto Messages output_config.format instead of dropping structured output constraints.",
+				pathStartsWith("$.output"), pathStartsWith("$.output_config"))
 		}
 	}
 	if scenario == "stop_sequence" && spec.slug == "messages_to_chat" {
-		addPending("P2_stop_sequence", pathStartsWith("$.stop"), pathStartsWith("$.stop"))
+		addLedger(testkit.DiffD2,
+			"Maps Messages stop_sequences onto Chat stop array instead of dropping stop sequences in legacy AnthropicToChatCompletionsRequest.",
+			pathStartsWith("$.stop"), pathStartsWith("$.stop"))
 	}
 
-	// P3: Structured tool_result_error JSON wrapper and tool_result_image attribution/text.
+	// D2: Structured tool_result_error JSON wrapper and tool_result_image attribution/text.
 	if scenario == "tool_result_error" {
 		switch spec.slug {
 		case "messages_to_responses":
-			addPending("P3_tool_result_error", pathContains(".result."), pathStartsWith("$.input[2].output"))
+			addLedger(testkit.DiffD2,
+				"Encodes tool_result.is_error=true inside a deterministic {\"error\":...,\"is_error\":true} JSON envelope on Responses function_call_output so round-trip conversion preserves error status.",
+				pathContains(".result."), pathStartsWith("$.input[2].output"))
 		case "messages_to_chat":
-			addPending("P3_tool_result_error", pathContains(".result."), pathStartsWith("$.messages[2].content"))
+			addLedger(testkit.DiffD2,
+				"Encodes tool_result.is_error=true inside a deterministic {\"error\":...,\"is_error\":true} JSON envelope on Chat tool messages so round-trip conversion preserves error status.",
+				pathContains(".result."), pathStartsWith("$.messages[2].content"))
 		case "responses_to_messages", "chat_to_messages":
-			addPending("P3_tool_result_error", pathContains(".result."), pathContains(".tool_result", ".content[0]"))
+			addLedger(testkit.DiffD2,
+				"Restores tool_result.is_error=true and inner error text from structured {\"error\":...,\"is_error\":true} tool outputs onto Messages tool_result blocks.",
+				pathContains(".result."), pathContains(".tool_result", ".content[0]"))
 		}
 	}
 	if scenario == "tool_result_image" {
 		switch spec.slug {
 		case "messages_to_chat":
-			addPending("P3_tool_result_image",
+			addLedger(testkit.DiffD2,
+				"Writes section 4.3 toolOutputMediaMarker call attribution onto relocated Chat tool and user image messages instead of omitting call attribution text.",
 				pathStartsWith("$.messages[2].parts", "$.messages[3].parts"),
 				pathStartsWith("$.messages[2].content", "$.messages[3].content"))
 		case "responses_to_chat":
-			addPending("P3_tool_result_image",
+			addLedger(testkit.DiffD2,
+				"Extracts plain text from array-shaped Responses function_call_output items into Chat tool message content instead of stringifying raw JSON part arrays.",
 				pathContains(".result.content"),
 				pathStartsWith("$.messages[2].content"))
 		}
 	}
 
-	// P4: Developer role fidelity, discrete multi-block text arrays, and cache/store controls.
+	// D2: Developer role fidelity, discrete multi-block text arrays, and cache/store controls.
 	if scenario == "system_roles" {
 		switch spec.slug {
 		case "messages_to_chat":
-			addPending("P4_multiblock_text", pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
+			addLedger(testkit.DiffD2,
+				"Preserves discrete multi-block system text arrays on Chat messages instead of joining blocks with double newlines.",
+				pathStartsWith("$.messages[0].parts"), pathStartsWith("$.messages[0].content"))
 		case "responses_to_messages":
-			addPending("P4_multiblock_text", pathStartsWith("$.system"), pathStartsWith("$.system"))
+			addLedger(testkit.DiffD2,
+				"Preserves discrete multi-block developer/system instructions as separate Messages system blocks instead of joining them with double newlines.",
+				pathStartsWith("$.system"), pathStartsWith("$.system"))
 		case "responses_to_chat":
-			addPending("P4_developer_role", pathContains(".role"), pathContains(".role"))
+			addLedger(testkit.DiffD2,
+				"Preserves native developer role on Chat Completions messages instead of downgrading developer turns to system.",
+				pathContains(".role"), pathContains(".role"))
 		case "chat_to_responses":
-			addPending("P4_developer_role", pathContains(".role"), pathContains(".role"))
+			addLedger(testkit.DiffD2,
+				"Preserves mid-conversation developer role on Responses message items instead of downgrading mid-turn developer messages to user.",
+				pathContains(".role"), pathContains(".role"))
 		}
 	}
 	if scenario == "usage_cache" {
 		switch spec.slug {
 		case "messages_to_chat":
-			addPending("P4_service_tier_and_multiblock",
+			addLedger(testkit.DiffD2,
+				"Maps Messages speed=fast onto Chat service_tier=priority and preserves discrete multi-block text arrays instead of dropping service_tier and joining blocks.",
 				pathStartsWith("$.service_tier", "$.messages[0].parts", "$.messages[1].parts"),
 				pathStartsWith("$.service_tier", "$.messages[0].content", "$.messages[1].content"))
 		case "responses_to_chat", "chat_to_responses":
-			addPending("P4_prompt_cache_key", nil, pathEquals("$.prompt_cache_key"))
+			addLedger(testkit.DiffD2,
+				"Preserves prompt_cache_key across OpenAI Responses and Chat Completions conversions instead of dropping it in legacy subset structs.",
+				nil, pathEquals("$.prompt_cache_key"))
 		}
 	}
 	if spec.slug == "responses_to_chat" && (scenario == "legacy_history" || scenario == "reasoning_carrier_native" || scenario == "reasoning_encrypted_only") {
-		addPending("P4_store_false", nil, pathEquals("$.store"))
+		addLedger(testkit.DiffD2,
+			"Preserves explicit store=false on Responses-to-Chat conversions instead of dropping store in legacy subset structs.",
+			nil, pathEquals("$.store"))
 	}
 	if spec.slug == "responses_to_messages" && strings.HasPrefix(fixturePath, "corpus/clients/codex/") {
-		addPending("P4_multiblock_text",
+		addLedger(testkit.DiffD2,
+			"Preserves discrete multi-block developer and user text arrays on recorded Codex Responses-to-Messages requests instead of joining blocks with double newlines.",
 			pathStartsWith("$.system", "$.messages"),
 			pathStartsWith("$.system", "$.messages"))
 	}
 	if spec.slug == "responses_to_chat" && (strings.HasPrefix(fixturePath, "corpus/clients/codex/") || strings.HasPrefix(fixturePath, "corpus/clients/pi/")) {
-		addPending("P4_codex_pi_controls_and_roles",
+		addLedger(testkit.DiffD2,
+			"Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests.",
 			pathStartsWith("$.messages[0].role", "$.messages[1].role", "$.messages[1].parts"),
 			pathStartsWith("$.store", "$.prompt_cache_key", "$.messages[0].role", "$.messages[1].role", "$.messages[1].content"))
 	}
 	if spec.slug == "messages_to_chat" && strings.HasPrefix(fixturePath, "corpus/clients/claude-code/") {
-		addPending("P4_multiblock_text",
+		addLedger(testkit.DiffD2,
+			"Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines.",
 			pathStartsWith("$.messages[0].parts", "$.messages[1].parts"),
 			pathStartsWith("$.messages[0].content", "$.messages[1].content"))
 	}
 
-	// P5: Disabled thinking -> effort=none, and HistoryNone dropping tokenless Chat reasoning.
+	// D11: Capability-guarded disabled thinking fallback and HistoryNone plaintext reasoning drop.
 	if strings.HasPrefix(fixturePath, "corpus/clients/claude-code/") {
 		switch spec.slug {
 		case "messages_to_responses":
-			addPending("P5_disabled_thinking_effort_none",
+			addLedger(testkit.DiffD11,
+				"Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto).",
 				pathStartsWith("$.reasoning"),
 				pathStartsWith("$.reasoning"))
 		case "messages_to_chat":
-			addPending("P5_disabled_thinking_effort_none",
+			addLedger(testkit.DiffD11,
+				"Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium).",
 				pathStartsWith("$.reasoning"),
 				pathEquals("$.reasoning_effort"))
 		}
 	}
 	if spec.slug == "chat_to_responses" && scenario == "reasoning_tool_replay" {
-		addPending("P5_history_none_drops_plaintext_reasoning",
+		addLedger(testkit.DiffD11,
+			"Drops unsigned historical Chat reasoning_content under HistoryNone with reasoning_text_dropped instead of injecting <thinking>...</thinking> assistant text tags.",
 			pathStartsWith("$.messages[1].parts"),
 			pathStartsWith("$.input"))
 	}
 
-	// P6: Single-hop historical refusal turn preservation.
+	// D2: Single-hop historical refusal turn preservation.
 	if scenario == "refusal" {
 		switch spec.slug {
 		case "responses_to_messages":
-			addPending("P6_refusal_request", pathStartsWith("$.messages"), pathStartsWith("$.messages"))
+			addLedger(testkit.DiffD2,
+				"Preserves historical assistant refusal parts as Messages text blocks with refusal_inlined loss instead of dropping refusal content.",
+				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
 		case "chat_to_responses":
-			addPending("P6_refusal_request", pathStartsWith("$.messages"), pathStartsWith("$.input"))
+			addLedger(testkit.DiffD2,
+				"Preserves historical Chat assistant refusal strings as Responses refusal content parts instead of dropping them.",
+				pathStartsWith("$.messages"), pathStartsWith("$.input"))
 		}
 	}
 
@@ -1169,6 +1189,239 @@ func verifyCategoryD7CrossAccountAndPassback(
 	}
 }
 
+// verifyCategoryD11DisabledThinkingCapabilities exercises section 6.2.4 D11
+// capability-guarded disabled-thinking fallbacks on a recorded Claude Code
+// request across target model profiles supporting "none" (GPT-5.4), "minimal"
+// (GPT-5), active-only pure reasoning (o3), non-reasoning Chat (GPT-4o), and
+// toggleable dual-protocol reasoning (DeepSeek V4 Pro). Verified D11 entries
+// are appended onto acc after passing strict request and Q4 checks.
+func verifyCategoryD11DisabledThinkingCapabilities(
+	t *testing.T,
+	acc *ledgerAccumulator,
+	registeredRules map[string]bool,
+) {
+	t.Helper()
+
+	const claudeFixture = "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json"
+	corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolAnthropicMessages)
+	require.NoError(t, err)
+	var body []byte
+	for _, fx := range corpusReqs {
+		if fx.Path == claudeFixture {
+			body = fx.Data
+			break
+		}
+	}
+	require.NotEmpty(t, body, "missing recorded fixture %s", claudeFixture)
+
+	boolPtr := func(v bool) *bool { return &v }
+	for _, tc := range []struct {
+		routeSlug  string
+		legacySlug string
+		upstream   protocol.ProtocolID
+		dialect    Dialect
+		wantEffort string
+		summary    string
+	}{
+		{
+			routeSlug:  "messages_to_responses_gpt_5_4",
+			legacySlug: "messages_to_responses",
+			upstream:   protocol.ProtocolOpenAIResponses,
+			dialect: Dialect{
+				Name:         "openai_gpt_5_4",
+				Tools:        ToolSupportAllResponses,
+				ReplayScheme: ir.SchemeOpenAI,
+				ProviderID:   101,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Efforts:       []string{"none", "low", "medium", "high", "xhigh"},
+				},
+			},
+			wantEffort: "none",
+			summary:    "Emits effort=none without summary on GPT-5.4 Responses when Messages thinking is explicitly disabled instead of legacy forced effort=medium and summary=auto.",
+		},
+		{
+			routeSlug:  "messages_to_responses_gpt_5",
+			legacySlug: "messages_to_responses",
+			upstream:   protocol.ProtocolOpenAIResponses,
+			dialect: Dialect{
+				Name:            "openai_gpt_5",
+				Tools:           ToolSupportAllResponses,
+				ReplayScheme:    ir.SchemeOpenAI,
+				ProviderID:      101,
+				DropTemperature: true,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Efforts:       []string{"minimal", "low", "medium", "high"},
+				},
+			},
+			wantEffort: "minimal",
+			summary:    "Falls back to effort=minimal without summary on GPT-5 Responses when Messages thinking is disabled because GPT-5 omits none.",
+		},
+		{
+			routeSlug:  "messages_to_responses_o3",
+			legacySlug: "messages_to_responses",
+			upstream:   protocol.ProtocolOpenAIResponses,
+			dialect: Dialect{
+				Name:            "openai_o3",
+				Tools:           ToolSupportAllResponses,
+				ReplayScheme:    ir.SchemeOpenAI,
+				ProviderID:      101,
+				DropTemperature: true,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Toggle:        false,
+					Efforts:       []string{"low", "medium", "high"},
+				},
+			},
+			wantEffort: "low",
+			summary:    "Falls back to lowest supported tier effort=low without summary on pure-reasoning o3 Responses when Messages thinking is disabled.",
+		},
+		{
+			routeSlug:  "messages_to_chat_gpt_5_4",
+			legacySlug: "messages_to_chat",
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			dialect: Dialect{
+				Name:             "openai_gpt_5_4_chat",
+				Tools:            ToolSupportFunction,
+				ReasoningHistory: HistoryToolTurns,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Efforts:       []string{"none", "low", "medium", "high", "xhigh"},
+				},
+			},
+			wantEffort: "none",
+			summary:    "Emits reasoning_effort=none on GPT-5.4 Chat Completions when Messages thinking is explicitly disabled instead of legacy forced medium.",
+		},
+		{
+			routeSlug:  "messages_to_chat_gpt_5",
+			legacySlug: "messages_to_chat",
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			dialect: Dialect{
+				Name:             "openai_gpt_5_chat",
+				Tools:            ToolSupportFunction,
+				ReasoningHistory: HistoryToolTurns,
+				DropTemperature:  true,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Efforts:       []string{"minimal", "low", "medium", "high"},
+				},
+			},
+			wantEffort: "minimal",
+			summary:    "Falls back to reasoning_effort=minimal on GPT-5 Chat Completions when Messages thinking is disabled because GPT-5 omits none.",
+		},
+		{
+			routeSlug:  "messages_to_chat_o3",
+			legacySlug: "messages_to_chat",
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			dialect: Dialect{
+				Name:             "openai_o3_chat",
+				Tools:            ToolSupportFunction,
+				ReasoningHistory: HistoryToolTurns,
+				DropTemperature:  true,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Toggle:        false,
+					Efforts:       []string{"low", "medium", "high"},
+				},
+			},
+			wantEffort: "low",
+			summary:    "Falls back to lowest supported tier reasoning_effort=low on pure-reasoning o3 Chat Completions when Messages thinking is disabled.",
+		},
+		{
+			routeSlug:  "messages_to_chat_gpt_4o",
+			legacySlug: "messages_to_chat",
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			dialect: Dialect{
+				Name:             "openai_gpt_4o_chat",
+				Tools:            ToolSupportFunction,
+				ReasoningHistory: HistoryToolTurns,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(false),
+				},
+			},
+			wantEffort: "",
+			summary:    "Omits reasoning_effort on non-reasoning GPT-4o Chat Completions when Messages thinking is disabled instead of legacy forced medium.",
+		},
+		{
+			routeSlug:  "messages_to_chat_deepseek_v4_pro",
+			legacySlug: "messages_to_chat",
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			dialect: Dialect{
+				Name:             "deepseek_v4_pro_chat",
+				Tools:            ToolSupportFunction,
+				ReasoningHistory: HistoryToolTurns,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     boolPtr(true),
+					Toggle:        true,
+					Efforts:       []string{"low", "high", "max"},
+				},
+			},
+			wantEffort: "",
+			summary:    "Omits reasoning_effort on toggleable DeepSeek V4 Pro Chat Completions lacking none/minimal when Messages thinking is disabled instead of legacy forced medium.",
+		},
+	} {
+		legBytes, _, _, legErr := legacyConvertRequest(tc.legacySlug, body)
+		require.NoError(t, legErr)
+
+		spec := routeSpec{
+			slug:      tc.routeSlug,
+			clientMdl: "claude-sonnet-4-5",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: tc.upstream,
+				Dialect:  tc.dialect,
+			},
+			validation: testkit.RequestValidationOptions{},
+		}
+		ex, exErr := NewExchange(body, Options{
+			Route:       spec.route,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, exErr)
+		newBytes, upErr := ex.UpstreamRequest()
+		require.NoError(t, upErr)
+		require.NotEqual(t, string(legBytes), string(newBytes))
+
+		newIR, decErr := DecodeRequest(tc.upstream, newBytes)
+		require.NoError(t, decErr)
+		gotEffort := ""
+		if newIR.Reasoning != nil {
+			gotEffort = newIR.Reasoning.Effort
+		}
+		require.Equal(t, tc.wantEffort, gotEffort, "route=%s", tc.routeSlug)
+
+		entry := testkit.DiffLedgerEntry{
+			Scope:     stage1LedgerScope,
+			Category:  testkit.DiffD11,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  spec.route.Upstream,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   claudeFixture,
+			Summary:   tc.summary,
+		}
+		verifyRequestLedgerAcceptance(t, entry, requestEvalContext{
+			spec:        spec,
+			fixturePath: claudeFixture,
+			clientBody:  body,
+			legacyBytes: legBytes,
+			newBytes:    newBytes,
+			newLosses:   ex.Losses(),
+		}, registeredRules)
+		acc.add(entry)
+	}
+}
+
 // verifyRequestLedgerAcceptance executes the programmatic section 6.2.4
 // acceptance check for a request-direction DiffLedgerEntry.
 func verifyRequestLedgerAcceptance(
@@ -1184,9 +1437,15 @@ func verifyRequestLedgerAcceptance(
 		require.Empty(t, v, "D1 acceptance failed strict request validation on %s (%s): %v", entry.Fixture, entry.Route, v)
 
 	case testkit.DiffD2:
-		require.Equal(t, "chat_to_messages", entry.Route, "Stage 1 D2 request entry must originate from chained chat_to_messages route")
 		v := testkit.ValidateRequestRules(ctx.spec.route.Upstream, ctx.newBytes, ctx.spec.validation)
 		require.Empty(t, v, "D2 acceptance failed strict request validation on %s (%s): %v", entry.Fixture, entry.Route, v)
+		srcIR, err := DecodeRequest(ctx.spec.route.Client, ctx.clientBody)
+		require.NoError(t, err)
+		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
+		require.NoError(t, err)
+		q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(newIR), ctx.newLosses)
+		require.NoError(t, q4Err)
+		require.Empty(t, q4Diffs, "D2 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
 
 	case testkit.DiffD3:
 		require.NotEmpty(t, strings.TrimSpace(entry.Reference), "D3 entry requires rule or spec reference on %s", entry.Fixture)
@@ -1268,6 +1527,47 @@ func verifyRequestLedgerAcceptance(
 		})
 		require.Empty(t, dsViol, "D9 acceptance failed deepseek-thinking rule on %s: %v", entry.Fixture, dsViol)
 		require.Contains(t, string(ctx.newBytes), `"reasoning_content":"`, "D9 acceptance requires non-empty recalled reasoning_content on %s", entry.Fixture)
+
+	case testkit.DiffD11:
+		v := testkit.ValidateRequestRules(ctx.spec.route.Upstream, ctx.newBytes, ctx.spec.validation)
+		require.Empty(t, v, "D11 acceptance failed strict request validation on %s (%s): %v", entry.Fixture, entry.Route, v)
+		srcIR, err := DecodeRequest(ctx.spec.route.Client, ctx.clientBody)
+		require.NoError(t, err)
+		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
+		require.NoError(t, err)
+		q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(newIR), ctx.newLosses)
+		require.NoError(t, q4Err)
+		require.Empty(t, q4Diffs, "D11 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
+
+		switch {
+		case ctx.spec.route.Client == protocol.ProtocolAnthropicMessages &&
+			(ctx.spec.route.Upstream == protocol.ProtocolOpenAIResponses ||
+				ctx.spec.route.Upstream == protocol.ProtocolOpenAIChatCompletions):
+			require.True(t, isMessagesThinkingDisabled(srcIR.Reasoning),
+				"D11 Messages entry requires explicitly disabled thinking on %s (%s)", entry.Fixture, entry.Route)
+			wantEffort := ""
+			if !ctx.spec.route.Dialect.StripEffort {
+				wantEffort = resolveDisabledThinkingEffort(ctx.spec.route.Dialect.Reasoning)
+			}
+			gotEffort := ""
+			if newIR.Reasoning != nil {
+				gotEffort = newIR.Reasoning.Effort
+				require.Empty(t, newIR.Reasoning.Summary,
+					"D11 disabled thinking must never request reasoning.summary on %s (%s)", entry.Fixture, entry.Route)
+			}
+			require.Equal(t, wantEffort, gotEffort,
+				"D11 disabled thinking effort must match Dialect.Reasoning capability guard on %s (%s)", entry.Fixture, entry.Route)
+
+		case ctx.spec.route.Client == protocol.ProtocolOpenAIChatCompletions &&
+			ctx.spec.route.Upstream == protocol.ProtocolOpenAIResponses:
+			require.NotContains(t, string(ctx.newBytes), "<thinking>",
+				"D11 HistoryNone conversion must not inject <thinking> tags on %s", entry.Fixture)
+			require.True(t, hasLossKind(ctx.newLosses, ir.LossReasoningTextDropped),
+				"D11 HistoryNone conversion must record reasoning_text_dropped on %s", entry.Fixture)
+
+		default:
+			t.Fatalf("unexpected D11 route combination %s -> %s on %s", ctx.spec.route.Client, ctx.spec.route.Upstream, entry.Fixture)
+		}
 
 	default:
 		t.Fatalf("unsupported request diff category %q on %s (%s)", entry.Category, entry.Fixture, entry.Route)
@@ -1361,6 +1661,7 @@ func diffStage1StreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 				clientIncludeUsage: ex.Info().IncludeUsage,
 				legFrames:          legFrames,
 				newFrames:          newFrames,
+				newLosses:          ex.Losses(),
 			}
 
 			// 3. Compare accumulated client streams dimension-by-dimension on normal scenarios,
@@ -1437,7 +1738,6 @@ func evalStreamContentDiffs(
 	}
 
 	var matched []testkit.DiffLedgerEntry
-	var pendingIDs []string
 	emit := func(cat testkit.DiffCategory, summary, ref string) {
 		matched = append(matched, testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
@@ -1536,35 +1836,33 @@ func evalStreamContentDiffs(
 		emit(testkit.DiffD3, strings.Join(d3Summaries, " "), strings.Join(d3Refs, ", "))
 	}
 
-	// 3. Chained Chat-to-Messages D2 preservation.
+	// 3. Chained and single-hop D2 preservation plus D5 foreign OpaqueItem stream drop.
 	if ctx.scenario == "refusal" && ctx.spec.slug == "chat_to_messages" {
 		emit(testkit.DiffD2, "Direct Chat-to-Messages stream conversion preserves finish_reason=content_filter for Anthropic refusal stops instead of losing it across the intermediate Responses hop.", "")
 		explainedFinish = true
 	}
-
-	// 4. Section 6.2.4 item-3 pending-confirmation single-hop stream contract differences (P6).
 	if ctx.scenario == "refusal" && ctx.spec.slug != "chat_to_messages" && ctx.spec.slug != "responses_to_messages" {
-		pendingIDs = append(pendingIDs, "P6_refusal_stream")
+		emit(testkit.DiffD2, "Preserves streamed assistant refusal content and content_filter/refusal finish reason instead of dropping refusal blocks into an empty stop turn.", "")
 		explainedText = true
 		explainedFinish = true
 	}
 	if (ctx.scenario == "tools_namespace" || ctx.scenario == "tools_search") &&
 		(ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses") {
-		pendingIDs = append(pendingIDs, "P6_stream_client_tools")
+		emit(testkit.DiffD2, "Flattens cross-protocol Responses tool namespaces and lowers tool_search_call into callable tool_search invocations instead of stripping namespaces or dropping tool_search_call.", "")
 		explainedTools = true
 		explainedText = true
 		explainedFinish = true
 	}
 	if ctx.scenario == "tools_hosted_search" && ctx.spec.slug == "messages_to_responses" {
-		pendingIDs = append(pendingIDs, "P6_stream_hosted_search_opaque")
+		emit(testkit.DiffD5, "Drops foreign OpenAI web_search_call stream item as OpaqueItem with opaque_item_dropped instead of synthesizing empty server_tool_use and web_search_tool_result blocks.", "")
 		explainedText = true
 	}
 	if ctx.scenario == "upstream_sse_quirks" && ctx.spec.slug == "chat_to_responses" {
-		pendingIDs = append(pendingIDs, "P6_chat_responses_quirks")
+		emit(testkit.DiffD2, "Recovers assistant text from unannounced response.output_item.done and legacy response.done events instead of emitting an empty Chat stream.", "")
 		explainedText = true
 	}
 
-	require.True(t, len(matched) > 0 || len(pendingIDs) > 0,
+	require.NotEmpty(t, matched,
 		"uncategorized stream diff on %s | %s:\nessDiffs=%s\nfinEq=%v usageEq=%v",
 		ctx.spec.slug, ctx.fixturePath, testkit.FormatJSONDiff(essDiffs), finEq, usageEq)
 
@@ -1605,9 +1903,6 @@ func evalStreamContentDiffs(
 		}
 	}
 
-	for _, id := range pendingIDs {
-		acc.addPending(id)
-	}
 	for _, entry := range matched {
 		verifyStreamLedgerAcceptance(t, entry, ctx)
 		acc.add(entry)
@@ -1616,10 +1911,8 @@ func evalStreamContentDiffs(
 
 // evalStreamFlagDiffs compares per-frame role and (Semantic, Terminal) flag
 // sequences between legacy CompatOutputMeaning and convert/output_meaning.go.
-// Per section 6.2.4, stream_flags ledger entries may belong only to D3, while
-// non-D3 frame-sequence differences from pending single-hop or streaming
-// design contracts must be tracked by explicit P6/P7 pendingIDs with shared
-// frame flags verified 1-to-1.
+// Per section 6.2.4, stream_flags ledger entries must belong to D3 or D12 with
+// shared frame flags verified 1-to-1 after ledger-gated alignment.
 func evalStreamFlagDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -1637,11 +1930,10 @@ func evalStreamFlagDiffs(
 	}
 
 	var matched []testkit.DiffLedgerEntry
-	var pendingIDs []string
-	emitD3FlagEntry := func(summary, ref string) {
+	emitFlagEntry := func(cat testkit.DiffCategory, summary, ref string) {
 		matched = append(matched, testkit.DiffLedgerEntry{
 			Scope:     stage1LedgerScope,
-			Category:  testkit.DiffD3,
+			Category:  cat,
 			Route:     ctx.spec.slug,
 			Client:    ctx.spec.route.Client,
 			Upstream:  ctx.spec.route.Upstream,
@@ -1685,23 +1977,23 @@ func evalStreamFlagDiffs(
 		d3EmptyToolArgs: !ctx.abnormal && ctx.scenario == "tool_args_empty" &&
 			(ctx.spec.slug == "chat_to_messages" || ctx.spec.slug == "chat_to_responses" ||
 				ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat"),
-		p6RefusalStream: !ctx.abnormal && ctx.scenario == "refusal" &&
+		d12RefusalStream: !ctx.abnormal && ctx.scenario == "refusal" &&
 			ctx.spec.slug != "chat_to_messages" && ctx.spec.slug != "responses_to_messages",
-		p6StreamSearchTool: !ctx.abnormal && ctx.scenario == "tools_search" &&
+		d12StreamSearchTool: !ctx.abnormal && ctx.scenario == "tools_search" &&
 			(ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses"),
-		p6HostedSearchOpaque: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
+		d12HostedSearchOpaque: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
 			ctx.spec.slug == "messages_to_responses",
-		p6ChatResponsesQuirks: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
+		d12ChatResponsesQuirks: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
 			ctx.spec.slug == "chat_to_responses",
-		p7LiveToolInputDeltas: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
+		d12LiveToolInputDeltas: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
 			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
-		p7PlainSignatureDelta: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
+		d12PlainSignatureDelta: !ctx.abnormal && ctx.spec.slug == "messages_to_chat" &&
 			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
 			countPlainCarrierSignatureDeltas(ctx.newFrames) > 0,
-		p7RedactedCarrierItem: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
+		d12RedactedCarrierItem: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
 			countRedactedAnthropicCarrierItems(ctx.legFrames) == 0 &&
 			countRedactedAnthropicCarrierItems(ctx.newFrames) > 0,
-		p7SequentialItemClosure: !ctx.abnormal && ctx.spec.slug == "responses_to_chat" &&
+		d12SequentialItemClosure: !ctx.abnormal && ctx.spec.slug == "responses_to_chat" &&
 			hasInterleavedResponsesOutputIndices(ctx.legFrames),
 	}
 
@@ -1798,45 +2090,52 @@ func evalStreamFlagDiffs(
 		)
 	}
 	if len(d3Summaries) > 0 {
-		emitD3FlagEntry(strings.Join(d3Summaries, " "), strings.Join(d3Refs, ", "))
+		emitFlagEntry(testkit.DiffD3, strings.Join(d3Summaries, " "), strings.Join(d3Refs, ", "))
 	}
 
-	if plan.p6RefusalStream {
-		pendingIDs = append(pendingIDs, "P6_refusal_stream")
+	var d12Summaries []string
+	addD12 := func(summary string) {
+		if summary != "" && !slices.Contains(d12Summaries, summary) {
+			d12Summaries = append(d12Summaries, summary)
+		}
 	}
-	if plan.p6StreamSearchTool {
-		pendingIDs = append(pendingIDs, "P6_stream_client_tools")
+	if plan.d12RefusalStream {
+		addD12("Emits semantic refusal content frames instead of dropping streamed refusal blocks.")
 	}
-	if plan.p6HostedSearchOpaque {
-		pendingIDs = append(pendingIDs, "P6_stream_hosted_search_opaque")
+	if plan.d12StreamSearchTool {
+		addD12("Emits lowered tool_search call frames instead of dropping cross-protocol tool_search_call items.")
 	}
-	if plan.p6ChatResponsesQuirks {
-		pendingIDs = append(pendingIDs, "P6_chat_responses_quirks")
+	if plan.d12HostedSearchOpaque {
+		addD12("Omits foreign hosted web_search_call frames dropped as OpaqueItem instead of synthesizing empty server_tool_use and web_search_tool_result blocks.")
 	}
-	if plan.p7LiveToolInputDeltas {
-		pendingIDs = append(pendingIDs, "P7_messages_chat_live_tool_deltas")
+	if plan.d12ChatResponsesQuirks {
+		addD12("Emits Chat content frames recovered from unannounced response.output_item.done text items.")
 	}
-	if plan.p7PlainSignatureDelta {
-		pendingIDs = append(pendingIDs, "P7_messages_chat_plain_signature_delta")
+	if plan.d12LiveToolInputDeltas {
+		addD12("Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF.")
 	}
-	if plan.p7RedactedCarrierItem {
-		pendingIDs = append(pendingIDs, "P7_responses_messages_redacted_carrier_item")
+	if plan.d12PlainSignatureDelta {
+		addD12("Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks.")
 	}
-	if plan.p7SequentialItemClosure {
-		pendingIDs = append(pendingIDs, "P7_responses_chat_sequential_item_closure")
+	if plan.d12RedactedCarrierItem {
+		addD12("Emits summary-less reasoning output_item.added/done frames carrying a redacted trc1:anthropic continuity carrier.")
+	}
+	if plan.d12SequentialItemClosure {
+		addD12("Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item.")
+	}
+	if len(d12Summaries) > 0 {
+		emitFlagEntry(testkit.DiffD12, strings.Join(d12Summaries, " "), "")
 	}
 
-	require.True(t, len(matched) > 0 || len(pendingIDs) > 0,
+	require.NotEmpty(t, matched,
 		"unaccounted stream_flags divergence on %s | %s:\nleg=%s\nnew=%s",
 		ctx.spec.slug, ctx.fixturePath, legDetailed, newDetailed)
 
-	// Align corresponding frames using ONLY the exact D3 ledger flags and
-	// documented P6/P7 pending flags above, verifying zero residual mismatch!
+	ctx.flagPlan = plan
+	// Align corresponding frames using ONLY the exact D3 and D12 ledger flags
+	// above, verifying zero residual mismatch!
 	assertAlignedFrameFlagsMatch(t, ctx, plan)
 
-	for _, id := range pendingIDs {
-		acc.addPending(id)
-	}
 	for _, entry := range matched {
 		verifyStreamLedgerAcceptance(t, entry, ctx)
 		acc.add(entry)
@@ -1852,17 +2151,54 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 		entry.Category, entry.Fixture, entry.Route, viol)
 	verifyNewStreamFlagInvariants(t, ctx)
 	if entry.Direction == testkit.DiffDirStreamFlags {
-		require.Equal(t, testkit.DiffD3, entry.Category,
-			"stream_flags entries must belong to D3 per section 6.2.4 (%s | %s)", entry.Route, entry.Fixture)
+		require.Contains(t, []testkit.DiffCategory{testkit.DiffD3, testkit.DiffD12}, entry.Category,
+			"stream_flags entries must belong to D3 or D12 per section 6.2.4 (%s | %s)", entry.Route, entry.Fixture)
 	}
 
 	switch entry.Category {
-	case testkit.DiffD1, testkit.DiffD2:
+	case testkit.DiffD1:
 		require.NotEmpty(t, ctx.newFrames)
+
+	case testkit.DiffD2:
+		require.NotEmpty(t, ctx.newFrames)
+		if ctx.legResp != nil && ctx.newResp != nil {
+			require.Equal(t, extractVisibleReasoningText(ctx.legResp), extractVisibleReasoningText(ctx.newResp),
+				"D2 stream entry must preserve client-visible reasoning text on %s (%s)", entry.Fixture, entry.Route)
+			if ctx.spec.slug != "chat_to_responses" || ctx.clientIncludeUsage {
+				var legTokUsage, newTokUsage protocol.TokenUsage
+				if ctx.legResp.Usage != nil {
+					legTokUsage = ctx.legResp.Usage.ToTokenUsage()
+				}
+				if ctx.newResp.Usage != nil {
+					newTokUsage = ctx.newResp.Usage.ToTokenUsage()
+				}
+				require.Equal(t, legTokUsage, newTokUsage,
+					"D2 stream entry must preserve client-visible token usage on %s (%s)", entry.Fixture, entry.Route)
+			}
+		}
 
 	case testkit.DiffD3:
 		require.NotEmpty(t, strings.TrimSpace(entry.Reference), "D3 stream entry requires rule or spec reference on %s", entry.Fixture)
 		requireValidD3StreamReference(t, entry.Reference)
+
+	case testkit.DiffD5:
+		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
+			"D5 stream acceptance requires opaque_item_dropped in Losses on %s (%s)", entry.Fixture, entry.Route)
+		if ctx.legResp != nil && ctx.newResp != nil {
+			require.Equal(t, extractVisibleText(ctx.legResp), extractVisibleText(ctx.newResp),
+				"D5 stream acceptance must preserve client-visible text on %s (%s)", entry.Fixture, entry.Route)
+			require.Equal(t, extractVisibleReasoningText(ctx.legResp), extractVisibleReasoningText(ctx.newResp),
+				"D5 stream acceptance must preserve client-visible reasoning text on %s (%s)", entry.Fixture, entry.Route)
+			require.Empty(t, filterNonCarrierNonToolStreamEssDiffs(nil, stripOpaqueStreamParts(ctx.legResp), stripOpaqueStreamParts(ctx.newResp)),
+				"D5 stream acceptance must preserve all non-opaque response parts on %s (%s)", entry.Fixture, entry.Route)
+			require.Equal(t, extractVisibleToolCalls(ctx.legResp, ctx.scenario == "tool_ids_missing"),
+				extractVisibleToolCalls(ctx.newResp, ctx.scenario == "tool_ids_missing"),
+				"D5 stream acceptance must preserve client-visible tool calls on %s (%s)", entry.Fixture, entry.Route)
+			require.Equal(t, ctx.legResp.Finish, ctx.newResp.Finish,
+				"D5 stream acceptance must preserve Finish on %s (%s)", entry.Fixture, entry.Route)
+			require.True(t, equalIRUsage(ctx.legResp.Usage, ctx.newResp.Usage),
+				"D5 stream acceptance must preserve client-visible Usage on %s (%s)", entry.Fixture, entry.Route)
+		}
 
 	case testkit.DiffD6:
 		raw := string(formatSSEFrames(ctx.newFrames))
@@ -1898,6 +2234,13 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 				}
 			}
 		}
+
+	case testkit.DiffD12:
+		require.Equal(t, testkit.DiffDirStreamFlags, entry.Direction,
+			"D12 applies exclusively to stream_flags entries (%s | %s)", entry.Route, entry.Fixture)
+		require.True(t, ctx.flagPlan.hasD12(),
+			"D12 entry requires an active D12 alignment cause on %s (%s)", entry.Fixture, entry.Route)
+		assertAlignedFrameFlagsMatch(t, ctx, ctx.flagPlan)
 
 	default:
 		t.Fatalf("unsupported stream diff category %q on %s (%s)", entry.Category, entry.Fixture, entry.Route)
@@ -4107,7 +4450,7 @@ func hasInterleavedResponsesOutputIndices(frames []sse.Frame) bool {
 }
 
 // extractCanonicalMessagesToolInputs reconstructs the canonicalized JSON object
-// for every tool_use block in frames so P7 streaming-granularity alignment
+// for every tool_use block in frames so D12 streaming-granularity alignment
 // proves identical accumulated tool arguments per block.
 func extractCanonicalMessagesToolInputs(t *testing.T, frames []sse.Frame, fixturePath string) []string {
 	t.Helper()
@@ -4202,10 +4545,29 @@ func countRedactedAnthropicCarrierItems(frames []sse.Frame) int {
 	return n
 }
 
+// stripOpaqueStreamParts returns a cloned copy of resp with PartOpaque entries
+// removed so D5 stream checks verify exact equality across all non-opaque parts.
+// Nil responses return nil.
+func stripOpaqueStreamParts(resp *ir.Response) *ir.Response {
+	if resp == nil {
+		return nil
+	}
+	cloned := resp.Clone()
+	var kept []ir.Part
+	for _, p := range cloned.Parts {
+		if p.Kind == ir.PartOpaque {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	cloned.Parts = kept
+	return cloned
+}
+
 // assertAlignedFrameFlagsMatch verifies that every frame-sequence divergence
 // between ctx.legFrames and ctx.newFrames on normal streams is accounted for by
-// an explicit D3 ledger cause or documented P6/P7 pending cause in plan and
-// that all remaining shared frames carry zero (Semantic, Terminal) mismatch.
+// an explicit D3 or D12 ledger cause in plan and that all remaining shared
+// frames carry zero (Semantic, Terminal) mismatch.
 func assertAlignedFrameFlagsMatch(
 	t *testing.T,
 	ctx streamEvalContext,
@@ -4220,14 +4582,14 @@ func assertAlignedFrameFlagsMatch(
 		return
 	}
 
-	if plan.p7LiveToolInputDeltas {
+	if plan.d12LiveToolInputDeltas {
 		legInputs := extractCanonicalMessagesToolInputs(t, ctx.legFrames, ctx.fixturePath)
 		newInputs := extractCanonicalMessagesToolInputs(t, ctx.newFrames, ctx.fixturePath)
 		require.Equal(t, legInputs, newInputs,
-			"P7 live input_json_delta alignment requires identical canonical tool_use JSON per block on %s", ctx.fixturePath)
+			"D12 live input_json_delta alignment requires identical canonical tool_use JSON per block on %s", ctx.fixturePath)
 	}
 
-	omitChatRoleOnQuirk := plan.p6ChatResponsesQuirks &&
+	omitChatRoleOnQuirk := plan.d12ChatResponsesQuirks &&
 		countWireFrameRole(protocol.ProtocolOpenAIChatCompletions, ctx.legFrames, "chat_role") == 0
 
 	legCanon := projectAlignedFrameTokens(t, ctx, ctx.legFrames, plan, true, false)
@@ -4252,15 +4614,15 @@ func projectAlignedFrameTokens(
 	omitChatRoleOnQuirk bool,
 ) []string {
 	t.Helper()
-	if isLegacy && plan.p7SequentialItemClosure {
+	if isLegacy && plan.d12SequentialItemClosure {
 		frames = groupResponsesFramesByOutputIndex(frames)
 	}
 
 	filtered := exciseAuthorizedSegmentFrames(t, ctx.spec.route.Client, frames, plan, isLegacy)
 
 	var out []string
-	inP7MessagesToolBlock := false
-	emittedP7ToolPlaceholder := false
+	inD12MessagesToolBlock := false
+	emittedD12ToolPlaceholder := false
 	for _, f := range filtered {
 		lbl, wantSem, wantTerm, valid := expectedWireFrameOutputMeaning(ctx.spec.route.Client, f)
 		sem := f.Semantic
@@ -4288,40 +4650,40 @@ func projectAlignedFrameTokens(
 		if isLegacy && plan.d3IncludeUsage && lbl == "chat_usage" {
 			continue
 		}
-		if !isLegacy && plan.p7PlainSignatureDelta && isPlainCarrierSignatureDeltaFrame(f) {
+		if !isLegacy && plan.d12PlainSignatureDelta && isPlainCarrierSignatureDeltaFrame(f) {
 			require.True(t, sem && !term, "trc1:plain signature_delta must carry (Semantic=true,Terminal=false)")
 			continue
 		}
 		if !isLegacy && plan.d3EmptyToolArgs && isEmptyZeroSlotToolArgsDelta(ctx.spec.route.Client, f, lbl) {
 			continue
 		}
-		if !isLegacy && plan.p6ChatResponsesQuirks {
+		if !isLegacy && plan.d12ChatResponsesQuirks {
 			if lbl == "chat_text_delta" || (omitChatRoleOnQuirk && lbl == "chat_role") {
 				continue
 			}
 		}
 
-		if plan.p7LiveToolInputDeltas && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
+		if plan.d12LiveToolInputDeltas && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
 			switch lbl {
 			case "content_block_start:tool_use":
-				inP7MessagesToolBlock = true
-				emittedP7ToolPlaceholder = false
+				inD12MessagesToolBlock = true
+				emittedD12ToolPlaceholder = false
 			case "content_block_delta:input_json_delta":
-				if inP7MessagesToolBlock {
-					require.True(t, sem && !term, "P7 input_json_delta must carry (Semantic=true,Terminal=false)")
-					if !emittedP7ToolPlaceholder {
+				if inD12MessagesToolBlock {
+					require.True(t, sem && !term, "D12 input_json_delta must carry (Semantic=true,Terminal=false)")
+					if !emittedD12ToolPlaceholder {
 						out = append(out, "content_block_delta:input_json_delta(true,false)")
-						emittedP7ToolPlaceholder = true
+						emittedD12ToolPlaceholder = true
 					}
 					continue
 				}
 			case "content_block_stop":
-				if inP7MessagesToolBlock {
-					if !emittedP7ToolPlaceholder {
+				if inD12MessagesToolBlock {
+					if !emittedD12ToolPlaceholder {
 						out = append(out, "content_block_delta:input_json_delta(true,false)")
 					}
-					inP7MessagesToolBlock = false
-					emittedP7ToolPlaceholder = false
+					inD12MessagesToolBlock = false
+					emittedD12ToolPlaceholder = false
 				}
 			}
 		}
@@ -4380,9 +4742,9 @@ func isEmptyZeroSlotToolArgsDelta(clientProto protocol.ProtocolID, f sse.Frame, 
 }
 
 // exciseAuthorizedSegmentFrames removes ONLY the specific multi-frame block
-// segment attributable to an authorized D3 structural repair or documented
-// P6/P7 pending stream difference so all remaining leading, sibling-item, and
-// trailing frames compare 1-to-1.
+// segment attributable to an authorized D3 structural repair or D12 streaming
+// difference so all remaining leading, sibling-item, and trailing frames
+// compare 1-to-1.
 func exciseAuthorizedSegmentFrames(
 	t *testing.T,
 	clientProto protocol.ProtocolID,
@@ -4393,17 +4755,17 @@ func exciseAuthorizedSegmentFrames(
 	t.Helper()
 	switch clientProto {
 	case protocol.ProtocolAnthropicMessages:
-		if isLegacy && plan.p6HostedSearchOpaque {
+		if isLegacy && plan.d12HostedSearchOpaque {
 			return filterMessagesBlocks(frames, func(blockType, _ string) bool {
 				return blockType == "server_tool_use" || blockType == "web_search_tool_result"
 			})
 		}
-		if !isLegacy && (plan.p6RefusalStream || plan.d3QuirkOneShotItem) {
+		if !isLegacy && (plan.d12RefusalStream || plan.d3QuirkOneShotItem) {
 			return filterMessagesBlocks(frames, func(blockType, _ string) bool {
 				return blockType == "text"
 			})
 		}
-		if !isLegacy && plan.p6StreamSearchTool {
+		if !isLegacy && plan.d12StreamSearchTool {
 			return filterMessagesBlocks(frames, func(blockType, name string) bool {
 				return blockType == "tool_use" && name == "tool_search"
 			})
@@ -4429,7 +4791,7 @@ func exciseAuthorizedSegmentFrames(
 			}
 			frames = out
 		}
-		if !isLegacy && plan.p7RedactedCarrierItem {
+		if !isLegacy && plan.d12RedactedCarrierItem {
 			redactedIdx := make(map[int]bool)
 			for _, f := range frames {
 				if outIdx, ok := isRedactedAnthropicCarrierDoneFrame(f); ok {
@@ -4456,7 +4818,7 @@ func exciseAuthorizedSegmentFrames(
 			}
 			frames = out
 		}
-		if !isLegacy && plan.p6RefusalStream {
+		if !isLegacy && plan.d12RefusalStream {
 			var out []sse.Frame
 			skipOutputZero := false
 			for _, f := range frames {
@@ -4487,7 +4849,7 @@ func exciseAuthorizedSegmentFrames(
 		return frames
 
 	case protocol.ProtocolOpenAIChatCompletions:
-		if !isLegacy && plan.p6RefusalStream {
+		if !isLegacy && plan.d12RefusalStream {
 			var out []sse.Frame
 			for _, f := range frames {
 				lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
@@ -4499,7 +4861,7 @@ func exciseAuthorizedSegmentFrames(
 			}
 			return out
 		}
-		if !isLegacy && plan.p6StreamSearchTool {
+		if !isLegacy && plan.d12StreamSearchTool {
 			var out []sse.Frame
 			searchIdx := -1
 			for _, f := range frames {

@@ -1,13 +1,15 @@
 {
   "version": 1,
   "summary": {
-    "total": 267,
+    "total": 375,
     "by_category": {
       "D1": 1,
       "D10": 7,
-      "D2": 8,
+      "D11": 21,
+      "D12": 31,
+      "D2": 63,
       "D3": 203,
-      "D5": 4,
+      "D5": 5,
       "D6": 28,
       "D7": 11,
       "D8": 3,
@@ -113,6 +115,16 @@
       "route": "chat_to_messages",
       "client": "openai_chat_completions",
       "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_chat_completions/request/tool_result_error.json",
+      "summary": "Restores tool_result.is_error=true and inner error text from structured {\"error\":...,\"is_error\":true} tool outputs onto Messages tool_result blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_messages",
+      "client": "openai_chat_completions",
+      "upstream": "anthropic_messages",
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/refusal.sse",
       "summary": "Direct Chat-to-Messages stream conversion preserves finish_reason=content_filter for Anthropic refusal stops instead of losing it across the intermediate Responses hop."
@@ -162,6 +174,56 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/openai_chat_completions/request/image_input.json",
+      "summary": "Preserves remote HTTPS image URLs and image detail metadata inside Responses input_image items instead of dropping them in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+      "summary": "Drops unsigned historical Chat reasoning_content under HistoryNone with reasoning_text_dropped instead of injecting <thinking>...</thinking> assistant text tags."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/openai_chat_completions/request/refusal.json",
+      "summary": "Preserves historical Chat assistant refusal strings as Responses refusal content parts instead of dropping them."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/openai_chat_completions/request/system_roles.json",
+      "summary": "Preserves mid-conversation developer role on Responses message items instead of downgrading mid-turn developer messages to user."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/openai_chat_completions/request/usage_cache.json",
+      "summary": "Preserves prompt_cache_key across OpenAI Responses and Chat Completions conversions instead of dropping it in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "chat_to_responses",
       "client": "openai_chat_completions",
@@ -192,6 +254,16 @@
       "fixture": "wire/openai_responses/stream/max_tokens.sse",
       "summary": "Honors client stream_options.include_usage=false on Chat Completions streams instead of emitting an unsolicited trailing usage chunk.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "summary": "Preserves streamed assistant refusal content and content_filter/refusal finish reason instead of dropping refusal blocks into an empty stop turn."
     },
     {
       "scope": "stage1_text",
@@ -316,6 +388,36 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/tools_namespace.sse",
+      "summary": "Flattens cross-protocol Responses tool namespaces and lowers tool_search_call into callable tool_search invocations instead of stripping namespaces or dropping tool_search_call."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Flattens cross-protocol Responses tool namespaces and lowers tool_search_call into callable tool_search invocations instead of stripping namespaces or dropping tool_search_call."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
+      "summary": "Recovers assistant text from unannounced response.output_item.done and legacy response.done events instead of emitting an empty Chat stream."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "chat_to_responses",
       "client": "openai_chat_completions",
@@ -357,6 +459,16 @@
       "fixture": "wire/openai_responses/stream/refusal.sse",
       "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks."
     },
     {
       "scope": "stage1_text",
@@ -492,6 +604,26 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Emits lowered tool_search call frames instead of dropping cross-protocol tool_search_call items."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
+      "summary": "Emits Chat content frames recovered from unannounced response.output_item.done text items."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D10",
       "route": "messages_native",
       "client": "anthropic_messages",
@@ -522,6 +654,76 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+      "summary": "Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+      "summary": "Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+      "summary": "Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -530,6 +732,46 @@
       "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
+      "summary": "Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
+      "summary": "Preserves discrete multi-block system and user text arrays on recorded Claude Code Messages-to-Chat requests instead of joining blocks with double newlines."
     },
     {
       "scope": "stage1_text",
@@ -544,6 +786,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting reasoning_effort when ControlsKnown=false instead of forcing reasoning_effort=medium)."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -552,6 +804,26 @@
       "fixture": "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/document_input.json",
+      "summary": "Preserves base64 PDF document attachments in target-native document/file content blocks instead of dropping them in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/image_input.json",
+      "summary": "Preserves remote HTTPS image URLs and image detail metadata in target-native image content blocks instead of dropping them in legacy subset structs."
     },
     {
       "scope": "stage1_text",
@@ -576,6 +848,36 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/stop_sequence.json",
+      "summary": "Maps Messages stop_sequences onto Chat stop array instead of dropping stop sequences in legacy AnthropicToChatCompletionsRequest."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/structured_output.json",
+      "summary": "Maps Messages output_config.format JSON Schema onto Chat response_format.json_schema instead of dropping structured output constraints."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/system_roles.json",
+      "summary": "Preserves discrete multi-block system text arrays on Chat messages instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -587,6 +889,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/tool_result_error.json",
+      "summary": "Encodes tool_result.is_error=true inside a deterministic {\"error\":...,\"is_error\":true} JSON envelope on Chat tool messages so round-trip conversion preserves error status."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -595,6 +907,16 @@
       "fixture": "wire/anthropic_messages/request/tool_result_error.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/tool_result_image.json",
+      "summary": "Writes section 4.3 toolOutputMediaMarker call attribution onto relocated Chat tool and user image messages instead of omitting call attribution text."
     },
     {
       "scope": "stage1_text",
@@ -627,6 +949,16 @@
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/tools_hosted_search.json",
       "summary": "Drops origin-only opaque history items with identical semantic upstream output to legacy while recording opaque_item_dropped."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/usage_cache.json",
+      "summary": "Maps Messages speed=fast onto Chat service_tier=priority and preserves discrete multi-block text arrays instead of dropping service_tier and joining blocks."
     },
     {
       "scope": "stage1_text",
@@ -690,6 +1022,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
+      "summary": "Preserves streamed assistant refusal content and content_filter/refusal finish reason instead of dropping refusal blocks into an empty stop turn."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D6",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
@@ -697,6 +1039,76 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
       "summary": "Seals tokenless Chat reasoning_content into a trc1:plain carrier inside Messages thinking.signature instead of leaving signature empty."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
+      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks."
     },
     {
       "scope": "stage1_text",
@@ -719,6 +1131,236 @@
       "fixture": "wire/openai_chat_completions/stream/stream_truncated.sse",
       "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames on fault termination whereas legacy stream violated [invalid_tool_input_json]. Emits a terminal anthropic_messages error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
       "reference": "invalid_tool_input_json, https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_fragmented.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_single.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_custom.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat_deepseek_v4_pro",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Omits reasoning_effort on toggleable DeepSeek V4 Pro Chat Completions lacking none/minimal when Messages thinking is disabled instead of legacy forced medium."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat_gpt_4o",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Omits reasoning_effort on non-reasoning GPT-4o Chat Completions when Messages thinking is disabled instead of legacy forced medium."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat_gpt_5",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Falls back to reasoning_effort=minimal on GPT-5 Chat Completions when Messages thinking is disabled because GPT-5 omits none."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat_gpt_5_4",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Emits reasoning_effort=none on GPT-5.4 Chat Completions when Messages thinking is explicitly disabled instead of legacy forced medium."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_chat_o3",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Falls back to lowest supported tier reasoning_effort=low on pure-reasoning o3 Chat Completions when Messages thinking is disabled."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
+      "summary": "Guards explicitly disabled Messages thinking via Dialect.Reasoning (omitting effort and summary when ControlsKnown=false instead of forcing effort=medium and summary=auto)."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/document_input.json",
+      "summary": "Preserves base64 PDF document attachments as Responses input_file parts instead of dropping them in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/image_input.json",
+      "summary": "Preserves remote HTTPS image URLs and image detail metadata inside Responses input_image items instead of dropping them in legacy subset structs."
     },
     {
       "scope": "stage1_text",
@@ -770,6 +1412,26 @@
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_tool_replay.json",
       "summary": "Drops bare unknown-scheme Anthropic thinking signature with replay_token_dropped instead of copying non-gAAAA strings into Responses encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/structured_output.json",
+      "summary": "Maps Messages output_config.format JSON Schema onto Responses text.format instead of dropping structured output constraints."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "wire/anthropic_messages/request/tool_result_error.json",
+      "summary": "Encodes tool_result.is_error=true inside a deterministic {\"error\":...,\"is_error\":true} JSON envelope on Responses function_call_output so round-trip conversion preserves error status."
     },
     {
       "scope": "stage1_text",
@@ -863,6 +1525,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "summary": "Preserves streamed assistant refusal content and content_filter/refusal finish reason instead of dropping refusal blocks into an empty stop turn."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_responses",
       "client": "anthropic_messages",
@@ -871,6 +1543,36 @@
       "fixture": "wire/openai_responses/stream/tools_custom.sse",
       "summary": "Wraps free-form custom_tool_call input inside valid {\"input\":...} JSON arguments instead of raw non-JSON text.",
       "reference": "invalid_tool_input_json"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D5",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/tools_hosted_search.sse",
+      "summary": "Drops foreign OpenAI web_search_call stream item as OpaqueItem with opaque_item_dropped instead of synthesizing empty server_tool_use and web_search_tool_result blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/tools_namespace.sse",
+      "summary": "Flattens cross-protocol Responses tool namespaces and lowers tool_search_call into callable tool_search invocations instead of stripping namespaces or dropping tool_search_call."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Flattens cross-protocol Responses tool namespaces and lowers tool_search_call into callable tool_search invocations instead of stripping namespaces or dropping tool_search_call."
     },
     {
       "scope": "stage1_text",
@@ -962,6 +1664,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_responses",
       "client": "anthropic_messages",
@@ -995,6 +1707,26 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_hosted_search.sse",
+      "summary": "Omits foreign hosted web_search_call frames dropped as OpaqueItem instead of synthesizing empty server_tool_use and web_search_tool_result blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Emits lowered tool_search call frames instead of dropping cross-protocol tool_search_call items."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_responses",
       "client": "anthropic_messages",
@@ -1013,6 +1745,36 @@
       "direction": "request",
       "fixture": "synthetic/messages/cross_account_openai_carrier.json",
       "summary": "Drops cross-account trc1:openai carrier (p=101 targeting ProviderID=999) locally with replay_token_dropped instead of forwarding foreign account ciphertext."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses_gpt_5",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Falls back to effort=minimal without summary on GPT-5 Responses when Messages thinking is disabled because GPT-5 omits none."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses_gpt_5_4",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Emits effort=none without summary on GPT-5.4 Responses when Messages thinking is explicitly disabled instead of legacy forced effort=medium and summary=auto."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D11",
+      "route": "messages_to_responses_o3",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+      "summary": "Falls back to lowest supported tier effort=low without summary on pure-reasoning o3 Responses when Messages thinking is disabled."
     },
     {
       "scope": "stage1_text",
@@ -1076,6 +1838,36 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1084,6 +1876,36 @@
       "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
     },
     {
       "scope": "stage1_text",
@@ -1098,6 +1920,36 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/document_input.json",
+      "summary": "Preserves base64 PDF document attachments in target-native document/file content blocks instead of dropping them in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/image_input.json",
+      "summary": "Preserves remote HTTPS image URLs and image detail metadata in target-native image content blocks instead of dropping them in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/legacy_history.json",
+      "summary": "Preserves explicit store=false on Responses-to-Chat conversions instead of dropping store in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1106,6 +1958,16 @@
       "fixture": "wire/openai_responses/request/legacy_history.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/reasoning_carrier_native.json",
+      "summary": "Preserves explicit store=false on Responses-to-Chat conversions instead of dropping store in legacy subset structs."
     },
     {
       "scope": "stage1_text",
@@ -1127,6 +1989,16 @@
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
       "summary": "Recalls exact tool-turn reasoning_content from the trc1:plain carrier envelope instead of shortened client summary or Redis."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/reasoning_encrypted_only.json",
+      "summary": "Preserves explicit store=false on Responses-to-Chat conversions instead of dropping store in legacy subset structs."
     },
     {
       "scope": "stage1_text",
@@ -1173,6 +2045,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/system_roles.json",
+      "summary": "Preserves native developer role on Chat Completions messages instead of downgrading developer turns to system."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1192,6 +2074,16 @@
       "fixture": "wire/openai_responses/request/tool_result_error.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/tool_result_image.json",
+      "summary": "Extracts plain text from array-shaped Responses function_call_output items into Chat tool message content instead of stringifying raw JSON part arrays."
     },
     {
       "scope": "stage1_text",
@@ -1257,6 +2149,16 @@
       "fixture": "wire/openai_responses/request/tools_search.json",
       "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
       "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/usage_cache.json",
+      "summary": "Preserves prompt_cache_key across OpenAI Responses and Chat Completions conversions instead of dropping it in legacy subset structs."
     },
     {
       "scope": "stage1_text",
@@ -1427,6 +2329,16 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
       "summary": "Seals tokenless Chat reasoning_content into a trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
+      "summary": "Preserves streamed assistant refusal content and content_filter/refusal finish reason instead of dropping refusal blocks into an empty stop turn."
     },
     {
       "scope": "stage1_text",
@@ -1770,6 +2682,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
+      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1858,6 +2780,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
+      "summary": "Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1880,6 +2812,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
+      "summary": "Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1891,6 +2833,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
+      "summary": "Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1899,6 +2851,16 @@
       "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
       "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
+      "summary": "Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item."
     },
     {
       "scope": "stage1_text",
@@ -1957,6 +2919,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
+      "summary": "Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_chat",
       "client": "openai_responses",
@@ -1965,6 +2937,16 @@
       "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
       "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
+      "summary": "Closes the active output_index item sequentially via ir.Sequencer before opening the next output_index item."
     },
     {
       "scope": "stage1_text",
@@ -2000,6 +2982,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+      "summary": "Preserves discrete multi-block developer and user text arrays on recorded Codex Responses-to-Messages requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -2008,6 +3000,16 @@
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
       "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
       "reference": "MSG-MAX-TOKENS, MSG-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+      "summary": "Preserves discrete multi-block developer and user text arrays on recorded Codex Responses-to-Messages requests instead of joining blocks with double newlines."
     },
     {
       "scope": "stage1_text",
@@ -2022,6 +3024,16 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+      "summary": "Preserves discrete multi-block developer and user text arrays on recorded Codex Responses-to-Messages requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -2030,6 +3042,26 @@
       "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
       "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
       "reference": "MSG-MAX-TOKENS, MSG-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/document_input.json",
+      "summary": "Preserves base64 PDF document attachments in target-native document/file content blocks instead of dropping them in legacy subset structs."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/image_input.json",
+      "summary": "Preserves remote HTTPS image URLs and image detail metadata in target-native image content blocks instead of dropping them in legacy subset structs."
     },
     {
       "scope": "stage1_text",
@@ -2127,6 +3159,46 @@
       "fixture": "wire/openai_responses/request/reasoning_tool_replay.json",
       "summary": "New request satisfies strict anthropic_messages validation whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING].",
       "reference": "MSG-MAX-TOKENS, MSG-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/refusal.json",
+      "summary": "Preserves historical assistant refusal parts as Messages text blocks with refusal_inlined loss instead of dropping refusal content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/structured_output.json",
+      "summary": "Maps Responses text.format JSON Schema onto Messages output_config.format instead of dropping structured output constraints."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/system_roles.json",
+      "summary": "Preserves discrete multi-block developer/system instructions as separate Messages system blocks instead of joining them with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "wire/openai_responses/request/tool_result_error.json",
+      "summary": "Restores tool_result.is_error=true and inner error text from structured {\"error\":...,\"is_error\":true} tool outputs onto Messages tool_result blocks."
     },
     {
       "scope": "stage1_text",
@@ -2647,6 +3719,16 @@
       "fixture": "wire/anthropic_messages/stream/reasoning_tool_replay.sse",
       "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D12",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/reasoning_tool_replay.sse",
+      "summary": "Emits summary-less reasoning output_item.added/done frames carrying a redacted trc1:anthropic continuity carrier."
     },
     {
       "scope": "stage1_text",

@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// diff_ledger.go defines the DiffLedger schema, D1-through-D10 acceptance
+// diff_ledger.go defines the DiffLedger schema, D1-through-D12 acceptance
 // categories, structural validator, and golden assertion helpers for
 // testkit/testdata/diff_ledger.json. Every intentional divergence between
 // legacy protocol/bridge conversions and the IR conversion engine must map to a
@@ -41,18 +41,20 @@ const (
 	// test packages update scoped entries inside diff_ledger.json.
 	diffLedgerLockTimeout = 10 * time.Second // maximum wait for .diff_ledger.lock
 
-	// DiffD1 through DiffD10 enumerate the intentional legacy-to-IR difference
+	// DiffD1 through DiffD12 enumerate the intentional legacy-to-IR difference
 	// categories defined in section 6.2.4 of the protocol conversion plan.
 	DiffD1  DiffCategory = "D1"  // part order preserved instead of legacy regrouping
-	DiffD2  DiffCategory = "D2"  // fields retained on direct conversion instead of lost in legacy chaining
+	DiffD2  DiffCategory = "D2"  // legal target fields or blocks preserved instead of lost in legacy chaining or subset structs
 	DiffD3  DiffCategory = "D3"  // new output conforms to strict validators, specs, flags, or IncludeUsage
 	DiffD4  DiffCategory = "D4"  // content-derived deterministic request IDs instead of random IDs
-	DiffD5  DiffCategory = "D5"  // unknown wire blocks dropped as OpaqueItem with Loss records
+	DiffD5  DiffCategory = "D5"  // origin-only opaque request or stream items dropped with Loss records
 	DiffD6  DiffCategory = "D6"  // client-bound continuity tokens wrapped in trc1 carrier envelopes
 	DiffD7  DiffCategory = "D7"  // upstream-bound tokens selected or dropped per section 3.10 rules
 	DiffD8  DiffCategory = "D8"  // lowered upstream tool names differ while preserving client names
 	DiffD9  DiffCategory = "D9"  // Responses-to-Chat recalls plaintext reasoning from trc1:plain carrier
 	DiffD10 DiffCategory = "D10" // PrepareNativeReplay unpacks or strips trc1 carriers on native routes
+	DiffD11 DiffCategory = "D11" // capability-guarded disabled thinking fallback and HistoryNone plaintext reasoning drop
+	DiffD12 DiffCategory = "D12" // non-D3 streaming chunking, carrier frames, Sequencer closure, and D2/D5 frame shifts
 
 	// DiffDirRequest through DiffDirNativeReplay classify the comparison surface
 	// where a recorded legacy-vs-new difference was observed.
@@ -63,8 +65,8 @@ const (
 	DiffDirNativeReplay = "native_replay" // same-protocol PrepareNativeReplay carrier comparison
 )
 
-// allDiffCategories lists all ten valid section 6.2.4 acceptance categories in
-// canonical D1-through-D10 sort order for validation and summary ranking.
+// allDiffCategories lists all twelve valid section 6.2.4 acceptance categories
+// in canonical D1-through-D12 sort order for validation and summary ranking.
 var allDiffCategories = []DiffCategory{
 	DiffD1,
 	DiffD2,
@@ -76,9 +78,11 @@ var allDiffCategories = []DiffCategory{
 	DiffD8,
 	DiffD9,
 	DiffD10,
+	DiffD11,
+	DiffD12,
 }
 
-// DiffCategory identifies one intentional acceptance category (D1 through D10)
+// DiffCategory identifies one intentional acceptance category (D1 through D12)
 // inside diff_ledger.json.
 type DiffCategory string
 
@@ -93,7 +97,7 @@ type DiffLedgerSummary struct {
 // behavior and the IR conversion engine on a specific route and fixture.
 type DiffLedgerEntry struct {
 	Scope     string              `json:"scope"`     // stage scope such as "stage1_text"
-	Category  DiffCategory        `json:"category"`  // acceptance category D1 through D10
+	Category  DiffCategory        `json:"category"`  // acceptance category D1 through D12
 	Route     string              `json:"route"`     // stable route slug such as "messages_to_responses"
 	Client    protocol.ProtocolID `json:"client"`    // client-facing wire protocol
 	Upstream  protocol.ProtocolID `json:"upstream"`  // upstream-facing wire protocol
@@ -116,19 +120,19 @@ type DiffLedger struct {
 // diffLedgerUniqueKey identifies a unique ledger entry slot for duplicate detection.
 type diffLedgerUniqueKey struct {
 	scope     string       // stage scope identifier
-	category  DiffCategory // acceptance category D1..D10
+	category  DiffCategory // acceptance category D1..D12
 	route     string       // route slug identifier
 	direction string       // comparison surface name
 	fixture   string       // relative fixture path
 }
 
 // AllDiffCategories returns a detached slice of all valid DiffCategory values
-// in D1-through-D10 order.
+// in D1-through-D12 order.
 func AllDiffCategories() []DiffCategory {
 	return slices.Clone(allDiffCategories)
 }
 
-// IsValid reports whether c is one of the ten registered D1-through-D10 categories.
+// IsValid reports whether c is one of the twelve registered D1-through-D12 categories.
 func (c DiffCategory) IsValid() bool {
 	return slices.Contains(allDiffCategories, c)
 }
@@ -161,9 +165,10 @@ func SummarizeDiffLedgerEntries(entries []DiffLedgerEntry) DiffLedgerSummary {
 	}
 }
 
-// ValidateDiffLedger checks structural invariants, D1-through-D10 membership,
-// single-line summaries, mandatory D3 rule/spec citations, uniqueness, and
-// summary count consistency across ledger. Any schema violation returns an error.
+// ValidateDiffLedger checks structural invariants, D1-through-D12 membership,
+// single-line summaries, mandatory D3 rule/spec citations, D12 stream_flags
+// surface constraints, uniqueness, and summary count consistency across ledger.
+// Any schema violation returns an error.
 func ValidateDiffLedger(ledger DiffLedger) error {
 	if ledger.Version != DiffLedgerVersion {
 		return fmt.Errorf("diff ledger version = %d, want %d", ledger.Version, DiffLedgerVersion)
@@ -301,7 +306,7 @@ func validateDiffLedgerEntries(entries []DiffLedgerEntry) error {
 			return fmt.Errorf("entries[%d]: scope must be non-empty", i)
 		}
 		if !e.Category.IsValid() {
-			return fmt.Errorf("entries[%d]: unknown category %q (must be D1..D10)", i, e.Category)
+			return fmt.Errorf("entries[%d]: unknown category %q (must be D1..D12)", i, e.Category)
 		}
 		if strings.TrimSpace(e.Route) == "" {
 			return fmt.Errorf("entries[%d]: route must be non-empty", i)
@@ -314,6 +319,12 @@ func validateDiffLedgerEntries(entries []DiffLedgerEntry) error {
 		}
 		if !isValidDiffDirection(e.Direction) {
 			return fmt.Errorf("entries[%d]: unsupported direction %q", i, e.Direction)
+		}
+		if e.Category == DiffD12 && e.Direction != DiffDirStreamFlags {
+			return fmt.Errorf("entries[%d] (D12): direction = %q, want %q", i, e.Direction, DiffDirStreamFlags)
+		}
+		if e.Direction == DiffDirStreamFlags && e.Category != DiffD3 && e.Category != DiffD12 {
+			return fmt.Errorf("entries[%d]: stream_flags category = %q, want D3 or D12", i, e.Category)
 		}
 		if strings.TrimSpace(e.Fixture) == "" {
 			return fmt.Errorf("entries[%d]: fixture must be non-empty", i)
@@ -389,7 +400,7 @@ func sortDiffLedgerEntries(entries []DiffLedgerEntry) {
 	})
 }
 
-// diffCategoryRank returns the numeric sort position of cat in D1..D10 order.
+// diffCategoryRank returns the numeric sort position of cat in D1..D12 order.
 func diffCategoryRank(cat DiffCategory) int {
 	idx := slices.Index(allDiffCategories, cat)
 	if idx < 0 {

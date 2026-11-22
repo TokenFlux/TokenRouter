@@ -8,25 +8,27 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// diff_ledger_test.go verifies DiffLedger schema validation, D1-through-D10
+// diff_ledger_test.go verifies DiffLedger schema validation, D1-through-D12
 // category enforcement, mandatory D3 rule or protocol specification citations,
-// duplicate detection, deterministic sorting, and multi-scope atomic golden
-// merging in diff_ledger.go.
+// D12 and stream_flags surface constraints, duplicate detection, deterministic
+// sorting, and multi-scope atomic golden merging in diff_ledger.go.
 //
 // Exercising both positive multi-scope round-trips and negative schema edge
 // cases ensures uncategorized or malformed diff entries cannot land in
 // testkit/testdata/diff_ledger.json across Stages 1 through 7.
 
 // TestDiffLedgerValidationAndScopedPersistence reproduces multi-scope golden
-// updates alongside malformed categories, missing D3 citations, multiline
-// summaries, and duplicate tuples. BuildDiffLedger, ValidateDiffLedger, and
-// AssertDiffLedgerScope must reject invalid entries while preserving sibling
-// stage scopes across atomic writes.
+// updates alongside malformed categories, missing D3 citations, invalid D12 or
+// stream_flags surfaces, multiline summaries, and duplicate tuples.
+// BuildDiffLedger, ValidateDiffLedger, and AssertDiffLedgerScope must reject
+// invalid entries while preserving sibling stage scopes across atomic writes.
 func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
-	require.Len(t, AllDiffCategories(), 10)
+	require.Len(t, AllDiffCategories(), 12)
 	require.True(t, DiffD1.IsValid())
 	require.True(t, DiffD10.IsValid())
-	require.False(t, DiffCategory("D11").IsValid())
+	require.True(t, DiffD11.IsValid())
+	require.True(t, DiffD12.IsValid())
+	require.False(t, DiffCategory("D13").IsValid())
 
 	stage1Entries := []DiffLedgerEntry{
 		{
@@ -50,15 +52,37 @@ func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 			Fixture:   "wire/anthropic_messages/request/tool_result_image.json",
 			Summary:   "Retains image block inside function_call_output instead of relocating to trailing user turn.",
 		},
+		{
+			Scope:     "stage1_text",
+			Category:  DiffD11,
+			Route:     "messages_to_responses",
+			Client:    protocol.ProtocolAnthropicMessages,
+			Upstream:  protocol.ProtocolOpenAIResponses,
+			Direction: DiffDirRequest,
+			Fixture:   "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+			Summary:   "Guards disabled-thinking effort fallback by target model capabilities without summary.",
+		},
+		{
+			Scope:     "stage1_text",
+			Category:  DiffD12,
+			Route:     "messages_to_chat",
+			Client:    protocol.ProtocolAnthropicMessages,
+			Upstream:  protocol.ProtocolOpenAIChatCompletions,
+			Direction: DiffDirStreamFlags,
+			Fixture:   "wire/openai_chat_completions/stream/tool_single.sse",
+			Summary:   "Streams input_json_delta frames live as Chat tool_calls arrive instead of buffering until EOF.",
+		},
 	}
 
 	built := BuildDiffLedger(stage1Entries)
 	require.NoError(t, ValidateDiffLedger(built))
-	require.Equal(t, 2, built.Summary.Total)
+	require.Equal(t, 4, built.Summary.Total)
 	require.Equal(t, 1, built.Summary.ByCategory[DiffD1])
 	require.Equal(t, 1, built.Summary.ByCategory[DiffD3])
-	// Canonical sort places messages_to_responses before responses_to_messages.
-	require.Equal(t, "messages_to_responses", built.Entries[0].Route)
+	require.Equal(t, 1, built.Summary.ByCategory[DiffD11])
+	require.Equal(t, 1, built.Summary.ByCategory[DiffD12])
+	// Canonical sort places messages_to_chat before messages_to_responses.
+	require.Equal(t, "messages_to_chat", built.Entries[0].Route)
 
 	// Reject unknown categories, missing D3 references, multiline summaries, and duplicates.
 	badCat := BuildDiffLedger([]DiffLedgerEntry{{
@@ -99,6 +123,30 @@ func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 
 	dup := BuildDiffLedger([]DiffLedgerEntry{stage1Entries[1], stage1Entries[1]})
 	require.ErrorContains(t, ValidateDiffLedger(dup), "duplicate")
+
+	d12OnRequest := BuildDiffLedger([]DiffLedgerEntry{{
+		Scope:     "stage1_text",
+		Category:  DiffD12,
+		Route:     "messages_to_chat",
+		Client:    protocol.ProtocolAnthropicMessages,
+		Upstream:  protocol.ProtocolOpenAIChatCompletions,
+		Direction: DiffDirRequest,
+		Fixture:   "wire/anthropic_messages/request/text_basic.json",
+		Summary:   "D12 must only apply to stream_flags.",
+	}})
+	require.ErrorContains(t, ValidateDiffLedger(d12OnRequest), "want \"stream_flags\"")
+
+	d2OnFlags := BuildDiffLedger([]DiffLedgerEntry{{
+		Scope:     "stage1_text",
+		Category:  DiffD2,
+		Route:     "messages_to_chat",
+		Client:    protocol.ProtocolAnthropicMessages,
+		Upstream:  protocol.ProtocolOpenAIChatCompletions,
+		Direction: DiffDirStreamFlags,
+		Fixture:   "wire/openai_chat_completions/stream/text_basic.sse",
+		Summary:   "stream_flags must only use D3 or D12.",
+	}})
+	require.ErrorContains(t, ValidateDiffLedger(d2OnFlags), "want D3 or D12")
 
 	// Verify multi-scope persistence and read-only verification.
 	tmpDir := t.TempDir()
