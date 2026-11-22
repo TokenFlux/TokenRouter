@@ -18,21 +18,22 @@ import (
 
 // fakeConvertedPorts provides controllable in-memory stubs for RunConvertedResponses unit tests.
 type fakeConvertedPorts struct {
-	msgProfile          MessagesProfile  // returned by PrepareMessages
-	msgRoute            Dispatch         // returned by PrepareMessages
-	chatProfile         ChatProfile      // returned by PrepareChat
-	dispatchedRoute     Dispatch         // recorded DispatchChat/DispatchMessages target
-	dispatchedBody      []byte           // recorded body passed to DispatchChat/DispatchMessages
-	cursorConverted     bool             // true when ConvertCursorResponsesToChat ran
-	sentBodies          [][]byte         // outbound HTTP request bodies sent via Send
-	responses           []*http.Response // queued HTTP responses returned by Send
-	sinkBuf             bytes.Buffer     // downstream bytes captured by Sink
-	sinkStatus          int              // committed HTTP status on Sink
-	boundResponseID     string           // last ResponseID bound after success
-	boundDigestChain    string           // last Anthropic digest chain bound after success
-	deletedContinuation bool             // true when DeleteResponseID ran on recovery
-	prevResponseID      string           // simulated saved previous_response_id
-	continuationEnabled bool             // simulated ContinuationEnabled flag
+	msgProfile          MessagesProfile               // returned by PrepareMessages
+	msgRoute            Dispatch                      // returned by PrepareMessages
+	chatProfile         ChatProfile                   // returned by PrepareChat
+	dispatchedRoute     Dispatch                      // recorded DispatchChat/DispatchMessages target
+	dispatchedBody      []byte                        // recorded body passed to DispatchChat/DispatchMessages
+	cursorConverted     bool                          // true when ConvertCursorResponsesToChat ran
+	sentBodies          [][]byte                      // outbound HTTP request bodies sent via Send
+	responses           []*http.Response              // queued HTTP responses returned by Send
+	sinkBuf             bytes.Buffer                  // downstream bytes captured by Sink
+	sinkStatus          int                           // committed HTTP status on Sink
+	boundResponseID     string                        // last ResponseID bound after success
+	boundDigestChain    string                        // last Anthropic digest chain bound after success
+	deletedContinuation bool                          // true when DeleteResponseID ran on recovery
+	prevResponseID      string                        // simulated saved previous_response_id
+	continuationEnabled bool                          // simulated ContinuationEnabled flag
+	reasoning           convert.ReasoningCapabilities // optional model reasoning capabilities for ResolveResponsesDialect
 }
 
 // testForwardSink implements upstream.OutputSink over fakeConvertedPorts to
@@ -133,12 +134,13 @@ func (f *fakeConvertedPorts) ResponseID(context.Context, string) string { return
 // ContinuationDisabled returns false so continuation stays eligible unless cleared on f.
 func (f *fakeConvertedPorts) ContinuationDisabled(context.Context, string) bool { return false }
 
-// ResolveResponsesDialect returns an OpenAI API Key dialect supporting functions and hosted web_search.
+// ResolveResponsesDialect returns an OpenAI API Key dialect supporting functions, hosted web_search, and f.reasoning.
 func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Dialect, error) {
 	return convert.Dialect{
 		Tools:        convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
 		ReplayScheme: "openai",
 		ProviderID:   11,
+		Reasoning:    f.reasoning,
 	}, nil
 }
 
@@ -163,8 +165,11 @@ func (f *fakeConvertedPorts) ConvertCursorResponsesToChat(body []byte) ([]byte, 
 // BetaFast returns false so unit tests omit beta priority tier overrides by default.
 func (f *fakeConvertedPorts) BetaFast() bool { return false }
 
-// MessagesEffortValue returns convertedEffort unchanged during unit test execution.
-func (f *fakeConvertedPorts) MessagesEffortValue(_, _, convertedEffort string) string {
+// MessagesEffortValue promotes explicit "max" client effort and returns convertedEffort otherwise.
+func (f *fakeConvertedPorts) MessagesEffortValue(clientEffort, _, convertedEffort string) string {
+	if strings.EqualFold(strings.TrimSpace(clientEffort), "max") {
+		return "max"
+	}
 	return convertedEffort
 }
 
@@ -446,4 +451,40 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 	require.Equal(t, DispatchRawChat, rawChatPorts.dispatchedRoute)
 	require.Contains(t, string(rawChatPorts.dispatchedBody), `"messages":[`)
 	require.Contains(t, string(rawChatPorts.dispatchedBody), `"cursor prompt"`)
+}
+
+// TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback
+// sends an Anthropic Messages request carrying both thinking.type="disabled" and
+// output_config.effort="max" to RunConvertedResponses. It verifies that
+// MessagesEffortValue reconciliation does not overwrite the dialect's "minimal"
+// fallback or reintroduce reasoning.summary on GPT-5 targets.
+func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(t *testing.T) {
+	okSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_dis\",\"status\":\"in_progress\",\"model\":\"gpt-5\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_d\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_dis\",\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[],\"usage\":{\"input_tokens\":8,\"output_tokens\":1}}}\n\n"
+
+	ports := &fakeConvertedPorts{
+		msgProfile: MessagesProfile{Profile: Profile{Platform: "openai", Type: "apikey"}, ID: 31},
+		msgRoute:   DispatchResponses,
+		reasoning: convert.ReasoningCapabilities{
+			ControlsKnown: true,
+			Efforts:       []string{"minimal", "low", "medium", "high"},
+		},
+		responses: []*http.Response{{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(okSSE)),
+		}},
+	}
+	reqBody := []byte(`{"model":"gpt-5","max_tokens":256,"stream":false,"thinking":{"type":"disabled"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"ping"}]}`)
+	res, err := RunConvertedResponses(t.Context(), protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, ports.sentBodies, 1)
+	sent := string(ports.sentBodies[0])
+	require.Contains(t, sent, `"effort":"minimal"`)
+	require.NotContains(t, sent, `"summary"`)
 }

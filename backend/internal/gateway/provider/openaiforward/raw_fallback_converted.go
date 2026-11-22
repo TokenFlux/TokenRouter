@@ -131,7 +131,9 @@ func RunConvertedRawChat(
 		deleteFields = []string{"prompt_cache_key"}
 	}
 	var reconcileEffort func(string) string
-	if source == protocol.ProtocolAnthropicMessages && !dialect.StripEffort {
+	// Skip MessagesEffortValue reconciliation when thinking is explicitly disabled
+	// so an accompanying output_config.effort cannot override the dialect fallback.
+	if source == protocol.ProtocolAnthropicMessages && !clientInfo.thinkingDisabled && !dialect.StripEffort {
 		reconcileEffort = func(converted string) string {
 			return p.MessagesEffortValue(clientInfo.clientEffort, upstreamModel, converted)
 		}

@@ -5308,6 +5308,14 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	// dispatches captured entries to the caller's OpsQueue interface.
 	middleware := legacyRouteMiddleware(auth, keys, nil, nil, readers.Routing, cfg)
 	middleware.GoogleAPIKeyAuth = gin.HandlerFunc(auth)
+	if opts.UseIRConversion {
+		// Bind readers.Attributes into request context only under UseIRConversion so
+		// ConversionDialect resolves real catalog capabilities without altering Stage 0 legacy baselines.
+		middleware.ModelAttributes = func(c *gin.Context) {
+			c.Request = c.Request.WithContext(routing.WithModelAttributes(c.Request.Context(), readers.Attributes))
+			c.Next()
+		}
+	}
 	if keepaliveInterval > 0 {
 		middleware.DownstreamKeepalive = gatewayhttp.DownstreamSSEKeepalive(keepaliveInterval, stall)
 	}

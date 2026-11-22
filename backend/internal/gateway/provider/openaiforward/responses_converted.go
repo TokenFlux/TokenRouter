@@ -53,6 +53,10 @@ type convertedClientBodyInfo struct {
 	hasMessages  bool   // whether top-level "messages" member is present
 	hasInput     bool   // whether top-level "input" member is present
 	clientEffort string // decoded Anthropic output_config.effort when present
+	// thinkingDisabled reports whether Anthropic thinking explicitly disables
+	// reasoning; when true, post-conversion effort reconciliation is skipped so
+	// clientEffort cannot overwrite capability-guarded disabled-thinking fallbacks.
+	thinkingDisabled bool
 }
 
 // rawConvertedMember holds one ordered JSON object member's decoded name and
@@ -227,14 +231,20 @@ func runConvertedMessagesToResponses(
 	if p.BetaFast() {
 		tierOverride = "priority"
 	}
+	var reconcileEffort func(string) string
+	// Skip MessagesEffortValue reconciliation when thinking is explicitly disabled
+	// so an accompanying output_config.effort cannot override the dialect fallback.
+	if !clientInfo.thinkingDisabled && !dialect.StripEffort {
+		reconcileEffort = func(converted string) string {
+			return p.MessagesEffortValue(clientInfo.clientEffort, upstreamModel, converted)
+		}
+	}
 	responsesBody, _, err = patchConvertedResponsesBody(responsesBody, convertedResponsesBodyPatch{
 		Model:              upstreamModel,
 		ForceStream:        true,
 		SetServiceTier:     tierOverride,
 		PreviousResponseID: previousResponseID,
-		ReconcileEffort: func(converted string) string {
-			return p.MessagesEffortValue(clientInfo.clientEffort, upstreamModel, converted)
-		},
+		ReconcileEffort:    reconcileEffort,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("patch converted responses request: %w", err)
@@ -842,9 +852,9 @@ func runConvertedChatToResponses(
 }
 
 // inspectConvertedClientBody scans top-level model, stream, messages, input,
-// and output_config.effort fields from raw client JSON bytes via jsontext.
-// Non-object payloads, syntax errors, or trailing tokens after the root object
-// return a zero-valued summary and false.
+// output_config.effort, and disabled thinking flags from raw client JSON bytes
+// via jsontext. Non-object payloads, syntax errors, or trailing tokens after
+// the root object return a zero-valued summary and false.
 func inspectConvertedClientBody(body []byte) (convertedClientBodyInfo, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -874,6 +884,8 @@ func inspectConvertedClientBody(body []byte) (convertedClientBodyInfo, bool) {
 			info.hasInput = true
 		case "output_config":
 			info.clientEffort = extractSubObjectStringMember(val, "effort")
+		case "thinking":
+			info.thinkingDisabled = isConvertedThinkingDisabledBytes(val)
 		}
 	}
 	if _, err := dec.ReadToken(); err != nil {
@@ -883,6 +895,46 @@ func inspectConvertedClientBody(body []byte) (convertedClientBodyInfo, bool) {
 		return convertedClientBodyInfo{}, false
 	}
 	return info, true
+}
+
+// isConvertedThinkingDisabledBytes reports whether rawObj is a JSON thinking
+// object that explicitly disables reasoning via type="disabled"/"off"/"none" or
+// an integer zero budget_tokens field. Non-object values or malformed JSON
+// tokens return false so callers fall back to active-effort inspection.
+func isConvertedThinkingDisabledBytes(rawObj jsontext.Value) bool {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawObj), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return false
+	}
+	disabled := false
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false
+		}
+		k := kTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return false
+		}
+		switch k {
+		case "type":
+			var typ string
+			if jsonv2.Unmarshal(val, &typ, jsontext.AllowInvalidUTF8(true)) == nil {
+				switch strings.ToLower(strings.TrimSpace(typ)) {
+				case "disabled", "off", "none":
+					disabled = true
+				}
+			}
+		case "budget_tokens":
+			var budget int64
+			if jsonv2.Unmarshal(val, &budget) == nil && budget == 0 {
+				disabled = true
+			}
+		}
+	}
+	return disabled
 }
 
 // patchConvertedResponsesBody applies model, stream, service_tier, effort,

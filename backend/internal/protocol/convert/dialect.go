@@ -18,9 +18,10 @@ import (
 // Separating cross-protocol default injection from codec-level EncodeRequest
 // preserves single-protocol round-trip fixed points under Law Q2 while ensuring
 // converted requests carry target-required output floors, encrypted continuity
-// flags, and model-attribute sampling or effort restrictions. Every dropped
-// sampling parameter or custom stop sequence appends an original-coordinate
-// ir.Loss record so essence verification accounts for target dialect pruning.
+// flags, capability-guarded disabled-thinking effort fallbacks, and
+// model-attribute sampling or effort restrictions. Every dropped sampling
+// parameter or custom stop sequence appends an original-coordinate ir.Loss
+// record so essence verification accounts for target dialect pruning.
 
 const (
 	// ToolSupport constants re-export bitmask flags describing which tool
@@ -51,6 +52,10 @@ const (
 	defaultMessagesToolNameMaxBytes = 128 // maximum byte length for Anthropic Messages tool names
 	minResponsesMaxOutputTokens     = 128 // minimum positive max_output_tokens sent to Responses
 )
+
+// canonicalReasoningEfforts lists recognized reasoning effort tiers from
+// lowest to highest intensity for capability-guarded fallback selection.
+var canonicalReasoningEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 // Dialect aliases ir.Dialect so callers of convert configure endpoint capabilities without extra imports.
 type Dialect = ir.Dialect
@@ -289,21 +294,18 @@ func injectMessagesToChatDefaults(req *ir.Request, dialect Dialect) error {
 
 // applyMessagesToChatReasoningDefaults maps Anthropic Messages thinking and
 // effort settings onto Chat Completions reasoning_effort defaults. Explicitly
-// disabled thinking resolves to effort="none", while unspecified active turns
-// default to "medium" and downgrade "max" to "xhigh" when omitted by the catalog.
+// disabled thinking consults dialect.Reasoning so "none" is emitted only when
+// the target model declares support for it, whereas active turns default to
+// "medium" and downgrade "max" to "xhigh" when omitted by the catalog.
 func applyMessagesToChatReasoningDefaults(req *ir.Request, dialect Dialect) {
 	if dialect.StripEffort {
 		return
 	}
-	if req.Reasoning != nil {
-		effort := strings.TrimSpace(req.Reasoning.Effort)
-		explicitlyDisabled := req.Reasoning.Mode == "disabled" ||
-			(req.Reasoning.BudgetTokens != nil && *req.Reasoning.BudgetTokens == 0) ||
-			strings.EqualFold(effort, "none")
-		if explicitlyDisabled {
-			req.Reasoning.Effort = "none"
-			return
-		}
+	if isMessagesThinkingDisabled(req.Reasoning) {
+		// Guard disabled-thinking Chat conversions with target model capabilities so
+		// models lacking "none" support fall back safely or omit reasoning_effort.
+		req.Reasoning.Effort = resolveDisabledThinkingEffort(dialect.Reasoning)
+		return
 	}
 	if req.Reasoning == nil {
 		req.Reasoning = &ir.ReasoningConfig{}
@@ -311,7 +313,9 @@ func applyMessagesToChatReasoningDefaults(req *ir.Request, dialect Dialect) {
 	effort := strings.ToLower(strings.TrimSpace(req.Reasoning.Effort))
 	if effort == "" {
 		effort = "medium"
-	} else if effort == "max" && dialect.Reasoning.ControlsKnown && !slices.Contains(dialect.Reasoning.Efforts, "max") {
+	} else if effort == "max" && dialect.Reasoning.ControlsKnown && !containsEffortFold(dialect.Reasoning.Efforts, "max") {
+		// Downgrade max effort to xhigh when catalog controls are known and omit max,
+		// preserving max when ControlsKnown is false to match legacy SupportsMaxEffort.
 		effort = "xhigh"
 	}
 	req.Reasoning.Effort = effort
@@ -374,21 +378,20 @@ func injectCrossProtocolResponsesDefaults(req *ir.Request, clientProto protocol.
 
 // applyMessagesToResponsesReasoningDefaults maps Anthropic Messages thinking
 // and effort controls onto OpenAI Responses effort and summary defaults.
-// Explicitly disabled thinking resolves to effort="none" so downstream budgets
-// do not enable unwanted reasoning, while "max" downgrades to "xhigh" when the
-// target model catalog explicitly omits "max".
+// Explicitly disabled thinking omits summary and resolves effort through
+// dialect.Reasoning so endpoints rejecting "none" receive a supported fallback
+// or omit effort, while active "max" downgrades to "xhigh" when omitted by the catalog.
 func applyMessagesToResponsesReasoningDefaults(req *ir.Request, dialect Dialect) {
-	if req.Reasoning != nil {
-		effort := strings.TrimSpace(req.Reasoning.Effort)
-		explicitlyDisabled := req.Reasoning.Mode == "disabled" ||
-			(req.Reasoning.BudgetTokens != nil && *req.Reasoning.BudgetTokens == 0) ||
-			strings.EqualFold(effort, "none")
-		if explicitlyDisabled {
-			if !dialect.StripEffort {
-				req.Reasoning.Effort = "none"
-			}
-			return
+	if isMessagesThinkingDisabled(req.Reasoning) {
+		// Guard disabled-thinking Responses conversions with dialect.Reasoning and
+		// suppress summary="auto" so models lacking "none" never fail with HTTP 400.
+		if dialect.StripEffort {
+			req.Reasoning.Effort = ""
+		} else {
+			req.Reasoning.Effort = resolveDisabledThinkingEffort(dialect.Reasoning)
 		}
+		req.Reasoning.Summary = ""
+		return
 	}
 
 	if req.Reasoning == nil {
@@ -398,7 +401,7 @@ func applyMessagesToResponsesReasoningDefaults(req *ir.Request, dialect Dialect)
 		effort := strings.ToLower(strings.TrimSpace(req.Reasoning.Effort))
 		if effort == "" {
 			effort = "medium"
-		} else if effort == "max" && dialect.Reasoning.ControlsKnown && !slices.Contains(dialect.Reasoning.Efforts, "max") {
+		} else if effort == "max" && dialect.Reasoning.ControlsKnown && !containsEffortFold(dialect.Reasoning.Efforts, "max") {
 			// Downgrade max effort to xhigh when catalog controls are known and omit max,
 			// preserving max when ControlsKnown is false to match legacy SupportsMaxEffort.
 			effort = "xhigh"
@@ -408,4 +411,68 @@ func applyMessagesToResponsesReasoningDefaults(req *ir.Request, dialect Dialect)
 	if req.Reasoning.Summary == "" {
 		req.Reasoning.Summary = "auto"
 	}
+}
+
+// isMessagesThinkingDisabled reports whether rc explicitly disables Anthropic
+// Messages thinking via mode="disabled", budget_tokens=0, or effort="none".
+func isMessagesThinkingDisabled(rc *ir.ReasoningConfig) bool {
+	if rc == nil {
+		return false
+	}
+	return rc.Mode == "disabled" ||
+		(rc.BudgetTokens != nil && *rc.BudgetTokens == 0) ||
+		strings.EqualFold(strings.TrimSpace(rc.Effort), "none")
+}
+
+// resolveDisabledThinkingEffort selects a target-compatible effort label from
+// rc when an Anthropic Messages request explicitly disables thinking.
+//
+// Upstream endpoints reject unrecognized effort values with HTTP 400: GPT-5.4
+// and Kimi Coding expose "none", GPT-5 exposes "minimal", pure reasoning models
+// such as o3 expose only active tiers, and non-reasoning, toggle-only, or
+// uncatalogued endpoints accept no "none" effort string. Returning "none" only
+// when rc.ControlsKnown and rc.Efforts explicitly list "none", falling back to
+// "minimal" or the lowest declared rank on non-toggle reasoning models, and
+// returning "" otherwise prevents invalid effort emissions across all families.
+func resolveDisabledThinkingEffort(rc ReasoningCapabilities) string {
+	if !rc.ControlsKnown {
+		return ""
+	}
+	if rc.Supported != nil && !*rc.Supported {
+		return ""
+	}
+	if containsEffortFold(rc.Efforts, "none") {
+		return "none"
+	}
+	if containsEffortFold(rc.Efforts, "minimal") {
+		return "minimal"
+	}
+	if !rc.Toggle && len(rc.Efforts) > 0 {
+		// Pure reasoning models without a disable toggle cannot turn thinking off;
+		// select their lowest declared canonical tier to minimize reasoning budget.
+		return lowestSupportedEffort(rc.Efforts)
+	}
+	// Toggleable models without "none" or "minimal" (such as DeepSeek and Kimi
+	// dual-protocol entries) enable thinking when given active effort tiers, so
+	// omit effort completely to preserve disabled reasoning.
+	return ""
+}
+
+// lowestSupportedEffort returns the lowest canonical effort tier from
+// canonicalReasoningEfforts present in efforts, or "" when none match.
+func lowestSupportedEffort(efforts []string) string {
+	for _, rank := range canonicalReasoningEfforts {
+		if containsEffortFold(efforts, rank) {
+			return rank
+		}
+	}
+	return ""
+}
+
+// containsEffortFold reports whether efforts contains target under trimmed
+// ASCII case-insensitive comparison.
+func containsEffortFold(efforts []string, target string) bool {
+	return slices.ContainsFunc(efforts, func(v string) bool {
+		return strings.EqualFold(strings.TrimSpace(v), target)
+	})
 }

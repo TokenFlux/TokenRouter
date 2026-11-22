@@ -292,9 +292,9 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 		require.EqualError(t, causeErr, "socket reset")
 	})
 
-	t.Run("Messages disabled thinking maps to Responses effort=none and ultra effort fails", func(t *testing.T) {
+	t.Run("Messages disabled thinking guards effort=none by dialect capabilities and ultra effort fails", func(t *testing.T) {
 		disabledBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`)
-		ex, err := NewExchange(disabledBody, Options{
+		exUnknown, err := NewExchange(disabledBody, Options{
 			Route: Route{
 				Client:   protocol.ProtocolAnthropicMessages,
 				Upstream: protocol.ProtocolOpenAIResponses,
@@ -302,12 +302,34 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		upBytes, err := ex.UpstreamRequest()
+		upUnknownBytes, err := exUnknown.UpstreamRequest()
 		require.NoError(t, err)
-		require.Contains(t, string(upBytes), `"effort":"none"`)
-		require.Contains(t, string(upBytes), `"max_output_tokens":128`)
-		require.NotContains(t, string(upBytes), `"store"`)
-		require.NotContains(t, string(upBytes), `"include"`)
+		require.NotContains(t, string(upUnknownBytes), `"reasoning"`)
+		require.Contains(t, string(upUnknownBytes), `"max_output_tokens":128`)
+		require.NotContains(t, string(upUnknownBytes), `"store"`)
+		require.NotContains(t, string(upUnknownBytes), `"include"`)
+
+		exNone, err := NewExchange(disabledBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					OmitStoreAndInclude: true,
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Efforts:       []string{"none", "low", "medium", "high", "xhigh"},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		upNoneBytes, err := exNone.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upNoneBytes), `"effort":"none"`)
+		require.NotContains(t, string(upNoneBytes), `"summary"`)
+		require.Contains(t, string(upNoneBytes), `"max_output_tokens":128`)
+		require.NotContains(t, string(upNoneBytes), `"store"`)
+		require.NotContains(t, string(upNoneBytes), `"include"`)
 
 		ultraBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`)
 		exUltra, err := NewExchange(ultraBody, Options{

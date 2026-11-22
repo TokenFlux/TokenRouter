@@ -360,4 +360,26 @@ func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *test
 	_, err = MessagesViaRawChat(t.Context(), []byte(reqBody), "claude-sonnet-4-5", errPorts)
 	require.NoError(t, err)
 	require.Equal(t, protocol.ProtocolAnthropicMessages, errPorts.errSource)
+
+	disabledMaxReq := `{"model":"claude-sonnet-4-5","max_tokens":512,"stream":false,"thinking":{"type":"disabled"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"ping"}]}`
+	minPorts := &fakeConvertedRawChatPorts{
+		irEnabled: true,
+		profile:   MessagesProfile{Profile: Profile{Platform: "openai", OpenAI: true}, ID: 14},
+		dialect: convert.Dialect{
+			Reasoning: convert.ReasoningCapabilities{
+				ControlsKnown: true,
+				Efforts:       []string{"minimal", "low", "medium", "high"},
+			},
+		},
+		mappedUpstream: "gpt-5",
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(jsonReply)),
+		},
+	}
+	_, err = MessagesViaRawChat(t.Context(), []byte(disabledMaxReq), "claude-sonnet-4-5", minPorts)
+	require.NoError(t, err)
+	require.Len(t, minPorts.sentBodies, 1)
+	require.Contains(t, string(minPorts.sentBodies[0]), `"reasoning_effort":"minimal"`)
 }

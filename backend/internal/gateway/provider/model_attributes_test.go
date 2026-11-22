@@ -1392,3 +1392,172 @@ func TestConversionDialect_IntegratesWithConvertEngine(t *testing.T) {
 		}
 	}
 }
+
+// TestConversionDialect_DisabledThinkingRealCatalogModels resolves real
+// embedded catalog entries through OfflineView and ConversionDialect when an
+// Anthropic Messages request explicitly disables thinking. It protects GPT-5.4,
+// GPT-5, GPT-5-Codex, o3, DeepSeek, Kimi, and GPT-4o routes from emitting
+// unsupported effort="none" or unsupported reasoning_effort values.
+func TestConversionDialect_DisabledThinkingRealCatalogModels(t *testing.T) {
+	msgBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":1024,"temperature":1,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"ping"}]}`)
+	view := testkit.OfflineView()
+
+	cases := []struct {
+		name       string
+		target     modelrules.Target
+		override   modelcatalog.Attributes
+		upstream   protocol.ProtocolID
+		wantEffort string
+	}{
+		{
+			name:       "openai gpt-5.4 responses emits none",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.4", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_responses"},
+			upstream:   protocol.ProtocolOpenAIResponses,
+			wantEffort: "none",
+		},
+		{
+			name:       "openai gpt-5.4 chat emits none",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.4", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "none",
+		},
+		{
+			name:       "openai gpt-5.3-codex responses emits none",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-5.3-codex", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_responses"},
+			upstream:   protocol.ProtocolOpenAIResponses,
+			wantEffort: "none",
+		},
+		{
+			name:       "openai gpt-5 responses falls back to minimal",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_responses"},
+			upstream:   protocol.ProtocolOpenAIResponses,
+			wantEffort: "minimal",
+		},
+		{
+			name:       "openai gpt-5 chat falls back to minimal",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "minimal",
+		},
+		{
+			name:       "openai o3 responses falls back to low",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "o3", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_responses"},
+			upstream:   protocol.ProtocolOpenAIResponses,
+			wantEffort: "low",
+		},
+		{
+			name:       "openai o3 chat falls back to low",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "o3", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "low",
+		},
+		{
+			name:       "openai uncatalogued gpt-5-codex responses omits effort",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-5-codex", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_responses"},
+			upstream:   protocol.ProtocolOpenAIResponses,
+			wantEffort: "",
+		},
+		{
+			name:   "openai gpt-5-codex with configured [low,medium,high] falls back to low",
+			target: modelrules.Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-5-codex", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_responses"},
+			override: modelcatalog.Attributes{
+				Reasoning: new(true),
+				ReasoningOptions: &[]modelcatalog.ReasoningOption{{
+					Type:   "effort",
+					Values: []*string{new("low"), new("medium"), new("high")},
+				}},
+			},
+			upstream:   protocol.ProtocolOpenAIResponses,
+			wantEffort: "low",
+		},
+		{
+			name:       "openai gpt-4o chat omits reasoning_effort",
+			target:     modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-4o", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "",
+		},
+		{
+			name:       "deepseek reasoner chat omits reasoning_effort",
+			target:     modelrules.Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-reasoner", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "",
+		},
+		{
+			name:       "deepseek chat omits reasoning_effort",
+			target:     modelrules.Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-chat", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "",
+		},
+		{
+			name:       "deepseek v4 pro chat omits reasoning_effort",
+			target:     modelrules.Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-v4-pro", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "",
+		},
+		{
+			name:       "kimi k2.6 chat omits reasoning_effort",
+			target:     modelrules.Target{Platform: "kimi", ProviderType: "apikey", Model: "kimi-k2.6", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "",
+		},
+		{
+			name:       "kimi k2.5 chat omits reasoning_effort",
+			target:     modelrules.Target{Platform: "kimi", ProviderType: "apikey", Model: "kimi-k2.5", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "",
+		},
+		{
+			name:       "kimi k3 chat falls back to low",
+			target:     modelrules.Target{Platform: "kimi", ProviderType: "apikey", Model: "kimi-k3", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "low",
+		},
+		{
+			name:       "kimi-for-coding chat emits none",
+			target:     modelrules.Target{Platform: "kimi", ProviderType: "apikey", CatalogProvider: "kimi-code-plan-cn", Model: "kimi-for-coding", ClientProtocol: "anthropic_messages", UpstreamProtocol: "openai_chat_completions"},
+			upstream:   protocol.ProtocolOpenAIChatCompletions,
+			wantEffort: "none",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := view.Resolve(tc.target, tc.override).ForRequest(ModelRequestState(msgBody))
+			execProv := &ExecutionProvider{
+				Record: providercore.Record{
+					ID:       77,
+					Platform: tc.target.Platform,
+					Type:     tc.target.ProviderType,
+				},
+			}
+			dialect := ConversionDialect(t.Context(), execProv, res, tc.upstream)
+			ex, err := convert.NewExchange(msgBody, convert.Options{
+				Route: convert.Route{
+					Client:   protocol.ProtocolAnthropicMessages,
+					Upstream: tc.upstream,
+					Dialect:  dialect,
+				},
+			})
+			require.NoError(t, err)
+			upBytes, err := ex.UpstreamRequest()
+			require.NoError(t, err)
+
+			if tc.upstream == protocol.ProtocolOpenAIResponses {
+				effRes := gjson.GetBytes(upBytes, "reasoning.effort")
+				if tc.wantEffort == "" {
+					require.False(t, gjson.GetBytes(upBytes, "reasoning").Exists(), "unexpected reasoning object: %s", string(upBytes))
+				} else {
+					require.Equal(t, tc.wantEffort, effRes.String(), "body=%s", string(upBytes))
+					require.False(t, gjson.GetBytes(upBytes, "reasoning.summary").Exists(), "unexpected summary: %s", string(upBytes))
+				}
+			} else {
+				effRes := gjson.GetBytes(upBytes, "reasoning_effort")
+				if tc.wantEffort == "" {
+					require.False(t, effRes.Exists(), "unexpected reasoning_effort: %s", string(upBytes))
+				} else {
+					require.Equal(t, tc.wantEffort, effRes.String(), "body=%s", string(upBytes))
+				}
+			}
+		})
+	}
+}

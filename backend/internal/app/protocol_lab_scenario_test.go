@@ -638,8 +638,9 @@ func TestProtocolLabLegacyGatewayMatrixBaseline(t *testing.T) {
 // Responses-upstream conversion path (messages_via_openai and chat_via_openai)
 // with UseIRConversion enabled. All 33 canonical scenarios, usage parity,
 // pre-byte and pre-semantic SSE failover, mid-stream disconnect block closure,
-// error envelopes, mixed-route carrier replay, and Cursor input-shaped Chat
-// requests must satisfy gateway protocol laws without regressions.
+// error envelopes, mixed-route carrier replay, Cursor input-shaped Chat
+// requests, and Claude Code disabled-thinking capability fallbacks must satisfy
+// gateway protocol laws without regressions.
 func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	var targetCombos []labRouteCombo
@@ -802,6 +803,83 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
 		require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, frames, lab.UsageLogs()))
 	})
+
+	t.Run("claude_code_corpus_disabled_thinking_capability_guard", func(t *testing.T) {
+		corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolAnthropicMessages)
+		require.NoError(t, err)
+		var claudeReqs []testkit.Fixture
+		for _, fx := range corpusReqs {
+			if strings.HasPrefix(fx.Path, "corpus/clients/claude-code/") {
+				claudeReqs = append(claudeReqs, fx)
+			}
+		}
+		require.Len(t, claudeReqs, 6)
+
+		replySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_cc\",\"object\":\"response\",\"created_at\":1760000040,\"status\":\"in_progress\",\"model\":\"gpt-5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_cc\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.content_part.added\n" +
+			"data: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_cc\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n" +
+			"event: response.output_text.delta\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3,\"item_id\":\"msg_cc\",\"output_index\":0,\"content_index\":0,\"delta\":\"ok\"}}\n\n" +
+			"event: response.output_text.done\n" +
+			"data: {\"type\":\"response.output_text.done\",\"sequence_number\":4,\"item_id\":\"msg_cc\",\"output_index\":0,\"content_index\":0,\"text\":\"ok\"}}\n\n" +
+			"event: response.content_part.done\n" +
+			"data: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_cc\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"ok\"}}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_cc\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"ok\"}]}}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"resp_cc\",\"object\":\"response\",\"created_at\":1760000040,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":2,\"total_tokens\":14,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		for _, tc := range []struct {
+			upstreamModel string
+			wantEffort    string
+		}{
+			{upstreamModel: "gpt-5.4", wantEffort: "none"},
+			{upstreamModel: "gpt-5", wantEffort: "minimal"},
+			{upstreamModel: "o3", wantEffort: "low"},
+			{upstreamModel: "gpt-5-codex", wantEffort: ""},
+		} {
+			t.Run(tc.upstreamModel, func(t *testing.T) {
+				provSpec := findLabProviderKind("openai")
+				provSpec.upstreamModel = tc.upstreamModel
+
+				upH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "cc_resp_" + tc.upstreamModel, Default: testkit.Reply{Raw: replySSE}},
+					Validation: provSpec.validation,
+				})
+				upSrv := httptest.NewServer(upH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				for i, fx := range claudeReqs {
+					status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[0], fx.Data)
+					require.Equal(t, http.StatusOK, status, "fixture=%s", fx.Path)
+					frames, fErr := readAllSSEFrames(respBytes)
+					require.NoError(t, fErr)
+					require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolAnthropicMessages, frames, testkit.GrammarOptions{}))
+
+					reqs := upH.Requests()
+					require.Len(t, reqs, i+1)
+					sent := reqs[i].Body
+					if tc.wantEffort == "" {
+						require.False(t, gjson.GetBytes(sent, "reasoning").Exists(), "fixture=%s body=%s", fx.Path, string(sent))
+					} else {
+						require.Equal(t, tc.wantEffort, gjson.GetBytes(sent, "reasoning.effort").String(), "fixture=%s", fx.Path)
+						require.False(t, gjson.GetBytes(sent, "reasoning.summary").Exists(), "fixture=%s", fx.Path)
+					}
+				}
+				require.Empty(t, upH.Violations())
+			})
+		}
+	})
 }
 
 // TestProtocolLabIRChatUpstreamMatrix exercises Stage 2 Step 3b's merged
@@ -809,8 +887,9 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 // responses_via_openai_chat) with UseIRConversion enabled. All 33 canonical
 // scenarios, usage parity, pre-byte and pre-semantic HTTP 200 SSE failover,
 // mid-stream disconnect block closure, error envelopes, mixed-route replay,
-// summary-less trc1:plain round-trip recovery without Redis, and Cursor
-// input-shaped Chat requests must satisfy gateway protocol laws.
+// summary-less trc1:plain round-trip recovery without Redis, Cursor
+// input-shaped Chat requests, and Claude Code disabled-thinking capability
+// fallbacks must satisfy gateway protocol laws.
 func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	var targetCombos []labRouteCombo
@@ -1044,6 +1123,79 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
 		require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, frames, lab.UsageLogs()))
+	})
+
+	t.Run("claude_code_corpus_disabled_thinking_capability_guard", func(t *testing.T) {
+		corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolAnthropicMessages)
+		require.NoError(t, err)
+		var claudeReqs []testkit.Fixture
+		for _, fx := range corpusReqs {
+			if strings.HasPrefix(fx.Path, "corpus/clients/claude-code/") {
+				claudeReqs = append(claudeReqs, fx)
+			}
+		}
+		require.Len(t, claudeReqs, 6)
+
+		replySSE := "data: {\"id\":\"chatcmpl_cc\",\"object\":\"chat.completion.chunk\",\"created\":1760000050,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"id\":\"chatcmpl_cc\",\"object\":\"chat.completion.chunk\",\"created\":1760000050,\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":2,\"total_tokens\":14}}\n\n" +
+			"data: [DONE]\n\n"
+
+		for _, tc := range []struct {
+			name          string
+			platform      string
+			upstreamModel string
+			wantEffort    string
+		}{
+			{name: "openai_gpt_5_4_none", platform: capability.PlatformOpenAI, upstreamModel: "gpt-5.4", wantEffort: "none"},
+			{name: "openai_gpt_5_minimal", platform: capability.PlatformOpenAI, upstreamModel: "gpt-5", wantEffort: "minimal"},
+			{name: "openai_o3_low", platform: capability.PlatformOpenAI, upstreamModel: "o3", wantEffort: "low"},
+			{name: "openai_gpt_5_codex_omitted", platform: capability.PlatformOpenAI, upstreamModel: "gpt-5-codex", wantEffort: ""},
+			{name: "openai_gpt_4o_omitted", platform: capability.PlatformOpenAI, upstreamModel: "gpt-4o", wantEffort: ""},
+			{name: "deepseek_reasoner_omitted", platform: capability.PlatformDeepseek, upstreamModel: "deepseek-reasoner", wantEffort: ""},
+			{name: "deepseek_chat_omitted", platform: capability.PlatformDeepseek, upstreamModel: "deepseek-chat", wantEffort: ""},
+			{name: "deepseek_v4_pro_omitted", platform: capability.PlatformDeepseek, upstreamModel: "deepseek-v4-pro", wantEffort: ""},
+			{name: "kimi_k2_6_omitted", platform: capability.PlatformKimi, upstreamModel: "kimi-k2.6", wantEffort: ""},
+			{name: "kimi_k3_low", platform: capability.PlatformKimi, upstreamModel: "kimi-k3", wantEffort: "low"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				provSpec := findLabProviderKind("openai_chat")
+				provSpec.platform = tc.platform
+				provSpec.upstreamModel = tc.upstreamModel
+
+				upH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "cc_chat_" + tc.name, Default: testkit.Reply{Raw: replySSE}},
+					Validation: provSpec.validation,
+				})
+				upSrv := httptest.NewServer(upH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				for i, fx := range claudeReqs {
+					status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[0], fx.Data)
+					require.Equal(t, http.StatusOK, status, "fixture=%s", fx.Path)
+					frames, fErr := readAllSSEFrames(respBytes)
+					require.NoError(t, fErr)
+					require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolAnthropicMessages, frames, testkit.GrammarOptions{}))
+
+					reqs := upH.Requests()
+					require.Len(t, reqs, i+1)
+					sent := reqs[i].Body
+					effNode := gjson.GetBytes(sent, "reasoning_effort")
+					if tc.wantEffort == "" {
+						require.False(t, effNode.Exists(), "fixture=%s unexpected reasoning_effort=%q", fx.Path, effNode.String())
+					} else {
+						require.Equal(t, tc.wantEffort, effNode.String(), "fixture=%s", fx.Path)
+					}
+				}
+				require.Empty(t, upH.Violations())
+			})
+		}
 	})
 }
 
