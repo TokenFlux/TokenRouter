@@ -962,9 +962,7 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 			FollowUpUserText:         "Finalize order.",
 		})
 		require.NoError(t, simErr)
-		// Strip visible summary text from the replayed reasoning item via typed
-		// projections so Turn 2 relies exclusively on the trc1:plain carrier.
-		// turn2Envelope projects top-level Responses request fields for Turn 2 rewriting.
+		// turn2Envelope projects top-level OpenAI Responses request members for Turn 2 replay editing.
 		type turn2Envelope struct {
 			Model     string            `json:"model"`     // client model identifier
 			Stream    bool              `json:"stream"`    // streaming toggle
@@ -972,13 +970,13 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 			Tools     json.RawMessage   `json:"tools"`     // preserved tool declarations
 			Input     []json.RawMessage `json:"input"`     // ordered input items
 		}
-		// reasoningItemProbe inspects input items for reasoning carriers.
+		// reasoningItemProbe inspects replayed Responses input items for reasoning carrier tokens.
 		type reasoningItemProbe struct {
 			Type             string `json:"type"`              // item type discriminator
 			ID               string `json:"id,omitempty"`      // item identifier
 			EncryptedContent string `json:"encrypted_content"` // trc1:plain carrier token
 		}
-		// strippedReasoningItem serializes a summary-less reasoning replay item.
+		// strippedReasoningItem serializes a summary-less Responses reasoning item preserving its carrier.
 		type strippedReasoningItem struct {
 			Type             string   `json:"type"`              // literal "reasoning"
 			ID               string   `json:"id,omitempty"`      // item identifier
@@ -987,6 +985,8 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 		}
 		var env turn2Envelope
 		require.NoError(t, json.Unmarshal(turn2Raw, &env))
+		// Strip visible summary text from the replayed reasoning item via typed
+		// projections so Turn 2 relies exclusively on the trc1:plain carrier.
 		for idx, rawItem := range env.Input {
 			var probe reasoningItemProbe
 			if json.Unmarshal(rawItem, &probe) == nil && probe.Type == "reasoning" {

@@ -14,6 +14,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -462,5 +464,156 @@ func TestReadRawChatConvertedBuffered_UnaryJSONAndSniffedSSE(t *testing.T) {
 		require.ErrorIs(t, err, missingSentinel)
 		require.Nil(t, got)
 		require.False(t, sink.committed)
+	})
+}
+
+// TestReadRawChatConvertedStreaming_MidstreamCyberPolicyPreservesResponsesGrammar
+// streams partial text output to a Responses client before emitting a Chat
+// cyber_policy error frame. The reader must deliver stream.Close's terminal
+// response.failed frame via WriteRawTerminalSSE instead of WriteLocalTerminalError
+// so sequence numbers, response.id, and Abnormal stream grammar remain valid.
+func TestReadRawChatConvertedStreaming_MidstreamCyberPolicyPreservesResponsesGrammar(t *testing.T) {
+	sseBody := "data: {\"id\":\"chatcmpl_cyber_1\",\"object\":\"chat.completion.chunk\",\"created\":1760000700,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Step 1 started.\"},\"finish_reason\":null}]}\n\n" +
+		"data: {\"error\":{\"type\":\"invalid_request_error\",\"code\":\"cyber_policy\",\"message\":\"Blocked by cyber policy\"}}\n\n"
+
+	sink := &convertedTestSink{}
+	outCtx := upstream.NewDeferredOutputContext(sink)
+	ex := newTestResponsesToChatExchange(t, true)
+	resp := makeRawChatHTTPResponse("text/event-stream", "req_cyber_mid_1", sseBody)
+
+	cyberSentinel := errors.New("cyber_forwarded")
+	var localTerminalCalls int
+	var rawTerminalCalls int
+	var markedCode string
+
+	got, err := ReadRawChatConvertedStreaming(
+		outCtx,
+		resp,
+		ex,
+		ConvertedRawChatOptions{
+			DefaultErrorType: "upstream_error",
+			CyberForwarded:   cyberSentinel,
+			MarkCyber: func(obs CyberObservation) {
+				markedCode = obs.Code
+			},
+			WriteLocalTerminalError: func(_ int, _, _, _ string) {
+				localTerminalCalls++
+			},
+			WriteRawTerminalSSE: func(data []byte) bool {
+				rawTerminalCalls++
+				_, _ = sink.buf.Write(data)
+				return true
+			},
+		},
+		"gpt-5.4",
+		"gpt-4o",
+		nil,
+		time.Now(),
+	)
+
+	require.ErrorIs(t, err, cyberSentinel)
+	require.NotNil(t, got)
+	require.Equal(t, "cyber_policy", markedCode)
+	require.Zero(t, localTerminalCalls, "started Responses stream must not fall back to bare WriteLocalTerminalError")
+	require.Equal(t, 1, rawTerminalCalls)
+
+	var frames []sse.Frame
+	reader := sse.NewReader(bytes.NewReader(sink.buf.Bytes()))
+	for reader.Scan() {
+		f := reader.Frame()
+		frames = append(frames, sse.Frame{
+			Event: f.Event,
+			Data:  bytes.Clone(f.Data),
+		})
+	}
+	require.NoError(t, reader.Err())
+	require.NotEmpty(t, frames)
+	require.Equal(t, "response.failed", frames[len(frames)-1].Event)
+
+	violations := testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, frames, testkit.GrammarOptions{
+		AllowAbnormal: true,
+	})
+	require.Empty(t, violations, "mid-stream cyber_policy Responses stream must satisfy Abnormal grammar: %v", violations)
+}
+
+// TestReadRawChatConverted_RejectsCollidingUsageEnvelopeAndPreservesHeaderChunks
+// checks that ordinary Chat chunks carrying SSE event headers stay untouched
+// without injecting a top-level "type" member, and that chunks carrying
+// colliding "Usage" and "usage" keys are rejected from billing accumulation.
+func TestReadRawChatConverted_RejectsCollidingUsageEnvelopeAndPreservesHeaderChunks(t *testing.T) {
+	rawChunk := []byte(`{"id":"chatcmpl_h1","object":"chat.completion.chunk","created":1760000800,"model":"gpt-4o","service_tier":"flex","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+	patched, _ := backfillHeaderOnlyChatErrorPayload("chat.completion.chunk", rawChunk, inspectRawChatPayload(rawChunk))
+	require.Equal(t, string(rawChunk), string(patched), "ordinary Chat chunk with event header must not gain a type field")
+
+	collidingSSE := "event: chat.completion.chunk\n" +
+		"data: {\"id\":\"chatcmpl_col\",\"object\":\"chat.completion.chunk\",\"created\":1760000810,\"model\":\"gpt-4o\",\"service_tier\":\"flex\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"},\"finish_reason\":\"stop\"}],\"Usage\":{\"prompt_tokens\":999,\"completion_tokens\":999,\"total_tokens\":1998},\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":8,\"total_tokens\":50}}\n\n" +
+		"data: [DONE]\n\n"
+
+	t.Run("streaming_rejects_colliding_usage_envelope", func(t *testing.T) {
+		sink := &convertedTestSink{}
+		outCtx := upstream.NewDeferredOutputContext(sink)
+		ex := newTestMessagesToChatExchange(t, true)
+		resp := makeRawChatHTTPResponse("text/event-stream", "req_col_stream", collidingSSE)
+
+		got, err := ReadRawChatConvertedStreaming(
+			outCtx,
+			resp,
+			ex,
+			ConvertedRawChatOptions{DefaultErrorType: "api_error"},
+			"claude-sonnet-4-5",
+			"gpt-4o",
+			nil,
+			time.Now(),
+		)
+		// Client stream decoder rejects the colliding usage chunk while billing usage stays zero.
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Zero(t, got.Usage.InputTokens)
+		require.Zero(t, got.Usage.OutputTokens)
+	})
+
+	t.Run("buffered_sse_rejects_colliding_usage_and_keeps_summary_service_tier", func(t *testing.T) {
+		validSSE := "event: message\n" +
+			"data: " + string(rawChunk) + "\n\n" +
+			"data: [DONE]\n\n"
+		sinkOK := &convertedTestSink{}
+		outOK := upstream.NewDeferredOutputContext(sinkOK)
+		exOK := newTestMessagesToChatExchange(t, false)
+		respOK := makeRawChatHTTPResponse("text/event-stream", "req_tier_buf", validSSE)
+
+		gotOK, errOK := ReadRawChatConvertedBuffered(
+			outOK,
+			respOK,
+			exOK,
+			ConvertedRawChatOptions{DefaultErrorType: "api_error"},
+			"claude-sonnet-4-5",
+			"gpt-4o",
+			nil,
+			time.Now(),
+		)
+		require.NoError(t, errOK)
+		require.NotNil(t, gotOK)
+		require.Equal(t, "flex", gotOK.ServiceTier)
+
+		sinkCol := &convertedTestSink{}
+		outCol := upstream.NewDeferredOutputContext(sinkCol)
+		exCol := newTestMessagesToChatExchange(t, false)
+		respCol := makeRawChatHTTPResponse("text/event-stream", "req_col_buf", collidingSSE)
+
+		gotCol, errCol := ReadRawChatConvertedBuffered(
+			outCol,
+			respCol,
+			exCol,
+			ConvertedRawChatOptions{DefaultErrorType: "api_error"},
+			"claude-sonnet-4-5",
+			"gpt-4o",
+			nil,
+			time.Now(),
+		)
+		require.NoError(t, errCol)
+		require.NotNil(t, gotCol)
+		require.Zero(t, gotCol.Usage.InputTokens)
+		require.Zero(t, gotCol.Usage.OutputTokens)
+		require.NotContains(t, sinkCol.buf.String(), `"input_tokens":42`)
 	})
 }

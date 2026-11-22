@@ -274,7 +274,7 @@ internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/a
 internal/protocol/bridge internal/protocol/convert internal/protocol/gemini internal/protocol/google
 internal/protocol/grok internal/protocol/ir internal/protocol/openai internal/protocol/sse
 internal/protocol/systemone internal/protocol/wirejson internal/routing/capability
-internal/routing/modelmap internal/upstream/...`, Tests: "internal/modelcatalog/testkit internal/testutil/assertion internal/testutil/rediscontainer"},
+internal/routing/modelmap internal/upstream/...`, Tests: "internal/modelcatalog/testkit internal/protocol/testkit internal/testutil/assertion internal/testutil/rediscontainer"},
 		"internal/usage": {Production: `internal/server/adminapi ent/... internal/provider internal/apikey internal/apikey/httpapi/dto internal/apikey/postgres
 internal/billing internal/billing/httpapi internal/billing/postgres internal/billing/pricing
 internal/idempotency/httpapi internal/identity internal/identity/contact
@@ -399,7 +399,7 @@ internal/upstream/usageview`, Tests: ""},
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
 internal/protocol/bridge internal/protocol/convert internal/protocol/ir internal/protocol/openai
 internal/protocol/sse internal/protocol/wirejson internal/upstream
-internal/upstream/openai/...`, Tests: "internal/testutil/assertion"},
+internal/upstream/openai/...`, Tests: "internal/protocol/testkit internal/testutil/assertion"},
 		"internal/upstream/qoder": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/bridge internal/protocol/convert internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/upstream

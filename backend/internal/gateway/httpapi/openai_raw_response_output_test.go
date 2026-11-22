@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -18,7 +19,9 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -166,5 +169,146 @@ func TestOpenAITextExecutor_ViaRawChat_IRConversionEndToEnd(t *testing.T) {
 		require.Equal(t, 6, got.Usage.OutputTokens)
 		require.Contains(t, rec.Body.String(), `"trc1:plain:`)
 		require.Contains(t, rec.Body.String(), "Answer ok.")
+	})
+}
+
+// TestConvertedRawOptions_EvaluatesStreamHealthOnceAndSuppressesDefault429
+// verifies that ReadRawChatConvertedStreaming with ConvertedRawOptions applies
+// provider health policy once per stream error across both outputStarted=false
+// (non-failover) and outputStarted=true paths without triggering default 429 cooldowns.
+func TestConvertedRawOptions_EvaluatesStreamHealthOnceAndSuppressesDefault429(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	newExchange := func(t *testing.T) *convert.Exchange {
+		t.Helper()
+		ex, err := convert.NewExchange(
+			[]byte(`{"model":"gpt-5.5","stream":true,"input":"ping"}`),
+			convert.Options{
+				Route: convert.Route{
+					Client:   protocol.ProtocolOpenAIResponses,
+					Upstream: protocol.ProtocolOpenAIChatCompletions,
+				},
+				ClientModel: "gpt-5.5",
+			},
+		)
+		require.NoError(t, err)
+		return ex
+	}
+
+	t.Run("transient_502_records_single_streak_per_stream_error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string // subtest label
+			sseBody string // upstream Chat SSE frames
+		}{
+			{
+				name: "output_not_started_non_failover",
+				sseBody: "data: {\"error\":{\"type\":\"invalid_request_error\",\"code\":\"invalid_value\",\"status_code\":502,\"message\":\"temporary upstream failure\"}}\n\n" +
+					"data: [DONE]\n\n",
+			},
+			{
+				name: "output_started_midstream",
+				sseBody: "data: {\"id\":\"chatcmpl_h_1\",\"object\":\"chat.completion.chunk\",\"created\":1760003000,\"model\":\"gpt-5.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"},\"finish_reason\":null}]}\n\n" +
+					"data: {\"error\":{\"type\":\"server_error\",\"status_code\":502,\"message\":\"temporary upstream failure\"}}\n\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc := newWSFixture(wsFixtureInputs{})
+				setWSFixtureHealth(svc, newUpstreamHealthForTest(transientCooldownProviderRepo{}, &wsFixtureOptions{}, nil, providercore.HealthOptions{}, nil))
+				prov := &gatewayprovider.ExecutionProvider{
+					Record: providercore.Record{
+						LoadLocation: time.LoadLocation,
+						ID:           5201,
+						Platform:     capability.PlatformOpenAI,
+						Type:         capability.ProviderTypeAPIKey,
+					},
+				}
+
+				runOnce := func() {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+					resp := &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body:       io.NopCloser(strings.NewReader(tc.sseBody)),
+					}
+					opts := svc.Output.ConvertedRawOptions(c, resp, prov, protocol.ProtocolOpenAIResponses, "gpt-5.5", "gpt-5.5", "gpt-5.5", nil, 48)
+					_, err := openai.ReadRawChatConvertedStreaming(
+						upstreamcore.NewDeferredOutputContext(ResponseSink{Writer: c.Writer}),
+						resp,
+						newExchange(t),
+						opts,
+						"gpt-5.5",
+						"gpt-5.5",
+						nil,
+						time.Now(),
+					)
+					require.Error(t, err)
+				}
+
+				runOnce()
+				require.False(t, wsFixtureModelBlocked(svc, prov, "gpt-5.5"), "first transient stream error must only record streak=1")
+
+				runOnce()
+				require.True(t, wsFixtureModelBlocked(svc, prov, "gpt-5.5"), "second transient stream error must trigger model cooldown")
+			})
+		}
+	})
+
+	t.Run("stream_429_suppresses_default_rate_limit_cooldown", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string // subtest label
+			sseBody string // upstream Chat SSE frames
+		}{
+			{
+				name:    "output_not_started_non_failover_429",
+				sseBody: "data: {\"error\":{\"type\":\"rate_limit_error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached\"}}\n\n",
+			},
+			{
+				name: "output_started_midstream_429",
+				sseBody: "data: {\"id\":\"chatcmpl_rl\",\"object\":\"chat.completion.chunk\",\"created\":1760003010,\"model\":\"gpt-5.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"},\"finish_reason\":null}]}\n\n" +
+					"data: {\"error\":{\"type\":\"rate_limit_error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached\"}}\n\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rateRepo := &rateLimit429ProviderRepoStub{}
+				svc := newWSFixture(wsFixtureInputs{
+					health: newUpstreamHealthForTest(rateRepo, nil, nil, providercore.HealthOptions{}, nil),
+				})
+				prov := &gatewayprovider.ExecutionProvider{
+					Record: providercore.Record{
+						LoadLocation: time.LoadLocation,
+						ID:           5202,
+						Platform:     capability.PlatformOpenAI,
+						Type:         capability.ProviderTypeAPIKey,
+					},
+				}
+				// Restrict custom error handling to 503 so pre-output 429 declines failover
+				// and exercises the non-failover delivery path.
+				require.NoError(t, json.Unmarshal([]byte(`{"custom_error_codes_enabled":true,"custom_error_codes":[503]}`), &prov.Record.Credentials))
+
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				resp := &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(tc.sseBody)),
+				}
+				opts := svc.Output.ConvertedRawOptions(c, resp, prov, protocol.ProtocolOpenAIResponses, "gpt-5.5", "gpt-5.5", "gpt-5.5", nil, 48)
+				_, err := openai.ReadRawChatConvertedStreaming(
+					upstreamcore.NewDeferredOutputContext(ResponseSink{Writer: c.Writer}),
+					resp,
+					newExchange(t),
+					opts,
+					"gpt-5.5",
+					"gpt-5.5",
+					nil,
+					time.Now(),
+				)
+				require.Error(t, err)
+				require.Zero(t, rateRepo.rateLimitCalls, "HTTP 200 SSE 429 without reset headers must not write default cooldown")
+			})
+		}
 	})
 }

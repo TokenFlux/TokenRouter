@@ -207,9 +207,6 @@ func (p *OpenAIResponseOutput) ConvertedRawOptions(
 		StreamFailure: func(body []byte, message string, started bool) openai.ConvertedFailure {
 			return p.convertedStreamFailure(c, provider, resp, source, requestID, upstreamModel, body, message, started, false)
 		},
-		TerminalSideEffects: func(body []byte, message string, headers http.Header, model string) {
-			p.TerminalProviderEffects(c, provider, body, message, headers, model)
-		},
 		TruncatedFailover: func(err error) error {
 			return NewOpenAIRawTruncationFailure(c, provider, requestID, err)
 		},

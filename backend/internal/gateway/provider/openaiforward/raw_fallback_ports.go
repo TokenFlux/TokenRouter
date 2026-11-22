@@ -115,8 +115,8 @@ type ConvertedRawChatPorts interface {
 	// terminal SSE error event instead of raw JSON.
 	SourceError(source protocol.ProtocolID, status int, kind, message string)
 	// BillingModel selects the charge model from requested and group-mapped names.
-	// Non-empty group mappings or caller fallbacks override model when no explicit
-	// provider billing override applies.
+	// Non-empty group mappings or caller fallbacks override the client model when
+	// no explicit provider billing override applies.
 	BillingModel(model, fallback string) string
 	// UpstreamModel normalizes the charge model for the selected upstream provider.
 	UpstreamModel(model string) string
@@ -126,17 +126,19 @@ type ConvertedRawChatPorts interface {
 	ResolveChatDialect(model string, body []byte) (convert.Dialect, error)
 	// ConversionRuntime returns the wall-clock and random ID source for convert.Exchange.
 	ConversionRuntime() convert.Runtime
-	// MessagesEffortValue reconciles explicit Anthropic max effort against catalog
-	// support on the selected provider. Non-max client effort inputs return
-	// convertedEffort unchanged without consulting model attributes.
+	// MessagesEffortValue reconciles explicit Anthropic max client effort against
+	// resolved catalog attributes on the selected provider, retaining "max" when
+	// supported or unknown and downgrading converted "max" to "xhigh" when
+	// explicitly unsupported. Other client effort values return convertedEffort
+	// unchanged without inspecting catalog capabilities.
 	MessagesEffortValue(clientEffort, model, convertedEffort string) string
 	// PrepareModel applies selected-provider Chat model attributes to outgoing
 	// request bytes before group effort or fast-tier policies run. Capability or
 	// parameter errors return before target resolution or upstream HTTP exchange proceeds.
 	PrepareModel(ctx context.Context, body []byte) ([]byte, error)
 	// ApplyEffort applies admitted group reasoning-effort caps to converted
-	// Messages-source Chat bytes. Over-limit errors mark local policy denial,
-	// write an Anthropic 403 rejection, and stop forwarding.
+	// Messages-source Chat request bytes. Over-limit errors mark local policy
+	// denial, write an Anthropic 403 rejection, and stop upstream forwarding.
 	ApplyEffort(ctx context.Context, body []byte) ([]byte, bool, error)
 	// ApplySourceFast applies provider fast-tier policy to outgoing Chat bytes and
 	// formats any BlockedError in source's client protocol envelope. Callers stop
@@ -147,8 +149,8 @@ type ConvertedRawChatPorts interface {
 	// ObserveModel records the mapped upstream model on request diagnostics.
 	ObserveModel(model string)
 	// Target resolves the Chat-compatible credential and validated endpoint URL
-	// for the selected provider attempt. Credential or URL errors stop preparation
-	// before any network exchange begins.
+	// for the selected provider attempt. Credential or URL validation errors stop
+	// request preparation before any upstream network exchange begins.
 	Target(ctx context.Context) (string, string, error)
 	// Endpoint records the actual upstream request path on request observations.
 	Endpoint(endpoint string)
@@ -168,14 +170,17 @@ type ConvertedRawChatPorts interface {
 	// source's client error envelope using the replayable body on resp. Callers
 	// retain ownership of closing resp.Body after handling finishes.
 	SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*Result, error)
-	// UpdateGrokUsage records Grok OAuth quota headers on HTTP 2xx Chat responses.
-	// Missing quota headers or nil state services leave saved account usage unchanged.
+	// UpdateGrokUsage records parsed Grok OAuth quota-header snapshots on HTTP 2xx
+	// Chat responses and clears recoverable OAuth rate-limit state when quota
+	// headers are absent. Nil executors, providers, or Grok health services return
+	// safely without mutating account state.
 	UpdateGrokUsage(ctx context.Context, model string, headers http.Header, status int)
 	// Sink returns the synchronous downstream OutputSink for response writing.
 	Sink() upstream.OutputSink
-	// ConvertedRawOptions builds client-protocol-aware callbacks for
-	// ReadRawChatConvertedStreaming and ReadRawChatConvertedBuffered on the live
-	// HTTP response. Callers retain request state and close resp.Body after reading returns.
+	// ConvertedRawOptions builds client-protocol-aware reader, observation, and
+	// terminal error callbacks for ReadRawChatConvertedStreaming and
+	// ReadRawChatConvertedBuffered on the live HTTP response. Callers keep request
+	// state and resp alive until reading finishes and close resp.Body afterward.
 	ConvertedRawOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, serviceTier *string, requestBodyLen int) openai.ConvertedRawChatOptions
 	// CyberPolicy reports whether upstream cyber-policy rejection was recorded on this attempt.
 	CyberPolicy() bool

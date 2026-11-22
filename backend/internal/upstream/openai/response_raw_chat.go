@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -130,11 +131,11 @@ type ConvertedRawChatOptions struct {
 	RequestContext context.Context // logger context for unexpected scanner read errors
 	// ProviderID identifies the selected provider in truncation warning logs;
 	// zero leaves bound gateway callbacks active when no provider ID is supplied.
-	ProviderID     int64 // selected provider identifier for truncation logs
-	RequestBodyLen int   // inbound client request byte length for silent-refusal gating
+	ProviderID     int64
+	RequestBodyLen int // inbound client request byte length for silent-refusal gating
 	// MaxFrameBytes bounds accumulated bytes in one SSE frame via sse.NewReaderLimit;
 	// nonpositive values select sse.DefaultMaxFrameBytes.
-	MaxFrameBytes int // per-frame SSE byte budget
+	MaxFrameBytes int
 	// AppendDoneOnCyber appends data: [DONE] after cyber-policy error frames
 	// when the inbound client protocol expects Chat Completions stream framing.
 	AppendDoneOnCyber bool
@@ -166,8 +167,7 @@ type ConvertedRawChatOptions struct {
 	// the gateway's untimed terminal barrier and reports whether delivery ran.
 	WriteRawTerminalSSE func(data []byte) bool
 
-	StreamFailure       func(payload []byte, message string, outputStarted bool) ConvertedFailure       // classifies Chat stream error payloads
-	TerminalSideEffects func(payload []byte, message string, headers http.Header, upstreamModel string) // records post-output stream error side effects
+	StreamFailure func(payload []byte, message string, outputStarted bool) ConvertedFailure // classifies Chat stream error payloads
 
 	TruncatedFailover func(error) error // builds failover error for pre-output stream truncation or read errors
 	RecordTruncation  func(error)       // records post-output stream truncation in Ops
@@ -183,8 +183,8 @@ type ConvertedRawChatOptions struct {
 // fields scanned from one raw Chat Completions JSON object via jsontext.
 type rawChatPayloadInfo struct {
 	valid           bool           // whether payload is a syntactically valid JSON object
-	hasType         bool           // whether top-level "type" member is present
 	model           string         // trimmed top-level "model" string when present
+	serviceTier     string         // trimmed top-level "service_tier" string when present
 	usageObj        jsontext.Value // cloned top-level "usage" JSON object bytes when present
 	hasChoices      bool           // whether top-level "choices" array is present
 	sawFinishReason bool           // whether any choice carried a nonblank finish_reason string
@@ -857,14 +857,18 @@ func ReadRawChatConvertedBuffered(
 			if normalizedInfo.valid && normalizedInfo.model != "" {
 				modelObserver.Observe(normalizedInfo.model, false)
 			}
+			if normalizedInfo.valid && normalizedInfo.serviceTier != "" {
+				summaryServiceTier = normalizedInfo.serviceTier
+			}
 			if options.Observe != nil {
 				options.Observe(trimmed, wire.OpenAIChatCompletionServiceTierEventType(trimmed))
 			}
-			if len(normalizedInfo.usageObj) > 0 {
-				usageAccumulator.Observe(normalizedInfo.usageObj)
-				usage = usageAccumulator.ForwardUsage()
-			} else if parsed, ok := wire.ExtractOpenAIUsageFromJSONBytes(trimmed); ok {
-				usage = parsed
+			// Enforce top-level usage envelope uniqueness before accumulating billing
+			// counts so colliding keys match the client stream decoder's rejection rule.
+			if len(normalizedInfo.usageObj) > 0 && wirejson.ValidateUsageEnvelope(trimmed) == nil {
+				if usageAccumulator.Observe(normalizedInfo.usageObj) != nil {
+					usage = usageAccumulator.ForwardUsage()
+				}
 			}
 
 			if normalizedInfo.hasError && !normalizedInfo.hasChoices {
@@ -879,14 +883,15 @@ func ReadRawChatConvertedBuffered(
 				return nil, fmt.Errorf("upstream response failed: %s", failure.Message)
 			}
 
-			if normalizedInfo.sawFinishReason {
-				sawFinishReason = true
-			}
 			if writeErr := buf.Write(sse.Frame{Event: frame.Event, Data: normalizedPayload}); writeErr != nil {
 				logger.L().Warn("openai converted raw chat buffered: failed to fold frame",
 					zap.Error(writeErr),
 					zap.String("request_id", requestID),
 				)
+				continue
+			}
+			if normalizedInfo.sawFinishReason {
+				sawFinishReason = true
 			}
 		}
 		if scanErr := reader.Err(); scanErr != nil {
@@ -918,6 +923,9 @@ func ReadRawChatConvertedBuffered(
 		info := inspectRawChatPayload(respBody)
 		if info.valid && info.model != "" {
 			modelObserver.Observe(info.model, false)
+		}
+		if info.valid && info.serviceTier != "" {
+			summaryServiceTier = info.serviceTier
 		}
 		if info.hasError && !info.hasChoices {
 			if cyberErr, handled := handleBufferedRawChatCyberPolicy(c, options, respBody, usage); handled {
@@ -1281,6 +1289,17 @@ func ReadRawChatConvertedStreaming(
 			clientOutputStarted = true
 			return
 		}
+		// Preserve stream.Close's terminal frame once downstream output has started
+		// so Responses streams keep continuous sequence numbers and matching response.id.
+		if clientOutputStarted && len(terminalRaw) > 0 {
+			if options.WriteRawTerminalSSE == nil || !options.WriteRawTerminalSSE(terminalRaw) {
+				c.NextEvent(false, true)
+				_, _ = c.Writer.Write(terminalRaw)
+				c.Writer.Flush()
+			}
+			clientOutputStarted = true
+			return
+		}
 		if options.WriteLocalTerminalError != nil {
 			options.WriteLocalTerminalError(http.StatusBadRequest, "invalid_request_error", code, clientMsg)
 			clientOutputStarted = true
@@ -1336,9 +1355,12 @@ func ReadRawChatConvertedStreaming(
 		if options.Observe != nil {
 			options.Observe(trimmedPayload, wire.OpenAIChatCompletionServiceTierEventType(trimmedPayload))
 		}
-		if len(normalizedInfo.usageObj) > 0 {
-			usageAccumulator.Observe(normalizedInfo.usageObj)
-			usage = usageAccumulator.ForwardUsage()
+		// Enforce top-level usage envelope uniqueness before accumulating billing
+		// counts so colliding keys match the client stream decoder's rejection rule.
+		if len(normalizedInfo.usageObj) > 0 && wirejson.ValidateUsageEnvelope(trimmedPayload) == nil {
+			if usageAccumulator.Observe(normalizedInfo.usageObj) != nil {
+				usage = usageAccumulator.ForwardUsage()
+			}
 		}
 
 		if normalizedInfo.hasError && !normalizedInfo.hasChoices {
@@ -1371,16 +1393,10 @@ func ReadRawChatConvertedStreaming(
 				return true
 			}
 
-			if isContentWritten() && options.TerminalSideEffects != nil {
-				options.TerminalSideEffects(normalizedPayload, normalizedInfo.errMessage, resp.Header, upstreamModel)
-			}
 			failure := classifyRawChatStreamFailure(options, exchange, normalizedPayload, normalizedInfo, isContentWritten())
 			if failure.Failover != nil {
 				streamFailoverErr = failure.Failover
 				return true
-			}
-			if !isContentWritten() && options.TerminalSideEffects != nil {
-				options.TerminalSideEffects(normalizedPayload, normalizedInfo.errMessage, resp.Header, upstreamModel)
 			}
 			deliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
 			streamNonFailoverErr = fmt.Errorf("upstream response failed: %s", failure.Message)
@@ -1388,10 +1404,6 @@ func ReadRawChatConvertedStreaming(
 		}
 
 		refusalDetector.ObservePayload(trimmedPayload)
-		if normalizedInfo.sawFinishReason {
-			sawFinishReason = true
-		}
-
 		clientFrames, convErr := stream.Write(sse.Frame{Event: frame.Event, Data: normalizedPayload})
 		if convErr != nil {
 			logger.L().Warn("openai converted raw chat: failed to parse chat stream chunk",
@@ -1399,6 +1411,9 @@ func ReadRawChatConvertedStreaming(
 				zap.String("request_id", requestID),
 			)
 			return false
+		}
+		if normalizedInfo.sawFinishReason {
+			sawFinishReason = true
 		}
 		stageOrWriteClientFrames(clientFrames)
 		return false
@@ -1678,11 +1693,12 @@ func ReadRawChatConvertedStreaming(
 	}
 }
 
-// inspectRawChatPayload scans top-level model, usage, choices, finish_reason,
-// and error fields from raw Chat Completions JSON bytes via jsontext without
-// round-tripping through untyped maps or losing numeric precision. Non-object
-// inputs, malformed tokens, or trailing data after the root object return an
-// invalid summary with any fields already visited before the syntax error.
+// inspectRawChatPayload scans top-level model, service_tier, usage, choices,
+// finish_reason, and error fields from raw Chat Completions JSON bytes via
+// jsontext without round-tripping through untyped maps or losing numeric
+// precision. Non-object inputs, malformed tokens, or trailing data after the
+// root object return an invalid summary with any fields already visited before
+// the syntax error.
 func inspectRawChatPayload(payload []byte) rawChatPayloadInfo {
 	dec := jsontext.NewDecoder(bytes.NewReader(payload), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
@@ -1702,12 +1718,15 @@ func inspectRawChatPayload(payload []byte) rawChatPayloadInfo {
 			return info
 		}
 		switch key {
-		case "type":
-			info.hasType = true
 		case "model":
 			var modelStr string
 			if jsonv2.Unmarshal(val, &modelStr, jsontext.AllowInvalidUTF8(true)) == nil {
 				info.model = strings.TrimSpace(modelStr)
+			}
+		case "service_tier":
+			var tierStr string
+			if jsonv2.Unmarshal(val, &tierStr, jsontext.AllowInvalidUTF8(true)) == nil {
+				info.serviceTier = strings.TrimSpace(tierStr)
 			}
 		case "usage":
 			trimmedUsage := bytes.TrimSpace(val)
@@ -1735,10 +1754,10 @@ func inspectRawChatPayload(payload []byte) rawChatPayloadInfo {
 }
 
 // scanRawChatChoicesFinishReason reports whether any choice object in rawArray
-// carries a nonblank string finish_reason member. Malformed choice arrays,
-// null finish_reason fields, and whitespace-only strings return false.
+// carries a nonblank string finish_reason member. Malformed choice JSON arrays,
+// null finish_reason fields, and whitespace-only strings all return false.
 func scanRawChatChoicesFinishReason(rawArray jsontext.Value) bool {
-	// choiceFinishProbe extracts nullable finish_reason strings from choices[].
+	// choiceFinishProbe decodes nullable finish_reason strings from each choices array element.
 	type choiceFinishProbe struct {
 		FinishReason *string `json:"finish_reason"` // nullable completion boundary reason
 	}
@@ -1771,7 +1790,7 @@ func parseRawChatErrorValue(rawErr jsontext.Value, info *rawChatPayloadInfo) {
 		}
 		return
 	}
-	// rawChatErrorFields decodes structured Chat error object members.
+	// rawChatErrorFields decodes structured error message, category, code, and status members.
 	type rawChatErrorFields struct {
 		Message string         `json:"message"` // human-readable error message
 		Type    string         `json:"type"`    // error category label
@@ -1804,12 +1823,6 @@ func parseRawChatErrorValue(rawErr jsontext.Value, info *rawChatPayloadInfo) {
 // and frames that already carry "error" or "choices" return unchanged.
 func backfillHeaderOnlyChatErrorPayload(eventHeader string, rawPayload []byte, info rawChatPayloadInfo) ([]byte, rawChatPayloadInfo) {
 	if info.hasError || info.hasChoices || !strings.EqualFold(strings.TrimSpace(eventHeader), "error") {
-		if eventHeader != "" && info.valid && !info.hasType {
-			// Backfill missing JSON type fields from explicit SSE event headers so
-			// header-only compatibility frames retain their declared event label.
-			patched := []byte(wire.OpenAICompatPayloadWithEventType(string(rawPayload), eventHeader))
-			return patched, info
-		}
 		return rawPayload, info
 	}
 	// wrappedChatError nests bare event: error payloads inside a top-level error member.

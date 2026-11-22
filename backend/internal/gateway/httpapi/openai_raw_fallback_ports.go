@@ -255,9 +255,11 @@ func (p *openAIConvertedRawChatAdapter) ConversionRuntime() convert.Runtime {
 	return convert.DefaultRuntime()
 }
 
-// MessagesEffortValue reconciles explicit Anthropic max effort against the
-// resolved catalog attributes on p.provider. Non-max client effort strings
-// return convertedEffort unchanged without inspecting catalog capabilities.
+// MessagesEffortValue reconciles explicit Anthropic max client effort against
+// the resolved catalog attributes on p.provider, keeping "max" when supported
+// or unknown and downgrading converted "max" to "xhigh" when unsupported.
+// Other client effort values return convertedEffort unchanged without reading
+// catalog attributes.
 func (p *openAIConvertedRawChatAdapter) MessagesEffortValue(clientEffort, model, convertedEffort string) string {
 	return gatewayprovider.OpenAICompatAnthropicReasoningEffortValue(
 		clientEffort,
@@ -267,9 +269,10 @@ func (p *openAIConvertedRawChatAdapter) MessagesEffortValue(clientEffort, model,
 	)
 }
 
-// ApplySourceFast applies provider fast-tier policy to outgoing Chat bytes and
-// formats any BlockedError in source's client protocol envelope. Callers abort
-// request forwarding whenever a non-nil policy error is returned.
+// ApplySourceFast applies provider fast-tier policy to outgoing Chat request
+// bytes and formats any BlockedError in source's client protocol envelope.
+// Callers abort request forwarding whenever a non-nil policy error is returned
+// so rejected service tiers never reach the upstream endpoint.
 func (p *openAIConvertedRawChatAdapter) ApplySourceFast(ctx context.Context, source protocol.ProtocolID, model string, body []byte) ([]byte, error) {
 	if source == protocol.ProtocolAnthropicMessages {
 		return p.ApplyFast(ctx, model, body)
@@ -279,7 +282,8 @@ func (p *openAIConvertedRawChatAdapter) ApplySourceFast(ctx context.Context, sou
 
 // SourceErrorResponse formats terminal HTTP >= 400 upstream rejections in
 // source's client error envelope using the replayable body installed on resp.
-// Callers retain ownership of closing resp.Body after handling completes.
+// Callers retain ownership of closing resp.Body after error presentation and
+// observation capture complete.
 func (p *openAIConvertedRawChatAdapter) SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*openaiexecution.Result, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
@@ -292,9 +296,23 @@ func (p *openAIConvertedRawChatAdapter) SourceErrorResponse(ctx context.Context,
 	}
 }
 
-// ConvertedRawOptions builds client-protocol-aware reader callbacks for
-// ReadRawChatConvertedStreaming and ReadRawChatConvertedBuffered on the active
-// HTTP attempt and selected provider. Callers keep p.c and resp live until reading returns.
+// UpdateGrokUsage records parsed Grok OAuth quota-header snapshots on HTTP 2xx
+// Chat responses and clears recoverable OAuth rate-limit state when quota
+// headers are absent. Nil adapters, executors, providers, or Grok health
+// services return safely without mutating provider state.
+func (p *openAIConvertedRawChatAdapter) UpdateGrokUsage(ctx context.Context, model string, headers http.Header, status int) {
+	if p == nil || p.openAIRawFallbackAdapter == nil || p.openAIMessagesExecutionAdapter == nil ||
+		p.s == nil || p.s.Grok == nil || p.s.Grok.Health == nil || p.provider == nil {
+		return
+	}
+	p.s.Grok.Health.ObserveResponse(ctx, p.provider.View(), headers, status, model)
+}
+
+// ConvertedRawOptions builds client-protocol-aware reader, observation, and
+// terminal error callbacks for ReadRawChatConvertedStreaming and
+// ReadRawChatConvertedBuffered on the active HTTP attempt and selected
+// provider. Callers keep p.c and resp live until reading returns and close
+// resp.Body afterward.
 func (p *openAIConvertedRawChatAdapter) ConvertedRawOptions(
 	resp *http.Response,
 	source protocol.ProtocolID,

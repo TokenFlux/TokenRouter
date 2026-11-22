@@ -88,8 +88,8 @@ func (f *fakeConvertedRawChatPorts) SourceError(source protocol.ProtocolID, stat
 }
 
 // BillingModel selects fallback when non-empty and falls back to model when
-// no group-mapped override was supplied by the caller. Both inputs remain
-// unchanged when already canonical.
+// no group-mapped override was supplied by the caller. Both string inputs pass
+// through unchanged when already canonical in unit tests.
 func (f *fakeConvertedRawChatPorts) BillingModel(model, fallback string) string {
 	if fallback != "" {
 		return fallback
@@ -97,8 +97,9 @@ func (f *fakeConvertedRawChatPorts) BillingModel(model, fallback string) string 
 	return model
 }
 
-// UpstreamModel returns f.mappedUpstream when configured on the stub. Empty
-// overrides preserve the caller-supplied model identifier unchanged.
+// UpstreamModel returns f.mappedUpstream when configured on the test stub so
+// tests can simulate provider-level model remapping. Empty overrides preserve
+// the caller-supplied billing model identifier unchanged across requests.
 func (f *fakeConvertedRawChatPorts) UpstreamModel(model string) string {
 	if f.mappedUpstream != "" {
 		return f.mappedUpstream
@@ -106,9 +107,9 @@ func (f *fakeConvertedRawChatPorts) UpstreamModel(model string) string {
 	return model
 }
 
-// ResolveChatDialect returns f.dialect for convert.NewExchange. Empty
-// ReasoningHistory fields default to HistoryToolTurns so Chat tool-call turns
-// retain plaintext reasoning across unit tests.
+// ResolveChatDialect returns f.dialect for convert.NewExchange during unit
+// tests. Empty ReasoningHistory fields default to HistoryToolTurns so Chat
+// tool-call turns retain plaintext reasoning across simulated multi-turn runs.
 func (f *fakeConvertedRawChatPorts) ResolveChatDialect(string, []byte) (convert.Dialect, error) {
 	d := f.dialect
 	if d.ReasoningHistory == "" {
@@ -122,8 +123,9 @@ func (f *fakeConvertedRawChatPorts) ConversionRuntime() convert.Runtime {
 	return convert.DefaultRuntime()
 }
 
-// MessagesEffortValue preserves explicit Anthropic "max" client effort on the
-// stub. All other client effort inputs return convertedEffort unchanged.
+// MessagesEffortValue preserves explicit Anthropic "max" client effort when
+// configured on the stub test request. All other client effort inputs return
+// convertedEffort unchanged to mirror production fallback reconciliation.
 func (f *fakeConvertedRawChatPorts) MessagesEffortValue(clientEffort, _, convertedEffort string) string {
 	if strings.EqualFold(strings.TrimSpace(clientEffort), "max") {
 		return "max"
@@ -141,8 +143,9 @@ func (f *fakeConvertedRawChatPorts) MessagesEffort(_ *protocolanthropic.Anthropi
 	return converted
 }
 
-// PrepareModel increments f.preparedCalls to record post-encoding invocation.
-// Returned slices are independent byte copies so caller mutations do not alias.
+// PrepareModel increments f.preparedCalls to record post-encoding model
+// attribute preparation during unit tests. Returned byte slices are cloned so
+// subsequent caller mutations never alias captured request payloads.
 func (f *fakeConvertedRawChatPorts) PrepareModel(_ context.Context, body []byte) ([]byte, error) {
 	f.preparedCalls++
 	return bytes.Clone(body), nil
@@ -187,7 +190,8 @@ func (f *fakeConvertedRawChatPorts) Target(context.Context) (string, string, err
 func (f *fakeConvertedRawChatPorts) Endpoint(ep string) { f.observedEndpt = ep }
 
 // SendCC appends an independent copy of body and stream onto the stub's call
-// log. Callers receive f.resp directly so response reader tests control body closure.
+// log for outbound request assertions. Callers receive f.resp directly and own
+// closing its Body after reading completes.
 func (f *fakeConvertedRawChatPorts) SendCC(_ context.Context, _ string, body []byte, stream bool, _ string) (*http.Response, error) {
 	f.sentBodies = append(f.sentBodies, bytes.Clone(body))
 	f.sentStream = append(f.sentStream, stream)
@@ -195,7 +199,8 @@ func (f *fakeConvertedRawChatPorts) SendCC(_ context.Context, _ string, body []b
 }
 
 // ReadUpstreamError consumes and closes resp.Body before installing a fresh
-// replayable reader over the captured bytes. Callers receive both raw bytes and message text.
+// replayable reader over the captured error bytes. Callers receive both the
+// raw error slice and its string representation for classification.
 func (f *fakeConvertedRawChatPorts) ReadUpstreamError(resp *http.Response) ([]byte, string) {
 	raw, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
@@ -242,8 +247,9 @@ func (f *fakeConvertedRawChatPorts) RawOptions(*http.Response, string, string, *
 }
 
 // ConvertedRawOptions builds ConvertedRawChatOptions selecting "api_error" for
-// Anthropic Messages sources and "upstream_error" for OpenAI sources. Supplied
-// serviceTier pointers pass through ResolvedServiceTier for result projection.
+// Anthropic Messages clients and "upstream_error" for OpenAI Responses clients.
+// Supplied serviceTier pointers pass through ResolvedServiceTier so result
+// projections retain resolved tier hints.
 func (f *fakeConvertedRawChatPorts) ConvertedRawOptions(_ *http.Response, source protocol.ProtocolID, _, _, _ string, serviceTier *string, requestBodyLen int) openai.ConvertedRawChatOptions {
 	defaultErr := "upstream_error"
 	if source == protocol.ProtocolAnthropicMessages {

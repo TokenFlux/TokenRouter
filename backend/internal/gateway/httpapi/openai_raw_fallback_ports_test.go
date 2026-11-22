@@ -65,4 +65,12 @@ func TestOpenAIConvertedRawChatAdapter_CarrierToggleDialectAndSourceErrors(t *te
 	require.True(t, IsResponseCommitted(c))
 	require.True(t, TerminalSSEDelivered(c))
 	require.Contains(t, rec.Body.String(), "event: response.failed\n")
+
+	// Verify UpdateGrokUsage tolerates nil Grok health services and nil adapters
+	// without panicking when unit or partial executor fixtures omit Grok wiring.
+	require.NotPanics(t, func() {
+		adapterOn.UpdateGrokUsage(c.Request.Context(), "grok-4", http.Header{}, http.StatusOK)
+		var nilAdapter *openAIConvertedRawChatAdapter
+		nilAdapter.UpdateGrokUsage(c.Request.Context(), "grok-4", http.Header{}, http.StatusOK)
+	})
 }
