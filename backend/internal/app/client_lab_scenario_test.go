@@ -714,6 +714,40 @@ func TestClientLabScenarios(t *testing.T) {
 	testkit.AssertLegacyClientLabBaseline(t, protocolLabBaselineDir, got)
 }
 
+// TestClientLabIRResponsesUpstreamScenarios runs real Claude Code (--bare and
+// default) and pi (Chat and Messages) CLI subprocesses against the OpenAI
+// Responses upstream family with UseIRConversion enabled when
+// TOKENROUTER_CLIENTLAB=1 is set. Every Responses-upstream conversion cell must
+// pass with zero gateway 5xx responses and exact usage settlement parity.
+func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted IR Responses T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	for _, route := range buildClientLabRoutes() {
+		if route.isNative || route.provider.kind != "openai" {
+			continue
+		}
+		for _, scenario := range clientLabScenarios {
+			cellName := route.slug + "/" + scenario
+			t.Run(cellName, func(t *testing.T) {
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					"IR T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
+			})
+		}
+	}
+}
+
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
 // a supported clientLabMode constant. Empty inputs default to
 // clientLabModeScripted, while unrecognized mode names return a descriptive error.
@@ -828,6 +862,7 @@ func executeClientLabScriptedCell(
 	scenario string,
 	mode clientLabMode,
 	captureDir string,
+	useIR ...bool,
 ) (testkit.LegacyBaselineEntry, string) {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -849,9 +884,10 @@ func executeClientLabScriptedCell(
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:     []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		StallTimeout:  15 * time.Second,
-		HeaderTimeout: 15 * time.Second,
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		StallTimeout:    15 * time.Second,
+		HeaderTimeout:   15 * time.Second,
+		UseIRConversion: len(useIR) > 0 && useIR[0],
 	})
 
 	corpusScenario := scenario + route.profile.corpusScenarioSuffix

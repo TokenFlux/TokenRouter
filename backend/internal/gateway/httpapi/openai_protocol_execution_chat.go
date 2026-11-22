@@ -81,7 +81,10 @@ func (s *OpenAITextExecutor) Chat(
 // carries API-key isolation, preventing RunChat from isolating that seed
 // again; returned partial observations can accompany an error.
 func (s *OpenAITextExecutor) ChatWithCacheIsolation(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error) {
-	p := &openAIChatExecutionAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}}
+	var p openaiexecution.ChatPorts = &openAIChatExecutionAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}}
+	if s != nil && s.UseIRConversion {
+		p = s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
+	}
 	result, err := openaiexecution.RunChat(ctx, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)

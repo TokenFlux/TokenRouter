@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -60,6 +61,11 @@ import (
 // closes response bodies through its own cleanup and error-reader callbacks,
 // returning converted observations beside reader failures.
 func RunMessages(ctx context.Context, body []byte, promptCacheKey, defaultMappedModel string, p MessagesPorts) (*Result, error) {
+	if carrier, ok := p.(ConvertedResponsesCarrier); ok {
+		if irPorts, enabled := carrier.IRConvertedPorts(); enabled {
+			return RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel, false, irPorts)
+		}
+	}
 	profile, route, err := p.Prepare(ctx)
 	if err != nil {
 		return nil, err

@@ -52,10 +52,12 @@ type CompatResponseResult struct {
 	// readers leave it zero.
 	ClientDisconnect bool
 	// RequestID is the upstream HTTP request identity. Model is the client model.
-	// UpstreamModel is the selected upstream request model. ServiceTier is the
-	// observed upstream response tier. These describe the same attempt independently
-	// of ResponseID and the inbound handler's separately selected billing model.
-	RequestID, Model, UpstreamModel, ServiceTier string
+	// UpstreamModel is the selected upstream request model. UpstreamResponseModel
+	// is the raw model echoed by the upstream response before client rewriting.
+	// ServiceTier is the observed upstream response tier. These describe the same
+	// attempt independently of ResponseID and the inbound handler's separately
+	// selected billing model.
+	RequestID, Model, UpstreamModel, UpstreamResponseModel, ServiceTier string
 	// UpstreamHeaders shares the response header map with the executor; callers
 	// clone it before edits that would alter another consumer's observation.
 	UpstreamHeaders http.Header

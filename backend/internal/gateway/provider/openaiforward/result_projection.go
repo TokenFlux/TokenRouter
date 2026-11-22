@@ -144,5 +144,21 @@ func FromCompatResult(r *openai.CompatResponseResult, billing string) *Result {
 	if r == nil {
 		return nil
 	}
-	return &Result{RequestID: r.RequestID, ResponseID: r.ResponseID, Headers: r.UpstreamHeaders, Usage: r.Usage, Model: r.Model, BillingModel: billing, UpstreamModel: r.UpstreamModel, UpstreamResponseServiceTier: r.ServiceTier, ServiceTier: r.ResolvedTier, ReasoningEffort: r.ReasoningEffort, Stream: r.Stream, Duration: r.Duration, ClientDisconnect: r.ClientDisconnect, SearchCount: r.SearchCount}
+	return &Result{
+		RequestID:                   r.RequestID,
+		ResponseID:                  r.ResponseID,
+		Headers:                     r.UpstreamHeaders,
+		Usage:                       r.Usage,
+		Model:                       r.Model,
+		BillingModel:                billing,
+		UpstreamModel:               r.UpstreamModel,
+		UpstreamResponseModel:       r.UpstreamResponseModel,
+		UpstreamResponseServiceTier: r.ServiceTier,
+		ServiceTier:                 r.ResolvedTier,
+		ReasoningEffort:             r.ReasoningEffort,
+		Stream:                      r.Stream,
+		Duration:                    r.Duration,
+		ClientDisconnect:            r.ClientDisconnect,
+		SearchCount:                 r.SearchCount,
+	}
 }

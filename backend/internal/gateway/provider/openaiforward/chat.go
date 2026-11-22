@@ -58,6 +58,11 @@ var CursorResponsesUnsupportedFields = []string{"prompt_cache_retention", "safet
 // response reading can return observations beside an error, while effective
 // effort, tier, and Codex usage updates require successful reading.
 func RunChat(ctx context.Context, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, p ChatPorts) (*Result, error) {
+	if carrier, ok := p.(ConvertedResponsesCarrier); ok {
+		if irPorts, enabled := carrier.IRConvertedPorts(); enabled {
+			return RunConvertedResponses(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, irPorts)
+		}
+	}
 	profile, err := p.PrepareChat(ctx)
 	if err != nil {
 		return nil, err

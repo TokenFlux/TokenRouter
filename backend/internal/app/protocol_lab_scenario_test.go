@@ -634,6 +634,175 @@ func TestProtocolLabLegacyGatewayMatrixBaseline(t *testing.T) {
 	}
 }
 
+// TestProtocolLabIRResponsesUpstreamMatrix verifies Stage 2 Step 3a's merged
+// Responses-upstream conversion path (messages_via_openai and chat_via_openai)
+// with UseIRConversion enabled across all 33 canonical scenarios, usage parity,
+// pre-byte and pre-semantic HTTP 200 SSE failover, mid-stream disconnect block
+// closure, client error envelopes, mixed-route carrier replay, and Cursor
+// input-shaped Chat Completions requests.
+func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	var targetCombos []labRouteCombo
+	for _, combo := range activeLabRouteCombos() {
+		if combo.slug == "messages_via_openai" || combo.slug == "chat_via_openai" {
+			targetCombos = append(targetCombos, combo)
+		}
+	}
+	require.Len(t, targetCombos, 2)
+
+	for _, combo := range targetCombos {
+		t.Run(combo.slug, func(t *testing.T) {
+			for _, scenario := range protocolLabScenarios {
+				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+					"IR T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
+				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+					"IR T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
+			}
+
+			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+				"IR T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
+
+			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+				"IR T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
+
+			errFmtEntry := runLabErrorFormatCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+				"IR T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
+
+			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false, true)
+			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
+
+			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
+			if combo.slug == "chat_via_openai" {
+				require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+					"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
+			} else {
+				// Native Anthropic PrepareNativeReplay lands in Stage 2 Step 4; verify
+				// Turn 1 sealed a trc1: carrier rather than leaking raw OpenAI gAAAA tokens.
+				require.NotContains(t, toNativeEntry.Rules, ruleForeignReplayTokenLeaked,
+					"Turn 1 on messages_via_openai must seal trc1: carriers rather than raw gAAAA tokens")
+			}
+		})
+	}
+
+	t.Run("http200_sse_leading_frame_staging_failover", func(t *testing.T) {
+		openAISpec := findLabProviderKind("openai")
+		primarySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_p1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n" +
+			"event: response.failed\n" +
+			"data: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_p1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"failed\",\"model\":\"gpt-5.4\",\"output\":[],\"error\":{\"code\":\"server_error\",\"message\":\"primary overloaded\"}}}\n\n"
+		secondarySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_p2\",\"object\":\"response\",\"created_at\":1760000001,\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_p2\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.content_part.added\n" +
+			"data: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_p2\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n" +
+			"event: response.output_text.delta\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3,\"item_id\":\"msg_p2\",\"output_index\":0,\"content_index\":0,\"delta\":\"fallback-p2-ok\"}\n\n" +
+			"event: response.output_text.done\n" +
+			"data: {\"type\":\"response.output_text.done\",\"sequence_number\":4,\"item_id\":\"msg_p2\",\"output_index\":0,\"content_index\":0,\"text\":\"fallback-p2-ok\"}}\n\n" +
+			"event: response.content_part.done\n" +
+			"data: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_p2\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"fallback-p2-ok\"}}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_p2\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"fallback-p2-ok\"}]}}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"resp_p2\",\"object\":\"response\",\"created_at\":1760000001,\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "p1_sse_fail", Default: testkit.Reply{Raw: primarySSE}},
+			Validation: openAISpec.validation,
+		})
+		secondaryH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "p2_sse_ok", Default: testkit.Reply{Raw: secondarySSE}},
+			Validation: openAISpec.validation,
+		})
+		p1Srv := httptest.NewServer(primaryH)
+		defer p1Srv.Close()
+		p2Srv := httptest.NewServer(secondaryH)
+		defer p2Srv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{
+				makeLabProviderSpec(1, 0, p1Srv.URL, openAISpec),
+				makeLabProviderSpec(2, 1, p2Srv.URL, openAISpec),
+			},
+			MaxProviderSwitches: 2,
+			UseIRConversion:     true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status, ct, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[0],
+			[]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"ping"}]}`),
+		)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, strings.ToLower(ct), "text/event-stream")
+		require.Contains(t, string(respBytes), "fallback-p2-ok")
+		require.NotContains(t, string(respBytes), "resp_p1")
+		frames, err := readAllSSEFrames(respBytes)
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolAnthropicMessages, frames, testkit.GrammarOptions{}))
+		logs := lab.UsageLogs()
+		require.Len(t, logs, 1)
+		require.Equal(t, int64(2), logs[0].ProviderID)
+	})
+
+	t.Run("cursor_input_shaped_chat_completions", func(t *testing.T) {
+		openAISpec := findLabProviderKind("openai")
+		replySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_cur\",\"object\":\"response\",\"created_at\":1760000002,\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_c\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.content_part.added\n" +
+			"data: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_c\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n" +
+			"event: response.output_text.delta\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3,\"item_id\":\"msg_c\",\"output_index\":0,\"content_index\":0,\"delta\":\"cursor-chat-ok\"}\n\n" +
+			"event: response.output_text.done\n" +
+			"data: {\"type\":\"response.output_text.done\",\"sequence_number\":4,\"item_id\":\"msg_c\",\"output_index\":0,\"content_index\":0,\"text\":\"cursor-chat-ok\"}}\n\n" +
+			"event: response.content_part.done\n" +
+			"data: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_c\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"cursor-chat-ok\"}}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_c\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"cursor-chat-ok\"}]}}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"resp_cur\",\"object\":\"response\",\"created_at\":1760000002,\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":3,\"total_tokens\":13,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "cursor_resp", Default: testkit.Reply{Raw: replySSE}},
+			Validation: openAISpec.validation,
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, openAISpec)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status, ct, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[2],
+			[]byte(`{"model":"gpt-5.4","stream":true,"stream_options":{"include_usage":true},"input":[{"type":"message","role":"user","content":"hello from cursor"}]}`),
+		)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, strings.ToLower(ct), "text/event-stream")
+		require.Contains(t, string(respBytes), "cursor-chat-ok")
+		frames, err := readAllSSEFrames(respBytes)
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
+		require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, frames, lab.UsageLogs()))
+	})
+}
+
 // activeLabRouteCombos enumerates the 16 supported (client protocol x provider kind)
 // route pairs across protocolLabClients and protocolLabProviders in deterministic
 // order. Gemini GenerateContent clients pair only with Gemini upstreams because
@@ -733,7 +902,7 @@ func evaluateLegacyGatewayMatrix(t *testing.T) testkit.LegacyGatewayBaseline {
 // its T5_STREAM and T5_USAGE baseline entries. Scenarios without matching
 // client request or upstream stream fixtures, as well as fault scenarios on
 // T5_USAGE, return BaselineStatusSkip.
-func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, scenario string) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
+func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, scenario string, useIR ...bool) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
 	t.Helper()
 	baseStream := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -790,7 +959,8 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 
 	providerID := int64(101)
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers: []labProvider{makeLabProviderSpec(providerID, 0, upSrv.URL, combo.provider)},
+		Providers:       []labProvider{makeLabProviderSpec(providerID, 0, upSrv.URL, combo.provider)},
+		UseIRConversion: len(useIR) > 0 && useIR[0],
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -877,7 +1047,7 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 // Provider 1 fails before writing any semantic output. The gateway must switch
 // to Provider 2, deliver a valid client SSE stream with zero leaked bytes from
 // Provider 1, and settle exactly one UsageLog attributed to Provider 2.
-func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, useIR ...bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -933,6 +1103,7 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 			makeLabProviderSpec(2, 1, fallbackSrv.URL, combo.provider),
 		},
 		MaxProviderSwitches: 2,
+		UseIRConversion:     len(useIR) > 0 && useIR[0],
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -986,7 +1157,7 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 // emits initial usage and partial semantic text. Because bytes were already
 // committed downstream, the gateway must not contact Provider 2, must append a
 // client-protocol terminal error frame, and must still settle observed partial usage.
-func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, useIR ...bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1033,6 +1204,7 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 			makeLabProviderSpec(2, 1, fallbackSrv.URL, combo.provider),
 		},
 		MaxProviderSwitches: 2,
+		UseIRConversion:     len(useIR) > 0 && useIR[0],
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1088,7 +1260,7 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 // runLabErrorFormatCell verifies that an upstream HTTP 400 error is formatted
 // in the inbound client protocol's JSON error envelope. Failed pre-stream
 // exchanges must return a 4xx status without settling any UsageLog rows.
-func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, useIR ...bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1122,7 +1294,8 @@ func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteC
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers: []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, combo.provider)},
+		Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, combo.provider)},
+		UseIRConversion: len(useIR) > 0 && useIR[0],
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1165,7 +1338,7 @@ func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteC
 // Turn 2's request is synthesized from Turn 1's SSE response via
 // testkit.SimulateNextTurn so cross-provider signatures, encrypted reasoning
 // payloads, and trc1: carriers face strict target-protocol validation.
-func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, convertedFirst bool) testkit.LegacyBaselineEntry {
+func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, convertedFirst bool, useIR ...bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	law := lawT5SwitchFromNative
 	if convertedFirst {
@@ -1232,7 +1405,8 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 	defer secondSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers: []labProvider{makeLabProviderSpec(101, 0, firstSrv.URL, firstProvSpec)},
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, firstSrv.URL, firstProvSpec)},
+		UseIRConversion: len(useIR) > 0 && useIR[0],
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
