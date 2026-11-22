@@ -143,7 +143,7 @@ func ReadConvertedBuffered(
 		return nil, errors.New("conversion exchange is nil")
 	}
 
-	requestID := resp.Header.Get("x-request-id")
+	requestID := firstNonEmptyConvertedHeader(resp.Header, "x-request-id", "xai-request-id")
 	buf := exchange.Buffer()
 	lifecycle := newResponseStreamLifecycleTracker(options.CodexFailureTerminal)
 	var modelTracker convertedResponseModelTracker
@@ -487,7 +487,7 @@ func ReadConvertedStreaming(
 		return nil, errors.New("conversion exchange is nil")
 	}
 
-	requestID := resp.Header.Get("x-request-id")
+	requestID := firstNonEmptyConvertedHeader(resp.Header, "x-request-id", "xai-request-id")
 	writeStreamHeaders := NewCompatStreamHeaderWriter(c, resp.Header, func(dst, src http.Header) {
 		if options.Headers != nil {
 			options.Headers(dst, src)
@@ -1414,4 +1414,18 @@ func logExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 		zap.String("request_id", requestID),
 		zap.Int("loss_count", len(losses)),
 	)
+}
+
+// firstNonEmptyConvertedHeader returns the first trimmed non-empty header value
+// found under keys in h, or "" when h is nil or every candidate is blank.
+func firstNonEmptyConvertedHeader(h http.Header, keys ...string) string {
+	if h == nil {
+		return ""
+	}
+	for _, k := range keys {
+		if v := strings.TrimSpace(h.Get(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

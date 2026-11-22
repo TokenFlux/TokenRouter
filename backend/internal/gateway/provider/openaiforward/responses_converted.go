@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -137,11 +138,13 @@ func runConvertedMessagesToResponses(
 
 	clientInfo, ok := inspectConvertedClientBody(body)
 	if !ok {
-		return nil, errors.New("parse anthropic request: invalid JSON object")
+		p.SourceError(protocol.ProtocolAnthropicMessages, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		parseErr := errors.New("parse anthropic request: invalid JSON object")
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
 	if err := requeststate.ValidateOpenAIReasoningEffort(body, clientInfo.model); err != nil {
 		p.SourceError(protocol.ProtocolAnthropicMessages, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, err
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
 	}
 
 	originalModel := clientInfo.model
@@ -220,11 +223,13 @@ func runConvertedMessagesToResponses(
 		Runtime:     p.ConversionRuntime(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("convert anthropic to responses: %w", err)
+		p.SourceError(protocol.ProtocolAnthropicMessages, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("convert anthropic to responses: %w", err))
 	}
 	responsesBody, err := exchange.UpstreamRequest()
 	if err != nil {
-		return nil, fmt.Errorf("encode converted responses request: %w", err)
+		p.SourceError(protocol.ProtocolAnthropicMessages, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted responses request: %w", err))
 	}
 
 	tierOverride := ""
@@ -431,10 +436,7 @@ func runConvertedMessagesToResponses(
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
-		retryBody, changed, trimErr := gatewayprovider.GrokBodyCodec().TrimGrokInvalidEncryptedContentRetryBody(responsesBody)
-		if trimErr != nil {
-			return nil, fmt.Errorf("prepare Grok invalid encrypted_content retry: %w", trimErr)
-		}
+		retryBody, changed := protocolopenai.StripResponsesEncryptedReasoningBytes(responsesBody)
 		if !changed {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
@@ -480,7 +482,9 @@ func runConvertedMessagesToResponses(
 		if profile.Platform == "grok" &&
 			gatewayprovider.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
 			!gatewayprovider.GrokBodyCodec().GrokEncryptedContentStripRetried(ctx) {
-			if strippedBody, strippedOK := protocolanthropic.StripThinkingSignaturesJSON(body); strippedOK {
+			// Strip rejected thinking signatures and empty redacted blocks losslessly via
+			// jsontext so a subsequent Grok replay retains readable thinking text and integers.
+			if strippedBody, strippedOK := protocolanthropic.StripMessagesSignatureBlocksForRetryBytes(body, true); strippedOK {
 				logging.L().Info("openai messages (ir): stripping thinking signatures for Grok failover retry",
 					zap.Int64("provider_id", profile.ID),
 				)
@@ -569,7 +573,9 @@ func runConvertedChatToResponses(
 
 	clientInfo, ok := inspectConvertedClientBody(body)
 	if !ok {
-		return nil, errors.New("parse chat completions request: invalid JSON object")
+		p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		parseErr := errors.New("parse chat completions request: invalid JSON object")
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
 	isResponsesShape := !clientInfo.hasMessages && clientInfo.hasInput
 
@@ -585,7 +591,8 @@ func runConvertedChatToResponses(
 		isResponsesShape {
 		convertedChatBody, convErr := p.ConvertCursorResponsesToChat(body)
 		if convErr != nil {
-			return nil, convErr
+			p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", convErr.Error())
+			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(convErr)
 		}
 		body = convertedChatBody
 		isResponsesShape = false
@@ -596,9 +603,8 @@ func runConvertedChatToResponses(
 			return p.DispatchChat(ctx, DispatchRawChat, body, promptCacheKey, defaultMappedModel)
 		}
 		if profile.Protocol == protocol.ProtocolOpenAIResponses {
-			if eligible, reason := gatewayprovider.GrokBodyCodec().GrokChatResponsesBridgeEligibility(body); !eligible {
-				return nil, fmt.Errorf("configured Grok Responses conversion cannot preserve request: %s", reason)
-			}
+			// Explicit Grok Responses routes convert all Chat Completions and Cursor
+			// input-shaped payloads directly through GrokExecutor.ChatResponses (IR).
 			return p.DispatchChat(ctx, DispatchGrok, body, promptCacheKey, defaultMappedModel)
 		}
 		if profile.GrokOAuth {
@@ -614,7 +620,8 @@ func runConvertedChatToResponses(
 		if isResponsesShape {
 			convertedChatBody, convErr := p.ConvertCursorResponsesToChat(body)
 			if convErr != nil {
-				return nil, convErr
+				p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", convErr.Error())
+				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(convErr)
 			}
 			body = convertedChatBody
 		}
@@ -623,7 +630,7 @@ func runConvertedChatToResponses(
 
 	if err := requeststate.ValidateOpenAIReasoningEffort(body, clientInfo.model); err != nil {
 		p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, err
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
 	}
 
 	if profile.Adaptive {
@@ -633,7 +640,8 @@ func runConvertedChatToResponses(
 		if !profile.NativeResponsesSupported {
 			chatBody, convErr := p.ConvertCursorResponsesToChat(body)
 			if convErr != nil {
-				return nil, fmt.Errorf("convert responses-shaped chat completions request: %w", convErr)
+				p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", convErr.Error())
+				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(fmt.Errorf("convert responses-shaped chat completions request: %w", convErr))
 			}
 			return p.DispatchChat(ctx, DispatchRawChat, chatBody, promptCacheKey, defaultMappedModel)
 		}
@@ -646,7 +654,8 @@ func runConvertedChatToResponses(
 		if isResponsesShape {
 			chatBody, convErr := p.ConvertCursorResponsesToChat(body)
 			if convErr != nil {
-				return nil, fmt.Errorf("convert responses-shaped chat completions request: %w", convErr)
+				p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", convErr.Error())
+				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", convErr.Error()).WithCause(fmt.Errorf("convert responses-shaped chat completions request: %w", convErr))
 			}
 			body = chatBody
 		}
@@ -684,7 +693,8 @@ func runConvertedChatToResponses(
 		Runtime:     p.ConversionRuntime(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("convert chat completions to responses: %w", err)
+		p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("convert chat completions to responses: %w", err))
 	}
 
 	var responsesBody []byte
@@ -699,12 +709,14 @@ func runConvertedChatToResponses(
 			NormalizeServiceTier: true,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("patch responses-shape chat body: %w", err)
+			p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("patch responses-shape chat body: %w", err))
 		}
 	} else {
 		responsesBody, err = exchange.UpstreamRequest()
 		if err != nil {
-			return nil, fmt.Errorf("encode converted responses request: %w", err)
+			p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted responses request: %w", err))
 		}
 		responsesBody, _, err = patchConvertedResponsesBody(responsesBody, convertedResponsesBodyPatch{
 			Model:                upstreamModel,

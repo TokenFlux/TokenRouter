@@ -177,6 +177,18 @@ func (p *openAIConvertedResponsesAdapter) ConvertedResponseOptions(
 	return p.s.Output.ConvertedOptions(p.c, p.provider, r, source, original, billing, model, requestBodyLen)
 }
 
+// UpdateGrokUsage records parsed Grok OAuth quota-header snapshots on HTTP 2xx
+// Responses exchanges and clears recoverable rate-limit state when quota
+// headers are absent. Nil adapters, executors, providers, or Grok health
+// services return safely without mutating provider state.
+func (p *openAIConvertedResponsesAdapter) UpdateGrokUsage(ctx context.Context, model string, headers http.Header, status int) {
+	if p == nil || p.openAIChatExecutionAdapter == nil || p.openAIMessagesExecutionAdapter == nil ||
+		p.s == nil || p.s.Grok == nil || p.s.Grok.Health == nil || p.provider == nil {
+		return
+	}
+	p.s.Grok.Health.ObserveResponse(ctx, p.provider.View(), headers, status, model)
+}
+
 // modelResolutionFromBytes resolves model catalog attributes for model and
 // adjusts them directly against raw request bytes without struct re-marshaling.
 // When p.provider is non-nil, successful base resolution publishes the base

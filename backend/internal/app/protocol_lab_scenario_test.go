@@ -1799,6 +1799,524 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 	})
 }
 
+// grokLabProviderSpecs returns the OAuth and API Key Grok Responses provider
+// specifications shared across Stage 2 Step 3d T5 and T6 IR verification suites.
+// Keeping these archetypes local preserves protocolLabProviders' 16-route Stage 0 baseline.
+func grokLabProviderSpecs() []labProviderKindSpec {
+	return []labProviderKindSpec{
+		{
+			kind:             "grok_oauth",
+			platform:         capability.PlatformGrok,
+			providerType:     capability.ProviderTypeOAuth,
+			upstreamProtocol: protocol.ProtocolOpenAIResponses,
+			upstreamModel:    "grok-4.5",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"function-only"},
+			},
+			failoverStatus: 529,
+		},
+		{
+			kind:             "grok_apikey",
+			platform:         capability.PlatformGrok,
+			providerType:     capability.ProviderTypeAPIKey,
+			upstreamProtocol: protocol.ProtocolOpenAIResponses,
+			upstreamModel:    "grok-4.5",
+			enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"function-only"},
+			},
+			failoverStatus: 529,
+		},
+	}
+}
+
+// TestProtocolLabIRGrokChatResponsesMatrix exercises Stage 2 Step 3d's Grok
+// Responses conversion paths (chat_via_grok_oauth, chat_via_grok_apikey,
+// messages_via_grok_oauth, and messages_via_grok_apikey) with UseIRConversion
+// enabled. It verifies all 33 canonical scenarios, usage parity, pre-byte and
+// leading-frame SSE failover, mid-stream disconnect closure, OmitStoreAndInclude,
+// OAuth vs API Key cache routing, trc1:xai: account binding and lossless HTTP 400
+// retry, Cursor input-shaped Chat turns, client 400 validation without scheduler
+// penalty, and cross-stage fallback from native Chat to Grok Responses.
+func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	grokSpecs := grokLabProviderSpecs()
+	var targetCombos []labRouteCombo
+	for _, client := range []labClientSpec{protocolLabClients[2], protocolLabClients[0]} {
+		for _, prov := range grokSpecs {
+			targetCombos = append(targetCombos, labRouteCombo{
+				slug:     client.slug + "_via_" + prov.kind,
+				client:   client,
+				provider: prov,
+			})
+		}
+	}
+	require.Len(t, targetCombos, 4)
+
+	for _, combo := range targetCombos {
+		t.Run(combo.slug, func(t *testing.T) {
+			for _, scenario := range protocolLabScenarios {
+				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+					"IR Grok T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
+				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+					"IR Grok T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
+			}
+
+			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+				"IR Grok T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
+
+			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+				"IR Grok T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
+
+			errFmtEntry := runLabErrorFormatCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+				"IR Grok T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
+
+			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false, true)
+			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+				"IR Grok T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
+
+			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
+			if combo.client.protocol == protocol.ProtocolOpenAIChatCompletions {
+				require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+					"IR Grok T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
+			} else {
+				// Native Anthropic PrepareNativeReplay lands in Stage 2 Step 4; verify
+				// Turn 1 and Turn 2 pass every check except the unstripped trc1: carrier.
+				require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
+				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
+					"%s T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4", combo.slug)
+			}
+		})
+	}
+
+	t.Run("omit_store_and_include_and_cache_routing", func(t *testing.T) {
+		okSSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_grok_cache\",\"object\":\"response\",\"created_at\":1760000100,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_gc\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"grok-cached-ok\"}]}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_grok_cache\",\"object\":\"response\",\"created_at\":1760000100,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":48,\"output_tokens\":4,\"total_tokens\":52,\"input_tokens_details\":{\"cached_tokens\":32},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		for _, spec := range grokSpecs {
+			t.Run(spec.kind, func(t *testing.T) {
+				upH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "grok_cache_" + spec.kind, Default: testkit.Reply{Raw: okSSE}},
+					Validation: spec.validation,
+				})
+				upSrv := httptest.NewServer(upH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, spec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				reqBody := []byte(`{"model":"gpt-4o","stream":false,"instructions":"Always reply concisely","service_tier":"fast","prompt_cache_key":"grok-lab-session","messages":[{"role":"developer","content":"use plain text"},{"role":"user","content":"ping"}]}`)
+				status, ct, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[2], reqBody)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, strings.ToLower(ct), "application/json")
+				require.Equal(t, "grok-cached-ok", gjson.GetBytes(respBytes, "choices.0.message.content").String())
+				require.Equal(t, int64(32), gjson.GetBytes(respBytes, "usage.prompt_tokens_details.cached_tokens").Int())
+
+				reqs := upH.Requests()
+				require.Len(t, reqs, 1)
+				require.Empty(t, upH.Violations())
+				sent := reqs[0].Body
+				require.True(t, gjson.GetBytes(sent, "stream").Bool())
+				require.False(t, gjson.GetBytes(sent, "store").Exists())
+				require.False(t, gjson.GetBytes(sent, "include").Exists())
+				require.Equal(t, "Always reply concisely", gjson.GetBytes(sent, "instructions").String())
+				require.Equal(t, "priority", gjson.GetBytes(sent, "service_tier").String())
+				cacheKey := gjson.GetBytes(sent, "prompt_cache_key").String()
+				require.NotEmpty(t, cacheKey)
+				require.Equal(t, cacheKey, reqs[0].Headers.Get("X-Grok-Conv-Id"))
+
+				if spec.providerType == capability.ProviderTypeOAuth {
+					require.Equal(t, "web_search", gjson.GetBytes(sent, "tools.0.type").String())
+					require.Equal(t, "x_search", gjson.GetBytes(sent, "tools.1.type").String())
+					require.Equal(t, "none", gjson.GetBytes(sent, "tool_choice").String())
+				} else {
+					require.False(t, gjson.GetBytes(sent, "tools").Exists())
+				}
+			})
+		}
+	})
+
+	t.Run("xai_carrier_roundtrip_provider_binding_and_lossless_400_retry", func(t *testing.T) {
+		grokOAuth := grokSpecs[0]
+		turn1SSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_xai_t1\",\"object\":\"response\",\"created_at\":1760000110,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"rs_xai_1\",\"type\":\"reasoning\",\"status\":\"completed\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"checking order\"}],\"encrypted_content\":\"xai_turn1_blob_p301\"}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":1,\"item\":{\"id\":\"fc_xai_1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_xai_1\",\"name\":\"lookup\",\"arguments\":\"{\\\"order_id\\\":9007199254740993}\"}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_xai_t1\",\"object\":\"response\",\"created_at\":1760000110,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":20,\"output_tokens\":10,\"total_tokens\":30,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":4}}}}\n\n"
+		turn2OKSSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_xai_t2\",\"object\":\"response\",\"created_at\":1760000111,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_xai_2\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"order-verified\"}]}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_xai_t2\",\"object\":\"response\",\"created_at\":1760000111,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":35,\"output_tokens\":5,\"total_tokens\":40,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		p301H := mockupstream.NewWithConfig(mockupstream.Config{
+			Script: testkit.Script{
+				Name: "grok_xai_p301",
+				Turns: []testkit.Turn{
+					{Reply: testkit.Reply{Raw: turn1SSE}},
+					{Reply: testkit.Reply{Raw: turn2OKSSE}},
+					{Fault: &testkit.Fault{
+						Status:    http.StatusBadRequest,
+						ErrorBody: `{"error":{"code":"invalid_encrypted_content","message":"Failed to decrypt encrypted_content"}}`,
+					}},
+					{Reply: testkit.Reply{Raw: turn2OKSSE}},
+				},
+			},
+			Validation: grokOAuth.validation,
+		})
+		p302H := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "grok_xai_p302", Default: testkit.Reply{Raw: turn2OKSSE}},
+			Validation: grokOAuth.validation,
+		})
+		p301Srv := httptest.NewServer(p301H)
+		defer p301Srv.Close()
+		p302Srv := httptest.NewServer(p302H)
+		defer p302Srv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(301, 0, p301Srv.URL, grokOAuth)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		turn1Req := []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"thinking":{"type":"enabled","budget_tokens":1024},"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"verify order 9007199254740993"}]}`)
+		s1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], turn1Req)
+		require.Equal(t, http.StatusOK, s1)
+		frames1, err := readAllSSEFrames(resp1)
+		require.NoError(t, err)
+		require.Contains(t, string(resp1), "trc1:xai:")
+
+		turn2Req, err := testkit.SimulateNextTurn(protocol.ProtocolAnthropicMessages, testkit.TurnInput{
+			PrevRequest:              turn1Req,
+			ResponseFrames:           frames1,
+			SynthesizeMissingOutputs: true,
+			FollowUpUserText:         "continue",
+		})
+		require.NoError(t, err)
+		turn2StreamReq := prepareLabStreamRequestBody(protocol.ProtocolAnthropicMessages, turn2Req)
+
+		// Same ProviderID 301 unpacks xai_turn1_blob_p301 onto the wire.
+		s2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], turn2StreamReq)
+		require.Equal(t, http.StatusOK, s2)
+		require.Contains(t, string(resp2), "order-verified")
+		require.Equal(t, "xai_turn1_blob_p301", gjson.GetBytes(p301H.Requests()[1].Body, "input.1.encrypted_content").String())
+		require.False(t, gjson.GetBytes(p301H.Requests()[1].Body, "store").Exists())
+		require.False(t, gjson.GetBytes(p301H.Requests()[1].Body, "include").Exists())
+
+		// Same ProviderID 301 receiving HTTP 400 invalid_encrypted_content strips
+		// encrypted_content losslessly via jsontext while keeping 9007199254740993 intact.
+		s3, _, resp3 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], turn2StreamReq)
+		require.Equal(t, http.StatusOK, s3)
+		require.Contains(t, string(resp3), "order-verified")
+		require.Len(t, p301H.Requests(), 4)
+		require.Contains(t, string(p301H.Requests()[2].Body), "xai_turn1_blob_p301")
+		require.NotContains(t, string(p301H.Requests()[3].Body), "xai_turn1_blob_p301")
+		require.Contains(t, string(p301H.Requests()[3].Body), `\"order_id\":9007199254740993`)
+
+		// Switching to ProviderID 302 drops ProviderID 301's xai carrier locally.
+		lab.SetProviders(t, []labProvider{makeLabProviderSpec(302, 0, p302Srv.URL, grokOAuth)})
+		s4, _, resp4 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], turn2StreamReq)
+		require.Equal(t, http.StatusOK, s4)
+		require.Contains(t, string(resp4), "order-verified")
+		require.Len(t, p302H.Requests(), 1)
+		require.NotContains(t, string(p302H.Requests()[0].Body), "xai_turn1_blob_p301")
+		require.NotContains(t, string(p302H.Requests()[0].Body), "encrypted_content")
+
+		// Also verify Cursor input-shaped /v1/chat/completions HTTP 400 xai retry on ProviderID 302.
+		carrier302, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeXAI,
+			ProviderID: 302,
+			Data:       "xai_cursor_stale_302",
+		})
+		require.NoError(t, err)
+		p302RetryH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script: testkit.Script{
+				Name: "grok_cursor_xai_retry",
+				Turns: []testkit.Turn{
+					{Fault: &testkit.Fault{
+						Status:    http.StatusBadRequest,
+						ErrorBody: `{"error":{"code":"invalid_encrypted_content","message":"Failed to decrypt encrypted_content"}}`,
+					}},
+					{Reply: testkit.Reply{Raw: turn2OKSSE}},
+				},
+			},
+			Validation: grokSpecs[1].validation,
+		})
+		p302RetrySrv := httptest.NewServer(p302RetryH)
+		defer p302RetrySrv.Close()
+		lab.SetProviders(t, []labProvider{makeLabProviderSpec(302, 0, p302RetrySrv.URL, grokSpecs[1])})
+
+		cursorReplay := []byte(fmt.Sprintf(`{
+			"model":"gpt-4o",
+			"stream":false,
+			"input":[
+				{"type":"message","role":"user","content":"verify"},
+				{"type":"reasoning","id":"rs_c","summary":[],"encrypted_content":%q},
+				{"type":"function_call","call_id":"call_big","name":"lookup","arguments":"{\"order_id\":9007199254740993}"},
+				{"type":"function_call_output","call_id":"call_big","output":"ok"}
+			],
+			"tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]
+		}`, carrier302))
+		s5, _, resp5 := sendLabClientRequest(t, gwSrv, protocolLabClients[2], cursorReplay)
+		require.Equal(t, http.StatusOK, s5)
+		require.Equal(t, "order-verified", gjson.GetBytes(resp5, "choices.0.message.content").String())
+		require.Len(t, p302RetryH.Requests(), 2)
+		require.Contains(t, string(p302RetryH.Requests()[0].Body), "xai_cursor_stale_302")
+		require.NotContains(t, string(p302RetryH.Requests()[1].Body), "xai_cursor_stale_302")
+		require.Contains(t, string(p302RetryH.Requests()[1].Body), `\"order_id\":9007199254740993`)
+	})
+
+	t.Run("cursor_input_shaped_chat_streaming_and_buffered", func(t *testing.T) {
+		grokAPIKey := grokSpecs[1]
+		replySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_cur_grok\",\"object\":\"response\",\"created_at\":1760000120,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_cg\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.content_part.added\n" +
+			"data: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_cg\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n" +
+			"event: response.output_text.delta\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3,\"item_id\":\"msg_cg\",\"output_index\":0,\"content_index\":0,\"delta\":\"cursor-grok-ok\"}\n\n" +
+			"event: response.output_text.done\n" +
+			"data: {\"type\":\"response.output_text.done\",\"sequence_number\":4,\"item_id\":\"msg_cg\",\"output_index\":0,\"content_index\":0,\"text\":\"cursor-grok-ok\"}}\n\n" +
+			"event: response.content_part.done\n" +
+			"data: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_cg\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"cursor-grok-ok\"}}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_cg\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"cursor-grok-ok\"}]}}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"resp_cur_grok\",\"object\":\"response\",\"created_at\":1760000120,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":14,\"output_tokens\":4,\"total_tokens\":18,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "cursor_grok_resp", Default: testkit.Reply{Raw: replySSE}},
+			Validation: grokAPIKey.validation,
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, grokAPIKey)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		streamReq := []byte(`{"model":"gpt-4o","stream":true,"prompt_cache_retention":"24h","stream_options":{"include_usage":true},"input":[{"type":"message","role":"user","content":"hello from cursor"}]}`)
+		statusS, ctS, bytesS := sendLabClientRequest(t, gwSrv, protocolLabClients[2], streamReq)
+		require.Equal(t, http.StatusOK, statusS)
+		require.Contains(t, strings.ToLower(ctS), "text/event-stream")
+		frames, err := readAllSSEFrames(bytesS)
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
+		require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, frames, lab.UsageLogs()))
+
+		lab.ResetUsageLogs()
+		bufReq := []byte(`{"model":"gpt-4o","stream":false,"prompt_cache_retention":"24h","stream_options":{"include_usage":true},"input":[{"type":"message","role":"user","content":"hello buffered"}]}`)
+		statusB, ctB, bytesB := sendLabClientRequest(t, gwSrv, protocolLabClients[2], bufReq)
+		require.Equal(t, http.StatusOK, statusB)
+		require.Contains(t, strings.ToLower(ctB), "application/json")
+		require.Equal(t, "cursor-grok-ok", gjson.GetBytes(bytesB, "choices.0.message.content").String())
+		require.Len(t, lab.UsageLogs(), 1)
+
+		reqs := upH.Requests()
+		require.Len(t, reqs, 2)
+		for _, rec := range reqs {
+			require.True(t, gjson.GetBytes(rec.Body, "stream").Bool())
+			require.False(t, gjson.GetBytes(rec.Body, "store").Exists())
+			require.False(t, gjson.GetBytes(rec.Body, "include").Exists())
+			require.False(t, gjson.GetBytes(rec.Body, "prompt_cache_retention").Exists())
+			require.False(t, gjson.GetBytes(rec.Body, "stream_options").Exists())
+		}
+	})
+
+	t.Run("client_validation_400_leaves_grok_provider_schedulable", func(t *testing.T) {
+		grokAPIKey := grokSpecs[1]
+		okSSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_after_400\",\"object\":\"response\",\"created_at\":1760000130,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_a4\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"still-healthy\"}]}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_after_400\",\"object\":\"response\",\"created_at\":1760000130,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":8,\"output_tokens\":2,\"total_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "grok_health_guard", Default: testkit.Reply{Raw: okSSE}},
+			Validation: grokAPIKey.validation,
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, grokAPIKey)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status400, _, bytes400 := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[2],
+			[]byte(`{"model":"gpt-4o","stream":false,"reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`),
+		)
+		require.Equal(t, http.StatusBadRequest, status400)
+		require.Equal(t, "invalid_request_error", gjson.GetBytes(bytes400, "error.type").String())
+		require.Empty(t, upH.Requests(), "upstream must not be contacted on local 400 validation failure")
+		require.Empty(t, lab.UsageLogs())
+
+		// Provider 1 must remain immediately schedulable with zero cooldown penalty.
+		statusOK, _, bytesOK := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[2],
+			[]byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"follow up"}]}`),
+		)
+		require.Equal(t, http.StatusOK, statusOK)
+		require.Equal(t, "still-healthy", gjson.GetBytes(bytesOK, "choices.0.message.content").String())
+		require.Len(t, upH.Requests(), 1)
+	})
+
+	t.Run("http200_sse_leading_frame_staging_failover", func(t *testing.T) {
+		grokOAuth := grokSpecs[0]
+		primarySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_g1\",\"object\":\"response\",\"created_at\":1760000140,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.failed\n" +
+			"data: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_g1\",\"object\":\"response\",\"created_at\":1760000140,\"status\":\"failed\",\"model\":\"grok-4.5\",\"output\":[],\"error\":{\"code\":\"server_error\",\"message\":\"grok primary overloaded\"}}}\n\n"
+		secondarySSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_g2\",\"object\":\"response\",\"created_at\":1760000141,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_g2\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.content_part.added\n" +
+			"data: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_g2\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n" +
+			"event: response.output_text.delta\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3,\"item_id\":\"msg_g2\",\"output_index\":0,\"content_index\":0,\"delta\":\"grok-fallback-p2-ok\"}\n\n" +
+			"event: response.output_text.done\n" +
+			"data: {\"type\":\"response.output_text.done\",\"sequence_number\":4,\"item_id\":\"msg_g2\",\"output_index\":0,\"content_index\":0,\"text\":\"grok-fallback-p2-ok\"}}\n\n" +
+			"event: response.content_part.done\n" +
+			"data: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_g2\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"grok-fallback-p2-ok\"}}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_g2\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"grok-fallback-p2-ok\"}]}}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"resp_g2\",\"object\":\"response\",\"created_at\":1760000141,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"total_tokens\":16,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "grok_p1_sse_fail", Default: testkit.Reply{Raw: primarySSE}},
+			Validation: grokOAuth.validation,
+		})
+		secondaryH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "grok_p2_sse_ok", Default: testkit.Reply{Raw: secondarySSE}},
+			Validation: grokOAuth.validation,
+		})
+		p1Srv := httptest.NewServer(primaryH)
+		defer p1Srv.Close()
+		p2Srv := httptest.NewServer(secondaryH)
+		defer p2Srv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{
+				makeLabProviderSpec(1, 0, p1Srv.URL, grokOAuth),
+				makeLabProviderSpec(2, 1, p2Srv.URL, grokOAuth),
+			},
+			MaxProviderSwitches: 2,
+			UseIRConversion:     true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status, ct, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[2],
+			[]byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"ping"}]}`),
+		)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, strings.ToLower(ct), "text/event-stream")
+		require.Contains(t, string(respBytes), "grok-fallback-p2-ok")
+		require.NotContains(t, string(respBytes), "resp_g1")
+		frames, err := readAllSSEFrames(respBytes)
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
+		logs := lab.UsageLogs()
+		require.Len(t, logs, 1)
+		require.Equal(t, int64(2), logs[0].ProviderID)
+	})
+
+	t.Run("stage_fallback_from_native_chat_to_grok_responses", func(t *testing.T) {
+		rawChatSpec := findLabProviderKind("openai_chat")
+		grokOAuth := grokSpecs[0]
+
+		rawChatFailH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script: testkit.Script{
+				Name: "raw_chat_529",
+				Turns: []testkit.Turn{{
+					Fault: &testkit.Fault{
+						Status:    529,
+						ErrorBody: formatUpstreamJSONError(protocol.ProtocolOpenAIChatCompletions, 529, "chat primary overloaded"),
+					},
+				}},
+			},
+			Validation: rawChatSpec.validation,
+		})
+		grokRespOKSSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_stage2\",\"object\":\"response\",\"created_at\":1760000150,\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_st2\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"grok-stage2-ok\"}]}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_stage2\",\"object\":\"response\",\"created_at\":1760000150,\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":3,\"total_tokens\":13,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+		grokRespH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "grok_stage2_ok", Default: testkit.Reply{Raw: grokRespOKSSE}},
+			Validation: grokOAuth.validation,
+		})
+		chatSrv := httptest.NewServer(rawChatFailH)
+		defer chatSrv.Close()
+		grokSrv := httptest.NewServer(grokRespH)
+		defer grokSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{
+				makeLabProviderSpec(1, 0, chatSrv.URL, rawChatSpec),
+				makeLabProviderSpec(2, 1, grokSrv.URL, grokOAuth),
+			},
+			MaxProviderSwitches: 2,
+			UseIRConversion:     true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status, _, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[2],
+			[]byte(`{"model":"gpt-4o","stream":false,"stop":"END","messages":[{"role":"developer","content":"strict"},{"role":"user","content":"stage fallback"}]}`),
+		)
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, "grok-stage2-ok", gjson.GetBytes(respBytes, "choices.0.message.content").String())
+		require.Len(t, rawChatFailH.Requests(), 1)
+		require.Len(t, grokRespH.Requests(), 1)
+		require.Empty(t, grokRespH.Violations())
+		require.False(t, gjson.GetBytes(grokRespH.Requests()[0].Body, "store").Exists())
+		require.False(t, gjson.GetBytes(grokRespH.Requests()[0].Body, "include").Exists())
+		logs := lab.UsageLogs()
+		require.Len(t, logs, 1)
+		require.Equal(t, int64(2), logs[0].ProviderID)
+	})
+}
+
 // activeLabRouteCombos enumerates the 16 supported (client protocol x provider kind)
 // route pairs across protocolLabClients and protocolLabProviders in deterministic
 // order. Gemini GenerateContent clients pair only with Gemini upstreams because

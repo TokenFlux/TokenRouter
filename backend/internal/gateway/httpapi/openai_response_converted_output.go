@@ -123,7 +123,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 ) openai.ConvertedResponseOptions {
 	requestID := ""
 	if resp != nil {
-		requestID = resp.Header.Get("x-request-id")
+		requestID = requeststate.FirstNonEmpty(resp.Header.Get("x-request-id"), resp.Header.Get("xai-request-id"))
 	}
 	defaultErrType := "upstream_error"
 	writeBufferedErr := WriteForwardChatError
@@ -151,6 +151,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 			writeLocalTerminal(status, errType, code, message)
 			return
 		}
+		MarkResponseCommitted(c)
 		if source == protocol.ProtocolAnthropicMessages {
 			WriteForwardAnthropicError(c, status, errType, message)
 			return

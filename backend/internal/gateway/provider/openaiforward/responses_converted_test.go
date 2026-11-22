@@ -3,6 +3,7 @@ package openaiforward
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -10,8 +11,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -33,6 +36,7 @@ type fakeConvertedPorts struct {
 	deletedContinuation bool                          // true when DeleteResponseID ran on recovery
 	prevResponseID      string                        // simulated saved previous_response_id
 	continuationEnabled bool                          // simulated ContinuationEnabled flag
+	replayScheme        string                        // optional replay scheme override for ResolveResponsesDialect
 	reasoning           convert.ReasoningCapabilities // optional model reasoning capabilities for ResolveResponsesDialect
 }
 
@@ -136,11 +140,16 @@ func (f *fakeConvertedPorts) ContinuationDisabled(context.Context, string) bool 
 
 // ResolveResponsesDialect returns an OpenAI API Key dialect supporting functions, hosted web_search, and f.reasoning.
 func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Dialect, error) {
+	scheme := f.replayScheme
+	if scheme == "" {
+		scheme = "openai"
+	}
 	return convert.Dialect{
-		Tools:        convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
-		ReplayScheme: "openai",
-		ProviderID:   11,
-		Reasoning:    f.reasoning,
+		Tools:               convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+		ReplayScheme:        scheme,
+		ProviderID:          11,
+		OmitStoreAndInclude: scheme == ir.SchemeXAI,
+		Reasoning:           f.reasoning,
 	}, nil
 }
 
@@ -487,4 +496,104 @@ func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(
 	sent := string(ports.sentBodies[0])
 	require.Contains(t, sent, `"effort":"minimal"`)
 	require.NotContains(t, sent, `"summary"`)
+}
+
+// TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry
+// exercises explicit Grok Responses Chat delegation, Messages-to-Grok HTTP 400
+// invalid-ciphertext recovery, and "ultra" effort rejection. It protects Cursor
+// input-shaped delegation to DispatchGrok, lossless 64-bit integer preservation
+// during jsontext ciphertext stripping, and 400 MODEL_CAPABILITY_UNSUPPORTED errors.
+func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *testing.T) {
+	t.Run("explicit_grok_responses_route_dispatches_cursor_and_developer_chat", func(t *testing.T) {
+		ports := &fakeConvertedPorts{
+			chatProfile: ChatProfile{
+				MessagesProfile: MessagesProfile{Profile: Profile{Platform: "grok", Type: "apikey"}, ID: 41},
+				Protocol:        protocol.ProtocolOpenAIResponses,
+			},
+		}
+		cursorReq := []byte(`{"model":"grok-4.5","stream":false,"input":[{"type":"message","role":"user","content":"cursor grok"}]}`)
+		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorReq, "", "", false, ports)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, DispatchGrok, ports.dispatchedRoute)
+		require.False(t, ports.cursorConverted)
+	})
+
+	t.Run("messages_to_grok_strips_invalid_xai_ciphertext_losslessly", func(t *testing.T) {
+		xaiCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeXAI,
+			ProviderID: 11,
+			Data:       "xai_enc_msg_11",
+		})
+		require.NoError(t, err)
+
+		okSSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_grok_ok\",\"status\":\"in_progress\",\"model\":\"grok-4.5\"}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_g\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"grok-msg-ok\"}]}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_grok_ok\",\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":14,\"output_tokens\":3}}}\n\n"
+
+		ports := &fakeConvertedPorts{
+			msgProfile: MessagesProfile{
+				Profile:   Profile{Platform: "grok", Type: "oauth"},
+				ID:        11,
+				GrokOAuth: true,
+			},
+			msgRoute:     DispatchResponses,
+			replayScheme: ir.SchemeXAI,
+			responses: []*http.Response{
+				{
+					StatusCode: http.StatusBadRequest,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"invalid_encrypted_content","message":"Failed to decrypt encrypted_content"}}`)),
+				},
+				{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(okSSE)),
+				},
+			},
+		}
+
+		msgReq := []byte(fmt.Sprintf(`{
+			"model":"grok-4.5",
+			"max_tokens":256,
+			"stream":false,
+			"messages":[
+				{"role":"user","content":"check id"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"","signature":%q},
+					{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"big":9007199254740993}}
+				]},
+				{"role":"user","content":[
+					{"type":"tool_result","tool_use_id":"toolu_1","content":"found"}
+				]}
+			],
+			"tools":[{"name":"lookup","input_schema":{"type":"object"}}]
+		}`, xaiCarrier))
+
+		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolAnthropicMessages, msgReq, "seed-1", "", false, ports)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Len(t, ports.sentBodies, 2)
+		require.Contains(t, string(ports.sentBodies[0]), "xai_enc_msg_11")
+		require.NotContains(t, string(ports.sentBodies[0]), `"store"`)
+		require.NotContains(t, string(ports.sentBodies[0]), `"include"`)
+		require.NotContains(t, string(ports.sentBodies[1]), "xai_enc_msg_11")
+		require.NotContains(t, string(ports.sentBodies[1]), `"type":"reasoning"`)
+		require.Contains(t, string(ports.sentBodies[1]), `\"big\":9007199254740993`)
+	})
+
+	t.Run("ultra_effort_returns_400_model_capability_unsupported", func(t *testing.T) {
+		ports := &fakeConvertedPorts{
+			chatProfile: ChatProfile{
+				MessagesProfile: MessagesProfile{Profile: Profile{Platform: "openai", Type: "apikey"}, ID: 42},
+				Protocol:        protocol.ProtocolOpenAIResponses,
+			},
+		}
+		_, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, []byte(`{"model":"gpt-5.4","reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`), "", "", false, ports)
+		require.Equal(t, http.StatusBadRequest, ports.sinkStatus)
+		require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(err))
+	})
 }

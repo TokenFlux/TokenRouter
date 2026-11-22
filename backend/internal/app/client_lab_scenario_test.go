@@ -821,6 +821,54 @@ func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
 	require.Equal(t, 1, visitedCodex, "codex_via_anthropic must be exercised under UseIRConversion")
 }
 
+// TestClientLabIRGrokResponsesUpstreamScenarios runs real pi (Chat and Messages)
+// and Claude Code (--bare and default) CLI subprocesses against OAuth and API
+// Key Grok Responses upstreams with UseIRConversion enabled when
+// TOKENROUTER_CLIENTLAB=1 is set. Every cell must pass with zero gateway 5xx
+// responses, strict function-only request compliance, and exact usage parity.
+func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Grok Responses client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted IR Grok Responses T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	grokSpecs := grokLabProviderSpecs()
+	var routes []clientLabRoute
+	for _, prof := range clientLabProfiles {
+		if prof.clientProtocol != protocol.ProtocolOpenAIChatCompletions &&
+			prof.clientProtocol != protocol.ProtocolAnthropicMessages {
+			continue
+		}
+		for _, spec := range grokSpecs {
+			routes = append(routes, clientLabRoute{
+				slug:     prof.slug + "_via_" + spec.kind,
+				profile:  prof,
+				provider: spec,
+			})
+		}
+	}
+	require.Len(t, routes, 8)
+
+	for _, route := range routes {
+		for _, scenario := range clientLabScenarios {
+			cellName := route.slug + "/" + scenario
+			t.Run(cellName, func(t *testing.T) {
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					"IR Grok Responses T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
+			})
+		}
+	}
+}
+
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
 // a supported clientLabMode constant. Empty inputs default to
 // clientLabModeScripted, while unrecognized mode names return a descriptive error.

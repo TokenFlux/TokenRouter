@@ -5109,7 +5109,20 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	turns := &gatewayhttp.CodexTurnStateHeaders{Origins: origins}
 
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("protocol-lab-activity")}
-	credRuntime := gatewaytestkit.RequestCredentials(providerStore, nil, nil, blocks)
+	credSource := &providercore.OpenAIExecutionCredentials{
+		Grok: func(_ context.Context, rec *providercore.Record) (string, error) {
+			if rec == nil {
+				return "", errors.New("provider record is nil")
+			}
+			tok := strings.TrimSpace(rec.GetCredential("access_token"))
+			if tok == "" {
+				return "", errors.New("access_token not found in credentials")
+			}
+			return tok, nil
+		},
+	}
+	credRuntime := gatewaytestkit.RequestCredentials(providerStore, credSource, nil, blocks)
+	credRuntime.HasGrokTokenSource = true
 	credentials := &gatewayhttp.RequestCredentialExecutor{Runtime: credRuntime}
 	// Use a thirty-second write throttle in the Grok health observer so repeated
 	// upstream failures exercise the production throttled health observation path.
@@ -5599,7 +5612,8 @@ func buildProtocolLabProviderRecord(tb testing.TB, index int, groupID int64, spe
 			creds["api_key"] = "lab-fixture-key"
 		}
 	case capability.ProviderTypeOAuth:
-		if spec.Platform == capability.PlatformAntigravity {
+		switch spec.Platform {
+		case capability.PlatformAntigravity:
 			if _, ok := creds["access_token"]; !ok {
 				creds["access_token"] = "lab-antigravity-token"
 			}
@@ -5609,8 +5623,20 @@ func buildProtocolLabProviderRecord(tb testing.TB, index int, groupID int64, spe
 			if _, ok := creds["expires_at"]; !ok {
 				creds["expires_at"] = time.Now().Add(24 * time.Hour).Format(time.RFC3339)
 			}
-		} else if _, ok := creds["access_token"]; !ok {
-			creds["access_token"] = "lab-oauth-token"
+		case capability.PlatformGrok:
+			if _, ok := creds["access_token"]; !ok {
+				creds["access_token"] = "lab-grok-oauth-token"
+			}
+			if _, ok := creds["refresh_token"]; !ok {
+				creds["refresh_token"] = "lab-grok-refresh-token"
+			}
+			if _, ok := creds["expires_at"]; !ok {
+				creds["expires_at"] = time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
+			}
+		default:
+			if _, ok := creds["access_token"]; !ok {
+				creds["access_token"] = "lab-oauth-token"
+			}
 		}
 	case capability.ProviderTypeSetupToken:
 		if _, ok := creds["access_token"]; !ok {
