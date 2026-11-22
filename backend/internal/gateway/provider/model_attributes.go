@@ -15,6 +15,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -23,21 +25,26 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/ollama"
 )
 
-// model_attributes.go resolves final-route capabilities and applies request
-// parameter policy.
+// model_attributes.go resolves final-route capabilities, builds IR conversion
+// dialects, and applies request parameter policy.
 // Final-route attributes decide request sampling, reasoning controls, output
-// limits, and image-tool options after model mapping. Resolution reuses a
-// request catalogue session and group context, keeping each attempt on the
-// intended catalogue/configuration view while protocol selection and model
-// identity are supplied separately.
+// limits, tool constraints, and image-tool options after model mapping.
+// Resolution reuses a request catalogue session and group context, keeping each
+// attempt on the intended catalogue and configuration view while protocol
+// selection and model identity are supplied separately.
 //
-// Parameter policy first interprets client controls to activate conditional
-// attributes, then applies removal, clamping, aliases, and platform encoding
-// rules. Unknown capability values remain different from explicit unsupported
-// or empty option sets. OpenAI image tools are resolved under their own named
-// model before input_fidelity is removed. Grok preparation binds the same
-// resolved attributes to body patching so cache and outgoing request can use
-// the same representation.
+// ConversionDialect translates provider authentication, canonical model author
+// identity, and resolved execution rules into a pure convert.Dialect value so
+// protocol codecs never branch on platform names. Wire parameter policy
+// separately interprets client controls to activate conditional attributes,
+// applies clamping and effort aliases, validates named image-tool models before
+// removing input_fidelity, and binds Grok attributes to body patching.
+
+const (
+	// Tool name byte caps bound converted function declarations and historical calls per upstream wire specification.
+	openAIToolNameMaxBytes   = 64  // OpenAI, Gemini, and Qoder function name byte limit
+	messagesToolNameMaxBytes = 128 // Anthropic Messages tool name byte limit
+)
 
 // ResolveModelAttributes resolves attributes for the final model, admitted
 // group, and current client/upstream protocols. The first optional protocol
@@ -109,6 +116,374 @@ func GeminiThinking(result modelrules.Resolution, body []byte) (*bridge.GeminiTh
 		AdaptiveBudget: result.Rules.AdaptiveThinkingBudget, OutputLimit: attrs.OutputLimit, BudgetPadding: result.Rules.BudgetPadding,
 	}
 	return bridge.ResolveGeminiThinking(bridge.ParseGeminiThinkingInput(body), options)
+}
+
+// ConversionDialect constructs the target convert.Dialect for one upstream
+// attempt from provider configuration, resolved model rules, and the selected
+// upstream protocol. Callers evaluate conditional request attributes through
+// result.ForRequest before calling ConversionDialect when request reasoning
+// controls are present; nil contexts and nil execution targets fall back to
+// result.Target metadata without panicking.
+//
+// Replay schemes derive from result.Rules.SignatureMode, canonical model author
+// identity on result.Target, and upstream protocol rather than platform names
+// alone, isolating Antigravity claude-* signatures from gemini-* models and
+// omitting tokens on passback and count_tokens routes. StripEffort consults the
+// pre-mapped route model so convert preserves Info().Effort for billing before
+// clearing outgoing wire effort fields.
+func ConversionDialect(ctx context.Context, target *ExecutionProvider, result modelrules.Resolution, upstream protocol.ProtocolID) convert.Dialect {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if upstream == "" && target != nil && target.Route.Protocol() != "" {
+		upstream = target.Route.Protocol()
+	}
+	if upstream == "" && result.Target.UpstreamProtocol != "" {
+		upstream = protocol.ProtocolID(result.Target.UpstreamProtocol)
+	}
+
+	platform := strings.ToLower(strings.TrimSpace(result.Target.Platform))
+	providerType := strings.ToLower(strings.TrimSpace(result.Target.ProviderType))
+	var providerID int64
+	if target != nil {
+		if target.Record.ID > 0 {
+			providerID = target.Record.ID
+		}
+		if recPlatform := strings.ToLower(strings.TrimSpace(target.Record.Platform)); recPlatform != "" {
+			platform = recPlatform
+		}
+		if recType := strings.ToLower(strings.TrimSpace(target.Record.Type)); recType != "" {
+			providerType = recType
+		}
+	}
+
+	routeTarget := result.Target
+	if routeTarget.Platform == "" {
+		routeTarget.Platform = platform
+	}
+	if routeTarget.ProviderType == "" {
+		routeTarget.ProviderType = providerType
+	}
+	if routeTarget.UpstreamProtocol == "" {
+		routeTarget.UpstreamProtocol = string(upstream)
+	}
+	if routeTarget.BaseURL == "" && routeTarget.CatalogProvider == "" && target != nil {
+		routeTarget.BaseURL = target.Record.GetCredential("base_url")
+	}
+
+	name := platform
+	if name == "" {
+		name = routeTarget.ServiceID()
+	}
+	if name == "" {
+		name = string(upstream)
+	}
+
+	shortModel := shortGoogleModel(routeTarget.Model)
+	countTokens := isCountTokensEndpoint(routeTarget.Endpoint)
+
+	toolNameMaxBytes := openAIToolNameMaxBytes
+	if upstream == protocol.ProtocolAnthropicMessages {
+		toolNameMaxBytes = messagesToolNameMaxBytes
+	}
+
+	reasoningHistory := convert.HistoryNone
+	if upstream == protocol.ProtocolOpenAIChatCompletions ||
+		(upstream == protocol.ProtocolAnthropicMessages && result.Rules.SignatureMode == "passback") {
+		reasoningHistory = convert.HistoryToolTurns
+	}
+
+	schemaDialect := convert.SchemaJSONSchema
+	switch {
+	case platform == "antigravity":
+		schemaDialect = convert.SchemaAntigravity
+	case upstream == protocol.ProtocolGeminiGenerateContent || platform == "gemini":
+		schemaDialect = convert.SchemaGemini
+	}
+
+	attrs := result.Attributes
+	minimum, maximum := attrs.ReasoningBudget()
+	budgetMin, budgetMax := 0, 0
+	if minimum != nil {
+		budgetMin = *minimum
+	}
+	if maximum != nil {
+		budgetMax = *maximum
+	}
+	reasoning := (convert.ReasoningCapabilities{
+		ControlsKnown:  attrs.ReasoningOptions != nil,
+		Supported:      attrs.Reasoning,
+		Toggle:         attrs.HasReasoningOption("toggle"),
+		Efforts:        attrs.Efforts(),
+		Budget:         attrs.HasReasoningOption("budget_tokens"),
+		BudgetMin:      budgetMin,
+		BudgetMax:      budgetMax,
+		ForceBudget:    platform == "antigravity" && strings.HasPrefix(shortModel, "claude-"),
+		AdaptiveBudget: result.Rules.AdaptiveThinkingBudget,
+		OutputLimit:    attrs.OutputLimit,
+		BudgetPadding:  result.Rules.BudgetPadding,
+	}).Clone()
+
+	// Resolve effort_model_mapping against the pre-provider-mapped request or group
+	// model when unplanned, because routeTarget.Model already holds the mapped target.
+	sourceModel := routeTarget.Model
+	if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
+		if planned := plan.Models().GroupMappedModel; planned != "" {
+			sourceModel = planned
+		} else if requested := plan.Models().RequestedModel; requested != "" {
+			sourceModel = requested
+		}
+	}
+	stripEffort := ExecutionModelPolicy(target).ShouldStripWireEffort(ctx, sourceModel)
+
+	dropFields := result.Rules.DropFields
+	dropTemperature := (attrs.Temperature != nil && !*attrs.Temperature) ||
+		slices.Contains(dropFields, "temperature")
+	dropTopP := (attrs.TopP != nil && !*attrs.TopP) ||
+		slices.Contains(dropFields, "top_p") ||
+		slices.Contains(dropFields, "topP")
+	dropTopK := slices.Contains(dropFields, "top_k") ||
+		slices.Contains(dropFields, "topK")
+	omitStop := result.Rules.OmitStopSequences ||
+		slices.Contains(dropFields, "stop") ||
+		slices.Contains(dropFields, "stop_sequences") ||
+		slices.Contains(dropFields, "stopSequences")
+
+	placeholderToken := ""
+	if upstream == protocol.ProtocolGeminiGenerateContent && !countTokens {
+		// Antigravity claude-* routes reject Gemini dummy thoughtSignature placeholders,
+		// whereas Gemini and Antigravity gemini-* routes need them on unsigned calls.
+		if platform != "antigravity" || strings.HasPrefix(shortModel, "gemini-") {
+			placeholderToken = bridge.DummyThoughtSignature
+		}
+	}
+
+	return convert.Dialect{
+		Name:                name,
+		ProviderID:          providerID,
+		Tools:               conversionTools(target, platform, providerType, upstream),
+		ToolNameMaxBytes:    toolNameMaxBytes,
+		ReplayScheme:        conversionReplayScheme(routeTarget, result.Rules.SignatureMode, platform, shortModel, upstream),
+		ReasoningHistory:    reasoningHistory,
+		SchemaDialect:       schemaDialect,
+		Reasoning:           reasoning,
+		StripEffort:         stripEffort,
+		DropTemperature:     dropTemperature,
+		DropTopP:            dropTopP,
+		DropTopK:            dropTopK,
+		OmitStopSequences:   omitStop,
+		OmitStoreAndInclude: platform == "grok" && upstream == protocol.ProtocolOpenAIResponses,
+		AllowBillingHeader:  upstream == protocol.ProtocolQoderChat,
+		PlaceholderToken:    placeholderToken,
+	}
+}
+
+// conversionTools selects the native ToolSupport bitmask for upstream from
+// provider authentication and platform client-tool rules. OpenAI OAuth-like
+// Responses endpoints and compatible endpoints without client-tool lowering
+// retain full Responses tools, while API-key OpenAI, Grok, and DeepSeek lower to functions.
+func conversionTools(
+	target *ExecutionProvider,
+	platform string,
+	providerType string,
+	upstream protocol.ProtocolID,
+) convert.ToolSupport {
+	switch upstream {
+	case protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket:
+		if platform == "openai" && (providerType == "oauth" || providerType == "setup-token") {
+			return convert.ToolSupportAllResponses
+		}
+		// OpenAI API Key, Grok, and platforms declaring Responses client-tool encoding
+		// reject custom, namespace, and tool_search items unless lowered to functions.
+		if platform == "openai" || platform == "grok" {
+			return convert.ToolSupportFunction
+		}
+		protoRecord := ExecutionProtocolRecord(target)
+		if protoRecord == nil && (platform != "" || providerType != "") {
+			protoRecord = &providercore.Record{Platform: platform, Type: providerType}
+		}
+		if (providercore.ProtocolTarget{
+			Record:   protoRecord,
+			Protocol: protocol.ProtocolOpenAIResponses,
+		}).RequiresResponsesClientToolEncoding() {
+			return convert.ToolSupportFunction
+		}
+		return convert.ToolSupportAllResponses
+
+	case protocol.ProtocolAnthropicMessages, protocol.ProtocolGeminiGenerateContent:
+		return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+
+	default:
+		return convert.ToolSupportFunction
+	}
+}
+
+// conversionReplayScheme derives the continuity token scheme issued and
+// accepted by the selected upstream route from signature rules, canonical
+// model author metadata, and target protocol.
+//
+// Passback models, Chat Completions, Qoder, and count_tokens preflight requests
+// return an empty scheme so convert neither emits nor forwards opaque tokens.
+// Antigravity splits claude-* and gemini-* families into distinct schemes so a
+// group mixing both families never replays Gemini thought signatures onto Claude,
+// and OpenCode routes require a verified canonical author reference in
+// AttributeModel rather than guessing an issuer from outbound alias names.
+func conversionReplayScheme(
+	route modelrules.Target,
+	signatureMode string,
+	platform string,
+	shortModel string,
+	upstream protocol.ProtocolID,
+) string {
+	if isCountTokensEndpoint(route.Endpoint) || signatureMode == "passback" {
+		return ""
+	}
+	canonicalAuthor, canonicalName := canonicalAuthorModel(route.AttributeModel)
+	isOpenCode := platform == "opencode"
+	serviceID := route.ServiceID()
+
+	switch upstream {
+	case protocol.ProtocolAnthropicMessages:
+		if signatureMode == "anthropic" {
+			return ir.SchemeAnthropic
+		}
+		if isOpenCode {
+			if canonicalAuthor == "anthropic" && isClaudeFamilyModel(canonicalName) {
+				return ir.SchemeAnthropic
+			}
+			return ""
+		}
+		switch serviceID {
+		case "anthropic", "amazon-bedrock", "google-vertex-anthropic":
+			return ir.SchemeAnthropic
+		default:
+			return ""
+		}
+
+	case protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket:
+		if isOpenCode {
+			switch canonicalAuthor {
+			case "openai":
+				return ir.SchemeOpenAI
+			case "xai":
+				return ir.SchemeXAI
+			default:
+				return ""
+			}
+		}
+		if platform == "grok" || serviceID == "xai" {
+			return ir.SchemeXAI
+		}
+		if serviceID == "openai" {
+			return ir.SchemeOpenAI
+		}
+		// Custom-URL OpenAI API Key relays without a recognized third-party host retain
+		// OpenAI continuity only when the outbound model is not a known non-OpenAI family.
+		if platform == "openai" && serviceID == "" && !isForeignOpenAIModel(shortModel) {
+			return ir.SchemeOpenAI
+		}
+		return ""
+
+	case protocol.ProtocolGeminiGenerateContent:
+		if platform == "antigravity" {
+			// Separate Antigravity Claude signatures from Gemini signatures so mixed-model
+			// groups drop incompatible tokens locally instead of triggering upstream 400s.
+			switch {
+			case strings.HasPrefix(shortModel, "claude-"):
+				return ir.SchemeAntigravityClaude
+			case strings.HasPrefix(shortModel, "gemini-"):
+				return ir.SchemeGemini
+			default:
+				return ""
+			}
+		}
+		if isOpenCode {
+			if canonicalAuthor == "google" {
+				return ir.SchemeGemini
+			}
+			return ""
+		}
+		if platform == "gemini" || serviceID == "google" || serviceID == "google-vertex" {
+			return ir.SchemeGemini
+		}
+		return ""
+
+	default:
+		return ""
+	}
+}
+
+// canonicalAuthorModel splits a qualified "author/model" canonical reference
+// into trimmed lowercase author and model components. Unqualified, incomplete,
+// or multi-slash strings return empty strings so intermediary routes never
+// guess an author from outbound model aliases.
+func canonicalAuthorModel(attributeModel string) (string, string) {
+	author, name, qualified := strings.Cut(strings.ToLower(strings.TrimSpace(attributeModel)), "/")
+	if !qualified || author == "" || name == "" || strings.Contains(name, "/") {
+		return "", ""
+	}
+	return author, name
+}
+
+// shortGoogleModel strips recognized Google models, publisher, and regional
+// Vertex resource prefixes from a trimmed lowercase model identifier. Custom
+// relay paths with other segment counts return the normalized input unchanged.
+func shortGoogleModel(model string) string {
+	normalized := strings.ToLower(strings.TrimSpace(model))
+	parts := strings.Split(normalized, "/")
+	if len(parts) == 2 && parts[0] == "models" {
+		return parts[1]
+	}
+	if len(parts) == 4 && parts[0] == "publishers" && parts[1] == "google" && parts[2] == "models" {
+		return parts[3]
+	}
+	if len(parts) == 8 && parts[0] == "projects" && parts[1] != "" && parts[2] == "locations" && parts[3] != "" && parts[4] == "publishers" && parts[5] == "google" && parts[6] == "models" {
+		return parts[7]
+	}
+	return normalized
+}
+
+// isCountTokensEndpoint reports whether endpoint identifies a token-counting
+// preflight operation under snake_case or camelCase spelling. Surrounding
+// whitespace and letter case are ignored so Messages and Gemini count targets match.
+func isCountTokensEndpoint(endpoint string) bool {
+	trimmed := strings.TrimSpace(endpoint)
+	return strings.EqualFold(trimmed, "count_tokens") || strings.EqualFold(trimmed, "counttokens")
+}
+
+// isClaudeFamilyModel reports whether model starts with a registered Anthropic Claude family prefix.
+func isClaudeFamilyModel(model string) bool {
+	return strings.HasPrefix(model, "claude-") ||
+		strings.HasPrefix(model, "opus-") ||
+		strings.HasPrefix(model, "sonnet-") ||
+		strings.HasPrefix(model, "haiku-")
+}
+
+// isForeignOpenAIModel reports whether a normalized model name belongs to a
+// known passback or non-OpenAI vendor family. Unrecognized custom deployment
+// names return false so OpenAI API-key relays retain OpenAI encrypted continuity.
+func isForeignOpenAIModel(model string) bool {
+	switch {
+	case isClaudeFamilyModel(model),
+		strings.HasPrefix(model, "gemini-"),
+		strings.HasPrefix(model, "grok-"),
+		strings.HasPrefix(model, "deepseek-"),
+		strings.HasPrefix(model, "kimi-"),
+		strings.HasPrefix(model, "moonshot-"),
+		strings.HasPrefix(model, "glm-"),
+		strings.HasPrefix(model, "minimax-m"),
+		model == "k3",
+		model == "k3-256k":
+		return true
+	case strings.Contains(model, "-thinking") &&
+		(strings.HasPrefix(model, "qwen-") ||
+			strings.HasPrefix(model, "qwen2-") ||
+			strings.HasPrefix(model, "qwen3-") ||
+			strings.HasPrefix(model, "qwen4-")):
+		return true
+	default:
+		return false
+	}
 }
 
 // ApplyModelAttributeParameters applies route attributes after resolving their

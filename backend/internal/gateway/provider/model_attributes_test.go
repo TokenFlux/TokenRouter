@@ -13,6 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -465,4 +468,894 @@ func TestQoderPreviewAndRuntimeShareRoute(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, absent.Attributes.InputLimit)
 	require.Nil(t, absent.Attributes.DisplayName)
+}
+
+// TestConversionDialect_PlatformsAuthAndReplaySchemes resolves dialects across
+// OpenAI, Anthropic, Grok, Gemini, Antigravity, DeepSeek, Kimi, Zhipu, OpenCode,
+// and Qoder routes. It protects tool bitmasks, byte caps, replay schemes,
+// Antigravity family separation, passback history, and protocol-specific flags.
+func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
+	t.Parallel()
+
+	view := testkit.OfflineView()
+	hostedAndFunction := convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+
+	cases := []struct {
+		name              string                // route scenario label
+		provider          *ExecutionProvider    // optional execution target
+		target            modelrules.Target     // attribute resolution target
+		upstream          protocol.ProtocolID   // selected upstream protocol
+		wantName          string                // expected diagnostic dialect name
+		wantProviderID    int64                 // expected account-bound provider ID
+		wantTools         convert.ToolSupport   // expected native tool capability mask
+		wantMaxBytes      int                   // expected tool name byte limit
+		wantReplayScheme  string                // expected continuity replay scheme
+		wantHistory       convert.HistoryMode   // expected plaintext reasoning history mode
+		wantSchema        convert.SchemaDialect // expected JSON Schema cleaning dialect
+		wantOmitStore     bool                  // expected OmitStoreAndInclude flag
+		wantBillingHeader bool                  // expected AllowBillingHeader flag
+		wantPlaceholder   string                // expected Gemini thoughtSignature placeholder
+		wantForceBudget   bool                  // expected Antigravity Claude ForceBudget flag
+	}{
+		{
+			name:             "openai_oauth_responses",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 101, Platform: "openai", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-5.4", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "openai",
+			wantProviderID:   101,
+			wantTools:        convert.ToolSupportAllResponses,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_setup_token_responses_ws",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 102, Platform: "openai", Type: "setup-token"}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "setup-token", Model: "gpt-5.4", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolResponsesWebSocket,
+			wantName:         "openai",
+			wantProviderID:   102,
+			wantTools:        convert.ToolSupportAllResponses,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_apikey_responses_function_only",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 103, Platform: "openai", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.4", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "openai",
+			wantProviderID:   103,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_apikey_responses_ws_bridge_function_only",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 104, Platform: "openai", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.4", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolResponsesWebSocket,
+			wantName:         "openai",
+			wantProviderID:   104,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_apikey_local_relay_retains_openai_scheme",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 105, Platform: "openai", Type: "apikey", Credentials: map[string]any{"base_url": "http://127.0.0.1:18080/v1"}}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", BaseURL: "http://127.0.0.1:18080/v1", Model: "company-latest", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "openai",
+			wantProviderID:   105,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_apikey_xai_host_uses_xai_scheme",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 106, Platform: "openai", Type: "apikey", Credentials: map[string]any{"base_url": "https://api.x.ai/v1"}}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", BaseURL: "https://api.x.ai/v1", Model: "grok-4.5", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "openai",
+			wantProviderID:   106,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeXAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+			wantOmitStore:    false,
+		},
+		{
+			name:             "openai_apikey_deepseek_host_clears_scheme",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 107, Platform: "openai", Type: "apikey", Credentials: map[string]any{"base_url": "https://api.deepseek.com"}}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", BaseURL: "https://api.deepseek.com", Model: "deepseek-v4-pro", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "openai",
+			wantProviderID:   107,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_apikey_relay_passback_model_clears_scheme",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 108, Platform: "openai", Type: "apikey", Credentials: map[string]any{"base_url": "https://relay.example/v1"}}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", BaseURL: "https://relay.example/v1", Model: "deepseek-reasoner", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "openai",
+			wantProviderID:   108,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "openai_apikey_chat_completions",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 109, Platform: "openai", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-4o", UpstreamProtocol: "openai_chat_completions"},
+			upstream:         protocol.ProtocolOpenAIChatCompletions,
+			wantName:         "openai",
+			wantProviderID:   109,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "anthropic_oauth_messages",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 201, Platform: "anthropic", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "anthropic", ProviderType: "oauth", Model: "claude-sonnet-4-5", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "anthropic",
+			wantProviderID:   201,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: ir.SchemeAnthropic,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "anthropic_bedrock_messages",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 202, Platform: "anthropic", Type: "bedrock"}},
+			target:           modelrules.Target{Platform: "anthropic", ProviderType: "bedrock", Model: "us.anthropic.claude-opus-4-6-v1", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "anthropic",
+			wantProviderID:   202,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: ir.SchemeAnthropic,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "anthropic_vertex_service_account_messages",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 203, Platform: "anthropic", Type: "service_account"}},
+			target:           modelrules.Target{Platform: "anthropic", ProviderType: "service_account", Model: "claude-sonnet-4-5@20250929", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "anthropic",
+			wantProviderID:   203,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: ir.SchemeAnthropic,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "grok_oauth_responses",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 301, Platform: "grok", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "grok", ProviderType: "oauth", Model: "grok-4.5", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "grok",
+			wantProviderID:   301,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeXAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+			wantOmitStore:    true,
+		},
+		{
+			name:             "grok_apikey_responses",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 302, Platform: "grok", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "grok", ProviderType: "apikey", Model: "grok-4.20", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "grok",
+			wantProviderID:   302,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeXAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+			wantOmitStore:    true,
+		},
+		{
+			name:             "grok_chat_completions",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 303, Platform: "grok", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "grok", ProviderType: "apikey", Model: "grok-4.5", UpstreamProtocol: "openai_chat_completions"},
+			upstream:         protocol.ProtocolOpenAIChatCompletions,
+			wantName:         "grok",
+			wantProviderID:   303,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+			wantOmitStore:    false,
+		},
+		{
+			name:             "gemini_apikey_generate_content",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 401, Platform: "gemini", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "gemini", ProviderType: "apikey", Model: "gemini-2.5-pro", UpstreamProtocol: "gemini_generate_content"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "gemini",
+			wantProviderID:   401,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeGemini,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaGemini,
+			wantPlaceholder:  bridge.DummyThoughtSignature,
+		},
+		{
+			name:             "gemini_vertex_service_account_resource_model",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 402, Platform: "gemini", Type: "service_account"}},
+			target:           modelrules.Target{Platform: "gemini", ProviderType: "service_account", Model: "projects/demo/locations/us-central1/publishers/google/models/gemini-2.5-flash", UpstreamProtocol: "gemini_generate_content"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "gemini",
+			wantProviderID:   402,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeGemini,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaGemini,
+			wantPlaceholder:  bridge.DummyThoughtSignature,
+		},
+		{
+			name:             "gemini_count_tokens_clears_scheme_and_placeholder",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 403, Platform: "gemini", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "gemini", ProviderType: "oauth", Model: "gemini-2.5-pro", UpstreamProtocol: "gemini_generate_content", Endpoint: "count_tokens"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "gemini",
+			wantProviderID:   403,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaGemini,
+			wantPlaceholder:  "",
+		},
+		{
+			name:             "antigravity_claude_family_split",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 501, Platform: "antigravity", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "antigravity", ProviderType: "oauth", Model: "claude-opus-4-6", ClientProtocol: "anthropic_messages", UpstreamProtocol: "gemini_generate_content"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "antigravity",
+			wantProviderID:   501,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeAntigravityClaude,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaAntigravity,
+			wantPlaceholder:  "",
+			wantForceBudget:  true,
+		},
+		{
+			name:             "antigravity_gemini_family_split",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 502, Platform: "antigravity", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "antigravity", ProviderType: "oauth", Model: "models/gemini-2.5-pro", ClientProtocol: "openai_responses", UpstreamProtocol: "gemini_generate_content"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "antigravity",
+			wantProviderID:   502,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeGemini,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaAntigravity,
+			wantPlaceholder:  bridge.DummyThoughtSignature,
+			wantForceBudget:  false,
+		},
+		{
+			name:             "antigravity_unknown_family_clears_scheme_and_placeholder",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 503, Platform: "antigravity", Type: "oauth"}},
+			target:           modelrules.Target{Platform: "antigravity", ProviderType: "oauth", Model: "custom-experimental", ClientProtocol: "anthropic_messages", UpstreamProtocol: "gemini_generate_content"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "antigravity",
+			wantProviderID:   503,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaAntigravity,
+			wantPlaceholder:  "",
+			wantForceBudget:  false,
+		},
+		{
+			name:             "deepseek_messages_passback",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 601, Platform: "deepseek", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-reasoner", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "deepseek",
+			wantProviderID:   601,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "deepseek_responses_function_only",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 602, Platform: "deepseek", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-reasoner", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "deepseek",
+			wantProviderID:   602,
+			wantTools:        convert.ToolSupportFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "kimi_responses_keeps_full_tools",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 603, Platform: "kimi", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "kimi", ProviderType: "apikey", Model: "kimi-k2.5", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "kimi",
+			wantProviderID:   603,
+			wantTools:        convert.ToolSupportAllResponses,
+			wantMaxBytes:     64,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "kimi_messages_passback",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 604, Platform: "kimi", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "kimi", ProviderType: "apikey", Model: "kimi-k2.5", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "kimi",
+			wantProviderID:   604,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "zhipu_messages_passback",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 605, Platform: "zhipu", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "zhipu", ProviderType: "apikey", Model: "glm-5.3", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "zhipu",
+			wantProviderID:   605,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "compatible_relay_minimax_and_qwen_passback",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 606, Platform: "anthropic", Type: "apikey", Credentials: map[string]any{"base_url": "https://relay.example"}}},
+			target:           modelrules.Target{Platform: "anthropic", ProviderType: "apikey", BaseURL: "https://relay.example", Model: "qwen3-235b-thinking", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "anthropic",
+			wantProviderID:   606,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "opencode_claude_messages",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 701, Platform: "opencode", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "opencode", ProviderType: "apikey", Model: "service-claude", AttributeModel: "anthropic/claude-opus-4-7", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "opencode",
+			wantProviderID:   701,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: ir.SchemeAnthropic,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "opencode_openai_responses",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 702, Platform: "opencode", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "opencode", ProviderType: "apikey", Model: "service-gpt", AttributeModel: "openai/gpt-5.4", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "opencode",
+			wantProviderID:   702,
+			wantTools:        convert.ToolSupportAllResponses,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "opencode_xai_responses",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 703, Platform: "opencode", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "opencode", ProviderType: "apikey", Model: "service-grok", AttributeModel: "xai/grok-4.5", UpstreamProtocol: "openai_responses"},
+			upstream:         protocol.ProtocolOpenAIResponses,
+			wantName:         "opencode",
+			wantProviderID:   703,
+			wantTools:        convert.ToolSupportAllResponses,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeXAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+			wantOmitStore:    false,
+		},
+		{
+			name:             "opencode_gemini_generate_content",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 704, Platform: "opencode", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "opencode", ProviderType: "apikey", Model: "service-gemini", AttributeModel: "google/gemini-2.5-pro", UpstreamProtocol: "gemini_generate_content"},
+			upstream:         protocol.ProtocolGeminiGenerateContent,
+			wantName:         "opencode",
+			wantProviderID:   704,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeGemini,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaGemini,
+			wantPlaceholder:  bridge.DummyThoughtSignature,
+		},
+		{
+			name:             "opencode_minimax_passback_messages",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 705, Platform: "opencode", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "opencode", ProviderType: "apikey", Model: "service-minimax", AttributeModel: "minimax/minimax-m2.5", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "opencode",
+			wantProviderID:   705,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryToolTurns,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:             "opencode_unverified_author_clears_scheme",
+			provider:         &ExecutionProvider{Record: providercore.Record{ID: 706, Platform: "opencode", Type: "apikey"}},
+			target:           modelrules.Target{Platform: "opencode", ProviderType: "apikey", Model: "claude-opus-4-7-free", AttributeModel: "foreign/claude-opus-4-7", UpstreamProtocol: "anthropic_messages"},
+			upstream:         protocol.ProtocolAnthropicMessages,
+			wantName:         "opencode",
+			wantProviderID:   706,
+			wantTools:        hostedAndFunction,
+			wantMaxBytes:     128,
+			wantReplayScheme: "",
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+		{
+			name:              "qoder_cosy_retains_billing_header",
+			provider:          &ExecutionProvider{Record: providercore.Record{ID: 801, Platform: "qoder", Type: "cosy"}},
+			target:            modelrules.Target{Platform: "qoder", ProviderType: "cosy", Model: "ultimate", UpstreamProtocol: "qoder_chat"},
+			upstream:          protocol.ProtocolQoderChat,
+			wantName:          "qoder",
+			wantProviderID:    801,
+			wantTools:         convert.ToolSupportFunction,
+			wantMaxBytes:      64,
+			wantReplayScheme:  "",
+			wantHistory:       convert.HistoryNone,
+			wantSchema:        convert.SchemaJSONSchema,
+			wantBillingHeader: true,
+		},
+		{
+			name:             "nil_target_uses_resolution_metadata",
+			provider:         nil,
+			target:           modelrules.Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-5.4", UpstreamProtocol: "openai_responses"},
+			upstream:         "",
+			wantName:         "openai",
+			wantProviderID:   0,
+			wantTools:        convert.ToolSupportAllResponses,
+			wantMaxBytes:     64,
+			wantReplayScheme: ir.SchemeOpenAI,
+			wantHistory:      convert.HistoryNone,
+			wantSchema:       convert.SchemaJSONSchema,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resolved := view.Resolve(tc.target, modelcatalog.Attributes{})
+			got := ConversionDialect(t.Context(), tc.provider, resolved, tc.upstream)
+
+			require.Equal(t, tc.wantName, got.Name)
+			require.Equal(t, tc.wantProviderID, got.ProviderID)
+			require.Equal(t, tc.wantTools, got.Tools)
+			require.Equal(t, tc.wantMaxBytes, got.ToolNameMaxBytes)
+			require.Equal(t, tc.wantReplayScheme, got.ReplayScheme)
+			require.Equal(t, tc.wantHistory, got.ReasoningHistory)
+			require.Equal(t, tc.wantSchema, got.SchemaDialect)
+			require.Equal(t, tc.wantOmitStore, got.OmitStoreAndInclude)
+			require.Equal(t, tc.wantBillingHeader, got.AllowBillingHeader)
+			require.Equal(t, tc.wantPlaceholder, got.PlaceholderToken)
+			require.Equal(t, tc.wantForceBudget, got.Reasoning.ForceBudget)
+		})
+	}
+}
+
+// TestConversionDialect_StripEffort checks planned and unplanned effort-model
+// mappings with strip_effort enabled, disabled, or unmatched. It verifies that
+// pre-mapped route models activate StripEffort even after result.Target.Model
+// carries the mapped outbound name, and that nil contexts do not panic.
+func TestConversionDialect_StripEffort(t *testing.T) {
+	t.Parallel()
+
+	view := testkit.OfflineView()
+	makeProvider := func(strip bool) *ExecutionProvider {
+		return &ExecutionProvider{
+			Record: providercore.Record{
+				ID:          901,
+				Platform:    "anthropic",
+				Type:        "apikey",
+				Status:      "active",
+				Schedulable: true,
+				Credentials: map[string]any{
+					"api_key": "sk-ant-test",
+					providercore.EffortModelMappingStripEffortCredentialKey: strip,
+					providercore.EffortModelMappingCredentialKey: map[string]any{
+						"claude-sonnet-4-5": map[string]any{
+							"high": "claude-opus-4-6",
+						},
+					},
+					"model_mapping": map[string]any{
+						"claude-sonnet-4-5": "claude-sonnet-4-5-20250929",
+					},
+				},
+			},
+		}
+	}
+
+	resolvedMapped := view.Resolve(modelrules.Target{
+		Platform:         "anthropic",
+		ProviderType:     "apikey",
+		Model:            "claude-opus-4-6",
+		UpstreamProtocol: "anthropic_messages",
+	}, modelcatalog.Attributes{})
+
+	t.Run("planned_attempt_effort_match_and_toggle", func(t *testing.T) {
+		t.Parallel()
+		ctx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolOpenAIResponses)
+		ctx = requeststate.WithRoutingReasoningEffort(ctx, "high")
+		plan := RoutePlanForMapping(ctx, nil, nil, "claude-sonnet-4-5", routing.GroupMappingResult{MappedModel: "claude-sonnet-4-5"})
+		ctx = requeststate.WithRoutePlan(ctx, plan)
+
+		routedStrip, err := ProviderForProtocolAttempt(ctx, makeProvider(true))
+		require.NoError(t, err)
+		require.True(t, routedStrip.Route.EffortMappingMatched())
+		require.True(t, ConversionDialect(ctx, routedStrip, resolvedMapped, protocol.ProtocolAnthropicMessages).StripEffort)
+
+		routedKeep, err := ProviderForProtocolAttempt(ctx, makeProvider(false))
+		require.NoError(t, err)
+		require.True(t, routedKeep.Route.EffortMappingMatched())
+		require.False(t, ConversionDialect(ctx, routedKeep, resolvedMapped, protocol.ProtocolAnthropicMessages).StripEffort)
+	})
+
+	t.Run("unplanned_route_plan_uses_pre_mapped_model", func(t *testing.T) {
+		t.Parallel()
+		highCtx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolOpenAIResponses)
+		highCtx = requeststate.WithRoutingReasoningEffort(highCtx, "high")
+		plan := RoutePlanForMapping(highCtx, nil, nil, "client-alias", routing.GroupMappingResult{MappedModel: "claude-sonnet-4-5"})
+		highCtx = requeststate.WithRoutePlan(highCtx, plan)
+
+		require.True(t, ConversionDialect(highCtx, makeProvider(true), resolvedMapped, protocol.ProtocolAnthropicMessages).StripEffort)
+
+		lowCtx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolOpenAIResponses)
+		lowCtx = requeststate.WithRoutingReasoningEffort(lowCtx, "low")
+		lowPlan := RoutePlanForMapping(lowCtx, nil, nil, "client-alias", routing.GroupMappingResult{MappedModel: "claude-sonnet-4-5"})
+		lowCtx = requeststate.WithRoutePlan(lowCtx, lowPlan)
+
+		require.False(t, ConversionDialect(lowCtx, makeProvider(true), resolvedMapped, protocol.ProtocolAnthropicMessages).StripEffort)
+	})
+
+	t.Run("nil_context_and_nil_target_safe", func(t *testing.T) {
+		t.Parallel()
+		var nilCtx context.Context
+		got := ConversionDialect(nilCtx, nil, resolvedMapped, protocol.ProtocolAnthropicMessages)
+		require.False(t, got.StripEffort)
+	})
+}
+
+// TestConversionDialect_SamplingStopAndReasoningCapabilities evaluates
+// request-conditional sampling restrictions, Antigravity and Grok field drops,
+// and ReasoningCapabilities population. It verifies that unknown capabilities
+// retain sampling parameters and returned slices/pointers are detached copies.
+func TestConversionDialect_SamplingStopAndReasoningCapabilities(t *testing.T) {
+	t.Parallel()
+
+	view := testkit.OfflineView()
+
+	t.Run("conditional_sampling_gpt_and_deepseek", func(t *testing.T) {
+		t.Parallel()
+		gptBase := view.Resolve(modelrules.Target{
+			Platform:         "openai",
+			ProviderType:     "apikey",
+			Model:            "gpt-5.4",
+			UpstreamProtocol: "openai_responses",
+		}, modelcatalog.Attributes{})
+
+		noneDialect := ConversionDialect(t.Context(), nil, gptBase.ForRequest(ModelRequestState([]byte(`{"reasoning":{"effort":"none"}}`))), protocol.ProtocolOpenAIResponses)
+		require.False(t, noneDialect.DropTemperature)
+		require.False(t, noneDialect.DropTopP)
+
+		highDialect := ConversionDialect(t.Context(), nil, gptBase.ForRequest(ModelRequestState([]byte(`{"reasoning":{"effort":"high"}}`))), protocol.ProtocolOpenAIResponses)
+		require.True(t, highDialect.DropTemperature)
+		require.True(t, highDialect.DropTopP)
+
+		oauthBase := view.Resolve(modelrules.Target{
+			Platform:         "openai",
+			ProviderType:     "oauth",
+			Model:            "gpt-5.4",
+			UpstreamProtocol: "openai_responses",
+		}, modelcatalog.Attributes{})
+		oauthDialect := ConversionDialect(t.Context(), nil, oauthBase, protocol.ProtocolOpenAIResponses)
+		require.True(t, oauthDialect.DropTemperature)
+		require.True(t, oauthDialect.DropTopP)
+
+		dsBase := view.Resolve(modelrules.Target{
+			Platform:         "deepseek",
+			ProviderType:     "apikey",
+			Model:            "deepseek-v4-pro",
+			UpstreamProtocol: "openai_chat_completions",
+		}, modelcatalog.Attributes{})
+		dsEnabled := ConversionDialect(t.Context(), nil, dsBase.ForRequest(ModelRequestState([]byte(`{"thinking":{"type":"enabled"}}`))), protocol.ProtocolOpenAIChatCompletions)
+		require.True(t, dsEnabled.DropTemperature)
+		require.False(t, dsEnabled.DropTopP)
+
+		dsDisabled := ConversionDialect(t.Context(), nil, dsBase.ForRequest(ModelRequestState([]byte(`{"thinking":{"type":"disabled"}}`))), protocol.ProtocolOpenAIChatCompletions)
+		require.False(t, dsDisabled.DropTemperature)
+		require.True(t, dsDisabled.DropTopP)
+	})
+
+	t.Run("antigravity_top_k_stop_and_grok_stop_restrictions", func(t *testing.T) {
+		t.Parallel()
+		agThinking := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "gemini-2.5-flash-thinking",
+			ClientProtocol:   "anthropic_messages",
+			UpstreamProtocol: "gemini_generate_content",
+		}, modelcatalog.Attributes{})
+		agDialect := ConversionDialect(t.Context(), nil, agThinking, protocol.ProtocolGeminiGenerateContent)
+		require.True(t, agDialect.DropTemperature)
+		require.True(t, agDialect.DropTopP)
+		require.True(t, agDialect.DropTopK)
+		require.True(t, agDialect.OmitStopSequences)
+		require.Equal(t, 1000, agDialect.Reasoning.BudgetPadding)
+
+		grok45 := view.Resolve(modelrules.Target{
+			Platform:         "grok",
+			ProviderType:     "apikey",
+			Model:            "grok-4.5",
+			UpstreamProtocol: "openai_chat_completions",
+		}, modelcatalog.Attributes{})
+		grokDialect := ConversionDialect(t.Context(), nil, grok45, protocol.ProtocolOpenAIChatCompletions)
+		require.True(t, grokDialect.OmitStopSequences)
+
+		unknownRelay := view.Resolve(modelrules.Target{
+			Platform:         "openai",
+			ProviderType:     "apikey",
+			BaseURL:          "https://relay.example/v1",
+			Model:            "unknown-relay-model",
+			UpstreamProtocol: "openai_responses",
+		}, modelcatalog.Attributes{})
+		unknownDialect := ConversionDialect(t.Context(), nil, unknownRelay, protocol.ProtocolOpenAIResponses)
+		require.False(t, unknownDialect.DropTemperature)
+		require.False(t, unknownDialect.DropTopP)
+		require.False(t, unknownDialect.DropTopK)
+		require.False(t, unknownDialect.OmitStopSequences)
+		require.False(t, unknownDialect.Reasoning.ControlsKnown)
+	})
+
+	t.Run("reasoning_capabilities_fields_and_detachment", func(t *testing.T) {
+		t.Parallel()
+		yes := true
+		low, high := "low", "high"
+		minBudget, maxBudget := 1024, 32000
+		outLimit := 64000
+		opts := []modelcatalog.ReasoningOption{
+			{Type: "toggle"},
+			{Type: "effort", Values: []*string{&low, &high}},
+			{Type: "budget_tokens", Min: &minBudget, Max: &maxBudget},
+		}
+		resolved := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "claude-opus-4-7-thinking",
+			ClientProtocol:   "openai_responses",
+			UpstreamProtocol: "gemini_generate_content",
+		}, modelcatalog.Attributes{
+			Reasoning:        &yes,
+			ReasoningOptions: &opts,
+			OutputLimit:      &outLimit,
+		})
+
+		dialect := ConversionDialect(t.Context(), nil, resolved, protocol.ProtocolGeminiGenerateContent)
+		require.True(t, dialect.Reasoning.ControlsKnown)
+		require.NotNil(t, dialect.Reasoning.Supported)
+		require.True(t, *dialect.Reasoning.Supported)
+		require.True(t, dialect.Reasoning.Toggle)
+		require.Equal(t, []string{"low", "high"}, dialect.Reasoning.Efforts)
+		require.True(t, dialect.Reasoning.Budget)
+		require.Equal(t, 1024, dialect.Reasoning.BudgetMin)
+		require.Equal(t, 32000, dialect.Reasoning.BudgetMax)
+		require.True(t, dialect.Reasoning.ForceBudget)
+		require.Equal(t, modelrules.AntigravityAdaptiveBudget, dialect.Reasoning.AdaptiveBudget)
+		require.NotNil(t, dialect.Reasoning.OutputLimit)
+		require.Equal(t, 64000, *dialect.Reasoning.OutputLimit)
+		require.Equal(t, 1000, dialect.Reasoning.BudgetPadding)
+
+		// Mutating returned Reasoning fields must not alias resolved.Attributes.
+		dialect.Reasoning.Efforts[0] = "mutated"
+		*dialect.Reasoning.Supported = false
+		*dialect.Reasoning.OutputLimit = 128
+		require.Equal(t, []string{"low", "high"}, resolved.Attributes.Efforts())
+		require.True(t, *resolved.Attributes.Reasoning)
+		require.Equal(t, 64000, *resolved.Attributes.OutputLimit)
+	})
+
+	t.Run("explicit_drop_fields_and_antigravity_count_tokens", func(t *testing.T) {
+		t.Parallel()
+		manual := modelrules.Resolution{
+			Target: modelrules.Target{
+				Platform: "antigravity",
+				Model:    "gemini-2.5-pro",
+				Endpoint: "countTokens",
+			},
+			Rules: modelrules.ExecutionRules{
+				DropFields: []string{"temperature", "topP", "topK", "stopSequences"},
+			},
+		}
+		got := ConversionDialect(t.Context(), nil, manual, protocol.ProtocolGeminiGenerateContent)
+		require.True(t, got.DropTemperature)
+		require.True(t, got.DropTopP)
+		require.True(t, got.DropTopK)
+		require.True(t, got.OmitStopSequences)
+		require.Empty(t, got.ReplayScheme)
+		require.Empty(t, got.PlaceholderToken)
+	})
+}
+
+// TestConversionDialect_IntegratesWithConvertEngine exercises ConversionDialect
+// outputs inside convert.NeedsResponsesToolAdaptation and convert.NewExchange
+// across resolved provider routes. It verifies client-tool lowering gates,
+// pre-strip Info().Effort retention, and Grok store/include omission.
+func TestConversionDialect_IntegratesWithConvertEngine(t *testing.T) {
+	t.Parallel()
+
+	service := &routing.ModelAttributeService{
+		Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView},
+	}
+	customToolBody := []byte(`{"model":"gpt-5.4","input":"patch file","tools":[{"type":"custom","name":"apply_patch"}]}`)
+
+	for _, tc := range []struct {
+		name      string             // provider scenario label
+		provider  *ExecutionProvider // target provider under test
+		model     string             // target model identifier
+		wantAdapt bool               // expected NeedsResponsesToolAdaptation result
+	}{
+		{
+			name:      "openai_oauth_skips_lowering",
+			provider:  &ExecutionProvider{Record: providercore.Record{ID: 11, Platform: "openai", Type: "oauth"}},
+			model:     "gpt-5.4",
+			wantAdapt: false,
+		},
+		{
+			name:      "openai_apikey_lowers_custom_tools",
+			provider:  &ExecutionProvider{Record: providercore.Record{ID: 12, Platform: "openai", Type: "apikey"}},
+			model:     "gpt-5.4",
+			wantAdapt: true,
+		},
+		{
+			name:      "grok_oauth_lowers_custom_tools",
+			provider:  &ExecutionProvider{Record: providercore.Record{ID: 13, Platform: "grok", Type: "oauth"}},
+			model:     "grok-4.5",
+			wantAdapt: true,
+		},
+		{
+			name:      "deepseek_apikey_lowers_custom_tools",
+			provider:  &ExecutionProvider{Record: providercore.Record{ID: 14, Platform: "deepseek", Type: "apikey"}},
+			model:     "deepseek-reasoner",
+			wantAdapt: true,
+		},
+		{
+			name:      "kimi_apikey_skips_lowering",
+			provider:  &ExecutionProvider{Record: providercore.Record{ID: 15, Platform: "kimi", Type: "apikey"}},
+			model:     "kimi-k2.5",
+			wantAdapt: false,
+		},
+		{
+			name:      "opencode_apikey_skips_lowering",
+			provider:  &ExecutionProvider{Record: providercore.Record{ID: 16, Platform: "opencode", Type: "apikey"}},
+			model:     "gpt-5.4",
+			wantAdapt: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res, err := ResolveModelAttributes(t.Context(), tc.provider, tc.model, service, "openai_responses")
+			require.NoError(t, err)
+			dialect := ConversionDialect(t.Context(), tc.provider, res, protocol.ProtocolOpenAIResponses)
+			require.Equal(t, tc.wantAdapt, convert.NeedsResponsesToolAdaptation(dialect, customToolBody, nil))
+		})
+	}
+
+	// Verify StripEffort preserves Info().Effort while stripping wire output_config.effort,
+	// and Grok OmitStoreAndInclude omits cross-protocol store and include defaults.
+	stripProvider := &ExecutionProvider{
+		Record: providercore.Record{
+			ID:          21,
+			Platform:    "anthropic",
+			Type:        "apikey",
+			Status:      "active",
+			Schedulable: true,
+			Credentials: map[string]any{
+				"api_key": "sk-ant",
+				providercore.EffortModelMappingStripEffortCredentialKey: true,
+				providercore.EffortModelMappingCredentialKey: map[string]any{
+					"gpt-5": map[string]any{"high": "claude-opus-4-7"},
+				},
+			},
+		},
+	}
+	ctx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolOpenAIResponses)
+	ctx = requeststate.WithRoutingReasoningEffort(ctx, "high")
+	plan := RoutePlanForMapping(ctx, nil, nil, "gpt-5", routing.GroupMappingResult{MappedModel: "gpt-5"})
+	ctx = requeststate.WithRoutePlan(ctx, plan)
+	routedStrip, err := ProviderForProtocolAttempt(ctx, stripProvider)
+	require.NoError(t, err)
+
+	reqBytes := []byte(`{"model":"gpt-5","reasoning":{"effort":"high"},"input":"explain"}`)
+	resStrip, err := ResolveModelAttributes(ctx, routedStrip, "claude-opus-4-7", service, "anthropic_messages")
+	require.NoError(t, err)
+	dialectStrip := ConversionDialect(ctx, routedStrip, resStrip.ForRequest(ModelRequestState(reqBytes)), protocol.ProtocolAnthropicMessages)
+	require.True(t, dialectStrip.StripEffort)
+
+	exStrip, err := convert.NewExchange(reqBytes, convert.Options{
+		Route: convert.Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolAnthropicMessages,
+			Dialect:  dialectStrip,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "high", exStrip.Info().Effort)
+	upStripBytes, err := exStrip.UpstreamRequest()
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(upStripBytes, "output_config.effort").Exists())
+
+	grokProvider := &ExecutionProvider{Record: providercore.Record{ID: 31, Platform: "grok", Type: "oauth"}}
+	chatBody := []byte(`{"model":"grok-4.5","messages":[{"role":"user","content":"hi"}]}`)
+	resGrok, err := ResolveModelAttributes(t.Context(), grokProvider, "grok-4.5", service, "openai_responses")
+	require.NoError(t, err)
+	dialectGrok := ConversionDialect(t.Context(), grokProvider, resGrok.ForRequest(ModelRequestState(chatBody)), protocol.ProtocolOpenAIResponses)
+	exGrok, err := convert.NewExchange(chatBody, convert.Options{
+		Route: convert.Route{
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect:  dialectGrok,
+		},
+	})
+	require.NoError(t, err)
+	upGrokBytes, err := exGrok.UpstreamRequest()
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(upGrokBytes, "store").Exists())
+	require.False(t, gjson.GetBytes(upGrokBytes, "include").Exists())
 }
