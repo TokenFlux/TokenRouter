@@ -1,14 +1,14 @@
 {
   "version": 1,
   "summary": {
-    "total": 195,
+    "total": 296,
     "by_category": {
-      "D1": 1,
+      "D1": 18,
       "D10": 7,
       "D2": 8,
-      "D3": 131,
+      "D3": 208,
       "D5": 4,
-      "D6": 28,
+      "D6": 35,
       "D7": 11,
       "D8": 3,
       "D9": 2
@@ -124,9 +124,31 @@
       "client": "openai_chat_completions",
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/stream_error_event.sse",
+      "summary": "Emits a terminal openai_chat_completions error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "chat_to_messages",
+      "client": "openai_chat_completions",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/stream_truncated.sse",
-      "summary": "Emits spec-compliant openai_chat_completions stream lifecycle frames whereas legacy stream violated [invalid_tool_arguments_json].",
-      "reference": "invalid_tool_arguments_json"
+      "summary": "Emits spec-compliant openai_chat_completions stream lifecycle frames whereas legacy stream violated [invalid_tool_arguments_json]. Emits a terminal openai_chat_completions error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
+      "reference": "invalid_tool_arguments_json, https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "chat_to_messages",
+      "client": "openai_chat_completions",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_args_empty.sse",
+      "summary": "Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "CHAT-TOOL-ARGS-JSON"
     },
     {
       "scope": "stage1_text",
@@ -333,7 +355,7 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/refusal.sse",
-      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false. Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
       "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
@@ -410,8 +432,8 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/tool_args_empty.sse",
-      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false.",
-      "reference": "https://platform.openai.com/docs/api-reference/chat"
+      "summary": "Omits unsolicited trailing usage chunk frame when client stream_options.include_usage=false. Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "https://platform.openai.com/docs/api-reference/chat, CHAT-TOOL-ARGS-JSON"
     },
     {
       "scope": "stage1_text",
@@ -467,6 +489,28 @@
       "fixture": "wire/openai_responses/stream/tools_custom.sse",
       "summary": "Emits spec-compliant openai_chat_completions stream lifecycle frames whereas legacy stream violated [invalid_tool_arguments_json].",
       "reference": "invalid_tool_arguments_json"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Emits Semantic=true tool_search invocation frames when lowering upstream tool_search_call items whereas legacy stream dropped tool_search_call.",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "chat_to_responses",
+      "client": "openai_chat_completions",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
+      "summary": "Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
     },
     {
       "scope": "stage1_text",
@@ -678,14 +722,216 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
+      "summary": "Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/stream_error_event.sse",
+      "summary": "Emits a terminal anthropic_messages error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage1_text",
       "category": "D3",
       "route": "messages_to_chat",
       "client": "anthropic_messages",
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stream_truncated.sse",
-      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [invalid_tool_input_json].",
-      "reference": "invalid_tool_input_json"
+      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [invalid_tool_input_json]. Emits a terminal anthropic_messages error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
+      "reference": "invalid_tool_input_json, https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_fragmented.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_single.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_custom.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
+      "summary": "Streams tool_use blocks and per-chunk input_json_delta(Semantic=true,Terminal=false) frames in arrival order whereas legacy buffered all tool calls until stream end into one joined input_json_delta."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D6",
+      "route": "messages_to_chat",
+      "client": "anthropic_messages",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
+      "summary": "Adds signature_delta(Semantic=true,Terminal=false) frame carrying the trc1:plain continuity carrier ahead of content_block_stop on tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -934,6 +1180,17 @@
       "client": "anthropic_messages",
       "upstream": "openai_responses",
       "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "summary": "Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stream_error_event.sse",
       "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
       "reference": "https://docs.anthropic.com/en/api/messages"
@@ -946,8 +1203,8 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/stream_truncated.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
-      "reference": "https://docs.anthropic.com/en/api/messages"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [dangling_block_before_error].",
+      "reference": "https://docs.anthropic.com/en/api/messages, dangling_block_before_error"
     },
     {
       "scope": "stage1_text",
@@ -967,9 +1224,20 @@
       "client": "anthropic_messages",
       "upstream": "openai_responses",
       "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Emits Semantic=true tool_search invocation frames when lowering upstream tool_search_call items whereas legacy stream dropped tool_search_call.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "messages_to_responses",
+      "client": "anthropic_messages",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
-      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [missing_message_id].",
-      "reference": "missing_message_id"
+      "summary": "Emits spec-compliant anthropic_messages stream lifecycle frames whereas legacy stream violated [missing_message_id]. Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
+      "reference": "missing_message_id, https://docs.anthropic.com/en/api/messages"
     },
     {
       "scope": "stage1_text",
@@ -1232,8 +1500,41 @@
       "client": "openai_responses",
       "upstream": "openai_chat_completions",
       "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/document_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/empty_response.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/image_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -1253,8 +1554,19 @@
       "client": "openai_responses",
       "upstream": "openai_chat_completions",
       "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/max_tokens.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -1275,7 +1587,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -1296,7 +1608,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -1317,8 +1629,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, unexpected_name_on_arguments_delta"
     },
     {
       "scope": "stage1_text",
@@ -1338,8 +1650,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
-      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, unexpected_name_on_arguments_delta"
     },
     {
       "scope": "stage1_text",
@@ -1350,6 +1662,193 @@
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
       "summary": "Seals tokenless Chat reasoning_content into a trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/refusal.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/stop_sequence.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/structured_output.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/system_roles.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/text_basic.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/text_unicode_split.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_fragmented.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_result_error.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_result_image.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tool_single.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tools_custom.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream",
+      "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -1359,7 +1858,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -1380,7 +1879,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream",
       "fixture": "wire/openai_chat_completions/stream/usage_cache.sse",
-      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on response.completed.",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_output_tokens_details].",
       "reference": "missing_output_tokens_details"
     },
     {
@@ -1391,7 +1890,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/document_input.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1402,7 +1901,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/empty_response.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.completed): premature Terminal=true before final frame; frame[2]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.completed): premature Terminal=true before final frame; frame[2]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1413,7 +1912,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/image_input.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1424,7 +1923,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1435,7 +1934,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/max_tokens.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Emits terminal response.incomplete(Semantic=false,Terminal=true) event on length or content_filter stops instead of response.completed.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1446,7 +1945,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1457,7 +1956,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1468,7 +1967,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[15](response.completed): premature Terminal=true before final frame; frame[16]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1479,7 +1978,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_token_foreign.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1490,7 +1989,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_tool_replay.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1501,7 +2000,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.completed): premature Terminal=true before final frame; frame[2]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.completed): premature Terminal=true before final frame; frame[2]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Emits terminal response.incomplete(Semantic=false,Terminal=true) event on length or content_filter stops instead of response.completed. Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1512,7 +2011,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stop_sequence.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1523,7 +2022,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stream_error_event.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses]. Emits a terminal openai_responses error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1534,8 +2033,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/stream_truncated.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](response.failed): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](response.failed): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [missing_sequence_number, dangling_item_before_failed].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, missing_sequence_number, dangling_item_before_failed"
     },
     {
       "scope": "stage1_text",
@@ -1545,7 +2044,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/structured_output.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1556,7 +2055,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/system_roles.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1567,7 +2066,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/text_basic.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1578,8 +2077,18 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/text_unicode_split.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[12](response.completed): premature Terminal=true before final frame; frame[13]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[12](response.completed): premature Terminal=true before final frame; frame[13]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
+      "summary": "Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames."
     },
     {
       "scope": "stage1_text",
@@ -1589,8 +2098,8 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_args_empty.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, RSP-TOOL-NAME"
     },
     {
       "scope": "stage1_text",
@@ -1600,8 +2109,18 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_args_fragmented.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[16](response.completed): premature Terminal=true before final frame; frame[17]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[16](response.completed): premature Terminal=true before final frame; frame[17]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
+      "summary": "Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames."
     },
     {
       "scope": "stage1_text",
@@ -1611,8 +2130,18 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_ids_missing.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[10](response.completed): premature Terminal=true before final frame; frame[11]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[10](response.completed): premature Terminal=true before final frame; frame[11]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
+      "summary": "Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames."
     },
     {
       "scope": "stage1_text",
@@ -1622,8 +2151,18 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_parallel.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[11](response.completed): premature Terminal=true before final frame; frame[12]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[11](response.completed): premature Terminal=true before final frame; frame[12]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
+      "summary": "Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames."
     },
     {
       "scope": "stage1_text",
@@ -1633,7 +2172,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_parallel_interleaved.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[13](response.completed): premature Terminal=true before final frame; frame[14]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1644,7 +2183,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_result_error.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1655,7 +2194,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_result_image.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.completed): premature Terminal=true before final frame; frame[9]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1666,7 +2205,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tool_single.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](response.completed): premature Terminal=true before final frame; frame[7]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[6](response.completed): premature Terminal=true before final frame; frame[7]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1677,8 +2216,18 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tools_custom.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[5](response.completed): premature Terminal=true before final frame; frame[6]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[5](response.completed): premature Terminal=true before final frame; frame[6]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
+      "summary": "Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames."
     },
     {
       "scope": "stage1_text",
@@ -1688,8 +2237,18 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tools_namespace.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[10](response.completed): premature Terminal=true before final frame; frame[11]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[10](response.completed): premature Terminal=true before final frame; frame[11]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D1",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
+      "summary": "Serializes interleaved upstream tool-call argument chunks into sequential per-item output_index lifecycles via ir.Sequencer instead of interleaving output_index frames."
     },
     {
       "scope": "stage1_text",
@@ -1699,7 +2258,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/tools_search.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[7](response.completed): premature Terminal=true before final frame; frame[8]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1710,7 +2269,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[14](response.completed): premature Terminal=true before final frame; frame[15]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[14](response.completed): premature Terminal=true before final frame; frame[15]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1721,7 +2280,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/usage_cache.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.completed): premature Terminal=true before final frame; frame[10]([DONE]): invalid event for openai_responses]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1876,6 +2435,50 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/document_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/empty_response.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/image_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/legacy_history.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
       "category": "D6",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -1883,6 +2486,28 @@
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/legacy_history.sse",
       "summary": "Seals Anthropic thinking.signature and redacted_thinking.data into trc1:anthropic carriers on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/max_tokens.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/reasoning_carrier_native.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -1896,6 +2521,17 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
       "category": "D6",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -1903,6 +2539,17 @@
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/reasoning_carrier_roundtrip.sse",
       "summary": "Seals Anthropic thinking.signature and redacted_thinking.data into trc1:anthropic carriers on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/reasoning_encrypted_only.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -1916,6 +2563,17 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/reasoning_summary.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
       "category": "D6",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -1923,6 +2581,17 @@
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/reasoning_summary.sse",
       "summary": "Seals Anthropic thinking.signature and redacted_thinking.data into trc1:anthropic carriers on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/reasoning_token_foreign.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -1936,6 +2605,17 @@
     },
     {
       "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/reasoning_tool_replay.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
       "category": "D6",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -1943,6 +2623,149 @@
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/reasoning_tool_replay.sse",
       "summary": "Seals Anthropic thinking.signature and redacted_thinking.data into trc1:anthropic carriers on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/refusal.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/stop_sequence.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/structured_output.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/system_roles.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/text_basic.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/text_unicode_split.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tool_args_empty.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tool_args_fragmented.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tool_parallel.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tool_result_error.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tool_result_image.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tool_single.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tools_custom.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage1_text",
@@ -1961,10 +2784,87 @@
       "route": "responses_to_messages",
       "client": "openai_responses",
       "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tools_namespace.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/tools_search.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/upstream_sse_quirks.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream",
+      "fixture": "wire/anthropic_messages/stream/usage_cache.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_output_tokens_details].",
+      "reference": "missing_output_tokens_details"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/document_input.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/empty_response.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/image_input.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/legacy_history.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -1974,7 +2874,7 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/max_tokens.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.incomplete): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.incomplete): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -1985,8 +2885,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_carrier_native.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -1996,8 +2896,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2007,8 +2907,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_encrypted_only.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2018,8 +2918,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_summary.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2029,8 +2929,8 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_token_foreign.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2040,8 +2940,162 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/reasoning_tool_replay.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch].",
-      "reference": "summary_index_mismatch"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/refusal.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Emits terminal response.incomplete(Semantic=false,Terminal=true) event on length or content_filter stops instead of response.completed.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/stop_sequence.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/stream_error_event.sse",
+      "summary": "Emits a terminal openai_responses error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/stream_truncated.sse",
+      "summary": "Emits a terminal openai_responses error frame on upstream stream fault whereas legacy stream closed with a normal completion frame.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/structured_output.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/system_roles.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/text_basic.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/text_unicode_split.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_args_empty.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, RSP-TOOL-NAME"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_args_fragmented.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_parallel.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_result_error.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_result_image.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tool_single.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2051,7 +3105,7 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/tools_custom.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Marks client output delta frames Semantic=true on non-empty refusal or one-shot output_item.done streams whereas legacy stream emitted zero Semantic=true frames.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -2062,8 +3116,19 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/tools_hosted_search.sse",
-      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [invalid_output_index].",
-      "reference": "invalid_output_index"
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames whereas legacy stream violated [invalid_output_index]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "invalid_output_index, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/tools_namespace.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage1_text",
@@ -2073,7 +3138,29 @@
       "upstream": "anthropic_messages",
       "direction": "stream_flags",
       "fixture": "wire/anthropic_messages/stream/tools_search.sse",
-      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)].",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/upstream_sse_quirks.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "stream_flags",
+      "fixture": "wire/anthropic_messages/stream/usage_cache.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {

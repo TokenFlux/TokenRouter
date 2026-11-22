@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -176,6 +177,15 @@ func TestStreamDecoderNonObjectToolSearchArguments(t *testing.T) {
 	require.Equal(t, ir.EventError, lastDangling.Kind)
 	require.Equal(t, "invalid_tool_arguments", lastDangling.Err.Code)
 	require.Equal(t, "upstream tool_search_call arguments must be a valid JSON object", lastDangling.Err.Message)
+
+	// Malformed string escapes in RawArguments must fail in handleOutputItemAdded before creating slots or starting Sequencer.
+	dec := NewStreamDecoder()
+	_, err := dec.handleOutputItemAdded(wireStreamEvent{
+		Item: jsontext.Value(`{"id":"tsc_bad","type":"tool_search_call","arguments":"\uZZZZ"}`),
+	})
+	require.Error(t, err)
+	require.False(t, dec.seq.Started())
+	require.Empty(t, dec.items)
 }
 
 // FuzzStreamDecode feeds arbitrary and fixture-seeded SSE byte streams through

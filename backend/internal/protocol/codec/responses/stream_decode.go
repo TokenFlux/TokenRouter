@@ -399,7 +399,9 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		return nil, fmt.Errorf("decode output_item.added: missing item.type")
 	}
 
+	outIdx := derefIndex(ev.OutputIndex)
 	var parsedBlocks []parsedResponseBlock
+	var initToolArgs string
 	switch item.Type {
 	case "message":
 		parsedBlocks = make([]parsedResponseBlock, len(item.Content))
@@ -420,16 +422,21 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		if strings.TrimSpace(item.Name) == "" {
 			return nil, fmt.Errorf("decode output_item.added: function_call requires non-empty name")
 		}
-		if _, _, err := decodeResponseFunctionArgs(item.RawArguments, "output_item.added.arguments"); err != nil {
+		var err error
+		if initToolArgs, _, err = decodeResponseFunctionArgs(item.RawArguments, "output_item.added.arguments"); err != nil {
 			return nil, err
 		}
 	case "custom_tool_call":
 		if strings.TrimSpace(item.Name) == "" {
 			return nil, fmt.Errorf("decode output_item.added: custom_tool_call requires non-empty name")
 		}
+	case "tool_search_call":
+		var err error
+		if initToolArgs, _, err = decodeResponseFunctionArgs(item.RawArguments, fmt.Sprintf("output[%d].arguments", outIdx)); err != nil {
+			return nil, err
+		}
 	}
 
-	outIdx := derefIndex(ev.OutputIndex)
 	if existing, ok := d.items[outIdx]; ok && (existing.started || existing.closed || (existing.itemType != "" && existing.itemType != item.Type)) {
 		return nil, fmt.Errorf("decode output_item.added: conflicting item at output_index %d", outIdx)
 	}
@@ -461,7 +468,6 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		return out, nil
 
 	case "function_call":
-		initArgs, _, _ := decodeResponseFunctionArgs(item.RawArguments, "output_item.added.arguments")
 		if slot.seqKey < 0 {
 			slot.seqKey = d.allocSeqKey()
 		}
@@ -470,11 +476,11 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		slot.toolName = item.Name
 		slot.itemExtra = toExtra(item.Unknown)
 		out = append(out, d.ensureItemSlotStarted(slot)...)
-		if initArgs != "" {
-			_, _ = slot.emittedBuf.WriteString(initArgs)
+		if initToolArgs != "" {
+			_, _ = slot.emittedBuf.WriteString(initToolArgs)
 			out = append(out, d.pushSlot(slot.seqKey, ir.Event{
 				Kind:  ir.EventPartDelta,
-				Delta: &ir.Delta{Arguments: initArgs},
+				Delta: &ir.Delta{Arguments: initToolArgs},
 			})...)
 		}
 		return out, nil
@@ -498,10 +504,6 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		return out, nil
 
 	case "tool_search_call":
-		initArgs, _, err := decodeResponseFunctionArgs(item.RawArguments, fmt.Sprintf("output[%d].arguments", outIdx))
-		if err != nil {
-			return nil, err
-		}
 		if slot.seqKey < 0 {
 			slot.seqKey = d.allocSeqKey()
 		}
@@ -512,8 +514,8 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		}
 		slot.itemExtra = toExtra(unk)
 		out = append(out, d.ensureItemSlotStarted(slot)...)
-		if initArgs != "" {
-			_, _ = slot.emittedBuf.WriteString(initArgs)
+		if initToolArgs != "" {
+			_, _ = slot.emittedBuf.WriteString(initToolArgs)
 		}
 		return out, nil
 
