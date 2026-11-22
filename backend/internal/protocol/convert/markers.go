@@ -24,6 +24,10 @@ const (
 	// anthropicBillingHeaderPrefix marks Claude Code billing fingerprint blocks
 	// stripped when converting to non-Anthropic targets without AllowBillingHeader.
 	anthropicBillingHeaderPrefix = "x-anthropic-billing-header: " // leading Claude Code system billing prefix
+
+	// relocatedSystemMsgSentinel marks a leading developer message inserted from
+	// req.System so encoder part losses remap back to original system[i] slots.
+	relocatedSystemMsgSentinel = -2 // msgIdx sentinel for System parts moved into Messages[0]
 )
 
 // sourceCoords maps current working-request slice positions back to their
@@ -84,8 +88,32 @@ func (sc *sourceCoords) origPartPath(m, p int) string {
 		if p >= 0 && p < len(sc.partIdx[m]) {
 			origP = sc.partIdx[m][p]
 		}
+		if origM == relocatedSystemMsgSentinel {
+			return fmt.Sprintf("system[%d]", origP)
+		}
 	}
 	return fmt.Sprintf("messages[%d].parts[%d]", origM, origP)
+}
+
+// prependSystemAsDeveloper moves req.System into a leading RoleDeveloper
+// message on req.Messages while updating sc so encoder part losses remap back
+// to original system[i] coordinates.
+func prependSystemAsDeveloper(req *ir.Request, sc *sourceCoords) bool {
+	if req == nil || len(req.System) == 0 {
+		return false
+	}
+	devMsg := ir.Message{
+		Role:  ir.RoleDeveloper,
+		Parts: req.System,
+	}
+	req.System = nil
+	req.Messages = append([]ir.Message{devMsg}, req.Messages...)
+	if sc != nil {
+		sc.msgIdx = append([]int{relocatedSystemMsgSentinel}, sc.msgIdx...)
+		sc.partIdx = append([][]int{sc.systemIdx}, sc.partIdx...)
+		sc.systemIdx = nil
+	}
+	return true
 }
 
 // origToolIndex returns the original Tools index for working Tools[t], or -1 for promoted tools.
@@ -256,6 +284,16 @@ func remapSingleLossPath(path string, coords *sourceCoords) (string, bool) {
 			return path, true
 		}
 		origM := coords.msgIdx[mIdx]
+		if origM == relocatedSystemMsgSentinel {
+			if strings.HasPrefix(afterMsg, ".parts[") {
+				pIdx, afterPart, okPart := parseLeadingBracketIndex(afterMsg[len(".parts"):])
+				if okPart && mIdx < len(coords.partIdx) && pIdx >= 0 && pIdx < len(coords.partIdx[mIdx]) {
+					origP := coords.partIdx[mIdx][pIdx]
+					return fmt.Sprintf("system[%d]%s", origP, afterPart), true
+				}
+			}
+			return "system", true
+		}
 		if strings.HasPrefix(afterMsg, ".parts[") {
 			pIdx, afterPart, okPart := parseLeadingBracketIndex(afterMsg[len(".parts"):])
 			if okPart && mIdx < len(coords.partIdx) && pIdx >= 0 && pIdx < len(coords.partIdx[mIdx]) {

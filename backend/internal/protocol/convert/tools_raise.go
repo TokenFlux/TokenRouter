@@ -113,46 +113,45 @@ func (r *toolStreamRaiser) resetActive() {
 // its skeleton identity before client stream encoding begins.
 func (r *toolStreamRaiser) raisePartStart(ev ir.Event) ir.Event {
 	name := ev.Part.Call.Tool.Name
-	switch {
-	case r.tools.IsCustomTool(name):
+	if orig, ok := r.tools.LookupCustomTool(name); ok {
 		cp := ev.Clone()
 		r.mode = raiseModeCustom
-		r.customName = strings.TrimSpace(name)
+		r.nsIdent = orig
+		r.customName = orig.Name
 		if cp.Part.Call.Arguments != "" {
 			_, _ = r.argBuf.WriteString(cp.Part.Call.Arguments)
 			cp.Part.Call.Arguments = ""
 		}
 		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "custom_tool_call")
 		cp.Part.Call.Tool = ir.ToolRef{
-			Kind: ir.ToolCustom,
-			Name: r.customName,
+			Kind:      ir.ToolCustom,
+			Namespace: orig.Namespace,
+			Name:      orig.Name,
 		}
 		return cp
-
-	case r.tools.IsToolSearchProxy(name):
+	}
+	if r.tools.IsToolSearchProxy(name) {
 		cp := ev.Clone()
 		r.mode = raiseModeSearch
 		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "tool_search_call")
 		cp.Part.Call.Tool = ir.ToolRef{Kind: ir.ToolClientSearch}
 		cp.Part.Call.Arguments = ""
 		return cp
-
-	default:
-		if ev.Part.Call.Tool.Kind == ir.ToolFunction {
-			if pair, ok := r.tools.LookupNamespaceTool(name); ok {
-				cp := ev.Clone()
-				r.mode = raiseModeNamespace
-				r.nsIdent = pair
-				cp.Part.Call.Tool = ir.ToolRef{
-					Kind:      ir.ToolFunction,
-					Namespace: pair.Namespace,
-					Name:      pair.Name,
-				}
-				return cp
-			}
-		}
-		return ev
 	}
+	if ev.Part.Call.Tool.Kind == ir.ToolFunction {
+		if pair, ok := r.tools.LookupNamespaceTool(name); ok {
+			cp := ev.Clone()
+			r.mode = raiseModeNamespace
+			r.nsIdent = pair
+			cp.Part.Call.Tool = ir.ToolRef{
+				Kind:      ir.ToolFunction,
+				Namespace: pair.Namespace,
+				Name:      pair.Name,
+			}
+			return cp
+		}
+	}
+	return ev
 }
 
 // raisePartEnd finalizes an active lowered PartToolCall on EventPartEnd,
@@ -172,8 +171,9 @@ func (r *toolStreamRaiser) raisePartEnd(ev ir.Event) []ir.Event {
 		unwrapped := unwrapCustomToolInput(wrapped)
 		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "custom_tool_call")
 		cp.Part.Call.Tool = ir.ToolRef{
-			Kind: ir.ToolCustom,
-			Name: r.customName,
+			Kind:      ir.ToolCustom,
+			Namespace: r.nsIdent.Namespace,
+			Name:      r.customName,
 		}
 		cp.Part.Call.Arguments = unwrapped
 		if unwrapped != "" {
@@ -228,30 +228,30 @@ func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
 		return
 	}
 	name := p.Call.Tool.Name
-	switch {
-	case tools.IsCustomTool(name):
+	if orig, ok := tools.LookupCustomTool(name); ok {
 		p.ID = retypeToolCallItemID(p.ID, "custom_tool_call")
 		p.Call.Tool = ir.ToolRef{
-			Kind: ir.ToolCustom,
-			Name: strings.TrimSpace(name),
+			Kind:      ir.ToolCustom,
+			Namespace: orig.Namespace,
+			Name:      orig.Name,
 		}
 		p.Call.Arguments = unwrapCustomToolInput(p.Call.Arguments)
-
-	case tools.IsToolSearchProxy(name):
+		return
+	}
+	if tools.IsToolSearchProxy(name) {
 		p.ID = retypeToolCallItemID(p.ID, "tool_search_call")
 		p.Call.Tool = ir.ToolRef{Kind: ir.ToolClientSearch}
 		if strings.TrimSpace(p.Call.Arguments) == "" && !p.Call.Incomplete {
 			p.Call.Arguments = "{}"
 		}
-
-	default:
-		if p.Call.Tool.Kind == ir.ToolFunction {
-			if pair, ok := tools.LookupNamespaceTool(name); ok {
-				p.Call.Tool = ir.ToolRef{
-					Kind:      ir.ToolFunction,
-					Namespace: pair.Namespace,
-					Name:      pair.Name,
-				}
+		return
+	}
+	if p.Call.Tool.Kind == ir.ToolFunction {
+		if pair, ok := tools.LookupNamespaceTool(name); ok {
+			p.Call.Tool = ir.ToolRef{
+				Kind:      ir.ToolFunction,
+				Namespace: pair.Namespace,
+				Name:      pair.Name,
 			}
 		}
 	}

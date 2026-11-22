@@ -129,7 +129,7 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		require.NoError(t, err)
 		require.NotNil(t, tm2)
 		require.Contains(t, string(adapted2), `"git__status"`)
-		require.Contains(t, string(adapted2), `"Custom workspace connector search."`)
+		require.Contains(t, string(adapted2), toolSearchProxyDescription)
 		require.Empty(t, testkit.ValidateResponsesRequest(adapted2, testkit.RequestValidationOptions{
 			DialectRules: []string{"function-only"},
 		}))

@@ -53,6 +53,7 @@ type NamespacedName struct {
 // lowered Responses tool JSON declarations for response restoration and WS inheritance.
 type ToolMap struct {
 	CustomTools        map[string]bool           `json:"custom_tools,omitzero"`        // upstream function names lowered from custom tools
+	CustomNames        map[string]NamespacedName `json:"custom_names,omitzero"`        // sanitized or scoped custom upstream name -> client identity
 	ToolSearch         bool                      `json:"tool_search,omitzero"`         // whether client tool_search proxy was enabled
 	NamespaceTools     map[string]NamespacedName `json:"namespace_tools,omitzero"`     // upstream flat name -> original client identity
 	CallNames          map[NamespacedName]string `json:"call_names,omitzero"`          // client (namespace, name) -> upstream function name
@@ -91,6 +92,7 @@ func (n *NamespacedName) UnmarshalText(text []byte) error {
 func (m *ToolMap) IsEmpty() bool {
 	return m == nil ||
 		(len(m.CustomTools) == 0 &&
+			len(m.CustomNames) == 0 &&
 			!m.ToolSearch &&
 			len(m.NamespaceTools) == 0 &&
 			len(m.CallNames) == 0 &&
@@ -117,6 +119,9 @@ func (m *ToolMap) Clone() *ToolMap {
 	if len(m.CustomTools) > 0 {
 		out.CustomTools = maps.Clone(m.CustomTools)
 	}
+	if len(m.CustomNames) > 0 {
+		out.CustomNames = maps.Clone(m.CustomNames)
+	}
 	if len(m.NamespaceTools) > 0 {
 		out.NamespaceTools = maps.Clone(m.NamespaceTools)
 	}
@@ -141,6 +146,19 @@ func (m *ToolMap) Clone() *ToolMap {
 // IsCustomTool reports whether upstreamName was lowered from a client custom tool.
 func (m *ToolMap) IsCustomTool(upstreamName string) bool {
 	return m != nil && m.CustomTools[strings.TrimSpace(upstreamName)]
+}
+
+// LookupCustomTool returns the original client (Namespace, Name) identity for a
+// lowered custom tool name, falling back to bare upstreamName when unsanitized.
+func (m *ToolMap) LookupCustomTool(upstreamName string) (NamespacedName, bool) {
+	trimmed := strings.TrimSpace(upstreamName)
+	if m == nil || !m.CustomTools[trimmed] {
+		return NamespacedName{}, false
+	}
+	if orig, ok := m.CustomNames[trimmed]; ok {
+		return orig, true
+	}
+	return NamespacedName{Name: trimmed}, true
 }
 
 // IsToolSearchProxy reports whether upstreamName invokes the lowered tool_search proxy.
@@ -183,11 +201,12 @@ func (m *ToolMap) ResolveCallName(namespace, name string) (string, error) {
 	return "", fmt.Errorf("cannot convert tool call %q in namespace %q without declaration or inherited mapping", name, namespace)
 }
 
-// flattenNamespaceToolName joins namespace and name with "__" within maxBytes,
-// keeping empty and default "functions" scopes bare and shortening oversized
-// names at rune boundaries with an eight-hex SHA-256 suffix.
+// flattenNamespaceToolName joins namespace and name with "__" within a 64-byte
+// function identifier cap (or a stricter caller maxBytes), keeping empty and
+// default "functions" scopes bare and shortening oversized names at rune
+// boundaries with an eight-hex SHA-256 suffix.
 func flattenNamespaceToolName(namespace, name string, maxBytes int) string {
-	if maxBytes <= 0 {
+	if maxBytes <= 0 || maxBytes > defaultOpenAIToolNameMaxBytes {
 		maxBytes = defaultOpenAIToolNameMaxBytes
 	}
 	if namespace == "" || namespace == defaultFunctionsNamespace {

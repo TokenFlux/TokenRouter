@@ -479,9 +479,15 @@ func summarizeToken(tok *ReplayToken) *EssenceToken {
 }
 
 // summarizeTool projects one Tool declaration into an EssenceTool with canonical
-// SHA-256 schema and grammar hashes. Hosted tools record their "origin:type"
-// discriminator and all tools preserve detached Strict, DeferLoading, and CacheTTL values.
+// SHA-256 schema and grammar hashes. Strict records true only when strict mode
+// is enabled so omitted and explicit false wire flags compare identically, and
+// hosted web-search variants normalize to a shared "hosted:web_search" tag.
 func summarizeTool(t Tool) EssenceTool {
+	var strict *bool
+	if t.Strict != nil && *t.Strict {
+		enabled := true
+		strict = &enabled
+	}
 	et := EssenceTool{
 		Kind:         t.Kind,
 		Namespace:    t.Namespace,
@@ -489,15 +495,27 @@ func summarizeTool(t Tool) EssenceTool {
 		Description:  t.Description,
 		SchemaHash:   hashCanonicalOrRaw(t.InputSchema),
 		FormatHash:   hashCanonicalOrRaw(t.Format),
-		Strict:       cloneBoolPtr(t.Strict),
+		Strict:       strict,
 		DeferLoading: cloneBoolPtr(t.DeferLoading),
 		CacheTTL:     summarizeCacheTTL(t.Cache),
 		HasExtra:     !t.Extra.IsZero(),
 	}
 	if t.Hosted != nil {
-		et.HostedType = formatOriginType(t.Hosted.Origin, t.Hosted.Type)
+		if isHostedWebSearchType(t.Hosted.Type) {
+			et.Name = "web_search"
+			et.HostedType = "hosted:web_search"
+		} else {
+			et.HostedType = formatOriginType(t.Hosted.Origin, t.Hosted.Type)
+		}
 	}
 	return et
+}
+
+// isHostedWebSearchType reports whether typ names a provider-hosted web search
+// declaration across Anthropic Messages, OpenAI Responses, or Google Gemini.
+func isHostedWebSearchType(typ string) bool {
+	trimmed := strings.TrimSpace(typ)
+	return strings.HasPrefix(trimmed, "web_search") || trimmed == "google_search"
 }
 
 // summarizeCacheTTL maps nil CacheMarks to "", untimed breakpoints with empty

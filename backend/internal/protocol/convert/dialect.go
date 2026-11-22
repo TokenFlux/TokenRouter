@@ -133,10 +133,11 @@ func resolveEffectiveDialect(route Route) Dialect {
 }
 
 // applyDialectRequestAdjustments enforces StripEffort, sampling drops, stop
-// sequence omissions, and cross-protocol OpenAI Responses defaults onto req in
-// place. Rejected reasoning effort tiers such as "ultra" return an error, while
-// dropped sampling or stop parameters return original-coordinate ir.Loss records.
-func applyDialectRequestAdjustments(req *ir.Request, route Route) ([]ir.Loss, error) {
+// sequence omissions, and cross-protocol transport and tool defaults onto req
+// in place. Rejected reasoning effort tiers such as "ultra" return an error,
+// while dropped sampling, stop, or relocated system parameters return
+// original-coordinate ir.Loss records.
+func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route Route) ([]ir.Loss, error) {
 	var losses []ir.Loss
 	dialect := route.Dialect
 
@@ -175,12 +176,126 @@ func applyDialectRequestAdjustments(req *ir.Request, route Route) ([]ir.Loss, er
 		})
 	}
 
-	if route.Upstream == protocol.ProtocolOpenAIResponses && route.Client != protocol.ProtocolOpenAIResponses {
+	if route.Client == route.Upstream {
+		return losses, nil
+	}
+
+	normalizeCrossProtocolToolStrict(req, route)
+	if route.Client == protocol.ProtocolAnthropicMessages &&
+		(route.Upstream == protocol.ProtocolOpenAIResponses || route.Upstream == protocol.ProtocolOpenAIChatCompletions) {
+		// Anthropic metadata.user_id carries long JSON client fingerprints (over 64
+		// bytes in Claude Code) that violate OpenAI user length caps and Chat store:false rules.
+		req.UserID = ""
+		req.MetadataUserID = ""
+	}
+
+	switch route.Upstream {
+	case protocol.ProtocolOpenAIResponses:
+		req.Stream = true
+		if route.Client == protocol.ProtocolAnthropicMessages && prependSystemAsDeveloper(req, coords) {
+			losses = append(losses, ir.Loss{
+				Kind: ir.LossSystemRelocated,
+				Path: "system",
+			})
+		}
 		if err := injectCrossProtocolResponsesDefaults(req, route.Client, dialect); err != nil {
 			return nil, err
 		}
+
+	case protocol.ProtocolAnthropicMessages:
+		req.Stream = true
+		if req.ParallelToolCalls != nil && *req.ParallelToolCalls {
+			req.ParallelToolCalls = nil
+		}
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		if req.Stream && req.IncludeUsage == nil {
+			inc := true
+			req.IncludeUsage = &inc
+		}
+		if route.Client == protocol.ProtocolAnthropicMessages {
+			if err := injectMessagesToChatDefaults(req, dialect); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return losses, nil
+}
+
+// normalizeCrossProtocolToolStrict aligns non-strict function tool defaults
+// across protocols so OpenAI Responses' server-side strict=true default never
+// rejects standard schemas and Anthropic endpoints omit redundant strict=false.
+func normalizeCrossProtocolToolStrict(req *ir.Request, route Route) {
+	switch {
+	case route.Upstream == protocol.ProtocolOpenAIResponses ||
+		(route.Client == protocol.ProtocolAnthropicMessages && route.Upstream == protocol.ProtocolOpenAIChatCompletions):
+		for i := range req.Tools {
+			if req.Tools[i].Kind == ir.ToolFunction && req.Tools[i].Strict == nil {
+				strictFalse := false
+				req.Tools[i].Strict = &strictFalse
+			}
+		}
+
+	case route.Upstream == protocol.ProtocolAnthropicMessages:
+		for i := range req.Tools {
+			if req.Tools[i].Kind == ir.ToolFunction && req.Tools[i].Strict != nil && !*req.Tools[i].Strict {
+				req.Tools[i].Strict = nil
+			}
+		}
+	}
+}
+
+// injectMessagesToChatDefaults populates cross-protocol Chat Completions
+// defaults for Anthropic Messages requests, enforcing the 128-token positive
+// completion floor, enabling parallel_tool_calls when unspecified, and
+// resolving default or disabled reasoning_effort tiers.
+func injectMessagesToChatDefaults(req *ir.Request, dialect Dialect) error {
+	if req.Reasoning != nil && !dialect.StripEffort {
+		trimmedEffort := strings.TrimSpace(req.Reasoning.Effort)
+		if strings.EqualFold(trimmedEffort, "ultra") {
+			return fmt.Errorf("reasoning effort %q is not supported", trimmedEffort)
+		}
+	}
+	if req.ParallelToolCalls == nil {
+		enabled := true
+		req.ParallelToolCalls = &enabled
+	}
+	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 && *req.MaxOutputTokens < minResponsesMaxOutputTokens {
+		floor := int64(minResponsesMaxOutputTokens)
+		req.MaxOutputTokens = &floor
+	}
+	applyMessagesToChatReasoningDefaults(req, dialect)
+	return nil
+}
+
+// applyMessagesToChatReasoningDefaults maps Anthropic Messages thinking and
+// effort settings onto Chat Completions reasoning_effort defaults. Explicitly
+// disabled thinking resolves to effort="none", while unspecified active turns
+// default to "medium" and downgrade "max" to "xhigh" when omitted by the catalog.
+func applyMessagesToChatReasoningDefaults(req *ir.Request, dialect Dialect) {
+	if dialect.StripEffort {
+		return
+	}
+	if req.Reasoning != nil {
+		effort := strings.TrimSpace(req.Reasoning.Effort)
+		explicitlyDisabled := req.Reasoning.Mode == "disabled" ||
+			(req.Reasoning.BudgetTokens != nil && *req.Reasoning.BudgetTokens == 0) ||
+			strings.EqualFold(effort, "none")
+		if explicitlyDisabled {
+			req.Reasoning.Effort = "none"
+			return
+		}
+	}
+	if req.Reasoning == nil {
+		req.Reasoning = &ir.ReasoningConfig{}
+	}
+	effort := strings.ToLower(strings.TrimSpace(req.Reasoning.Effort))
+	if effort == "" {
+		effort = "medium"
+	} else if effort == "max" && dialect.Reasoning.ControlsKnown && !slices.Contains(dialect.Reasoning.Efforts, "max") {
+		effort = "xhigh"
+	}
+	req.Reasoning.Effort = effort
 }
 
 // injectCrossProtocolResponsesDefaults populates section 4.2 cross-protocol

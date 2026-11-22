@@ -498,15 +498,27 @@ func encodeSingleResponsesTool(
 
 	case ir.ToolHosted:
 		_ = restoreOrDropExtra(t.Extra, tPath, losses)
-		if !support.Has(ir.ToolSupportHostedWebSearch) || t.Hosted == nil || t.Hosted.Origin != protocol.ProtocolOpenAIResponses {
-			*losses = append(*losses, ir.Loss{Kind: ir.LossHostedToolDropped, Path: tPath})
-			return nil, false, nil
+		if support.Has(ir.ToolSupportHostedWebSearch) && t.Hosted != nil {
+			if t.Hosted.Origin == protocol.ProtocolOpenAIResponses {
+				return jsontext.Value(bytes.Clone(t.Hosted.Raw)), true, nil
+			}
+			if isResponsesWebSearchType(t.Hosted.Type) {
+				return jsontext.Value(`{"type":"web_search"}`), true, nil
+			}
 		}
-		return jsontext.Value(bytes.Clone(t.Hosted.Raw)), true, nil
+		*losses = append(*losses, ir.Loss{Kind: ir.LossHostedToolDropped, Path: tPath})
+		return nil, false, nil
 
 	default:
 		return nil, false, nil
 	}
+}
+
+// isResponsesWebSearchType reports whether typ names a provider-hosted web
+// search declaration convertible to OpenAI Responses' {"type":"web_search"}.
+func isResponsesWebSearchType(typ string) bool {
+	trimmed := strings.TrimSpace(typ)
+	return strings.HasPrefix(trimmed, "web_search") || trimmed == "google_search"
 }
 
 // encodeResponsesToolChoice serializes tc into string or object tool_choice JSON

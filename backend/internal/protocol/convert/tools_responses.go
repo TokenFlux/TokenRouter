@@ -208,14 +208,20 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 
 	switch {
 	case s.tools.IsCustomTool(name):
+		orig, _ := s.tools.LookupCustomTool(name)
 		call := s.registerProxyCall("custom", name, itemID, callID, outIdx, iMembers)
 		iMembers = setStringMember(iMembers, "type", "custom_tool_call")
 		if call.clientItemID != "" {
 			iMembers = setStringMember(iMembers, "id", call.clientItemID)
 		}
+		iMembers = setStringMember(iMembers, "name", orig.Name)
 		iMembers = setStringMember(iMembers, "input", "")
 		iMembers = deleteRawMember(iMembers, "arguments")
-		iMembers = deleteRawMember(iMembers, "namespace")
+		if orig.Namespace == "" {
+			iMembers = deleteRawMember(iMembers, "namespace")
+		} else {
+			iMembers = setStringMember(iMembers, "namespace", orig.Namespace)
+		}
 		encItem, err := encodeOrderedObject(iMembers)
 		if err != nil {
 			return nil, false, err
@@ -362,13 +368,19 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 		delete(s.byOutput, call.outputIdx)
 
 		if kind == "custom" {
+			orig, _ := s.tools.LookupCustomTool(name)
 			iMembers = setStringMember(iMembers, "type", "custom_tool_call")
 			if call.clientItemID != "" {
 				iMembers = setStringMember(iMembers, "id", call.clientItemID)
 			}
+			iMembers = setStringMember(iMembers, "name", orig.Name)
 			iMembers = setStringMember(iMembers, "input", unwrapCustomToolInput(call.argBuf.String()))
 			iMembers = deleteRawMember(iMembers, "arguments")
-			iMembers = deleteRawMember(iMembers, "namespace")
+			if orig.Namespace == "" {
+				iMembers = deleteRawMember(iMembers, "namespace")
+			} else {
+				iMembers = setStringMember(iMembers, "namespace", orig.Namespace)
+			}
 		} else {
 			iMembers = setStringMember(iMembers, "type", "tool_search_call")
 			if call.clientItemID != "" {
@@ -1937,14 +1949,20 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 
 		switch {
 		case tools.IsCustomTool(trimmedName):
+			orig, _ := tools.LookupCustomTool(trimmedName)
 			args := extractRawArgumentsAsString(m)
 			m = setStringMember(m, "type", "custom_tool_call")
 			if retyped := retypeToolCallItemID(strings.TrimSpace(itemID), "custom_tool_call"); retyped != itemID && itemID != "" {
 				m = setStringMember(m, "id", retyped)
 			}
+			m = setStringMember(m, "name", orig.Name)
 			m = setStringMember(m, "input", unwrapCustomToolInput(args))
 			m = deleteRawMember(m, "arguments")
-			m = deleteRawMember(m, "namespace")
+			if orig.Namespace == "" {
+				m = deleteRawMember(m, "namespace")
+			} else {
+				m = setStringMember(m, "namespace", orig.Namespace)
+			}
 			enc, err := encodeOrderedObject(m)
 			if err != nil {
 				return nil, false, err

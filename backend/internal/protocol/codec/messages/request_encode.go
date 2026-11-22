@@ -662,7 +662,8 @@ func encodeMessagesOutputFormat(out *ir.OutputFormat, losses *[]ir.Loss) *wireOu
 // and returns the set of declared wire tool names alongside lowering or drop losses.
 //
 // Same-origin hosted server tools pass through when permitted by dialect.Tools,
-// whereas foreign hosted tools emit LossHostedToolDropped. Function tools
+// cross-protocol hosted web search maps onto web_search_20250305 when enabled,
+// and unsupported hosted tools emit LossHostedToolDropped. Function tools
 // missing an object input_schema receive emptyObjectSchemaJSON with LossSchemaApproximated.
 func encodeMessagesTools(
 	tools []ir.Tool,
@@ -685,9 +686,10 @@ func encodeMessagesTools(
 				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: tPath})
 			}
 			_ = restoreOrDropExtra(t.Extra, tPath, losses)
-			allowHosted := dialect.Tools == 0 || dialect.Tools.Has(ir.ToolSupportHostedWebSearch) ||
-				(t.Hosted != nil && !strings.HasPrefix(t.Hosted.Type, "web_search"))
-			if t.Hosted != nil && t.Hosted.Origin == protocol.ProtocolAnthropicMessages && allowHosted {
+			allowWebSearch := dialect.Tools == 0 || dialect.Tools.Has(ir.ToolSupportHostedWebSearch)
+			allowSameOrigin := allowWebSearch || (t.Hosted != nil && !isMessagesWebSearchType(t.Hosted.Type))
+			switch {
+			case t.Hosted != nil && t.Hosted.Origin == protocol.ProtocolAnthropicMessages && allowSameOrigin:
 				out = append(out, jsontext.Value(bytes.Clone(t.Hosted.Raw)))
 				if t.Name != "" {
 					declared[t.Name] = true
@@ -695,7 +697,11 @@ func encodeMessagesTools(
 				if t.Hosted.Type != "" {
 					declared[t.Hosted.Type] = true
 				}
-			} else {
+			case t.Hosted != nil && allowWebSearch && isMessagesWebSearchType(t.Hosted.Type):
+				out = append(out, jsontext.Value(`{"name":"web_search","type":"web_search_20250305"}`))
+				declared["web_search"] = true
+				declared["web_search_20250305"] = true
+			default:
 				detail := t.Name
 				if t.Hosted != nil && t.Hosted.Type != "" {
 					detail = t.Hosted.Type
@@ -894,4 +900,11 @@ func resolveMessagesChoiceName(ref ir.ToolRef, maxNameBytes int) string {
 		return flattenMessagesToolName(ref.Namespace, ref.Name, maxNameBytes)
 	}
 	return ref.Name
+}
+
+// isMessagesWebSearchType reports whether typ names a hosted web search tool
+// across Anthropic, OpenAI Responses, or Gemini declarations.
+func isMessagesWebSearchType(typ string) bool {
+	trimmed := strings.TrimSpace(typ)
+	return strings.HasPrefix(trimmed, "web_search") || trimmed == "google_search"
 }

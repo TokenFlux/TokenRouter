@@ -360,15 +360,6 @@
         {
           "kind": "annotation_dropped",
           "path": "messages[1].parts[1]"
-        },
-        {
-          "kind": "hosted_tool_dropped",
-          "path": "tools[0]",
-          "detail": "web_search"
-        },
-        {
-          "kind": "tool_choice_approximated",
-          "path": "tool_choice"
         }
       ]
     },
@@ -513,11 +504,6 @@
           "path": "messages[3].id"
         },
         {
-          "kind": "hosted_tool_dropped",
-          "path": "tools[9]",
-          "detail": "web_search"
-        },
-        {
           "kind": "output_format_approximated",
           "path": "output.verbosity",
           "detail": "verbosity"
@@ -567,11 +553,6 @@
         {
           "kind": "id_rewritten",
           "path": "messages[3].id"
-        },
-        {
-          "kind": "hosted_tool_dropped",
-          "path": "tools[9]",
-          "detail": "web_search"
         },
         {
           "kind": "output_format_approximated",
@@ -635,11 +616,6 @@
         {
           "kind": "id_rewritten",
           "path": "messages[5].parts[0].id"
-        },
-        {
-          "kind": "hosted_tool_dropped",
-          "path": "tools[9]",
-          "detail": "web_search"
         },
         {
           "kind": "output_format_approximated",

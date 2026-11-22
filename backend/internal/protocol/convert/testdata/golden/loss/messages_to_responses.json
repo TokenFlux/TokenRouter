@@ -217,10 +217,6 @@
         {
           "kind": "extra_dropped",
           "path": "messages[1].parts[2]"
-        },
-        {
-          "kind": "hosted_tool_dropped",
-          "path": "tools[0]"
         }
       ]
     },
@@ -233,16 +229,16 @@
       "kind": "request",
       "losses": [
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[0]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -264,16 +260,16 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[2]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -291,16 +287,16 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[2]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -318,16 +314,16 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[2]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -345,16 +341,16 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[2]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -372,16 +368,16 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[2]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -399,16 +395,16 @@
           "detail": "x-anthropic-billing-header"
         },
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[1]"
         },
         {
           "kind": "cache_mark_dropped",
           "path": "system[2]"
-        },
-        {
-          "kind": "system_relocated",
-          "path": "system"
         },
         {
           "kind": "cache_mark_dropped",
@@ -420,6 +416,10 @@
       "fixture": "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
         {
           "kind": "cache_mark_dropped",
           "path": "system[0]"
@@ -455,6 +455,10 @@
       "kind": "request",
       "losses": [
         {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
           "kind": "cache_mark_dropped",
           "path": "system[0]"
         },
@@ -488,6 +492,10 @@
       "fixture": "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
       "kind": "request",
       "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
         {
           "kind": "cache_mark_dropped",
           "path": "system[0]"

@@ -273,7 +273,7 @@ func (x *Exchange) ensureUpstreamPrepared() {
 		tokenLosses := selectReplayTokens(work, coords, x.route, recalledSlots)
 		pipelineLosses = append(pipelineLosses, tokenLosses...)
 
-		dialectLosses, err := applyDialectRequestAdjustments(work, x.route)
+		dialectLosses, err := applyDialectRequestAdjustments(work, coords, x.route)
 		if err != nil {
 			x.upstreamErr = err
 			return

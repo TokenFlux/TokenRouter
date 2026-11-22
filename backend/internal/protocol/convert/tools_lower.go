@@ -140,6 +140,8 @@ func lowerTools(
 	for i, t := range req.Tools {
 		origIdx := coords.origToolIndex(i)
 		tLowered := false
+		origNS := t.Namespace
+		origName := t.Name
 
 		if needNamespace && t.Namespace != "" {
 			flat := flattenNamespaceToolName(t.Namespace, t.Name, maxBytes)
@@ -151,11 +153,17 @@ func lowerTools(
 		switch t.Kind {
 		case ir.ToolCustom:
 			if needCustom && t.Name != "" {
-				sanitized, changed := sanitizeExecutableToolName(t.Name, maxBytes)
-				if changed {
-					tm.CustomTools[sanitized] = true
-				} else {
-					tm.CustomTools[t.Name] = true
+				sanitized, _ := sanitizeExecutableToolName(t.Name, maxBytes)
+				tm.CustomTools[sanitized] = true
+				canon := NamespacedName{Namespace: origNS, Name: origName}
+				if canon.Namespace == defaultFunctionsNamespace {
+					canon.Namespace = ""
+				}
+				if canon.Namespace != "" || canon.Name != sanitized {
+					if tm.CustomNames == nil {
+						tm.CustomNames = make(map[string]NamespacedName)
+					}
+					tm.CustomNames[sanitized] = canon
 				}
 				hadExtra := !t.Extra.IsZero()
 				t.Kind = ir.ToolFunction
@@ -186,14 +194,10 @@ func lowerTools(
 					continue
 				}
 				seenSearch = true
-				desc := t.Description
-				if desc == "" {
-					desc = toolSearchProxyDescription
-				}
 				hadExtra := !t.Extra.IsZero()
 				t.Kind = ir.ToolFunction
 				t.Name = toolSearchProxyName
-				t.Description = desc
+				t.Description = toolSearchProxyDescription
 				t.InputSchema = jsontext.Value(toolSearchProxySchema)
 				t.Format = nil
 				t.Extra = ir.Extra{}
@@ -207,9 +211,12 @@ func lowerTools(
 			}
 
 		case ir.ToolFunction:
-			if needNamespace || route.Client != route.Upstream {
+			if route.Client != route.Upstream {
 				sanitized, changed := sanitizeExecutableToolName(t.Name, maxBytes)
 				if changed {
+					if origNS == "" {
+						tm.NamespaceTools[sanitized] = NamespacedName{Name: origName}
+					}
 					t.Name = sanitized
 					tLowered = true
 				}
@@ -255,6 +262,9 @@ func lowerTools(
 
 	if len(tm.CustomTools) == 0 {
 		tm.CustomTools = nil
+	}
+	if len(tm.CustomNames) == 0 {
+		tm.CustomNames = nil
 	}
 	if len(tm.NamespaceTools) == 0 {
 		tm.NamespaceTools = nil
@@ -557,6 +567,7 @@ func buildIRToolIdentityMap(
 ) (*ToolMap, error) {
 	tm := &ToolMap{
 		CustomTools:        make(map[string]bool),
+		CustomNames:        make(map[string]NamespacedName),
 		NamespaceTools:     make(map[string]NamespacedName),
 		CallNames:          make(map[NamespacedName]string),
 		FunctionTools:      make(map[string]bool),
@@ -612,23 +623,33 @@ func buildIRToolIdentityMap(
 						tm.FunctionTools[upstream] = true
 					}
 				} else if needCustom {
-					tm.CustomTools[upstream] = true
+					sanitizedUp, _ := sanitizeExecutableToolName(upstream, maxBytes)
+					tm.CustomTools[sanitizedUp] = true
+					tm.CustomNames[sanitizedUp] = canon
+					tm.CallNames[NamespacedName{Namespace: t.Namespace, Name: t.Name}] = sanitizedUp
 				}
 				continue
 			}
 
+			upstream := t.Name
+			if t.Kind == ir.ToolCustom && needCustom {
+				upstream, _ = sanitizeExecutableToolName(t.Name, maxBytes)
+			}
 			owner := fmt.Sprintf("%s:%q:%q", t.Kind, "", t.Name)
-			if prev, exists := owners[t.Name]; exists && prev != owner {
+			if prev, exists := owners[upstream]; exists && prev != owner {
 				return nil, fmt.Errorf("tool %q conflicts with an existing converted tool identity", t.Name)
 			}
-			owners[t.Name] = owner
-			tm.CallNames[NamespacedName{Name: t.Name}] = t.Name
-			tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: t.Name}] = t.Name
+			owners[upstream] = owner
+			tm.CallNames[NamespacedName{Name: t.Name}] = upstream
+			tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: t.Name}] = upstream
 			if t.Kind == ir.ToolFunction {
 				tm.FunctionTools[t.Name] = true
 				directFunctions[t.Name] = true
 			} else if needCustom {
-				tm.CustomTools[t.Name] = true
+				tm.CustomTools[upstream] = true
+				if upstream != t.Name {
+					tm.CustomNames[upstream] = NamespacedName{Name: t.Name}
+				}
 			}
 		}
 	}

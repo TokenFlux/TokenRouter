@@ -866,7 +866,10 @@ func encodeAssistantStageTurn(
 		}
 	}
 
-	wireCalls := make([]wireToolCall, 0, len(keptCalls))
+	var wireCalls []wireToolCall
+	if len(keptCalls) > 0 {
+		wireCalls = make([]wireToolCall, 0, len(keptCalls))
+	}
 	for _, cand := range keptCalls {
 		orderCheck = append(orderCheck, partGroupOrder{origOrder: cand.origOrder, groupRank: 3})
 		rawArgs, err := marshalDeterministic(cand.arguments)
