@@ -804,6 +804,249 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 	})
 }
 
+// TestProtocolLabIRChatUpstreamMatrix exercises Stage 2 Step 3b's merged
+// Chat-upstream conversion path (messages_via_openai_chat and
+// responses_via_openai_chat) with UseIRConversion enabled. All 33 canonical
+// scenarios, usage parity, pre-byte and pre-semantic HTTP 200 SSE failover,
+// mid-stream disconnect block closure, error envelopes, mixed-route replay,
+// summary-less trc1:plain round-trip recovery without Redis, and Cursor
+// input-shaped Chat requests must satisfy gateway protocol laws.
+func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	var targetCombos []labRouteCombo
+	for _, combo := range activeLabRouteCombos() {
+		if combo.slug == "messages_via_openai_chat" || combo.slug == "responses_via_openai_chat" {
+			targetCombos = append(targetCombos, combo)
+		}
+	}
+	require.Len(t, targetCombos, 2)
+
+	for _, combo := range targetCombos {
+		t.Run(combo.slug, func(t *testing.T) {
+			for _, scenario := range protocolLabScenarios {
+				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+					"IR T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
+				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+					"IR T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
+			}
+
+			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+				"IR T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
+
+			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+				"IR T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
+
+			errFmtEntry := runLabErrorFormatCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+				"IR T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
+
+			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false, true)
+			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
+
+			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
+			// Native Anthropic and Responses PrepareNativeReplay land in Stage 2 Step 4;
+			// verify Turn 1 and Turn 2 pass every check except the unstripped trc1: carrier.
+			require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
+			require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
+				"%s T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4", combo.slug)
+		})
+	}
+
+	t.Run("http200_sse_leading_frame_staging_failover", func(t *testing.T) {
+		chatSpec := findLabProviderKind("openai_chat")
+		primarySSE := "data: {\"id\":\"chatcmpl_p1\",\"object\":\"chat.completion.chunk\",\"created\":1760000010,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n" +
+			"data: {\"error\":{\"type\":\"server_error\",\"code\":\"rate_limit_exceeded\",\"message\":\"primary chat overloaded\"}}\n\n"
+		secondarySSE := "data: {\"id\":\"chatcmpl_p2\",\"object\":\"chat.completion.chunk\",\"created\":1760000011,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"chat-fallback-p2-ok\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"id\":\"chatcmpl_p2\",\"object\":\"chat.completion.chunk\",\"created\":1760000011,\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":4,\"total_tokens\":18}}\n\n" +
+			"data: [DONE]\n\n"
+
+		for _, clientIdx := range []int{0, 1} {
+			clientSpec := protocolLabClients[clientIdx]
+			t.Run(clientSpec.slug, func(t *testing.T) {
+				primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "chat_p1_sse_fail", Default: testkit.Reply{Raw: primarySSE}},
+					Validation: chatSpec.validation,
+				})
+				secondaryH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "chat_p2_sse_ok", Default: testkit.Reply{Raw: secondarySSE}},
+					Validation: chatSpec.validation,
+				})
+				p1Srv := httptest.NewServer(primaryH)
+				defer p1Srv.Close()
+				p2Srv := httptest.NewServer(secondaryH)
+				defer p2Srv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers: []labProvider{
+						makeLabProviderSpec(1, 0, p1Srv.URL, chatSpec),
+						makeLabProviderSpec(2, 1, p2Srv.URL, chatSpec),
+					},
+					MaxProviderSwitches: 2,
+					UseIRConversion:     true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				var reqPayload []byte
+				if clientSpec.protocol == protocol.ProtocolAnthropicMessages {
+					reqPayload = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"ping"}]}`)
+				} else {
+					reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"ping"}`)
+				}
+				status, ct, respBytes := sendLabClientRequest(t, gwSrv, clientSpec, reqPayload)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, strings.ToLower(ct), "text/event-stream")
+				require.Contains(t, string(respBytes), "chat-fallback-p2-ok")
+				require.NotContains(t, string(respBytes), "chatcmpl_p1")
+				frames, err := readAllSSEFrames(respBytes)
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateStreamGrammar(clientSpec.protocol, frames, testkit.GrammarOptions{}))
+				logs := lab.UsageLogs()
+				require.Len(t, logs, 1)
+				require.Equal(t, int64(2), logs[0].ProviderID)
+			})
+		}
+	})
+
+	t.Run("two_turn_plain_carrier_roundtrip_without_redis", func(t *testing.T) {
+		chatSpec := findLabProviderKind("openai_chat")
+		turn1SSE := "data: {\"id\":\"chatcmpl_t1\",\"object\":\"chat.completion.chunk\",\"created\":1760000020,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Audit inventory table first.\"},\"finish_reason\":null}]}\n\n" +
+			"data: {\"id\":\"chatcmpl_t1\",\"object\":\"chat.completion.chunk\",\"created\":1760000020,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_inv_1\",\"type\":\"function\",\"function\":{\"name\":\"check_stock\",\"arguments\":\"{\\\"sku\\\":\\\"A1\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+			"data: {\"id\":\"chatcmpl_t1\",\"object\":\"chat.completion.chunk\",\"created\":1760000020,\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":10,\"total_tokens\":30,\"completion_tokens_details\":{\"reasoning_tokens\":5}}}\n\n" +
+			"data: [DONE]\n\n"
+		turn2SSE := "data: {\"id\":\"chatcmpl_t2\",\"object\":\"chat.completion.chunk\",\"created\":1760000021,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Stock confirmed.\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"id\":\"chatcmpl_t2\",\"object\":\"chat.completion.chunk\",\"created\":1760000021,\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":35,\"completion_tokens\":4,\"total_tokens\":39}}\n\n" +
+			"data: [DONE]\n\n"
+
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script: testkit.Script{
+				Name: "plain_carrier_roundtrip",
+				Turns: []testkit.Turn{
+					{Reply: testkit.Reply{Raw: turn1SSE}},
+					{Reply: testkit.Reply{Raw: turn2SSE}},
+				},
+			},
+			Validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"deepseek-thinking"},
+			},
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, chatSpec)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		turn1Req := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high"},"input":[{"type":"message","role":"user","content":"check sku A1"}],"tools":[{"type":"function","name":"check_stock","parameters":{"type":"object","properties":{"sku":{"type":"string"}}}}]}`)
+		status1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], turn1Req)
+		require.Equal(t, http.StatusOK, status1)
+		frames1, err := readAllSSEFrames(resp1)
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, frames1, testkit.GrammarOptions{}))
+
+		// Verify ReasoningContentCache stayed completely untouched on Turn 1.
+		_, cacheErr := lab.Cache.GetReasoningContent(t.Context(), "rs_0")
+		require.ErrorIs(t, cacheErr, session.ErrReasoningContentNotFound)
+
+		turn2Raw, simErr := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+			PrevRequest:              turn1Req,
+			ResponseFrames:           frames1,
+			SynthesizeMissingOutputs: true,
+			FollowUpUserText:         "Finalize order.",
+		})
+		require.NoError(t, simErr)
+		// Strip visible summary text from the replayed reasoning item via typed
+		// projections so Turn 2 relies exclusively on the trc1:plain carrier.
+		// turn2Envelope projects top-level Responses request fields for Turn 2 rewriting.
+		type turn2Envelope struct {
+			Model     string            `json:"model"`     // client model identifier
+			Stream    bool              `json:"stream"`    // streaming toggle
+			Reasoning json.RawMessage   `json:"reasoning"` // preserved reasoning config
+			Tools     json.RawMessage   `json:"tools"`     // preserved tool declarations
+			Input     []json.RawMessage `json:"input"`     // ordered input items
+		}
+		// reasoningItemProbe inspects input items for reasoning carriers.
+		type reasoningItemProbe struct {
+			Type             string `json:"type"`              // item type discriminator
+			ID               string `json:"id,omitempty"`      // item identifier
+			EncryptedContent string `json:"encrypted_content"` // trc1:plain carrier token
+		}
+		// strippedReasoningItem serializes a summary-less reasoning replay item.
+		type strippedReasoningItem struct {
+			Type             string   `json:"type"`              // literal "reasoning"
+			ID               string   `json:"id,omitempty"`      // item identifier
+			Summary          []string `json:"summary"`           // empty summary array
+			EncryptedContent string   `json:"encrypted_content"` // retained trc1:plain carrier
+		}
+		var env turn2Envelope
+		require.NoError(t, json.Unmarshal(turn2Raw, &env))
+		for idx, rawItem := range env.Input {
+			var probe reasoningItemProbe
+			if json.Unmarshal(rawItem, &probe) == nil && probe.Type == "reasoning" {
+				strippedItem, marshalErr := json.Marshal(strippedReasoningItem{
+					Type:             "reasoning",
+					ID:               probe.ID,
+					Summary:          []string{},
+					EncryptedContent: probe.EncryptedContent,
+				})
+				require.NoError(t, marshalErr)
+				env.Input[idx] = strippedItem
+			}
+		}
+		turn2Stripped, err := json.Marshal(env)
+		require.NoError(t, err)
+
+		status2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], turn2Stripped)
+		require.Equal(t, http.StatusOK, status2)
+		require.Empty(t, upH.Violations(), "Turn 2 must pass deepseek-thinking via trc1:plain carrier")
+		require.Contains(t, string(resp2), "Stock confirmed.")
+		require.Len(t, lab.UsageLogs(), 2)
+	})
+
+	t.Run("cursor_input_shaped_chat_completions_via_openai_chat", func(t *testing.T) {
+		chatSpec := findLabProviderKind("openai_chat")
+		replySSE := "data: {\"id\":\"chatcmpl_cur_c\",\"object\":\"chat.completion.chunk\",\"created\":1760000030,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"cursor-raw-chat-ok\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"id\":\"chatcmpl_cur_c\",\"object\":\"chat.completion.chunk\",\"created\":1760000030,\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":3,\"total_tokens\":13}}\n\n" +
+			"data: [DONE]\n\n"
+
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "cursor_raw_chat", Default: testkit.Reply{Raw: replySSE}},
+			Validation: chatSpec.validation,
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, chatSpec)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status, ct, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[2],
+			[]byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"input":[{"type":"message","role":"user","content":"hello from cursor"}]}`),
+		)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, strings.ToLower(ct), "text/event-stream")
+		require.Empty(t, upH.Violations())
+		require.Contains(t, string(respBytes), "cursor-raw-chat-ok")
+		frames, err := readAllSSEFrames(respBytes)
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, frames, testkit.GrammarOptions{}))
+		require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, frames, lab.UsageLogs()))
+	})
+}
+
 // activeLabRouteCombos enumerates the 16 supported (client protocol x provider kind)
 // route pairs across protocolLabClients and protocolLabProviders in deterministic
 // order. Gemini GenerateContent clients pair only with Gemini upstreams because

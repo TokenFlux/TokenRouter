@@ -748,6 +748,40 @@ func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
 	}
 }
 
+// TestClientLabIRChatUpstreamScenarios runs real Codex CLI, Claude Code
+// (--bare and default), and pi (Responses and Messages) CLI subprocesses
+// against the OpenAI Chat Completions upstream family with UseIRConversion
+// enabled when TOKENROUTER_CLIENTLAB=1 is set. Every Chat-upstream conversion
+// cell must pass with zero gateway 5xx responses and exact usage settlement parity.
+func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Chat client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted IR Chat T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	for _, route := range buildClientLabRoutes() {
+		if route.isNative || route.provider.kind != "openai_chat" {
+			continue
+		}
+		for _, scenario := range clientLabScenarios {
+			cellName := route.slug + "/" + scenario
+			t.Run(cellName, func(t *testing.T) {
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					"IR Chat T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
+			})
+		}
+	}
+}
+
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
 // a supported clientLabMode constant. Empty inputs default to
 // clientLabModeScripted, while unrecognized mode names return a descriptive error.

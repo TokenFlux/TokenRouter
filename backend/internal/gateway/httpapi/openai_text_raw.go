@@ -38,8 +38,9 @@ func (s *OpenAITextExecutor) RawChat(
 }
 
 // MessagesViaRawChat converts Messages input for a selected Chat endpoint and
-// returns Anthropic output. A fresh adapter keeps this call's provider and TLS
-// selection; the runner owns upstream cleanup, and result observations can
+// returns Anthropic output, routing through newConvertedRawChatAdapter when
+// UseIRConversion is enabled. A fresh adapter keeps this call's provider and
+// TLS selection; the runner owns upstream cleanup, and result observations can
 // accompany an error.
 func (s *OpenAITextExecutor) MessagesViaRawChat(
 	ctx context.Context,
@@ -49,17 +50,20 @@ func (s *OpenAITextExecutor) MessagesViaRawChat(
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
-	adapter := &openAIRawFallbackAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}, kind: openaiexecution.NativeMessages}
-	result, err := openaiexecution.MessagesViaRawChat(ctx, body, defaultMappedModel, adapter)
+	var ports openaiexecution.RawFallbackPorts = &openAIRawFallbackAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}, kind: openaiexecution.NativeMessages}
+	if s != nil && s.UseIRConversion {
+		ports = s.newConvertedRawChatAdapter(c, provider, openaiexecution.NativeMessages, tlsRouterMatch)
+	}
+	result, err := openaiexecution.MessagesViaRawChat(ctx, body, defaultMappedModel, ports)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err
 }
 
 // ResponsesViaRawChat converts Responses input for a selected Chat-only
-// upstream route. Its fresh adapter uses Responses error output and shared
-// reasoning history; callers retain c during synchronous output and inspect
-// the returned result alongside its error.
+// upstream route, selecting newConvertedRawChatAdapter when UseIRConversion is
+// enabled and legacy shared reasoning history otherwise. Callers retain c
+// during synchronous output and inspect the returned result alongside its error.
 func (s *OpenAITextExecutor) ResponsesViaRawChat(
 	ctx context.Context,
 	c *gin.Context,
@@ -67,8 +71,11 @@ func (s *OpenAITextExecutor) ResponsesViaRawChat(
 	body []byte,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
-	adapter := &openAIRawFallbackAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}, kind: openaiexecution.NativeResponses}
-	result, err := openaiexecution.ResponsesViaRawChat(ctx, body, adapter)
+	var ports openaiexecution.RawFallbackPorts = &openAIRawFallbackAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}, kind: openaiexecution.NativeResponses}
+	if s != nil && s.UseIRConversion {
+		ports = s.newConvertedRawChatAdapter(c, provider, openaiexecution.NativeResponses, tlsRouterMatch)
+	}
+	result, err := openaiexecution.ResponsesViaRawChat(ctx, body, ports)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err

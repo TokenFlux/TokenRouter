@@ -13,6 +13,7 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -47,6 +48,11 @@ import (
 // preparation. Reader observations are converted back to Result even when
 // accompanied by an error, leaving completion eligibility to the caller.
 func MessagesViaRawChat(ctx context.Context, body []byte, defaultMappedModel string, p RawFallbackPorts) (*Result, error) {
+	if carrier, ok := p.(ConvertedRawChatCarrier); ok {
+		if irPorts, enabled := carrier.IRConvertedRawChatPorts(); enabled {
+			return RunConvertedRawChat(ctx, protocol.ProtocolAnthropicMessages, body, defaultMappedModel, irPorts)
+		}
+	}
 	profile := p.Profile()
 	startTime := time.Now()
 
@@ -176,6 +182,11 @@ func MessagesViaRawChat(ctx context.Context, body []byte, defaultMappedModel str
 // runner closes the response after processing and returns any converted
 // observations beside their reader error.
 func ResponsesViaRawChat(ctx context.Context, body []byte, p RawFallbackPorts) (*Result, error) {
+	if carrier, ok := p.(ConvertedRawChatCarrier); ok {
+		if irPorts, enabled := carrier.IRConvertedRawChatPorts(); enabled {
+			return RunConvertedRawChat(ctx, protocol.ProtocolOpenAIResponses, body, "", irPorts)
+		}
+	}
 	profile := p.Profile()
 	startTime := time.Now()
 

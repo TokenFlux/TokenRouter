@@ -25,11 +25,11 @@ import (
 )
 
 // openai_response_converted_output.go binds merged IR Responses readers
-// (ReadConvertedStreaming and ReadConvertedBuffered) to HTTP failure policy,
-// untimed terminal SSE error delivery, and request-local telemetry.
-// Converted Responses streams can commit HTTP 200 text/event-stream via
-// waiting keepalive heartbeats before upstream semantic tokens arrive, or fail
-// mid-stream after client blocks open.
+// (ReadConvertedStreaming and ReadConvertedBuffered) and shared converted
+// stream failure classification to HTTP failure policy, untimed terminal SSE
+// error delivery, and request-local telemetry. Converted streams can commit
+// HTTP 200 text/event-stream via waiting keepalive heartbeats before upstream
+// semantic tokens arrive, or fail mid-stream after client blocks open.
 //
 // ConvertedOptions routes pre-output errors through client-protocol JSON or
 // untimed terminal SSE writers (emitting synthetic response.failed on Responses
@@ -38,10 +38,12 @@ import (
 // emitLocalTerminalSSE so gateway errors never record upstream TTFT or trigger
 // duplicate fallback error envelopes.
 
-// convertedStreamFailure classifies a Responses stream failure event for any
-// inbound client protocol by combining provider health policy with event-level
-// failover predicates. Provider switching is permitted only before client
-// content starts so partial downstream streams never interleave two providers.
+// convertedStreamFailure classifies a converted Responses or Chat stream
+// failure event for any inbound client protocol by combining provider health
+// policy with event-level failover predicates. Provider switching is permitted
+// only before client content starts so partial downstream streams never
+// interleave two providers, and nil providers default error-rule matching to
+// the OpenAI platform.
 //
 // Once failover is declined or output has begun, Ops records the sanitized
 // failure and custom error presentation rules apply unless health policy
@@ -85,8 +87,12 @@ func (p *OpenAIResponseOutput) convertedStreamFailure(
 		errStatus, errMsg = http.StatusInternalServerError, "Upstream gateway error"
 	}
 	errCode := strings.TrimSpace(upstream.ExtractErrorCode(payloadBytes))
+	platform := capability.PlatformOpenAI
+	if provider != nil {
+		platform = provider.Record.Platform
+	}
 	if status, ruleType, ruleMsg, matched := ApplyOpenAIStreamFailedErrorRule(
-		c, provider.Record.Platform, payloadBytes, message,
+		c, platform, payloadBytes, message,
 	); matched && !policyGeneric {
 		if ruleMsg == "" {
 			ruleMsg = errMsg
