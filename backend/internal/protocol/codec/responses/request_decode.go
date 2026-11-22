@@ -1465,6 +1465,8 @@ func decodeToolSearchArguments(raw jsontext.Value, path string) (string, error) 
 		return "", nil
 	}
 	if trimmed[0] == '"' {
+		// Unpack stringified JSON objects sent by compatible clients while rejecting
+		// JSON string scalars that cannot round-trip as inline object arguments.
 		var s string
 		if err := unmarshalJSONValue(trimmed, &s); err != nil {
 			return "", fmt.Errorf("decode %s: %w", path, err)

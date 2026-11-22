@@ -799,8 +799,9 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 }
 
 // decodeMediaRequestBlock parses an Anthropic "image" or "document" block whose
-// source.type is "base64", "url", or "file". Document blocks using Anthropic
-// plaintext or custom content sources fall back to OpaqueItem when allowOpaqueFallback is true.
+// source.type is "base64", "url", or "file" and trims surrounding whitespace
+// from base64 media_type labels. Document blocks using Anthropic plaintext or
+// custom content sources fall back to OpaqueItem when allowOpaqueFallback is true.
 func decodeMediaRequestBlock(trimmed []byte, modality ir.MediaType, allowOpaqueFallback bool) (ir.Part, bool, error) {
 	var mb wireMediaBlock
 	if err := unmarshalJSONObject(trimmed, &mb); err != nil {
@@ -818,6 +819,9 @@ func decodeMediaRequestBlock(trimmed []byte, modality ir.MediaType, allowOpaqueF
 	media.Type = modality
 	switch mb.Source.Type {
 	case "base64":
+		// Trim surrounding whitespace from base64 media_type on decode because
+		// serializeMessagesMediaBlock trims MIME strings without recording a Loss,
+		// keeping decoded Media.MIME symmetric across Law Q2 round trips.
 		mime := strings.TrimSpace(mb.Source.MediaType)
 		if mime == "" {
 			return ir.Part{}, false, fmt.Errorf("%s base64 source requires non-empty media_type", modality)

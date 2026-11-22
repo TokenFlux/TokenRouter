@@ -22,18 +22,25 @@ import (
 // conversion across exchange.go, stream.go, registry.go, dialect.go,
 // tools_lower.go, tools_raise.go, tools_map.go, carriers.go, markers.go, and
 // output_meaning.go against the legacy protocol/bridge pipeline on all six
-// Stage 1 routes.
+// Stage 1 text routes. Each benchmark constructs deterministic wire payloads
+// once during setup and compares per-operation latency, byte throughput, and
+// heap allocations.
 //
-// Each route compares a 2 MiB multi-turn client request body and a 5,000-frame
-// upstream SSE stream carrying reasoning deltas, visible text deltas,
-// fragmented tool-call arguments, and terminal usage so latency and memory
-// allocations can be verified against the Stage 1 2x acceptance ceiling.
+// Request benchmarks convert 2 MiB multi-turn client payloads containing system
+// prompts, tool schemas, continuity carriers, and paired tool calls, while
+// streaming benchmarks convert 5,000-frame upstream SSE streams carrying
+// reasoning deltas, visible text deltas, fragmented tool arguments, and
+// terminal usage. TestBenchmarkPayloadsValid runs during normal unit tests so
+// payload sizes, frame counts, and strict protocol rules stay verified outside
+// benchmark runs.
 
 const (
-	// benchMinRequestBytes and benchStreamFrameCount define the section 6.2.4
-	// payload sizes for request and streaming conversion benchmarks.
-	benchMinRequestBytes  = 2 * 1024 * 1024 // minimum 2 MiB serialized client request payload
-	benchStreamFrameCount = 5000            // exact upstream SSE frame count per stream benchmark
+	// benchMinRequestBytes, benchSerializationMarginBytes, and benchStreamFrameCount
+	// govern payload sizing for the Stage 1 2 MiB request and 5,000-frame
+	// streaming conversion benchmarks.
+	benchMinRequestBytes          = 2 * 1024 * 1024 // minimum 2 MiB serialized client request payload
+	benchSerializationMarginBytes = 65536           // extra turn target keeping marshaled JSON comfortably above 2 MiB
+	benchStreamFrameCount         = 5000            // exact upstream SSE frame count per stream benchmark
 )
 
 // benchRouteAssets caches the prebuilt 2 MiB client request, 5,000-frame raw
@@ -47,9 +54,10 @@ type benchRouteAssets struct {
 	includeUsage bool                              // whether Chat client stream includes terminal usage
 }
 
-// TestBenchmarkPayloadsValid verifies that the 2 MiB request builders and
-// 5,000-frame stream builders satisfy exact size and frame-count targets and
-// convert cleanly through both convert and legacy bridge on all six routes.
+// TestBenchmarkPayloadsValid builds the 2 MiB request payloads and 5,000-frame
+// upstream SSE streams across all six Stage 1 text conversion routes. Every
+// payload must meet its size or frame-count target, convert without error on
+// both engines, and pass strict target request and stream grammar validators.
 func TestBenchmarkPayloadsValid(t *testing.T) {
 	assets := buildAllBenchRouteAssets(t)
 	require.Len(t, assets, len(stage1Routes))
@@ -93,9 +101,10 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 	}
 }
 
-// BenchmarkRequestConversion2MB compares latency, throughput, and heap
-// allocations between convert.Exchange and legacy protocol/bridge across all
-// six Stage 1 routes using 2 MiB multi-turn client request bodies.
+// BenchmarkRequestConversion2MB drives 2 MiB multi-turn client request payloads
+// through convert.Exchange and legacy protocol/bridge across all six Stage 1
+// text routes. Each sub-benchmark reports per-operation latency, byte
+// throughput, and heap allocations against the Stage 1 2x acceptance ceiling.
 func BenchmarkRequestConversion2MB(b *testing.B) {
 	assets := buildAllBenchRouteAssets(b)
 
@@ -126,9 +135,12 @@ func BenchmarkRequestConversion2MB(b *testing.B) {
 	}
 }
 
-// BenchmarkStreamConversion5000Frames compares latency and heap allocations
-// between convert.Stream and legacy protocol/bridge streaming state machines
-// across all six Stage 1 routes over 5,000-frame upstream SSE streams.
+// BenchmarkStreamConversion5000Frames streams 5,000-frame upstream SSE payloads
+// containing reasoning, text, and fragmented tool-call deltas through
+// convert.Stream and legacy protocol/bridge state machines. Each sub-benchmark
+// measures end-to-end frame scanning, conversion, semantic classification, and
+// SSE wire serialization while resetting per-iteration response losses on the
+// shared Exchange.
 func BenchmarkStreamConversion5000Frames(b *testing.B) {
 	assets := buildAllBenchRouteAssets(b)
 
@@ -141,6 +153,8 @@ func BenchmarkStreamConversion5000Frames(b *testing.B) {
 		if err != nil {
 			b.Fatalf("NewExchange setup failed for %s: %v", item.spec.slug, err)
 		}
+		ex.ensureUpstreamPrepared()
+		reqLossLen := len(ex.recordedLosses)
 
 		b.Run(item.spec.slug+"/new", func(b *testing.B) {
 			b.SetBytes(int64(len(item.rawStreamSSE)))
@@ -151,6 +165,9 @@ func BenchmarkStreamConversion5000Frames(b *testing.B) {
 				if runErr != nil || len(out) == 0 {
 					b.Fatalf("new stream conversion failed on %s: %v", item.spec.slug, runErr)
 				}
+				// Truncate response-side losses appended by stream.Close back to the
+				// request-preparation prefix so repeated iterations never grow recordedLosses.
+				ex.recordedLosses = ex.recordedLosses[:reqLossLen]
 			}
 		})
 
@@ -174,8 +191,10 @@ func BenchmarkStreamConversion5000Frames(b *testing.B) {
 	}
 }
 
-// runNewRequestConversion executes one full client-to-upstream request
-// conversion through NewExchange and UpstreamRequest.
+// runNewRequestConversion executes one complete client-to-upstream request
+// conversion through NewExchange and UpstreamRequest for spec. Malformed client
+// JSON payloads or unsupported target dialect settings return an error without
+// partial wire output.
 func runNewRequestConversion(spec routeSpec, clientBody []byte) ([]byte, error) {
 	ex, err := NewExchange(clientBody, Options{
 		Route:       spec.route,
@@ -190,6 +209,8 @@ func runNewRequestConversion(spec routeSpec, clientBody []byte) ([]byte, error) 
 
 // runNewStreamConversion scans rawStreamSSE with sse.NewReader, converts every
 // frame through ex.Stream, and serializes outgoing client SSE wire bytes.
+// Scanner read errors, malformed upstream event frames, or stream finalization
+// errors abort conversion immediately.
 func runNewStreamConversion(ex *Exchange, rawStreamSSE []byte) ([]byte, error) {
 	stream := ex.Stream()
 	rd := sse.NewReader(bytes.NewReader(rawStreamSSE))
@@ -220,6 +241,8 @@ func runNewStreamConversion(ex *Exchange, rawStreamSSE []byte) ([]byte, error) {
 // runLegacyStreamConversion scans rawStreamSSE with sse.NewReader, drives the
 // matching legacy protocol/bridge stream converter, classifies output frames
 // via bridge.CompatOutputMeaning, and appends serialized client SSE bytes.
+// Malformed upstream event frames are skipped in place to match legacy
+// production stream readers, whereas scanner errors return an error.
 func runLegacyStreamConversion(
 	slug string,
 	clientMdl string,
@@ -232,6 +255,10 @@ func runLegacyStreamConversion(
 	rd := sse.NewReader(bytes.NewReader(rawStreamSSE))
 	out := make([]byte, 0, len(rawStreamSSE))
 
+	// Suppress CompatOutputMeaning, json.Unmarshal, json.Marshal, and RestoreEvent
+	// errors across the per-route loops below because legacy upstream stream
+	// readers skip malformed SSE frames in place and treat unparseable output
+	// probes as non-semantic frames rather than aborting the stream.
 	appendFrame := func(f sse.Frame) {
 		start := len(out)
 		out = sse.Append(out, f)
@@ -471,7 +498,8 @@ func runLegacyStreamConversion(
 }
 
 // buildAllBenchRouteAssets constructs deterministic 2 MiB client request bodies
-// and 5,000-frame upstream SSE streams for all six Stage 1 routes.
+// and 5,000-frame upstream SSE streams for all six Stage 1 routes. Any fixture
+// marshaling or legacy tool-mapping setup failure aborts tb immediately.
 func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 	tb.Helper()
 
@@ -481,15 +509,14 @@ func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 		protocol.ProtocolOpenAIChatCompletions: buildBenchChatRequest2MB(tb),
 	}
 	streamByProto := map[protocol.ProtocolID][]byte{
-		protocol.ProtocolAnthropicMessages:     buildBenchMessagesStream5000(),
-		protocol.ProtocolOpenAIResponses:       buildBenchResponsesStream5000(),
-		protocol.ProtocolOpenAIChatCompletions: buildBenchChatStream5000(),
+		protocol.ProtocolAnthropicMessages:     buildBenchMessagesStream5000(tb),
+		protocol.ProtocolOpenAIResponses:       buildBenchResponsesStream5000(tb),
+		protocol.ProtocolOpenAIChatCompletions: buildBenchChatStream5000(tb),
 	}
 
 	out := make([]benchRouteAssets, 0, len(stage1Routes))
 	for _, spec := range stage1Routes {
-		includeUsage := spec.route.Client == protocol.ProtocolOpenAIChatCompletions
-		streamReq := buildStreamInitRequest(spec.route.Client, includeUsage)
+		streamReq := buildStreamInitRequest(spec.route.Client)
 		_, mapping, _, err := legacyConvertRequest(spec.slug, streamReq)
 		if err != nil {
 			tb.Fatalf("legacyConvertRequest(%s) setup failed: %v", spec.slug, err)
@@ -500,31 +527,30 @@ func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 			rawStreamSSE: streamByProto[spec.route.Upstream],
 			streamReq:    streamReq,
 			legMapping:   mapping,
-			includeUsage: includeUsage,
+			includeUsage: spec.route.Client == protocol.ProtocolOpenAIChatCompletions,
 		})
 	}
 	return out
 }
 
 // buildStreamInitRequest returns a compact client request declaring lookup_doc
-// so both convert.Exchange and legacy stream converters share identical context.
-func buildStreamInitRequest(proto protocol.ProtocolID, includeUsage bool) []byte {
+// for proto, enabling stream_options.include_usage on Chat Completions so both
+// convert.Exchange and legacy stream converters share identical request context.
+func buildStreamInitRequest(proto protocol.ProtocolID) []byte {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:
 		return []byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"stream":true,"tools":[{"name":"lookup_doc","description":"Read a documentation chunk","input_schema":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}},"required":["items"],"additionalProperties":false}}],"messages":[{"role":"user","content":"Summarize the architecture modules."}]}`)
 	case protocol.ProtocolOpenAIResponses:
 		return []byte(`{"model":"gpt-5","stream":true,"tools":[{"type":"function","name":"lookup_doc","description":"Read a documentation chunk","parameters":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}},"required":["items"],"additionalProperties":false}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarize the architecture modules."}]}]}`)
 	default:
-		if includeUsage {
-			return []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup_doc","description":"Read a documentation chunk","parameters":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}},"required":["items"],"additionalProperties":false}}}],"messages":[{"role":"user","content":"Summarize the architecture modules."}]}`)
-		}
-		return []byte(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Summarize the architecture modules."}]}`)
+		return []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup_doc","description":"Read a documentation chunk","parameters":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}},"required":["items"],"additionalProperties":false}}}],"messages":[{"role":"user","content":"Summarize the architecture modules."}]}`)
 	}
 }
 
 // buildBenchMessagesRequest2MB constructs an Anthropic Messages JSON request of
 // at least 2 MiB containing system blocks, tool schemas, thinking carriers, and
-// paired tool_use/tool_result multi-turn history.
+// paired tool_use/tool_result multi-turn history. Serialization or carrier
+// formatting failures abort tb immediately.
 func buildBenchMessagesRequest2MB(tb testing.TB) []byte {
 	tb.Helper()
 	carrier, err := ir.FormatCarrier(ir.Carrier{
@@ -542,7 +568,8 @@ func buildBenchMessagesRequest2MB(tb testing.TB) []byte {
 	var messages []map[string]any
 	sizeEst := 0
 	turn := 0
-	for sizeEst < benchMinRequestBytes+65536 {
+	// Pad estimated turn bytes by 64 KiB so marshaled JSON always exceeds 2 MiB.
+	for sizeEst < benchMinRequestBytes+benchSerializationMarginBytes {
 		turn++
 		callID := fmt.Sprintf("toolu_bench_%04d", turn)
 		uText := fmt.Sprintf("Turn %d context:\n%s", turn, userChunk)
@@ -634,7 +661,8 @@ func buildBenchMessagesRequest2MB(tb testing.TB) []byte {
 
 // buildBenchResponsesRequest2MB constructs an OpenAI Responses JSON request of
 // at least 2 MiB containing instructions, function and custom tools, reasoning
-// carriers, and paired function_call/function_call_output items.
+// carriers, and paired function_call/function_call_output items. Serialization
+// or carrier formatting failures abort tb immediately.
 func buildBenchResponsesRequest2MB(tb testing.TB) []byte {
 	tb.Helper()
 	carrier, err := ir.FormatCarrier(ir.Carrier{
@@ -652,7 +680,8 @@ func buildBenchResponsesRequest2MB(tb testing.TB) []byte {
 	var input []map[string]any
 	sizeEst := 0
 	turn := 0
-	for sizeEst < benchMinRequestBytes+65536 {
+	// Pad estimated turn bytes by 64 KiB so marshaled JSON always exceeds 2 MiB.
+	for sizeEst < benchMinRequestBytes+benchSerializationMarginBytes {
 		turn++
 		callID := fmt.Sprintf("call_bench_%04d", turn)
 		uText := fmt.Sprintf("Turn %d prompt:\n%s", turn, userChunk)
@@ -744,7 +773,8 @@ func buildBenchResponsesRequest2MB(tb testing.TB) []byte {
 
 // buildBenchChatRequest2MB constructs an OpenAI Chat Completions JSON request
 // of at least 2 MiB containing system prompt, function tools, assistant
-// reasoning_content on tool turns, and paired tool messages.
+// reasoning_content on tool turns, and paired tool messages. Serialization
+// failures abort tb immediately.
 func buildBenchChatRequest2MB(tb testing.TB) []byte {
 	tb.Helper()
 
@@ -761,7 +791,8 @@ func buildBenchChatRequest2MB(tb testing.TB) []byte {
 
 	sizeEst := 0
 	turn := 0
-	for sizeEst < benchMinRequestBytes+65536 {
+	// Pad estimated turn bytes by 64 KiB so marshaled JSON always exceeds 2 MiB.
+	for sizeEst < benchMinRequestBytes+benchSerializationMarginBytes {
 		turn++
 		callID := fmt.Sprintf("call_chat_bench_%04d", turn)
 		uText := fmt.Sprintf("Turn %d input:\n%s", turn, userChunk)
@@ -839,8 +870,10 @@ func buildBenchChatRequest2MB(tb testing.TB) []byte {
 
 // buildBenchMessagesStream5000 builds an Anthropic Messages upstream SSE stream
 // with exactly 5,000 frames (1 message_start + 999 thinking block frames +
-// 3,000 text block frames + 998 tool_use block frames + 1 message_delta + 1 message_stop).
-func buildBenchMessagesStream5000() []byte {
+// 3,000 text block frames + 998 tool_use block frames + 1 message_delta + 1
+// message_stop). Fragment quoting failures abort tb immediately.
+func buildBenchMessagesStream5000(tb testing.TB) []byte {
+	tb.Helper()
 	var out []byte
 	emit := func(event, data string) {
 		out = sse.Append(out, sse.Frame{Event: event, Data: []byte(data)})
@@ -867,7 +900,10 @@ func buildBenchMessagesStream5000() []byte {
 	emit("content_block_start", `{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_bench_stream_1","name":"lookup_doc","input":{}}}`)
 	frags := buildFragmentedItemsJSON(996)
 	for _, frag := range frags {
-		quoted, _ := json.Marshal(frag)
+		quoted, err := json.Marshal(frag)
+		if err != nil {
+			tb.Fatalf("marshal messages tool fragment: %v", err)
+		}
 		emit("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":%s}}`, quoted))
 	}
 	emit("content_block_stop", `{"type":"content_block_stop","index":2}`)
@@ -878,15 +914,20 @@ func buildBenchMessagesStream5000() []byte {
 }
 
 // buildBenchResponsesStream5000 builds an OpenAI Responses upstream SSE stream
-// with exactly 5,000 frames (2 lifecycle + 1,000 reasoning + 3,000 message text +
-// 997 function_call + 1 response.completed).
-func buildBenchResponsesStream5000() []byte {
+// with exactly 5,000 frames (2 lifecycle + 1,000 reasoning + 3,000 message text
+// + 997 function_call + 1 response.completed). Event marshaling failures abort
+// tb immediately.
+func buildBenchResponsesStream5000(tb testing.TB) []byte {
+	tb.Helper()
 	var out []byte
 	seq := 0
 	emit := func(event string, payload map[string]any) {
 		payload["sequence_number"] = seq
 		seq++
-		raw, _ := json.Marshal(payload)
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			tb.Fatalf("marshal responses stream event %s: %v", event, err)
+		}
 		out = sse.Append(out, sse.Frame{Event: event, Data: raw})
 	}
 
@@ -1060,9 +1101,11 @@ func buildBenchResponsesStream5000() []byte {
 }
 
 // buildBenchChatStream5000 builds an OpenAI Chat Completions upstream SSE
-// stream with exactly 5,000 frames (1,000 reasoning chunks + 3,000 text chunks +
-// 997 tool_call chunks + 1 finish chunk + 1 usage chunk + 1 [DONE]).
-func buildBenchChatStream5000() []byte {
+// stream with exactly 5,000 frames (1,000 reasoning chunks + 3,000 text chunks
+// + 997 tool_call chunks + 1 finish chunk + 1 usage chunk + 1 [DONE]). Fragment
+// quoting failures abort tb immediately.
+func buildBenchChatStream5000(tb testing.TB) []byte {
+	tb.Helper()
 	var out []byte
 	emitData := func(data string) {
 		out = sse.Append(out, sse.Frame{Data: []byte(data)})
@@ -1083,7 +1126,10 @@ func buildBenchChatStream5000() []byte {
 	// Frames 4,002..4,997: 996 argument fragments.
 	frags := buildFragmentedItemsJSON(996)
 	for _, frag := range frags {
-		quoted, _ := json.Marshal(frag)
+		quoted, err := json.Marshal(frag)
+		if err != nil {
+			tb.Fatalf("marshal chat tool fragment: %v", err)
+		}
 		emitData(fmt.Sprintf(`{"id":"chatcmpl_bench_5000","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":%s}}]},"finish_reason":null}]}`, quoted))
 	}
 	// Frame 4,998: finish_reason chunk.
@@ -1096,7 +1142,7 @@ func buildBenchChatStream5000() []byte {
 }
 
 // buildFragmentedItemsJSON splits a valid {"items":[...]} JSON object into
-// exactly n non-empty fragments.
+// exactly n non-empty string fragments for streaming tool-argument deltas.
 func buildFragmentedItemsJSON(n int) []string {
 	frags := make([]string, 0, n)
 	frags = append(frags, `{"items":[`)
@@ -1112,7 +1158,7 @@ func buildFragmentedItemsJSON(n int) []string {
 	return frags
 }
 
-// countRawSSEFrames counts frames scanned by sse.NewReader from rawSSE.
+// countRawSSEFrames counts non-empty SSE frames scanned by sse.NewReader from rawSSE.
 func countRawSSEFrames(rawSSE []byte) int {
 	rd := sse.NewReader(bytes.NewReader(rawSSE))
 	n := 0
@@ -1122,7 +1168,8 @@ func countRawSSEFrames(rawSSE []byte) int {
 	return n
 }
 
-// parseFramesForValidation parses rawSSE into a slice of sse.Frame for grammar validation.
+// parseFramesForValidation parses rawSSE into a slice of sse.Frame values for
+// stream grammar checks. Any scanner error fails tb immediately.
 func parseFramesForValidation(tb testing.TB, rawSSE []byte) []sse.Frame {
 	tb.Helper()
 	rd := sse.NewReader(bytes.NewReader(rawSSE))

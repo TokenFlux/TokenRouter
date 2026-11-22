@@ -498,6 +498,10 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		return out, nil
 
 	case "tool_search_call":
+		initArgs, _, err := decodeResponseFunctionArgs(item.RawArguments, fmt.Sprintf("output[%d].arguments", outIdx))
+		if err != nil {
+			return nil, err
+		}
 		if slot.seqKey < 0 {
 			slot.seqKey = d.allocSeqKey()
 		}
@@ -508,6 +512,9 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		}
 		slot.itemExtra = toExtra(unk)
 		out = append(out, d.ensureItemSlotStarted(slot)...)
+		if initArgs != "" {
+			_, _ = slot.emittedBuf.WriteString(initArgs)
+		}
 		return out, nil
 
 	default:
@@ -1164,7 +1171,13 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 	}
 }
 
-// completeCallSlot validates and closes a function_call, custom_tool_call, or tool_search_call slot.
+// completeCallSlot validates and closes a function_call, custom_tool_call, or
+// tool_search_call slot upon receiving response.output_item.done. Unsent
+// function argument suffixes flush as a trailing EventPartDelta, empty final
+// arguments fall back to previously streamed fragments, and non-JSON
+// function_call arguments or non-object tool_search_call arguments mark
+// Call.Incomplete and record d.invalidToolArgsErr for terminal EventError
+// reporting instead of returning an immediate decode error.
 func (d *StreamDecoder) completeCallSlot(
 	outIdx int,
 	effType string,
@@ -1243,6 +1256,9 @@ func (d *StreamDecoder) completeCallSlot(
 		endPart.Call.Arguments = finalArgs
 	}
 
+	// Defer invalid JSON argument failures to d.invalidToolArgsErr while still
+	// closing the open slot as Incomplete so Sequencer satisfies ValidateStream
+	// part-closure invariants before emitting the terminal EventError.
 	invalidArgs := false
 	switch slot.itemType {
 	case "tool_search_call":
@@ -1255,7 +1271,7 @@ func (d *StreamDecoder) completeCallSlot(
 		d.invalidToolArgsErr = &ir.StreamError{
 			Type:    "invalid_response_error",
 			Code:    "invalid_tool_arguments",
-			Message: fmt.Sprintf("upstream %s arguments are not valid single-value JSON", slot.itemType),
+			Message: invalidToolArgsMessage(slot.itemType),
 		}
 	} else {
 		endPart.Call.Incomplete = false
@@ -1386,7 +1402,8 @@ func (d *StreamDecoder) finishWithError(se *ir.StreamError) []ir.Event {
 // closeDanglingSlots closes any open content or item slots in arrival order so
 // ir.Sequencer flushes every started slot before a terminal event arrives.
 // Abnormal terminations mark unfinished tool calls Incomplete, whereas normal
-// completions validate non-custom JSON arguments and normalize empty tool_search_call payloads.
+// completions require single-value JSON function_call arguments and JSON object
+// tool_search_call arguments, recording d.invalidToolArgsErr on violations.
 func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 	var out []ir.Event
 	for _, outIdx := range d.itemOrder {
@@ -1449,6 +1466,9 @@ func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 		case "function_call", "custom_tool_call", "tool_search_call":
 			args := slot.emittedBuf.String()
 			incomplete := abnormal
+			// Record malformed argument payloads on d.invalidToolArgsErr while closing
+			// the dangling slot as Incomplete so Sequencer closes all open parts before
+			// emitting the terminal EventError.
 			invalidArgs := false
 			switch slot.itemType {
 			case "tool_search_call":
@@ -1461,7 +1481,7 @@ func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 				d.invalidToolArgsErr = &ir.StreamError{
 					Type:    "invalid_response_error",
 					Code:    "invalid_tool_arguments",
-					Message: fmt.Sprintf("upstream %s arguments are not valid single-value JSON", slot.itemType),
+					Message: invalidToolArgsMessage(slot.itemType),
 				}
 			}
 			toolKind := ir.ToolFunction
@@ -1517,6 +1537,16 @@ func (s *streamOutputItemSlot) PartKind() ir.PartKind {
 		return ir.PartReasoning
 	}
 	return ir.PartToolCall
+}
+
+// invalidToolArgsMessage formats the StreamError message for malformed tool
+// arguments on itemType. Client search items report the JSON object constraint,
+// while function calls report single-value JSON validation failure.
+func invalidToolArgsMessage(itemType string) string {
+	if itemType == "tool_search_call" {
+		return "upstream tool_search_call arguments must be a valid JSON object"
+	}
+	return fmt.Sprintf("upstream %s arguments are not valid single-value JSON", itemType)
 }
 
 // derefIndex returns the integer index stored at *p when non-nil. Absent JSON

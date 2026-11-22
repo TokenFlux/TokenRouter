@@ -553,6 +553,7 @@ func isValidSingleJSON(raw []byte) bool {
 
 // isValidSingleJSONObject reports whether raw encodes one syntactically valid
 // JSON object beginning with '{' and containing no duplicate object keys.
+// Blank payloads, non-object JSON values, and trailing tokens return false.
 func isValidSingleJSONObject(raw []byte) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && trimmed[0] == '{' && isValidSingleJSON(trimmed)

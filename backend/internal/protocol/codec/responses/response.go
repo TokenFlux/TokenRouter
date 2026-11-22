@@ -528,9 +528,9 @@ func decodeResponseCustomCallOutput(item wireResponseOutputItem, path string) (i
 }
 
 // decodeResponseToolSearchCallOutput converts a response tool_search_call item
-// into an ir.PartToolCall. Absent, null, or blank arguments normalize to "{}"
-// when validJSON holds, whereas non-object or truncated JSON payloads return an
-// error under requireValidJSON.
+// into an ir.PartToolCall. Absent, null, or blank arguments normalize to "{}",
+// while non-object or truncated JSON payloads return an error when
+// requireValidJSON is true or mark Call.Incomplete when false.
 func decodeResponseToolSearchCallOutput(item wireResponseOutputItem, requireValidJSON bool, path string) (ir.Part, error) {
 	unk := cloneValueMap(item.Unknown)
 	if item.Execution != "" && item.Execution != "client" {
@@ -791,7 +791,8 @@ func buildCompletedReasoningOutputJSON(itemID string, p ir.Part, path string, lo
 
 // buildCompletedToolCallOutputJSON serializes a completed function_call,
 // custom_tool_call, or tool_search_call output item for buffered and SSE responses.
-// Blank completed function or tool_search arguments normalize to "{}" on the wire.
+// Blank completed function arguments and blank or non-object tool_search_call
+// arguments fall back to "{}" on the wire.
 func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
@@ -831,6 +832,8 @@ func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path str
 			}
 			delete(cUnk, "execution")
 		}
+		// Fall back to "{}" when tool_search_call arguments are blank or incomplete
+		// non-objects so wireResponseToolSearchCallWrite always emits a JSON object.
 		argsRaw := jsontext.Value("{}")
 		if trimmed := strings.TrimSpace(call.Arguments); trimmed != "" && isValidSingleJSONObject([]byte(trimmed)) {
 			argsRaw = compactRawJSON(jsontext.Value(trimmed))

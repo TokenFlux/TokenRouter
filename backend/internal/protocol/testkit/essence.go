@@ -398,7 +398,9 @@ func locateTrackedPart(doc *trackedDoc, steps []irPathStep, forDrop bool) (*trac
 }
 
 // recordExtraDropped clears hasExtra on the root document, message, tool,
-// annotation, or part identified by loss.Path.
+// annotation, or part identified by loss.Path. Namespace and sub-object paths
+// omitted from EssenceDoc return nil without clearing root HasExtra, whereas
+// malformed or out-of-range paths return an error.
 func recordExtraDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -428,6 +430,12 @@ func recordExtraDropped(doc *trackedDoc, loss ir.Loss) error {
 			return fmt.Errorf("tools index %d out of range", steps[0].index)
 		}
 		doc.tools[steps[0].index].tool.HasExtra = false
+		return nil
+	}
+	if steps[0].field == "namespaces" && steps[0].hasIndex &&
+		(len(steps) == 1 || (len(steps) == 2 && steps[1].field == "cache" && !steps[1].hasIndex)) {
+		// EssenceDoc omits Namespace declarations because child tools carry their
+		// own Namespace strings, so namespace-level Extra drops leave doc unchanged.
 		return nil
 	}
 	if len(steps) >= 2 && steps[len(steps)-1].field == "annotations" && steps[len(steps)-1].hasIndex {
@@ -614,7 +622,9 @@ func recordRefusalInlined(doc *trackedDoc, loss ir.Loss) error {
 	return nil
 }
 
-// recordCacheMarkDropped clears CacheTTL on a part or tool declaration.
+// recordCacheMarkDropped clears CacheTTL on the part or tool declaration
+// identified by loss.Path. Namespace paths return nil because EssenceDoc omits
+// namespace metadata, whereas invalid paths or out-of-range indices return an error.
 func recordCacheMarkDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -626,6 +636,11 @@ func recordCacheMarkDropped(doc *trackedDoc, loss ir.Loss) error {
 			return fmt.Errorf("tools index %d out of range", steps[0].index)
 		}
 		doc.tools[steps[0].index].tool.CacheTTL = ""
+		return nil
+	}
+	if len(steps) == 1 && steps[0].field == "namespaces" && steps[0].hasIndex {
+		// EssenceDoc omits Namespace declarations; dropping a namespace-level
+		// cache breakpoint leaves EssenceDoc unchanged.
 		return nil
 	}
 	tp, err := locateTrackedPart(doc, steps, false)

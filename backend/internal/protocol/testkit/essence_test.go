@@ -771,3 +771,28 @@ func TestVerifyEssence_StrictToggleAndHostedConfigHash(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, hostedLowered)
 }
+
+// TestVerifyEssence_NamespaceCacheAndExtraLosses reproduces cache_mark_dropped
+// and extra_dropped losses recorded against namespaces[i] coordinates while
+// root HasExtra remains true. VerifyEssence must accept namespace paths as
+// no-ops without clearing root or tool HasExtra flags.
+func TestVerifyEssence_NamespaceCacheAndExtraLosses(t *testing.T) {
+	doc := ir.EssenceDoc{
+		HasExtra: true,
+		Tools: []ir.EssenceTool{{
+			Kind:       ir.ToolFunction,
+			Namespace:  "ns1",
+			Name:       "fn",
+			SchemaHash: "h1",
+			HasExtra:   true,
+		}},
+	}
+	losses := []ir.Loss{
+		{Kind: ir.LossCacheMarkDropped, Path: "namespaces[0]"},
+		{Kind: ir.LossExtraDropped, Path: "namespaces[0]"},
+		{Kind: ir.LossExtraDropped, Path: "namespaces[0].cache"},
+	}
+	diffs, err := VerifyEssence(doc, doc, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+}

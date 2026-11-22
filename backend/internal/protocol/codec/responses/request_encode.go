@@ -291,11 +291,12 @@ func encodeResponsesTools(
 
 	var out []jsontext.Value
 	usedNS := make([]bool, len(namespaces))
-	emitEmptyNamespace := func(ns ir.Namespace) error {
+	emitEmptyNamespace := func(idx int, ns ir.Namespace) error {
+		nsPath := fmt.Sprintf("namespaces[%d]", idx)
 		if ns.Cache != nil {
-			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: ""})
+			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: nsPath})
 		}
-		nsUnk := restoreOrDropExtra(ns.Extra, "", losses)
+		nsUnk := restoreOrDropExtra(ns.Extra, nsPath, losses)
 		wrapped, err := marshalDeterministic(wireNamespaceTool{
 			Type:         "namespace",
 			Name:         ns.Name,
@@ -310,7 +311,7 @@ func encodeResponsesTools(
 		out = append(out, jsontext.Value(wrapped))
 		return nil
 	}
-	claimNamespace := func(name string) (ir.Namespace, error) {
+	claimNamespace := func(name string) (ir.Namespace, int, bool, error) {
 		for idx, ns := range namespaces {
 			if !usedNS[idx] && ns.Name == name {
 				// Emit preceding unclaimed empty namespaces before ns so decoded
@@ -318,16 +319,16 @@ func encodeResponsesTools(
 				for prev := range idx {
 					if !usedNS[prev] {
 						usedNS[prev] = true
-						if err := emitEmptyNamespace(namespaces[prev]); err != nil {
-							return ir.Namespace{}, err
+						if err := emitEmptyNamespace(prev, namespaces[prev]); err != nil {
+							return ir.Namespace{}, 0, false, err
 						}
 					}
 				}
 				usedNS[idx] = true
-				return ns, nil
+				return ns, idx, true, nil
 			}
 		}
-		return ir.Namespace{Name: name}, nil
+		return ir.Namespace{Name: name}, -1, false, nil
 	}
 
 	for i := 0; i < len(tools); {
@@ -335,14 +336,18 @@ func encodeResponsesTools(
 		if t.Namespace != "" && support.Has(ir.ToolSupportNamespace) &&
 			(t.Kind == ir.ToolFunction || (t.Kind == ir.ToolCustom && support.Has(ir.ToolSupportCustom))) {
 			nsName := t.Namespace
-			nsMeta, err := claimNamespace(nsName)
+			nsMeta, nsIdx, matchedNS, err := claimNamespace(nsName)
 			if err != nil {
 				return nil, err
 			}
-			if nsMeta.Cache != nil {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: fmt.Sprintf("tools[%d]", i)})
+			nsPath := fmt.Sprintf("tools[%d]", i)
+			if matchedNS {
+				nsPath = fmt.Sprintf("namespaces[%d]", nsIdx)
 			}
-			nsUnk := restoreOrDropExtra(nsMeta.Extra, fmt.Sprintf("tools[%d]", i), losses)
+			if nsMeta.Cache != nil {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: nsPath})
+			}
+			nsUnk := restoreOrDropExtra(nsMeta.Extra, nsPath, losses)
 
 			var childBytes []jsontext.Value
 			j := i
@@ -395,7 +400,7 @@ func encodeResponsesTools(
 				continue
 			}
 			usedNS[idx] = true
-			if err := emitEmptyNamespace(ns); err != nil {
+			if err := emitEmptyNamespace(idx, ns); err != nil {
 				return nil, err
 			}
 		}

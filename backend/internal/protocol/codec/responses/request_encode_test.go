@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -99,6 +100,77 @@ func TestEncodeRequestSamplingStopEffortAndSubObjectExtras(t *testing.T) {
 	dstDrop, err := DecodeRequest(encDrop)
 	require.NoError(t, err)
 	diffs, err := testkit.VerifyEssence(ir.Essence(dropReq), ir.Essence(dstDrop), dropLosses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}
+
+// TestEncodeRequestNamespaceCacheAndForeignExtraLosses encodes empty and
+// populated ir.Namespace entries carrying Cache breakpoints and foreign Extra
+// members alongside root Request.Extra. Emitted losses must address exact
+// namespaces[i] paths and reconcile cleanly under VerifyEssence without
+// clobbering root or tool Extra flags.
+func TestEncodeRequestNamespaceCacheAndForeignExtraLosses(t *testing.T) {
+	req := &ir.Request{
+		Model:    "gpt-5",
+		Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "ping"}}}},
+		Tools: []ir.Tool{
+			{
+				Kind:        ir.ToolFunction,
+				Namespace:   "ns_pop",
+				Name:        "lookup",
+				InputSchema: jsontext.Value(`{"type":"object"}`),
+				Extra: ir.Extra{
+					Origin:  protocol.ProtocolOpenAIResponses,
+					Members: map[string]jsontext.Value{"x_tool": jsontext.Value("1")},
+				},
+			},
+		},
+		Namespaces: []ir.Namespace{
+			{
+				Name:  "ns_empty_lead",
+				Cache: &ir.CacheMark{TTL: "5m"},
+				Extra: ir.Extra{
+					Origin:  protocol.ProtocolAnthropicMessages,
+					Members: map[string]jsontext.Value{"x_lead": jsontext.Value("true")},
+				},
+			},
+			{
+				Name:  "ns_pop",
+				Cache: &ir.CacheMark{TTL: "1h"},
+				Extra: ir.Extra{
+					Origin:  protocol.ProtocolAnthropicMessages,
+					Members: map[string]jsontext.Value{"x_pop": jsontext.Value("true")},
+				},
+			},
+			{
+				Name:  "ns_empty_tail",
+				Cache: &ir.CacheMark{TTL: "5m"},
+				Extra: ir.Extra{
+					Origin:  protocol.ProtocolAnthropicMessages,
+					Members: map[string]jsontext.Value{"x_tail": jsontext.Value("true")},
+				},
+			},
+		},
+		Extra: ir.Extra{
+			Origin:  protocol.ProtocolOpenAIResponses,
+			Members: map[string]jsontext.Value{"x_root": jsontext.Value(`"kept"`)},
+		},
+	}
+
+	encoded, losses, err := EncodeRequest(req, ir.Dialect{})
+	require.NoError(t, err)
+	require.Equal(t, []ir.Loss{
+		{Kind: ir.LossCacheMarkDropped, Path: "namespaces[0]"},
+		{Kind: ir.LossExtraDropped, Path: "namespaces[0]"},
+		{Kind: ir.LossCacheMarkDropped, Path: "namespaces[1]"},
+		{Kind: ir.LossExtraDropped, Path: "namespaces[1]"},
+		{Kind: ir.LossCacheMarkDropped, Path: "namespaces[2]"},
+		{Kind: ir.LossExtraDropped, Path: "namespaces[2]"},
+	}, losses)
+
+	redecoded, err := DecodeRequest(encoded)
+	require.NoError(t, err)
+	diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(redecoded), losses)
 	require.NoError(t, err)
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }

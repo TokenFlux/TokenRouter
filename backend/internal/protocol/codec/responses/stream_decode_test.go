@@ -142,6 +142,42 @@ func TestStreamDecoderWhitespaceTypeClosedSlotAndDistinctErrorMessages(t *testin
 	}
 }
 
+// TestStreamDecoderNonObjectToolSearchArguments reproduces completed and
+// dangling tool_search_call items carrying scalar JSON string arguments. Normal
+// stream completions must mark both calls Incomplete and emit terminal
+// EventError events citing the JSON object requirement.
+func TestStreamDecoderNonObjectToolSearchArguments(t *testing.T) {
+	doneScalarSSE := []byte(
+		"event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_ts1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"tsc_1\",\"type\":\"tool_search_call\",\"call_id\":\"c_ts1\",\"arguments\":\"\\\"\\\"\"}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ts1\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n",
+	)
+	doneEvents := decodeFullSSEStream(t, doneScalarSSE)
+	require.NoError(t, ir.ValidateStream(doneEvents))
+	lastDone := doneEvents[len(doneEvents)-1]
+	require.Equal(t, ir.EventError, lastDone.Kind)
+	require.Equal(t, "invalid_tool_arguments", lastDone.Err.Code)
+	require.Equal(t, "upstream tool_search_call arguments must be a valid JSON object", lastDone.Err.Message)
+
+	danglingScalarSSE := []byte(
+		"event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_ts2\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5\",\"output\":[]}}\n\n" +
+			"event: response.output_item.added\n" +
+			"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"tsc_2\",\"type\":\"tool_search_call\",\"call_id\":\"c_ts2\",\"arguments\":\"\\\"\\\"\"}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ts2\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n",
+	)
+	danglingEvents := decodeFullSSEStream(t, danglingScalarSSE)
+	require.NoError(t, ir.ValidateStream(danglingEvents))
+	lastDangling := danglingEvents[len(danglingEvents)-1]
+	require.Equal(t, ir.EventError, lastDangling.Kind)
+	require.Equal(t, "invalid_tool_arguments", lastDangling.Err.Code)
+	require.Equal(t, "upstream tool_search_call arguments must be a valid JSON object", lastDangling.Err.Message)
+}
+
 // FuzzStreamDecode feeds arbitrary and fixture-seeded SSE byte streams through
 // sse.NewReader and StreamDecoder without panicking. Every resulting event slice
 // must satisfy ir.ValidateStream and re-encode into valid Responses SSE frames.
@@ -155,6 +191,8 @@ func FuzzStreamDecode(f *testing.F) {
 	f.Add([]byte("data:{\"type\":\"response.output_item.added\",\"item\":{\"type\":\"0\"}}\n\ndata:{\"type\":\"response.reasoning_text.done\",\"text\":\"0\"}"))
 	f.Add([]byte("data:{\"type\":\"response.output_item.done\",\"item\":{\"type\":\" \"}}\n\n"))
 	f.Add([]byte("data:{\"type\":\"response.content_part.done\",\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\ndata:{\"type\":\"response.content_part.added\",\"part\":{\"type\":\"output_text\",\"text\":\"x\"}}\n\n"))
+	f.Add([]byte("data:{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"tool_search_call\",\"arguments\":\"\\\"\\\"\"}}\n\ndata:{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n"))
+	f.Add([]byte("data:{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"tool_search_call\",\"arguments\":\"\\\"\\\"\"}}\n\ndata:{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		events := decodeFullSSEStream(t, data)
