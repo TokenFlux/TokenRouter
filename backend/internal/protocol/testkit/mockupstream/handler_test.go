@@ -222,7 +222,7 @@ func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 			"turns":[
 				{"match":{"model_prefix":"gpt-"},"reply":{"raw":"wire/missing.sse"}},
 				{"match":{"model_prefix":"claude-"},"reply":{"events":[{"type":"response_start"}]}},
-				{"match":{"model_prefix":"gemini-"},"reply":{"events":[{"kind":"response_start"},{"kind":"response_end","finish":{"reason":"stop"}}]}}
+				{"match":{"model_prefix":"gemini-"},"reply":{}}
 			]
 		}`), &irScript)
 		require.NoError(t, err)
@@ -244,8 +244,16 @@ func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 		req3 := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 		h.ServeHTTP(rec3, req3)
 		require.Equal(t, http.StatusNotImplemented, rec3.Code)
-		require.Contains(t, rec3.Body.String(), "no registered response encoder")
+		require.Contains(t, rec3.Body.String(), "empty Raw, Events, and Response payloads")
 		require.Len(t, h.Violations(), 3)
+
+		_, unregErr := h.resolveReply(
+			Endpoint{Protocol: "qoder_chat"},
+			nil,
+			RequestSummary{Model: "qoder-1"},
+			testkit.Reply{Response: &ir.Response{Finish: ir.Finish{Reason: ir.FinishStop}}},
+		)
+		require.ErrorContains(t, unregErr, "no registered response encoder")
 	})
 
 	t.Run("registered codecs decode IR requests and synthesize Reply.Events and Reply.Response", func(t *testing.T) {
@@ -287,6 +295,27 @@ func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 						},
 					},
 				},
+				{
+					Match: testkit.Match{ModelPrefix: "gemini-"},
+					Expect: []testkit.Check{{
+						Description: "decoded Gemini IR request received",
+						Func: func(req *ir.Request, _ []byte) error {
+							if req == nil || len(req.Messages) != 1 {
+								return fmt.Errorf("unexpected Gemini decoded request: %+v", req)
+							}
+							return nil
+						},
+					}},
+					Reply: testkit.Reply{
+						Response: &ir.Response{
+							ID:     "gem_synth_3",
+							Model:  "gemini-2.5-flash",
+							Parts:  []ir.Part{{Kind: ir.PartText, Text: "Gemini IR synthesis"}},
+							Finish: ir.Finish{Reason: ir.FinishStop},
+							Usage:  &ir.Usage{Input: 8, CacheRead: 4, Output: 5, Reasoning: 2},
+						},
+					},
+				},
 			},
 		})
 
@@ -325,11 +354,29 @@ func TestHandlerCorpusRawFixturesAndStage0Guard(t *testing.T) {
 		require.Equal(t, "application/json", chatBufRec.Header().Get("Content-Type"))
 		require.Contains(t, chatBufRec.Body.String(), `"prompt_tokens":15`)
 
+		// 5. Streaming and buffered Gemini requests decode IR and synthesize valid Gemini replies.
+		gemStreamRec := httptest.NewRecorder()
+		gemStreamReq := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+		h.ServeHTTP(gemStreamRec, gemStreamReq)
+		require.Equal(t, http.StatusOK, gemStreamRec.Code)
+		gemFrames, err := testkit.ParseSSEBytes(gemStreamRec.Body.Bytes())
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateGeminiStream(gemFrames, testkit.GrammarOptions{}))
+
+		gemBufRec := httptest.NewRecorder()
+		gemBufReq := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+		h.ServeHTTP(gemBufRec, gemBufReq)
+		require.Equal(t, http.StatusOK, gemBufRec.Code)
+		require.Equal(t, "application/json", gemBufRec.Header().Get("Content-Type"))
+		require.Contains(t, gemBufRec.Body.String(), `"Gemini IR synthesis"`)
+		require.Contains(t, gemBufRec.Body.String(), `"promptTokenCount":12`)
+
 		h.AssertNoViolations(t)
 		reqs := h.Requests()
-		require.Len(t, reqs, 4)
+		require.Len(t, reqs, 6)
 		require.NotNil(t, reqs[0].Decoded)
 		require.Equal(t, "claude-sonnet-4-5", reqs[0].Decoded.Model)
+		require.NotNil(t, reqs[4].Decoded)
 	})
 }
 

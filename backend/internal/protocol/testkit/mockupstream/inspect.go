@@ -24,8 +24,8 @@ import (
 //
 // DecodeAndSummarizeRequest delegates to convert.DecodeRequest whenever a
 // client codec is registered so Turn.Expect checks inspect normalized IR trees,
-// and falls back to lightweight wire inspection for unregistered protocols such
-// as Gemini GenerateContent. Wire inspection decodes through encoding/json/v2
+// and falls back to lightweight wire inspection for any unregistered protocol
+// identifier. Wire inspection decodes through encoding/json/v2
 // and jsontext with invalid UTF-8 tolerated and duplicate keys rejected so turn
 // counts stay aligned across Anthropic Messages, OpenAI Responses, OpenAI Chat
 // Completions, and Gemini GenerateContent.
@@ -186,9 +186,9 @@ func IdentifyEndpoint(urlPath, rawQuery string) (Endpoint, bool) {
 
 // DecodeAndSummarizeRequest decodes body into a canonical ir.Request when
 // endpoint.Protocol has a registered codec in convert and derives its
-// RequestSummary from the decoded IR turns. Protocols whose codecs have not
-// landed yet (such as Gemini in Stage 1) fall back to lightweight wire JSON
-// inspection via InspectRequest with a nil ir.Request.
+// RequestSummary from the decoded IR turns. Unregistered protocol identifiers
+// fall back to lightweight wire JSON inspection via InspectRequest with a nil
+// ir.Request.
 func DecodeAndSummarizeRequest(endpoint Endpoint, body []byte) (*ir.Request, RequestSummary, error) {
 	if proto, ok := testkit.ParseProtocolDirName(endpoint.Protocol); ok && convert.HasClientCodec(proto) {
 		req, err := convert.DecodeRequest(proto, body)

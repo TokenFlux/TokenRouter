@@ -332,12 +332,14 @@ internal/gateway/requeststate internal/routing internal/upstream`, Tests: ""},
 internal/protocol/openai internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/chat": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/codec/generatecontent": {Production: `internal/protocol internal/protocol/codec/generatecontent internal/protocol/gemini
+internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/messages": {Production: `internal/protocol internal/protocol/anthropic internal/protocol/codec/messages
 internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/responses": {Production: `internal/protocol internal/protocol/codec/responses internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
-		"internal/protocol/convert": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/codec/messages
-internal/protocol/codec/responses internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: `internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
+		"internal/protocol/convert": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/codec/generatecontent
+internal/protocol/codec/messages internal/protocol/codec/responses internal/protocol/convert internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: `internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
 internal/protocol/openai internal/protocol/testkit`},
 		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
 		"internal/protocol/gemini":               {Production: "internal/protocol/gemini", Tests: ""},

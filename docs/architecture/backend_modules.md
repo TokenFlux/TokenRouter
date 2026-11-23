@@ -204,6 +204,7 @@ backend/
 │   │   ├── bridge/                                      协议间转换、工具修复与流转换状态
 │   │   ├── codec/                                       单协议 IR 编解码器；分类目录
 │   │   │   ├── chat/                                    OpenAI Chat Completions 请求、响应与流编解码
+│   │   │   ├── generatecontent/                         Google Gemini GenerateContent 请求、响应与流编解码
 │   │   │   ├── messages/                                Anthropic Messages 请求、响应与流编解码
 │   │   │   └── responses/                               OpenAI Responses 请求、响应与流编解码
 │   │   ├── convert/                                     跨协议转换引擎、连续性信封、工具降级与原生重放

@@ -1,0 +1,621 @@
+package generatecontent
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+)
+
+// response.go decodes and encodes buffered Google Gemini GenerateContentResponse
+// JSON payloads to and from validated IR Response values. Gemini nests assistant
+// output inside candidates[0].content.parts, reports grounding web search
+// citations inside candidates[0].groundingMetadata, and uses FinishReason="STOP"
+// for both plain text replies and functionCall tool-invocation turns.
+//
+// Decoding extracts candidates[0] parts, appends formatted Markdown grounding
+// footers alongside structured url_citation Annotations when groundingMetadata
+// carries web sources or queries, and validates usageMetadata via wirejson.
+// Outbound encoding emits Loss records in the exact per-part order used by
+// StreamEncoder so Law S6 streaming-vs-buffered parity holds across all shapes.
+
+// groundingState accumulates the first observed webSearchQueries and
+// groundingChunks across buffered or streamed candidate observations.
+type groundingState struct {
+	queries []string             // first non-empty webSearchQueries list
+	chunks  []wireGroundingChunk // first non-empty groundingChunks list
+}
+
+// observe records webSearchQueries and groundingChunks from gm when not already
+// captured on g. Nil metadata pointers are ignored, and later streamed frames
+// do not overwrite the first non-empty query or chunk slices observed.
+func (g *groundingState) observe(gm *wireGroundingMetadata) {
+	if gm == nil {
+		return
+	}
+	if len(gm.WebSearchQueries) > 0 && len(g.queries) == 0 {
+		g.queries = append([]string(nil), gm.WebSearchQueries...)
+	}
+	if len(gm.GroundingChunks) > 0 && len(g.chunks) == 0 {
+		g.chunks = append([]wireGroundingChunk(nil), gm.GroundingChunks...)
+	}
+}
+
+// format builds the legacy Markdown grounding footer text and structured
+// url_citation Annotations from captured queries and web chunks. When neither
+// non-blank queries nor web chunks with a URI or title exist, format returns
+// ("", nil) so ungrounded replies receive no trailing citation text.
+func (g *groundingState) format() (string, []ir.Annotation) {
+	if len(g.queries) == 0 && len(g.chunks) == 0 {
+		return "", nil
+	}
+
+	var sb strings.Builder
+	var annotations []ir.Annotation
+
+	var nonEmptyQueries []string
+	for _, q := range g.queries {
+		if strings.TrimSpace(q) != "" {
+			nonEmptyQueries = append(nonEmptyQueries, q)
+		}
+	}
+
+	var sourceLines []string
+	sourceNum := 0
+	for _, ch := range g.chunks {
+		if ch.Web == nil {
+			continue
+		}
+		uri := strings.TrimSpace(ch.Web.URI)
+		title := strings.TrimSpace(ch.Web.Title)
+		if uri == "" && title == "" {
+			continue
+		}
+		sourceNum++
+		label := title
+		if label == "" {
+			label = uri
+		}
+		if uri != "" {
+			sourceLines = append(sourceLines, fmt.Sprintf("[%d] [%s](%s)", sourceNum, label, uri))
+		} else {
+			sourceLines = append(sourceLines, fmt.Sprintf("[%d] %s", sourceNum, label))
+		}
+		annotations = append(annotations, ir.Annotation{
+			Kind:  "url_citation",
+			URL:   uri,
+			Title: title,
+		})
+	}
+
+	if len(nonEmptyQueries) == 0 && len(sourceLines) == 0 {
+		return "", nil
+	}
+
+	_, _ = sb.WriteString("\n\n---")
+	if len(nonEmptyQueries) > 0 {
+		quoted := make([]string, len(nonEmptyQueries))
+		for i, q := range nonEmptyQueries {
+			quoted[i] = fmt.Sprintf("%q", q)
+		}
+		_, _ = sb.WriteString("\nWeb search queries: ")
+		_, _ = sb.WriteString(strings.Join(quoted, ", "))
+	}
+	if len(sourceLines) > 0 {
+		_, _ = sb.WriteString("\n\nSources:\n")
+		_, _ = sb.WriteString(strings.Join(sourceLines, "\n"))
+	}
+	return sb.String(), annotations
+}
+
+// DecodeResponse parses a buffered Google Gemini GenerateContentResponse JSON
+// body into a validated ir.Response. Malformed JSON, duplicate object keys,
+// inline error envelopes, non-object functionCall arguments, or negative token
+// counters return a descriptive error.
+func DecodeResponse(body []byte) (*ir.Response, error) {
+	var raw wireResponse
+	if err := unmarshalJSONObject(body, &raw); err != nil {
+		return nil, fmt.Errorf("decode generatecontent response: %w", err)
+	}
+	if se := decodeStreamError(raw.Error); se != nil {
+		return nil, fmt.Errorf("decode generatecontent response: upstream error: %s", se.Message)
+	}
+
+	usage, err := decodeGeminiUsage(body, raw.UsageMetadata)
+	if err != nil {
+		return nil, fmt.Errorf("decode generatecontent response usage: %w", err)
+	}
+
+	topUnknown := cloneValueMap(raw.Unknown)
+
+	parts := []ir.Part{}
+	var rawFinishReason string
+	hasToolCall := false
+	namelessCallSeq := 0
+	var rt ir.Runtime
+
+	if len(raw.Candidates) > 0 {
+		cand := raw.Candidates[0]
+		rawFinishReason = cand.FinishReason
+		if len(cand.Unknown) > 0 {
+			candExtra, err := marshalUnknownMap(cand.Unknown)
+			if err != nil {
+				return nil, err
+			}
+			topUnknown = insertRawMember(topUnknown, "candidate", candExtra)
+		}
+
+		if cand.Content != nil {
+			role := strings.TrimSpace(cand.Content.Role)
+			if role != "" && role != geminiRoleModel {
+				return nil, fmt.Errorf("decode generatecontent response: candidate content.role = %q, want %q", cand.Content.Role, geminiRoleModel)
+			}
+			for pIdx, rawPart := range cand.Content.Parts {
+				p, isCall, err := decodeResponsePart(rawPart, &namelessCallSeq, rt)
+				if err != nil {
+					return nil, fmt.Errorf("candidates[0].content.parts[%d]: %w", pIdx, err)
+				}
+				if isCall {
+					hasToolCall = true
+				}
+				parts = appendCoalescedResponsePart(parts, p)
+			}
+		}
+
+		var gs groundingState
+		gs.observe(cand.GroundingMetadata)
+		footer, anns := gs.format()
+		if footer != "" || len(anns) > 0 {
+			if len(parts) > 0 && parts[len(parts)-1].Kind == ir.PartText {
+				last := &parts[len(parts)-1]
+				last.Text += footer
+				last.Annotations = append(last.Annotations, anns...)
+			} else {
+				parts = append(parts, ir.Part{
+					Kind:        ir.PartText,
+					Text:        footer,
+					Annotations: anns,
+				})
+			}
+		}
+	}
+
+	resp := &ir.Response{
+		ID:     raw.ResponseID,
+		Model:  raw.ModelVersion,
+		Parts:  parts,
+		Finish: decodeFinishReason(rawFinishReason, hasToolCall),
+		Usage:  usage,
+		Extra:  toExtra(topUnknown),
+	}
+	if err := ir.ValidateResponse(resp); err != nil {
+		return nil, fmt.Errorf("validate decoded generatecontent response: %w", err)
+	}
+	return resp, nil
+}
+
+// decodeResponsePart parses one Gemini Part inside candidates[0].content.parts,
+// generating sequential fallback CallIDs via rt.NextID when functionCall.id is omitted.
+func decodeResponsePart(raw jsontext.Value, namelessSeq *int, rt ir.Runtime) (ir.Part, bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	var wp wirePart
+	if err := unmarshalJSONObject(trimmed, &wp); err != nil {
+		return ir.Part{}, false, err
+	}
+
+	branches := 0
+	if wp.Text != nil {
+		branches++
+	}
+	if wp.InlineData != nil {
+		branches++
+	}
+	if wp.FileData != nil {
+		branches++
+	}
+	if wp.FunctionCall != nil {
+		branches++
+	}
+	if wp.FunctionResponse != nil {
+		return ir.Part{}, false, errors.New("functionResponse is not allowed in model response output")
+	}
+	if branches > 1 {
+		return ir.Part{}, false, errors.New("response part must not set multiple content union branches")
+	}
+
+	if branches == 0 {
+		if wp.Thought {
+			var tok *ir.ReplayToken
+			if wp.ThoughtSignature != "" {
+				tok = &ir.ReplayToken{Data: wp.ThoughtSignature}
+			}
+			return ir.Part{
+				Kind: ir.PartReasoning,
+				Reasoning: &ir.Reasoning{
+					Summary: true,
+					Token:   tok,
+				},
+				Extra: toExtra(wp.Unknown),
+			}, false, nil
+		}
+		p, _, err := decodeOpaquePart(trimmed, wp.Unknown)
+		return p, false, err
+	}
+
+	switch {
+	case wp.Text != nil:
+		p, _, err := decodeTextOrThoughtPart(wp, geminiRoleModel)
+		return p, false, err
+
+	case wp.InlineData != nil:
+		p, err := decodeInlineDataPart(wp)
+		return p, false, err
+
+	case wp.FileData != nil:
+		p, err := decodeFileDataPart(wp)
+		return p, false, err
+
+	case wp.FunctionCall != nil:
+		if wp.Thought {
+			return ir.Part{}, false, errors.New("functionCall part cannot set thought=true")
+		}
+		fc := wp.FunctionCall
+		if strings.TrimSpace(fc.Name) == "" {
+			return ir.Part{}, false, errors.New("functionCall requires non-empty name")
+		}
+		argsStr, err := normalizeInboundCallArgs(fc.Args)
+		if err != nil {
+			return ir.Part{}, false, err
+		}
+		callID := fc.ID
+		if callID == "" {
+			*namelessSeq++
+			callID = rt.NextID("call_", fmt.Sprintf("call_%d", *namelessSeq))
+		}
+		var tok *ir.ReplayToken
+		if wp.ThoughtSignature != "" {
+			tok = &ir.ReplayToken{Data: wp.ThoughtSignature}
+		}
+		unknown, err := mergeNestedPartUnknown(wp.Unknown, "", "functionCall", fc.Unknown)
+		if err != nil {
+			return ir.Part{}, false, err
+		}
+		return ir.Part{
+			Kind: ir.PartToolCall,
+			Call: &ir.ToolCall{
+				CallID:    callID,
+				Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: fc.Name},
+				Arguments: argsStr,
+				Token:     tok,
+			},
+			Extra: toExtra(unknown),
+		}, true, nil
+
+	default:
+		return ir.Part{}, false, errors.New("unreachable response part branch")
+	}
+}
+
+// appendCoalescedResponsePart merges adjacent plain text parts or adjacent
+// unsigned-to-signed thought text parts when neither carries conflicting Extra
+// metadata or citations, returning the updated slice.
+//
+// Gemini SSE streams emit incremental text and thought fragments as separate
+// single-part frames without block start/stop delimiters. Coalescing matching
+// adjacent text or thought parts during buffered response decoding keeps
+// DecodeResponse aligned with StreamDecoder and SimulateGeminiNextTurn for Law S2 and S6.
+func appendCoalescedResponsePart(dst []ir.Part, next ir.Part) []ir.Part {
+	if len(dst) == 0 {
+		return append(dst, next)
+	}
+	prev := &dst[len(dst)-1]
+	if prev.Kind == ir.PartText && next.Kind == ir.PartText &&
+		len(prev.Annotations) == 0 && len(next.Annotations) == 0 &&
+		prev.Extra.IsZero() && next.Extra.IsZero() {
+		prev.Text += next.Text
+		return dst
+	}
+	if prev.Kind == ir.PartReasoning && next.Kind == ir.PartReasoning &&
+		prev.Reasoning != nil && next.Reasoning != nil &&
+		!prev.Reasoning.Redacted && !next.Reasoning.Redacted &&
+		prev.Reasoning.Token == nil &&
+		prev.Extra.IsZero() && next.Extra.IsZero() {
+		joined := strings.Join(prev.Reasoning.Segments, "") + strings.Join(next.Reasoning.Segments, "")
+		if joined != "" {
+			prev.Reasoning.Segments = []string{joined}
+		}
+		prev.Reasoning.Summary = prev.Reasoning.Summary || next.Reasoning.Summary
+		prev.Reasoning.Token = next.Reasoning.Token
+		return dst
+	}
+	return append(dst, next)
+}
+
+// EncodeResponse serializes resp into deterministic Gemini GenerateContentResponse
+// JSON bytes using view for model presentation and missing ID generation,
+// returning all incurred information-loss records. Nil responses return an error.
+func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error) {
+	if resp == nil {
+		return nil, nil, errors.New("encode generatecontent response: nil response")
+	}
+
+	var losses []ir.Loss
+	respID := resp.ID
+	if respID == "" {
+		respID = view.Runtime.NextID("gem_", "gem_0")
+	}
+	model := resolveClientModel(view, resp.Model)
+
+	if resp.ServiceTier != "" {
+		losses = append(losses, ir.Loss{
+			Kind:   ir.LossExtraDropped,
+			Path:   "service_tier",
+			Detail: resp.ServiceTier,
+		})
+	}
+
+	topUnknown := restoreOrDropExtra(resp.Extra, "", &losses)
+	candUnknown, _ := extractSubObjectUnknown(topUnknown, "candidate", "index", "content", "finishReason", "groundingMetadata")
+	for _, k := range []string{"responseId", "modelVersion", "candidates", "usageMetadata", "error", "candidate"} {
+		delete(topUnknown, k)
+	}
+
+	partsOut := make([]jsontext.Value, 0, len(resp.Parts))
+	toolSeq := 0
+
+	for idx, p := range resp.Parts {
+		pPath := fmt.Sprintf("parts[%d]", idx)
+		encodedPart, keep, err := encodeSingleResponsePart(p, pPath, view.Runtime, &toolSeq, &losses)
+		if err != nil {
+			return nil, nil, err
+		}
+		if keep {
+			partsOut = append(partsOut, encodedPart)
+		}
+	}
+
+	finishStr := encodeFinishReason(resp.Finish, &losses)
+	cand := wireCandidateWrite{
+		Index: 0,
+		Content: &wireContent{
+			Role:  geminiRoleModel,
+			Parts: partsOut,
+		},
+		FinishReason: finishStr,
+		Unknown:      candUnknown,
+	}
+
+	out := wireResponseWrite{
+		ResponseID:    respID,
+		ModelVersion:  model,
+		Candidates:    []wireCandidateWrite{cand},
+		UsageMetadata: encodeGeminiUsage(resp.Usage),
+		Unknown:       topUnknown,
+	}
+	encoded, err := marshalDeterministic(out)
+	if err != nil {
+		return nil, nil, err
+	}
+	return encoded, losses, nil
+}
+
+// encodeSingleResponsePart serializes one IR response Part into a Gemini wirePart
+// JSON object and reports whether a wire part was emitted alongside any Losses.
+//
+// Refusal parts inline as visible text with LossRefusalInlined, structured text
+// annotations drop with LossAnnotationDropped because grounding footers already
+// live in Text, and unsealed non-carrier redacted thinking blocks drop with
+// LossReplayTokenDropped. Calling this shared serializer from both EncodeResponse
+// and StreamEncoder guarantees identical Loss ordering under Law S6.
+func encodeSingleResponsePart(
+	p ir.Part,
+	pPath string,
+	rt ir.Runtime,
+	toolSeq *int,
+	losses *[]ir.Loss,
+) (jsontext.Value, bool, error) {
+	switch p.Kind {
+	case ir.PartText, ir.PartRefusal:
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
+		}
+		if len(p.Annotations) > 0 {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: pPath + ".annotations"})
+		}
+		if p.Cache != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
+		}
+		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
+		var sig string
+		if rawSig, ok := unknown["thoughtSignature"]; ok {
+			if decodedSig, isStr := tryDecodeJSONString(rawSig); isStr {
+				sig = decodedSig
+			}
+			delete(unknown, "thoughtSignature")
+		}
+		stripModeledPartKeys(unknown)
+		if p.Text == "" && sig == "" && len(unknown) == 0 {
+			*losses = append(*losses, ir.Loss{
+				Kind:   ir.LossClientMarkerDropped,
+				Path:   pPath,
+				Detail: "empty_text",
+			})
+			return nil, false, nil
+		}
+		if p.Kind == ir.PartRefusal {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: pPath})
+		}
+		txt := p.Text
+		raw, err := marshalDeterministic(wirePart{
+			Text:             &txt,
+			ThoughtSignature: sig,
+			Unknown:          unknown,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		return jsontext.Value(raw), true, nil
+
+	case ir.PartReasoning:
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
+		}
+		if p.Cache != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
+		}
+		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
+		stripModeledPartKeys(unknown)
+		if p.Reasoning == nil {
+			return nil, false, nil
+		}
+		joined := strings.Join(p.Reasoning.Segments, "")
+		var sig string
+		if p.Reasoning.Token != nil {
+			sig = extractGeminiSignature(p.Reasoning.Token, pPath, losses)
+		}
+		if p.Reasoning.Redacted {
+			carrier, isCarrier := ir.ParseCarrier(sig)
+			if !isCarrier || !carrier.Redacted {
+				if sig != "" {
+					*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+				}
+				if joined != "" {
+					*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
+				}
+				return nil, false, nil
+			}
+			if joined != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
+			}
+			empty := ""
+			raw, err := marshalDeterministic(wirePart{
+				Text:             &empty,
+				Thought:          true,
+				ThoughtSignature: sig,
+				Unknown:          unknown,
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			return jsontext.Value(raw), true, nil
+		}
+		if joined == "" && sig == "" && len(unknown) == 0 {
+			return nil, false, nil
+		}
+		raw, err := marshalDeterministic(wirePart{
+			Text:             &joined,
+			Thought:          true,
+			ThoughtSignature: sig,
+			Unknown:          unknown,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		return jsontext.Value(raw), true, nil
+
+	case ir.PartToolCall:
+		if p.Call == nil {
+			return nil, false, nil
+		}
+		if p.Call.Tool.Kind == ir.ToolHosted {
+			if p.ID != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
+			}
+			if p.Cache != nil {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
+			}
+			_ = restoreOrDropExtra(p.Extra, pPath, losses)
+			*losses = append(*losses, ir.Loss{
+				Kind:   ir.LossOpaqueItemDropped,
+				Path:   pPath,
+				Detail: p.Call.Tool.Name,
+			})
+			return nil, false, nil
+		}
+		*toolSeq++
+		callID := p.Call.CallID
+		if callID == "" {
+			callID = rt.NextID("call_", fmt.Sprintf("call_%d", *toolSeq))
+			*losses = append(*losses, ir.Loss{
+				Kind: ir.LossIDRewritten,
+				Path: pPath + ".call_id",
+			})
+		}
+		fnName := resolveGeminiCallableName(p.Call.Tool, defaultGeminiToolNameMaxBytes, pPath, losses)
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
+		}
+		if p.Cache != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
+		}
+		var sig string
+		if p.Call.Token != nil {
+			sig = extractGeminiSignature(p.Call.Token, pPath, losses)
+		}
+		partUnknown := restoreOrDropExtra(p.Extra, pPath, losses)
+		callUnknown, _ := extractSubObjectUnknown(partUnknown, "functionCall", "id", "name", "args")
+		delete(partUnknown, "functionCall")
+		stripModeledPartKeys(partUnknown)
+
+		argsVal, ok, err := buildGeminiCallArgs(*p.Call)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			if p.Call.Incomplete {
+				// Substitute an empty JSON object when serializing an interrupted tool call
+				// on an abnormal response so wire functionCall.args stays object-typed.
+				argsVal = jsontext.Value("{}")
+			} else {
+				return nil, false, fmt.Errorf("%s: tool_call arguments must be a valid JSON object", pPath)
+			}
+		}
+
+		raw, err := marshalDeterministic(wirePart{
+			ThoughtSignature: sig,
+			FunctionCall: &wireFunctionCall{
+				ID:      callID,
+				Name:    fnName,
+				Args:    argsVal,
+				Unknown: callUnknown,
+			},
+			Unknown: partUnknown,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		return jsontext.Value(raw), true, nil
+
+	case ir.PartMedia:
+		return encodeMediaPart(p, pPath, losses)
+
+	case ir.PartOpaque:
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
+		}
+		if p.Cache != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
+		}
+		_ = restoreOrDropExtra(p.Extra, pPath, losses)
+		if p.Opaque != nil && p.Opaque.Origin == protocol.ProtocolGeminiGenerateContent {
+			return compactRawJSON(p.Opaque.Raw), true, nil
+		}
+		detail := ""
+		if p.Opaque != nil {
+			detail = p.Opaque.Type
+		}
+		*losses = append(*losses, ir.Loss{
+			Kind:   ir.LossOpaqueItemDropped,
+			Path:   pPath,
+			Detail: detail,
+		})
+		return nil, false, nil
+
+	default:
+		return nil, false, nil
+	}
+}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/chat"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/responses"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -18,17 +19,20 @@ import (
 // concrete StreamDecoder and StreamEncoder structs without circular imports.
 
 var (
-	// clientCodecs and upstreamCodecs register the active Stage 1 text protocol
-	// codecs explicitly so Exchange and mockupstream resolve codecs without init.
+	// clientCodecs and upstreamCodecs register the active text and Gemini
+	// protocol codecs explicitly so Exchange and mockupstream resolve codecs
+	// without package init side effects.
 	clientCodecs = map[protocol.ProtocolID]clientCodec{
 		protocol.ProtocolAnthropicMessages:     messagesCodecAdapter{},
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
 		protocol.ProtocolOpenAIChatCompletions: chatCodecAdapter{},
+		protocol.ProtocolGeminiGenerateContent: generatecontentCodecAdapter{},
 	}
 	upstreamCodecs = map[protocol.ProtocolID]upstreamCodec{
 		protocol.ProtocolAnthropicMessages:     messagesCodecAdapter{},
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
 		protocol.ProtocolOpenAIChatCompletions: chatCodecAdapter{},
+		protocol.ProtocolGeminiGenerateContent: generatecontentCodecAdapter{},
 	}
 )
 
@@ -101,6 +105,11 @@ type chatCodecAdapter struct {
 	chat.Codec // embedded stateless OpenAI Chat Completions codec
 }
 
+// generatecontentCodecAdapter bridges generatecontent.Codec concrete stream types to convert interfaces.
+type generatecontentCodecAdapter struct {
+	generatecontent.Codec // embedded stateless Google Gemini GenerateContent codec
+}
+
 // NewStreamDecoder allocates a fresh Anthropic Messages upstream StreamDecoder
 // wrapped to satisfy convert.StreamDecoder. Callers must construct a separate
 // decoder instance for each upstream Anthropic SSE stream attempt.
@@ -141,6 +150,20 @@ func (chatCodecAdapter) NewStreamDecoder() StreamDecoder {
 // must construct a separate encoder for each downstream client SSE stream.
 func (chatCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 	return chat.NewStreamEncoder(view)
+}
+
+// NewStreamDecoder allocates a fresh Google Gemini GenerateContent upstream
+// StreamDecoder wrapped as convert.StreamDecoder. Callers must construct a
+// separate decoder for each upstream Gemini SSE stream attempt.
+func (generatecontentCodecAdapter) NewStreamDecoder() StreamDecoder {
+	return generatecontent.NewStreamDecoder()
+}
+
+// NewStreamEncoder allocates a fresh Google Gemini GenerateContent client
+// StreamEncoder bound to view and wrapped as convert.StreamEncoder. Callers
+// must construct a separate encoder for each downstream client SSE stream.
+func (generatecontentCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+	return generatecontent.NewStreamEncoder(view)
 }
 
 // HasClientCodec reports whether proto has a registered client-side codec in convert.
