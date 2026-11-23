@@ -138,6 +138,9 @@ func (s *Gemini) validateUpstreamBaseURL(raw string) (string, error) {
 // with request image-size hints and per-attempt image count selection.
 // @project-doc docs/interfaces/gemini_upstream.md#gemini_native_execution
 func (s *Gemini) Forward(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, body []byte) (*forwardcore.MessagesResult, error) {
+	if s.UseIRConversion() {
+		return s.ForwardConverted(ctx, output, provider, protocolcore.ProtocolAnthropicMessages, body)
+	}
 	c := &attempt{Output: output}
 
 	c.Images = 0

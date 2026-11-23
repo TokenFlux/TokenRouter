@@ -934,6 +934,7 @@ type protocolLabRouter struct {
 	qoderTokens    *provideradapter.QoderTokenProvider // in-memory Qoder session cache
 	unified        *gatewayhttp.UnifiedTextExecutor    // assembled unified text executor
 	wsExecutor     *wshttp.OpenAIWebSocketExecutor     // assembled Responses WebSocket executor
+	countTokens    *gatewayhttp.CountTokensHandler     // assembled Messages count_tokens handler
 }
 
 // protocolLabTransport executes outbound upstream HTTP requests through a real
@@ -5319,6 +5320,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, msgBindings,
 	)
+	countTokensHTTP.UseIRConversion = opts.UseIRConversion
+	lab.countTokens = countTokensHTTP
 	openAITokensHTTP := provideOpenAITokensHTTP(
 		source.Auxiliary, funding, keys, concurrency, nil, cfg, activity,
 		nil, availability, compatChoices, planner,

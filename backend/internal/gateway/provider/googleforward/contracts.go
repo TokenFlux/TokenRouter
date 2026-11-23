@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -173,6 +174,39 @@ type Output interface {
 	MappedClaudeError(*gatewayadapter.ExecutionProvider, int, string, []byte) error
 }
 
+// ConvertedOutput optionally extends Output with CommittedSSE inspection,
+// protocol-aware bounded body reading, single-pass failure mapping, and untimed
+// terminal SSE error writers for IR-converted Gemini responses.
+type ConvertedOutput interface {
+	// CommittedSSE reports whether downstream HTTP 200 text/event-stream headers
+	// have already been committed on the active response, including by waiting
+	// keepalive heartbeats. Callers check this flag before choosing HTTP JSON or
+	// terminal SSE error delivery.
+	CommittedSSE() bool
+	// ReadConvertedBody reads bounded upstream bytes using source's oversize
+	// error format and reports whether an oversize error response was already
+	// written. Callers retain ownership of closing body after this call returns.
+	ReadConvertedBody(body io.Reader, limit int64, source protocol.ProtocolID) ([]byte, bool, error)
+	// MapGeminiStreamFailure records upstream failure diagnostics once and
+	// resolves client status, type, code, and message without writing HTTP
+	// output. Custom-code misses record http_error diagnostics and resolve to a
+	// safe generic 500 api_error message.
+	MapGeminiStreamFailure(provider *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, upstreamStatus int, upstreamRequestID string, body []byte, customSkipped bool) (status int, errType, code, message string, err error)
+	// WriteConvertedError writes an uncommitted client-protocol HTTP JSON error
+	// or promotes to an untimed terminal SSE error when CommittedSSE is true.
+	// Implementations deduplicate final error delivery across retry and outer handlers.
+	WriteConvertedError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string)
+	// WriteLocalTerminalError writes an untimed terminal SSE error frame in
+	// source's client protocol, emitting synthetic response.failed frames on
+	// Responses streams. Implementations deduplicate delivery so at most one
+	// terminal error reaches the client.
+	WriteLocalTerminalError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string)
+	// WriteRawTerminalSSE delivers pre-encoded terminal SSE frame bytes through
+	// the untimed terminal barrier and reports whether delivery succeeded.
+	// Returning false lets callers fall back to writing onto the output sink.
+	WriteRawTerminalSSE(source protocol.ProtocolID, status int, errType, code, message string, data []byte) bool
+}
+
 // Gemini retains the services used to prepare and execute selected-provider
 // attempts.
 type Gemini struct {
@@ -277,6 +311,13 @@ func (o Options) ErrorDetail(body []byte) string {
 		return ""
 	}
 	return logredact.TruncateUTF8(string(body), n)
+}
+
+// UseIRConversion reports whether s uses protocol/convert and
+// codec/generatecontent for cross-protocol Gemini conversion. Nil receivers
+// return false so unconfigured callers retain the legacy bridge path.
+func (s *Gemini) UseIRConversion() bool {
+	return s != nil && s.Options.UseIRConversion
 }
 
 // reverseTools delegates response tool-name restoration using this attempt

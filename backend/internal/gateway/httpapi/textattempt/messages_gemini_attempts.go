@@ -214,7 +214,11 @@ func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textfl
 	if b.providerReleaseFunc != nil {
 		b.providerReleaseFunc()
 	}
-	b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
+	// Local capability rejections terminate before upstream dispatch and must not
+	// penalize the selected provider's advanced-scheduler score.
+	if !routing.IsModelAttributeError(err) {
+		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
+	}
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = out.OutputChanged

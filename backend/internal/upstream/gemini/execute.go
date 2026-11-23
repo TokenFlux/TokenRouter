@@ -31,10 +31,11 @@ import (
 
 const (
 	// Response mode values select the exchange and response adapter used for
-	// Messages, native Gemini, or OpenAI-compatible client output.
-	MessagesResponse ResponseMode = iota // Anthropic Messages conversion
-	NativeResponse                       // Gemini native output
-	OpenAIResponse                       // OpenAI-compatible output
+	// Messages, native Gemini, OpenAI-compatible, or IR-converted client output.
+	MessagesResponse  ResponseMode = iota // Anthropic Messages conversion
+	NativeResponse                        // Gemini native output
+	OpenAIResponse                        // OpenAI-compatible output
+	ConvertedResponse                     // protocol/convert IR output
 )
 
 // ResponseMode selects one Gemini exchange and its matching client response
@@ -44,11 +45,12 @@ type ResponseMode uint8
 // Target supplies one provider attempt and its Gemini response conversion
 // callbacks.
 type Target struct {
-	ProviderID int64           // selected provider audit identifier
-	Model      string          // selected upstream model identifier
-	Mode       ResponseMode    // response exchange and adapter selection
-	Exchange   ExchangeOptions // provider-local exchange callback settings
-	Response   ResponseOptions // response read and output settings
+	ProviderID int64            // selected provider audit identifier
+	Model      string           // selected upstream model identifier
+	Mode       ResponseMode     // response exchange and adapter selection
+	Exchange   ExchangeOptions  // provider-local exchange callback settings
+	Response   ResponseOptions  // response read and output settings
+	Converted  ConvertedOptions // protocol/convert reader and error settings
 	// StartedAt selects the executor duration origin. A zero value uses the time
 	// after successful attempt registration, before request preparation and exchange.
 	StartedAt time.Time // caller request timing origin
@@ -147,6 +149,8 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		exchange, err = ExchangeNative(ctx, target.Exchange)
 	case OpenAIResponse:
 		exchange, err = ExchangeOpenAI(ctx, target.Exchange)
+	case ConvertedResponse:
+		exchange, err = ExchangeConverted(ctx, target.Exchange)
 	default:
 		return result, errors.New("unsupported gemini response mode")
 	}
@@ -183,9 +187,16 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 	} else if resp.StatusCode >= 400 {
 		return result, fmt.Errorf("gemini upstream status %d", resp.StatusCode)
 	}
-	output := upstream.NewOutputContext(sink)
-	if result.RequestID != "" {
-		output.Header("x-request-id", result.RequestID)
+	var output *upstream.OutputContext
+	if target.Mode == ConvertedResponse {
+		// Defer initializing sink headers and commitment until converted frames or
+		// buffered JSON flush so waiting heartbeats stay active during staging.
+		output = upstream.NewDeferredOutputContext(sink)
+	} else {
+		output = upstream.NewOutputContext(sink)
+		if result.RequestID != "" {
+			output.Header("x-request-id", result.RequestID)
+		}
 	}
 	response := target.Response
 	response.Context = ctx
@@ -226,6 +237,16 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		usage, err = adapter.CompleteNative(output, resp, started, input.Stream, target.UpstreamStream, target.OAuth)
 	case OpenAIResponse:
 		usage, err = adapter.CompleteOpenAI(output, resp, started, input.ResponseModel, input.Stream, target.UpstreamStream, target.OAuth, target.IncludeUsage, target.OpenAIProtocol, target.ClientTools)
+	case ConvertedResponse:
+		conv := target.Converted
+		if conv.RequestID == "" {
+			conv.RequestID = result.RequestID
+		}
+		if input.Stream {
+			usage, err = adapter.ReadConvertedStreaming(output, resp, conv, target.OAuth)
+		} else {
+			usage, err = adapter.ReadConvertedBuffered(output, resp, conv, target.UpstreamStream, target.OAuth)
+		}
 	}
 	if usage != nil {
 		result.Usage = *usage

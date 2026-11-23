@@ -320,10 +320,15 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 }
 
 // forwardGemini runs one Gemini-encoded exchange for the client source and
-// records the Gemini endpoint before dispatch. Partial results remain
-// available alongside errors for the caller's conversion.
+// records the Gemini endpoint before dispatch. When UseIRConversion is enabled
+// on both UnifiedTextExecutor and the Gemini runtime, all client protocols
+// (including OpenCode Gemini routes) enter the merged ForwardConverted path;
+// partial results remain available alongside errors for caller conversion.
 func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
 	SetActualUpstreamEndpoint(c, EndpointGeminiModels)
+	if e.UseIRConversion && e.Gemini.UseIRConversion() {
+		return e.Gemini.ForwardConverted(ctx, c, target, source, body)
+	}
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
 		return e.Gemini.Forward(ctx, c, target, body)

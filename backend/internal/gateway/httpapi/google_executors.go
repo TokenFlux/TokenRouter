@@ -9,6 +9,7 @@ import (
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // google_executors.go creates request-local HTTP output adapters for Gemini
@@ -26,6 +27,27 @@ type GeminiExecutor struct {
 // AntigravityExecutor connects Antigravity requests to HTTP output and error handling.
 type AntigravityExecutor struct {
 	Runtime *googleforward.Antigravity // bound Antigravity execution
+}
+
+// UseIRConversion reports whether the bound Gemini runtime uses
+// protocol/convert and codec/generatecontent for cross-protocol conversion.
+// Nil executors or unconfigured runtimes return false so legacy bridge callers continue unchanged.
+func (s *GeminiExecutor) UseIRConversion() bool {
+	return s != nil && s.Runtime.UseIRConversion()
+}
+
+// ForwardConverted delegates protocol-agnostic IR conversion for source onto
+// the bound Gemini runtime with a fresh request-local GoogleBoundary. The
+// caller retains provider failover and completion ownership, including any
+// partial usage result returned alongside an error.
+func (s *GeminiExecutor) ForwardConverted(
+	ctx context.Context,
+	c *gin.Context,
+	a *gatewayadapter.ExecutionProvider,
+	source protocol.ProtocolID,
+	body []byte,
+) (*forward.MessagesResult, error) {
+	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, source, body)
 }
 
 // Forward delegates Messages execution to the bound Gemini runtime and its

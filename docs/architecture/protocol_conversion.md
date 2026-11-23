@@ -2,7 +2,7 @@
 
 本文记录 `protocol/ir`、`protocol/sse`、`protocol/codec/*` 与 `protocol/convert` 的转换架构、中间表示不变量、扩展约束、连续性信封和工具适配规则。分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md)。
 
-生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台与 Anthropic 平台（含 Vertex 与 Bedrock）的四类上游转换路径，以及 Messages、Responses 原生重放链路已在开关后完成合并接入，供协议实验室与客户端实验室验证。
+生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）以及 Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）的五类上游转换路径，连同 Messages、Responses 原生重放链路已在开关后完成合并接入，供协议实验室与客户端实验室验证。
 
 ## 章节导航
 
@@ -195,15 +195,18 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 | Chat（OpenAI 兼容平台） | `openaiforward.RunConvertedRawChat`，直接从 `trc1:plain` 信封恢复推理文本（不查 Redis `ReasoningHistory`），编码后执行模型属性修正 | `upstream/openai` 的 `ReadRawChatConvertedStreaming`、`ReadRawChatConvertedBuffered` |
 | Messages（Anthropic、Vertex、Bedrock 与兼容平台端点） | `forward.AsConverted` 与 `openaiforward.ForwardConvertedAnthropic`，保持 `Mimic -> EnforceCacheControlLimit -> InjectAnthropicCacheControlTTL1h` 顺序并接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥 | `openaiforward` 的 `ReadConvertedAnthropicStreaming`、`ReadConvertedAnthropicBuffered` |
 | Grok Chat 转 Responses | `httpapi` 的 `GrokExecutor.ChatResponses`（`Dialect.OmitStoreAndInclude = true`），按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 | 同第一行 |
+| GenerateContent（Gemini 与 OpenCode Gemini） | `googleforward.Gemini.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按 `(APIKeyID, ProviderID, mappedModel)` 注入 `CallMemory`，保留 AI Studio 归一化、Code Assist 包装、Vertex 与 OpenCode 头适配。`/v1/messages/count_tokens` 清空 `ReplayScheme` 与 `PlaceholderToken` 后包装为 `countTokens` 请求体 | `upstream/gemini` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 
-开关开启后的网关流控与原生重放遵循四条跨模块约束：
+开关开启后的网关流控与原生重放遵循六条跨模块约束：
 
 1. 合并流式读取器在观测到首个 `Semantic == true` 输出帧或不可重试终态之前将非语义前导帧暂存于本地缓冲，使上游在首帧后紧跟可重试错误、空完成或静默拒答时仍可触发外层切号。
 2. 流式读取统一经 `NewDeferredOutputContext` 在首个实际输出帧写出时提交响应头。若保活心跳已提前提交 `200 text/event-stream`（`CommittedSSE` 为真），后续超时或上游失败改发无计时的客户端协议终态 SSE 错误帧。
-3. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
-4. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
+3. Gemini 流在观测到 `finishReason` 后立即调用 `c.Complete()` 停止下游保活心跳，继续等待最多 5 秒收集稀疏 `usageMetadata` 尾帧，待上游读取结束后再调用 `Stream.Close(nil)` 发出最终 `usage` 与 `response_end`。
+4. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
+5. Gemini 上游返回签名相关 HTTP 400 时，`ExchangeConverted` 以清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的选项重建兼容请求同号重试一次，原 `Exchange` 保持用于封装新响应令牌与 `CallMemory`。
+6. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
-Gemini、Antigravity、同协议 Responses 客户端工具轻量适配与 Qoder 尚未接入该开关，无开关包级辅助函数的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
+Antigravity、同协议 Responses 客户端工具轻量适配与 Qoder 尚未接入该开关，无开关包级辅助函数的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
 
 <a id="adding_a_protocol"></a>
 ## 新增协议步骤

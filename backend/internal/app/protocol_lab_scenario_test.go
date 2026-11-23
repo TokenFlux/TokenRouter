@@ -339,6 +339,8 @@ func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
 			require.Equal(t, enabled, lab.unified.Antigravity.Runtime.Options.UseIRConversion)
 			require.Equal(t, enabled, lab.unified.Qoder.UseIRConversion())
 			require.Equal(t, enabled, lab.unified.Qoder.Executor().UseIRConversion())
+			require.NotNil(t, lab.countTokens)
+			require.Equal(t, enabled, lab.countTokens.UseIRConversion)
 		}
 	})
 

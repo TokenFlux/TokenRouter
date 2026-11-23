@@ -57,6 +57,9 @@ func (s *Gemini) ForwardAsResponses(
 	body []byte,
 	_ *requeststate.ParsedRequest,
 ) (*protocolforward.MessagesResult, error) {
+	if s.UseIRConversion() {
+		return s.ForwardConverted(ctx, output, provider, protocolcore.ProtocolOpenAIResponses, body)
+	}
 	c := &attempt{Output: output}
 
 	startTime := time.Now()
@@ -113,6 +116,9 @@ func (s *Gemini) ForwardAsChatCompletions(
 	provider *gatewayprovider.ExecutionProvider,
 	body []byte,
 ) (*protocolforward.MessagesResult, error) {
+	if s.UseIRConversion() {
+		return s.ForwardConverted(ctx, output, provider, protocolcore.ProtocolOpenAIChatCompletions, body)
+	}
 	c := &attempt{Output: output}
 
 	startTime := time.Now()
