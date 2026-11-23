@@ -2,11 +2,15 @@ package tokenestimate
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
 // TestEstimateOpenAIInputTokens_RequestSamples covers plain message input,
@@ -137,4 +141,192 @@ func TestOpenAIInputTokensEncodingForModel(t *testing.T) {
 			require.Equal(t, tt.want, string(EncodingForModel(tt.model)))
 		})
 	}
+}
+
+// TestCountingPayloadAndResponsesBytes_LosslessProjectionAndExactParity verifies
+// that ProjectCountingPayload, MarshalCountingPayload, and ResponsesBytes match
+// legacy Responses counts on modeled inputs while preserving 64-bit integer
+// bounds, custom tool grammars, invalid UTF-8 strings, and duplicate-key rejection.
+func TestCountingPayloadAndResponsesBytes_LosslessProjectionAndExactParity(t *testing.T) {
+	rawSamples := []struct {
+		name string // test scenario label
+		body string // raw Responses JSON payload
+		want int    // expected local token estimate
+	}{
+		{
+			name: "simple_message_array",
+			body: `{"model":"gpt-5","store":false,"nonce":9007199254740993,"input":[{"role":"user","content":"hello world"}]}`,
+			want: 6,
+		},
+		{
+			name: "instructions_plus_tool_schema",
+			body: `{"model":"gpt-5","instructions":"You are helpful.","input":[{"role":"user","content":"lookup weather in shanghai"}],"tools":[{"type":"function","name":"lookup_weather","description":"Look up current weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}]}`,
+			want: 50,
+		},
+		{
+			name: "parts_image_data_header_and_structured_output",
+			body: `{"model":"gpt-4.1","input":[{"role":"user","content":[{"type":"input_text","text":"first line"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="}]},{"type":"function_call_output","call_id":"call_123","output":[{"type":"input_text","text":"ok"}]}]}`,
+			want: 34,
+		},
+	}
+
+	for _, tc := range rawSamples {
+		t.Run(tc.name, func(t *testing.T) {
+			gotIR, err := ResponsesBytes([]byte(tc.body))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, gotIR)
+
+			var legacyReq Request
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &legacyReq))
+			gotLegacy, err := Responses(legacyReq)
+			require.NoError(t, err)
+			require.Equal(t, gotLegacy, gotIR)
+		})
+	}
+
+	t.Run("projects_five_fields_and_preserves_custom_tool_and_uint64_bounds", func(t *testing.T) {
+		raw := []byte(`{"model":"gpt-5.4","store":false,"max_output_tokens":512,"instructions":"Use patch.","input":"edit file","tools":[{"type":"custom","name":"apply_patch","format":{"type":"grammar","syntax":"lark","definition":"start: \"ok\""}},{"type":"function","name":"query","parameters":{"type":"object","properties":{"id":{"type":"integer","minimum":9007199254740993}}}}],"tool_choice":{"type":"custom","name":"apply_patch"}}`)
+		projected, err := ProjectCountingPayload(raw)
+		require.NoError(t, err)
+		require.False(t, projected.IsZero())
+
+		marshaled, err := MarshalCountingPayload(projected)
+		require.NoError(t, err)
+		text := string(marshaled)
+		require.True(t, strings.HasPrefix(text, `{"model":"gpt-5.4","instructions":"Use patch.","input":"edit file","tools":[`))
+		require.Contains(t, text, `"minimum":9007199254740993`, text)
+		require.Contains(t, text, `"syntax":"lark"`, text)
+		require.NotContains(t, text, `"store"`)
+		require.NotContains(t, text, `"max_output_tokens"`)
+
+		cnt, err := EstimateCountingPayload(projected)
+		require.NoError(t, err)
+		require.Positive(t, cnt)
+	})
+
+	t.Run("tolerates_invalid_utf8_and_rejects_duplicate_keys", func(t *testing.T) {
+		invalidUTF8 := append([]byte(`{"model":"gpt-5","input":"prefix `), 0xff, '"', '}')
+		cnt, err := ResponsesBytes(invalidUTF8)
+		require.NoError(t, err)
+		require.Positive(t, cnt)
+
+		_, err = ProjectCountingPayload([]byte(`{"model":"gpt-5","model":"gpt-4o","input":"hi"}`))
+		require.Error(t, err)
+		_, err = AnthropicIR([]byte(`{"model":"claude-sonnet-4-5","model":"claude-opus-4-1","messages":[{"role":"user","content":"hi"}]}`))
+		require.Error(t, err)
+	})
+}
+
+// TestAnthropicIRAndResponsesBytes_CorpusDifferential runs differential checks
+// between Anthropic / Responses and AnthropicIR / ResponsesBytes across all
+// wire and recorded client request fixtures in DefaultCorpus. Valid fixtures
+// must succeed on the IR estimator and align with legacy counts up to documented
+// Stage 1 D2/D7/strict-schema representation rules.
+func TestAnthropicIRAndResponsesBytes_CorpusDifferential(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+
+	t.Run("openai_responses_wire_and_client_corpus", func(t *testing.T) {
+		var allFixtures []testkit.Fixture
+		for _, src := range []testkit.FixtureSource{testkit.SourceWire, testkit.SourceCorpusClient} {
+			matched, err := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   src,
+				Protocol: protocol.ProtocolOpenAIResponses,
+				Kind:     testkit.FixtureRequest,
+			})
+			require.NoError(t, err)
+			allFixtures = append(allFixtures, matched...)
+		}
+		require.NotEmpty(t, allFixtures)
+
+		for _, f := range allFixtures {
+			t.Run(f.Path, func(t *testing.T) {
+				gotIR, err := ResponsesBytes(f.Data)
+				require.NoError(t, err)
+				require.GreaterOrEqual(t, gotIR, 0)
+
+				compactedInput, err := compactCountingRawValue(f.Data)
+				require.NoError(t, err)
+				gotIRCompacted, err := ResponsesBytes(compactedInput)
+				require.NoError(t, err)
+				require.Equal(t, gotIRCompacted, gotIR, "ResponsesBytes must be invariant to insignificant JSON whitespace on %s", f.Path)
+
+				var legacyReq Request
+				require.NoError(t, json.Unmarshal(compactedInput, &legacyReq))
+				gotLegacy, err := Responses(legacyReq)
+				require.NoError(t, err)
+
+				// Lossless raw tool projection retains custom tool grammars,
+				// tool_search declarations, and unmodeled schema keywords dropped
+				// by protocolopenai.ResponsesTool, so gotIR is >= gotLegacy when
+				// tools exist and equals gotLegacy on toolless fixtures.
+				if len(legacyReq.Tools) == 0 {
+					require.Equal(t, gotLegacy, gotIR, "toolless Responses count mismatch on %s", f.Path)
+				} else {
+					require.GreaterOrEqual(t, gotIR, gotLegacy, "ResponsesBytes dropped tool tokens relative to legacy on %s", f.Path)
+				}
+			})
+		}
+	})
+
+	t.Run("anthropic_messages_wire_and_client_corpus", func(t *testing.T) {
+		var allFixtures []testkit.Fixture
+		for _, src := range []testkit.FixtureSource{testkit.SourceWire, testkit.SourceCorpusClient} {
+			matched, err := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   src,
+				Protocol: protocol.ProtocolAnthropicMessages,
+				Kind:     testkit.FixtureRequest,
+			})
+			require.NoError(t, err)
+			allFixtures = append(allFixtures, matched...)
+		}
+		require.NotEmpty(t, allFixtures)
+
+		for _, f := range allFixtures {
+			t.Run(f.Path, func(t *testing.T) {
+				gotIR, irErr := AnthropicIR(f.Data)
+				require.NoError(t, irErr, "AnthropicIR failed on %s", f.Path)
+				require.Positive(t, gotIR)
+
+				gotLegacy, legErr := Anthropic(f.Data)
+				require.NoError(t, legErr, "legacy Anthropic failed on %s", f.Path)
+				require.Positive(t, gotLegacy)
+
+				switch f.Scenario {
+				case "text_basic", "text_unicode_split", "stop_sequence", "max_tokens", "structured_output", "refusal", "empty_response", "stream_truncated", "stream_error_event", "upstream_sse_quirks":
+					// Toolless non-carrier single-block text fixtures convert identically.
+					require.Equal(t, gotLegacy, gotIR, "unexpected AnthropicIR delta on %s", f.Path)
+				case "document_input":
+					// D2: AnthropicIR retains the base64 PDF input_file block dropped by legacy AnthropicToResponses.
+					require.Greater(t, gotIR, gotLegacy)
+				case "legacy_history":
+					// D7: legacy AnthropicToResponses leaked non-carrier signatures into encrypted_content; AnthropicIR drops them.
+					require.LessOrEqual(t, gotIR, gotLegacy)
+				}
+			})
+		}
+	})
+
+	t.Run("anthropic_ir_unpacks_openai_carrier_and_strips_foreign_carriers", func(t *testing.T) {
+		oaCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeOpenAI,
+			Data:   "gAAAA_tokenestimate_unpacked_ciphertext",
+		})
+		require.NoError(t, err)
+		anthCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAnthropic,
+			Data:   "EqQBForeignAnthropicSig",
+			Text:   "Foreign Anthropic thought dropped for OpenAI counting.",
+		})
+		require.NoError(t, err)
+
+		withOpenAI := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"q"},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"` + oaCarrier + `"},{"type":"text","text":"a"}]},{"role":"user","content":"next"}]}`)
+		withForeign := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"q"},{"role":"assistant","content":[{"type":"thinking","thinking":"stub","signature":"` + anthCarrier + `"},{"type":"text","text":"a"}]},{"role":"user","content":"next"}]}`)
+
+		cntOpenAI, err := AnthropicIR(withOpenAI)
+		require.NoError(t, err)
+		cntForeign, err := AnthropicIR(withForeign)
+		require.NoError(t, err)
+		// Same-scheme OpenAI carrier retains reasoning item overhead, whereas foreign Anthropic carrier is stripped.
+		require.Greater(t, cntOpenAI, cntForeign)
+	})
 }

@@ -14,12 +14,10 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -83,7 +81,15 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 		}
 	}
 
-	prepared, err := gatewayprovider.PrepareNativeInputTokens(body, provider)
+	var (
+		prepared *gatewayprovider.InputTokensPrepared
+		err      error
+	)
+	if s.useIRConversion() {
+		prepared, err = gatewayprovider.PrepareNativeInputTokensIR(body, provider)
+	} else {
+		prepared, err = gatewayprovider.PrepareNativeInputTokens(body, provider)
+	}
 	if err != nil {
 		writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
@@ -103,7 +109,7 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 		return fmt.Errorf("responses input_tokens: get access token: %w", err)
 	}
 
-	upstreamBody, err := wirejson.Marshal(prepared.Request)
+	upstreamBody, err := prepared.MarshalBody()
 	if err != nil {
 		writeOpenAIResponsesInputTokensError(c, http.StatusInternalServerError, "api_error", "Failed to build request")
 		return fmt.Errorf("responses input_tokens: marshal request: %w", err)
@@ -159,7 +165,7 @@ func writeOpenAIResponsesInputTokensFallback(c *gin.Context, provider *gatewaypr
 	// positive token count.
 	estimated := openAIInputTokensFallbackMinimum
 	if prepared != nil {
-		if got, err := tokenestimate.Responses(prepared.Request); err == nil && got > 0 {
+		if got, err := prepared.EstimateLocal(); err == nil && got > 0 {
 			estimated = got
 		}
 	}

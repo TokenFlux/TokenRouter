@@ -1,10 +1,16 @@
 package provider
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
 // TestNormalizeOpenAIResponsesLegacyIngressMessagesOnly supplies Chat
@@ -113,4 +119,251 @@ func TestNormalizeOpenAIResponsesLegacyIngressPreservesUnknownPromptShapeWhileDr
 	require.Equal(t, int64(2), gjson.GetBytes(normalized, "prompt.#").Int())
 	require.False(t, gjson.GetBytes(normalized, "input").Exists())
 	require.False(t, gjson.GetBytes(normalized, "commands").Exists())
+}
+
+// TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preservation
+// verifies NormalizeOpenAIResponsesLegacyIngressIR across Chat messages, flat
+// Responses tools, legacy functions/function_call, authoritative native input,
+// prompt aliases, 64-bit integer literals, invalid UTF-8 strings, and duplicate
+// key rejection.
+func TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preservation(t *testing.T) {
+	t.Run("messages_system_and_tools_with_uint64_and_unknown_top_level_fields", func(t *testing.T) {
+		body := []byte(`{
+			"model":"gpt-5.4",
+			"stream":false,
+			"messages":[
+				{"role":"system","content":"repo policy"},
+				{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{\"id\":9007199254740993}"}}]},
+				{"role":"tool","tool_call_id":"call_1","content":"ok"}
+			],
+			"tools":[{"type":"function","function":{"name":"lookup","description":"Lookup record","parameters":{"type":"object","properties":{"id":{"type":"integer","minimum":9007199254740993}}}}}],
+			"tool_choice":{"type":"function","function":{"name":"lookup"}},
+			"max_tokens":64,
+			"reasoning_effort":"high",
+			"service_tier":"flex",
+			"previous_response_id":"resp_stale",
+			"prompt_cache_key":"pc_keep",
+			"custom_ext":{"trace_id":9007199254740995,"nested":"untouched"}
+		}`)
+
+		normalized, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(body)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.False(t, gjson.GetBytes(normalized, "messages").Exists())
+		require.False(t, gjson.GetBytes(normalized, "previous_response_id").Exists())
+		require.False(t, gjson.GetBytes(normalized, "max_tokens").Exists())
+		require.False(t, gjson.GetBytes(normalized, "reasoning_effort").Exists())
+		require.Equal(t, gjson.False, gjson.GetBytes(normalized, "stream").Type)
+		require.Equal(t, "system", gjson.GetBytes(normalized, "input.0.role").String())
+		require.Equal(t, "repo policy", gjson.GetBytes(normalized, "input.0.content.0.text").String())
+		require.Equal(t, "function_call", gjson.GetBytes(normalized, "input.1.type").String())
+		require.Equal(t, "call_1", gjson.GetBytes(normalized, "input.1.call_id").String())
+		require.Contains(t, gjson.GetBytes(normalized, "input.1.arguments").String(), "9007199254740993")
+		require.Equal(t, "function_call_output", gjson.GetBytes(normalized, "input.2.type").String())
+		require.Equal(t, "lookup", gjson.GetBytes(normalized, "tools.0.name").String())
+		require.False(t, gjson.GetBytes(normalized, "tools.0.function").Exists())
+		require.Equal(t, "9007199254740993", gjson.GetBytes(normalized, "tools.0.parameters.properties.id.minimum").Raw)
+		require.Equal(t, "function", gjson.GetBytes(normalized, "tool_choice.type").String())
+		require.Equal(t, "lookup", gjson.GetBytes(normalized, "tool_choice.name").String())
+		require.Equal(t, int64(128), gjson.GetBytes(normalized, "max_output_tokens").Int())
+		require.Equal(t, "high", gjson.GetBytes(normalized, "reasoning.effort").String())
+		require.Equal(t, "auto", gjson.GetBytes(normalized, "reasoning.summary").String())
+		require.Equal(t, "flex", gjson.GetBytes(normalized, "service_tier").String())
+		require.Equal(t, "pc_keep", gjson.GetBytes(normalized, "prompt_cache_key").String())
+		require.Equal(t, "9007199254740995", gjson.GetBytes(normalized, "custom_ext.trace_id").Raw)
+	})
+
+	t.Run("hybrid_messages_with_flat_responses_tools_and_reasoning_stays_intact", func(t *testing.T) {
+		body := []byte(`{
+			"model":"gpt-5.4",
+			"messages":[{"role":"user","content":"patch file"}],
+			"tools":[
+				{"type":"custom","name":"apply_patch","format":{"type":"grammar","syntax":"lark","definition":"start: \"x\""}},
+				{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993}}}}
+			],
+			"tool_choice":{"type":"custom","name":"apply_patch"},
+			"reasoning":{"effort":"medium","summary":"detailed"}
+		}`)
+
+		normalized, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(body)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.False(t, gjson.GetBytes(normalized, "messages").Exists())
+		require.Equal(t, "user", gjson.GetBytes(normalized, "input.0.role").String())
+		require.Equal(t, "custom", gjson.GetBytes(normalized, "tools.0.type").String())
+		require.Equal(t, "lark", gjson.GetBytes(normalized, "tools.0.format.syntax").String())
+		require.Equal(t, "9007199254740993", gjson.GetBytes(normalized, "tools.1.parameters.properties.n.maximum").Raw)
+		require.Equal(t, "custom", gjson.GetBytes(normalized, "tool_choice.type").String())
+		require.Equal(t, "detailed", gjson.GetBytes(normalized, "reasoning.summary").String())
+	})
+
+	t.Run("native_input_authoritative_over_messages_and_legacy_functions_converted", func(t *testing.T) {
+		mixed := []byte(`{
+			"model":"gpt-5.4",
+			"input":[{"id":"msg_native","type":"message","role":"user","content":[{"type":"input_text","text":"keep me"}],"seq":9007199254740993}],
+			"messages":[{"role":"user","content":"discard me"}],
+			"tools":[{"type":"function","function":{"name":"native_shape"}}],
+			"tool_choice":{"type":"function","function":{"name":"native_shape"}},
+			"previous_response_id":"resp_keep"
+		}`)
+		normMixed, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(mixed)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.False(t, gjson.GetBytes(normMixed, "messages").Exists())
+		require.Equal(t, "msg_native", gjson.GetBytes(normMixed, "input.0.id").String())
+		require.Equal(t, "9007199254740993", gjson.GetBytes(normMixed, "input.0.seq").Raw)
+		require.Equal(t, "native_shape", gjson.GetBytes(normMixed, "tools.0.function.name").String())
+		require.Equal(t, "resp_keep", gjson.GetBytes(normMixed, "previous_response_id").String())
+
+		legacyFns := []byte(`{
+			"model":"gpt-4.1",
+			"messages":[{"role":"user","content":"call legacy"}],
+			"functions":[{"name":"legacy_fn","description":"Legacy tool","parameters":{"type":"object"}}],
+			"function_call":{"name":"legacy_fn"}
+		}`)
+		normFns, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(legacyFns)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, "legacy_fn", gjson.GetBytes(normFns, "tools.0.name").String())
+		require.Equal(t, "function", gjson.GetBytes(normFns, "tool_choice.type").String())
+		require.Equal(t, "legacy_fn", gjson.GetBytes(normFns, "tool_choice.name").String())
+		require.False(t, gjson.GetBytes(normFns, "functions").Exists())
+		require.False(t, gjson.GetBytes(normFns, "function_call").Exists())
+	})
+
+	t.Run("prompt_commands_invalid_utf8_and_duplicate_key_guards", func(t *testing.T) {
+		promptBody := []byte(`{"model":"gpt-4.1","prompt":"hello","commands":[{"name":"legacy"}]}`)
+		normPrompt, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(promptBody)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, "hello", gjson.GetBytes(normPrompt, "input").String())
+		require.False(t, gjson.GetBytes(normPrompt, "prompt").Exists())
+		require.False(t, gjson.GetBytes(normPrompt, "commands").Exists())
+
+		templateBody := []byte("{\n  \"model\": \"gpt-5.4\",\n  \"prompt\": {\"id\": \"pmpt_abc\"}\n}")
+		normTmpl, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(templateBody)
+		require.NoError(t, err)
+		require.False(t, changed)
+		require.Equal(t, templateBody, normTmpl)
+
+		invalidUTF8 := append([]byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"raw `), 0xff, '"', '}', ']', '}')
+		normUTF8, changed, err := NormalizeOpenAIResponsesLegacyIngressIR(invalidUTF8)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.True(t, gjson.GetBytes(normUTF8, "input").Exists())
+
+		_, changed, err = NormalizeOpenAIResponsesLegacyIngressIR([]byte(`{"model":"gpt-5","model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+		require.Error(t, err)
+		require.False(t, changed)
+	})
+}
+
+// TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential verifies
+// byte-identical fast paths across all native Responses fixtures and runs
+// differential checks between NormalizeOpenAIResponsesLegacyIngress and
+// NormalizeOpenAIResponsesLegacyIngressIR across all Chat Completions wire and
+// client corpus fixtures.
+func TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+
+	t.Run("native_responses_corpus_returns_unchanged_bytes", func(t *testing.T) {
+		var respFixtures []testkit.Fixture
+		for _, src := range []testkit.FixtureSource{testkit.SourceWire, testkit.SourceCorpusClient} {
+			matched, err := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   src,
+				Protocol: protocol.ProtocolOpenAIResponses,
+				Kind:     testkit.FixtureRequest,
+			})
+			require.NoError(t, err)
+			respFixtures = append(respFixtures, matched...)
+		}
+		require.NotEmpty(t, respFixtures)
+
+		for _, f := range respFixtures {
+			t.Run(f.Path, func(t *testing.T) {
+				gotLeg, chLeg, errLeg := NormalizeOpenAIResponsesLegacyIngress(f.Data)
+				require.NoError(t, errLeg)
+				gotIR, chIR, errIR := NormalizeOpenAIResponsesLegacyIngressIR(f.Data)
+				require.NoError(t, errIR)
+				require.Equal(t, chLeg, chIR)
+				if !chIR {
+					require.True(t, bytes.Equal(f.Data, gotIR), "unmodified Responses fixture must stay byte-identical on %s", f.Path)
+				} else {
+					require.True(t, gjson.GetBytes(gotIR, "input").Exists())
+				}
+				_ = gotLeg
+			})
+		}
+	})
+
+	t.Run("chat_completions_wire_and_client_corpus_as_legacy_ingress", func(t *testing.T) {
+		var chatFixtures []testkit.Fixture
+		for _, src := range []testkit.FixtureSource{testkit.SourceWire, testkit.SourceCorpusClient} {
+			matched, err := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   src,
+				Protocol: protocol.ProtocolOpenAIChatCompletions,
+				Kind:     testkit.FixtureRequest,
+			})
+			require.NoError(t, err)
+			chatFixtures = append(chatFixtures, matched...)
+		}
+		require.NotEmpty(t, chatFixtures)
+
+		for _, f := range chatFixtures {
+			t.Run(f.Path, func(t *testing.T) {
+				gotLeg, chLeg, errLeg := NormalizeOpenAIResponsesLegacyIngress(f.Data)
+				require.NoError(t, errLeg)
+				require.True(t, chLeg)
+
+				gotIR, chIR, errIR := NormalizeOpenAIResponsesLegacyIngressIR(f.Data)
+				require.NoError(t, errIR)
+				require.True(t, chIR)
+				require.False(t, gjson.GetBytes(gotIR, "messages").Exists())
+				require.True(t, gjson.GetBytes(gotIR, "input").Exists())
+
+				// Project Responses-valid fields converted by ingress normalization and
+				// verify strict Responses request compliance on the IR output.
+				projected := projectConvertedIngressValidationBody(t, gotIR)
+				violations := testkit.ValidateRequestRules(
+					protocol.ProtocolOpenAIResponses,
+					projected,
+					testkit.RequestValidationOptions{},
+				)
+				require.Empty(t, violations, "IR legacy ingress violated Responses rules on %s: %v", f.Path, violations)
+
+				// Scalar top-level fields adopted by both implementations must match.
+				require.Equal(t, gjson.GetBytes(gotLeg, "model").String(), gjson.GetBytes(gotIR, "model").String())
+				require.Equal(t, gjson.GetBytes(gotLeg, "max_output_tokens").Int(), gjson.GetBytes(gotIR, "max_output_tokens").Int())
+				require.Equal(t, gjson.GetBytes(gotLeg, "reasoning.effort").String(), gjson.GetBytes(gotIR, "reasoning.effort").String())
+
+				if f.Scenario == "reasoning_tool_replay" {
+					// D11(b): IR drops unsigned Chat reasoning_content rather than injecting <thinking> tags into text.
+					require.NotContains(t, string(gotIR), "<thinking>")
+				}
+				if f.Scenario == "document_input" {
+					// D2: IR preserves base64 PDF file attachment as input_file, whereas legacy drops it.
+					require.Contains(t, string(gotIR), `"input_file"`)
+				}
+			})
+		}
+	})
+}
+
+// projectConvertedIngressValidationBody extracts the Responses fields produced
+// by legacy ingress normalization so Chat-only sibling keys left for downstream
+// handlers (such as stream_options or response_format) do not obscure validation.
+func projectConvertedIngressValidationBody(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var src map[string]jsontext.Value
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	require.NoError(t, jsonv2.UnmarshalDecode(dec, &src))
+	dst := make(map[string]jsontext.Value)
+	for _, k := range []string{"model", "instructions", "input", "tools", "tool_choice", "max_output_tokens", "temperature", "top_p", "reasoning", "service_tier", "stream"} {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
+	out, err := jsonv2.Marshal(dst)
+	require.NoError(t, err)
+	return out
 }
