@@ -173,10 +173,10 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	return encoded, losses, nil
 }
 
-// encodeRequestTools serializes req.Tools into Gemini tools entries, grouping
-// contiguous function declarations into {"functionDeclarations":[...]} while
-// keeping hosted tools in their relative positions and reporting whether client
-// functions and built-in googleSearch/codeExecution coexist.
+// encodeRequestTools serializes req.Tools into Gemini tools entries and reports
+// whether client function declarations and built-in hosted tools coexist.
+// Contiguous function declarations merge into one functionDeclarations entry,
+// whereas empty tool slices return (nil, false, false, nil) without allocating.
 func encodeRequestTools(
 	tools []ir.Tool,
 	dialect ir.Dialect,
@@ -344,6 +344,8 @@ func isLegacyPromotedWebSearchName(name string) bool {
 
 // encodeSingleFunctionTool serializes one ToolFunction, ToolCustom, or
 // ToolClientSearch declaration into a Gemini FunctionDeclaration JSON object.
+// Custom and client_search tools lower into wrapper schemas with LossToolLowered,
+// and schema cleaning follows dialect.SchemaDialect while reporting approximations.
 func encodeSingleFunctionTool(
 	t ir.Tool,
 	tPath string,
@@ -497,8 +499,10 @@ func checkStrictGeminiSchemaMap(m map[string]any) bool {
 	return true
 }
 
-// encodeToolConfig builds the top-level Gemini toolConfig object from ToolChoice,
-// mixed client/server tool presence, and preserved same-origin Extra fields.
+// encodeToolConfig builds the top-level Gemini toolConfig object from tc, mixed
+// client/server tool presence, and preserved same-origin Extra fields. When no
+// mode, server-side flag, or Extra member survives, it returns (nil, nil) so
+// outgoing requests omit empty toolConfig wrappers.
 func encodeToolConfig(
 	tc *ir.ToolChoice,
 	dialect ir.Dialect,
@@ -602,8 +606,16 @@ func encodeAllowedToolNames(refs []ir.ToolRef, maxNameBytes int) ([]string, bool
 	return names, approximated
 }
 
-// encodeGenerationConfig builds Gemini generationConfig from Sampling,
-// MaxOutputTokens, Stop, Reasoning, OutputFormat, and Dialect rules.
+// encodeGenerationConfig builds the outgoing Gemini generationConfig object
+// from Sampling, MaxOutputTokens, Stop, Reasoning, OutputFormat, and preserved
+// same-origin Extra fields. It returns (nil, nil) when no generation settings
+// survive dialect filtering and the incoming request carried no generationConfig.
+//
+// Positive thinking budgets pad maxOutputTokens upward by BudgetPadding (or
+// 4096 tokens when unset) before OutputLimit clamping so maxOutputTokens stays
+// strictly above thinkingBudget, clamping thinkingBudget to maxOutputTokens-1
+// if OutputLimit leaves less headroom. When strippedThinking is true under
+// antigravity_claude, thinkingConfig is omitted completely for the request.
 func encodeGenerationConfig(
 	req *ir.Request,
 	dialect ir.Dialect,
@@ -644,12 +656,15 @@ func encodeGenerationConfig(
 	// historical thinking block and requires suppressing thinkingConfig this turn.
 	var thBytes jsontext.Value
 	var resolvedBudget *int64
-	if strippedThinking {
-		// Clear thinkingConfig completely when unsigned historical reasoning was
-		// downgraded to plain text under antigravity_claude.
-	} else {
+	if !strippedThinking {
 		var err error
-		thBytes, resolvedBudget, err = resolveAndEncodeThinkingConfig(effectiveRC, dialect.Reasoning, maxOut, thUnknown, thWasPresent)
+		thBytes, resolvedBudget, err = resolveAndEncodeThinkingConfig(
+			effectiveRC,
+			dialect.Reasoning,
+			dialect.SchemaDialect,
+			thUnknown,
+			thWasPresent,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -708,8 +723,10 @@ func encodeGenerationConfig(
 	return &gc, nil
 }
 
-// encodeSamplingAndStops populates sampling scalars and stopSequences on gc
-// while recording LossSamplingDropped and LossStopDropped for dialect-suppressed fields.
+// encodeSamplingAndStops copies supported Sampling scalars and StopSequences
+// from req onto gc according to dialect flags. Suppressed sampling parameters
+// and Antigravity-unsupported penalties record LossSamplingDropped,
+// LossCandidateCountIgnored, or LossStopDropped in losses.
 func encodeSamplingAndStops(
 	req *ir.Request,
 	dialect ir.Dialect,
@@ -776,9 +793,10 @@ func encodeSamplingAndStops(
 	}
 }
 
-// encodeOutputFormatIntoConfig maps ir.OutputFormat onto responseMimeType and
-// responseSchema/responseJsonSchema, reporting LossOutputFormatApproximated or
-// LossSchemaApproximated for dropped metadata or cleaned schemas.
+// encodeOutputFormatIntoConfig maps outFmt onto gc.ResponseMimeType and
+// gc.ResponseSchema or gc.ResponseJSONSchema while recording incurred losses.
+// Nil outFmt values restore explicitCustomMime when present on same-origin
+// requests and leave gc unchanged otherwise.
 func encodeOutputFormatIntoConfig(
 	outFmt *ir.OutputFormat,
 	dialect ir.Dialect,
@@ -873,13 +891,20 @@ func encodeOutputFormatIntoConfig(
 	return nil
 }
 
-// resolveAndEncodeThinkingConfig ports ResolveGeminiThinking onto ir.ReasoningConfig
-// and ir.ReasoningCapabilities, returning serialized thinkingConfig bytes and any
-// positive or dynamic resolved thinkingBudget pointer.
+// resolveAndEncodeThinkingConfig translates rc and caps into serialized
+// generationConfig.thinkingConfig JSON bytes and returns any resolved
+// thinkingBudget pointer (-1, 0, or positive). Unsupported thinking controls
+// or incompatible effort levels return a descriptive error.
+//
+// Configs carrying only IncludeEncrypted or Summary metadata without an
+// explicit mode, budget, or effort return no thinkingConfig unless same-origin
+// Extra fields must be restored. Enabled thinking sets includeThoughts=true on
+// upstream dialects (and when Summary is non-empty on empty-dialect round trips)
+// while choosing mutually exclusive thinkingBudget or thinkingLevel from caps.
 func resolveAndEncodeThinkingConfig(
 	rc *ir.ReasoningConfig,
 	caps ir.ReasoningCapabilities,
-	_ *int64,
+	schemaDialect ir.SchemaDialect,
 	thUnknown map[string]jsontext.Value,
 	thWasPresent bool,
 ) (jsontext.Value, *int64, error) {
@@ -935,6 +960,26 @@ func resolveAndEncodeThinkingConfig(
 		return jsontext.Value(raw), &zero, nil
 	}
 
+	// Ignore metadata-only configs (such as Responses include=["reasoning.encrypted_content"]
+	// without effort or budget) so non-reasoning models are not rejected and
+	// budget models do not receive an unrequested thinkingBudget=-1.
+	hasExplicitThinking := rc.Mode == "enabled" || rc.Mode == "adaptive" || rc.BudgetTokens != nil
+	if !hasExplicitThinking && effort == "" {
+		if explicitIncludeFalse {
+			f := false
+			raw, err := marshalDeterministic(wireThinkingConfig{
+				IncludeThoughts: &f,
+				Unknown:         thUnknown,
+			})
+			return jsontext.Value(raw), nil, err
+		}
+		if len(thUnknown) > 0 || thWasPresent {
+			raw, err := marshalDeterministic(wireThinkingConfig{Unknown: thUnknown})
+			return jsontext.Value(raw), nil, err
+		}
+		return nil, nil, nil
+	}
+
 	if caps.Supported != nil && !*caps.Supported {
 		return nil, nil, errors.New("selected model does not support thinking")
 	}
@@ -946,7 +991,7 @@ func resolveAndEncodeThinkingConfig(
 	if explicitIncludeFalse {
 		f := false
 		incPtr = &f
-	} else if rc.Summary != "" || caps.ControlsKnown || caps.ForceBudget || rc.IncludeEncrypted {
+	} else if schemaDialect != "" || caps.ControlsKnown || caps.ForceBudget || rc.Summary != "" {
 		t := true
 		incPtr = &t
 	}
@@ -954,7 +999,7 @@ func resolveAndEncodeThinkingConfig(
 	hasInputBudget := rc.BudgetTokens != nil || rc.Mode == "adaptive"
 	useBudget := caps.ForceBudget ||
 		(caps.Budget && (hasInputBudget || len(caps.Efforts) == 0)) ||
-		(!caps.ControlsKnown && hasInputBudget && effort == "")
+		(!caps.ControlsKnown && rc.BudgetTokens != nil && effort == "")
 
 	if useBudget {
 		budget, err := selectAndClampGeminiBudget(rc, effort, caps)
@@ -1007,7 +1052,9 @@ func resolveAndEncodeThinkingConfig(
 }
 
 // selectAndClampGeminiBudget resolves the target Gemini thinkingBudget (-1 or
-// positive) and clamps positive budgets against BudgetMin, BudgetMax, and OutputLimit.
+// positive) from rc, effort, and caps. Positive budgets clamp into [BudgetMin,
+// BudgetMax] and OutputLimit-BudgetPadding, returning an error when bounds leave
+// no positive budget or when budget falls below -1.
 func selectAndClampGeminiBudget(rc *ir.ReasoningConfig, effort string, caps ir.ReasoningCapabilities) (int64, error) {
 	adaptive := rc.Mode == "adaptive"
 	budget := int64(-1)
@@ -1054,8 +1101,10 @@ func selectAndClampGeminiBudget(rc *ir.ReasoningConfig, effort string, caps ir.R
 	return budget, nil
 }
 
-// selectCompatibleGeminiEffort normalizes ultra/extrahigh aliases and picks the
-// closest supported rank in allowed (greatest <= requested, else lowest supported).
+// selectCompatibleGeminiEffort normalizes "ultra" and "extrahigh" aliases onto
+// canonical Gemini effort tiers and matches against allowed. When allowed omits
+// effort, it picks the highest supported tier at or below effort (or the lowest
+// supported tier otherwise), returning an error on unrecognized effort names.
 func selectCompatibleGeminiEffort(effort string, allowed []string) (string, error) {
 	order := []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 	switch effort {

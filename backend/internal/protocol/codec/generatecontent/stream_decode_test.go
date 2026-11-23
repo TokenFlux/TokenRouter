@@ -13,10 +13,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// TestStreamDecoderDeferredResponseEndBatchReplayAndFragmentedArgs verifies
-// Invariant 6 deferred response_end across post-finishReason sparse usage tail
-// frames, cumulative tool-call batch replay deduplication (2435ab3f5), unnamed
-// parallel same-function preservation (d91aacd8e), and string-fragmented args.
+// TestStreamDecoderDeferredResponseEndBatchReplayAndFragmentedArgs feeds
+// post-finishReason sparse usage tail frames and string-fragmented functionCall
+// arguments through StreamDecoder. Decode must defer EventResponseEnd until
+// Close(nil), assemble valid JSON object fragments, and emit EventError on
+// duplicate argument keys.
 func TestStreamDecoderDeferredResponseEndBatchReplayAndFragmentedArgs(t *testing.T) {
 	dec := NewStreamDecoder()
 
@@ -65,6 +66,80 @@ func TestStreamDecoderDeferredResponseEndBatchReplayAndFragmentedArgs(t *testing
 	badFragEvents := decodeFullSSEStream(t, badFragSSE)
 	require.NoError(t, ir.ValidateStream(badFragEvents))
 	require.Equal(t, ir.EventError, badFragEvents[len(badFragEvents)-1].Kind)
+}
+
+// TestStreamDecoderToolReplayWindowLateSignaturesAndSignedBlocks exercises
+// StreamDecoder on intervening-text tool replay resets (2435ab3f5), closed
+// explicit-ID late signatures (4b05d79a5), same-frame nameless string-arg calls
+// (d91aacd8e), short duplicate text prefixes, and adjacent signed thought parts.
+// All decoded streams must satisfy ir.ValidateStream and match buffered S2 parity.
+func TestStreamDecoderToolReplayWindowLateSignaturesAndSignedBlocks(t *testing.T) {
+	// 1. Closed explicit-ID calls suppress duplicate emission and queue late signatures.
+	decLate := NewStreamDecoder()
+	b1, err := decLate.Decode(sse.Frame{
+		Data: []byte(`{"responseId":"r_late","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gemini-paris","name":"get_weather","args":{"city":"Paris"}}},{"functionCall":{"id":"gemini-london","name":"get_weather","args":{"city":"London"}}}]}}]}`),
+	})
+	require.NoError(t, err)
+	b2, err := decLate.Decode(sse.Frame{
+		Data: []byte(`{"responseId":"r_late","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gemini-paris","name":"get_weather","args":{"city":"Paris"}},"thoughtSignature":"original-signature"}]},"finishReason":"STOP"}]}`),
+	})
+	require.NoError(t, err)
+	revs := decLate.DrainLateToolSignatures()
+	require.Equal(t, []LateToolSignature{{
+		PartIndex:  0,
+		UpstreamID: "gemini-paris",
+		Signature:  "original-signature",
+	}}, revs)
+	require.Empty(t, decLate.DrainLateToolSignatures())
+	lateEvents := append(append(b1, b2...), decLate.Close(nil)...)
+	require.NoError(t, ir.ValidateStream(lateEvents))
+	foldedLate, err := ir.Accumulate(lateEvents)
+	require.NoError(t, err)
+	require.Len(t, foldedLate.Parts, 2, "closed explicit-ID replay must not emit a duplicate third tool call")
+
+	// 2. Intervening text frame resets prevToolBatch so a later identical nameless call is NOT dropped;
+	// nameless calls also preserve empty CallID == "".
+	repeatedAfterTextSSE := []byte(
+		`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"poll_job","args":{"id":1}}}]}}]}` + "\n\n" +
+			`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Still running..."}]}}]}` + "\n\n" +
+			`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"poll_job","args":{"id":1}}}]},"finishReason":"STOP"}]}` + "\n\n",
+	)
+	repEvents := decodeFullSSEStream(t, repeatedAfterTextSSE)
+	require.NoError(t, ir.ValidateStream(repEvents))
+	foldedRep, err := ir.Accumulate(repEvents)
+	require.NoError(t, err)
+	require.Len(t, foldedRep.Parts, 3)
+	require.Empty(t, foldedRep.Parts[0].Call.CallID)
+	require.Equal(t, "Still running...", foldedRep.Parts[1].Text)
+	require.Empty(t, foldedRep.Parts[2].Call.CallID)
+
+	// 3. Same-frame nameless string-arg parallel calls stay separate instead of concatenating into "{...}{...}".
+	sameFrameNamelessStrSSE := []byte(
+		`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"fn","args":"{\"a\":1}"}},{"functionCall":{"name":"fn","args":"{\"b\":2}"}}]},"finishReason":"STOP"}]}` + "\n\n",
+	)
+	strParallelEvents := decodeFullSSEStream(t, sameFrameNamelessStrSSE)
+	require.NoError(t, ir.ValidateStream(strParallelEvents))
+	foldedStrParallel, err := ir.Accumulate(strParallelEvents)
+	require.NoError(t, err)
+	require.Len(t, foldedStrParallel.Parts, 2)
+	require.Equal(t, `{"a":1}`, foldedStrParallel.Parts[0].Call.Arguments)
+	require.Equal(t, `{"b":2}`, foldedStrParallel.Parts[1].Call.Arguments)
+
+	// 4. Short (<16 byte) duplicate prefix replay is suppressed and distinct signed thought blocks split cleanly.
+	shortPrefixAndSignedSSE := []byte(
+		`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Plan A.","thought":true,"thoughtSignature":"sig_a"}]}}]}` + "\n\n" +
+			`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Plan B.","thought":true,"thoughtSignature":"sig_b"}]}}]}` + "\n\n" +
+			`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Hello"}]}}]}` + "\n\n" +
+			`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Hel"}]},"finishReason":"STOP"}]}` + "\n\n",
+	)
+	spEvents := decodeFullSSEStream(t, shortPrefixAndSignedSSE)
+	require.NoError(t, ir.ValidateStream(spEvents))
+	foldedSP, err := ir.Accumulate(spEvents)
+	require.NoError(t, err)
+	require.Len(t, foldedSP.Parts, 3)
+	require.Equal(t, "sig_a", foldedSP.Parts[0].Reasoning.Token.Data)
+	require.Equal(t, "sig_b", foldedSP.Parts[1].Reasoning.Token.Data)
+	require.Equal(t, "Hello", foldedSP.Parts[2].Text)
 }
 
 // FuzzStreamDecode feeds arbitrary SSE byte streams through sse.NewReader and

@@ -113,7 +113,8 @@ func CleanGeminiSchema(raw jsontext.Value) (jsontext.Value, bool, error) {
 }
 
 // CleanGeminiSchemaMap rebuilds a decoded JSON Schema map for standard Gemini
-// endpoints without mutating caller-owned containers. Nil maps return nil.
+// endpoints without mutating caller-owned containers. Nil input maps return nil
+// without allocating a fallback object.
 func CleanGeminiSchemaMap(schema map[string]any) map[string]any {
 	if schema == nil {
 		return nil
@@ -330,7 +331,8 @@ func CleanAntigravitySchema(raw jsontext.Value) (jsontext.Value, bool, error) {
 }
 
 // CleanAntigravitySchemaMap adapts a decoded JSON Schema map in place to
-// Antigravity's internal Gemini schema whitelist and returns the cleaned map.
+// Antigravity's seven-key schema whitelist and returns the cleaned map. Callers
+// must pass an unshared map or nil, as $ref flattening and key pruning mutate schema.
 func CleanAntigravitySchemaMap(schema map[string]any) map[string]any {
 	if schema == nil {
 		return nil
@@ -342,7 +344,8 @@ func CleanAntigravitySchemaMap(schema map[string]any) map[string]any {
 }
 
 // DeepCleanUndefined removes map entries whose value equals the literal string
-// "[undefined]" across nested map[string]any and []any containers in place.
+// "[undefined]" across nested map[string]any and []any containers in place. Nil
+// or scalar values return immediately without allocation or modification.
 func DeepCleanUndefined(value any) {
 	switch v := value.(type) {
 	case map[string]any:
@@ -423,7 +426,7 @@ func flattenSchemaRefs(schema map[string]any, defs map[string]any, depth int) {
 	}
 }
 
-// deepCopySchemaValue recursively clones map[string]any and []any containers.
+// deepCopySchemaValue recursively clones map[string]any and []any containers so schema cleaning never mutates shared subtrees.
 func deepCopySchemaValue(src any) any {
 	switch v := src.(type) {
 	case map[string]any:

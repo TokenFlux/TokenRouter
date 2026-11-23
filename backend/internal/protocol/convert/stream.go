@@ -73,7 +73,12 @@ func (s *Stream) Write(frame sse.Frame) ([]sse.Frame, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.processEvents(events)
+	frames, err := s.processEvents(events)
+	if err != nil {
+		return nil, err
+	}
+	s.drainDecoderRevisions()
+	return frames, nil
 }
 
 // Close finalizes the upstream stream decoder (passing nil on normal EOF or a
@@ -92,6 +97,7 @@ func (s *Stream) Close(cause error) ([]sse.Frame, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.drainDecoderRevisions()
 	s.exchange.appendLosses(s.losses)
 	return frames, nil
 }
@@ -147,6 +153,15 @@ func (s *Stream) processEvents(events []ir.Event) ([]sse.Frame, error) {
 		}
 	}
 	return out, nil
+}
+
+// drainDecoderRevisions applies any late tool-call signature revisions buffered
+// by s.decoder onto s.sealer's CallMemory after event sealing completes. Decoders
+// that do not implement lateToolSignatureDrainer are skipped without allocation.
+func (s *Stream) drainDecoderRevisions() {
+	if drainer, ok := s.decoder.(lateToolSignatureDrainer); ok {
+		s.sealer.applyLateToolSignatures(drainer.drainLateToolSignatures())
+	}
 }
 
 // recordSummaryEvent updates s.summary metadata, usage, finish, and error fields from ev.

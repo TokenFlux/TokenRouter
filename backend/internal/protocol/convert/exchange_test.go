@@ -478,4 +478,80 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 		require.Nil(t, ex.ToolMap())
 		require.Contains(t, ex.Losses(), ir.Loss{Kind: ir.LossToolLowered, Path: "tools[1]"})
 	})
+
+	t.Run("Gemini nameless functionCall synthesis and closed explicit-ID late signature revision", func(t *testing.T) {
+		clientBody := minimalClientRequest(protocol.ProtocolAnthropicMessages, true)
+		upstreamFrames := []sse.Frame{
+			{Data: []byte(`{"responseId":"gem_late_1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gemini-paris","name":"get_weather","args":{"city":"Paris"}}},{"functionCall":{"name":"get_weather","args":{"city":"London"}}}]}}]}`)},
+			{Data: []byte(`{"responseId":"gem_late_1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gemini-paris","name":"get_weather","args":{"city":"Paris"}},"thoughtSignature":"original-signature"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":8,"totalTokenCount":20}}`)},
+		}
+
+		// Verify streaming Exchange path refreshes CallMemory on late signature and leaves nameless UpstreamID empty.
+		streamMem := newMemCallMemory()
+		exStream, err := NewExchange(clientBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			},
+			Runtime: newDeterministicRuntime(),
+			Calls:   streamMem,
+		})
+		require.NoError(t, err)
+		st := exStream.Stream()
+		var clientFrames []sse.Frame
+		for _, f := range upstreamFrames {
+			batch, wErr := st.Write(f)
+			require.NoError(t, wErr)
+			clientFrames = append(clientFrames, batch...)
+		}
+		tail, err := st.Close(nil)
+		require.NoError(t, err)
+		clientFrames = append(clientFrames, tail...)
+
+		renderedStream := string(formatSSEFrames(clientFrames))
+		require.Equal(t, 1, strings.Count(renderedStream, `"id":"gemini-paris"`))
+		require.Contains(t, renderedStream, `"id":"toolu_1"`)
+
+		parisBinding, ok := streamMem.Recall("gemini-paris")
+		require.True(t, ok)
+		require.Equal(t, "gemini-paris", parisBinding.UpstreamID)
+		require.NotNil(t, parisBinding.Token)
+		require.Equal(t, ir.SchemeGemini, parisBinding.Token.Scheme)
+		require.Equal(t, "original-signature", parisBinding.Token.Data)
+
+		londonBinding, ok := streamMem.Recall("toolu_1")
+		require.True(t, ok)
+		require.Empty(t, londonBinding.UpstreamID, "nameless upstream Gemini functionCall must record empty UpstreamID")
+
+		// Verify Buffer path also refreshes CallMemory when folding SSE into a buffered client response.
+		bufMem := newMemCallMemory()
+		exBuf, err := NewExchange(minimalClientRequest(protocol.ProtocolAnthropicMessages, false), Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+			},
+			Runtime: newDeterministicRuntime(),
+			Calls:   bufMem,
+		})
+		require.NoError(t, err)
+		buf := exBuf.Buffer()
+		for _, f := range upstreamFrames {
+			require.NoError(t, buf.Write(f))
+		}
+		bufJSON, err := buf.Close(nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, strings.Count(string(bufJSON), `"id":"gemini-paris"`))
+		require.Contains(t, string(bufJSON), `"id":"toolu_1"`)
+
+		parisBufBinding, ok := bufMem.Recall("gemini-paris")
+		require.True(t, ok)
+		require.NotNil(t, parisBufBinding.Token)
+		require.Equal(t, "original-signature", parisBufBinding.Token.Data)
+
+		londonBufBinding, ok := bufMem.Recall("toolu_1")
+		require.True(t, ok)
+		require.Empty(t, londonBufBinding.UpstreamID)
+	})
 }

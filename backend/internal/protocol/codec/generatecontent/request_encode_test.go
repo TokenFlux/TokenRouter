@@ -11,10 +11,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// TestEncodeRequestThinkingResolutionHeadroomAndMixedTools verifies
-// ResolveGeminiThinking budget/level selection, EnsureMaxTokensGreaterThanBudget
-// headroom padding, sampling/stop omission flags, and Antigravity mixed client/server
-// includeServerSideToolInvocations injection.
+// TestEncodeRequestThinkingResolutionHeadroomAndMixedTools encodes a request
+// combining positive thinking budgets, cramped maxOutputTokens, dialect-dropped
+// sampling controls, and mixed client/hosted tools. EncodeRequest must pad
+// maxOutputTokens above thinkingBudget, set includeServerSideToolInvocations,
+// and pass strict antigravity-schema validation.
 func TestEncodeRequestThinkingResolutionHeadroomAndMixedTools(t *testing.T) {
 	maxOut := int64(1024)
 	budget := int64(2048)
@@ -108,9 +109,10 @@ func TestEncodeRequestThinkingResolutionHeadroomAndMixedTools(t *testing.T) {
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
 
-// TestEncodeRequestLevelOnlyModelAndUnsupportedThinkingErrors verifies effort
-// rank fallback on Gemini 3 level-only models and explicit capability errors on
-// models that forbid thinking or disabling thinking.
+// TestEncodeRequestLevelOnlyModelAndUnsupportedThinkingErrors encodes thinking
+// requests against Gemini 3 level-only models and capability-restricted dialects.
+// Level-only models must clamp budgets to compatible thinkingLevel ranks, whereas
+// models forbidding thinking or toggle disabling must return an error.
 func TestEncodeRequestLevelOnlyModelAndUnsupportedThinkingErrors(t *testing.T) {
 	budget := int64(2048)
 	req := &ir.Request{
@@ -158,4 +160,81 @@ func TestEncodeRequestLevelOnlyModelAndUnsupportedThinkingErrors(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
+}
+
+// TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts checks
+// ResolveGeminiThinking parity on metadata-only ReasoningConfig values and
+// unlisted upstream models with ControlsKnown=false. Configs carrying only
+// IncludeEncrypted or Summary must omit thinkingConfig without error, while
+// enabled upstream thinking emits includeThoughts=true without unrequested budgets.
+func TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts(t *testing.T) {
+	msgs := []ir.Message{
+		{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "Plain prompt"}}},
+	}
+
+	// 1. Metadata-only IncludeEncrypted/Summary without Mode, Effort, or BudgetTokens
+	// must NOT error on non-reasoning models (e.g. gemini-2.0-flash) or inject thinkingBudget=-1.
+	unsupported := false
+	for _, metaOnly := range []*ir.ReasoningConfig{
+		{IncludeEncrypted: true},
+		{Summary: "auto"},
+		{IncludeEncrypted: true, Summary: "detailed"},
+	} {
+		encUnsupported, _, err := EncodeRequest(&ir.Request{
+			Reasoning: metaOnly,
+			Messages:  msgs,
+		}, ir.Dialect{
+			SchemaDialect: ir.SchemaGemini,
+			Reasoning: ir.ReasoningCapabilities{
+				ControlsKnown: true,
+				Supported:     &unsupported,
+			},
+		})
+		require.NoError(t, err)
+		require.NotContains(t, string(encUnsupported), `"thinkingConfig"`)
+
+		encBudgetModel, _, err := EncodeRequest(&ir.Request{
+			Reasoning: metaOnly,
+			Messages:  msgs,
+		}, ir.Dialect{
+			SchemaDialect: ir.SchemaGemini,
+			Reasoning: ir.ReasoningCapabilities{
+				ControlsKnown: true,
+				Budget:        true,
+				ForceBudget:   true,
+			},
+		})
+		require.NoError(t, err)
+		require.NotContains(t, string(encBudgetModel), `"thinkingConfig"`)
+	}
+
+	// 2. Upstream Gemini dialect with ControlsKnown=false still sets includeThoughts=true
+	// when Messages/Chat enables effort without setting Summary or IncludeEncrypted.
+	encUnlistedEffort, _, err := EncodeRequest(&ir.Request{
+		Reasoning: &ir.ReasoningConfig{
+			Mode:   "enabled",
+			Effort: "high",
+		},
+		Messages: msgs,
+	}, ir.Dialect{
+		SchemaDialect: ir.SchemaGemini,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(encUnlistedEffort), `"includeThoughts":true`)
+	require.Contains(t, string(encUnlistedEffort), `"thinkingLevel":"high"`)
+	require.NotContains(t, string(encUnlistedEffort), `"thinkingBudget"`)
+
+	// 3. Adaptive mode without an explicit BudgetTokens pointer under ControlsKnown=false
+	// emits includeThoughts=true without injecting thinkingBudget=-1.
+	encUnlistedAdaptive, _, err := EncodeRequest(&ir.Request{
+		Reasoning: &ir.ReasoningConfig{
+			Mode: "adaptive",
+		},
+		Messages: msgs,
+	}, ir.Dialect{
+		SchemaDialect: ir.SchemaGemini,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(encUnlistedAdaptive), `"includeThoughts":true`)
+	require.NotContains(t, string(encUnlistedAdaptive), `"thinkingBudget"`)
 }

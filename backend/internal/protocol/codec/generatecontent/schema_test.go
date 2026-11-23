@@ -46,10 +46,11 @@ func TestCleanGeminiSchemaPreservesUserPropertyNamesAndConvertsBounds(t *testing
 	require.NotContains(t, s, `"nested"`)
 }
 
-// TestCleanAntigravitySchemaHandlesRefsCyclesUnionsAndUndefined verifies
-// CleanAntigravitySchema across cyclic $defs/$ref graphs, allOf/anyOf merges,
-// non-comparable required arrays, constraint hints, empty-object reason
-// injection, and [undefined] pruning under strict antigravity-schema validation.
+// TestCleanAntigravitySchemaHandlesRefsCyclesUnionsAndUndefined exercises
+// CleanAntigravitySchema on cyclic $defs/$ref graphs, allOf/anyOf merges,
+// non-comparable required arrays, constraint hints, and [undefined] sentinels.
+// Resulting schemas must pass strict antigravity-schema request validation and
+// include the synthesized empty-object reason property.
 func TestCleanAntigravitySchemaHandlesRefsCyclesUnionsAndUndefined(t *testing.T) {
 	raw := jsontext.Value(`{
 		"$defs": {
@@ -90,8 +91,10 @@ func TestCleanAntigravitySchemaHandlesRefsCyclesUnionsAndUndefined(t *testing.T)
 	require.Contains(t, s, `"enum":["1","2"]`)
 }
 
-// TestCleanSchemasEmptyAndInvalidInputs verifies fallback object synthesis on
-// absent schemas and error reporting on non-object schema tokens.
+// TestCleanSchemasEmptyAndInvalidInputs feeds nil, JSON null, array, and scalar
+// schema inputs into CleanGeminiSchema and CleanAntigravitySchema. Empty or null
+// schemas must synthesize valid fallback objects, whereas non-object JSON tokens
+// must return an error.
 func TestCleanSchemasEmptyAndInvalidInputs(t *testing.T) {
 	gemFallback, gemChanged, err := CleanGeminiSchema(nil)
 	require.NoError(t, err)

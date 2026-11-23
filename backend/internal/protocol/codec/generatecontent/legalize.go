@@ -65,7 +65,7 @@ type trackedCallCandidate struct {
 	lowered          bool                      // whether resolveGeminiCallableName recorded LossToolLowered
 	args             jsontext.Value            // validated JSON object bytes
 	signature        string                    // explicit ReplayToken data when signed
-	unsigned         bool                      // whether Call.Unsigned forbids placeholder injection
+	unsigned         bool                      // whether CallMemory confirmed an unsigned call for step-tail preservation
 	partUnknown      map[string]jsontext.Value // preserved outer Part.Extra members
 	callUnknown      map[string]jsontext.Value // preserved nested functionCall Extra members
 	path             string                    // original IR part coordinate
@@ -79,7 +79,7 @@ type trackedResultSlot struct {
 	msgPath     string                    // original IR path of owning RoleTool message
 	stageIdx    int                       // index inside stages slice
 	msgUnknown  map[string]jsontext.Value // preserved Extra from owning RoleTool message
-	part        ir.Part                   // source PartToolResult
+	part        ir.Part                   // source IR PartToolResult value
 	result      ir.ToolResult             // cloned tool result with linked ToolRef
 	wireID      string                    // wire "id" matched from paired call
 	wireName    string                    // sanitized Gemini function name
@@ -127,9 +127,26 @@ type stagedOutTurn struct {
 	unknown      map[string]jsontext.Value // preserved same-origin Content Extra members
 }
 
+// mergedContentTurn tracks an accumulated wireContent turn and which IR role
+// runs contributed to it during coalesceStagedOutTurns.
+type mergedContentTurn struct {
+	wire         wireContent // accumulated Gemini user or model Content object
+	sawUserRun   bool        // true after merging at least one RoleUser stage
+	sawToolRun   bool        // true after merging at least one RoleTool stage
+	sawModelRun  bool        // true after merging at least one RoleAssistant stage
+	extraMsgPath string      // original IR message coordinate owning wire.Unknown
+}
+
 // legalizeRequestConversation converts req.System and req.Messages into Gemini
 // systemInstruction parts and alternating user/model contents turns without
-// mutating caller-owned slices.
+// mutating caller-owned slices. Empty message lists or conversations where no
+// user or model parts survive legalization return a non-nil error.
+//
+// System and developer turns relocate into out.systemParts before turn staging,
+// and adjacent assistant messages merge into one stageTurn so split call batches
+// share a single pairing window against following RoleTool results. Out.strippedThinking
+// reports whether an unsigned historical reasoning block downgraded to plain text
+// under antigravity_claude so request encoding suppresses thinkingConfig.
 func legalizeRequestConversation(
 	req *ir.Request,
 	dialect ir.Dialect,
@@ -443,10 +460,7 @@ func prepareCallCandidate(
 	fnName := resolveGeminiCallableName(call.Tool, maxNameBytes, pPath, losses)
 	wasLowered := len(*losses) > lossesBefore
 
-	var sig string
-	if call.Token != nil {
-		sig = extractGeminiSignature(call.Token, pPath, losses)
-	}
+	sig := rawReplayTokenData(call.Token)
 
 	partUnknown := restoreOrDropExtra(p.Extra, pPath, losses)
 	callUnknown, _ := extractSubObjectUnknown(partUnknown, "functionCall", "id", "name", "args")
@@ -489,26 +503,26 @@ func buildGeminiCallArgs(call ir.ToolCall) (jsontext.Value, bool, error) {
 	return compactRawJSON(jsontext.Value(trimmed)), true, nil
 }
 
-// extractGeminiSignature returns tok.Data when tok.Scheme is empty (including
-// gateway-sealed trc1 carrier strings) or ir.SchemeGemini; tokens explicitly
-// tagged with another provider scheme drop and record LossReplayTokenDropped.
-func extractGeminiSignature(tok *ir.ReplayToken, pPath string, losses *[]ir.Loss) string {
-	if tok == nil || tok.Data == "" {
-		return ""
-	}
-	if tok.Scheme != "" && tok.Scheme != ir.SchemeGemini {
-		*losses = append(*losses, ir.Loss{
-			Kind: ir.LossReplayTokenDropped,
-			Path: pPath,
-		})
+// rawReplayTokenData returns tok.Data verbatim when tok is non-nil without
+// inspecting scheme tags or carrier prefixes, keeping token selection inside convert.
+func rawReplayTokenData(tok *ir.ReplayToken) string {
+	if tok == nil {
 		return ""
 	}
 	return tok.Data
 }
 
-// pairAndSerializeStages pairs assistant functionCall candidates with immediately
-// following RoleTool slots, prunes orphans, reorders paired results into call
-// order, and coalesces adjacent same-role turns.
+// pairAndSerializeStages pairs assistant functionCall candidates against the
+// immediately following window of RoleTool slots, serializes surviving parts,
+// and coalesces adjacent same-role Gemini turns. It returns the legalized
+// wireContent slice and whether any unsigned reasoning block inlined under
+// antigravity_claude.
+//
+// Unanswered calls and unclaimed or invalidated tool results prune with
+// LossToolPairingRepaired instead of emitting broken pairs that Gemini rejects.
+// Nameless gemcall_ calls recheck their post-merge step and call ordinals after
+// pruning and record LossIDRewritten whenever re-decoding would derive a
+// different deterministic CallID.
 func pairAndSerializeStages(
 	stages []stageTurn,
 	dialect ir.Dialect,
@@ -687,16 +701,23 @@ func pairAndSerializeStages(
 		}
 	}
 
-	// Merge adjacent same-role turns while reporting LossExtraDropped if two
-	// merged turns both carried Content.Extra maps, then re-verify pairing if an
-	// assistant turn emptied between two user turns.
+	// Coalesce adjacent same-role turns after serialization because dropping
+	// empty assistant stages can leave two user turns adjacent, and same-IR-role
+	// merges drop surviving Content.Extra maps with LossExtraDropped.
 	merged := coalesceStagedOutTurns(staged, losses)
 	return merged, strippedThinking, nil
 }
 
 // serializeAssistantTurnItems encodes surviving assistant reasoning, text, media,
-// opaque, and paired functionCall items while enforcing step-first placeholder
-// signatures (4b05d79a5) and antigravity_claude unsigned thinking inlining.
+// opaque, and paired functionCall items into ordered Gemini model parts. It
+// returns the serialized part slice and whether antigravity_claude downgraded
+// any unsigned historical reasoning block to plain text.
+//
+// Contiguous paired functionCall items form a single invocation step tracked by
+// inFunctionStep, resetting whenever a reasoning, text, media, or opaque part
+// intervenes. Unsigned calls receive dialect.PlaceholderToken on the first call
+// of each step (even when Call.Unsigned is true) and on subsequent parallel
+// calls whose Call.Unsigned flag is false, preserving known-unsigned parallel tails.
 func serializeAssistantTurnItems(
 	items []stageAssistantItem,
 	matchedCalls map[int]bool,
@@ -714,9 +735,11 @@ func serializeAssistantTurnItems(
 			}
 			cand := item.cand
 			sig := cand.signature
-			// Inject Dialect.PlaceholderToken only on the first functionCall of each
-			// contiguous function step when unsigned and not marked Unsigned (4b05d79a5).
-			if sig == "" && !inFunctionStep && !cand.unsigned && dialect.PlaceholderToken != "" {
+			// Inject Dialect.PlaceholderToken when unsigned unless inFunctionStep is
+			// already active and CallMemory marked this parallel call Unsigned:
+			// step-first calls always need a signature for strict Gemini models, and
+			// unknown-unsigned parallel calls all receive the placeholder (4b05d79a5).
+			if sig == "" && (!inFunctionStep || !cand.unsigned) && dialect.PlaceholderToken != "" {
 				sig = dialect.PlaceholderToken
 			}
 			inFunctionStep = true
@@ -767,9 +790,17 @@ func serializeAssistantTurnItems(
 	return parts, strippedThinking, nil
 }
 
-// encodeAssistantReasoningPart encodes a historical assistant PartReasoning as
-// thought:true when signed, downgrades it to visible text under
-// antigravity_claude when unsigned, or drops unsigned reasoning with Loss.
+// encodeAssistantReasoningPart serializes one historical assistant PartReasoning
+// into a Gemini wirePart and reports (rawPart, keep, inlined, err). Callers must
+// suppress generationConfig.thinkingConfig for the whole request whenever
+// inlined returns true.
+//
+// Any reasoning part carrying non-empty ReplayToken.Data emits thought:true with
+// Token.Data written verbatim to thoughtSignature, clearing visible text and
+// recording LossReasoningTextDropped when Redacted is also set on non-empty
+// Segments. Tokenless reasoning parts downgrade to visible text (or drop when
+// blank or Redacted) under ir.SchemeAntigravityClaude and drop with
+// LossReasoningTextDropped on standard Gemini dialects.
 func encodeAssistantReasoningPart(
 	p ir.Part,
 	pPath string,
@@ -788,34 +819,21 @@ func encodeAssistantReasoningPart(
 	}
 
 	joined := strings.Join(p.Reasoning.Segments, "")
-	var sig string
-	if p.Reasoning.Token != nil {
-		sig = extractGeminiSignature(p.Reasoning.Token, pPath, losses)
-	}
+	sig := rawReplayTokenData(p.Reasoning.Token)
 
-	// Signed Gemini thoughts replay with thought:true and thoughtSignature; raw
-	// non-carrier redacted_thinking blocks have no Gemini wire flag and drop cleanly.
-	if p.Reasoning.Redacted {
-		carrier, isCarrier := ir.ParseCarrier(sig)
-		if !isCarrier || !carrier.Redacted {
-			_ = restoreOrDropExtra(p.Extra, pPath, losses)
-			if sig != "" {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
-			}
-			if sig == "" || len(p.Reasoning.Segments) > 0 {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
-			}
-			return nil, false, false, nil
-		}
-	}
+	// Signed reasoning blocks (including redacted blocks carrying unpacked
+	// antigravity_claude signatures or trc1 carriers) emit thought:true and
+	// write Token.Data verbatim into thoughtSignature.
 	if sig != "" {
-		if p.Reasoning.Redacted && joined != "" {
+		if p.Reasoning.Redacted && len(p.Reasoning.Segments) > 0 {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
-			joined = ""
+		}
+		txt := joined
+		if p.Reasoning.Redacted {
+			txt = ""
 		}
 		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
 		stripModeledPartKeys(unknown)
-		txt := joined
 		raw, err := marshalDeterministic(wirePart{
 			Text:             &txt,
 			Thought:          true,
@@ -831,7 +849,10 @@ func encodeAssistantReasoningPart(
 	// Unsigned historical thinking under antigravity_claude downgrades to plain
 	// text and strips thinkingConfig for the entire outgoing request.
 	if dialect.ReplayScheme == ir.SchemeAntigravityClaude {
-		inlinedText := strings.Join(p.Reasoning.Segments, "")
+		inlinedText := joined
+		if p.Reasoning.Redacted {
+			inlinedText = ""
+		}
 		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
 		stripModeledPartKeys(unknown)
 		if strings.TrimSpace(inlinedText) == "" {
@@ -865,9 +886,16 @@ func encodeAssistantReasoningPart(
 	return nil, false, false, nil
 }
 
-// serializeToolResultRun prunes unclaimed orphan tool_result slots, sorts
-// surviving paired slots into call invocation order (reporting LossPartsReordered
-// when reordered), and relocates nested media parts into a sibling user turn.
+// serializeToolResultRun converts a contiguous slice of RoleTool stage slots
+// into a single Gemini user stagedOutTurn containing paired functionResponse
+// parts followed by any relocated media attachments. When every slot in slots
+// is unclaimed or invalidated, it records LossToolPairingRepaired per orphan
+// and returns (nil, nil).
+//
+// Surviving paired slots stably sort by their matched call's invocationSerial
+// and record LossPartsReordered per reordered message when client tool results
+// arrived out of call order. Nested PartMedia items inside ToolResult.Content
+// append after all functionResponse parts in the same user turn with LossMediaRelocated.
 func serializeToolResultRun(
 	slots []*trackedResultSlot,
 	maxNameBytes int,
@@ -1036,9 +1064,11 @@ func serializeToolResultRun(
 	}}, nil
 }
 
-// buildFunctionResponsePayload builds the required JSON object for
-// functionResponse.response and extracts any nested media parts for sibling
-// user-turn relocation with LossMediaRelocated.
+// buildFunctionResponsePayload constructs the required JSON object for
+// functionResponse.response and extracts nested media parts for sibling
+// user-turn relocation with LossMediaRelocated. Non-error single-part JSON
+// objects pass through directly unless they match reserved wrapper keys,
+// whereas plain text and errors wrap inside {"result":...} or {"error":...}.
 func buildFunctionResponsePayload(
 	res ir.ToolResult,
 	pPath string,
@@ -1082,13 +1112,7 @@ func buildFunctionResponsePayload(
 	joined := strings.Join(textPieces, "\n")
 
 	if res.IsError {
-		errText := joined
-		// Substitute emptyToolErrorFallback only when no text part was supplied
-		// while preserving explicit empty error strings if present.
-		if len(textPieces) == 0 {
-			errText = ""
-		}
-		rawObj, err := marshalDeterministic(map[string]string{"error": errText})
+		rawObj, err := marshalDeterministic(map[string]string{"error": joined})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1139,8 +1163,9 @@ func isReservedResponseEnvelope(objBytes []byte) bool {
 }
 
 // encodeRelocatedSystemPart converts a Part from a relocated system or developer
-// message into a systemInstruction part, dropping reasoning or tool parts that
-// cannot appear in systemInstruction.
+// message into a systemInstruction part. Reasoning parts cannot appear inside
+// systemInstruction, so they return keep==false and record LossReplayTokenDropped
+// or LossReasoningTextDropped as applicable.
 func encodeRelocatedSystemPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
 	switch p.Kind {
 	case ir.PartReasoning:
@@ -1166,7 +1191,9 @@ func encodeRelocatedSystemPart(p ir.Part, pPath string, losses *[]ir.Loss) (json
 }
 
 // encodeSystemOrUserPart serializes a PartText, PartRefusal, PartMedia, or
-// PartOpaque into a Gemini wirePart JSON value while recording any incurred losses.
+// PartOpaque into a Gemini wirePart JSON value while recording incurred losses.
+// Foreign opaque items and unsupported part kinds return keep==false without
+// emitting empty Gemini part objects.
 func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
 	switch p.Kind {
 	case ir.PartText, ir.PartRefusal:
@@ -1232,9 +1259,10 @@ func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontex
 	}
 }
 
-// encodeMediaPart serializes an ir.PartMedia into Gemini inlineData (for base64
-// payloads) or fileData (for URL and file_id sources), recording LossMediaUnsupported
-// when base64 MIME metadata is empty and cannot be inferred.
+// encodeMediaPart serializes an ir.PartMedia into Gemini inlineData for base64
+// payloads or fileData for URL and file_id sources while appending losses. Empty
+// or nil media payloads return keep==false with LossMediaUnsupported, whereas
+// base64 attachments lacking an explicit MIME string fall back to defaultModalityMIME.
 func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
 	if p.ID != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
@@ -1323,14 +1351,7 @@ func defaultModalityMIME(t ir.MediaType) string {
 // same-IR-role turns drops Content.Extra with LossExtraDropped so VerifyEssence
 // turn coalescing and splitDecodedUserTurn re-decoding stay aligned.
 func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireContent {
-	type mergedState struct {
-		wire         wireContent
-		sawUserRun   bool
-		sawToolRun   bool
-		sawModelRun  bool
-		extraMsgPath string
-	}
-	var merged []mergedState
+	var merged []mergedContentTurn
 
 	for _, t := range turns {
 		if len(t.parts) == 0 {
@@ -1400,7 +1421,7 @@ func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireCont
 			continue
 		}
 
-		merged = append(merged, mergedState{
+		merged = append(merged, mergedContentTurn{
 			wire: wireContent{
 				Role:    t.role,
 				Parts:   t.parts,
@@ -1420,9 +1441,10 @@ func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireCont
 	return out
 }
 
-// resolveGeminiCallableName resolves a ToolRef into a valid Gemini identifier
-// within maxNameBytes, recording LossToolLowered when custom, client_search, or
-// namespaced tools flatten into plain Gemini function names.
+// resolveGeminiCallableName converts ref into a valid Gemini identifier within
+// maxNameBytes. When custom, client_search, namespaced, or sanitized tool names
+// flatten into plain Gemini function names and path is non-empty, it appends
+// LossToolLowered to losses.
 func resolveGeminiCallableName(ref ir.ToolRef, maxNameBytes int, path string, losses *[]ir.Loss) string {
 	lowered := false
 	rawName := ref.Name
@@ -1453,8 +1475,10 @@ func resolveGeminiCallableName(ref ir.ToolRef, maxNameBytes int, path string, lo
 	return sanitized
 }
 
-// sanitizeGeminiToolName ensures name satisfies ^[a-zA-Z_][a-zA-Z0-9_.:-]{0,maxBytes-1}$
-// using deterministic SHA-256 truncation when exceeding maxBytes.
+// sanitizeGeminiToolName normalizes name to match Gemini's identifier syntax
+// within maxBytes (defaulting to 64 bytes when maxBytes <= 0 or > 64). Blank
+// names become "tool", and names exceeding maxBytes truncate with a deterministic
+// eight-hex SHA-256 suffix.
 func sanitizeGeminiToolName(name string, maxBytes int) string {
 	if maxBytes <= 0 || maxBytes > defaultGeminiToolNameMaxBytes {
 		maxBytes = defaultGeminiToolNameMaxBytes

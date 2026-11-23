@@ -14,6 +14,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
+// conformance_scenario_test.go verifies T2 single-protocol conformance laws
+// (Q1, Q2, Q5, S1, S2, S3, S6, S7) and the section 3.4 Extra.Members anti-abuse
+// source scan. It also checks decoded IR golden snapshots across wire and
+// recorded pi Gemini fixtures covering wire.go, schema.go, request_decode.go,
+// request_encode.go, legalize.go, response.go, stream_decode.go,
+// stream_encode.go, usage.go, and finish.go.
+
 // allGeminiRequestFixtures loads every hand-written wire Gemini GenerateContent
 // request fixture and every recorded pi Gemini corpus request fixture in
 // deterministic order. Both sets must be non-empty so conformance laws cover
@@ -65,9 +72,9 @@ func TestLawQ1_RequestFixturesDecodeAndValidate(t *testing.T) {
 }
 
 // TestLawQ2_RequestRoundTripFixedPoint checks that every strict-valid Gemini
-// wire and corpus request fixture incurs zero Loss under EncodeRequest, passes
-// strict Gemini request validation, satisfies Dec(Enc(Dec(x))) == Dec(x), and
-// satisfies Enc(Dec(y)) == y byte-for-byte.
+// wire and corpus request fixture incurs zero Loss under EncodeRequest and passes
+// strict Gemini request validation. Re-decoding and re-encoding must satisfy
+// both Dec(Enc(Dec(x))) == Dec(x) and Enc(Dec(y)) == y byte-for-byte.
 func TestLawQ2_RequestRoundTripFixedPoint(t *testing.T) {
 	var codec Codec
 	for _, fix := range allGeminiRequestFixtures(t) {
@@ -265,17 +272,12 @@ func TestLawS6_StreamAndBufferedEncodeParity(t *testing.T) {
 }
 
 // TestLawS6_CrossGroupAndDroppedPartsParity verifies streaming and buffered
-// Gemini encoding parity on valid canonical event streams mixing cross-group
-// tool calls, multi-segment reasoning, refusals, citations, missing call IDs,
-// media attachments, and dropped foreign opaque/hosted parts.
+// Gemini encoding parity on canonical event streams mixing cross-group tool
+// calls, multi-segment reasoning, refusals, citations, missing call IDs, media,
+// and dropped foreign opaque parts. Both paths must produce identical Loss
+// slices, identical re-decoded IR responses, and zero VerifyEssence diffs.
 func TestLawS6_CrossGroupAndDroppedPartsParity(t *testing.T) {
 	prevReq := []byte(`{"contents":[{"role":"user","parts":[{"text":"inspect cluster"}]}],"generationConfig":{"maxOutputTokens":512}}`)
-	redactedCarrierSig, err := ir.FormatCarrier(ir.Carrier{
-		Scheme:   ir.SchemeAnthropic,
-		Data:     "EmwKRedactedCarrierCrossGroup",
-		Redacted: true,
-	})
-	require.NoError(t, err)
 
 	cases := []struct {
 		name   string
@@ -381,7 +383,7 @@ func TestLawS6_CrossGroupAndDroppedPartsParity(t *testing.T) {
 			},
 		},
 		{
-			name: "refusal_then_redacted_carrier_and_unsealed_redacted_thinking",
+			name: "refusal_then_signed_redacted_and_tokenless_redacted_thinking",
 			events: []ir.Event{
 				{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "gem_ref_cross", Model: "gemini-2.5-pro"}},
 				{Kind: ir.EventPartStart, Index: 0, Part: &ir.Part{Kind: ir.PartRefusal}},
@@ -395,7 +397,13 @@ func TestLawS6_CrossGroupAndDroppedPartsParity(t *testing.T) {
 				{
 					Kind:  ir.EventPartEnd,
 					Index: 1,
-					Part:  &ir.Part{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{Redacted: true, Token: &ir.ReplayToken{Data: redactedCarrierSig}}},
+					Part: &ir.Part{
+						Kind: ir.PartReasoning,
+						Reasoning: &ir.Reasoning{
+							Redacted: true,
+							Token:    &ir.ReplayToken{Scheme: ir.SchemeAntigravityClaude, Data: "CpEBRedactedBareSignature"},
+						},
+					},
 				},
 				{
 					Kind:  ir.EventPartStart,
@@ -405,7 +413,7 @@ func TestLawS6_CrossGroupAndDroppedPartsParity(t *testing.T) {
 				{
 					Kind:  ir.EventPartEnd,
 					Index: 2,
-					Part:  &ir.Part{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{Redacted: true, Token: &ir.ReplayToken{Data: "CpEBUnsealedRedacted"}}},
+					Part:  &ir.Part{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{Redacted: true}},
 				},
 				{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishContentFilter}},
 			},

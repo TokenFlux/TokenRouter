@@ -10,9 +10,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
-// TestFinishReasonAndErrorEnvelopeMapping verifies bidirectional FinishReason
-// mapping across STOP, tool-call STOP, MAX_TOKENS, safety filters, and Google
-// RPC error envelopes carrying numeric HTTP codes alongside string statuses.
+// TestFinishReasonAndErrorEnvelopeMapping exercises bidirectional FinishReason
+// translation across STOP, tool-call STOP, MAX_TOKENS, safety filters, and
+// unrecognized vendor labels. It also checks that Google RPC error envelopes
+// preserve numeric HTTP status codes alongside string status identifiers.
 func TestFinishReasonAndErrorEnvelopeMapping(t *testing.T) {
 	require.Equal(t, ir.Finish{Reason: ir.FinishStop}, decodeFinishReason("STOP", false))
 	require.Equal(t, ir.Finish{Reason: ir.FinishToolCalls}, decodeFinishReason("STOP", true))

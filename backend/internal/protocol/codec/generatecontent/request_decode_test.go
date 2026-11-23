@@ -12,10 +12,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// TestDecodeRequestRichShapesAndStrictRejections verifies Gemini request
+// TestDecodeRequestRichShapesAndStrictRejections exercises Gemini request
 // decoding across systemInstruction extras, nameless parallel functionCalls,
 // plain-text thoughtSignature preservation, executableCode OpaqueItems, VALIDATED
-// toolConfig, thinkingLevel, and invalid parameter rejections.
+// toolConfig, and thinkingLevel controls. It also checks that malformed bounds,
+// conflicting thinking fields, and duplicate JSON keys fail decoding cleanly.
 func TestDecodeRequestRichShapesAndStrictRejections(t *testing.T) {
 	body := []byte(`{
 		"systemInstruction": {

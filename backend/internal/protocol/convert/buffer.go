@@ -24,6 +24,7 @@ type Buffer struct {
 	raiser   *toolStreamRaiser    // stateful lowered tool identity restorer
 	sealer   *streamCarrierSealer // stateful trc1 continuity envelope sealer
 	acc      ir.Accumulator       // canonical event-to-Response accumulator
+	lateRevs []lateToolSignature  // late tool-call signatures applied before encoding
 	losses   []ir.Loss            // cumulative response-side Loss entries
 	closed   bool                 // whether Close has already been invoked
 }
@@ -52,7 +53,11 @@ func (b *Buffer) Write(frame sse.Frame) error {
 	if err != nil {
 		return err
 	}
-	return b.foldEvents(events)
+	if err := b.foldEvents(events); err != nil {
+		return err
+	}
+	b.drainDecoderRevisions()
+	return nil
 }
 
 // Close finalizes the upstream stream decoder with cause and encodes the folded
@@ -71,6 +76,7 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 	if err := b.foldEvents(tail); err != nil {
 		return nil, err
 	}
+	b.drainDecoderRevisions()
 	if cause != nil {
 		return nil, cause
 	}
@@ -82,6 +88,7 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 	}
 
 	resp := b.acc.Response()
+	b.patchResponseLateSignatures(resp)
 	encoded, encLosses, err := b.exchange.clientCodec.EncodeResponse(resp, b.exchange.clientView())
 	if err != nil {
 		return nil, err
@@ -111,4 +118,48 @@ func (b *Buffer) foldEvents(events []ir.Event) error {
 	}
 	b.acc.Add(raised...)
 	return nil
+}
+
+// drainDecoderRevisions refreshes b.sealer's CallMemory and appends late
+// tool-call signature revisions to b.lateRevs for patching onto b.acc's folded
+// Response. Decoders without late signature queues return immediately.
+func (b *Buffer) drainDecoderRevisions() {
+	drainer, ok := b.decoder.(lateToolSignatureDrainer)
+	if !ok {
+		return
+	}
+	revs := drainer.drainLateToolSignatures()
+	if len(revs) == 0 {
+		return
+	}
+	b.sealer.applyLateToolSignatures(revs)
+	b.lateRevs = append(b.lateRevs, revs...)
+}
+
+// patchResponseLateSignatures attaches late thoughtSignature tokens observed
+// during SSE streaming onto their corresponding closed PartToolCall entries on
+// resp. Nil responses, empty revision queues, or out-of-range part indices are
+// ignored safely.
+func (b *Buffer) patchResponseLateSignatures(resp *ir.Response) {
+	if resp == nil || len(b.lateRevs) == 0 {
+		return
+	}
+	scheme := b.exchange.route.Dialect.ReplayScheme
+	pid := int64(0)
+	if ir.IsAccountBoundScheme(scheme) && b.exchange.route.Dialect.ProviderID > 0 {
+		pid = b.exchange.route.Dialect.ProviderID
+	}
+	for _, rev := range b.lateRevs {
+		if rev.partIndex < 0 || rev.partIndex >= len(resp.Parts) || rev.signature == "" {
+			continue
+		}
+		p := &resp.Parts[rev.partIndex]
+		if p.Kind == ir.PartToolCall && p.Call != nil {
+			p.Call.Token = &ir.ReplayToken{
+				Scheme:     scheme,
+				ProviderID: pid,
+				Data:       rev.signature,
+			}
+		}
+	}
 }

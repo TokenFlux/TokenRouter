@@ -110,6 +110,28 @@ type generatecontentCodecAdapter struct {
 	generatecontent.Codec // embedded stateless Google Gemini GenerateContent codec
 }
 
+// lateToolSignature records a late thoughtSignature revision delivered on an
+// already-closed explicit-ID tool call during upstream SSE decoding.
+type lateToolSignature struct {
+	partIndex  int    // zero-based sequential IR part index
+	upstreamID string // non-empty upstream functionCall.id
+	signature  string // revised non-empty thoughtSignature token
+}
+
+// lateToolSignatureDrainer is implemented by upstream stream decoders that can
+// observe late continuity tokens on already-closed explicit-ID tool calls.
+type lateToolSignatureDrainer interface {
+	// drainLateToolSignatures returns and clears pending late tool-call signature
+	// revisions accumulated since the previous drain call.
+	drainLateToolSignatures() []lateToolSignature
+}
+
+// generatecontentStreamDecoderAdapter exposes generatecontent.StreamDecoder's
+// late tool-call signature revisions to Stream and Buffer via lateToolSignatureDrainer.
+type generatecontentStreamDecoderAdapter struct {
+	*generatecontent.StreamDecoder // embedded stateful Gemini SSE stream decoder
+}
+
 // NewStreamDecoder allocates a fresh Anthropic Messages upstream StreamDecoder
 // wrapped to satisfy convert.StreamDecoder. Callers must construct a separate
 // decoder instance for each upstream Anthropic SSE stream attempt.
@@ -156,7 +178,9 @@ func (chatCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 // StreamDecoder wrapped as convert.StreamDecoder. Callers must construct a
 // separate decoder for each upstream Gemini SSE stream attempt.
 func (generatecontentCodecAdapter) NewStreamDecoder() StreamDecoder {
-	return generatecontent.NewStreamDecoder()
+	return generatecontentStreamDecoderAdapter{
+		StreamDecoder: generatecontent.NewStreamDecoder(),
+	}
 }
 
 // NewStreamEncoder allocates a fresh Google Gemini GenerateContent client
@@ -164,6 +188,26 @@ func (generatecontentCodecAdapter) NewStreamDecoder() StreamDecoder {
 // must construct a separate encoder for each downstream client SSE stream.
 func (generatecontentCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 	return generatecontent.NewStreamEncoder(view)
+}
+
+// drainLateToolSignatures drains pending late tool-call thoughtSignature
+// revisions from the wrapped Gemini StreamDecoder and converts them into
+// package-private lateToolSignature records. Empty pending queues return nil
+// without allocating a new slice.
+func (a generatecontentStreamDecoderAdapter) drainLateToolSignatures() []lateToolSignature {
+	raw := a.DrainLateToolSignatures()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]lateToolSignature, len(raw))
+	for i, r := range raw {
+		out[i] = lateToolSignature{
+			partIndex:  r.PartIndex,
+			upstreamID: r.UpstreamID,
+			signature:  r.Signature,
+		}
+	}
+	return out
 }
 
 // HasClientCodec reports whether proto has a registered client-side codec in convert.

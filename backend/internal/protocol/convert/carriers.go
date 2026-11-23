@@ -45,20 +45,24 @@ type CallBinding struct {
 // streamCarrierSealer tracks synthesized client call IDs across EventPartStart
 // and EventPartEnd for one streaming response session.
 type streamCarrierSealer struct {
-	route   Route          // active client-to-upstream conversion route
-	calls   CallMemory     // optional stateful call binding store
-	runtime Runtime        // response-side identifier generator
-	callIDs map[int]string // part index -> synthesized client CallID
-	callSeq int            // monotonic fallback counter for synthesized CallIDs
+	route             Route          // active client-to-upstream conversion route
+	calls             CallMemory     // optional stateful call binding store
+	runtime           Runtime        // response-side identifier generator
+	callIDs           map[int]string // part index -> synthesized client CallID
+	sealedCallIDs     map[int]string // closed part index -> emitted client CallID
+	sealedUpstreamIDs map[int]string // closed part index -> original upstream ID
+	callSeq           int            // monotonic fallback counter for synthesized CallIDs
 }
 
 // newStreamCarrierSealer constructs a per-stream sealer for route, calls, and runtime.
 func newStreamCarrierSealer(route Route, calls CallMemory, runtime Runtime) *streamCarrierSealer {
 	return &streamCarrierSealer{
-		route:   route,
-		calls:   calls,
-		runtime: runtime,
-		callIDs: make(map[int]string),
+		route:             route,
+		calls:             calls,
+		runtime:           runtime,
+		callIDs:           make(map[int]string),
+		sealedCallIDs:     make(map[int]string),
+		sealedUpstreamIDs: make(map[int]string),
 	}
 }
 
@@ -510,6 +514,8 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) e
 							Path: pPath + ".call_id",
 						})
 					}
+					s.sealedCallIDs[ev.Index] = ev.Part.Call.CallID
+					s.sealedUpstreamIDs[ev.Index] = origUpstreamID
 					recordCallBinding(s.calls, ev.Part.Call, origUpstreamID, s.route.Dialect)
 				}
 
@@ -524,6 +530,35 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) e
 		}
 	}
 	return nil
+}
+
+// applyLateToolSignatures refreshes previously recorded CallMemory bindings
+// when a later upstream SSE frame supplies a non-empty signature for an
+// already-closed explicit-ID tool call. Nil CallMemory stores or unknown part
+// indices are ignored without mutating client SSE frames.
+func (s *streamCarrierSealer) applyLateToolSignatures(revs []lateToolSignature) {
+	if s.calls == nil || len(revs) == 0 {
+		return
+	}
+	for _, rev := range revs {
+		clientID, ok := s.sealedCallIDs[rev.partIndex]
+		if !ok || rev.signature == "" {
+			continue
+		}
+		origUpstreamID := s.sealedUpstreamIDs[rev.partIndex]
+		if origUpstreamID == "" {
+			origUpstreamID = rev.upstreamID
+		}
+		recordCallBinding(
+			s.calls,
+			&ir.ToolCall{
+				CallID: clientID,
+				Token:  &ir.ReplayToken{Data: rev.signature},
+			},
+			origUpstreamID,
+			s.route.Dialect,
+		)
+	}
 }
 
 // rememberResponseCall synthesizes a missing client CallID when calls is

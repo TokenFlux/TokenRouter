@@ -5,7 +5,7 @@
     {
       "kind": "tool_call",
       "call": {
-        "call_id": "call_1",
+        "call_id": "",
         "tool": {
           "kind": "function",
           "name": "lookup_host"
@@ -19,7 +19,7 @@
     {
       "kind": "tool_call",
       "call": {
-        "call_id": "call_2",
+        "call_id": "",
         "tool": {
           "kind": "function",
           "name": "lookup_host"

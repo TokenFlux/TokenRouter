@@ -9,9 +9,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
-// TestGeminiUsageDisjointProjectionSparseMergeAndValidation verifies inclusive
-// prompt subtraction, candidate-plus-thought output summation, modality token
-// extraction, sparse tail frame merging, and duplicate/negative counter rejection.
+// TestGeminiUsageDisjointProjectionSparseMergeAndValidation feeds sparse multi-frame
+// Gemini usageMetadata payloads through streamUsageTracker and round-trips the
+// merged counters through encodeGeminiUsage. Disjoint input and output buckets
+// must preserve modality counts while rejecting duplicate, case-colliding, or
+// negative token fields.
 func TestGeminiUsageDisjointProjectionSparseMergeAndValidation(t *testing.T) {
 	var tracker streamUsageTracker
 	f1 := []byte(`{"usageMetadata":{"promptTokenCount":500,"cachedContentTokenCount":300,"promptTokensDetails":[{"modality":"IMAGE","tokenCount":40},{"modality":"AUDIO","tokenCount":10}]}}`)

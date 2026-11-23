@@ -155,7 +155,7 @@ type wireToolConfig struct {
 	Unknown                          map[string]jsontext.Value `json:",embed"`                                    // unmodeled toolConfig fields such as retrievalConfig
 }
 
-// wireFunctionCallingConfig decodes or serializes toolConfig.functionCallingConfig.
+// wireFunctionCallingConfig decodes or serializes the nested toolConfig.functionCallingConfig JSON object.
 type wireFunctionCallingConfig struct {
 	Mode                 string                    `json:"mode,omitzero"`                 // "AUTO", "ANY", "NONE", or "VALIDATED"
 	AllowedFunctionNames []string                  `json:"allowedFunctionNames,omitzero"` // restricted callable function whitelist
@@ -180,7 +180,7 @@ type wireGenerationConfig struct {
 	Unknown            map[string]jsontext.Value `json:",embed"`                      // unmodeled generationConfig fields
 }
 
-// wireThinkingConfig decodes or serializes generationConfig.thinkingConfig.
+// wireThinkingConfig decodes or serializes the nested generationConfig.thinkingConfig JSON object.
 type wireThinkingConfig struct {
 	ThinkingBudget  *int64                    `json:"thinkingBudget,omitzero"`  // token budget (-1 dynamic, 0 off, >0 cap)
 	ThinkingLevel   string                    `json:"thinkingLevel,omitzero"`   // effort tier on Gemini 3 models
@@ -207,7 +207,7 @@ type wireResponseWrite struct {
 	Unknown       map[string]jsontext.Value `json:",embed"`                 // preserved same-origin response Extra members
 }
 
-// wireCandidate decodes one candidate object inside GenerateContentResponse.candidates.
+// wireCandidate decodes one completion candidate object inside the GenerateContentResponse.candidates array.
 type wireCandidate struct {
 	Index             int                       `json:"index,omitzero"`             // zero-based candidate ordinal
 	Content           *wireInboundCandidateBody `json:"content,omitzero"`           // model output role and parts container
@@ -231,13 +231,13 @@ type wireCandidateWrite struct {
 	Unknown      map[string]jsontext.Value `json:",embed"`                // preserved same-origin candidate Extra members
 }
 
-// wireGroundingMetadata decodes webSearchQueries and groundingChunks from candidates[0].
+// wireGroundingMetadata decodes search queries and citation chunks from candidates[0].groundingMetadata.
 type wireGroundingMetadata struct {
 	WebSearchQueries []string             `json:"webSearchQueries,omitzero"` // executed Google Search query strings
 	GroundingChunks  []wireGroundingChunk `json:"groundingChunks,omitzero"`  // cited web sources returned by grounding
 }
 
-// wireGroundingChunk decodes one cited source inside groundingMetadata.groundingChunks.
+// wireGroundingChunk decodes one cited grounding source entry inside groundingMetadata.groundingChunks.
 type wireGroundingChunk struct {
 	Web *wireGroundingWeb `json:"web,omitzero"` // web document URI and title metadata
 }

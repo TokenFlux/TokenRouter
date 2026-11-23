@@ -9,9 +9,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// TestStreamEncoderTrailingSignaturesErrorFramesAndPostTerminalSilence verifies
-// StreamEncoder across streamed text carrying Part.Extra thoughtSignature,
-// incomplete tool calls preceding EventError, and post-terminal silence.
+// TestStreamEncoderTrailingSignaturesErrorFramesAndPostTerminalSilence streams
+// incremental text parts carrying a Part.Extra thoughtSignature followed by a
+// terminal response_end event and a post-terminal event. StreamEncoder must emit
+// the trailing empty-text signature frame, pass ValidateGeminiStream, and ignore
+// events supplied after stream termination.
 func TestStreamEncoderTrailingSignaturesErrorFramesAndPostTerminalSilence(t *testing.T) {
 	reqWithSig, err := DecodeRequest([]byte(`{"contents":[{"role":"model","parts":[{"text":"Hello world","thoughtSignature":"sig_txt_99"}]},{"role":"user","parts":[{"text":"ok"}]}]}`))
 	require.NoError(t, err)

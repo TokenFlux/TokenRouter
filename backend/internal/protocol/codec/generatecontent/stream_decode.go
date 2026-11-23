@@ -5,6 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -15,15 +17,17 @@ import (
 // frames into canonical sequential IR Event streams. Gemini SSE frames carry
 // full GenerateContentResponse envelopes rather than start/delta/stop block
 // markers, and compatible relays may send cumulative text prefixes, batch-replay
-// earlier functionCall arrays (2435ab3f5), emit multiple unnamed parallel calls
-// to the same function (d91aacd8e), or send a sparse usageMetadata tail frame
-// within the five-second window after finishReason.
+// the immediately preceding complete functionCall frame (2435ab3f5), attach late
+// thoughtSignature values to already-closed explicit-ID calls (4b05d79a5), emit
+// unnamed parallel calls to the same function (d91aacd8e), or send a sparse
+// usageMetadata tail frame within five seconds after finishReason.
 //
-// StreamDecoder reconciles text and thought channels separately through
-// computeGeminiTextDelta, deduplicates replayed tool snapshots via toolRecord
-// without merging unnamed parallel calls, merges non-null usageMetadata fields
-// across frames, and defers EventResponseEnd until Close(nil) so post-finish
-// usage tail frames emit valid EventUsage updates before stream termination.
+// StreamDecoder reconciles visible text and thought channels through
+// computeGeminiTextDelta while splitting blocks whenever non-empty signatures or
+// vendor Extra fields change, tracks adjacent pure-tool batch snapshots and
+// closed explicit IDs without synthesizing fallback CallIDs, merges non-null
+// usageMetadata fields across frames, and defers EventResponseEnd until
+// Close(nil) so post-finish usage tail frames emit valid EventUsage updates.
 
 const (
 	// openNone through openTool classify the single active open part tracked by StreamDecoder.
@@ -36,15 +40,39 @@ const (
 // openChannelKind identifies the currently open streaming part inside StreamDecoder.
 type openChannelKind uint8
 
-// toolRecord stores a closed or active Gemini streaming functionCall snapshot
-// for cumulative batch-replay prefix deduplication.
+// LateToolSignature pairs an already-closed sequential IR part index and
+// explicit upstream functionCall.id with a late thoughtSignature delivered on a
+// subsequent SSE frame.
+type LateToolSignature struct {
+	PartIndex  int    // zero-based sequential IR part index emitted earlier
+	UpstreamID string // explicit non-empty upstream functionCall.id
+	Signature  string // non-empty revised thoughtSignature token
+}
+
+// toolBatchItem captures normalized identity, argument, and signature strings
+// from one complete functionCall part for adjacent-frame replay trimming.
+type toolBatchItem struct {
+	id        string // wire functionCall.id ("" when omitted)
+	name      string // invoked FunctionDeclaration name
+	args      string // compacted JSON object arguments
+	signature string // wire thoughtSignature on this part
+}
+
+// closedToolInfo records the sequential IR part index and latest signature of an
+// already-closed explicit-ID functionCall part within the current stream.
+type closedToolInfo struct {
+	partIndex int    // zero-based sequential IR part index
+	signature string // latest non-empty thoughtSignature observed
+}
+
+// toolRecord stores an active or buffered Gemini functionCall's accumulated
+// arguments, signature, and Extra metadata before closure.
 type toolRecord struct {
 	rawID       string                    // wire functionCall.id ("" when omitted upstream)
-	callID      string                    // assigned non-empty IR CallID
-	name        string                    // FunctionDeclaration name
+	callID      string                    // IR CallID ("" when omitted upstream)
+	name        string                    // invoked FunctionDeclaration name
 	args        string                    // accumulated JSON object or string fragments
 	sig         string                    // latest non-empty thoughtSignature
-	fragmented  bool                      // true when args arrived as JSON string fragments
 	partUnknown map[string]jsontext.Value // preserved outer Part.Extra members
 	callUnknown map[string]jsontext.Value // preserved nested functionCall Extra members
 }
@@ -52,37 +80,45 @@ type toolRecord struct {
 // StreamDecoder decodes upstream Google Gemini GenerateContent SSE frames into
 // sequential canonical IR events enforcing all seven invariants of section 3.5.
 type StreamDecoder struct {
-	seq             ir.Sequencer              // enforces single-open-part sequential event emission
-	runtime         ir.Runtime                // optional ID generator for nameless tool calls
-	usage           streamUsageTracker        // merges sparse non-null usageMetadata observations
-	grounding       groundingState            // captures first non-empty grounding queries and chunks
-	started         bool                      // whether EventResponseStart has been emitted
-	terminated      bool                      // whether EventResponseEnd or EventError was emitted
-	sawFinish       bool                      // whether candidates[0].finishReason arrived
-	finishReason    string                    // recorded terminal Gemini FinishReason enum
-	sawToolCall     bool                      // whether any PartToolCall was emitted in this stream
-	namelessCallSeq int                       // monotonic counter for unnamed functionCall IDs
-	nextSlot        int                       // next upstream slot key allocated for Sequencer
-	activeSlot      int                       // slot key of currently open part in Sequencer
-	openKind        openChannelKind           // kind of the currently open part
-	seenText        string                    // cumulative text observed across open PartText deltas
-	seenThinking    string                    // cumulative text observed across open PartReasoning deltas
-	openSig         string                    // pending thoughtSignature for open text or thought part
-	openUnknown     map[string]jsontext.Value // pending Extra members for open text or thought part
-	activeTool      *toolRecord               // currently open tool call awaiting completion
-	closedTools     []toolRecord              // previously closed tool calls for batch replay trimming
+	seq           ir.Sequencer              // enforces single-open-part sequential event emission
+	usage         streamUsageTracker        // merges sparse non-null usageMetadata observations
+	grounding     groundingState            // captures first non-empty grounding queries and chunks
+	started       bool                      // whether EventResponseStart has been emitted
+	terminated    bool                      // whether EventResponseEnd or EventError was emitted
+	sawFinish     bool                      // whether candidates[0].finishReason arrived
+	finishReason  string                    // recorded terminal Gemini FinishReason enum
+	sawToolCall   bool                      // whether any PartToolCall was emitted in this stream
+	nextSlot      int                       // next sequential part index allocated for Sequencer
+	activeSlot    int                       // sequential part index of currently open part
+	openKind      openChannelKind           // kind of the currently open part
+	seenText      string                    // cumulative text observed across open PartText deltas
+	seenThinking  string                    // cumulative text observed across open PartReasoning deltas
+	openSig       string                    // pending thoughtSignature for open text or thought part
+	openUnknown   map[string]jsontext.Value // pending Extra members for open text or thought part
+	activeTool    *toolRecord               // currently open tool call awaiting completion
+	prevToolBatch []toolBatchItem           // complete pure-tool batch from immediately preceding frame
+	closedByID    map[string]closedToolInfo // explicit functionCall.id -> closed part metadata
+	lateRevisions []LateToolSignature       // pending late signature revisions for convert CallMemory
 }
 
 // NewStreamDecoder allocates a fresh stateful StreamDecoder for one upstream
-// Gemini SSE stream attempt. Callers must not share a decoder across streams.
+// Gemini GenerateContent SSE stream attempt. Callers must construct an
+// independent decoder per stream so Sequencer slots and usage counters stay isolated.
 func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoderWithRuntime allocates a fresh StreamDecoder using rt to
-// synthesize CallID values when upstream Gemini functionCall parts omit IDs.
-func NewStreamDecoderWithRuntime(rt ir.Runtime) *StreamDecoder {
-	return &StreamDecoder{runtime: rt}
+// DrainLateToolSignatures returns and clears any late thoughtSignature revisions
+// observed on already-closed explicit-ID tool calls since the previous drain.
+// Empty queues return nil without allocating a slice, and callers must drain
+// after both Decode and Close.
+func (d *StreamDecoder) DrainLateToolSignatures() []LateToolSignature {
+	if len(d.lateRevisions) == 0 {
+		return nil
+	}
+	out := slices.Clone(d.lateRevisions)
+	d.lateRevisions = d.lateRevisions[:0]
+	return out
 }
 
 // Decode parses one upstream Gemini SSE frame into zero or more sequential IR
@@ -241,7 +277,7 @@ func (d *StreamDecoder) allocatePartSlot() int {
 	return slot
 }
 
-// pushAtomicPart opens and immediately closes p on a fresh Sequencer slot.
+// pushAtomicPart opens and immediately closes complete on a fresh Sequencer slot.
 func (d *StreamDecoder) pushAtomicPart(events *[]ir.Event, skeleton, complete ir.Part) {
 	slot := d.allocatePartSlot()
 	*events = append(*events, d.seq.Push(
@@ -250,8 +286,9 @@ func (d *StreamDecoder) pushAtomicPart(events *[]ir.Event, skeleton, complete ir
 	)...)
 }
 
-// decodeCandidateParts processes candidates[0].content.parts for one SSE frame,
-// trimming cumulative tool-call batch replays before dispatching individual parts.
+// decodeCandidateParts decodes candidates[0].content.parts for one SSE frame
+// into sequential IR events appended to events. Empty part slices return nil
+// without clearing d.prevToolBatch so sparse usage frames preserve batch state.
 func (d *StreamDecoder) decodeCandidateParts(events *[]ir.Event, rawParts []jsontext.Value) error {
 	if len(rawParts) == 0 {
 		return nil
@@ -259,64 +296,61 @@ func (d *StreamDecoder) decodeCandidateParts(events *[]ir.Event, rawParts []json
 
 	parsed := make([]wirePart, len(rawParts))
 	rawTrimmed := make([][]byte, len(rawParts))
-	allFunctionCalls := true
 	for i, rp := range rawParts {
 		trimmed := bytes.TrimSpace(rp)
 		rawTrimmed[i] = trimmed
 		if err := unmarshalJSONObject(trimmed, &parsed[i]); err != nil {
 			return fmt.Errorf("candidates[0].content.parts[%d]: %w", i, err)
 		}
-		if parsed[i].FunctionCall == nil || parsed[i].Text != nil || parsed[i].InlineData != nil || parsed[i].FileData != nil || parsed[i].FunctionResponse != nil || parsed[i].Thought {
-			allFunctionCalls = false
-		}
 	}
 
-	startIdx := 0
-	// Cumulative batch-replay frames resend every closed functionCall at the front
-	// of parts before appending new calls (2435ab3f5); trim matching closed prefixes.
-	if allFunctionCalls && len(d.closedTools) > 0 && len(parsed) >= len(d.closedTools) {
-		if d.matchesClosedPrefix(parsed[:len(d.closedTools)]) {
-			for i := range d.closedTools {
-				if parsed[i].ThoughtSignature != "" && d.closedTools[i].sig == "" {
-					d.closedTools[i].sig = parsed[i].ThoughtSignature
-				}
-			}
-			startIdx = len(d.closedTools)
-		}
-	}
+	startIdx := d.trimAdjacentToolReplay(parsed)
+	toolSeenInFrame := false
 
 	for i := startIdx; i < len(parsed); i++ {
-		if err := d.processSingleStreamPart(events, parsed[i], rawTrimmed[i], i == startIdx); err != nil {
+		if err := d.processSingleStreamPart(events, parsed[i], rawTrimmed[i], &toolSeenInFrame); err != nil {
 			return fmt.Errorf("candidates[0].content.parts[%d]: %w", i, err)
 		}
 	}
 	return nil
 }
 
-// matchesClosedPrefix reports whether prefix matches d.closedTools entry-for-entry
-// by wire ID (when non-empty) or function name plus canonical JSON arguments.
-func (d *StreamDecoder) matchesClosedPrefix(prefix []wirePart) bool {
-	for i, wp := range prefix {
-		fc := wp.FunctionCall
-		if fc == nil {
-			return false
+// trimAdjacentToolReplay compares parsed against d.prevToolBatch and returns
+// the starting index after any replayed prefix of complete pure-tool calls.
+//
+// Compatible Gemini relays occasionally re-emit the previous frame's complete
+// functionCall array as a prefix of the next frame (2435ab3f5). Any frame
+// containing text, thought, media, opaque items, or unfinished string-fragment
+// arguments clears d.prevToolBatch and returns 0 so legitimate repeated tool
+// calls after intervening model prose are never suppressed.
+func (d *StreamDecoder) trimAdjacentToolReplay(parsed []wirePart) int {
+	batch := make([]toolBatchItem, 0, len(parsed))
+	for _, wp := range parsed {
+		if wp.FunctionCall == nil || wp.Text != nil || wp.InlineData != nil || wp.FileData != nil || wp.FunctionResponse != nil || wp.Thought {
+			d.prevToolBatch = nil
+			return 0
 		}
-		rec := d.closedTools[i]
-		if fc.ID != "" || rec.rawID != "" {
-			if fc.ID != rec.rawID || fc.Name != rec.name {
-				return false
-			}
-			continue
+		argStr, structured, err := extractStreamCallArgs(wp.FunctionCall.Args)
+		if err != nil || !structured || !isValidSingleJSONObject([]byte(argStr)) {
+			d.prevToolBatch = nil
+			return 0
 		}
-		if fc.Name != rec.name {
-			return false
-		}
-		argStr, isFrag, err := extractStreamCallArgs(fc.Args)
-		if err != nil || isFrag || argStr != rec.args {
-			return false
-		}
+		batch = append(batch, toolBatchItem{
+			id:        wp.FunctionCall.ID,
+			name:      wp.FunctionCall.Name,
+			args:      argStr,
+			signature: wp.ThoughtSignature,
+		})
 	}
-	return true
+
+	previous := d.prevToolBatch
+	d.prevToolBatch = batch
+	if len(previous) > 0 && len(batch) >= len(previous) && slices.EqualFunc(previous, batch[:len(previous)], func(a, b toolBatchItem) bool {
+		return a.id == b.id && a.name == b.name && a.args == b.args && (a.signature == b.signature || b.signature == "")
+	}) {
+		return len(previous)
+	}
+	return 0
 }
 
 // processSingleStreamPart advances d's open part state for one validated wirePart.
@@ -324,7 +358,7 @@ func (d *StreamDecoder) processSingleStreamPart(
 	events *[]ir.Event,
 	wp wirePart,
 	trimmed []byte,
-	firstAfterClosedTrim bool,
+	toolSeenInFrame *bool,
 ) error {
 	branches := 0
 	if wp.Text != nil {
@@ -374,7 +408,9 @@ func (d *StreamDecoder) processSingleStreamPart(
 		if wp.Thought {
 			return errors.New("functionCall part cannot set thought=true")
 		}
-		return d.processStreamFunctionCall(events, wp, firstAfterClosedTrim)
+		err := d.processStreamFunctionCall(events, wp, *toolSeenInFrame)
+		*toolSeenInFrame = true
+		return err
 
 	case wp.InlineData != nil:
 		if err := d.closeCurrentOpenPart(events); err != nil {
@@ -420,9 +456,17 @@ func (d *StreamDecoder) processSingleStreamPart(
 }
 
 // processStreamThought appends incremental thought deltas onto an open
-// PartReasoning part or opens a fresh PartReasoning when switching channels.
+// PartReasoning part or closes the active part before opening a fresh
+// PartReasoning slot. When d.openSig is already populated and wp carries a
+// distinct signature or non-cumulative text, splitting preserves every signature
+// in parity with buffered DecodeResponse (Law S2).
 func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) error {
-	if d.openKind != openThought {
+	mustSplit := d.openKind != openThought ||
+		len(d.openUnknown) > 0 ||
+		len(wp.Unknown) > 0 ||
+		(d.openSig != "" && ((wp.ThoughtSignature != "" && wp.ThoughtSignature != d.openSig) || !isCumulativeTextContinuation(d.seenThinking, *wp.Text)))
+
+	if mustSplit {
 		if err := d.closeCurrentOpenPart(events); err != nil {
 			return err
 		}
@@ -461,9 +505,16 @@ func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) er
 }
 
 // processStreamText appends incremental visible text deltas onto an open
-// PartText part or opens a fresh PartText when switching channels.
+// PartText part or closes the active part before opening a fresh PartText slot.
+// When d.openSig is already populated and wp carries a distinct signature or
+// non-cumulative text, splitting preserves per-block Part.Extra signatures under Law S2.
 func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error {
-	if d.openKind != openText {
+	mustSplit := d.openKind != openText ||
+		len(d.openUnknown) > 0 ||
+		len(wp.Unknown) > 0 ||
+		(d.openSig != "" && ((wp.ThoughtSignature != "" && wp.ThoughtSignature != d.openSig) || !isCumulativeTextContinuation(d.seenText, *wp.Text)))
+
+	if mustSplit {
 		if err := d.closeCurrentOpenPart(events); err != nil {
 			return err
 		}
@@ -498,29 +549,48 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 	return nil
 }
 
-// processStreamFunctionCall reconciles incoming functionCall frames against
-// d.activeTool so cumulative replays and string-fragmented arguments merge cleanly
-// while unnamed parallel calls to the same function stay distinct (d91aacd8e).
+// isCumulativeTextContinuation reports whether incoming is empty (after trailing
+// NUL removal) or shares a cumulative prefix relationship with non-empty seen.
+func isCumulativeTextContinuation(seen, incoming string) bool {
+	cleaned := strings.TrimSuffix(incoming, "\u0000")
+	if cleaned == "" {
+		return true
+	}
+	if seen == "" {
+		return false
+	}
+	return strings.HasPrefix(cleaned, seen) || strings.HasPrefix(seen, cleaned)
+}
+
+// processStreamFunctionCall reconciles incoming functionCall parts against
+// d.closedByID and d.activeTool while leaving omitted wire IDs empty on IR parts.
+//
+// Replayed explicit functionCall.id entries that already closed suppress
+// duplicate tool emission and record any newly arrived thoughtSignature in
+// d.lateRevisions (4b05d79a5). Active calls accept string-fragment or snapshot
+// continuations across frames until their JSON object completes, whereas second
+// unnamed calls within the same frame always open distinct invocations (d91aacd8e).
 func (d *StreamDecoder) processStreamFunctionCall(
 	events *[]ir.Event,
 	wp wirePart,
-	firstAfterClosedTrim bool,
+	toolSeenInFrame bool,
 ) error {
 	fc := wp.FunctionCall
 	if strings.TrimSpace(fc.Name) == "" {
 		return errors.New("functionCall requires non-empty name")
 	}
-	argChunk, isFrag, err := extractStreamCallArgs(fc.Args)
+	argChunk, structured, err := extractStreamCallArgs(fc.Args)
 	if err != nil {
 		return err
 	}
 
+	if fc.ID != "" && d.updateClosedTool(fc.ID, wp.ThoughtSignature) {
+		return nil
+	}
+
 	if d.openKind == openTool && d.activeTool != nil {
-		if d.continuesActiveTool(fc, argChunk, isFrag, firstAfterClosedTrim) {
-			delta := computeToolArgDelta(d.activeTool, argChunk, isFrag)
-			if wp.ThoughtSignature != "" {
-				d.activeTool.sig = wp.ThoughtSignature
-			}
+		if d.continuesActiveTool(fc, argChunk, structured, wp.ThoughtSignature, toolSeenInFrame) {
+			delta := appendActiveToolArgs(d.activeTool, argChunk, structured, wp.ThoughtSignature)
 			if delta != "" {
 				*events = append(*events, d.seq.Push(ir.Event{
 					Kind:  ir.EventPartDelta,
@@ -536,32 +606,24 @@ func (d *StreamDecoder) processStreamFunctionCall(
 		return err
 	}
 
-	callID := fc.ID
-	if callID == "" {
-		d.namelessCallSeq++
-		callID = d.runtime.NextID("call_", fmt.Sprintf("call_%d", d.namelessCallSeq))
+	rec := &toolRecord{
+		rawID:       fc.ID,
+		callID:      fc.ID,
+		name:        fc.Name,
+		partUnknown: cloneValueMap(wp.Unknown),
+		callUnknown: cloneValueMap(fc.Unknown),
 	}
-	partUnknown := cloneValueMap(wp.Unknown)
-	callUnknown := cloneValueMap(fc.Unknown)
+	initialDelta := appendActiveToolArgs(rec, argChunk, structured, wp.ThoughtSignature)
 
 	d.openKind = openTool
 	d.sawToolCall = true
-	d.activeTool = &toolRecord{
-		rawID:       fc.ID,
-		callID:      callID,
-		name:        fc.Name,
-		args:        argChunk,
-		sig:         wp.ThoughtSignature,
-		fragmented:  isFrag,
-		partUnknown: partUnknown,
-		callUnknown: callUnknown,
-	}
+	d.activeTool = rec
 
 	slot := d.allocatePartSlot()
 	startPart := ir.Part{
 		Kind: ir.PartToolCall,
 		Call: &ir.ToolCall{
-			CallID: callID,
+			CallID: fc.ID,
 			Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: fc.Name},
 		},
 	}
@@ -570,66 +632,130 @@ func (d *StreamDecoder) processStreamFunctionCall(
 		Index: slot,
 		Part:  &startPart,
 	})...)
-	if argChunk != "" {
+	if initialDelta != "" {
 		*events = append(*events, d.seq.Push(ir.Event{
 			Kind:  ir.EventPartDelta,
 			Index: slot,
-			Delta: &ir.Delta{Arguments: argChunk},
+			Delta: &ir.Delta{Arguments: initialDelta},
 		})...)
 	}
 	return nil
 }
 
-// continuesActiveTool reports whether fc extends or replays d.activeTool rather
-// than starting a distinct parallel tool invocation.
+// updateClosedTool reports whether rawID already closed earlier in this stream.
+// When sig supplies a new non-empty thoughtSignature, it updates d.closedByID
+// and appends a LateToolSignature entry to d.lateRevisions for CallMemory refresh.
+func (d *StreamDecoder) updateClosedTool(rawID, sig string) bool {
+	if d.closedByID == nil {
+		return false
+	}
+	prev, ok := d.closedByID[rawID]
+	if !ok {
+		return false
+	}
+	if sig != "" && sig != prev.signature {
+		prev.signature = sig
+		d.closedByID[rawID] = prev
+		d.lateRevisions = append(d.lateRevisions, LateToolSignature{
+			PartIndex:  prev.partIndex,
+			UpstreamID: rawID,
+			Signature:  sig,
+		})
+	}
+	return true
+}
+
+// continuesActiveTool reports whether fc continues d.activeTool rather than
+// starting a distinct tool invocation.
+//
+// Non-empty functionCall.id values are authoritative when either call carries an
+// ID. For unnamed calls, toolSeenInFrame keeps second calls within the same SSE
+// frame separate (d91aacd8e), and already-complete JSON argument objects reject
+// further chunks so consecutive unnamed calls across frames never concatenate.
 func (d *StreamDecoder) continuesActiveTool(
 	fc *wireFunctionCall,
 	argChunk string,
-	isFrag bool,
-	firstAfterClosedTrim bool,
+	structured bool,
+	incomingSig string,
+	toolSeenInFrame bool,
 ) bool {
 	act := d.activeTool
 	if fc.ID != "" || act.rawID != "" {
-		return fc.ID == act.rawID && fc.Name == act.name
+		return fc.ID != "" && fc.ID == act.rawID && fc.Name == act.name
 	}
-	if fc.Name != act.name {
+	if toolSeenInFrame || fc.Name != act.name {
 		return false
 	}
-	// String-fragmented args extend the active nameless call across frames.
-	if act.fragmented || isFrag {
+	if act.sig != "" && incomingSig != "" && act.sig != incomingSig {
+		return false
+	}
+	if incomingSig != "" && argChunk == "" {
 		return true
 	}
-	// Only the leading nameless call of a new frame can replay the open snapshot;
-	// subsequent nameless calls in the same frame are distinct parallel calls (d91aacd8e).
-	return firstAfterClosedTrim && argChunk == act.args
+	if act.args == argChunk {
+		return true
+	}
+	if act.args == "" || isValidSingleJSONObject([]byte(act.args)) {
+		return false
+	}
+	return !structured || strings.HasPrefix(argChunk, act.args)
 }
 
-// computeToolArgDelta updates rec.args with incomingChunk and returns only the
-// newly arrived argument characters to emit on EventPartDelta.
-func computeToolArgDelta(rec *toolRecord, incomingChunk string, isFrag bool) string {
-	if isFrag {
-		rec.fragmented = true
-		rec.args += incomingChunk
-		return incomingChunk
+// appendActiveToolArgs merges incomingChunk and incomingSig into rec and returns
+// only the newly added JSON argument suffix for EventPartDelta emission.
+//
+// Once rec.args already forms a valid single JSON object, later argument chunks
+// are ignored while still updating rec.sig so explicit-ID signature replays do
+// not corrupt completed arguments. Prefix-overlapping chunks append only when
+// the combined string stays a valid JSON object or incomplete JSON prefix.
+func appendActiveToolArgs(
+	rec *toolRecord,
+	incomingChunk string,
+	_ bool,
+	incomingSig string,
+) string {
+	if incomingSig != "" {
+		rec.sig = incomingSig
 	}
-	if incomingChunk == "" || incomingChunk == rec.args {
+	if isValidSingleJSONObject([]byte(rec.args)) || incomingChunk == "" || incomingChunk == rec.args {
 		return ""
 	}
 	if rec.args == "" {
 		rec.args = incomingChunk
 		return incomingChunk
 	}
-	if strings.HasPrefix(incomingChunk, rec.args) {
-		delta := incomingChunk[len(rec.args):]
+	if delta, ok := strings.CutPrefix(incomingChunk, rec.args); ok {
 		rec.args = incomingChunk
 		return delta
 	}
-	return ""
+	combined := rec.args + incomingChunk
+	if strings.HasPrefix(rec.args, incomingChunk) {
+		if !canContinueJSONObjectPrefix(combined) {
+			return ""
+		}
+	}
+	rec.args = combined
+	return incomingChunk
+}
+
+// canContinueJSONObjectPrefix reports whether combined is either a complete JSON
+// object or an incomplete JSON prefix ending with io.ErrUnexpectedEOF.
+func canContinueJSONObjectPrefix(combined string) bool {
+	trimmed := strings.TrimSpace(combined)
+	if trimmed == "" || trimmed[0] != '{' {
+		return false
+	}
+	if isValidSingleJSONObject([]byte(trimmed)) {
+		return true
+	}
+	dec := jsontext.NewDecoder(strings.NewReader(trimmed), jsontext.AllowInvalidUTF8(true))
+	_, err := dec.ReadValue()
+	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // extractStreamCallArgs parses rawArgs as omitted ("", false), a JSON string
-// fragment (frag, true), or a compacted JSON object (obj, false). Arrays, numbers,
-// booleans, or malformed JSON values return an error immediately.
+// fragment (frag, false), or a compacted JSON object (obj, true). Arrays,
+// numbers, booleans, or malformed JSON values return an error immediately.
 func extractStreamCallArgs(rawArgs jsontext.Value) (string, bool, error) {
 	trimmed := bytes.TrimSpace(rawArgs)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -640,12 +766,12 @@ func extractStreamCallArgs(rawArgs jsontext.Value) (string, bool, error) {
 		if err := unmarshalJSONValue(trimmed, &frag); err != nil {
 			return "", false, fmt.Errorf("decode streamed functionCall.args string: %w", err)
 		}
-		return frag, true, nil
+		return frag, false, nil
 	}
 	if !isValidSingleJSONObject(trimmed) {
 		return "", false, errors.New("functionCall.args must be a JSON object or streamed JSON string")
 	}
-	return string(compactRawJSON(trimmed)), false, nil
+	return string(compactRawJSON(trimmed)), true, nil
 }
 
 // flushNormalCompletion appends any pending grounding footer and closes the
@@ -751,11 +877,17 @@ func (d *StreamDecoder) closeCurrentOpenPart(events *[]ir.Event) error {
 			// error so Close(nil) or Decode error paths leave Sequencer consistent.
 			d.reopenAndCloseIncompleteTool(events, slot, rec)
 			return errors.New("streamed functionCall.args is not a valid JSON object")
-		} else if !rec.fragmented {
-			finalArgs = string(compactRawJSON(jsontext.Value(finalArgs)))
 		}
 		rec.args = finalArgs
-		d.closedTools = append(d.closedTools, *rec)
+		if rec.rawID != "" {
+			if d.closedByID == nil {
+				d.closedByID = make(map[string]closedToolInfo)
+			}
+			d.closedByID[rec.rawID] = closedToolInfo{
+				partIndex: slot,
+				signature: rec.sig,
+			}
+		}
 
 		var tok *ir.ReplayToken
 		if rec.sig != "" {
@@ -886,28 +1018,26 @@ func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 	d.activeTool = nil
 }
 
-// computeGeminiTextDelta ports NativeComputeGeminiTextDelta: stripping trailing
-// NUL padding bytes, suppressing exact cumulative replays, extracting suffixes
-// when incoming extends seen as a cumulative snapshot, and treating disjoint
-// chunks as incremental text additions.
+// computeGeminiTextDelta ports NativeComputeGeminiTextDelta to reconcile mixed
+// cumulative and incremental Gemini text or thought stream payloads. It strips a
+// single trailing NUL byte from incoming and retains seen unchanged when empty.
+//
+// When incoming extends seen as a cumulative prefix, computeGeminiTextDelta
+// returns only the newly added suffix; when incoming is a shorter or equal
+// prefix of seen, it suppresses duplicate or rewound output; otherwise it treats
+// incoming as an incremental fragment and appends it onto seen.
 func computeGeminiTextDelta(seen, incoming string) (string, string) {
-	cleaned := strings.TrimRight(incoming, "\x00")
-	if cleaned == "" {
+	incoming = strings.TrimSuffix(incoming, "\u0000")
+	if incoming == "" {
 		return "", seen
 	}
-	if seen == "" {
-		return cleaned, cleaned
+	if after, ok := strings.CutPrefix(incoming, seen); ok {
+		return after, incoming
 	}
-	if cleaned == seen {
+	// Suppress shorter or equal incoming prefixes emitted by duplicate or rewound
+	// cumulative SSE relays while retaining the longest observed seen history.
+	if strings.HasPrefix(seen, incoming) {
 		return "", seen
 	}
-	if strings.HasPrefix(cleaned, seen) {
-		return cleaned[len(seen):], cleaned
-	}
-	// Duplicate leading snapshots shrunk by compatible proxies emit no new text
-	// without regressing the already emitted seen prefix.
-	if strings.HasPrefix(seen, cleaned) && len(cleaned) >= 16 {
-		return "", seen
-	}
-	return cleaned, seen + cleaned
+	return incoming, seen + incoming
 }

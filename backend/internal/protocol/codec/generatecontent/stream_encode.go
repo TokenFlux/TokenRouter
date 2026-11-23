@@ -24,7 +24,6 @@ type StreamEncoder struct {
 	modelVersion string        // presented modelVersion carried on every emitted frame
 	started      bool          // whether response metadata has been initialized
 	terminated   bool          // whether a terminal finishReason or error frame emitted
-	toolSeq      int           // monotonic counter for synthesized call_N identifiers
 	// openPart and emittedDelta track the active part between EventPartStart and
 	// EventPartEnd so encodePartEnd knows whether incremental text or thought
 	// frames already streamed before final metadata and signatures arrive.
@@ -33,8 +32,9 @@ type StreamEncoder struct {
 	lastUsage    *ir.Usage // latest cumulative Usage snapshot awaiting response_end
 }
 
-// NewStreamEncoder allocates a fresh stateful StreamEncoder configured with view.
-// Callers must allocate an independent encoder per downstream client SSE stream.
+// NewStreamEncoder allocates a fresh stateful StreamEncoder configured with view
+// for one downstream Gemini GenerateContent SSE response stream. Callers must
+// construct an independent encoder per stream so part and termination state stay isolated.
 func NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return &StreamEncoder{view: view}
 }
@@ -207,7 +207,7 @@ func (e *StreamEncoder) encodePartEnd(
 
 	switch p.Kind {
 	case ir.PartText, ir.PartRefusal:
-		rawPart, keep, err := encodeSingleResponsePart(p, pPath, e.view.Runtime, &e.toolSeq, losses)
+		rawPart, keep, err := encodeSingleResponsePart(p, pPath, losses)
 		if err != nil || !keep {
 			return nil, *losses, err
 		}
@@ -236,7 +236,7 @@ func (e *StreamEncoder) encodePartEnd(
 		return []sse.Frame{frame}, *losses, nil
 
 	case ir.PartReasoning:
-		rawPart, keep, err := encodeSingleResponsePart(p, pPath, e.view.Runtime, &e.toolSeq, losses)
+		rawPart, keep, err := encodeSingleResponsePart(p, pPath, losses)
 		if err != nil || !keep {
 			return nil, *losses, err
 		}
@@ -266,7 +266,7 @@ func (e *StreamEncoder) encodePartEnd(
 	default:
 		// Tool calls, media attachments, and same-origin opaque parts emit one
 		// complete atomic part frame at EventPartEnd when kept.
-		rawPart, keep, err := encodeSingleResponsePart(p, pPath, e.view.Runtime, &e.toolSeq, losses)
+		rawPart, keep, err := encodeSingleResponsePart(p, pPath, losses)
 		if err != nil || !keep {
 			return nil, *losses, err
 		}
