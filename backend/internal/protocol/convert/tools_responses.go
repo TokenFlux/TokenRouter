@@ -1610,7 +1610,10 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 
 // rewriteResponsesRawInputItems lowers custom, search, and namespaced call and
 // output items in inputElems while keeping all other items (such as compaction
-// and prompt_cache_breakpoint) byte-for-byte unchanged.
+// and prompt_cache_breakpoint) byte-for-byte unchanged. It reports whether any
+// element changed alongside input[i] LossToolLowered entries, and returns an
+// error when historical replay names collide or tool_search_output omits a
+// non-empty string call_id.
 func rewriteResponsesRawInputItems(
 	inputElems []jsontext.Value,
 	tm *ToolMap,

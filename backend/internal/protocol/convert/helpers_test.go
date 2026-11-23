@@ -185,7 +185,7 @@ var (
 )
 
 // routeSpec pairs a stable route slug with its default Route and strict
-// validation options for Stage 1 T3 and T4 conversion law matrices.
+// validation options for Stage 1 and Stage 3 T3 and T4 conversion law matrices.
 type routeSpec struct {
 	slug       string                           // stable route identifier such as "messages_to_responses"
 	route      Route                            // client protocol, upstream protocol, and default Dialect

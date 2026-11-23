@@ -37,10 +37,13 @@ import (
 // EssenceDoc summaries alongside normalized wire JSON, stream comparisons diff
 // accumulated ResponseEssence, Finish, client-visible Usage, and per-frame
 // Semantic/Terminal flag sequences, billing usage comparisons enforce strictly
-// zero TokenUsage divergence against legacy accumulators, tool-name comparisons
-// emit a deterministic golden report, and every difference must belong to
-// categories D1 through D12 in testkit/testdata/diff_ledger.json with zero
-// uncategorized diffs and zero pending-confirmation exemptions.
+// zero TokenUsage divergence against legacy accumulators, and tool-name
+// comparisons emit a deterministic golden report. Stage 1 (stage1_text)
+// enforces zero pending-confirmation items, while Stage 3 (stage3_gemini)
+// requires every difference to belong either to categories D1 through D12 in
+// testkit/testdata/diff_ledger.json or to an explicit P8..P10 pending item
+// matched bidirectionally against expectedStage3PendingIDs with zero
+// uncategorized diffs.
 
 const (
 	// stage1LedgerScope, stage3LedgerScope, and diffLedgerTestdataDir locate the
@@ -58,6 +61,16 @@ const (
 	refAnthropicSpec       = "https://docs.anthropic.com/en/api/messages"               // Anthropic Messages API specification
 	refGeminiSpec          = "https://ai.google.dev/api/generate-content"               // Google Gemini GenerateContent API specification
 )
+
+// expectedStage3PendingIDs lists the lexically sorted pendingID markers that
+// must match observed Stage 3 Gemini exemptions and the P8..P10 catalog in
+// protocol-conversion-ir-refactor.md.
+var expectedStage3PendingIDs = []string{
+	"P10_messages_gemini_carrier_signature_delta",
+	"P10_messages_gemini_omitted_args_input_delta",
+	"P8_messages_gemini_hosted_search_opaque",
+	"P9_messages_gemini_billing_header_strip",
+}
 
 // deterministicBridgeRuntime supplies repeatable timestamps and pseudo-random
 // bytes to legacy bridge stream converters during differential runs.
@@ -92,11 +105,12 @@ type streamEvalContext struct {
 	flagPlan           streamFlagAlignmentPlan // authorized D3 and D12 frame-alignment plan for stream_flags checks
 }
 
-// requestDiffExemption pairs a categorized D1..D12 DiffLedgerEntry with exact
-// JSONPath predicates consuming only the Essence and wire-JSON paths explained
-// by that cause.
+// requestDiffExemption pairs either a categorized D1..D12 DiffLedgerEntry or an
+// explicit P8..P9 pendingID with JSONPath predicates consuming only the Essence
+// and wire-JSON paths explained by that cause.
 type requestDiffExemption struct {
-	entry     testkit.DiffLedgerEntry         // categorized D1..D12 ledger entry
+	entry     testkit.DiffLedgerEntry         // categorized D1..D12 ledger entry when pendingID is empty
+	pendingID string                          // P8..P9 pending-confirmation marker awaiting user classification
 	allowEss  func(testkit.JSONDiffItem) bool // predicate matching explained Essence diff paths
 	allowJSON func(testkit.JSONDiffItem) bool // predicate matching explained wire-JSON diff paths
 }
@@ -148,12 +162,13 @@ type toolNameDiffReport struct {
 	Cases         []toolNameDiffCaseEntry `json:"cases"`           // ordered per-case tool-name comparison records
 }
 
-// ledgerAccumulator collects deduplicated DiffLedgerEntry records for one scope
-// across subtests and merges distinct summaries sharing a unique ledger key.
+// ledgerAccumulator collects deduplicated DiffLedgerEntry records and observed
+// pending-confirmation identifiers for one scope across differential subtests.
 type ledgerAccumulator struct {
 	scope      string                    // target DiffLedger scope ("stage1_text" or "stage3_gemini")
 	entries    []testkit.DiffLedgerEntry // collected ledger entries
 	indexByKey map[string]int            // entry index keyed by category|route|dir|fixture
+	pending    map[string]bool           // distinct pendingID markers observed during evaluation
 }
 
 // toolDiffInput pairs a fixture identifier with its raw Responses JSON request bytes.
@@ -175,7 +190,7 @@ type nativeReplaySpec struct {
 	dialects []nativeDialectCheck // dialect variants exercised by PrepareNativeReplay
 }
 
-// streamFlagAlignmentPlan records the exact verified D3 and D12 ledger causes
+// streamFlagAlignmentPlan records the exact verified D3, D12, and P10 causes
 // authorized to align frame sequences on one stream evaluation.
 type streamFlagAlignmentPlan struct {
 	d3FlagBug                    bool // D3: legacy CompatOutputMeaning misflagged frames or emitted trailing [DONE]
@@ -193,11 +208,13 @@ type streamFlagAlignmentPlan struct {
 	d12StreamSearchTool          bool // D12: cross-protocol tool_search_call lowered vs legacy omission
 	d12HostedSearchOpaque        bool // D12: foreign hosted web_search_call dropped as OpaqueItem
 	d12ChatResponsesQuirks       bool // D12: one-shot response.output_item.done text recovered on chat_to_responses
-	d12LiveToolInputDeltas       bool // D12: live or normalized input_json_delta count vs legacy buffering/omission
-	d12PlainSignatureDelta       bool // D12: messages_to_chat or messages_to_gemini emits trc1:plain/gemini signature_delta frame
+	d12LiveToolInputDeltas       bool // D12: messages_to_chat streams input_json_delta chunks live vs legacy EOF join
+	d12PlainSignatureDelta       bool // D12: messages_to_chat or messages_to_gemini emits trc1:plain signature_delta frame
 	d12RedactedCarrierItem       bool // D12: responses_to_messages emits summary-less trc1:anthropic:r reasoning item
 	d12SequentialItemClosure     bool // D12: responses_to_chat closes active output_index before opening next item
 	d12GroundingSourcesFooter    bool // D12: Gemini groundingMetadata appends Markdown "Sources:" delta frame
+	p10OmittedArgsInputDelta     bool // P10: messages_to_gemini flushes input_json_delta("{}") on omitted-args functionCall
+	p10GeminiSignatureDelta      bool // P10: messages_to_gemini emits trc1:gemini signature_delta frame ahead of stop
 }
 
 // TestLegacyDiffScenarios runs full Stage 1 differential verification between
@@ -210,6 +227,7 @@ func TestLegacyDiffScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		scope:      stage1LedgerScope,
 		indexByKey: make(map[string]int),
+		pending:    make(map[string]bool),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -227,6 +245,8 @@ func TestLegacyDiffScenarios(t *testing.T) {
 	t.Run("native_replay", func(t *testing.T) {
 		diffStage1NativeReplay(t, acc)
 	})
+
+	require.Empty(t, acc.pendingIDs(), "Stage 1 must have zero pending-confirmation exemptions")
 
 	// Ensure every category present in Stage 1 entries is valid and persist or
 	// assert the Stage 1 scope inside testkit/testdata/diff_ledger.json.
@@ -359,6 +379,34 @@ func (a *ledgerAccumulator) add(entry testkit.DiffLedgerEntry) bool {
 	return true
 }
 
+// addPending records id into a.pending when id is non-empty, lazily
+// initializing a.pending if needed. Empty pendingID strings are ignored so
+// categorized ledger entries do not pollute pending-confirmation tracking.
+func (a *ledgerAccumulator) addPending(id string) {
+	if id == "" {
+		return
+	}
+	if a.pending == nil {
+		a.pending = make(map[string]bool)
+	}
+	a.pending[id] = true
+}
+
+// pendingIDs returns a lexically sorted slice of distinct pendingID markers
+// recorded in a across all evaluated subtests. When no pending-confirmation
+// markers were observed, it returns nil without allocating a slice.
+func (a *ledgerAccumulator) pendingIDs() []string {
+	if len(a.pending) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(a.pending))
+	for id := range a.pending {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // hasD12 reports whether p activates at least one D12 frame-sequence alignment rule.
 func (p streamFlagAlignmentPlan) hasD12() bool {
 	return p.d12RefusalStream ||
@@ -374,6 +422,8 @@ func (p streamFlagAlignmentPlan) hasD12() bool {
 
 // bridgeRuntime constructs a deterministic bridge.Runtime backed by SHA-256
 // counter blocks so legacy stream converters produce stable item identifiers.
+// Its clock stays pinned to a fixed UTC Unix timestamp while ReadRandom fills
+// arbitrary buffer lengths reproducibly across repeated runs.
 func (d *deterministicBridgeRuntime) bridgeRuntime() bridge.Runtime {
 	return bridge.Runtime{
 		Now: func() time.Time { return time.Unix(1760000000, 0).UTC() },
@@ -392,11 +442,10 @@ func (d *deterministicBridgeRuntime) bridgeRuntime() bridge.Runtime {
 }
 
 // diffStage1Requests compares converted upstream requests across all six Stage 1
-// cross-protocol routes and all wire and recorded client corpus fixtures, plus
-// targeted section 3.10 cross-account carrier/passback D7 cases and section
-// 6.2.4 D11 disabled-thinking capability fallback profiles, verifying strict
-// Q3/Q4/Q5 laws, per-path residual diff consumption, and D1-through-D11
-// request acceptance rules.
+// cross-protocol routes over all wire and recorded client corpus fixtures. It
+// also exercises section 3.10 cross-account carrier and passback D7 cases plus
+// section 6.2.4 D11 disabled-thinking capability fallback profiles, recording
+// validated entries into acc.
 func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	registeredRules := indexRegisteredRuleIDs()
@@ -418,9 +467,10 @@ func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 }
 
 // evalOneRequestFixture runs legacy and new request conversion on one fixture,
-// checks Q3/Q4/Q5 on the new output, checks D5 opaque-item losses on real wire
-// fixtures, consumes every Essence and wire-JSON diff item path-by-path, and
-// runs programmatic acceptance checks on all emitted DiffLedgerEntry records.
+// verifying Laws Q3, Q4, and Q5 on the new output alongside D5 opaque-item
+// losses on semantically identical wire outputs. When Essence or semantic JSON
+// differs, every returned non-D5 exemption must match at least one diff path,
+// every diff path must be consumed, and all ledger and pending invariants must pass.
 func evalOneRequestFixture(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -508,21 +558,6 @@ func evalOneRequestFixture(
 			verifyRequestLedgerAcceptance(t, d5Entry, ctx, registeredRules)
 			acc.add(d5Entry)
 		}
-		if spec.route.Upstream == protocol.ProtocolGeminiGenerateContent && scenario == "legacy_history" &&
-			hasLossKind(newLosses, ir.LossReplayTokenDropped) {
-			d7Entry := testkit.DiffLedgerEntry{
-				Scope:     acc.scope,
-				Category:  testkit.DiffD7,
-				Route:     spec.slug,
-				Client:    spec.route.Client,
-				Upstream:  spec.route.Upstream,
-				Direction: testkit.DiffDirRequest,
-				Fixture:   fixturePath,
-				Summary:   "Drops pre-upgrade foreign bare continuity tokens with replay_token_dropped while satisfying strict gemini-signature validation.",
-			}
-			verifyRequestLedgerAcceptance(t, d7Entry, ctx, registeredRules)
-			acc.add(d7Entry)
-		}
 		return
 	}
 
@@ -533,13 +568,20 @@ func evalOneRequestFixture(
 
 	var exemptions []requestDiffExemption
 	if spec.route.Upstream == protocol.ProtocolGeminiGenerateContent {
-		exemptions = matchStage3GeminiRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr, newLosses)
+		exemptions = matchStage3GeminiRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr)
 	} else {
 		exemptions = matchRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr)
 	}
 	var ledgerEntries []testkit.DiffLedgerEntry
+	var pendingIDs []string
 	entryIdxByCat := make(map[testkit.DiffCategory]int, len(exemptions))
 	for _, ex := range exemptions {
+		if ex.pendingID != "" {
+			if !slices.Contains(pendingIDs, ex.pendingID) {
+				pendingIDs = append(pendingIDs, ex.pendingID)
+			}
+			continue
+		}
 		if idx, exists := entryIdxByCat[ex.entry.Category]; exists {
 			if ex.entry.Summary != "" && !strings.Contains(ledgerEntries[idx].Summary, ex.entry.Summary) {
 				ledgerEntries[idx].Summary = strings.TrimSpace(ledgerEntries[idx].Summary + " " + ex.entry.Summary)
@@ -550,9 +592,33 @@ func evalOneRequestFixture(
 		ledgerEntries = append(ledgerEntries, ex.entry)
 	}
 
-	require.NotEmpty(t, ledgerEntries,
+	require.True(t, len(ledgerEntries) > 0 || len(pendingIDs) > 0,
 		"uncategorized request diff on %s | %s:\nessDiffs=%s\njsonDiffs=%s",
 		spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
+
+	for i, ex := range exemptions {
+		if ex.pendingID == "" && ex.entry.Category == testkit.DiffD5 {
+			continue
+		}
+		hits := 0
+		for _, item := range essDiffs {
+			if ex.allowEss != nil && ex.allowEss(item) {
+				hits++
+			}
+		}
+		for _, item := range semJSONDiffs {
+			if ex.allowJSON != nil && ex.allowJSON(item) {
+				hits++
+			}
+		}
+		label := string(ex.entry.Category)
+		if ex.pendingID != "" {
+			label = ex.pendingID
+		}
+		require.Greater(t, hits, 0,
+			"unused requestDiffExemption[%d] (%s) matched zero Essence or JSON diff paths on %s | %s:\nessDiffs=%s\njsonDiffs=%s",
+			i, label, spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
+	}
 
 	var unexplainedEss []testkit.JSONDiffItem
 	for _, item := range essDiffs {
@@ -568,8 +634,8 @@ func evalOneRequestFixture(
 		}
 	}
 	require.Empty(t, unexplainedEss,
-		"unexplained residual request Essence diff on %s | %s (matched ledger=%d):\n%s",
-		spec.slug, fixturePath, len(ledgerEntries), testkit.FormatJSONDiff(unexplainedEss))
+		"unexplained residual request Essence diff on %s | %s (matched ledger=%d, pending=%v):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedEss))
 
 	var unexplainedJSON []testkit.JSONDiffItem
 	for _, item := range semJSONDiffs {
@@ -585,12 +651,45 @@ func evalOneRequestFixture(
 		}
 	}
 	require.Empty(t, unexplainedJSON,
-		"unexplained residual request JSON diff on %s | %s (matched ledger=%d):\n%s",
-		spec.slug, fixturePath, len(ledgerEntries), testkit.FormatJSONDiff(unexplainedJSON))
+		"unexplained residual request JSON diff on %s | %s (matched ledger=%d, pending=%v):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedJSON))
 
 	for _, entry := range ledgerEntries {
 		verifyRequestLedgerAcceptance(t, entry, ctx, registeredRules)
 		acc.add(entry)
+	}
+	for _, pid := range pendingIDs {
+		verifyPendingRequestInvariants(t, pid, ctx)
+		acc.addPending(pid)
+	}
+}
+
+// verifyPendingRequestInvariants enforces loss-reporting and wire-payload
+// invariants on Stage 3 pending-confirmation request items P8 and P9. Unknown
+// pendingID strings fail immediately so every exemption stays explicitly audited.
+func verifyPendingRequestInvariants(t *testing.T, pendingID string, ctx requestEvalContext) {
+	t.Helper()
+	switch pendingID {
+	case "P8_messages_gemini_hosted_search_opaque":
+		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
+			"P8 requires opaque_item_dropped in Losses on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+		require.Contains(t, string(ctx.legacyBytes), "srvtoolu_search_go126_1",
+			"P8 expects legacy Gemini conversion to have stringified server_tool_use JSON on %s", ctx.fixturePath)
+		require.NotContains(t, string(ctx.newBytes), "srvtoolu_search_go126_1",
+			"P8 forbids leaking raw Anthropic server_tool_use JSON into Gemini model text on %s", ctx.fixturePath)
+		require.Contains(t, string(ctx.newBytes), "Go 1.26 was released in February 2026.",
+			"P8 must preserve surviving assistant text alongside dropped opaque blocks on %s", ctx.fixturePath)
+
+	case "P9_messages_gemini_billing_header_strip":
+		require.True(t, hasLossKind(ctx.newLosses, ir.LossClientMarkerDropped),
+			"P9 requires client_marker_dropped in Losses on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+		require.Contains(t, string(ctx.legacyBytes), "x-anthropic-billing-header:",
+			"P9 expects legacy NativeExtractClaudeSystemText to have leaked billing header on %s", ctx.fixturePath)
+		require.NotContains(t, string(ctx.newBytes), "x-anthropic-billing-header:",
+			"P9 forbids leaking x-anthropic-billing-header into Gemini systemInstruction on %s", ctx.fixturePath)
+
+	default:
+		t.Fatalf("unhandled pending request diff ID %q on %s (%s)", pendingID, ctx.fixturePath, ctx.spec.slug)
 	}
 }
 
@@ -722,7 +821,7 @@ func matchRequestDiffs(
 		if spec.slug == "responses_to_messages" {
 			addLedger(testkit.DiffD7,
 				"Drops foreign trc1:openai carrier targeting Anthropic Messages with replay_token_dropped.", "",
-				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
+				pathStartsWith("$.messages"), pathStartsWith("$.messages", "$.thinking"))
 		}
 
 	case "reasoning_tool_replay":
@@ -1460,7 +1559,9 @@ func verifyCategoryD11DisabledThinkingCapabilities(
 }
 
 // verifyRequestLedgerAcceptance executes the programmatic section 6.2.4
-// acceptance check for a request-direction DiffLedgerEntry.
+// acceptance check for a request-direction DiffLedgerEntry across categories
+// D1, D2, D3, D4, D5, D7, and D11. Unsupported request categories fail the test
+// immediately so no unverified category enters diff_ledger.json.
 func verifyRequestLedgerAcceptance(
 	t *testing.T,
 	entry testkit.DiffLedgerEntry,
@@ -1502,20 +1603,16 @@ func verifyRequestLedgerAcceptance(
 		require.True(t, bytes.Equal(bA, bB), "D4 acceptance failed Law Q5 determinism on %s (%s)", entry.Fixture, entry.Route)
 
 	case testkit.DiffD5:
-		legNormBytes := ctx.legacyBytes
-		if ctx.spec.slug == "messages_to_gemini" {
-			legNormBytes = stripLegacyGeminiStringifiedServerToolParts(t, ctx.legacyBytes)
-		}
-		legIR, err := DecodeRequest(ctx.spec.route.Upstream, legNormBytes)
+		legIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.legacyBytes)
 		require.NoError(t, err)
 		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
 		require.NoError(t, err)
 		essDiffs, err := compareRequestEssence(ir.Essence(legIR), ir.Essence(newIR))
 		require.NoError(t, err)
-		require.Empty(t, essDiffs, "D5 acceptance requires identical non-opaque upstream Essence on %s: %s", entry.Fixture, testkit.FormatJSONDiff(essDiffs))
-		jsonDiffs, err := compareSemanticRequestJSON(ctx.spec.route.Upstream, legNormBytes, ctx.newBytes)
+		require.Empty(t, essDiffs, "D5 acceptance requires identical upstream Essence on %s: %s", entry.Fixture, testkit.FormatJSONDiff(essDiffs))
+		jsonDiffs, err := compareSemanticRequestJSON(ctx.spec.route.Upstream, ctx.legacyBytes, ctx.newBytes)
 		require.NoError(t, err)
-		require.Empty(t, jsonDiffs, "D5 acceptance requires identical non-opaque semantic upstream JSON on %s: %s", entry.Fixture, testkit.FormatJSONDiff(jsonDiffs))
+		require.Empty(t, jsonDiffs, "D5 acceptance requires identical semantic upstream JSON on %s: %s", entry.Fixture, testkit.FormatJSONDiff(jsonDiffs))
 		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
 			"D5 acceptance requires opaque_item_dropped in Losses on %s", entry.Fixture)
 
@@ -1750,11 +1847,11 @@ func diffStage1StreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 }
 
 // evalStreamContentDiffs compares accumulated Legacy and New client stream
-// responses across independent dimensions (decode validity, stream grammar,
-// continuity carriers, visible text/refusal, client-visible reasoning text,
-// tool calls, Finish, and client-visible Usage), ensuring that D6 carrier or
-// usage-only D3 entries never bypass zero-diff assertions on visible text,
-// visible reasoning text, tool names, tool arguments, and finish reasons.
+// responses across independent dimensions: decode validity, stream grammar,
+// continuity carriers, visible text and refusal, client-visible reasoning text,
+// tool calls, Finish, and client-visible Usage. D6 carrier or usage-only D3
+// entries never bypass zero-diff assertions on visible text, visible reasoning
+// text, tool names, tool arguments, or finish reasons.
 func evalStreamContentDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -1878,7 +1975,11 @@ func evalStreamContentDiffs(
 		explainedUsage = true
 	}
 	if ctx.scenario == "refusal" && (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_gemini") && !finEq && legDecErr == nil {
-		addD3Cause("Maps upstream content-filter/refusal stop onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed.", refOpenAIResponsesSpec)
+		refusalSummary := "Maps Anthropic stop_reason=refusal onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed."
+		if ctx.spec.slug == "responses_to_gemini" {
+			refusalSummary = "Maps Gemini finishReason=SAFETY onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed."
+		}
+		addD3Cause(refusalSummary, refOpenAIResponsesSpec)
 		explainedFinish = true
 	}
 	if legDecErr != nil {
@@ -1999,8 +2100,9 @@ func evalStreamContentDiffs(
 
 // evalStreamFlagDiffs compares per-frame role and (Semantic, Terminal) flag
 // sequences between legacy CompatOutputMeaning and convert/output_meaning.go.
-// Per section 6.2.4, stream_flags ledger entries must belong to D3 or D12 with
-// shared frame flags verified 1-to-1 after ledger-gated alignment.
+// Per section 6.2.4, stream_flags ledger entries must belong to D3 or D12 (with
+// Stage 3 P10 items tracked in acc.pending), and shared frame flags must match
+// 1-to-1 after authorized alignment.
 func evalStreamFlagDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -2076,12 +2178,12 @@ func evalStreamFlagDiffs(
 		d12ChatResponsesQuirks: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
 			ctx.spec.slug == "chat_to_responses",
 		d12LiveToolInputDeltas: !ctx.abnormal &&
-			(ctx.spec.slug == "messages_to_chat" || ctx.spec.slug == "messages_to_gemini") &&
+			ctx.spec.slug == "messages_to_chat" &&
 			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
 		d12PlainSignatureDelta: !ctx.abnormal &&
 			(ctx.spec.slug == "messages_to_chat" || ctx.spec.slug == "messages_to_gemini") &&
 			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
-			countCarrierSignatureDeltas(ctx.newFrames, ir.SchemePlain, ir.SchemeGemini) > 0,
+			countCarrierSignatureDeltas(ctx.newFrames, ir.SchemePlain) > 0,
 		d12RedactedCarrierItem: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
 			countRedactedAnthropicCarrierItems(ctx.legFrames) == 0 &&
 			countRedactedAnthropicCarrierItems(ctx.newFrames) > 0,
@@ -2090,6 +2192,14 @@ func evalStreamFlagDiffs(
 		d12GroundingSourcesFooter: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
 			ctx.spec.route.Upstream == protocol.ProtocolGeminiGenerateContent &&
 			countGroundingSourcesDeltas(ctx.spec.route.Client, ctx.newFrames) > 0,
+		p10OmittedArgsInputDelta: !ctx.abnormal &&
+			ctx.spec.slug == "messages_to_gemini" &&
+			ctx.scenario == "tool_args_empty" &&
+			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
+		p10GeminiSignatureDelta: !ctx.abnormal &&
+			ctx.spec.slug == "messages_to_gemini" &&
+			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
+			countCarrierSignatureDeltas(ctx.newFrames, ir.SchemeGemini) > 0,
 	}
 
 	if !ctx.abnormal && len(structuralGrammarRules) > 0 {
@@ -2207,18 +2317,10 @@ func evalStreamFlagDiffs(
 		addD12("Emits Chat content frames recovered from unannounced response.output_item.done text items.")
 	}
 	if plan.d12LiveToolInputDeltas {
-		if ctx.spec.slug == "messages_to_gemini" {
-			addD12("Flushes canonical \"{}\" input_json_delta(Semantic=true,Terminal=false) on parameterless Gemini functionCall items whereas legacy NativeGeminiMessagesStream omitted input_json_delta when args was absent.")
-		} else {
-			addD12("Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF.")
-		}
+		addD12("Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF.")
 	}
 	if plan.d12PlainSignatureDelta {
-		if ctx.spec.slug == "messages_to_gemini" {
-			addD12("Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks.")
-		} else {
-			addD12("Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks.")
-		}
+		addD12("Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks.")
 	}
 	if plan.d12RedactedCarrierItem {
 		addD12("Emits summary-less reasoning output_item.added/done frames carrying a redacted trc1:anthropic continuity carrier.")
@@ -2233,12 +2335,21 @@ func evalStreamFlagDiffs(
 		emitFlagEntry(testkit.DiffD12, strings.Join(d12Summaries, " "), "")
 	}
 
-	require.NotEmpty(t, matched,
+	var pendingFlagIDs []string
+	if plan.p10OmittedArgsInputDelta {
+		pendingFlagIDs = append(pendingFlagIDs, "P10_messages_gemini_omitted_args_input_delta")
+	}
+	if plan.p10GeminiSignatureDelta {
+		pendingFlagIDs = append(pendingFlagIDs, "P10_messages_gemini_carrier_signature_delta")
+	}
+
+	require.True(t, len(matched) > 0 || len(pendingFlagIDs) > 0,
 		"unaccounted stream_flags divergence on %s | %s:\nleg=%s\nnew=%s",
 		ctx.spec.slug, ctx.fixturePath, legDetailed, newDetailed)
 
 	ctx.flagPlan = plan
-	// Align corresponding frames using ONLY the exact D3 and D12 ledger flags
+	verifyNewStreamFlagInvariants(t, ctx)
+	// Align corresponding frames using ONLY the exact D3, D12, and P10 flags
 	// above, verifying zero residual mismatch!
 	assertAlignedFrameFlagsMatch(t, ctx, plan)
 
@@ -2246,10 +2357,15 @@ func evalStreamFlagDiffs(
 		verifyStreamLedgerAcceptance(t, entry, ctx)
 		acc.add(entry)
 	}
+	for _, pid := range pendingFlagIDs {
+		acc.addPending(pid)
+	}
 }
 
 // verifyStreamLedgerAcceptance executes programmatic section 6.2.4 acceptance
-// checks for stream and stream_flags DiffLedgerEntry records.
+// checks for stream and stream_flags DiffLedgerEntry records across D1, D2, D3,
+// D5, D6, and D12. Any client stream grammar failure, flag invariant violation,
+// or unsupported category fails the test immediately.
 func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, ctx streamEvalContext) {
 	t.Helper()
 	viol := testkit.ValidateStreamGrammar(ctx.spec.route.Client, ctx.newFrames, testkit.GrammarOptions{AllowAbnormal: ctx.abnormal})
@@ -2369,7 +2485,8 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 
 // diffStage1ToolNames evaluates the full cross-stage tool-name differential
 // suite against testdata/golden/diff/tool_names.json and records Stage 1 D8
-// ledger entries into acc.
+// ledger entries into acc. Stage 3 Gemini D8 entries returned by the shared
+// suite remain isolated for TestLegacyDiffStage3GeminiScenarios.
 func diffStage1ToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	stage1D8, _ := runFullToolNameDiffSuite(t)
@@ -2380,8 +2497,9 @@ func diffStage1ToolNames(t *testing.T, acc *ledgerAccumulator) {
 
 // runFullToolNameDiffSuite compares declared upstream tool names, historical
 // call names, section 3.11 naming invariants, and round-trip client tool
-// restorations across Stage 1 and Stage 3 Gemini routes, asserts the shared
-// golden report, and returns (stage1D8Entries, stage3D8Entries).
+// restorations across Stage 1 and Stage 3 Gemini routes. It asserts the shared
+// golden report in testdata/golden/diff/tool_names.json and returns separate
+// Stage 1 and Stage 3 D8 DiffLedgerEntry slices.
 func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testkit.DiffLedgerEntry) {
 	t.Helper()
 
@@ -2537,7 +2655,9 @@ func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testki
 
 // evalOneToolNameCase compares Legacy and New upstream declared tool names,
 // historical call names, section 3.11 naming invariants, and round-trip client
-// tool restoration on a single (route, fixture) pair.
+// tool restoration on a single (route, fixture) pair. When adaptRaw is true, it
+// exercises same-protocol AdaptResponsesTools and NewResponsesToolStream instead
+// of cross-protocol NewExchange.
 func evalOneToolNameCase(
 	t *testing.T,
 	routeSlug string,
@@ -2800,7 +2920,10 @@ func verifyNativeReplayD10Acceptance(
 }
 
 // legacyConvertRequest drives the legacy protocol/bridge request converters
-// matching production gateway defaults for each Stage 1 route slug.
+// matching production gateway defaults across all Stage 1 text and Stage 3
+// Gemini route slugs. It returns the encoded upstream JSON body, any Responses
+// client-tool mapping, whether Chat stream_options.include_usage was enabled,
+// and any conversion error.
 func legacyConvertRequest(slug string, clientBody []byte) ([]byte, bridge.ResponsesClientToolMapping, bool, error) {
 	switch slug {
 	case "messages_to_responses":
@@ -2969,7 +3092,9 @@ func legacyConvertRequest(slug string, clientBody []byte) ([]byte, bridge.Respon
 }
 
 // legacyAdaptResponsesBody runs legacy additional_tools lifting and
-// bridge.AdaptResponsesClientTools over a Responses JSON body.
+// bridge.AdaptResponsesClientTools over a Responses JSON body. When neither
+// pass modifies reqMap, it returns clientBody unchanged alongside the computed
+// client-tool mapping.
 func legacyAdaptResponsesBody(clientBody []byte) ([]byte, bridge.ResponsesClientToolMapping, error) {
 	dec := json.NewDecoder(bytes.NewReader(clientBody))
 	dec.UseNumber()
@@ -2993,7 +3118,9 @@ func legacyAdaptResponsesBody(clientBody []byte) ([]byte, bridge.ResponsesClient
 }
 
 // legacyLiftAdditionalTools lifts input[] items of type "additional_tools" into
-// top-level tools[] matching gateway/provider/openai_responses_ingress_compat.go.
+// top-level tools[] in place, matching gateway/provider/openai_responses_ingress_compat.go.
+// Non-array input values return (false, nil), whereas malformed additional_tools
+// entries without a tools array return an error.
 func legacyLiftAdditionalTools(requestBody map[string]any) (bool, error) {
 	input, ok := requestBody["input"].([]any)
 	if !ok {
@@ -3023,8 +3150,9 @@ func legacyLiftAdditionalTools(requestBody map[string]any) (bool, error) {
 	return true, nil
 }
 
-// legacyIndexPlaintextReasoning indexes visible summary/reasoning_text items by
-// item ID to simulate legacy ReasoningContentByID Redis recall on inline summaries.
+// legacyIndexPlaintextReasoning indexes visible summary and reasoning_text items
+// by item ID to simulate legacy ReasoningContentByID Redis recall on inline
+// summaries. Non-array rawInput values or reasoning items without text return nil.
 func legacyIndexPlaintextReasoning(rawInput json.RawMessage) map[string]string {
 	var items []json.RawMessage
 	if err := json.Unmarshal(rawInput, &items); err != nil {
@@ -3045,7 +3173,9 @@ func legacyIndexPlaintextReasoning(rawInput json.RawMessage) map[string]string {
 }
 
 // legacyRunStream drives the legacy protocol/bridge streaming state machines
-// for slug and stamps every emitted client SSE frame with bridge.CompatOutputMeaning.
+// across Stage 1 text and Stage 3 Gemini route slugs, stamping every emitted
+// client SSE frame with bridge.CompatOutputMeaning. Unrecognized route slugs
+// return an error without emitting frames.
 func legacyRunStream(
 	slug string,
 	clientMdl string,
@@ -3358,9 +3488,11 @@ func legacyRunStream(
 }
 
 // legacyAccumulateUpstreamUsage runs the exact production reading-loop usage
-// accumulators (NormalizeStreamUsage for Messages, ParseSSEUsageBytesWithType
-// plus UsageAccumulator for Responses, and UsageAccumulator.Observe for Chat)
-// and projects the result into disjoint protocol.TokenUsage buckets.
+// accumulators across Messages (NormalizeStreamUsage), Responses
+// (ParseSSEUsageBytesWithType plus UsageAccumulator), Chat
+// (UsageAccumulator.Observe), and Gemini (NativeExtractGeminiUsage plus
+// NativeUsageProjection). It projects the accumulated counts into disjoint
+// protocol.TokenUsage buckets and returns zero counts when upstream omits usage.
 func legacyAccumulateUpstreamUsage(upstream protocol.ProtocolID, rawFrames []sse.Frame) protocol.TokenUsage {
 	switch upstream {
 	case protocol.ProtocolAnthropicMessages:
@@ -3442,7 +3574,8 @@ func legacyAccumulateUpstreamUsage(upstream protocol.ProtocolID, rawFrames []sse
 }
 
 // decodeStandaloneUpstreamUsage feeds rawFrames directly into NewStreamDecoder
-// and converts the accumulated ir.Usage into protocol.TokenUsage.
+// for upstream and converts the accumulated ir.Usage into protocol.TokenUsage.
+// Streams that complete without any usage event return a zero TokenUsage value.
 func decodeStandaloneUpstreamUsage(t *testing.T, upstream protocol.ProtocolID, rawFrames []sse.Frame) protocol.TokenUsage {
 	t.Helper()
 	dec, err := NewStreamDecoder(upstream)
@@ -3463,8 +3596,9 @@ func decodeStandaloneUpstreamUsage(t *testing.T, upstream protocol.ProtocolID, r
 }
 
 // compareRequestEssence diffs two request EssenceDoc summaries after
-// canonicalizing JSON-array strings inside tool_result content blocks so
-// map-reordered tool_search_output payloads compare semantically.
+// canonicalizing JSON-array strings inside tool_result content blocks. Plain
+// text tool outputs remain untouched while map-reordered tool_search_output
+// payloads compare semantically.
 func compareRequestEssence(legDoc, newDoc ir.EssenceDoc) ([]testkit.JSONDiffItem, error) {
 	legNorm := normalizeEssenceToolResultJSONStrings(legDoc)
 	newNorm := normalizeEssenceToolResultJSONStrings(newDoc)
@@ -3514,9 +3648,8 @@ func normalizeEssenceToolResultJSONStrings(doc ir.EssenceDoc) ir.EssenceDoc {
 }
 
 // compareSemanticRequestJSON diffs legacyBytes and newBytes after normalizing
-// documented protocol wire-shorthand aliases (stringified JSON whitespace inside
-// tool arguments/outputs, Responses message shorthand, Messages text-block
-// shorthand, and Chat assistant null content alongside tool_calls).
+// documented protocol wire-shorthand aliases for upstream. Invalid UTF-8 bytes
+// inside JSON strings are allowed so raw binary fixtures compare without error.
 func compareSemanticRequestJSON(upstream protocol.ProtocolID, legacyBytes, newBytes []byte) ([]testkit.JSONDiffItem, error) {
 	legNorm, err := normalizeWireAliasesJSON(upstream, legacyBytes)
 	if err != nil {
@@ -3530,7 +3663,8 @@ func compareSemanticRequestJSON(upstream protocol.ProtocolID, legacyBytes, newBy
 }
 
 // normalizeWireAliasesJSON canonicalizes protocol-defined shorthand forms on raw
-// without altering any semantic field, role, parameter, or attachment.
+// without altering any semantic field, role, parameter, or attachment. Inputs
+// that do not unmarshal as a top-level JSON object return raw unchanged.
 func normalizeWireAliasesJSON(upstream protocol.ProtocolID, raw []byte) ([]byte, error) {
 	var root map[string]jsontext.Value
 	if err := jsonv2.Unmarshal(raw, &root, jsontext.AllowInvalidUTF8(true)); err != nil {
@@ -3740,8 +3874,9 @@ func canonicalizeJSONStringValue(rawStr jsontext.Value) jsontext.Value {
 	return reStr
 }
 
-// tryDecodeClientStream decodes client SSE frames into an accumulated ir.Response,
-// returning an error when legacy emitted malformed SSE events.
+// tryDecodeClientStream decodes client SSE frames for proto into an accumulated
+// ir.Response. Malformed legacy SSE payloads or structural decoder errors return
+// a non-nil error so evalStreamContentDiffs classifies them under D3.
 func tryDecodeClientStream(proto protocol.ProtocolID, frames []sse.Frame) (*ir.Response, error) {
 	dec, err := NewStreamDecoder(proto)
 	if err != nil {
@@ -3764,8 +3899,9 @@ func tryDecodeClientStream(proto protocol.ProtocolID, frames []sse.Frame) (*ir.R
 }
 
 // normalizeStreamResponseEssence clears per-response synthetic runtime item IDs
-// and legacy outputTextPartWire's empty logprobs Extra artifact while keeping all
-// text, citations, reasoning, carrier tokens, and tool calls intact.
+// and legacy outputTextPartWire's empty logprobs Extra artifact while keeping
+// all text, citations, reasoning, carrier tokens, and tool calls intact. When
+// allowSyntheticCallID is true, generated second-call IDs normalize to a fixed placeholder.
 func normalizeStreamResponseEssence(doc ir.EssenceDoc, allowSyntheticCallID bool) ir.EssenceDoc {
 	out := doc
 	if len(doc.Parts) > 0 {
@@ -3882,7 +4018,9 @@ func requestHasLowerableClientTools(raw []byte) bool {
 }
 
 // extractUpstreamToolsAndCalls decodes encodedBytes for upProto and returns
-// declared callable function/tool names in order alongside historical call names.
+// declared callable function or tool names in order alongside historical call
+// records. Provider-hosted server tools such as web_search or googleSearch are
+// skipped so comparisons cover callable declarations and history invocations.
 func extractUpstreamToolsAndCalls(t *testing.T, upProto protocol.ProtocolID, encodedBytes []byte) ([]string, []toolCallNameRecord) {
 	t.Helper()
 
@@ -4023,8 +4161,9 @@ func extractUpstreamToolsAndCalls(t *testing.T, upProto protocol.ProtocolID, enc
 }
 
 // verifyRestoredClientToolIdentities simulates upstream function calls for each
-// declared lowered tool name and verifies that raiseTools restores the exact
+// declared lowered tool name and verifies that raiseResponseTools restores the
 // same client-visible (Kind, Namespace, Name) identity as legacy restoration.
+// Mismatched declared tool counts return (nil, false) immediately.
 func verifyRestoredClientToolIdentities(
 	t *testing.T,
 	legMapping bridge.ResponsesClientToolMapping,
@@ -4124,7 +4263,8 @@ func indexRegisteredRuleIDs() map[string]bool {
 }
 
 // requireValidD3Reference verifies that ref names at least one registered
-// validator RuleID or a documented https:// specification URL.
+// validator RuleID in registeredRules or starts with a documented https://
+// specification URL. Unrecognized citation strings fail t immediately.
 func requireValidD3Reference(t *testing.T, ref string, registeredRules map[string]bool) {
 	t.Helper()
 	if strings.HasPrefix(ref, "https://") {
@@ -4140,7 +4280,8 @@ func requireValidD3Reference(t *testing.T, ref string, registeredRules map[strin
 }
 
 // requireValidD3StreamReference verifies that every comma-separated citation in
-// ref is a registered request RuleID, a known stream grammar rule, or an https:// spec URL.
+// ref is a registered request RuleID, a known stream grammar rule, or an
+// https:// spec URL. Empty or unrecognized tokens fail t immediately.
 func requireValidD3StreamReference(t *testing.T, ref string) {
 	t.Helper()
 	reqRules := indexRegisteredRuleIDs()
@@ -4246,7 +4387,9 @@ func pathContains(substrs ...string) func(testkit.JSONDiffItem) bool {
 	}
 }
 
-// findRequestFixtureByPath loads raw bytes for an exact wire request fixture path.
+// findRequestFixtureByPath loads raw bytes for an exact wire request fixture
+// relPath belonging to proto. Missing fixture paths fail t immediately so
+// acceptance checks never silently skip target wire scenarios.
 func findRequestFixtureByPath(t *testing.T, proto protocol.ProtocolID, relPath string) []byte {
 	t.Helper()
 	fixtures, err := testkit.WireFixtures(proto, testkit.FixtureRequest)
@@ -4266,9 +4409,10 @@ func equalVisibleToolCalls(a, b []ir.EssenceToolCall) bool {
 }
 
 // stripStreamCarrierAndToolParts clears continuity ReplayTokens from
-// PartReasoning while retaining all client-visible PartReasoning.Segments,
-// dropping only pure token-only or redacted reasoning shells with zero visible
-// segments alongside PartToolCall items verified separately by toolsEq.
+// PartReasoning while retaining all client-visible PartReasoning.Segments. Pure
+// token-only or redacted reasoning shells with zero visible segments are
+// dropped alongside PartToolCall items verified separately by toolsEq, and nil
+// responses return an empty EssenceDoc.
 func stripStreamCarrierAndToolParts(resp *ir.Response, maskSecondCallID bool) ir.EssenceDoc {
 	if resp == nil {
 		return ir.EssenceDoc{}
@@ -4360,9 +4504,10 @@ func hasLegacyChatUsageOnlyFrame(frames []sse.Frame) bool {
 }
 
 // verifyNewStreamFlagInvariants asserts per-frame wire (Semantic, Terminal)
-// compliance, single-final-Terminal ordering, mutual exclusion of Semantic and
-// Terminal, fault error termination on abnormal scenarios, and exact equivalence
-// between Semantic frame presence and ResponseHasSemanticContent on normal streams.
+// compliance, single-final-Terminal ordering, and mutual exclusion of Semantic
+// and Terminal on ctx.newFrames. Abnormal scenarios must end with a protocol
+// error frame, while normal streams require Semantic frame presence to match
+// ResponseHasSemanticContent(ctx.newResp).
 func verifyNewStreamFlagInvariants(t *testing.T, ctx streamEvalContext) {
 	t.Helper()
 	verifyClientFrameOutputMeaning(t, ctx.spec.route.Client, ctx.newFrames, ctx.fixturePath, ctx.spec.slug)
@@ -4390,8 +4535,8 @@ func verifyNewStreamFlagInvariants(t *testing.T, ctx streamEvalContext) {
 }
 
 // verifyClientFrameOutputMeaning independently parses every frame in frames for
-// clientProto and asserts exact wire-protocol (Semantic, Terminal) compliance
-// plus at most one Terminal=true frame located at the final position.
+// clientProto and asserts wire-protocol (Semantic, Terminal) compliance. Any
+// misflagged event or non-final Terminal=true frame fails t immediately.
 func verifyClientFrameOutputMeaning(
 	t *testing.T,
 	clientProto protocol.ProtocolID,
@@ -4406,8 +4551,9 @@ func verifyClientFrameOutputMeaning(
 }
 
 // findWireFrameFlagMismatches inspects every frame in frames against the client
-// wire protocol's independent (Semantic, Terminal) contract and returns human-readable
-// mismatch descriptions when any frame or multi-terminal sequence deviates.
+// wire protocol's independent (Semantic, Terminal) contract. It returns a slice
+// of human-readable mismatch descriptions when any frame is invalid, misflagged,
+// or followed by additional frames after Terminal=true.
 func findWireFrameFlagMismatches(clientProto protocol.ProtocolID, frames []sse.Frame) []string {
 	var mismatches []string
 	terminalCount := 0
@@ -4436,7 +4582,8 @@ func findWireFrameFlagMismatches(clientProto protocol.ProtocolID, frames []sse.F
 }
 
 // expectedWireFrameOutputMeaning independently computes the canonical role label
-// and expected (Semantic, Terminal, validForProtocol) flags for one wire SSE frame.
+// and expected (Semantic, Terminal, validForProtocol) flags for one wire SSE
+// frame. Events unrecognized or malformed under clientProto return validForProtocol=false.
 func expectedWireFrameOutputMeaning(clientProto protocol.ProtocolID, f sse.Frame) (string, bool, bool, bool) {
 	trimmed := bytes.TrimSpace(f.Data)
 	switch clientProto {
@@ -4661,7 +4808,8 @@ func countWireFrameRole(clientProto protocol.ProtocolID, frames []sse.Frame, rol
 
 // isCarrierSignatureDeltaFrame reports whether f is a Messages signature_delta
 // frame whose signature payload parses as a valid trc1 continuity carrier with
-// Scheme in allowedSchemes.
+// Scheme in allowedSchemes. Malformed JSON payloads, non-delta events, or
+// bare non-carrier signatures return false.
 func isCarrierSignatureDeltaFrame(f sse.Frame, allowedSchemes ...string) bool {
 	if strings.TrimSpace(f.Event) != "content_block_delta" {
 		return false
@@ -4733,8 +4881,9 @@ func hasInterleavedResponsesOutputIndices(frames []sse.Frame) bool {
 }
 
 // extractCanonicalMessagesToolInputs reconstructs the canonicalized JSON object
-// for every tool_use block in frames so D12 streaming-granularity alignment
-// proves identical accumulated tool arguments per block.
+// for every tool_use block in frames so D12 and P10 streaming-granularity
+// alignment proves identical accumulated tool arguments per block. Blocks that
+// emit zero input_json_delta chunks fall back to content_block_start.input.
 func extractCanonicalMessagesToolInputs(t *testing.T, frames []sse.Frame, fixturePath string) []string {
 	t.Helper()
 	var results []string
@@ -4791,6 +4940,7 @@ func extractCanonicalMessagesToolInputs(t *testing.T, frames []sse.Frame, fixtur
 // isRedactedAnthropicCarrierDoneFrame reports whether f is a summary-less
 // OpenAI Responses reasoning output_item.done frame carrying a redacted
 // trc1:anthropic continuity carrier, returning its output_index when matched.
+// Frames with summary or content parts or non-redacted carriers return (0, false).
 func isRedactedAnthropicCarrierDoneFrame(f sse.Frame) (int, bool) {
 	var p struct {
 		Type        string `json:"type"`
@@ -4849,8 +4999,9 @@ func stripOpaqueStreamParts(resp *ir.Response) *ir.Response {
 
 // assertAlignedFrameFlagsMatch verifies that every frame-sequence divergence
 // between ctx.legFrames and ctx.newFrames on normal streams is accounted for by
-// an explicit D3 or D12 ledger cause in plan and that all remaining shared
-// frames carry zero (Semantic, Terminal) mismatch.
+// an explicit D3, D12, or P10 cause in plan. Intentional fault scenarios return
+// after verifyNewStreamFlagInvariants, while all remaining shared frames on
+// normal streams must carry zero (Semantic, Terminal) mismatch.
 func assertAlignedFrameFlagsMatch(
 	t *testing.T,
 	ctx streamEvalContext,
@@ -4865,11 +5016,11 @@ func assertAlignedFrameFlagsMatch(
 		return
 	}
 
-	if plan.d12LiveToolInputDeltas {
+	if plan.d12LiveToolInputDeltas || plan.p10OmittedArgsInputDelta {
 		legInputs := extractCanonicalMessagesToolInputs(t, ctx.legFrames, ctx.fixturePath)
 		newInputs := extractCanonicalMessagesToolInputs(t, ctx.newFrames, ctx.fixturePath)
 		require.Equal(t, legInputs, newInputs,
-			"D12 live input_json_delta alignment requires identical canonical tool_use JSON per block on %s", ctx.fixturePath)
+			"input_json_delta alignment requires identical canonical tool_use JSON per block on %s", ctx.fixturePath)
 	}
 
 	omitChatRoleOnQuirk := plan.d12ChatResponsesQuirks &&
@@ -4886,8 +5037,9 @@ func assertAlignedFrameFlagsMatch(
 }
 
 // projectAlignedFrameTokens projects frames into "role(Sem,Term)" tokens,
-// applying ONLY the exact frame transforms authorized by plan and repairing
-// individual (Semantic, Terminal) flags ONLY on legacy frames when plan.d3FlagBug holds.
+// applying ONLY the exact frame transforms authorized by plan. Individual
+// (Semantic, Terminal) flags are repaired ONLY on legacy frames when
+// plan.d3FlagBug is true so new-stream flags remain under direct comparison.
 func projectAlignedFrameTokens(
 	t *testing.T,
 	ctx streamEvalContext,
@@ -4933,8 +5085,12 @@ func projectAlignedFrameTokens(
 		if isLegacy && plan.d3IncludeUsage && lbl == "chat_usage" {
 			continue
 		}
-		if !isLegacy && plan.d12PlainSignatureDelta && isCarrierSignatureDeltaFrame(f, ir.SchemePlain, ir.SchemeGemini) {
-			require.True(t, sem && !term, "trc1 continuity signature_delta must carry (Semantic=true,Terminal=false)")
+		if !isLegacy && plan.d12PlainSignatureDelta && isCarrierSignatureDeltaFrame(f, ir.SchemePlain) {
+			require.True(t, sem && !term, "trc1:plain continuity signature_delta must carry (Semantic=true,Terminal=false)")
+			continue
+		}
+		if !isLegacy && plan.p10GeminiSignatureDelta && isCarrierSignatureDeltaFrame(f, ir.SchemeGemini) {
+			require.True(t, sem && !term, "trc1:gemini continuity signature_delta must carry (Semantic=true,Terminal=false)")
 			continue
 		}
 		if !isLegacy && plan.d12GroundingSourcesFooter && isGroundingSourcesDeltaFrame(ctx.spec.route.Client, f) {
@@ -4950,7 +5106,7 @@ func projectAlignedFrameTokens(
 			}
 		}
 
-		if plan.d12LiveToolInputDeltas && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
+		if (plan.d12LiveToolInputDeltas || plan.p10OmittedArgsInputDelta) && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
 			switch lbl {
 			case "content_block_start:tool_use":
 				inD12MessagesToolBlock = true
@@ -5030,8 +5186,8 @@ func isEmptyZeroSlotToolArgsDelta(clientProto protocol.ProtocolID, f sse.Frame, 
 
 // exciseAuthorizedSegmentFrames removes ONLY the specific multi-frame block
 // segment attributable to an authorized D3 structural repair or D12 streaming
-// difference so all remaining leading, sibling-item, and trailing frames
-// compare 1-to-1.
+// difference. All remaining leading, sibling-item, and trailing frames remain
+// intact so projectAlignedFrameTokens compares them 1-to-1.
 func exciseAuthorizedSegmentFrames(
 	t *testing.T,
 	clientProto protocol.ProtocolID,
@@ -5215,8 +5371,8 @@ func filterMessagesBlocks(frames []sse.Frame, dropPred func(blockType, name stri
 }
 
 // groupResponsesFramesByOutputIndex groups interleaved legacy Responses item
-// events by output_index in first-seen order while keeping stream-level
-// lifecycle events (response.created, response.completed, [DONE]) in place so
+// events by output_index in first-seen order. Stream-level lifecycle events
+// (response.created, response.completed, [DONE]) remain at the boundaries so
 // per-item (Semantic, Terminal) sequences align against ir.Sequencer output.
 func groupResponsesFramesByOutputIndex(frames []sse.Frame) []sse.Frame {
 	var leading []sse.Frame
@@ -5283,8 +5439,10 @@ func normalizeStreamResponseEssenceForRoute(doc ir.EssenceDoc, allowSyntheticSec
 }
 
 // extractVisibleToolCallsForRoute summarizes client-visible tool calls in resp,
-// applying Gemini runtime CallID normalization when geminiUpstream is true. Nil
-// responses return nil without allocating.
+// applying second-call synthetic ID masking when maskSecondCallID is true and
+// Gemini runtime CallID normalization when geminiUpstream is true. Nil
+// responses return nil without allocating, and continuity tokens on each call
+// are cleared so comparison covers client-visible call identity and arguments.
 func extractVisibleToolCallsForRoute(resp *ir.Response, maskSecondCallID, geminiUpstream bool) []ir.EssenceToolCall {
 	if resp == nil {
 		return nil
@@ -5678,13 +5836,14 @@ func legacyRunGeminiStream(
 // verification (scope "stage3_gemini") across {Messages, Responses, Chat} -> Gemini
 // requests, streams, per-frame Semantic/Terminal flags, billing TokenUsage
 // accumulators, and lowered Gemini tool names against legacy bridge converters.
-// Every observed difference must resolve to categories D1 through D12 with
-// programmatic acceptance checks, zero billing usage divergence, and zero
-// unaccounted frame normalization.
+// Every observed difference must resolve either to categories D1 through D12
+// with programmatic acceptance checks or to expectedStage3PendingIDs (P8..P10),
+// with zero billing usage divergence and zero unaccounted frame normalization.
 func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		scope:      stage3LedgerScope,
 		indexByKey: make(map[string]int),
+		pending:    make(map[string]bool),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -5699,6 +5858,9 @@ func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 		diffStage3GeminiToolNames(t, acc)
 	})
 
+	require.Equal(t, expectedStage3PendingIDs, acc.pendingIDs(),
+		"observed Stage 3 pendingIDs must match documented P8..P10 catalog in protocol-conversion-ir-refactor.md")
+
 	require.NotEmpty(t, acc.entries, "Stage 3 Gemini diff ledger must contain categorized entries")
 	testkit.AssertDiffLedgerScope(t, diffLedgerTestdataDir, stage3LedgerScope, acc.entries)
 }
@@ -5706,8 +5868,9 @@ func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 // diffStage3GeminiRequests compares converted Gemini upstream requests across
 // messages_to_gemini, responses_to_gemini, and chat_to_gemini over all wire and
 // recorded client corpus fixtures plus synthetic Gemini identifier-sanitization
-// cases, verifying strict Q3/Q4/Q5 laws, upstream tool/call name parity, and
-// programmatic D2/D3/D5/D7/D8/D11 acceptance checks.
+// cases. It enforces strict Q3, Q4, and Q5 laws, upstream tool and historical
+// call name parity, programmatic D2, D3, D5, D7, D8, and D11 acceptance checks,
+// and stateful LookupToolCall versus CallMemory parity.
 func diffStage3GeminiRequests(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	registeredRules := indexRegisteredRuleIDs()
@@ -5750,7 +5913,9 @@ func diffStage3GeminiRequests(t *testing.T, acc *ledgerAccumulator) {
 
 // verifyStage3GeminiCallMemoryParity asserts strictly zero Essence and semantic
 // wire-JSON divergence between legacy NativeGeminiOptions.LookupToolCall and
-// convert Options.Calls across Messages, Responses, and Chat origins.
+// convert Options.Calls across Messages, Responses, and Chat origins. It covers
+// explicit Gemini call IDs, nameless signed calls, reordered tool results, and
+// unsigned parallel sibling calls where only the step-initial call receives a placeholder.
 func verifyStage3GeminiCallMemoryParity(t *testing.T) {
 	t.Helper()
 
@@ -5828,7 +5993,9 @@ func verifyStage3GeminiCallMemoryParity(t *testing.T) {
 }
 
 // legacyConvertGeminiWithLookup runs the legacy Stage 3 Gemini request pipeline
-// with a stateful LookupToolCall callback populated.
+// with a stateful LookupToolCall callback populated. Responses and Chat client
+// payloads traverse their production intermediate Messages hops before
+// invoking NativeConvertClaudeMessagesToGeminiGenerateContent.
 func legacyConvertGeminiWithLookup(
 	slug string,
 	clientBody []byte,
@@ -5883,9 +6050,11 @@ func legacyConvertGeminiWithLookup(
 }
 
 // diffStage3GeminiStreamsAndUsage runs stream content differential verification,
-// independent per-frame Semantic/Terminal flag validation plus ledger-gated
-// legacy flag alignment, and strictly zero-diff billing TokenUsage checks across
-// all three Stage 3 Gemini routes over wire, corpus, and tokenless-thought fixtures.
+// independent per-frame Semantic/Terminal flag validation, and ledger-gated
+// frame alignment across all three Stage 3 Gemini routes over wire, corpus, and
+// tokenless-thought fixtures. It also enforces strictly zero TokenUsage
+// divergence between Exchange.Stream, standalone StreamDecoder, and legacy
+// Gemini stream usage accumulators.
 func diffStage3GeminiStreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 
@@ -6002,7 +6171,8 @@ func diffStage3GeminiStreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 }
 
 // diffStage3GeminiToolNames evaluates the shared tool-name differential suite
-// and records all Stage 3 Gemini D8 tool-name entries into acc.
+// and records all Stage 3 Gemini D8 tool-name entries into acc. Stage 1 D8
+// entries returned by the shared suite are ignored here so scope slices stay disjoint.
 func diffStage3GeminiToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	_, stage3D8 := runFullToolNameDiffSuite(t)
@@ -6011,15 +6181,16 @@ func diffStage3GeminiToolNames(t *testing.T, acc *ledgerAccumulator) {
 	}
 }
 
-// matchStage3GeminiRequestDiffs returns exact JSONPath-scoped D2, D3, D5, D7,
-// D8, and D11 exemptions for one Stage 3 Gemini request evaluation.
+// matchStage3GeminiRequestDiffs returns exact JSONPath-scoped D2, D3, D7, D8,
+// and D11 ledger exemptions plus P8 and P9 pending-confirmation exemptions for
+// one Stage 3 Gemini request evaluation. Every returned exemption must consume
+// at least one observed Essence or semantic wire-JSON diff path in evalOneRequestFixture.
 func matchStage3GeminiRequestDiffs(
 	spec routeSpec,
 	fixturePath string,
 	scenario string,
 	legViol []testkit.RuleViolation,
 	legDecErr error,
-	newLosses []ir.Loss,
 ) []requestDiffExemption {
 	var out []requestDiffExemption
 	addLedger := func(
@@ -6040,6 +6211,17 @@ func matchStage3GeminiRequestDiffs(
 				Summary:   summary,
 				Reference: ref,
 			},
+			allowEss:  allowEss,
+			allowJSON: allowJSON,
+		})
+	}
+	addPending := func(
+		pendingID string,
+		allowEss func(testkit.JSONDiffItem) bool,
+		allowJSON func(testkit.JSONDiffItem) bool,
+	) {
+		out = append(out, requestDiffExemption{
+			pendingID: pendingID,
 			allowEss:  allowEss,
 			allowJSON: allowJSON,
 		})
@@ -6065,52 +6247,27 @@ func matchStage3GeminiRequestDiffs(
 		}
 	}
 
-	// 2. D5: Foreign Anthropic server_tool_use / web_search_tool_result blocks dropped as OpaqueItem.
+	// 2. P8: Foreign Anthropic server_tool_use / web_search_tool_result blocks dropped as OpaqueItem
+	// whereas legacy gemini_native.go stringified raw block JSON into Gemini model text parts.
 	if spec.slug == "messages_to_gemini" && scenario == "tools_hosted_search" {
-		addLedger(testkit.DiffD5,
-			"Drops foreign Anthropic server_tool_use and web_search_tool_result history blocks as OpaqueItem with opaque_item_dropped instead of stringifying raw block JSON into model text.", "",
+		addPending("P8_messages_gemini_hosted_search_opaque",
 			pathStartsWith("$.messages[1].parts"),
 			pathStartsWith("$.contents[1].parts"))
 	}
 
-	// 3. D7: Continuity token selection, foreign carrier stripping, and trc1:gemini unpacking.
-	switch scenario {
-	case "legacy_history":
-		if hasLossKind(newLosses, ir.LossReplayTokenDropped) {
-			addLedger(testkit.DiffD7,
-				"Drops pre-upgrade foreign bare continuity tokens with replay_token_dropped while satisfying strict gemini-signature validation.", "",
-				nil, nil)
-		}
-	case "reasoning_carrier_native":
-		if spec.slug == "messages_to_gemini" {
-			addLedger(testkit.DiffD7,
-				"Drops foreign trc1:anthropic, trc1:xai, and trc1:openai carriers with replay_token_dropped and coalesces adjacent user turns left by emptied reasoning-only turns.", "",
-				pathStartsWith("$.messages"),
-				pathStartsWith("$.contents"))
-		}
-		if spec.slug == "responses_to_gemini" && hasLossKind(newLosses, ir.LossReplayTokenDropped) {
-			addLedger(testkit.DiffD7,
-				"Drops foreign trc1:openai carrier targeting Gemini with replay_token_dropped.", "",
-				nil, nil)
-		}
-	case "reasoning_carrier_roundtrip":
-		if spec.slug == "messages_to_gemini" && hasLossKind(newLosses, ir.LossReplayTokenDropped) {
-			addLedger(testkit.DiffD7,
-				"Drops foreign trc1:openai carrier with replay_token_dropped and omits non-issuer trc1:plain reasoning text under HistoryNone.", "",
-				nil, nil)
-		}
-		if spec.slug == "responses_to_gemini" {
-			addLedger(testkit.DiffD7,
-				"Drops foreign trc1:anthropic carrier with replay_token_dropped and unpacks matching trc1:gemini carrier into a signed Gemini thought part.", "",
-				pathStartsWith("$.messages[3].parts"),
-				pathStartsWith("$.contents[3].parts"))
-		}
-	case "reasoning_token_foreign", "reasoning_tool_replay":
-		if hasLossKind(newLosses, ir.LossReplayTokenDropped) {
-			addLedger(testkit.DiffD7,
-				"Drops foreign or bare non-Gemini continuity token with replay_token_dropped.", "",
-				nil, nil)
-		}
+	// 3. D7: Continuity token selection, foreign carrier stripping, and trc1:gemini unpacking
+	// on fixtures where legacy and new wire outputs genuinely diverge.
+	if scenario == "reasoning_carrier_native" && spec.slug == "messages_to_gemini" {
+		addLedger(testkit.DiffD7,
+			"Drops foreign trc1:anthropic, trc1:xai, and trc1:openai carriers with replay_token_dropped and coalesces adjacent user turns left by emptied reasoning-only turns.", "",
+			pathStartsWith("$.messages"),
+			pathStartsWith("$.contents"))
+	}
+	if scenario == "reasoning_carrier_roundtrip" && spec.slug == "responses_to_gemini" {
+		addLedger(testkit.DiffD7,
+			"Drops foreign trc1:anthropic carrier with replay_token_dropped and unpacks matching trc1:gemini carrier into a signed Gemini thought part.", "",
+			pathStartsWith("$.messages[3].parts"),
+			pathStartsWith("$.contents[3].parts"))
 	}
 
 	// 4. D11: Chat -> Gemini HistoryNone unsigned reasoning_content drop without <thinking> tags.
@@ -6211,25 +6368,55 @@ func matchStage3GeminiRequestDiffs(
 				pathStartsWith("$.tool_choice"),
 				pathStartsWith("$.toolConfig"))
 		}
+	}
 
+	// D2: Client tool_choice -> Gemini toolConfig.functionCallingConfig on fixtures carrying tool_choice.
+	switch scenario {
 	case "legacy_history", "reasoning_carrier_native", "reasoning_carrier_roundtrip",
 		"reasoning_encrypted_only", "reasoning_token_foreign", "reasoning_tool_replay",
-		"tool_parallel", "tool_single", "tools_custom", "tools_hosted_search",
-		"tools_namespace", "tools_search":
+		"tool_single", "tools_custom", "tools_namespace", "tools_search":
 		addLedger(testkit.DiffD2,
-			"Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content.", "",
+			"Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion.", "",
 			pathStartsWith("$.tool_choice"),
+			pathStartsWith("$.toolConfig"))
+	case "tool_parallel":
+		if spec.slug == "messages_to_gemini" {
+			addLedger(testkit.DiffD2,
+				"Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion.", "",
+				pathStartsWith("$.tool_choice"),
+				pathStartsWith("$.toolConfig"))
+		}
+	case "tools_hosted_search":
+		if spec.slug == "responses_to_gemini" {
+			addLedger(testkit.DiffD2,
+				"Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion.", "",
+				pathStartsWith("$.tool_choice"),
+				pathStartsWith("$.toolConfig"))
+		}
+	}
+
+	// D2: Structured JSON-object tool outputs preserved inside Gemini functionResponse.response.
+	switch scenario {
+	case "legacy_history", "reasoning_carrier_native", "reasoning_carrier_roundtrip",
+		"reasoning_encrypted_only", "reasoning_token_foreign", "reasoning_tool_replay",
+		"tool_parallel", "tool_single", "tools_namespace", "tools_search":
+		addLedger(testkit.DiffD2,
+			"Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content.", "",
+			nil,
 			func(it testkit.JSONDiffItem) bool {
-				return strings.HasPrefix(it.Path, "$.toolConfig") ||
-					strings.Contains(it.Path, ".functionResponse.response.")
+				return strings.Contains(it.Path, ".functionResponse.response.") ||
+					(strings.HasSuffix(it.Path, ".functionResponse") && it.Got != "" && !strings.Contains(it.Got, `"content":`))
 			})
 	}
 
 	if spec.slug == "messages_to_gemini" && strings.HasPrefix(fixturePath, "corpus/clients/claude-code/") {
+		addPending("P9_messages_gemini_billing_header_strip",
+			pathEquals("$.system[0].text"),
+			pathEquals("$.systemInstruction.parts[0].text"))
 		addLedger(testkit.DiffD2,
-			"Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction.", "",
-			pathStartsWith("$.system"),
-			pathStartsWith("$.systemInstruction"))
+			"Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines.", "",
+			pathStartsWith("$.system[1]"),
+			pathStartsWith("$.systemInstruction.parts[1]"))
 	}
 	if spec.slug == "responses_to_gemini" && strings.HasPrefix(fixturePath, "corpus/clients/codex/") {
 		addLedger(testkit.DiffD2,
@@ -6242,7 +6429,8 @@ func matchStage3GeminiRequestDiffs(
 }
 
 // isValidUpstreamToolIdentifier reports whether name satisfies upProto's
-// callable tool identifier character set (requiring [a-zA-Z_] at index 0 on Gemini).
+// callable tool identifier character set. Gemini FunctionDeclaration names
+// additionally require an ASCII letter or underscore at byte index 0.
 func isValidUpstreamToolIdentifier(upProto protocol.ProtocolID, name string) bool {
 	if !isValidToolIdentifierChars(name) {
 		return false
@@ -6263,7 +6451,8 @@ func isGeminiToolNameSanitizationCase(fixturePath string) bool {
 
 // assertGeminiUpstreamToolsAndCallsMatch verifies item-by-item equality between
 // legacy and new declared Gemini functionDeclarations names and historical
-// functionCall names on non-D8 request fixtures.
+// functionCall names on non-D8 request fixtures. Any declared name, call count,
+// or call name divergence fails t immediately.
 func assertGeminiUpstreamToolsAndCallsMatch(t *testing.T, routeSlug, fixturePath string, legacyBytes, newBytes []byte) {
 	t.Helper()
 	legTools, legCalls := extractUpstreamToolsAndCalls(t, protocol.ProtocolGeminiGenerateContent, legacyBytes)
@@ -6278,58 +6467,10 @@ func assertGeminiUpstreamToolsAndCallsMatch(t *testing.T, routeSlug, fixturePath
 	}
 }
 
-// stripLegacyGeminiStringifiedServerToolParts removes legacy's JSON-stringified
-// Anthropic server_tool_use and web_search_tool_result text parts from model
-// turns so D5 acceptance can verify exact equality across all non-opaque content.
-func stripLegacyGeminiStringifiedServerToolParts(t *testing.T, raw []byte) []byte {
-	t.Helper()
-	var root map[string]jsontext.Value
-	require.NoError(t, jsonv2.Unmarshal(raw, &root, jsontext.AllowInvalidUTF8(true)))
-	rawContents, ok := root["contents"]
-	if !ok {
-		return raw
-	}
-	var contents []map[string]jsontext.Value
-	require.NoError(t, jsonv2.Unmarshal(rawContents, &contents, jsontext.AllowInvalidUTF8(true)))
-	for i := range contents {
-		var role string
-		if rRaw, hasR := contents[i]["role"]; hasR {
-			_ = jsonv2.Unmarshal(rRaw, &role, jsontext.AllowInvalidUTF8(true))
-		}
-		if role != "model" {
-			continue
-		}
-		var parts []map[string]jsontext.Value
-		if pRaw, hasP := contents[i]["parts"]; hasP && jsonv2.Unmarshal(pRaw, &parts, jsontext.AllowInvalidUTF8(true)) == nil {
-			var kept []map[string]jsontext.Value
-			for _, p := range parts {
-				var txt string
-				if tRaw, hasT := p["text"]; hasT && jsonv2.Unmarshal(tRaw, &txt, jsontext.AllowInvalidUTF8(true)) == nil {
-					var obj struct {
-						Type string `json:"type"`
-					}
-					if jsonv2.Unmarshal([]byte(txt), &obj, jsontext.AllowInvalidUTF8(true)) == nil &&
-						(obj.Type == "server_tool_use" || obj.Type == "web_search_tool_result") {
-						continue
-					}
-				}
-				kept = append(kept, p)
-			}
-			encParts, err := jsonv2.Marshal(kept, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
-			require.NoError(t, err)
-			contents[i]["parts"] = encParts
-		}
-	}
-	encContents, err := jsonv2.Marshal(contents, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
-	require.NoError(t, err)
-	root["contents"] = encContents
-	out, err := jsonv2.Marshal(root, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
-	require.NoError(t, err)
-	return out
-}
-
 // isGroundingSourcesDeltaFrame reports whether f is a client text delta frame
-// carrying the Markdown "\nSources:\n" footer appended from Gemini groundingMetadata.
+// carrying the Markdown "\nSources:\n" footer appended from Gemini
+// groundingMetadata. Malformed JSON payloads or non-text events return false
+// across Messages, Responses, and Chat client protocols.
 func isGroundingSourcesDeltaFrame(clientProto protocol.ProtocolID, f sse.Frame) bool {
 	trimmed := bytes.TrimSpace(f.Data)
 	switch clientProto {

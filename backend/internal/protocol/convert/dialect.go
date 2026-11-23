@@ -84,9 +84,11 @@ func DefaultRuntime() Runtime {
 }
 
 // resolveEffectiveDialect returns a detached copy of route.Dialect populated
-// with protocol-natural defaults for unset Tools, ToolNameMaxBytes, and
-// ReasoningHistory fields. Explicit caller capability settings remain intact,
-// and same-protocol Responses routes preserve empty ReasoningHistory so Q2 holds.
+// with protocol-natural defaults for unset Tools, ToolNameMaxBytes,
+// ReasoningHistory, and cross-protocol Gemini SchemaDialect fields. Explicit
+// caller capability settings remain intact, and same-protocol Messages,
+// Responses, and Gemini routes preserve empty ReasoningHistory and
+// SchemaDialect so single-protocol Law Q2 round-trips hold.
 func resolveEffectiveDialect(route Route) Dialect {
 	out := route.Dialect.Clone()
 	switch route.Upstream {

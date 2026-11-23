@@ -1,17 +1,17 @@
 {
   "version": 1,
   "summary": {
-    "total": 550,
+    "total": 533,
     "by_category": {
       "D1": 1,
       "D10": 7,
       "D11": 22,
-      "D12": 42,
-      "D2": 130,
+      "D12": 35,
+      "D2": 129,
       "D3": 270,
-      "D5": 6,
+      "D5": 5,
       "D6": 42,
-      "D7": 21,
+      "D7": 13,
       "D8": 7,
       "D9": 2
     }
@@ -3409,7 +3409,7 @@
       "upstream": "anthropic_messages",
       "direction": "stream",
       "fixture": "wire/anthropic_messages/stream/refusal.sse",
-      "summary": "Maps upstream content-filter/refusal stop onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "summary": "Maps Anthropic stop_reason=refusal onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "https://platform.openai.com/docs/api-reference/responses, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
@@ -4008,7 +4008,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_chat_completions/request/reasoning_tool_replay.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4068,7 +4068,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_chat_completions/request/tool_parallel.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4098,7 +4098,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_chat_completions/request/tool_single.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4240,7 +4240,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
-      "summary": "Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction."
+      "summary": "Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines."
     },
     {
       "scope": "stage3_gemini",
@@ -4250,7 +4250,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
-      "summary": "Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction."
+      "summary": "Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines."
     },
     {
       "scope": "stage3_gemini",
@@ -4260,7 +4260,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
-      "summary": "Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction."
+      "summary": "Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines."
     },
     {
       "scope": "stage3_gemini",
@@ -4270,7 +4270,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
-      "summary": "Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction."
+      "summary": "Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines."
     },
     {
       "scope": "stage3_gemini",
@@ -4280,7 +4280,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
-      "summary": "Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction."
+      "summary": "Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines."
     },
     {
       "scope": "stage3_gemini",
@@ -4290,7 +4290,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
-      "summary": "Strips Claude Code x-anthropic-billing-header marker with client_marker_dropped and preserves remaining discrete system blocks inside Gemini systemInstruction.parts instead of concatenating the telemetry header into systemInstruction."
+      "summary": "Preserves discrete multi-block Messages system instructions as separate Gemini systemInstruction.parts entries instead of joining blocks with newlines."
     },
     {
       "scope": "stage3_gemini",
@@ -4341,17 +4341,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/legacy_history.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/legacy_history.json",
-      "summary": "Drops pre-upgrade foreign bare continuity tokens with replay_token_dropped while satisfying strict gemini-signature validation."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4361,7 +4351,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_native.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4381,17 +4371,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
-      "summary": "Drops foreign trc1:openai carrier with replay_token_dropped and omits non-issuer trc1:plain reasoning text under HistoryNone."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4401,17 +4381,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_token_foreign.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/reasoning_token_foreign.json",
-      "summary": "Drops foreign or bare non-Gemini continuity token with replay_token_dropped."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4421,17 +4391,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/reasoning_tool_replay.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/reasoning_tool_replay.json",
-      "summary": "Drops foreign or bare non-Gemini continuity token with replay_token_dropped."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4461,7 +4421,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/tool_parallel.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4491,27 +4451,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/tool_single.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D2",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/tools_hosted_search.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D5",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/anthropic_messages/request/tools_hosted_search.json",
-      "summary": "Drops foreign Anthropic server_tool_use and web_search_tool_result history blocks as OpaqueItem with opaque_item_dropped instead of stringifying raw block JSON into model text."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4621,67 +4561,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream_flags",
       "fixture": "synthetic/gemini/unsigned_thought_summary.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
-      "summary": "Emits a trc1:gemini or trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing Gemini thinking blocks."
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage3_gemini",
@@ -4704,16 +4584,6 @@
       "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
       "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant anthropic_messages stream lifecycle frames on fault termination whereas legacy stream violated [dangling_block_before_error].",
       "reference": "https://docs.anthropic.com/en/api/messages, dangling_block_before_error"
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D12",
-      "route": "messages_to_gemini",
-      "client": "anthropic_messages",
-      "upstream": "gemini_generate_content",
-      "direction": "stream_flags",
-      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
-      "summary": "Flushes canonical \"{}\" input_json_delta(Semantic=true,Terminal=false) on parameterless Gemini functionCall items whereas legacy NativeGeminiMessagesStream omitted input_json_delta when args was absent."
     },
     {
       "scope": "stage3_gemini",
@@ -4793,17 +4663,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/legacy_history.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "responses_to_gemini",
-      "client": "openai_responses",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/legacy_history.json",
-      "summary": "Drops pre-upgrade foreign bare continuity tokens with replay_token_dropped while satisfying strict gemini-signature validation."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4813,17 +4673,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_carrier_native.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "responses_to_gemini",
-      "client": "openai_responses",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/reasoning_carrier_native.json",
-      "summary": "Drops foreign trc1:openai carrier targeting Gemini with replay_token_dropped."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4833,7 +4683,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4853,7 +4703,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_encrypted_only.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4863,17 +4713,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "responses_to_gemini",
-      "client": "openai_responses",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
-      "summary": "Drops foreign or bare non-Gemini continuity token with replay_token_dropped."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4883,17 +4723,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/reasoning_tool_replay.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
-    },
-    {
-      "scope": "stage3_gemini",
-      "category": "D7",
-      "route": "responses_to_gemini",
-      "client": "openai_responses",
-      "upstream": "gemini_generate_content",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/reasoning_tool_replay.json",
-      "summary": "Drops foreign or bare non-Gemini continuity token with replay_token_dropped."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4933,7 +4763,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/tool_parallel.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4963,7 +4793,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/tool_single.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -4973,7 +4803,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/tools_custom.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion."
     },
     {
       "scope": "stage3_gemini",
@@ -4983,7 +4813,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/tools_hosted_search.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion."
     },
     {
       "scope": "stage3_gemini",
@@ -4993,7 +4823,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/tools_namespace.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -5003,7 +4833,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "wire/openai_responses/request/tools_search.json",
-      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig and preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of dropping tool_choice and double-encoding JSON objects as stringified content."
+      "summary": "Maps client tool_choice onto Gemini toolConfig.functionCallingConfig instead of dropping tool_choice in legacy conversion. Preserves structured JSON object tool outputs inside Gemini functionResponse.response instead of double-encoding JSON objects as stringified content."
     },
     {
       "scope": "stage3_gemini",
@@ -5204,7 +5034,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/refusal.sse",
-      "summary": "Maps upstream content-filter/refusal stop onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "summary": "Maps Gemini finishReason=SAFETY onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
       "reference": "https://platform.openai.com/docs/api-reference/responses, missing_input_tokens_details, missing_output_tokens_details"
     },
     {

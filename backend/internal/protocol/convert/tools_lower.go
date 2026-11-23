@@ -16,16 +16,18 @@ import (
 
 // tools_lower.go lowers unsupported custom, namespace, and client tool_search
 // declarations, historical tool calls, and tool_choice selectors on an
-// ir.Request into function-compatible representations while constructing a
-// reversible ToolMap.
+// ir.Request into function-compatible representations while sanitizing
+// cross-protocol identifiers and constructing a reversible ToolMap.
 //
 // Tool lowering runs as a protocol-neutral IR pass before target request
 // encoding: discovered declarations inside completed tool_search_output turns
-// promote into the active tool list with conflict detection, scoped namespaces
-// flatten within Dialect.ToolNameMaxBytes, historical calls whose declarations
-// disappeared receive deterministic collision-free replay names, custom tool
-// inputs wrap inside {"input":"..."}, and every lowered declaration, call, or
-// correlated result records an original-coordinate ir.Loss entry.
+// promote into the active tool list with conflict detection, scoped and
+// cross-protocol names flatten and sanitize within Dialect.ToolNameMaxBytes
+// (enforcing leading [a-zA-Z_] characters on Gemini targets), historical calls
+// whose declarations disappeared receive deterministic collision-free replay
+// names, custom tool inputs wrap inside {"input":"..."}, and every lowered
+// declaration, call, or correlated result records an original-coordinate
+// ir.Loss entry.
 
 // discoveredToolCandidate pairs a comparison key and client identity dimensions
 // with a promoted ir.Tool declaration extracted from tool_search_output history.
@@ -288,8 +290,13 @@ func lowerTools(
 	return tm, losses, nil
 }
 
-// lowerToollessHistory lowers historical calls and tool_choice when req declares
-// no tools on the current turn, honoring inherited session mappings when present.
+// lowerToollessHistory rewrites req.ToolChoice and historical calls in
+// req.Messages in place when the current turn declares no tools, appending
+// original-coordinate entries via coords onto losses. Non-empty inherited
+// session mappings are cloned before rewriting so WebSocket continuation turns
+// resolve prior tool identities, while nil or empty inherited maps return a nil
+// ToolMap alongside *losses; alphaStart enforces leading [a-zA-Z_] characters
+// on Gemini targets.
 func lowerToollessHistory(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -569,8 +576,18 @@ func fingerprintIRToolShape(kind ir.ToolKind, name, desc string, schema jsontext
 	return string(raw)
 }
 
-// buildIRToolIdentityMap validates declaration name uniqueness across req.Tools
-// and req.Namespaces and populates forward and reverse mappings in ToolMap.
+// buildIRToolIdentityMap validates declaration name uniqueness across
+// req.Tools, req.Namespaces, and promoted discoveredFunctions within maxBytes,
+// returning a bidirectional ToolMap for request lowering and response
+// restoration. When alphaStart is true, sanitized names also prepend '_' ahead
+// of leading digits or hyphens so Gemini FunctionDeclaration identifiers start
+// with an ASCII letter or underscore.
+//
+// Scoped declarations skip flattening when needNamespace is false, whereas
+// distinct client tools or built-in tool_search proxies that map onto the same
+// upstream identifier return a collision error. Inherited discovered function
+// bindings from inherited carry forward only when the same function remains
+// declared without conflicting with an active namespace tool.
 func buildIRToolIdentityMap(
 	req *ir.Request,
 	maxBytes int,
@@ -710,8 +727,12 @@ func buildIRToolIdentityMap(
 	return tm, nil
 }
 
-// lowerIRToolChoice rewrites req.ToolChoice when its target or allowed subset
-// references lowered custom, search, namespaced, or sanitized function tools.
+// lowerIRToolChoice rewrites req.ToolChoice in place when its target tool or
+// AllowedTools subset references lowered custom, search, namespaced, or
+// sanitized function tools, enforcing leading [a-zA-Z_] characters when
+// alphaStart is true. Nil req.ToolChoice returns nil immediately, while any
+// rewritten reference appends a single "tool_choice" LossToolChoiceApproximated
+// entry onto losses or propagates unresolved namespace errors.
 func lowerIRToolChoice(
 	req *ir.Request,
 	tm *ToolMap,
@@ -758,7 +779,11 @@ func lowerIRToolChoice(
 	return nil
 }
 
-// lowerSingleToolChoiceRef maps one ToolRef inside ToolChoice to its lowered executable reference.
+// lowerSingleToolChoiceRef maps ref to its lowered executable ir.ToolRef within
+// maxBytes and reports whether the kind, namespace, or name changed. Scoped
+// references under needNamespace require a matching tm entry and return an
+// error when undeclared, while alphaStart enforces leading [a-zA-Z_]
+// sanitization on custom and cross-protocol function names.
 func lowerSingleToolChoiceRef(
 	ref ir.ToolRef,
 	tm *ToolMap,
@@ -805,9 +830,19 @@ func lowerSingleToolChoiceRef(
 	return ref, changed, nil
 }
 
-// rewriteIRToolHistory lowers historical custom, search, namespaced, and
-// sanitized cross-protocol calls and correlated results across req.Messages,
-// allocating deterministic replay names for disappeared declarations.
+// rewriteIRToolHistory rewrites historical custom, search, namespaced, and
+// sanitized cross-protocol PartToolCall and correlated PartToolResult items
+// across req.Messages in place, appending original-coordinate ir.Loss entries
+// via coords onto losses. Disappeared namespace declarations receive
+// deterministic replay names from allocateIRHistoryNames, custom inputs wrap
+// inside {"input":...}, empty tool_search arguments normalize to "{}", and
+// alphaStart enforces leading [a-zA-Z_] characters on Gemini function names.
+//
+// Lowered item IDs retype to fc_ or fco_ prefixes with LossIDRewritten only
+// when targeting OpenAI Responses or Responses WebSocket upstreams. Correlated
+// PartToolResult parts inherit lowering state by CallID until a later
+// non-lowered call reuses that CallID, falling back to part.Result.Tool when
+// CallID is unmatched.
 func rewriteIRToolHistory(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -957,8 +992,17 @@ func rewriteIRToolHistory(
 	return nil
 }
 
-// allocateIRHistoryNames prepares collision-free function names for historical
-// function calls in msgs whose declarations disappeared from req.Tools.
+// allocateIRHistoryNames assigns deterministic, collision-free upstream
+// function names to historical scoped ToolFunction calls in msgs whose
+// declarations disappeared from req.Tools. When needNamespace is false or no
+// unresolved scoped calls exist, it returns immediately without allocating
+// synthetic digest suffixes.
+//
+// Active declarations in tm, built-in tool_search, historical custom tool
+// names, and namespace-prefixed custom aliases reserve their upstream
+// identifiers first. Unresolved (Namespace, Name) pairs sort lexically,
+// sanitize via alphaStart within maxBytes, and append SHA-256 hex suffixes on
+// collision, returning an error if every candidate slot remains occupied.
 func allocateIRHistoryNames(
 	msgs []ir.Message,
 	tm *ToolMap,

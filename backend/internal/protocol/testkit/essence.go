@@ -403,9 +403,10 @@ func locateTrackedPart(doc *trackedDoc, steps []irPathStep, forDrop bool) (*trac
 }
 
 // recordExtraDropped clears hasExtra on the root document, message, tool,
-// annotation, or part identified by loss.Path. Namespace and sub-object paths
-// omitted from EssenceDoc return nil without clearing root HasExtra, whereas
-// malformed or out-of-range paths return an error.
+// annotation, or part identified by loss.Path, and clears serviceTier when
+// loss.Path targets root service_tier. Namespace and sub-object paths omitted
+// from EssenceDoc return nil without clearing root HasExtra, whereas malformed
+// or out-of-range paths return an error.
 func recordExtraDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -777,8 +778,11 @@ func recordHostedToolDropped(doc *trackedDoc, loss ir.Loss) error {
 	return fmt.Errorf("hosted_tool_dropped requires tools or tools[i] path")
 }
 
-// recordSchemaApproximated flags tools[i] or output so phase two verifies a
-// non-empty target schema hash on the corresponding surviving element.
+// recordSchemaApproximated flags tools[i] or output on doc according to
+// loss.Path and loss.Detail so phase two reconciles target schema changes.
+// Tool paths select strict boolean normalization on "strict", nil Strict
+// verification on "strict_dropped", or schema-hash approximation otherwise,
+// while nil Output, out-of-range tool indices, or unsupported paths return an error.
 func recordSchemaApproximated(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -1700,8 +1704,9 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 
 // alignCarrierAndBareTokens reconciles Scheme, ProviderID, and token-only
 // Redacted metadata when one EssencePart unpacked a trc1 carrier envelope while
-// its counterpart decoded the identical bare issuer token from wire JSON. Two
-// non-empty schemes with different labels never align and remain a diff.
+// its counterpart decoded the identical bare issuer token from wire JSON.
+// Step-initial Gemini placeholder call signatures injected onto unsigned source
+// calls clear on dstPart, while distinct non-empty schemes never align.
 func alignCarrierAndBareTokens(srcPart, dstPart *ir.EssencePart) {
 	if srcPart.Reasoning != nil && dstPart.Reasoning != nil &&
 		srcPart.Reasoning.Token != nil && dstPart.Reasoning.Token != nil {
