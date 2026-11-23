@@ -905,6 +905,10 @@ type labOptions struct {
 	OpsQueue            gatewayhttp.OpsErrorLogQueue       // optional Ops error capture queue
 	OnTelemetry         func(infratelemetry.RequestRecord) // optional request record capture hook
 	Pricing             map[string]*pricing.ModelPricing   // optional model price overrides
+	// HostOverrides redirects outbound HTTP requests matching lowercase target
+	// hostnames to local test server URLs while keeping official vendor BaseURLs
+	// intact on provider credentials.
+	HostOverrides map[string]string // optional target hostname to local URL map
 }
 
 // protocolLabRouter bundles the assembled Gin gateway engine with in-memory
@@ -940,6 +944,7 @@ type protocolLabTransport struct {
 	pool          *httpclient.UpstreamPool  // real outbound connection pool
 	headerTimeout time.Duration             // response header wait budget
 	providers     *protocolLabProviderStore // optional provider store for local Bedrock/Vertex endpoint overrides
+	hostOverrides map[string]string         // optional lowercase target hostname to local URL overrides
 }
 
 // protocolLabNoSearch disables external web searchers while keeping search-tool
@@ -4178,13 +4183,20 @@ func mixedUpstreamResponse(w http.ResponseWriter, r *http.Request, failAnthropic
 	}
 }
 
-// Do executes req through the lab UpstreamPool with the configured header timeout,
-// redirecting fixed-host AWS Bedrock, Google Vertex, and Anthropic OAuth URLs to
-// a provider's local httptest base_url when configured while preserving signed
-// Host and Authorization headers.
+// Do executes req through the lab UpstreamPool with the configured header timeout.
+// Matching hostOverrides or provider-scoped Bedrock, Vertex, and Anthropic OAuth
+// base_url overrides redirect outbound scheme and host to local httptest servers
+// while preserving signed Host and Authorization headers.
 func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ int) (*http.Response, error) {
-	if id > 0 && t.providers != nil && req != nil && req.URL != nil {
-		if base := t.localEndpointOverride(id); base != "" {
+	if req != nil && req.URL != nil {
+		base := ""
+		if len(t.hostOverrides) > 0 {
+			base = strings.TrimSpace(t.hostOverrides[strings.ToLower(req.URL.Hostname())])
+		}
+		if base == "" && id > 0 && t.providers != nil {
+			base = t.localEndpointOverride(id)
+		}
+		if base != "" {
 			if parsed, err := url.Parse(base); err == nil && parsed.Host != "" {
 				cloned := req.Clone(req.Context())
 				if cloned.Host == "" {
@@ -5028,10 +5040,19 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	usageStore := &protocolLabUsageStore{}
 	settlementStore := &protocolLabSettlementStore{}
 
+	var hostOverrides map[string]string
+	if len(opts.HostOverrides) > 0 {
+		hostOverrides = make(map[string]string, len(opts.HostOverrides))
+		for host, targetURL := range opts.HostOverrides {
+			hostOverrides[strings.ToLower(strings.TrimSpace(host))] = targetURL
+		}
+	}
+
 	transport := &protocolLabTransport{
 		pool:          httpclient.NewUpstreamPool(),
 		headerTimeout: headerTimeout,
 		providers:     providerStore,
+		hostOverrides: hostOverrides,
 	}
 	tb.Cleanup(transport.pool.CloseIdleConnections)
 

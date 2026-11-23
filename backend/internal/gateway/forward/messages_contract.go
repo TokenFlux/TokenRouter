@@ -348,9 +348,10 @@ type MessagePorts interface {
 // envelopes on native Anthropic Messages requests before cache-limit counting
 // and thinking-block filters inspect the payload.
 type nativeMessagesReplayPreparer interface {
-	// PrepareNativeReplay rewrites token-path trc1 envelopes for the supplied
-	// upstream model and returns body unchanged when native IR replay is disabled
-	// or no carrier exists on protocol token paths.
+	// PrepareNativeReplay unpacks matching token-path trc1 continuity envelopes
+	// or deletes incompatible blocks for the supplied upstream model. Disabled
+	// runtimes and requests without a valid token-path carrier return body
+	// byte-for-byte unchanged.
 	PrepareNativeReplay(ctx context.Context, body []byte, model string) ([]byte, error)
 }
 

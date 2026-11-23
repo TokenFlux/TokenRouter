@@ -133,7 +133,8 @@ type NativeAnthropicPorts interface {
 // when UseIRConversion is enabled.
 type NativeMessagesReplayPreparer interface {
 	// PrepareNativeMessagesReplay unpacks matching trc1 continuity envelopes or
-	// removes incompatible blocks for the mapped upstream model. Disabled
-	// adapters and carrier-free payloads return body unchanged.
+	// removes incompatible blocks for the mapped upstream model before parameter
+	// normalization. Disabled adapters and requests lacking token-path carriers
+	// return body byte-for-byte unchanged.
 	PrepareNativeMessagesReplay(ctx context.Context, model string, body []byte) ([]byte, error)
 }

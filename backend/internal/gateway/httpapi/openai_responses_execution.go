@@ -296,8 +296,10 @@ func shouldForwardOpenAIResponsesViaRawChatCompletions(provider *gatewayprovider
 	return gatewayprovider.ExecutionModelPolicy(provider).RawChat()
 }
 
-// useIRConversion reports whether native carrier replay is enabled on this
-// Responses executor through either bound output options or the text executor.
+// useIRConversion reports whether native continuity-carrier replay is enabled
+// on this Responses executor. It accepts enablement from either bound
+// OpenAIResponseOutput options or OpenAITextExecutor, and returns false when s
+// or both dependencies are nil.
 func (s *OpenAIResponsesExecutor) useIRConversion() bool {
 	if s == nil {
 		return false
@@ -305,8 +307,10 @@ func (s *OpenAIResponsesExecutor) useIRConversion() bool {
 	return (s.Output != nil && s.Output.Options.UseIRConversion) || (s.Text != nil && s.Text.UseIRConversion)
 }
 
-// modelAttributes returns the shared model-attribute service attached to s when
-// available, or nil when running against unconfigured test fixtures.
+// modelAttributes resolves the shared ModelAttributeService attached to this
+// Responses executor. It prefers s.Text's attribute reader when present, falls
+// back to s.Requests.Readers.Attributes, and returns nil for nil receivers or
+// unconfigured test fixtures.
 func (s *OpenAIResponsesExecutor) modelAttributes() *routing.ModelAttributeService {
 	if s == nil {
 		return nil

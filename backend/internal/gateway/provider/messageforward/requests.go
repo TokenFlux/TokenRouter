@@ -217,7 +217,8 @@ func (r *Runtime) buildCountRequest(ctx context.Context, output HTTPBoundary, st
 
 // prepareNativeMessagesReplay resolves target attributes for model and unpacks
 // or strips token-path trc1 continuity envelopes in a native Anthropic Messages
-// payload. Payloads without a token-path trc1 carrier return body unchanged.
+// payload. Payloads lacking a token-path trc1 carrier return body byte-for-byte
+// unchanged without allocating a rewritten request buffer.
 func (r *Runtime) prepareNativeMessagesReplay(
 	ctx context.Context,
 	target *gatewayadapter.ExecutionProvider,

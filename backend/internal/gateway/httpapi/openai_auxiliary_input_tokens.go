@@ -258,8 +258,10 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 	return fmt.Errorf("responses input_tokens: upstream error %d message=%s", resp.StatusCode, upstreamMsg)
 }
 
-// useIRConversion reports whether native continuity-carrier replay is enabled on
-// s through its bound OpenAIResponseOutput options.
+// useIRConversion reports whether native continuity-carrier replay is enabled
+// for input_tokens preflight through the bound OpenAIResponseOutput options.
+// Nil receivers and nil Output bindings return false so legacy assembly
+// bypasses native carrier preparation.
 func (s *OpenAIAuxiliary) useIRConversion() bool {
 	return s != nil && s.Output != nil && s.Output.Options.UseIRConversion
 }
@@ -267,7 +269,7 @@ func (s *OpenAIAuxiliary) useIRConversion() bool {
 // prepareNativeInputTokensReplay unpacks matching trc1 continuity envelopes or
 // removes incompatible items inside a native Responses input_tokens payload
 // for the mapped upstream model. Payloads lacking the "trc1:" prefix return
-// body unchanged without resolving model catalog attributes.
+// body byte-for-byte unchanged without resolving model catalog attributes.
 func (s *OpenAIAuxiliary) prepareNativeInputTokensReplay(
 	ctx context.Context,
 	provider *gatewayprovider.ExecutionProvider,

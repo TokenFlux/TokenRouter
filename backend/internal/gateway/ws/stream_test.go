@@ -53,7 +53,9 @@ func (*streamReplayTestLease) IdleDuration() time.Duration { return 0 }
 // PingHealthy returns nil because preflight ping checks run outside RelayTurn.
 func (*streamReplayTestLease) PingHealthy(context.Context, time.Duration) error { return nil }
 
-// MarkBroken records that RelayTurn invalidated the pooled connection after failure.
+// MarkBroken sets l.broken so tests can observe when RelayTurn invalidates a
+// pooled connection. Repeated calls leave the broken marker set without
+// affecting recorded request or event slices.
 func (l *streamReplayTestLease) MarkBroken() { l.broken = true }
 
 // Release performs no external cleanup on in-memory unit-test leases.
@@ -65,13 +67,17 @@ func (*streamReplayTestLease) SupportsIdlePingWithoutReader() bool { return fals
 // PingWithTimeout returns nil immediately on in-memory unit-test connection leases.
 func (*streamReplayTestLease) PingWithTimeout(time.Duration) error { return nil }
 
-// WriteRequest captures a copy of body before returning success to RelayTurn.
+// WriteRequest clones body into l.written and returns nil to simulate a
+// completed upstream socket send. Cloning preserves exact wire bytes even if the
+// caller mutates its local slice afterward.
 func (l *streamReplayTestLease) WriteRequest(_ context.Context, body []byte, _ time.Duration) error {
 	l.written = append(l.written, append([]byte(nil), body...))
 	return nil
 }
 
-// ReadEvent returns the next scripted upstream frame or io.EOF when exhausted.
+// ReadEvent advances l.idx and returns the next scripted upstream frame for
+// RelayTurn consumption. Once all scripted events are consumed, subsequent reads
+// return io.EOF so unexpected missing-terminal loops surface immediately.
 func (l *streamReplayTestLease) ReadEvent(context.Context, time.Duration) ([]byte, error) {
 	if l.idx >= len(l.events) {
 		return nil, io.EOF
@@ -131,7 +137,9 @@ func (*streamReplayTestPort) ReplayCollector() ReplayCollector { return streamRe
 // Streaming reports true so RelayTurn records standard streaming WebSocket metadata.
 func (*streamReplayTestPort) Streaming([]byte) bool { return true }
 
-// StoreDisabled reports whether body explicitly sets top-level store to false.
+// StoreDisabled reports whether body explicitly sets top-level store to boolean
+// false. Omitted, null, or true store values return false so RelayTurn keeps
+// standard stored-session continuation behavior during pooled execution.
 func (*streamReplayTestPort) StoreDisabled(body []byte) bool {
 	res := gjson.GetBytes(body, "store")
 	return res.Exists() && res.Type == gjson.False
@@ -149,17 +157,23 @@ func (*streamReplayTestPort) MappedModel(routingModel string) string { return ro
 // NormalizeCompleted returns body unchanged with false when terminal frames need no repair.
 func (*streamReplayTestPort) NormalizeCompleted(body []byte) ([]byte, bool) { return body, false }
 
-// Envelope extracts top-level event type and response.id from body.
+// Envelope extracts top-level event type and nested response.id strings from
+// body for turn correlation. It always reports false for the auxiliary third
+// flag because RelayTurn ignores adapter-specific envelope markers.
 func (*streamReplayTestPort) Envelope(body []byte) (string, string, bool) {
 	return gjson.GetBytes(body, "type").String(), gjson.GetBytes(body, "response.id").String(), false
 }
 
-// ShouldParseUsage reports true only when event equals response.completed.
+// ShouldParseUsage reports whether event equals response.completed so RelayTurn
+// updates turn token counters only on terminal completion frames. Other event
+// labels return false and leave cumulative turn usage untouched.
 func (*streamReplayTestPort) ShouldParseUsage(event string) bool {
 	return event == "response.completed"
 }
 
-// ParseUsage populates fixed token counts when response.completed arrives.
+// ParseUsage writes fixed positive input and output token counts into u when
+// RelayTurn observes a terminal usage frame. Callers pass a non-nil ForwardUsage
+// pointer owned by the active turn.
 func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) {
 	u.InputTokens = 5
 	u.OutputTokens = 2
@@ -176,19 +190,25 @@ func (*streamReplayTestPort) ErrorDecision(context.Context, string, map[string][
 	return ErrorPolicy{Failover: true}
 }
 
-// TerminalDecision classifies response.completed frames as successful HTTP 200 completion.
+// TerminalDecision extracts the top-level event type from body and returns an
+// HTTP 200 TerminalPolicy. Zero ErrorPolicy flags let RelayTurn finish normal
+// response.completed delivery without generic error replacement.
 func (*streamReplayTestPort) TerminalDecision(_ context.Context, _ string, _ map[string][]string, body []byte) TerminalPolicy {
 	return TerminalPolicy{TerminalEvent: gjson.GetBytes(body, "type").String(), StatusCode: 200}
 }
 
-// ErrorFields reads error.code, error.type, and error.message from body.
+// ErrorFields extracts error.code, error.type, and error.message strings from
+// an upstream error event payload. Absent or non-string fields return empty
+// strings for downstream recovery classification and diagnostic formatting.
 func (*streamReplayTestPort) ErrorFields(body []byte) (string, string, string) {
 	return gjson.GetBytes(body, "error.code").String(),
 		gjson.GetBytes(body, "error.type").String(),
 		gjson.GetBytes(body, "error.message").String()
 }
 
-// ErrorStatus returns 400 when an error object is present.
+// ErrorStatus returns HTTP status 400 whenever body contains a top-level error
+// object. Frames without an error member return zero so RelayTurn skips all
+// HTTP error-status policy branches.
 func (*streamReplayTestPort) ErrorStatus(body []byte) int {
 	if gjson.GetBytes(body, "error").Exists() {
 		return 400
@@ -196,7 +216,9 @@ func (*streamReplayTestPort) ErrorStatus(body []byte) int {
 	return 0
 }
 
-// ClassifyError recognizes invalid_encrypted_content error codes for digest marking.
+// ClassifyError maps upstream error code invalid_encrypted_content to its
+// matching recovery reason and true. All other codes return an empty reason and
+// false so RelayTurn skips ciphertext lineage marking.
 func (*streamReplayTestPort) ClassifyError(code, _, _ string) (string, bool) {
 	if code == "invalid_encrypted_content" {
 		return "invalid_encrypted_content", true
@@ -204,7 +226,10 @@ func (*streamReplayTestPort) ClassifyError(code, _, _ string) (string, bool) {
 	return "", false
 }
 
-// EncryptedDigests records the inspected payload and returns each reasoning.encrypted_content value.
+// EncryptedDigests clones body into p.observedDigests and collects every
+// non-empty input[*].encrypted_content string in encounter order. Recording the
+// inspected slice lets unit tests verify RelayTurn passes post-replay outbound
+// bytes rather than pre-replay ClientPayload bytes.
 func (p *streamReplayTestPort) EncryptedDigests(body []byte) []string {
 	p.observedDigests = append(p.observedDigests, append([]byte(nil), body...))
 	var out []string
@@ -216,7 +241,10 @@ func (p *streamReplayTestPort) EncryptedDigests(body []byte) []string {
 	return out
 }
 
-// MarkEncrypted records digests reported by RelayTurn on invalid_encrypted_content errors.
+// MarkEncrypted appends rejected ciphertext digests to p.markedDigests in
+// invocation order for session lineage assertions. Tests inspect the recorded
+// slice after RelayTurn handles an invalid_encrypted_content upstream error
+// event before client output begins.
 func (p *streamReplayTestPort) MarkEncrypted(digests []string) {
 	p.markedDigests = append(p.markedDigests, digests...)
 }
@@ -245,13 +273,17 @@ func (*streamReplayTestPort) Warning(string, []byte) *forwardcore.UpstreamWarnin
 // IsToken reports false because scripted responses emit terminal events directly.
 func (*streamReplayTestPort) IsToken(string) bool { return false }
 
-// IsTerminal reports true when event marks terminal response.completed completion.
+// IsTerminal reports whether event equals response.completed so RelayTurn ends
+// its event loop on terminal frames. Non-terminal event labels return false and
+// keep reading subsequent events from the lease.
 func (*streamReplayTestPort) IsTerminal(event string) bool { return event == "response.completed" }
 
 // NormalizeTerminal returns response.completed unchanged as the canonical terminal label.
 func (*streamReplayTestPort) NormalizeTerminal(event string) string { return event }
 
-// Message extracts top-level error.message text from upstream error frames.
+// Message extracts top-level error.message text from upstream error frames for
+// terminal failure presentation. Payloads without that string field return an
+// empty string so RelayTurn applies its fallback error message.
 func (*streamReplayTestPort) Message(body []byte) string {
 	return gjson.GetBytes(body, "error.message").String()
 }
@@ -279,7 +311,9 @@ func (*streamReplayTestPort) CorrectTools(body []byte) ([]byte, bool) { return b
 // CapacityShed returns downstream response bytes unchanged without overload rewriting.
 func (*streamReplayTestPort) CapacityShed(body []byte) ([]byte, bool) { return body, false }
 
-// WriteClient records downstream frames sent to the client.
+// WriteClient clones body into p.clientWrites and returns nil to record
+// successful downstream frame delivery. Allocating a separate copy keeps each
+// captured client event independent of later buffer mutations.
 func (p *streamReplayTestPort) WriteClient(body []byte) error {
 	p.clientWrites = append(p.clientWrites, append([]byte(nil), body...))
 	return nil

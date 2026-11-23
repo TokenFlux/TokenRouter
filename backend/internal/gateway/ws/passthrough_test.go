@@ -38,7 +38,9 @@ type passthroughReplayTestPort struct {
 	relayReadPayloads   [][]byte                       // post-filter later-turn payloads read by RunRelay
 }
 
-// Read returns the next scripted text frame or io.EOF once all frames are consumed.
+// Read advances c.idx and returns the next scripted text frame for client
+// relay consumption. Once all scripted frames have been read, subsequent calls
+// return io.EOF so the client reader exits cleanly.
 func (c *passthroughReplayClientSocket) Read(context.Context) (int, []byte, error) {
 	if c.idx >= len(c.frames) {
 		return 0, nil, io.EOF
@@ -53,7 +55,9 @@ func (*passthroughReplayClientSocket) Write(context.Context, int, []byte) error 
 	return nil
 }
 
-// IsNormalClose reports clean EOF closure for scripted client sockets.
+// IsNormalClose reports whether err represents clean end-of-script termination
+// on the client test socket. Only io.EOF matches as normal closure, so any
+// other transport failure still surfaces as an abnormal session exit.
 func (*passthroughReplayClientSocket) IsNormalClose(err error) bool {
 	return errors.Is(err, io.EOF)
 }
@@ -64,12 +68,16 @@ func (*passthroughReplayClientSocket) Close(int, string) error { return nil }
 // CloseNow terminates no external resources on scripted client sockets.
 func (*passthroughReplayClientSocket) CloseNow() error { return nil }
 
-// ReadFrame returns io.EOF because RunRelay stubs upstream events directly.
+// ReadFrame returns io.EOF immediately because RunRelay drives turn completion
+// callbacks directly without reading upstream socket frames. Callers treat that
+// EOF as an idle stub stream during unit tests.
 func (*passthroughReplayUpstreamConn) ReadFrame(context.Context) (int, []byte, error) {
 	return 0, nil, io.EOF
 }
 
-// WriteFrame appends a copy of data to writes so assertions inspect exact wire bytes.
+// WriteFrame clones data and appends the copy to u.writes in outbound dispatch
+// order. Allocating a detached byte slice isolates captured Turn 1 wire payloads
+// from any later buffer reuse during PassthroughSession assertions.
 func (u *passthroughReplayUpstreamConn) WriteFrame(_ context.Context, _ int, data []byte) error {
 	u.writes = append(u.writes, append([]byte(nil), data...))
 	return nil
@@ -132,13 +140,18 @@ func (*passthroughReplayTestPort) PolicyDenied() {}
 // SetUpstreamModel ignores first-turn model observation in unit tests.
 func (*passthroughReplayTestPort) SetUpstreamModel(string) {}
 
-// PrepareDial records a copy of the pre-replay first-turn body for assertions.
+// PrepareDial appends a cloned copy of body to p.prepareDialBodies before
+// returning nil. Recording this snapshot lets tests verify that handshake
+// preparation still sees pre-replay Turn 1 bytes while upstream writes receive
+// unpacked or stripped carriers.
 func (p *passthroughReplayTestPort) PrepareDial(_ context.Context, body []byte, _ string) error {
 	p.prepareDialBodies = append(p.prepareDialBodies, append([]byte(nil), body...))
 	return nil
 }
 
-// DialOnce returns the in-memory upstream frame recorder as a connected session.
+// DialOnce returns HTTP status 101 with p.upstream attached as the dedicated
+// upstream frame connection. PassthroughSession adopts ownership of that
+// recorder for the initial outbound write and final session close.
 func (p *passthroughReplayTestPort) DialOnce(context.Context) (DialResult, error) {
 	return DialResult{Status: 101, Conn: p.upstream}, nil
 }
@@ -154,8 +167,11 @@ func (*passthroughReplayTestPort) DialFailure(_ context.Context, _ string, _ Dia
 	return err
 }
 
-// RunRelay completes Turn 1 admission and drains remaining filtered client frames
-// from in.ClientConn so tests inspect both session.update and Turn 2 response.create.
+// RunRelay completes Turn 1 terminal write hooks to reopen turn admission and
+// drains remaining client frames through in.ClientConn until EOF or error.
+// Each filtered frame is cloned into p.relayReadPayloads, later response.create
+// turns trigger another terminal completion cycle, and the relay exits
+// gracefully with WroteDownstream set.
 func (p *passthroughReplayTestPort) RunRelay(in RelayInput) (RelayResult, *RelayExit) {
 	completed := []byte(`{"type":"response.completed","response":{"id":"resp_t","status":"completed"}}`)
 	completeActive := func() {
@@ -186,7 +202,9 @@ func (*passthroughReplayTestPort) NormalizeCompleted(body []byte) ([]byte, bool)
 // RestoreTools returns downstream response bytes without rewriting tool names.
 func (*passthroughReplayTestPort) RestoreTools(body []byte) []byte { return body }
 
-// EventType extracts the top-level event type string from body.
+// EventType extracts the top-level JSON type string from body for downstream
+// event routing. Payloads with malformed JSON or an omitted type field return
+// an empty string without raising an error.
 func (*passthroughReplayTestPort) EventType(body []byte) string {
 	return gjson.GetBytes(body, "type").String()
 }
@@ -197,10 +215,14 @@ func (*passthroughReplayTestPort) MayContainModel(string) bool { return false }
 // ReplaceModel returns downstream response bytes without substituting model identifiers.
 func (*passthroughReplayTestPort) ReplaceModel(body []byte, _, _ string) []byte { return body }
 
-// IsTerminal recognizes response.completed as a turn-ending upstream event.
+// IsTerminal reports whether event equals response.completed for downstream
+// turn tracking. Non-matching event names return false so queue consumption and
+// turn-lifecycle completion callbacks stay idle until terminal delivery.
 func (*passthroughReplayTestPort) IsTerminal(event string) bool { return event == "response.completed" }
 
-// NormalizeTerminal maps response.completed to itself and returns empty otherwise.
+// NormalizeTerminal maps response.completed to itself as the canonical terminal
+// event label. Unrecognized or non-terminal event names return an empty string
+// so the active turn remains open for subsequent frames.
 func (*passthroughReplayTestPort) NormalizeTerminal(event string) string {
 	if event == "response.completed" {
 		return event
@@ -224,7 +246,9 @@ func (*passthroughReplayTestPort) RelayClose(RelayExit, int) (int, string, bool)
 	return 0, "", false
 }
 
-// CloseError wraps reason and cause into a descriptive error value.
+// CloseError returns the non-nil underlying err when supplied by policy checks.
+// Nil causes fall back to a fresh error constructed from reason so close
+// rejections always return a non-nil error.
 func (*passthroughReplayTestPort) CloseError(_ int, reason string, err error) error {
 	if err != nil {
 		return err

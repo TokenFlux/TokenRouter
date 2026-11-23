@@ -184,7 +184,8 @@ type PassthroughPorts interface {
 // passthrough requests when UseIRConversion is enabled.
 type NativeResponsesReplayPreparer interface {
 	// PrepareNativeResponsesReplay unpacks matching trc1 continuity envelopes or
-	// strips incompatible items for the prepared outgoing model. Disabled
-	// adapters and carrier-free payloads return body unchanged.
+	// strips incompatible reasoning items for the prepared outgoing model.
+	// Disabled adapters and requests without token-path carriers return body
+	// byte-for-byte unchanged.
 	PrepareNativeResponsesReplay(ctx context.Context, model string, body []byte) ([]byte, error)
 }

@@ -2585,20 +2585,21 @@ func TestProtocolLabIRNativeReplayMatrix(t *testing.T) {
 
 		anthSpec := findLabProviderKind("anthropic")
 		oaSpec := findLabProviderKind("openai")
-		countLab := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, anthSpec)},
-			UseIRConversion: true,
-		})
-		countGWSrv := httptest.NewServer(countLab)
-		defer countGWSrv.Close()
 
-		inTokLab := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{makeLabProviderSpec(102, 0, upSrv.URL, oaSpec)},
-			UseIRConversion: true,
-		})
-		inTokGWSrv := httptest.NewServer(inTokLab)
-		defer inTokGWSrv.Close()
+		postJSON := func(srv *httptest.Server, path string, payload []byte) (int, []byte) {
+			req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+path, bytes.NewReader(payload))
+			require.NoError(t, reqErr)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer lab-api-key")
+			resp, doErr := srv.Client().Do(req)
+			require.NoError(t, doErr)
+			raw, readErr := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.NoError(t, readErr)
+			return resp.StatusCode, raw
+		}
 
+		// 1. Anthropic /v1/messages/count_tokens: contrast UseIRConversion=false vs true.
 		countReqBody := []byte(fmt.Sprintf(`{
 			"model":"claude-sonnet-4-5",
 			"thinking":{"type":"enabled","budget_tokens":1024},
@@ -2613,42 +2614,117 @@ func TestProtocolLabIRNativeReplayMatrix(t *testing.T) {
 			]
 		}`, anthCarrier, oaCarrier))
 
-		reqCount, err := http.NewRequestWithContext(t.Context(), http.MethodPost, countGWSrv.URL+"/v1/messages/count_tokens", bytes.NewReader(countReqBody))
-		require.NoError(t, err)
-		reqCount.Header.Set("Content-Type", "application/json")
-		reqCount.Header.Set("Authorization", "Bearer lab-api-key")
-		respCount, err := countGWSrv.Client().Do(reqCount)
-		require.NoError(t, err)
-		require.NoError(t, respCount.Body.Close())
-		require.Equal(t, http.StatusOK, respCount.StatusCode)
+		for _, useIR := range []bool{false, true} {
+			countLab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, anthSpec)},
+				UseIRConversion: useIR,
+			})
+			countGWSrv := httptest.NewServer(countLab)
+			status, _ := postJSON(countGWSrv, "/v1/messages/count_tokens", countReqBody)
+			countGWSrv.Close()
+			require.Equal(t, http.StatusOK, status)
+		}
 
 		mu.Lock()
-		require.Len(t, countMsgBodies, 1)
-		gotCountMsg := countMsgBodies[0]
+		require.Len(t, countMsgBodies, 2)
+		gotCountOff := countMsgBodies[0]
+		gotCountOn := countMsgBodies[1]
 		mu.Unlock()
-		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, gotCountMsg))
-		require.Equal(t, "EqQBCountSig", gjson.GetBytes(gotCountMsg, "messages.1.content.0.signature").String())
-		require.Equal(t, "text", gjson.GetBytes(gotCountMsg, "messages.1.content.1.type").String())
+		require.True(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, gotCountOff))
+		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, gotCountOn))
+		require.Equal(t, "EqQBCountSig", gjson.GetBytes(gotCountOn, "messages.1.content.0.signature").String())
+		require.Equal(t, "Counted thought.", gjson.GetBytes(gotCountOn, "messages.1.content.0.thinking").String())
+		require.Equal(t, "text", gjson.GetBytes(gotCountOn, "messages.1.content.1.type").String())
+		require.Contains(t, gjson.GetBytes(gotCountOn, "messages.0.content").String(), "literal trc1:plain:demo")
 
+		// 2. Official OpenAI /v1/responses/input_tokens: route api.openai.com to upSrv via
+		// HostOverrides so ForwardResponsesInputTokens dispatches real upstream HTTP requests.
 		inputTokBody := []byte(fmt.Sprintf(`{
 			"model":"gpt-5",
+			"store":false,
 			"input":[
 				{"type":"message","role":"user","content":"literal trc1:plain:demo"},
-				{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"s"}],"encrypted_content":%q},
+				{"type":"reasoning","id":"rs_same","summary":[{"type":"summary_text","text":"s"}],"encrypted_content":%q},
+				{"type":"reasoning","id":"rs_foreign","summary":[],"encrypted_content":%q},
+				{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}
+			]
+		}`, oaCarrier, anthCarrier))
+
+		runOfficialInputTokens := func(providerID int64, useIR bool) []byte {
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(providerID, 0, "https://api.openai.com/v1", oaSpec)},
+				HostOverrides:   map[string]string{"api.openai.com": upSrv.URL},
+				UseIRConversion: useIR,
+			})
+			srv := httptest.NewServer(lab)
+			defer srv.Close()
+			status, respRaw := postJSON(srv, "/v1/responses/input_tokens", inputTokBody)
+			require.Equal(t, http.StatusOK, status)
+			require.Equal(t, int64(37), gjson.GetBytes(respRaw, "input_tokens").Int())
+			return respRaw
+		}
+
+		runOfficialInputTokens(101, false)
+		runOfficialInputTokens(101, true)
+		runOfficialInputTokens(202, true)
+
+		mu.Lock()
+		require.Len(t, inputTokBodies, 3)
+		gotInTokOff := inputTokBodies[0]
+		gotInTokSame := inputTokBodies[1]
+		gotInTokCross := inputTokBodies[2]
+		mu.Unlock()
+
+		// Switch disabled leaves trc1: envelopes verbatim on the wire.
+		require.True(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, gotInTokOff))
+		require.Equal(t, oaCarrier, gjson.GetBytes(gotInTokOff, "input.1.encrypted_content").String())
+		require.Equal(t, anthCarrier, gjson.GetBytes(gotInTokOff, "input.2.encrypted_content").String())
+
+		// Same account (ID=101) unpacks oaCarrier, drops empty foreign anthCarrier, and preserves user literal "trc1:".
+		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, gotInTokSame))
+		require.Equal(t, "gAAAA_count_101", gjson.GetBytes(gotInTokSame, "input.1.encrypted_content").String())
+		require.Equal(t, "message", gjson.GetBytes(gotInTokSame, "input.2.type").String())
+		require.Contains(t, gjson.GetBytes(gotInTokSame, "input.0.content").String(), "literal trc1:plain:demo")
+
+		// Cross account (ID=202) under store=false strips encrypted_content and synthetic id while keeping summary.
+		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, gotInTokCross))
+		require.Equal(t, "reasoning", gjson.GetBytes(gotInTokCross, "input.1.type").String())
+		require.Equal(t, "s", gjson.GetBytes(gotInTokCross, "input.1.summary.0.text").String())
+		require.False(t, gjson.GetBytes(gotInTokCross, "input.1.encrypted_content").Exists())
+		require.False(t, gjson.GetBytes(gotInTokCross, "input.1.id").Exists())
+		require.Equal(t, "message", gjson.GetBytes(gotInTokCross, "input.2.type").String())
+
+		// 3. Custom relay local estimation (non-api.openai.com BaseURL): under store=false on a
+		// cross-account provider, stripping the synthetic reasoning item id lowers the local token estimate.
+		localEstimateBody := []byte(fmt.Sprintf(`{
+			"model":"gpt-5",
+			"store":false,
+			"input":[
+				{"type":"message","role":"user","content":"literal trc1:plain:demo"},
+				{"type":"reasoning","id":"rs_synthetic_cross_account_identifier_counted_when_unstripped_0123456789","summary":[{"type":"summary_text","text":"s"}],"encrypted_content":%q},
 				{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}
 			]
 		}`, oaCarrier))
-		reqInTok, err := http.NewRequestWithContext(t.Context(), http.MethodPost, inTokGWSrv.URL+"/v1/responses/input_tokens", bytes.NewReader(inputTokBody))
-		require.NoError(t, err)
-		reqInTok.Header.Set("Content-Type", "application/json")
-		reqInTok.Header.Set("Authorization", "Bearer lab-api-key")
-		respInTok, err := inTokGWSrv.Client().Do(reqInTok)
-		require.NoError(t, err)
-		respInTokRaw, err := io.ReadAll(respInTok.Body)
-		require.NoError(t, respInTok.Body.Close())
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, respInTok.StatusCode)
-		require.Positive(t, gjson.GetBytes(respInTokRaw, "input_tokens").Int())
+		runRelayEstimate := func(useIR bool) int64 {
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(202, 0, upSrv.URL, oaSpec)},
+				UseIRConversion: useIR,
+			})
+			srv := httptest.NewServer(lab)
+			defer srv.Close()
+			status, respRaw := postJSON(srv, "/v1/responses/input_tokens", localEstimateBody)
+			require.Equal(t, http.StatusOK, status)
+			return gjson.GetBytes(respRaw, "input_tokens").Int()
+		}
+		tokensOff := runRelayEstimate(false)
+		tokensOn := runRelayEstimate(true)
+		require.Positive(t, tokensOn)
+		require.Less(t, tokensOn, tokensOff)
+
+		// Local relay estimates must not send additional HTTP requests to upSrv.
+		mu.Lock()
+		require.Len(t, inputTokBodies, 3)
+		mu.Unlock()
 	})
 
 	t.Run("websocket_dedicated_pooled_and_http_bridge", func(t *testing.T) {

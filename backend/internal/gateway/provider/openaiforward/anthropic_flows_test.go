@@ -308,8 +308,9 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 	})
 }
 
-// PrepareNativeMessagesReplay delegates to replayFn when configured and leaves
-// body untouched otherwise.
+// PrepareNativeMessagesReplay invokes replayFn with body and the mapped
+// upstream model when configured on p. Nil callbacks leave body untouched so
+// tests can contrast disabled native forwarding against enabled carrier replay.
 func (p *nativeReplayFlowTestPorts) PrepareNativeMessagesReplay(_ context.Context, model string, body []byte) ([]byte, error) {
 	if p.replayFn == nil {
 		return body, nil

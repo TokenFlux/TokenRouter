@@ -93,8 +93,8 @@ type outboundEffortStripper interface {
 // for outbound Responses WebSocket native continuity-carrier replay.
 type nativeReplayDialectResolver interface {
 	// ResolveNativeReplayDialect builds the target convert.Dialect for model and
-	// body on the selected WebSocket provider attempt. Lookup failures return an
-	// error before the frame is forwarded upstream.
+	// body on the selected WebSocket provider attempt. Catalog lookup failures
+	// return an error before the frame is admitted or forwarded upstream.
 	ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (convert.Dialect, error)
 }
 
