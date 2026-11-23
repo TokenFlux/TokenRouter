@@ -30,6 +30,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // client_lab_scenario_test.go drives real Codex CLI, Claude Code, and pi coding
@@ -74,13 +75,20 @@ const (
 
 	// T6 baseline law, scenario slugs, and synthetic auth constants identify
 	// client laboratory entries and local gateway credentials.
-	lawT6Client                = "T6_CLIENT"                    // baseline law label for T6 real-client cells
-	clientLabScenarioText      = "lab_text"                     // single-turn text verification scenario slug
-	clientLabScenarioTool      = "lab_tool"                     // two-turn shell tool execution scenario slug
-	clientLabAPIKeyEnvName     = "TOKENROUTER_LAB_API_KEY"      // env var carrying the synthetic gateway key
-	clientLabSyntheticAPIKey   = "lab-api-key"                  // synthetic bearer/API key value for local routes
-	clientLabRecordedTokenSeed = "tr_clientlab_recorded_marker" // deterministic marker prefix in record mode
-	clientLabCaptureDate       = "2026-11-21"                   // capture date recorded in corpus meta.json
+	lawT6Client                     = "T6_CLIENT"                    // baseline law label for T6 real-client cells
+	clientLabScenarioText           = "lab_text"                     // single-turn text verification scenario slug
+	clientLabScenarioTool           = "lab_tool"                     // two-turn shell tool execution scenario slug
+	clientLabScenarioToolParallel   = "lab_tool_parallel"            // single-turn parallel shell tool execution scenario slug
+	clientLabScenarioReasoningTool  = "lab_reasoning_tool"           // two-turn reasoning token plus tool execution scenario slug
+	clientLabScenarioSwitchProvider = "lab_switch_provider"          // two-turn cross-provider protocol switch scenario slug
+	clientLabScenarioFailover       = "lab_failover"                 // pre-first-byte HTTP 529 provider failover scenario slug
+	clientLabScenarioTruncated      = "lab_truncated"                // mid-stream upstream disconnect scenario slug
+	clientLabScenarioCustomTool     = "lab_custom_tool"              // Codex apply_patch freeform custom tool scenario slug
+	clientLabScenarioLongStream     = "lab_long_stream"              // multi-chunk long text plus large tool args scenario slug
+	clientLabAPIKeyEnvName          = "TOKENROUTER_LAB_API_KEY"      // env var carrying the synthetic gateway key
+	clientLabSyntheticAPIKey        = "lab-api-key"                  // synthetic bearer/API key value for local routes
+	clientLabRecordedTokenSeed      = "tr_clientlab_recorded_marker" // deterministic marker prefix in record mode
+	clientLabCaptureDate            = "2026-11-21"                   // capture date recorded in corpus meta.json
 
 	// Subprocess execution budgets bound scripted and live CLI invocations so
 	// malformed streams fail promptly instead of hanging test suites.
@@ -451,11 +459,12 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			`{"type":"thread.started","thread_id":"t1"}`,
 			`{"type":"turn.started"}`,
 			`{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"printf ok","exit_code":0,"status":"completed"}}`,
+			`{"type":"item.completed","item":{"id":"i1b","type":"file_change","status":"completed"}}`,
 			`{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"done token_abc"}}`,
 			`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":4}}`,
 		}, "\n"))
 		require.True(t, codexOK.completed)
-		require.Equal(t, 1, codexOK.toolExecutions)
+		require.Equal(t, 2, codexOK.toolExecutions)
 		require.Equal(t, "done token_abc", codexOK.finalText)
 		require.Empty(t, codexOK.errorMessages)
 
@@ -867,6 +876,185 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestClientLabIRStage2ExtendedScenarios exercises all seven Section 5.7
+// extended T6 scenarios (lab_tool_parallel, lab_reasoning_tool,
+// lab_switch_provider, lab_failover, lab_truncated, lab_custom_tool, and
+// lab_long_stream) with real Codex CLI, Claude Code, and pi subprocesses across
+// Stage 2's three upstream protocol families plus native passthrough controls
+// when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode. Every non-truncated
+// scenario must complete with zero gateway 5xx responses, zero upstream
+// validation violations, and exact per-turn UsageLog settlement parity.
+func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Stage 2 extended subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted Stage 2 extended T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	deepseekChatSpec := labProviderKindSpec{
+		kind:             "deepseek_chat",
+		platform:         capability.PlatformDeepseek,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "deepseek-reasoner",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"deepseek-thinking"},
+		},
+		failoverStatus: 529,
+	}
+	kimiPassbackSpec := labProviderKindSpec{
+		kind:             "kimi_passback",
+		platform:         capability.PlatformKimi,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "k3",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation: testkit.RequestValidationOptions{
+			StrictTopLevel: true,
+			DialectRules:   []string{"passback"},
+		},
+		failoverStatus: 529,
+	}
+	grokOAuthSpec := grokLabProviderSpecs()[0]
+
+	stage2Routes := stage2ClientLabExtendedRoutes()
+
+	t.Run(clientLabScenarioToolParallel, func(t *testing.T) {
+		for _, route := range stage2Routes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedParallelToolCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioReasoningTool, func(t *testing.T) {
+		reasoningRoutes := append(slices.Clone(stage2Routes),
+			makeCustomClientLabRoute("codex", deepseekChatSpec),
+			makeCustomClientLabRoute("codex", findLabProviderKind("deepseek_anthropic")),
+			makeCustomClientLabRoute("claude_default", grokOAuthSpec),
+			makeCustomClientLabRoute("claude_bare", deepseekChatSpec),
+			makeCustomClientLabRoute("pi_responses", deepseekChatSpec),
+			makeCustomClientLabRoute("pi_chat", grokOAuthSpec),
+			makeCustomClientLabRoute("pi_messages", deepseekChatSpec),
+		)
+		for _, route := range reasoningRoutes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedReasoningToolCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioSwitchProvider, func(t *testing.T) {
+		switchCases := []struct {
+			name        string              // subtest scenario name
+			profileSlug string              // CLI profile slug
+			turn1Spec   labProviderKindSpec // Turn 1 upstream provider specification
+			turn2Spec   labProviderKindSpec // Turn 2 upstream provider specification
+		}{
+			{
+				name:        "codex_deepseek_chat_to_native_openai",
+				profileSlug: "codex",
+				turn1Spec:   deepseekChatSpec,
+				turn2Spec:   findLabProviderKind("openai"),
+			},
+			{
+				name:        "codex_anthropic_to_deepseek_chat",
+				profileSlug: "codex",
+				turn1Spec:   findLabProviderKind("anthropic"),
+				turn2Spec:   deepseekChatSpec,
+			},
+			{
+				name:        "claude_default_openai_to_native_anthropic",
+				profileSlug: "claude_default",
+				turn1Spec:   findLabProviderKind("openai"),
+				turn2Spec:   findLabProviderKind("anthropic"),
+			},
+			{
+				name:        "claude_bare_openai_chat_to_grok_oauth",
+				profileSlug: "claude_bare",
+				turn1Spec:   findLabProviderKind("openai_chat"),
+				turn2Spec:   grokOAuthSpec,
+			},
+			{
+				name:        "pi_messages_openai_chat_to_native_kimi_passback",
+				profileSlug: "pi_messages",
+				turn1Spec:   findLabProviderKind("openai_chat"),
+				turn2Spec:   kimiPassbackSpec,
+			},
+			{
+				name:        "pi_chat_openai_to_anthropic",
+				profileSlug: "pi_chat",
+				turn1Spec:   findLabProviderKind("openai"),
+				turn2Spec:   findLabProviderKind("anthropic"),
+			},
+		}
+		for _, sc := range switchCases {
+			t.Run(sc.name, func(t *testing.T) {
+				prof := findClientLabProfile(sc.profileSlug)
+				runExtendedSwitchProviderCell(t, labRoot, prof, sc.turn1Spec, sc.turn2Spec)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioFailover, func(t *testing.T) {
+		failoverRoutes := append(slices.Clone(stage2Routes),
+			makeCustomClientLabRoute("claude_default", grokOAuthSpec),
+			makeCustomClientLabRoute("pi_chat", grokOAuthSpec),
+		)
+		for _, route := range failoverRoutes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedFailoverCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioTruncated, func(t *testing.T) {
+		for _, route := range stage2Routes {
+			if route.profile.slug == "claude_default" {
+				// claude_bare already exercises Claude Code SSE error termination without full-beta retry backoff.
+				continue
+			}
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedTruncatedCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioCustomTool, func(t *testing.T) {
+		for _, provSpec := range []labProviderKindSpec{
+			findLabProviderKind("openai"),
+			findLabProviderKind("openai_chat"),
+			findLabProviderKind("anthropic"),
+			findLabProviderKind("deepseek_anthropic"),
+		} {
+			route := makeCustomClientLabRoute("codex", provSpec)
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedCustomToolCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioLongStream, func(t *testing.T) {
+		for _, route := range stage2Routes {
+			if route.profile.slug == "claude_bare" {
+				// claude_default already exercises Claude Code multi-chunk streaming and large tool output.
+				continue
+			}
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedLongStreamCell(t, labRoot, route)
+			})
+		}
+	})
 }
 
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
@@ -1727,6 +1915,12 @@ func parseCodexJSONLOutput(stdout string) clientLabProcessResult {
 				if status == "failed" || code != 0 {
 					out.errorMessages = append(out.errorMessages, fmt.Sprintf("command_execution status=%s exit=%d", status, code))
 				}
+			case "file_change":
+				out.toolExecutions++
+				status := gjson.Get(trimmed, "item.status").String()
+				if status == "failed" {
+					out.errorMessages = append(out.errorMessages, "file_change status=failed")
+				}
 			case "error":
 				msg := gjson.Get(trimmed, "item.message").String()
 				out.errorMessages = append(out.errorMessages, "item.error: "+msg)
@@ -2034,4 +2228,1174 @@ func describeLegacyClientLabFailureReason(route, scenario string, rules []string
 		return "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
 	}
 	return ""
+}
+
+// stage2ClientLabExtendedRoutes returns the Stage 2 client-to-upstream route
+// set covering native controls and cross-protocol conversion routes across
+// Responses, Chat Completions, and Anthropic Messages upstreams.
+func stage2ClientLabExtendedRoutes() []clientLabRoute {
+	var out []clientLabRoute
+	for _, r := range buildClientLabRoutes() {
+		if r.profile.clientProtocol == protocol.ProtocolGeminiGenerateContent {
+			continue
+		}
+		if !isStage2BaselineUpstream(r.provider.upstreamProtocol) {
+			continue
+		}
+		// Retain three representative native controls (one per client protocol)
+		// alongside every Stage 2 cross-protocol conversion route.
+		if r.isNative && r.slug != "codex_via_openai" && r.slug != "claude_default_via_anthropic" && r.slug != "pi_chat_via_openai_chat" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// findClientLabProfile looks up the static clientLabProfile matching slug.
+// Passing an unregistered slug panics immediately because all T6 CLI profiles
+// are statically declared in clientLabProfiles.
+func findClientLabProfile(slug string) clientLabProfile {
+	for _, p := range clientLabProfiles {
+		if p.slug == slug {
+			return p
+		}
+	}
+	panic("unknown clientLabProfile: " + slug)
+}
+
+// makeCustomClientLabRoute pairs profileSlug with provSpec for targeted Stage 2
+// T6 cells and sets isNative when client and upstream protocols match.
+func makeCustomClientLabRoute(profileSlug string, provSpec labProviderKindSpec) clientLabRoute {
+	prof := findClientLabProfile(profileSlug)
+	return clientLabRoute{
+		slug:     prof.slug + "_via_" + provSpec.kind,
+		profile:  prof,
+		provider: provSpec,
+		isNative: prof.clientProtocol == provSpec.upstreamProtocol,
+	}
+}
+
+// runExtendedParallelToolCell verifies Section 5.7's lab_tool_parallel scenario:
+// Turn 1 emits two parallel shell tool calls writing distinct markers to
+// part_a.txt and part_b.txt, and Turn 2 confirms completion after receiving
+// both tool outputs.
+func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRoute) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioToolParallel)
+	doneToken := "PAR_DONE_" + token
+
+	argsA, err := json.Marshal(map[string]string{
+		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s_a' > part_a.txt", token),
+	})
+	require.NoError(t, err)
+	argsB, err := json.Marshal(map[string]string{
+		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s_b' > part_b.txt", token),
+	})
+	require.NoError(t, err)
+
+	upProto := route.provider.upstreamProtocol
+	upModel := route.provider.upstreamModel
+	turn1SSE := buildUpstreamParallelToolCallsSSE(
+		upProto,
+		upModel,
+		"call_par_1",
+		"call_par_2",
+		route.profile.shellToolName,
+		string(argsA),
+		string(argsB),
+	)
+	turn2SSE := buildUpstreamTextSSE(upProto, upModel, "lab_par_2", "Parallel complete: "+doneToken)
+	bgSSE := buildUpstreamTextSSE(upProto, upModel, "lab_par_bg", "Background acknowledgment")
+
+	zeroResults := 0
+	twoResults := 2
+	hasTools := true
+	script := testkit.Script{
+		Name: "clientlab_tool_parallel",
+		Turns: []testkit.Turn{
+			{
+				Match: testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools},
+				Reply: testkit.Reply{Raw: turn1SSE},
+			},
+			{
+				Match: testkit.Match{ToolResults: &twoResults},
+				Reply: testkit.Reply{Raw: turn2SSE},
+			},
+		},
+		Default: testkit.Reply{Raw: bgSSE},
+	}
+
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script:     script,
+		Validation: route.provider.validation,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		UseIRConversion: true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(
+		t,
+		labRoot,
+		route.profile,
+		gwSrv.URL,
+		"Execute both shell commands requested by the assistant and then confirm.",
+		false,
+	)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, mockH.Violations(), "upstream violations on %s: %+v", route.slug, mockH.Violations())
+	require.Zero(t, gw5xx)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Equal(t, 2, res.toolExecutions)
+	require.Contains(t, res.finalText, doneToken)
+
+	gotA, err := os.ReadFile(filepath.Join(inv.workDir, "part_a.txt"))
+	require.NoError(t, err)
+	require.Equal(t, token+"_a", strings.TrimSpace(string(gotA)))
+	gotB, err := os.ReadFile(filepath.Join(inv.workDir, "part_b.txt"))
+	require.NoError(t, err)
+	require.Equal(t, token+"_b", strings.TrimSpace(string(gotB)))
+
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// runExtendedReasoningToolCell verifies Section 5.7's lab_reasoning_tool
+// scenario: Turn 1 emits reasoning with the upstream's continuity token plus a
+// shell tool call, and Turn 2 validates strict upstream dialect rules (including
+// deepseek-thinking, MSG-THINKING, passback, and zero leaked trc1: carriers).
+func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabRoute) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioReasoningTool)
+	doneToken := "RSN_DONE_" + token
+
+	argsBytes, err := json.Marshal(map[string]string{
+		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > result.txt", token),
+	})
+	require.NoError(t, err)
+
+	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_rsn_1", route.profile.shellToolName, string(argsBytes))
+	turn2SSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_rsn_2", "Reasoning verified: "+doneToken)
+	bgSSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_rsn_bg", "Background acknowledgment")
+
+	zeroResults := 0
+	oneResult := 1
+	hasTools := true
+	script := testkit.Script{
+		Name: "clientlab_reasoning_tool",
+		Turns: []testkit.Turn{
+			{
+				Match: testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools},
+				Reply: testkit.Reply{Raw: turn1SSE},
+			},
+			{
+				Match: testkit.Match{ToolResults: &oneResult},
+				Reply: testkit.Reply{Raw: turn2SSE},
+			},
+		},
+		Default: testkit.Reply{Raw: bgSSE},
+	}
+
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script:     script,
+		Validation: route.provider.validation,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		UseIRConversion: true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(
+		t,
+		labRoot,
+		route.profile,
+		gwSrv.URL,
+		"Think carefully, run the requested shell command, and confirm completion.",
+		true,
+	)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, mockH.Violations(), "upstream dialect violations on %s: %+v", route.slug, mockH.Violations())
+	for _, rec := range mockH.Requests() {
+		require.False(t, hasUnstrippedCarrierInTokenPaths(route.provider.upstreamProtocol, rec.Body),
+			"unstripped trc1: carrier leaked on %s", route.slug)
+	}
+	require.Zero(t, gw5xx)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Equal(t, 1, res.toolExecutions)
+	require.Contains(t, res.finalText, doneToken)
+
+	gotFile, err := os.ReadFile(filepath.Join(inv.workDir, "result.txt"))
+	require.NoError(t, err)
+	require.Equal(t, token, strings.TrimSpace(string(gotFile)))
+	require.True(t, hasTurn2ToolResultRequest(mockH.Requests()))
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// runExtendedSwitchProviderCell verifies Section 5.7's lab_switch_provider
+// scenario: Turn 1 runs against turn1Spec (emitting reasoning + tool call) and
+// Turn 2 switches the group's provider to turn2Spec before dispatching the
+// tool-result continuation.
+func runExtendedSwitchProviderCell(
+	t *testing.T,
+	labRoot string,
+	prof clientLabProfile,
+	turn1Spec labProviderKindSpec,
+	turn2Spec labProviderKindSpec,
+) {
+	t.Helper()
+	slug := prof.slug + "_" + turn1Spec.kind + "_to_" + turn2Spec.kind
+	token := generateClientLabMarker(t, clientLabModeScripted, slug, clientLabScenarioSwitchProvider)
+	doneToken := "SW_DONE_" + token
+
+	argsBytes, err := json.Marshal(map[string]string{
+		prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > result.txt", token),
+	})
+	require.NoError(t, err)
+
+	turn1SSE := buildUpstreamReasoningToolCallSSE(turn1Spec, "call_sw_1", prof.shellToolName, string(argsBytes))
+	turn1Bg := buildUpstreamTextSSE(turn1Spec.upstreamProtocol, turn1Spec.upstreamModel, "sw_bg1", "Background")
+	turn2SSE := buildUpstreamTextSSE(turn2Spec.upstreamProtocol, turn2Spec.upstreamModel, "sw_t2", "Switched provider ok: "+doneToken)
+	turn2Bg := buildUpstreamTextSSE(turn2Spec.upstreamProtocol, turn2Spec.upstreamModel, "sw_bg2", "Background")
+
+	zeroResults := 0
+	oneResult := 1
+	hasTools := true
+	firstH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "switch_turn1",
+			Turns: []testkit.Turn{{
+				Match: testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools},
+				Reply: testkit.Reply{Raw: turn1SSE},
+			}},
+			Default: testkit.Reply{Raw: turn1Bg},
+		},
+		Validation: turn1Spec.validation,
+	})
+	secondH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "switch_turn2",
+			Turns: []testkit.Turn{{
+				Match: testkit.Match{ToolResults: &oneResult},
+				Reply: testkit.Reply{Raw: turn2SSE},
+			}},
+			Default: testkit.Reply{Raw: turn2Bg},
+		},
+		Validation: turn2Spec.validation,
+	})
+	firstSrv := httptest.NewServer(firstH)
+	defer firstSrv.Close()
+	secondSrv := httptest.NewServer(secondH)
+	defer secondSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, firstSrv.URL, turn1Spec)},
+		UseIRConversion: true,
+	})
+
+	var switched sync.Once
+	switcher := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.Body != nil {
+			if _, isGen := mockupstream.IdentifyEndpoint(r.URL.Path, r.URL.RawQuery); isGen {
+				rawBody, _ := io.ReadAll(r.Body)
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(bytes.NewReader(rawBody))
+				if clientRequestCarriesToolResult(prof.clientProtocol, rawBody) {
+					switched.Do(func() {
+						lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, secondSrv.URL, turn2Spec)})
+					})
+				}
+			}
+		}
+		lab.ServeHTTP(w, r)
+	})
+
+	gwRec := &clientLabGatewayRecorder{next: switcher}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(
+		t,
+		labRoot,
+		prof,
+		gwSrv.URL,
+		"Run the requested shell command and confirm completion.",
+		true,
+	)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, firstH.Violations(), "Turn 1 violations on %s: %+v", slug, firstH.Violations())
+	require.Empty(t, secondH.Violations(), "Turn 2 violations on %s: %+v", slug, secondH.Violations())
+	require.NotEmpty(t, firstH.Requests())
+	require.True(t, hasTurn2ToolResultRequest(secondH.Requests()), "Provider B did not serve Turn 2 on %s", slug)
+	for _, rec := range secondH.Requests() {
+		require.False(t, hasUnstrippedCarrierInTokenPaths(turn2Spec.upstreamProtocol, rec.Body),
+			"unstripped trc1: carrier leaked on Provider B (%s)", slug)
+		require.False(t, hasLeakedForeignReplayToken(turn2Spec, rec.Body),
+			"foreign replay token leaked on Provider B (%s)", slug)
+	}
+	require.Zero(t, gw5xx)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Contains(t, res.finalText, doneToken)
+
+	gotFile, err := os.ReadFile(filepath.Join(inv.workDir, "result.txt"))
+	require.NoError(t, err)
+	require.Equal(t, token, strings.TrimSpace(string(gotFile)))
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// runExtendedFailoverCell verifies Section 5.7's lab_failover scenario:
+// Provider 1 returns HTTP 529 before emitting semantic output, and the gateway
+// switches transparently to Provider 2 so the real CLI succeeds without error.
+func runExtendedFailoverCell(t *testing.T, labRoot string, route clientLabRoute) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioFailover)
+	upProto := route.provider.upstreamProtocol
+	upModel := route.provider.upstreamModel
+
+	primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    "clientlab_failover_primary",
+			Default: testkit.Reply{Raw: formatUpstreamJSONError(upProto, 529, "primary overloaded")},
+			Turns: []testkit.Turn{{
+				Fault: &testkit.Fault{
+					Status:    529,
+					ErrorBody: formatUpstreamJSONError(upProto, 529, "primary overloaded"),
+				},
+			}},
+		},
+		Validation: route.provider.validation,
+	})
+	secondarySSE := buildUpstreamTextSSE(upProto, upModel, "lab_fo_2", "Failover marker: "+token)
+	secondaryH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name:    "clientlab_failover_secondary",
+			Default: testkit.Reply{Raw: secondarySSE},
+		},
+		Validation: route.provider.validation,
+	})
+	p1Srv := httptest.NewServer(primaryH)
+	defer p1Srv.Close()
+	p2Srv := httptest.NewServer(secondaryH)
+	defer p2Srv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{
+			makeLabProviderSpec(101, 0, p1Srv.URL, route.provider),
+			makeLabProviderSpec(102, 1, p2Srv.URL, route.provider),
+		},
+		MaxProviderSwitches: 2,
+		UseIRConversion:     true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(t, labRoot, route.profile, gwSrv.URL, "Reply briefly to acknowledge this ping.", false)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, primaryH.Violations())
+	require.Empty(t, secondaryH.Violations())
+	require.NotEmpty(t, primaryH.Requests(), "primary provider was never contacted")
+	require.NotEmpty(t, secondaryH.Requests(), "secondary provider was never contacted")
+	require.Zero(t, gw5xx)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed)
+	require.Empty(t, res.errorMessages)
+	require.Contains(t, res.finalText, token)
+	require.GreaterOrEqual(t, gen200, 1)
+	logs := lab.UsageLogs()
+	require.Len(t, logs, gen200)
+	for _, lg := range logs {
+		require.Equal(t, int64(102), lg.ProviderID)
+	}
+}
+
+// runExtendedTruncatedCell verifies Section 5.7's lab_truncated scenario:
+// mid-stream upstream socket truncation closes cleanly without gateway 5xx or
+// client hangs, and the CLI reports an error or abnormal termination promptly.
+func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute) {
+	t.Helper()
+	rawStream, cutAfter := partialStreamWithEarlyUsage(route.provider.upstreamProtocol)
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "clientlab_truncated",
+			Turns: []testkit.Turn{
+				{
+					Reply: testkit.Reply{Raw: rawStream},
+					Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
+				},
+				{
+					Reply: testkit.Reply{Raw: rawStream},
+					Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
+				},
+				{
+					Reply: testkit.Reply{Raw: rawStream},
+					Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
+				},
+			},
+			Default: testkit.Reply{Raw: rawStream},
+		},
+		Validation: route.provider.validation,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		UseIRConversion: true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(t, labRoot, route.profile, gwSrv.URL, "Stream a detailed reply.", false)
+	res := runClientLabSubprocess(t.Context(), inv, 20*time.Second)
+
+	gw5xx, _, _ := gwRec.summary()
+	require.Empty(t, mockH.Violations())
+	require.Zero(t, gw5xx, "gateway must not return 5xx on mid-stream truncation")
+	require.NotEqual(t, -1, res.exitCode, "CLI hung until context timeout on truncated stream: stderr=%s", res.stderr)
+	reportedFailure := res.exitCode != 0 || len(res.errorMessages) > 0 || !res.completed
+	require.True(t, reportedFailure, "CLI neither exited non-zero nor reported stream error on truncated stream: %+v", res)
+}
+
+// runExtendedCustomToolCell verifies Section 5.7's lab_custom_tool scenario on
+// Codex CLI: Turn 1 lowers apply_patch to a JSON function tool on Chat and
+// Messages upstreams, unwraps the upstream response back into a freeform
+// custom_tool_call so Codex patches target.txt on disk, and completes Turn 2.
+func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRoute) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioCustomTool)
+	doneToken := "PATCH_DONE_" + token
+	patchBody := fmt.Sprintf("*** Begin Patch\n*** Update File: target.txt\n@@\n-placeholder\n+%s\n*** End Patch\n", token)
+
+	turn1SSE := buildUpstreamCustomPatchSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "call_patch_1", patchBody)
+	turn2SSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_patch_2", "Applied patch: "+doneToken)
+	bgSSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_patch_bg", "Background")
+
+	zeroResults := 0
+	oneResult := 1
+	hasTools := true
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "clientlab_custom_tool",
+			Turns: []testkit.Turn{
+				{
+					Match: testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools},
+					Reply: testkit.Reply{Raw: turn1SSE},
+				},
+				{
+					Match: testkit.Match{ToolResults: &oneResult},
+					Reply: testkit.Reply{Raw: turn2SSE},
+				},
+			},
+			Default: testkit.Reply{Raw: bgSSE},
+		},
+		Validation: route.provider.validation,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		UseIRConversion: true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(
+		t,
+		labRoot,
+		route.profile,
+		gwSrv.URL,
+		"Use apply_patch to update target.txt as instructed and confirm.",
+		false,
+	)
+	require.NoError(t, os.WriteFile(filepath.Join(inv.workDir, "target.txt"), []byte("placeholder\n"), 0o600))
+
+	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, mockH.Violations(), "upstream violations on %s: %+v", route.slug, mockH.Violations())
+	require.Zero(t, gw5xx)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Contains(t, res.finalText, doneToken)
+
+	patchedBytes, err := os.ReadFile(filepath.Join(inv.workDir, "target.txt"))
+	require.NoError(t, err)
+	require.Equal(t, token, strings.TrimSpace(string(patchedBytes)))
+	require.True(t, hasTurn2ToolResultRequest(mockH.Requests()))
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// runExtendedLongStreamCell verifies Section 5.7's lab_long_stream scenario:
+// Turn 1 streams a multi-chunk tool call with a 2 KiB payload fragmented across
+// 16 argument deltas, and Turn 2 streams a 32-chunk text response (~4 KiB),
+// checking zero dropped fragments across both turns.
+func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRoute) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioLongStream)
+	doneToken := "LONG_DONE_" + token
+	longPrefix := strings.Repeat("LONGSEG_", 256)
+	expectedFilePayload := longPrefix + token
+
+	argsBytes, err := json.Marshal(map[string]string{
+		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > large.txt", expectedFilePayload),
+	})
+	require.NoError(t, err)
+
+	var textChunks []string
+	for i := range 32 {
+		textChunks = append(textChunks, fmt.Sprintf("BLOCK_%02d_%s ", i, strings.Repeat("x", 96)))
+	}
+	textChunks = append(textChunks, doneToken)
+
+	upProto := route.provider.upstreamProtocol
+	upModel := route.provider.upstreamModel
+	turn1SSE := buildUpstreamFragmentedToolCallSSE(upProto, upModel, "call_long_1", route.profile.shellToolName, string(argsBytes), 16)
+	turn2SSE := buildUpstreamFragmentedTextSSE(upProto, upModel, "lab_long_2", textChunks)
+	bgSSE := buildUpstreamTextSSE(upProto, upModel, "lab_long_bg", "Background")
+
+	zeroResults := 0
+	oneResult := 1
+	hasTools := true
+	mockH := mockupstream.NewWithConfig(mockupstream.Config{
+		Script: testkit.Script{
+			Name: "clientlab_long_stream",
+			Turns: []testkit.Turn{
+				{
+					Match: testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools},
+					Reply: testkit.Reply{Raw: turn1SSE},
+				},
+				{
+					Match: testkit.Match{ToolResults: &oneResult},
+					Reply: testkit.Reply{Raw: turn2SSE},
+				},
+			},
+			Default: testkit.Reply{Raw: bgSSE},
+		},
+		Validation: route.provider.validation,
+	})
+	upSrv := httptest.NewServer(mockH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		UseIRConversion: true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	inv := prepareClientLabInvocation(
+		t,
+		labRoot,
+		route.profile,
+		gwSrv.URL,
+		"Run the shell command with its full payload and then return the complete reply.",
+		false,
+	)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, mockH.Violations(), "upstream violations on %s: %+v", route.slug, mockH.Violations())
+	require.Zero(t, gw5xx)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Contains(t, res.finalText, "BLOCK_00_")
+	require.Contains(t, res.finalText, "BLOCK_31_")
+	require.Contains(t, res.finalText, doneToken)
+
+	largeBytes, err := os.ReadFile(filepath.Join(inv.workDir, "large.txt"))
+	require.NoError(t, err)
+	require.Equal(t, expectedFilePayload, string(largeBytes))
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// clientRequestCarriesToolResult reports whether rawBody in clientProto contains
+// at least one historical tool result item so lab_switch_provider triggers on Turn 2.
+func clientRequestCarriesToolResult(clientProto protocol.ProtocolID, rawBody []byte) bool {
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		found := false
+		gjson.GetBytes(rawBody, "messages").ForEach(func(_, msg gjson.Result) bool {
+			msg.Get("content").ForEach(func(_, blk gjson.Result) bool {
+				if blk.Get("type").String() == "tool_result" {
+					found = true
+					return false
+				}
+				return true
+			})
+			return !found
+		})
+		return found
+	case protocol.ProtocolOpenAIResponses:
+		found := false
+		gjson.GetBytes(rawBody, "input").ForEach(func(_, item gjson.Result) bool {
+			switch item.Get("type").String() {
+			case "function_call_output", "custom_tool_call_output", "tool_search_output":
+				found = true
+				return false
+			}
+			return true
+		})
+		return found
+	case protocol.ProtocolOpenAIChatCompletions:
+		found := false
+		gjson.GetBytes(rawBody, "messages").ForEach(func(_, msg gjson.Result) bool {
+			if msg.Get("role").String() == "tool" {
+				found = true
+				return false
+			}
+			return true
+		})
+		return found
+	default:
+		return false
+	}
+}
+
+// buildUpstreamParallelToolCallsSSE synthesizes a single assistant turn
+// containing two parallel tool calls in upProto's native streaming SSE format.
+// Unsupported upstream protocol identifiers panic immediately.
+func buildUpstreamParallelToolCallsSSE(
+	upProto protocol.ProtocolID,
+	upModel, callID1, callID2, toolName, argsJSON1, argsJSON2 string,
+) string {
+	args1Q, _ := json.Marshal(argsJSON1)
+	args2Q, _ := json.Marshal(argsJSON2)
+	modelJSON, _ := json.Marshal(upModel)
+	nameJSON, _ := json.Marshal(toolName)
+
+	switch upProto {
+	case protocol.ProtocolAnthropicMessages:
+		return strings.Join([]string{
+			"event: message_start",
+			fmt.Sprintf(`data: {"type":"message_start","message":{"id":"msg_par_1","type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":52,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`, modelJSON),
+			"",
+			"event: content_block_start",
+			fmt.Sprintf(`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":%q,"name":%s,"input":{}}}`, callID1, nameJSON),
+			"",
+			"event: content_block_delta",
+			fmt.Sprintf(`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%s}}`, args1Q),
+			"",
+			"event: content_block_stop",
+			`data: {"type":"content_block_stop","index":0}`,
+			"",
+			"event: content_block_start",
+			fmt.Sprintf(`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":%q,"name":%s,"input":{}}}`, callID2, nameJSON),
+			"",
+			"event: content_block_delta",
+			fmt.Sprintf(`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":%s}}`, args2Q),
+			"",
+			"event: content_block_stop",
+			`data: {"type":"content_block_stop","index":1}`,
+			"",
+			"event: message_delta",
+			`data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":24}}`,
+			"",
+			"event: message_stop",
+			`data: {"type":"message_stop"}`,
+			"",
+			"",
+		}, "\n")
+
+	case protocol.ProtocolOpenAIResponses:
+		fc1 := "fc_" + callID1
+		fc2 := "fc_" + callID2
+		return strings.Join([]string{
+			"event: response.created",
+			fmt.Sprintf(`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_par_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, modelJSON),
+			"",
+			"event: response.in_progress",
+			fmt.Sprintf(`data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_par_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, modelJSON),
+			"",
+			"event: response.output_item.added",
+			fmt.Sprintf(`data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":%q,"type":"function_call","status":"in_progress","call_id":%q,"name":%s,"arguments":""}}`, fc1, callID1, nameJSON),
+			"",
+			"event: response.function_call_arguments.delta",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.delta","sequence_number":3,"item_id":%q,"output_index":0,"delta":%s}`, fc1, args1Q),
+			"",
+			"event: response.function_call_arguments.done",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.done","sequence_number":4,"item_id":%q,"output_index":0,"arguments":%s}`, fc1, args1Q),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}}`, fc1, callID1, nameJSON, args1Q),
+			"",
+			"event: response.output_item.added",
+			fmt.Sprintf(`data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":%q,"type":"function_call","status":"in_progress","call_id":%q,"name":%s,"arguments":""}}`, fc2, callID2, nameJSON),
+			"",
+			"event: response.function_call_arguments.delta",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.delta","sequence_number":7,"item_id":%q,"output_index":1,"delta":%s}`, fc2, args2Q),
+			"",
+			"event: response.function_call_arguments.done",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.done","sequence_number":8,"item_id":%q,"output_index":1,"arguments":%s}`, fc2, args2Q),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":9,"output_index":1,"item":{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}}`, fc2, callID2, nameJSON, args2Q),
+			"",
+			"event: response.completed",
+			fmt.Sprintf(`data: {"type":"response.completed","sequence_number":10,"response":{"id":"resp_par_1","object":"response","created_at":1760000000,"status":"completed","model":%s,"output":[{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s},{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}],"usage":{"input_tokens":52,"output_tokens":24,"total_tokens":76,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`, modelJSON, fc1, callID1, nameJSON, args1Q, fc2, callID2, nameJSON, args2Q),
+			"",
+			"",
+		}, "\n")
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		return strings.Join([]string{
+			fmt.Sprintf(`data: {"id":"chatcmpl_par_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":%q,"type":"function","function":{"name":%s,"arguments":%s}},{"index":1,"id":%q,"type":"function","function":{"name":%s,"arguments":%s}}]},"finish_reason":null}]}`, modelJSON, callID1, nameJSON, args1Q, callID2, nameJSON, args2Q),
+			"",
+			fmt.Sprintf(`data: {"id":"chatcmpl_par_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, modelJSON),
+			"",
+			fmt.Sprintf(`data: {"id":"chatcmpl_par_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[],"usage":{"prompt_tokens":52,"completion_tokens":24,"total_tokens":76,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`, modelJSON),
+			"",
+			"data: [DONE]",
+			"",
+			"",
+		}, "\n")
+
+	default:
+		panic("unsupported upstream protocol: " + string(upProto))
+	}
+}
+
+// buildUpstreamReasoningToolCallSSE synthesizes a streaming reasoning + tool
+// call SSE payload carrying the replay token appropriate for provSpec's dialect.
+// Unsupported upstream protocol identifiers panic immediately.
+func buildUpstreamReasoningToolCallSSE(provSpec labProviderKindSpec, callID, toolName, argsJSON string) string {
+	argsQ, _ := json.Marshal(argsJSON)
+	modelJSON, _ := json.Marshal(provSpec.upstreamModel)
+	nameJSON, _ := json.Marshal(toolName)
+	thought := "Inspecting workspace before invoking tool."
+	thoughtQ, _ := json.Marshal(thought)
+
+	switch provSpec.upstreamProtocol {
+	case protocol.ProtocolAnthropicMessages:
+		isPassback := slices.Contains(provSpec.validation.DialectRules, "passback")
+		lines := []string{
+			"event: message_start",
+			fmt.Sprintf(`data: {"type":"message_start","message":{"id":"msg_rsn_1","type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":56,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`, modelJSON),
+			"",
+			"event: content_block_start",
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+			"",
+			"event: content_block_delta",
+			fmt.Sprintf(`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":%s}}`, thoughtQ),
+			"",
+		}
+		if !isPassback {
+			lines = append(lines,
+				"event: content_block_delta",
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqQBLabReasoningSig1"}}`,
+				"",
+			)
+		}
+		lines = append(lines,
+			"event: content_block_stop",
+			`data: {"type":"content_block_stop","index":0}`,
+			"",
+			"event: content_block_start",
+			fmt.Sprintf(`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":%q,"name":%s,"input":{}}}`, callID, nameJSON),
+			"",
+			"event: content_block_delta",
+			fmt.Sprintf(`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":%s}}`, argsQ),
+			"",
+			"event: content_block_stop",
+			`data: {"type":"content_block_stop","index":1}`,
+			"",
+			"event: message_delta",
+			`data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":22}}`,
+			"",
+			"event: message_stop",
+			`data: {"type":"message_stop"}`,
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	case protocol.ProtocolOpenAIResponses:
+		encToken := "gAAAA_lab_reason_1"
+		if provSpec.platform == capability.PlatformGrok {
+			encToken = "xai_lab_reason_1"
+		}
+		fcID := "fc_" + callID
+		return strings.Join([]string{
+			"event: response.created",
+			fmt.Sprintf(`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_rsn_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, modelJSON),
+			"",
+			"event: response.in_progress",
+			fmt.Sprintf(`data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_rsn_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, modelJSON),
+			"",
+			"event: response.output_item.added",
+			`data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_lab_1","type":"reasoning","summary":[]}}`,
+			"",
+			"event: response.reasoning_summary_part.added",
+			`data: {"type":"response.reasoning_summary_part.added","sequence_number":3,"item_id":"rs_lab_1","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":""}}`,
+			"",
+			"event: response.reasoning_summary_text.delta",
+			fmt.Sprintf(`data: {"type":"response.reasoning_summary_text.delta","sequence_number":4,"item_id":"rs_lab_1","output_index":0,"summary_index":0,"delta":%s}`, thoughtQ),
+			"",
+			"event: response.reasoning_summary_text.done",
+			fmt.Sprintf(`data: {"type":"response.reasoning_summary_text.done","sequence_number":5,"item_id":"rs_lab_1","output_index":0,"summary_index":0,"text":%s}`, thoughtQ),
+			"",
+			"event: response.reasoning_summary_part.done",
+			fmt.Sprintf(`data: {"type":"response.reasoning_summary_part.done","sequence_number":6,"item_id":"rs_lab_1","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":%s}}`, thoughtQ),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":7,"output_index":0,"item":{"id":"rs_lab_1","type":"reasoning","summary":[{"type":"summary_text","text":%s}],"encrypted_content":%q}}`, thoughtQ, encToken),
+			"",
+			"event: response.output_item.added",
+			fmt.Sprintf(`data: {"type":"response.output_item.added","sequence_number":8,"output_index":1,"item":{"id":%q,"type":"function_call","status":"in_progress","call_id":%q,"name":%s,"arguments":""}}`, fcID, callID, nameJSON),
+			"",
+			"event: response.function_call_arguments.delta",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.delta","sequence_number":9,"item_id":%q,"output_index":1,"delta":%s}`, fcID, argsQ),
+			"",
+			"event: response.function_call_arguments.done",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.done","sequence_number":10,"item_id":%q,"output_index":1,"arguments":%s}`, fcID, argsQ),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":11,"output_index":1,"item":{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}}`, fcID, callID, nameJSON, argsQ),
+			"",
+			"event: response.completed",
+			fmt.Sprintf(`data: {"type":"response.completed","sequence_number":12,"response":{"id":"resp_rsn_1","object":"response","created_at":1760000000,"status":"completed","model":%s,"output":[{"id":"rs_lab_1","type":"reasoning","summary":[{"type":"summary_text","text":%s}],"encrypted_content":%q},{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}],"usage":{"input_tokens":56,"output_tokens":22,"total_tokens":78,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":8}}}}`, modelJSON, thoughtQ, encToken, fcID, callID, nameJSON, argsQ),
+			"",
+			"",
+		}, "\n")
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		return strings.Join([]string{
+			fmt.Sprintf(`data: {"id":"chatcmpl_rsn_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":%s},"finish_reason":null}]}`, modelJSON, thoughtQ),
+			"",
+			fmt.Sprintf(`data: {"id":"chatcmpl_rsn_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":%q,"type":"function","function":{"name":%s,"arguments":%s}}]},"finish_reason":null}]}`, modelJSON, callID, nameJSON, argsQ),
+			"",
+			fmt.Sprintf(`data: {"id":"chatcmpl_rsn_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, modelJSON),
+			"",
+			fmt.Sprintf(`data: {"id":"chatcmpl_rsn_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[],"usage":{"prompt_tokens":56,"completion_tokens":22,"total_tokens":78,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":8}}}`, modelJSON),
+			"",
+			"data: [DONE]",
+			"",
+			"",
+		}, "\n")
+
+	default:
+		panic("unsupported upstream protocol: " + string(provSpec.upstreamProtocol))
+	}
+}
+
+// buildUpstreamCustomPatchSSE synthesizes a native custom_tool_call on OpenAI
+// Responses and a lowered {"input": patchText} function/tool_use call on Chat
+// and Messages upstreams so convert.raiseTools reconstructs apply_patch.
+// Unsupported upstream protocol identifiers panic immediately.
+func buildUpstreamCustomPatchSSE(upProto protocol.ProtocolID, upModel, callID, patchText string) string {
+	if upProto == protocol.ProtocolOpenAIResponses {
+		patchQ, _ := json.Marshal(patchText)
+		modelJSON, _ := json.Marshal(upModel)
+		itemID := "ctc_" + callID
+		return strings.Join([]string{
+			"event: response.created",
+			fmt.Sprintf(`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_patch_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, modelJSON),
+			"",
+			"event: response.in_progress",
+			fmt.Sprintf(`data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_patch_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, modelJSON),
+			"",
+			"event: response.output_item.added",
+			fmt.Sprintf(`data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":%q,"type":"custom_tool_call","status":"in_progress","call_id":%q,"name":"apply_patch","input":""}}`, itemID, callID),
+			"",
+			"event: response.custom_tool_call_input.delta",
+			fmt.Sprintf(`data: {"type":"response.custom_tool_call_input.delta","sequence_number":3,"item_id":%q,"output_index":0,"delta":%s}`, itemID, patchQ),
+			"",
+			"event: response.custom_tool_call_input.done",
+			fmt.Sprintf(`data: {"type":"response.custom_tool_call_input.done","sequence_number":4,"item_id":%q,"output_index":0,"input":%s}`, itemID, patchQ),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":%q,"type":"custom_tool_call","status":"completed","call_id":%q,"name":"apply_patch","input":%s}}`, itemID, callID, patchQ),
+			"",
+			"event: response.completed",
+			fmt.Sprintf(`data: {"type":"response.completed","sequence_number":6,"response":{"id":"resp_patch_1","object":"response","created_at":1760000000,"status":"completed","model":%s,"output":[{"id":%q,"type":"custom_tool_call","status":"completed","call_id":%q,"name":"apply_patch","input":%s}],"usage":{"input_tokens":48,"output_tokens":18,"total_tokens":66,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`, modelJSON, itemID, callID, patchQ),
+			"",
+			"",
+		}, "\n")
+	}
+
+	wrappedArgs, _ := json.Marshal(map[string]string{"input": patchText})
+	return buildUpstreamToolCallSSE(upProto, upModel, callID, "apply_patch", string(wrappedArgs))
+}
+
+// buildUpstreamFragmentedToolCallSSE splits argsJSON across numFragments SSE
+// delta frames to exercise multi-chunk large tool argument reassembly.
+// Unsupported upstream protocol identifiers panic immediately.
+func buildUpstreamFragmentedToolCallSSE(upProto protocol.ProtocolID, upModel, callID, toolName, argsJSON string, numFragments int) string {
+	fragments := splitStringEvenly(argsJSON, numFragments)
+	modelJSON, _ := json.Marshal(upModel)
+	nameJSON, _ := json.Marshal(toolName)
+	fullArgsQ, _ := json.Marshal(argsJSON)
+
+	switch upProto {
+	case protocol.ProtocolAnthropicMessages:
+		lines := []string{
+			"event: message_start",
+			fmt.Sprintf(`data: {"type":"message_start","message":{"id":"msg_frag_1","type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":64,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`, modelJSON),
+			"",
+			"event: content_block_start",
+			fmt.Sprintf(`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":%q,"name":%s,"input":{}}}`, callID, nameJSON),
+			"",
+		}
+		for _, frag := range fragments {
+			fragQ, _ := json.Marshal(frag)
+			lines = append(lines,
+				"event: content_block_delta",
+				fmt.Sprintf(`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%s}}`, fragQ),
+				"",
+			)
+		}
+		lines = append(lines,
+			"event: content_block_stop",
+			`data: {"type":"content_block_stop","index":0}`,
+			"",
+			"event: message_delta",
+			`data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":64}}`,
+			"",
+			"event: message_stop",
+			`data: {"type":"message_stop"}`,
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	case protocol.ProtocolOpenAIResponses:
+		itemID := "fc_" + callID
+		seq := 0
+		lines := []string{
+			"event: response.created",
+			fmt.Sprintf(`data: {"type":"response.created","sequence_number":%d,"response":{"id":"resp_frag_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, seq, modelJSON),
+			"",
+		}
+		seq++
+		lines = append(lines,
+			"event: response.in_progress",
+			fmt.Sprintf(`data: {"type":"response.in_progress","sequence_number":%d,"response":{"id":"resp_frag_1","object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, seq, modelJSON),
+			"",
+		)
+		seq++
+		lines = append(lines,
+			"event: response.output_item.added",
+			fmt.Sprintf(`data: {"type":"response.output_item.added","sequence_number":%d,"output_index":0,"item":{"id":%q,"type":"function_call","status":"in_progress","call_id":%q,"name":%s,"arguments":""}}`, seq, itemID, callID, nameJSON),
+			"",
+		)
+		seq++
+		for _, frag := range fragments {
+			fragQ, _ := json.Marshal(frag)
+			lines = append(lines,
+				"event: response.function_call_arguments.delta",
+				fmt.Sprintf(`data: {"type":"response.function_call_arguments.delta","sequence_number":%d,"item_id":%q,"output_index":0,"delta":%s}`, seq, itemID, fragQ),
+				"",
+			)
+			seq++
+		}
+		lines = append(lines,
+			"event: response.function_call_arguments.done",
+			fmt.Sprintf(`data: {"type":"response.function_call_arguments.done","sequence_number":%d,"item_id":%q,"output_index":0,"arguments":%s}`, seq, itemID, fullArgsQ),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":%d,"output_index":0,"item":{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}}`, seq+1, itemID, callID, nameJSON, fullArgsQ),
+			"",
+			"event: response.completed",
+			fmt.Sprintf(`data: {"type":"response.completed","sequence_number":%d,"response":{"id":"resp_frag_1","object":"response","created_at":1760000000,"status":"completed","model":%s,"output":[{"id":%q,"type":"function_call","status":"completed","call_id":%q,"name":%s,"arguments":%s}],"usage":{"input_tokens":64,"output_tokens":64,"total_tokens":128,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`, seq+2, modelJSON, itemID, callID, nameJSON, fullArgsQ),
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		lines := []string{
+			fmt.Sprintf(`data: {"id":"chatcmpl_frag_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":%q,"type":"function","function":{"name":%s,"arguments":""}}]},"finish_reason":null}]}`, modelJSON, callID, nameJSON),
+			"",
+		}
+		for _, frag := range fragments {
+			fragQ, _ := json.Marshal(frag)
+			lines = append(lines,
+				fmt.Sprintf(`data: {"id":"chatcmpl_frag_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":%s}}]},"finish_reason":null}]}`, modelJSON, fragQ),
+				"",
+			)
+		}
+		lines = append(lines,
+			fmt.Sprintf(`data: {"id":"chatcmpl_frag_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, modelJSON),
+			"",
+			fmt.Sprintf(`data: {"id":"chatcmpl_frag_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[],"usage":{"prompt_tokens":64,"completion_tokens":64,"total_tokens":128,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`, modelJSON),
+			"",
+			"data: [DONE]",
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	default:
+		panic("unsupported upstream protocol: " + string(upProto))
+	}
+}
+
+// buildUpstreamFragmentedTextSSE emits chunks as individual streaming text delta
+// frames in upProto's native wire format. Unsupported upstream protocol
+// identifiers panic immediately.
+func buildUpstreamFragmentedTextSSE(upProto protocol.ProtocolID, upModel, idSuffix string, chunks []string) string {
+	fullText := strings.Join(chunks, "")
+	fullQ, _ := json.Marshal(fullText)
+	modelJSON, _ := json.Marshal(upModel)
+
+	switch upProto {
+	case protocol.ProtocolAnthropicMessages:
+		lines := []string{
+			"event: message_start",
+			fmt.Sprintf(`data: {"type":"message_start","message":{"id":"msg_%s","type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":80,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`, idSuffix, modelJSON),
+			"",
+			"event: content_block_start",
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			"",
+		}
+		for _, ch := range chunks {
+			chQ, _ := json.Marshal(ch)
+			lines = append(lines,
+				"event: content_block_delta",
+				fmt.Sprintf(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%s}}`, chQ),
+				"",
+			)
+		}
+		lines = append(lines,
+			"event: content_block_stop",
+			`data: {"type":"content_block_stop","index":0}`,
+			"",
+			"event: message_delta",
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":128}}`,
+			"",
+			"event: message_stop",
+			`data: {"type":"message_stop"}`,
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	case protocol.ProtocolOpenAIResponses:
+		msgID := "msg_" + idSuffix
+		respID := "resp_" + idSuffix
+		seq := 0
+		lines := []string{
+			"event: response.created",
+			fmt.Sprintf(`data: {"type":"response.created","sequence_number":%d,"response":{"id":%q,"object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, seq, respID, modelJSON),
+			"",
+			"event: response.in_progress",
+			fmt.Sprintf(`data: {"type":"response.in_progress","sequence_number":%d,"response":{"id":%q,"object":"response","created_at":1760000000,"status":"in_progress","model":%s,"output":[]}}`, seq+1, respID, modelJSON),
+			"",
+			"event: response.output_item.added",
+			fmt.Sprintf(`data: {"type":"response.output_item.added","sequence_number":%d,"output_index":0,"item":{"id":%q,"type":"message","status":"in_progress","role":"assistant","content":[]}}`, seq+2, msgID),
+			"",
+			"event: response.content_part.added",
+			fmt.Sprintf(`data: {"type":"response.content_part.added","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":""}}`, seq+3, msgID),
+			"",
+		}
+		seq = 4
+		for _, ch := range chunks {
+			chQ, _ := json.Marshal(ch)
+			lines = append(lines,
+				"event: response.output_text.delta",
+				fmt.Sprintf(`data: {"type":"response.output_text.delta","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"delta":%s}`, seq, msgID, chQ),
+				"",
+			)
+			seq++
+		}
+		lines = append(lines,
+			"event: response.output_text.done",
+			fmt.Sprintf(`data: {"type":"response.output_text.done","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"text":%s}}`, seq, msgID, fullQ),
+			"",
+			"event: response.content_part.done",
+			fmt.Sprintf(`data: {"type":"response.content_part.done","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":%s}}}`, seq+1, msgID, fullQ),
+			"",
+			"event: response.output_item.done",
+			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":%d,"output_index":0,"item":{"id":%q,"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":%s}]}}`, seq+2, msgID, fullQ),
+			"",
+			"event: response.completed",
+			fmt.Sprintf(`data: {"type":"response.completed","sequence_number":%d,"response":{"id":%q,"object":"response","created_at":1760000000,"status":"completed","model":%s,"output":[{"id":%q,"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":%s}]}],"usage":{"input_tokens":80,"output_tokens":128,"total_tokens":208,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`, seq+3, respID, modelJSON, msgID, fullQ),
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		chatID := "chatcmpl_" + idSuffix
+		var lines []string
+		for i, ch := range chunks {
+			chQ, _ := json.Marshal(ch)
+			roleField := ""
+			if i == 0 {
+				roleField = `"role":"assistant",`
+			}
+			lines = append(lines,
+				fmt.Sprintf(`data: {"id":%q,"object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{%s"content":%s},"finish_reason":null}]}`, chatID, modelJSON, roleField, chQ),
+				"",
+			)
+		}
+		lines = append(lines,
+			fmt.Sprintf(`data: {"id":%q,"object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, chatID, modelJSON),
+			"",
+			fmt.Sprintf(`data: {"id":%q,"object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[],"usage":{"prompt_tokens":80,"completion_tokens":128,"total_tokens":208,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`, chatID, modelJSON),
+			"",
+			"data: [DONE]",
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
+	default:
+		panic("unsupported upstream protocol: " + string(upProto))
+	}
+}
+
+// splitStringEvenly partitions s into at most parts non-empty substrings along
+// ASCII byte boundaries when s is ASCII JSON. Non-positive or unit part counts
+// and single-byte inputs return a one-element slice containing s.
+func splitStringEvenly(s string, parts int) []string {
+	if parts <= 1 || len(s) <= 1 {
+		return []string{s}
+	}
+	step := max(len(s)/parts, 1)
+	var out []string
+	for offset := 0; offset < len(s); offset += step {
+		if len(out) == parts-1 || offset+step >= len(s) {
+			out = append(out, s[offset:])
+			break
+		}
+		out = append(out, s[offset:offset+step])
+	}
+	return out
 }
