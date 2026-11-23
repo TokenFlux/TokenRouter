@@ -52,7 +52,8 @@ type ConvertedAnthropicPorts interface {
 	// capability snapshot for this attempt.
 	Profile() MessagesProfile
 	// BillingModel resolves the effective billing model from caller model and
-	// fallback. Non-empty fallback values take precedence when model mapping applies.
+	// fallback. Non-empty fallback values take precedence when group or key model
+	// mapping applies, whereas empty fallbacks retain the caller's model name.
 	BillingModel(model, fallback string) string
 	// UpstreamModel normalizes the billing model into the wire model sent upstream.
 	UpstreamModel(model string) string
@@ -60,7 +61,7 @@ type ConvertedAnthropicPorts interface {
 	// raw client bytes and returns the target convert.Dialect plus passback mode.
 	// Attribute lookup errors stop execution before request conversion begins.
 	ResolveAnthropicDialect(ctx context.Context, model string, body []byte) (convert.Dialect, bool, error)
-	// ConversionRuntime returns the clock and ID generator passed to convert.NewExchange.
+	// ConversionRuntime returns the wall-clock and cryptographic ID runtime passed to convert.NewExchange.
 	ConversionRuntime() convert.Runtime
 	// SourceError writes a client-protocol rejection, promoting to an untimed
 	// terminal SSE error when CommittedSSE is already true on the active stream.
@@ -72,9 +73,13 @@ type ConvertedAnthropicPorts interface {
 	// to converted Anthropic Messages bytes before cache breakpoint limiting.
 	// Ineligible API-key routes return the supplied body slice unchanged.
 	Mimic(ctx context.Context, body []byte, system json.RawMessage, model string) []byte
-	// FilterSearch removes incompatible web-search history blocks for the target model.
+	// FilterSearch removes incompatible web-search history blocks for the target
+	// model before cache-control limiting runs. Models supporting web-search
+	// history return the supplied body slice unchanged.
 	FilterSearch(body []byte, model string) []byte
-	// CacheLimit enforces Anthropic cache-control validity and breakpoint limits.
+	// CacheLimit enforces Anthropic cache-control structural validity and total
+	// breakpoint limits after Mimic and FilterSearch run. Payloads already within
+	// the breakpoint cap return unchanged before PrepareModel executes.
 	CacheLimit(body []byte) []byte
 	// PrepareModel applies selected-model attribute parameters to prepared
 	// Anthropic Messages request bytes before 1h cache TTL injection. Returned
@@ -85,12 +90,14 @@ type ConvertedAnthropicPorts interface {
 	// Ineligible targets return body unchanged.
 	CacheTTL(ctx context.Context, body []byte, model string) []byte
 	// ProtocolAPIKey returns the configured Anthropic-compatible API credential
-	// for this attempt. Empty strings abort forwarding before network dispatch.
+	// for this attempt. Blank credentials abort ForwardConvertedAnthropic before
+	// TargetURL validation or outbound network dispatch begins.
 	ProtocolAPIKey() string
-	// TargetURL resolves and validates the provider's Anthropic Messages URL.
-	// Validation failures abort the attempt before building the HTTP request.
+	// TargetURL resolves and URL-policy validates the provider's Anthropic
+	// Messages endpoint URL. Validation errors abort the attempt before transport
+	// setup or HTTP request construction runs.
 	TargetURL() (string, error)
-	// PrepareTransport resolves provider proxy settings prior to request dispatch.
+	// PrepareTransport resolves provider proxy configuration on the attempt state before request dispatch.
 	PrepareTransport()
 	// StreamContext detaches client cancellation for streaming upstream requests
 	// and returns its release callback invoked right after request construction.
@@ -100,8 +107,9 @@ type ConvertedAnthropicPorts interface {
 	// returns its adopted sanitized wire body bytes alongside the request.
 	// Construction errors stop forwarding before SendNative is called.
 	BuildConvertedNative(ctx context.Context, body []byte, key, url string) (*http.Request, []byte, error)
-	// SendNative dispatches req through the selected provider transport and proxy.
-	// Callers close the returned response body after reading or error handling ends.
+	// SendNative dispatches req through the selected provider transport and proxy
+	// pool. Transport errors return nil or closed bodies, while callers close the
+	// returned response body after successful reading or HTTP error handling ends.
 	SendNative(req *http.Request) (*http.Response, error)
 	// TransportErrorNative classifies network transport failures into cancellation
 	// or sanitized provider failover errors for outer retry handling.
@@ -120,14 +128,19 @@ type ConvertedAnthropicPorts interface {
 	// a non-nil failover error when outer provider switching is permitted. Nil
 	// returns proceed to final client error presentation.
 	FailoverHTTP(ctx context.Context, resp *http.Response, body []byte, msg, model string) error
-	// MapStatus maps upstream >= 500 statuses to 502 for client error presentation.
+	// MapStatus maps upstream HTTP statuses >= 500 to 502 while preserving 4xx statuses for client error output.
 	MapStatus(status int) int
-	// ResponsesEffort extracts normalized OpenAI Responses effort from client bytes.
+	// ResponsesEffort extracts normalized OpenAI Responses reasoning effort from
+	// client bytes for the first recognized model candidate. Absent or disabled
+	// effort controls return nil.
 	ResponsesEffort(body []byte, models ...string) *string
-	// ChatEffort extracts normalized OpenAI Chat effort from client bytes.
+	// ChatEffort extracts normalized OpenAI Chat Completions reasoning effort
+	// from client bytes for the first recognized model candidate. Absent effort
+	// fields return nil.
 	ChatEffort(body []byte, models ...string) *string
-	// ThinkingFallback derives display effort when thinking is enabled without an
-	// explicit recorded effort observation. Present pointers remain unchanged.
+	// ThinkingFallback derives display effort when model thinking is enabled on
+	// body without an explicit recorded effort observation. Non-nil effort
+	// pointers return unchanged, and disabled thinking leaves nil pointers nil.
 	ThinkingFallback(effort *string, body []byte, model string) *string
 	// Sink returns the synchronous OutputSink backing NewDeferredOutputContext on this attempt.
 	Sink() upstream.OutputSink

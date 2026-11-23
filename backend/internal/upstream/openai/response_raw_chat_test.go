@@ -537,9 +537,10 @@ func TestReadRawChatConvertedStreaming_MidstreamCyberPolicyPreservesResponsesGra
 }
 
 // TestReadRawChatConverted_RejectsCollidingUsageEnvelopeAndPreservesHeaderChunks
-// checks that ordinary Chat chunks carrying SSE event headers stay untouched
-// without injecting a top-level "type" member, and that chunks carrying
-// colliding "Usage" and "usage" keys are rejected from billing accumulation.
+// feeds ordinary Chat chunks carrying SSE event headers alongside chunks with
+// colliding "Usage" and "usage" keys into the converted raw Chat readers.
+// Event-headed Chat chunks must avoid synthetic top-level "type" injection, and
+// colliding usage envelopes must be rejected from billing accumulation.
 func TestReadRawChatConverted_RejectsCollidingUsageEnvelopeAndPreservesHeaderChunks(t *testing.T) {
 	rawChunk := []byte(`{"id":"chatcmpl_h1","object":"chat.completion.chunk","created":1760000800,"model":"gpt-4o","service_tier":"flex","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
 	patched, _ := backfillHeaderOnlyChatErrorPayload("chat.completion.chunk", rawChunk, inspectRawChatPayload(rawChunk))

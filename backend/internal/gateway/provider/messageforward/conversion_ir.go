@@ -377,8 +377,8 @@ func (a *convertedAttempt) Send(ctx context.Context) (forwardcore.Response, erro
 		tlsProfile,
 	)
 	if err != nil {
-		// Close any open response body returned alongside a transport error before
-		// delegating failure classification.
+		// Close any non-nil response body returned alongside a transport error before
+		// delegating failure classification so failed attempts never leak open sockets.
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}

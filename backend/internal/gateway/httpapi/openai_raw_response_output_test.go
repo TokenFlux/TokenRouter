@@ -173,9 +173,10 @@ func TestOpenAITextExecutor_ViaRawChat_IRConversionEndToEnd(t *testing.T) {
 }
 
 // TestConvertedRawOptions_EvaluatesStreamHealthOnceAndSuppressesDefault429
-// verifies that ReadRawChatConvertedStreaming with ConvertedRawOptions applies
-// provider health policy once per stream error across both outputStarted=false
-// (non-failover) and outputStarted=true paths without triggering default 429 cooldowns.
+// feeds Chat SSE error frames through ReadRawChatConvertedStreaming with
+// ConvertedRawOptions across both pre-output and post-output paths. Provider
+// health policy must evaluate at most once per stream error while suppressing
+// unconfigured default 429 rate-limit cooldowns.
 func TestConvertedRawOptions_EvaluatesStreamHealthOnceAndSuppressesDefault429(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

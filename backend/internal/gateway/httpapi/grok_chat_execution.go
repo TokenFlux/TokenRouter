@@ -18,10 +18,10 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -29,7 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -90,7 +90,7 @@ func (s *GrokExecutor) ChatResponses(
 	promptCacheKey string,
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*protocolforward.OpenAIResult, bool, error) {
+) (*forward.OpenAIResult, bool, error) {
 	if s != nil && s.UseIRConversion {
 		return s.chatResponsesIR(ctx, c, provider, body, promptCacheKey, defaultMappedModel, tlsRouterMatch...)
 	}
@@ -118,7 +118,7 @@ func (s *GrokExecutor) ChatResponses(
 		return nil, false, nil
 	}
 
-	responsesReq, err := protocolbridge.ChatCompletionsToResponses(&chatReq, gatewayprovider.ModelConversionOptions(attributes.ForRequest(gatewayprovider.ModelRequestState(body))))
+	responsesReq, err := bridge.ChatCompletionsToResponses(&chatReq, gatewayprovider.ModelConversionOptions(attributes.ForRequest(gatewayprovider.ModelRequestState(body))))
 	if err != nil {
 		return nil, true, fmt.Errorf("convert grok chat completions to responses: %w", err)
 	}
@@ -184,7 +184,7 @@ func (s *GrokExecutor) ChatResponses(
 		proxyURL = provider.Record.Proxy.URL()
 	}
 
-	var result *protocolforward.OpenAIResult
+	var result *forward.OpenAIResult
 	var handleErr error
 	target := &grok.ResponsesTarget{
 		ProviderID:    provider.Record.ID,
@@ -233,7 +233,7 @@ func (s *GrokExecutor) ChatResponses(
 				}
 				if kind == "failover" {
 					retryable, retryDelay, retryDeadline, retryMax := gatewayprovider.GrokSameProviderRetryMetadata(provider, resp.StatusCode, respBody)
-					return true, &protocolforward.UpstreamFailoverError{
+					return true, &forward.UpstreamFailoverError{
 						StatusCode:                resp.StatusCode,
 						ResponseBody:              respBody,
 						ResponseHeaders:           resp.Header.Clone(),
@@ -319,7 +319,7 @@ func (s *GrokExecutor) chatResponsesIR(
 	promptCacheKey string,
 	defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*protocolforward.OpenAIResult, bool, error) {
+) (*forward.OpenAIResult, bool, error) {
 	startTime := time.Now()
 
 	clientInfo, parseErr := inspectGrokChatClientBody(body)
@@ -394,7 +394,7 @@ func (s *GrokExecutor) chatResponsesIR(
 
 	var deleteFields []string
 	if isResponsesShape {
-		deleteFields = openaiexecution.CursorResponsesUnsupportedFields
+		deleteFields = openaiforward.CursorResponsesUnsupportedFields
 	}
 	injectInstructions := ""
 	if !isResponsesShape {
@@ -466,7 +466,7 @@ func (s *GrokExecutor) chatResponsesIR(
 	}
 
 	effectiveBody := responsesBody
-	var result *protocolforward.OpenAIResult
+	var result *forward.OpenAIResult
 	health := s.grokHealth()
 	target := &grok.ResponsesTarget{
 		ProviderID:    providerID,
@@ -581,7 +581,7 @@ func (s *GrokExecutor) chatResponsesIR(
 	// rejected the response mid-stream or inside an HTTP 200 failure frame.
 	if GetOpsCyberPolicy(c) != nil {
 		if err == nil {
-			err = protocolforward.ErrCyberPolicyForwarded
+			err = forward.ErrCyberPolicyForwarded
 		}
 		return nil, true, err
 	}
@@ -633,12 +633,14 @@ func (s *GrokExecutor) grokHealth() *provideradapter.GrokHealth {
 }
 
 // handleConvertedChatHTTPError classifies an upstream HTTP >= 400 response for
-// chatResponsesIR while evaluating Grok provider health at most once. Request-
-// scoped cyber, content-policy, invalid-parameter, and oversize rejections write
-// Chat errors directly without penalizing provider health. Remaining statuses
-// evaluate ApplyGrokExecutionHealth once before returning an UpstreamFailoverError
-// or writing the final Chat error envelope, avoiding legacy CompatError's
-// duplicate health and OpsUpstreamError writes.
+// chatResponsesIR and applies Grok provider health policy at most once per
+// attempt. Request-scoped cyber-policy, content-policy, invalid-parameter, and
+// oversize rejections write terminal Chat errors directly without penalizing
+// provider health or scheduling cooldowns.
+//
+// Remaining upstream statuses evaluate ApplyGrokExecutionHealth once, append a
+// single OpsUpstreamErrorEvent, and either return an UpstreamFailoverError for
+// outer provider switching or present a mapped Chat JSON error envelope.
 func (s *GrokExecutor) handleConvertedChatHTTPError(
 	ctx context.Context,
 	c *gin.Context,
@@ -672,7 +674,8 @@ func (s *GrokExecutor) handleConvertedChatHTTPError(
 		return fmt.Errorf("openai cyber_policy: %s", cyberMsg)
 	}
 
-	// Grok content-policy refusals belong to the prompt rather than the provider.
+	// Grok content-policy refusals belong to the caller's prompt rather than the
+	// account, so rewrite status to 403 and skip provider health penalties.
 	if grok.IsGrokContentPolicyRejection(resp.StatusCode, respBody) {
 		clientMsg := gatewayprovider.GrokContentPolicyClientMessage(respBody)
 		SetOpsUpstreamError(c, resp.StatusCode, clientMsg, logredact.TruncateUTF8(string(respBody), 2048))
@@ -691,6 +694,8 @@ func (s *GrokExecutor) handleConvertedChatHTTPError(
 		if maxBytes <= 0 {
 			maxBytes = 2048
 		}
+		// Bound optional Ops diagnostic body detail on a UTF-8 character boundary
+		// while retaining the full redacted respBody for error classification below.
 		upstreamDetail = logredact.TruncateUTF8(string(respBody), maxBytes)
 	}
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
@@ -703,6 +708,8 @@ func (s *GrokExecutor) handleConvertedChatHTTPError(
 		providerName = provider.Record.Name
 	}
 
+	// Client parameter rejections other than Grok decoder-compatibility failures
+	// return HTTP 400 directly so malformed caller inputs never penalize accounts.
 	if !grok.IsGrokDecoderCompatibilityError(resp.StatusCode, respBody) &&
 		openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
@@ -718,6 +725,8 @@ func (s *GrokExecutor) handleConvertedChatHTTPError(
 		WriteForwardChatErrorBody(c, http.StatusBadRequest, respBody)
 		return fmt.Errorf("upstream invalid request: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
+	// Oversized request rejections originate from the client payload and return
+	// immediately without marking the selected Grok provider unhealthy.
 	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, respBody) {
 		WriteForwardChatErrorBody(c, resp.StatusCode, respBody)
 		return fmt.Errorf("upstream request body too large: %d message=%s", resp.StatusCode, upstreamMsg)
@@ -760,7 +769,7 @@ func (s *GrokExecutor) handleConvertedChatHTTPError(
 
 	if kind == "failover" {
 		retryable, retryDelay, retryDeadline, retryMax := gatewayprovider.GrokSameProviderRetryMetadata(provider, resp.StatusCode, respBody)
-		return &protocolforward.UpstreamFailoverError{
+		return &forward.UpstreamFailoverError{
 			StatusCode:                resp.StatusCode,
 			ResponseBody:              respBody,
 			ResponseHeaders:           resp.Header.Clone(),

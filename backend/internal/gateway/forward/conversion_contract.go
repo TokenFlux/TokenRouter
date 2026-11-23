@@ -136,7 +136,7 @@ type ConvertedMessagesPorts interface {
 	Mimic(context.Context, []byte, json.RawMessage, string) []byte
 	// CacheLimit enforces Anthropic total cache-control breakpoint limits after
 	// optional OAuth mimicry and before Build injects one-hour cache lifetimes.
-	// Returned bytes feed Build directly.
+	// In-limit payloads return unchanged, and returned bytes feed Build directly.
 	CacheLimit([]byte) []byte
 	// Credential resolves and stores provider authentication (OAuth, Setup Token,
 	// API Key, Vertex token, or Bedrock SigV4/API-key credentials) before Build.

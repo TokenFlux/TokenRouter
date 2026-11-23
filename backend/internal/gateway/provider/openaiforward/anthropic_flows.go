@@ -18,19 +18,20 @@ import (
 )
 
 // anthropic_flows.go forwards Messages requests and converts OpenAI requests
-// through Anthropic endpoints.
-// Native Anthropic targets can serve Messages clients directly or convert
-// Responses and Chat requests through Messages. Direct Messages retains the
-// client stream choice, while both OpenAI conversion routes request an upstream
-// stream and choose buffered or streaming conversion from the saved client
-// preference.
+// through compatible Anthropic endpoints.
+// Native Anthropic targets serve Messages clients directly or convert Responses
+// and Chat requests into Messages exchanges. Direct Messages retains the client
+// stream choice and unpacks or strips trc1 continuity envelopes when the port
+// adapter implements NativeMessagesReplayPreparer, whereas enabled
+// ConvertedAnthropicCarrier ports route both OpenAI conversion entries through
+// ForwardConvertedAnthropic.
 //
-// Billing and vendor models are kept separate from the client response
-// identity. Responses tool lowering retains a restoration mapping until output
-// conversion, while Chat passes through an intermediate Responses request. The
-// selected attempt owns response cleanup and performs provider failure
-// classification before client error presentation; conversion readers retain
-// observed usage and the vendor-declared model in their result.
+// Billing and vendor models stay separate from the client response identity.
+// When UseIRConversion is disabled, legacy Responses tool lowering retains a
+// restoration mapping until output conversion while Chat passes through an
+// intermediate Responses request. Each attempt closes its upstream response
+// body and evaluates provider failover before client error presentation;
+// readers retain observed usage and the vendor-declared model on their result.
 
 // NativeAnthropicKind values select the client error writer and output conversion
 // used by adapters sharing one selected native Anthropic provider attempt.
@@ -44,13 +45,15 @@ const (
 type NativeAnthropicKind uint8
 
 // ForwardNativeMessages executes a direct Messages attempt against the selected
-// Anthropic-compatible endpoint. A nonblank model and protocol credential are
-// required, model attributes are applied before text and search-history
-// cleanup, and the client stream choice selects native output reading. The
-// runner closes the successful response after output or error presentation.
-// Output effort observed after model preparation is retained separately from
-// its thinking-derived display value, and reader observations can accompany a
-// failure.
+// Anthropic-compatible endpoint. Nonblank model and protocol credentials are
+// required; optional NativeMessagesReplayPreparer carrier rewriting runs ahead
+// of model-attribute preparation, empty-text stripping, search-history cleanup,
+// and 1h cache TTL injection, and the client stream flag selects native reading.
+//
+// The runner closes the upstream response body after output or error handling.
+// Output effort observed after model preparation is recorded on
+// RequestedReasoningEffort separately from its thinking-derived display
+// fallback, and partial reader observations can accompany a stream error.
 func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*Result, error) {
 	profile := p.Profile()
 	startTime := time.Now()
@@ -145,6 +148,8 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 
 	if clientStream {
 		result, err := NativeAnthropicStreaming(ctx, resp, upstream.NewDeferredOutputContext(p.Sink()), p.DirectOptions(), originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+		// Retain post-preparation output_config.effort separately from thinking-derived
+		// display fallback so billing attribution sees only explicit request effort.
 		if result != nil {
 			result.RequestedReasoningEffort = requestedReasoningEffort
 		}
@@ -157,16 +162,18 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 	return result, err
 }
 
-// ForwardNativeResponses converts Responses input for a native Anthropic
-// exchange and restores Responses output. Client tools are lowered before typed
-// conversion and their mapping stays with the output reader so tool identities
-// can be reconstructed. A nonblank model and protocol key are required.
+// ForwardNativeResponses converts Responses input for a compatible Anthropic
+// exchange and restores Responses output, delegating directly to
+// ForwardConvertedAnthropic when p supplies enabled ConvertedAnthropicCarrier
+// ports. On the legacy path, client tools are lowered before typed conversion
+// and their mapping stays with the output reader for identity reconstruction;
+// a nonblank model and protocol key are required.
 //
-// The vendor exchange always requests a stream, while the saved client
+// The vendor exchange always requests a stream while the saved client
 // preference selects streaming output or buffered reconstruction. Empty text,
-// search history, and cache breakpoints are filtered before construction. The
-// runner owns response closure and returns failover guidance before protocol
-// error output when health handling requests it.
+// search history, and cache breakpoints are filtered before construction, and
+// the runner closes the response body while evaluating failover before mapped
+// client error output.
 func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*Result, error) {
 	if carrier, ok := p.(ConvertedAnthropicCarrier); ok {
 		if irPorts, enabled := carrier.IRConvertedAnthropicPorts(); enabled {
@@ -268,6 +275,8 @@ func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel
 		if foErr := p.FailoverHTTP(ctx, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
 			return nil, foErr
 		}
+		// Map upstream 5xx statuses to 502 for final client error output after
+		// health and failover policies have inspected the original status code.
 		p.Error(p.MapStatus(resp.StatusCode), "server_error", upstreamMsg)
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 	}
@@ -278,16 +287,17 @@ func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel
 	return ResponsesFromAnthropicBuffered(resp, upstream.NewDeferredOutputContext(p.Sink()), p.OutputOptions(), originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
 }
 
-// ForwardNativeChat converts Chat through Responses into a native Anthropic
-// request and restores Chat output. It saves the caller model, stream choice,
-// and optional usage request before mapping billing and vendor identities. A
-// nonblank model and protocol key are required before exchange.
+// ForwardNativeChat converts Chat Completions input into a compatible Anthropic
+// exchange and restores Chat output, delegating directly to
+// ForwardConvertedAnthropic when p supplies enabled ConvertedAnthropicCarrier
+// ports. On the legacy path, it saves caller model, stream mode, and optional
+// usage flags before two-hop Responses-to-Anthropic conversion; a nonblank
+// model and protocol key are required.
 //
 // The vendor request always streams so either client mode can be produced by
-// the corresponding conversion reader. Request cleanup removes empty text,
-// search-history incompatibilities, and excess cache breakpoints before
-// construction. The runner closes the response after reading and returns
-// converted observations beside any reader error, leaving completion
+// the corresponding conversion reader after empty-text, search-history, and
+// cache-breakpoint cleanup. The runner closes the response after reading and
+// returns converted observations beside any reader error, leaving completion
 // eligibility to its caller.
 func ForwardNativeChat(ctx context.Context, body []byte, defaultMappedModel string, p NativeAnthropicPorts) (*Result, error) {
 	if carrier, ok := p.(ConvertedAnthropicCarrier); ok {
