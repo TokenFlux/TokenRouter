@@ -244,7 +244,11 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 			},
 		}
 		coords := newSourceCoords(turn2Req)
-		_, recalled := openCarriers(turn2Req, coords, mem)
+		_, recalled := openCarriers(turn2Req, coords, Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+		}, mem)
 		require.NotNil(t, turn2Req.Messages[1].Parts[0].Call.Token)
 		require.True(t, turn2Req.Messages[1].Parts[1].Call.Unsigned)
 

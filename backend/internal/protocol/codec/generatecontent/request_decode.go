@@ -95,7 +95,6 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 
 	req := &ir.Request{
-		Model:           raw.Model,
 		System:          sysParts,
 		Messages:        msgs,
 		Tools:           tools,
@@ -589,11 +588,18 @@ func normalizeInboundCallArgs(rawArgs jsontext.Value) (string, error) {
 }
 
 // deriveNamelessCallID computes a deterministic gemcall_ identifier from the
-// 1-based model step ordinal, 0-based call ordinal, function name, and compacted
-// JSON arguments. Matching ordinals and arguments reproduce the exact CallID on
-// re-decoding so Law Q2 holds without writing synthetic IDs onto wire JSON.
+// 1-based model step ordinal, 0-based call ordinal, function name, and
+// key-sorted canonical JSON arguments. Canonicalizing object member order keeps
+// derived IDs invariant to wire map serialization order while preserving Law Q2.
 func deriveNamelessCallID(stepOrd, callOrd int, name, canonicalArgs string) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "call:%d:%d:%s:%s", stepOrd, callOrd, name, canonicalArgs))
+	normArgs := canonicalArgs
+	var obj map[string]jsontext.Value
+	if unmarshalJSONObject([]byte(canonicalArgs), &obj) == nil {
+		if det, err := marshalDeterministic(obj); err == nil {
+			normArgs = string(det)
+		}
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "call:%d:%d:%s:%s", stepOrd, callOrd, name, normArgs))
 	return namelessCallIDPrefix + hex.EncodeToString(sum[:6])
 }
 
@@ -682,8 +688,9 @@ func decodeFunctionResponsePart(
 // unwrapFunctionResponseObject extracts ToolResult.Content parts and IsError
 // status from a validated functionResponse.response JSON object. Single-key
 // {"error":"<string>"} (or {"error":"<string>","is_error":true}) envelopes return
-// IsError=true text and {"result":"<string>"} wrappers return IsError=false text,
-// whereas structured multi-key objects remain intact as compacted JSON text.
+// IsError=true text and {"content":"<string>"} or {"result":"<string>"} wrappers
+// return IsError=false text, whereas structured multi-key objects remain intact
+// as compacted JSON text.
 func unwrapFunctionResponseObject(trimmed []byte, compacted string) ([]ir.Part, bool) {
 	var rawMap map[string]jsontext.Value
 	if unmarshalJSONObject(trimmed, &rawMap) == nil {
@@ -693,9 +700,11 @@ func unwrapFunctionResponseObject(trimmed []byte, compacted string) ([]ir.Part, 
 					return singleTextSlice(errText), true
 				}
 			}
-			if rawRes, ok := rawMap["result"]; ok {
-				if resText, isStr := tryDecodeJSONString(rawRes); isStr {
-					return singleTextSlice(resText), false
+			for _, wrapKey := range []string{"content", "result"} {
+				if rawVal, ok := rawMap[wrapKey]; ok {
+					if valText, isStr := tryDecodeJSONString(rawVal); isStr {
+						return singleTextSlice(valText), false
+					}
 				}
 			}
 		} else if len(rawMap) == 2 {

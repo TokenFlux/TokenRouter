@@ -15,104 +15,174 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// stage1Routes enumerates all six directed cross-protocol routes among
-// Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions.
-var stage1Routes = []routeSpec{
-	{
-		slug: "messages_to_responses",
-		route: Route{
-			Client:   protocol.ProtocolAnthropicMessages,
-			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect: Dialect{
-				Name:         "openai",
-				ProviderID:   101,
-				Tools:        ToolSupportAllResponses,
-				ReplayScheme: ir.SchemeOpenAI,
+// geminiPlaceholderSignature is the compatibility thoughtSignature marker used
+// on Gemini routes when historical functionCall parts carry no cached signature.
+const geminiPlaceholderSignature = "skip_thought_signature_validator"
+
+var (
+	// stage1Routes enumerates all six directed cross-protocol routes among
+	// Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions.
+	stage1Routes = []routeSpec{
+		{
+			slug: "messages_to_responses",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Name:         "openai",
+					ProviderID:   101,
+					Tools:        ToolSupportAllResponses,
+					ReplayScheme: ir.SchemeOpenAI,
+				},
+			},
+			clientMdl:  "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{},
+		},
+		{
+			slug: "messages_to_chat",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Dialect: Dialect{
+					Name:             "deepseek",
+					Tools:            ToolSupportFunction,
+					ReasoningHistory: HistoryToolTurns,
+				},
+			},
+			clientMdl: "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"deepseek-thinking"},
 			},
 		},
-		clientMdl:  "claude-sonnet-4-5",
-		validation: testkit.RequestValidationOptions{},
-	},
-	{
-		slug: "messages_to_chat",
-		route: Route{
-			Client:   protocol.ProtocolAnthropicMessages,
-			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: Dialect{
-				Name:             "deepseek",
-				Tools:            ToolSupportFunction,
-				ReasoningHistory: HistoryToolTurns,
+		{
+			slug: "responses_to_messages",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Name:         "anthropic",
+					Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme: ir.SchemeAnthropic,
+				},
+			},
+			clientMdl: "gpt-5",
+			validation: testkit.RequestValidationOptions{
+				StrictTopLevel: true,
 			},
 		},
-		clientMdl: "claude-sonnet-4-5",
-		validation: testkit.RequestValidationOptions{
-			DialectRules: []string{"deepseek-thinking"},
-		},
-	},
-	{
-		slug: "responses_to_messages",
-		route: Route{
-			Client:   protocol.ProtocolOpenAIResponses,
-			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect: Dialect{
-				Name:         "anthropic",
-				Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
-				ReplayScheme: ir.SchemeAnthropic,
+		{
+			slug: "responses_to_chat",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Dialect: Dialect{
+					Name:             "deepseek",
+					Tools:            ToolSupportFunction,
+					ReasoningHistory: HistoryToolTurns,
+				},
+			},
+			clientMdl: "gpt-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"deepseek-thinking"},
 			},
 		},
-		clientMdl: "gpt-5",
-		validation: testkit.RequestValidationOptions{
-			StrictTopLevel: true,
+		{
+			slug: "chat_to_responses",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Name:         "openai",
+					ProviderID:   101,
+					Tools:        ToolSupportAllResponses,
+					ReplayScheme: ir.SchemeOpenAI,
+				},
+			},
+			clientMdl:  "gpt-4o",
+			validation: testkit.RequestValidationOptions{},
 		},
-	},
-	{
-		slug: "responses_to_chat",
-		route: Route{
-			Client:   protocol.ProtocolOpenAIResponses,
-			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: Dialect{
-				Name:             "deepseek",
-				Tools:            ToolSupportFunction,
-				ReasoningHistory: HistoryToolTurns,
+		{
+			slug: "chat_to_messages",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Name:         "anthropic",
+					Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme: ir.SchemeAnthropic,
+				},
+			},
+			clientMdl: "gpt-4o",
+			validation: testkit.RequestValidationOptions{
+				StrictTopLevel: true,
 			},
 		},
-		clientMdl: "gpt-5",
-		validation: testkit.RequestValidationOptions{
-			DialectRules: []string{"deepseek-thinking"},
-		},
-	},
-	{
-		slug: "chat_to_responses",
-		route: Route{
-			Client:   protocol.ProtocolOpenAIChatCompletions,
-			Upstream: protocol.ProtocolOpenAIResponses,
-			Dialect: Dialect{
-				Name:         "openai",
-				ProviderID:   101,
-				Tools:        ToolSupportAllResponses,
-				ReplayScheme: ir.SchemeOpenAI,
+	}
+
+	// stage3GeminiRoutes enumerates the three Stage 3 cross-protocol routes from
+	// Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions to Google
+	// Gemini GenerateContent.
+	stage3GeminiRoutes = []routeSpec{
+		{
+			slug: "messages_to_gemini",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "gemini",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme:     ir.SchemeGemini,
+					SchemaDialect:    SchemaGemini,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+			},
+			clientMdl: "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature"},
 			},
 		},
-		clientMdl:  "gpt-4o",
-		validation: testkit.RequestValidationOptions{},
-	},
-	{
-		slug: "chat_to_messages",
-		route: Route{
-			Client:   protocol.ProtocolOpenAIChatCompletions,
-			Upstream: protocol.ProtocolAnthropicMessages,
-			Dialect: Dialect{
-				Name:         "anthropic",
-				Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
-				ReplayScheme: ir.SchemeAnthropic,
+		{
+			slug: "responses_to_gemini",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "gemini",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme:     ir.SchemeGemini,
+					SchemaDialect:    SchemaGemini,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+			},
+			clientMdl: "gpt-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature"},
 			},
 		},
-		clientMdl: "gpt-4o",
-		validation: testkit.RequestValidationOptions{
-			StrictTopLevel: true,
+		{
+			slug: "chat_to_gemini",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "gemini",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme:     ir.SchemeGemini,
+					SchemaDialect:    SchemaGemini,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+			},
+			clientMdl: "gpt-4o",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature"},
+			},
 		},
-	},
-}
+	}
+
+	// activeConversionRoutes combines all Stage 1 text routes and Stage 3 Gemini
+	// routes for T3 and T4 conformance and multi-turn replay matrices.
+	activeConversionRoutes = append(append([]routeSpec(nil), stage1Routes...), stage3GeminiRoutes...)
+)
 
 // routeSpec pairs a stable route slug with its default Route and strict
 // validation options for Stage 1 T3 and T4 conversion law matrices.

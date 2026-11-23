@@ -260,7 +260,7 @@ func (x *Exchange) ensureUpstreamPrepared() {
 		coords := newSourceCoords(work)
 
 		var pipelineLosses []ir.Loss
-		carrierLosses, recalledSlots := openCarriers(work, coords, x.calls)
+		carrierLosses, recalledSlots := openCarriers(work, coords, x.route, x.calls)
 		pipelineLosses = append(pipelineLosses, carrierLosses...)
 
 		markerLosses := stripClientMarkers(work, coords, x.route)

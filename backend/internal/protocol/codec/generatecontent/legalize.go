@@ -601,10 +601,10 @@ func pairAndSerializeStages(
 						string(cand.args),
 					)
 					if redecodedID != cand.callID {
-						*losses = append(*losses,
-							ir.Loss{Kind: ir.LossIDRewritten, Path: cand.path + ".call_id"},
-							ir.Loss{Kind: ir.LossIDRewritten, Path: matchedSlot.partPath + ".call_id"},
-						)
+						*losses = append(*losses, ir.Loss{
+							Kind: ir.LossIDRewritten,
+							Path: cand.path + ".call_id",
+						})
 					}
 				}
 				survivingCallCount++
@@ -663,7 +663,7 @@ func pairAndSerializeStages(
 				}
 				runEnd++
 			}
-			userTurns, err := serializeToolResultRun(runSlots, maxNameBytes, invalidCallIDs, losses)
+			userTurns, err := serializeToolResultRun(runSlots, dialect, maxNameBytes, invalidCallIDs, losses)
 			if err != nil {
 				return nil, false, err
 			}
@@ -902,6 +902,7 @@ func encodeAssistantReasoningPart(
 // append after all functionResponse parts in the same user turn with LossMediaRelocated.
 func serializeToolResultRun(
 	slots []*trackedResultSlot,
+	dialect ir.Dialect,
 	maxNameBytes int,
 	invalidCallIDs map[string]bool,
 	losses *[]ir.Loss,
@@ -1011,7 +1012,7 @@ func serializeToolResultRun(
 			}
 		}
 
-		respObj, mediaParts, err := buildFunctionResponsePayload(slot.result, slot.partPath, losses)
+		respObj, mediaParts, err := buildFunctionResponsePayload(slot.result, dialect, slot.partPath, losses)
 		if err != nil {
 			return nil, err
 		}
@@ -1072,9 +1073,12 @@ func serializeToolResultRun(
 // functionResponse.response and extracts nested media parts for sibling
 // user-turn relocation with LossMediaRelocated. Non-error single-part JSON
 // objects pass through directly unless they match reserved wrapper keys,
-// whereas plain text and errors wrap inside {"result":...} or {"error":...}.
+// whereas plain text wraps inside {"content":...} on standard Gemini (matching
+// NativeConvertClaudeMessagesToGeminiContents) or {"result":...} under
+// SchemaAntigravity, and errors wrap inside {"error":...}.
 func buildFunctionResponsePayload(
 	res ir.ToolResult,
+	dialect ir.Dialect,
 	pPath string,
 	losses *[]ir.Loss,
 ) (jsontext.Value, []jsontext.Value, error) {
@@ -1124,13 +1128,17 @@ func buildFunctionResponsePayload(
 	}
 
 	// Preserve structured JSON object tool outputs directly unless they match the
-	// reserved single-key {"error":"..."} or {"result":"..."} envelopes.
+	// reserved single-key {"error":"..."}, {"content":"..."}, or {"result":"..."} envelopes.
 	trimmedJoined := strings.TrimSpace(joined)
 	if len(textPieces) == 1 && isValidSingleJSONObject([]byte(trimmedJoined)) && !isReservedResponseEnvelope([]byte(trimmedJoined)) {
 		return compactRawJSON(jsontext.Value(trimmedJoined)), relocatedMedia, nil
 	}
 
-	rawObj, err := marshalDeterministic(map[string]string{"result": joined})
+	wrapKey := "content"
+	if dialect.SchemaDialect == ir.SchemaAntigravity {
+		wrapKey = "result"
+	}
+	rawObj, err := marshalDeterministic(map[string]string{wrapKey: joined})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1138,21 +1146,20 @@ func buildFunctionResponsePayload(
 }
 
 // isReservedResponseEnvelope reports whether objBytes is a 1-key {"error":string},
-// 1-key {"result":string}, or 2-key {"error":string,"is_error":true} object that
-// unwrapFunctionResponseObject would unwrap on re-decoding.
+// 1-key {"content":string}, 1-key {"result":string}, or 2-key
+// {"error":string,"is_error":true} object that unwrapFunctionResponseObject
+// would unwrap on re-decoding.
 func isReservedResponseEnvelope(objBytes []byte) bool {
 	var m map[string]jsontext.Value
 	if unmarshalJSONObject(objBytes, &m) != nil {
 		return false
 	}
 	if len(m) == 1 {
-		if v, ok := m["error"]; ok {
-			_, isStr := tryDecodeJSONString(v)
-			return isStr
-		}
-		if v, ok := m["result"]; ok {
-			_, isStr := tryDecodeJSONString(v)
-			return isStr
+		for _, reserved := range []string{"error", "content", "result"} {
+			if v, ok := m[reserved]; ok {
+				_, isStr := tryDecodeJSONString(v)
+				return isStr
+			}
 		}
 	}
 	if len(m) == 2 {

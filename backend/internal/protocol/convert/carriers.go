@@ -74,20 +74,30 @@ func newStreamCarrierSealer(route Route, calls CallMemory, runtime Runtime) *str
 //
 // When CallMemory recalls an original UpstreamID that differs from the client's
 // CallID, correlated downstream ToolResult.CallID references rewrite in lockstep
-// and report LossIDRewritten against original source coordinates.
+// and report LossIDRewritten against original source coordinates. Cross-protocol
+// requests targeting standard Gemini omit client-originated wire call IDs unless
+// CallMemory recalls a non-empty Gemini UpstreamID for the active replay scheme,
+// matching Gemini's output-only FunctionCall.id contract and compatibility retries.
 func openCarriers(
 	req *ir.Request,
 	coords *sourceCoords,
+	route Route,
 	calls CallMemory,
 ) ([]ir.Loss, map[int]map[int]bool) {
 	if req == nil {
 		return nil, nil
 	}
 
+	crossGemini := route.Client != protocol.ProtocolGeminiGenerateContent &&
+		route.Upstream == protocol.ProtocolGeminiGenerateContent &&
+		route.Dialect.SchemaDialect != ir.SchemaAntigravity
+
 	var losses []ir.Loss
 	var recalledSlots map[int]map[int]bool
+	omitSeq := 0
 
 	for m := range req.Messages {
+		var seenOmittedInMsg map[string]string
 		for p := range req.Messages[m].Parts {
 			part := &req.Messages[m].Parts[p]
 			switch part.Kind {
@@ -101,23 +111,13 @@ func openCarriers(
 					continue
 				}
 				unpackCallCarrier(part.Call)
-				if calls == nil || part.Call.CallID == "" {
-					continue
+
+				var binding CallBinding
+				var recalled bool
+				if calls != nil && part.Call.CallID != "" {
+					binding, recalled = calls.Recall(part.Call.CallID)
 				}
-				binding, ok := calls.Recall(part.Call.CallID)
-				if !ok {
-					continue
-				}
-				if binding.UpstreamID != "" && binding.UpstreamID != part.Call.CallID {
-					oldID := part.Call.CallID
-					part.Call.CallID = binding.UpstreamID
-					rewriteCorrelatedResultCallID(req.Messages, m, p, oldID, binding.UpstreamID)
-					losses = append(losses, ir.Loss{
-						Kind: ir.LossIDRewritten,
-						Path: coords.origPartPath(m, p) + ".call_id",
-					})
-				}
-				if part.Call.Token == nil {
+				if recalled && part.Call.Token == nil {
 					if binding.Token != nil && binding.Token.Data != "" {
 						cp := *binding.Token
 						part.Call.Token = &cp
@@ -131,6 +131,54 @@ func openCarriers(
 					} else {
 						part.Call.Unsigned = true
 					}
+				}
+
+				if crossGemini {
+					// Preserve FunctionCall.id on cross-protocol Gemini requests only
+					// when CallMemory confirms a non-empty Gemini UpstreamID under an
+					// active Gemini replay scheme; otherwise tag with a gemcall_ sentinel
+					// so generatecontent omits client-invented wire IDs while keeping
+					// invocation-order pairing intact.
+					keepExplicitID := recalled &&
+						binding.UpstreamID != "" &&
+						schemeAndProviderMatch(ir.SchemeGemini, 0, route.Dialect)
+					if keepExplicitID {
+						if binding.UpstreamID != part.Call.CallID {
+							oldID := part.Call.CallID
+							part.Call.CallID = binding.UpstreamID
+							rewriteCorrelatedResultCallID(req.Messages, m, p, oldID, binding.UpstreamID)
+							losses = append(losses, ir.Loss{
+								Kind: ir.LossIDRewritten,
+								Path: coords.origPartPath(m, p) + ".call_id",
+							})
+						}
+					} else if !strings.HasPrefix(part.Call.CallID, "gemcall_") {
+						oldID := part.Call.CallID
+						placeholderID, dup := seenOmittedInMsg[oldID]
+						if !dup || oldID == "" {
+							omitSeq++
+							placeholderID = fmt.Sprintf("gemcall_client_%d", omitSeq)
+							if oldID != "" {
+								if seenOmittedInMsg == nil {
+									seenOmittedInMsg = make(map[string]string)
+								}
+								seenOmittedInMsg[oldID] = placeholderID
+								rewriteCorrelatedResultCallID(req.Messages, m+1, -1, oldID, placeholderID)
+							}
+						}
+						part.Call.CallID = placeholderID
+					}
+					continue
+				}
+
+				if recalled && binding.UpstreamID != "" && binding.UpstreamID != part.Call.CallID {
+					oldID := part.Call.CallID
+					part.Call.CallID = binding.UpstreamID
+					rewriteCorrelatedResultCallID(req.Messages, m, p, oldID, binding.UpstreamID)
+					losses = append(losses, ir.Loss{
+						Kind: ir.LossIDRewritten,
+						Path: coords.origPartPath(m, p) + ".call_id",
+					})
 				}
 			}
 		}

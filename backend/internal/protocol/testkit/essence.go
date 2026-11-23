@@ -35,6 +35,10 @@ const (
 	// relocatedToolMediaMarker matches the synthetic placeholder written onto Chat
 	// role="tool" messages when tool-result media moves to a following user message.
 	relocatedToolMediaMarker = "[Tool output media moved to the following user message]"
+
+	// geminiPlaceholderThoughtSignature matches the compatibility thoughtSignature
+	// injected onto unsigned cross-protocol Gemini functionCall parts when required.
+	geminiPlaceholderThoughtSignature = "skip_thought_signature_validator"
 )
 
 // lossDispatch maps each supported ir.LossKind constant to the phase-one
@@ -82,6 +86,7 @@ type trackedTool struct {
 	lowered            bool           // true when tool_lowered targeted this declaration
 	schemaApproximated bool           // true when schema_approximated targeted this declaration
 	strictNormalized   bool           // true when schema_approximated(strict) targeted this declaration
+	strictDropped      bool           // true when schema_approximated(strict_dropped) omitted Strict
 }
 
 // trackedDoc holds the fixed-index shadow tree mutated during phase-one loss recording.
@@ -413,7 +418,10 @@ func recordExtraDropped(doc *trackedDoc, loss ir.Loss) error {
 	}
 	if len(steps) == 1 && !steps[0].hasIndex {
 		switch steps[0].field {
-		case "tool_choice", "output", "reasoning", "metadata", "conversation":
+		case "tool_choice", "output", "reasoning", "metadata", "conversation", "service_tier":
+			if steps[0].field == "service_tier" {
+				doc.serviceTier = ""
+			}
 			doc.partialRootExtraDropped = true
 			return nil
 		}
@@ -782,9 +790,12 @@ func recordSchemaApproximated(doc *trackedDoc, loss ir.Loss) error {
 		if idx >= len(doc.tools) {
 			return fmt.Errorf("tools index %d out of range", idx)
 		}
-		if loss.Detail == "strict" {
+		switch loss.Detail {
+		case "strict":
 			doc.tools[idx].strictNormalized = true
-		} else {
+		case "strict_dropped":
+			doc.tools[idx].strictDropped = true
+		default:
 			doc.tools[idx].schemaApproximated = true
 		}
 		return nil
@@ -1156,6 +1167,17 @@ func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.
 					// onto tool descriptions when stripping unsupported validation keywords.
 					dst.Tools[sIdx].Description = t.Description
 				}
+			}
+			if st.strictDropped {
+				if hasDst {
+					if sIdx >= len(dst.Tools) {
+						return nil, fmt.Errorf("dst.Tools has %d items, want surviving tool at %d", len(dst.Tools), sIdx)
+					}
+					if dst.Tools[sIdx].Strict != nil {
+						return nil, fmt.Errorf("dst.Tools[%d].Strict = %v after strict_dropped; expected nil", sIdx, *dst.Tools[sIdx].Strict)
+					}
+				}
+				t.Strict = nil
 			}
 			if st.strictNormalized && hasDst {
 				if sIdx >= len(dst.Tools) {
@@ -1703,18 +1725,24 @@ func alignCarrierAndBareTokens(srcPart, dstPart *ir.EssencePart) {
 		}
 	}
 
-	if srcPart.Call != nil && dstPart.Call != nil &&
-		srcPart.Call.Token != nil && dstPart.Call.Token != nil {
-		sTok := srcPart.Call.Token
-		dTok := dstPart.Call.Token
-		if sTok.Data != "" && sTok.Data == dTok.Data {
-			switch {
-			case sTok.Scheme == "" && sTok.ProviderID == 0 && dTok.Scheme != "":
-				sTok.Scheme = dTok.Scheme
-				sTok.ProviderID = dTok.ProviderID
-			case dTok.Scheme == "" && dTok.ProviderID == 0 && sTok.Scheme != "":
-				dTok.Scheme = sTok.Scheme
-				dTok.ProviderID = sTok.ProviderID
+	if srcPart.Call != nil && dstPart.Call != nil {
+		if srcPart.Call.Token == nil && dstPart.Call.Token != nil &&
+			dstPart.Call.Token.Data == geminiPlaceholderThoughtSignature {
+			// Cross-protocol Gemini requests inject Dialect.PlaceholderToken onto
+			// step-initial unsigned calls that carried no source wire signature.
+			dstPart.Call.Token = nil
+		} else if srcPart.Call.Token != nil && dstPart.Call.Token != nil {
+			sTok := srcPart.Call.Token
+			dTok := dstPart.Call.Token
+			if sTok.Data != "" && sTok.Data == dTok.Data {
+				switch {
+				case sTok.Scheme == "" && sTok.ProviderID == 0 && dTok.Scheme != "":
+					sTok.Scheme = dTok.Scheme
+					sTok.ProviderID = dTok.ProviderID
+				case dTok.Scheme == "" && dTok.ProviderID == 0 && sTok.Scheme != "":
+					dTok.Scheme = sTok.Scheme
+					dTok.ProviderID = sTok.ProviderID
+				}
 			}
 		}
 	}

@@ -97,7 +97,6 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	delete(fccUnknown, "mode")
 
 	for _, modeledTop := range []string{
-		"model",
 		"systemInstruction",
 		"contents",
 		"tools",
@@ -158,7 +157,6 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 	}
 
 	out := wireOutRequest{
-		Model:             req.Model,
 		SystemInstruction: sysInstruction,
 		Contents:          legalized.contents,
 		Tools:             toolsOut,
@@ -387,6 +385,14 @@ func encodeSingleFunctionTool(
 			Kind:   ir.LossToolLowered,
 			Path:   tPath,
 			Detail: string(t.Kind),
+		})
+	} else if t.Strict != nil {
+		// Gemini FunctionDeclaration omits OpenAI/Anthropic strict flags, so record
+		// strict_dropped when a non-lowered function declaration carried Strict.
+		*losses = append(*losses, ir.Loss{
+			Kind:   ir.LossSchemaApproximated,
+			Path:   tPath,
+			Detail: "strict_dropped",
 		})
 	}
 

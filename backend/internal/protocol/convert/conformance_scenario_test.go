@@ -49,12 +49,12 @@ type chunkedReader struct {
 
 // TestNoDirectExtraMembersIndexingAndForbiddenLibs enforces section 3.4 rule 1
 // and section 3.12 across all handwritten production Go files in convert and
-// codec/{chat,messages,responses}. Production code must never index
-// Extra.Members by key or import gjson/sjson.
+// codec/{chat,messages,responses,generatecontent}. Production code must never
+// index Extra.Members by key or import gjson/sjson.
 func TestNoDirectExtraMembersIndexingAndForbiddenLibs(t *testing.T) {
 	sources, err := testkit.ReadGoProductionSources(".", "../codec")
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(sources), 40, "expected 13 convert + 27 codec production files")
+	require.GreaterOrEqual(t, len(sources), 50, "expected 13 convert + 37 codec production files")
 
 	for _, src := range sources {
 		text := string(src.Data)
@@ -69,15 +69,16 @@ func TestNoDirectExtraMembersIndexingAndForbiddenLibs(t *testing.T) {
 }
 
 // TestCorpusUnmodeledFieldCensusGolden walks every recorded client corpus
-// request for Messages, Responses, and Chat Completions and enumerates all JSON
-// paths landing in Extra, OpaqueItem, or Tool.Hosted. The sorted census report
-// must match testdata/golden/census/<protocol>.txt so newly unmodeled client
-// fields surface immediately during review.
+// request for Messages, Responses, Chat Completions, and Gemini GenerateContent
+// and enumerates all JSON paths landing in Extra, OpaqueItem, or Tool.Hosted.
+// The sorted census report must match testdata/golden/census/<protocol>.txt so
+// newly unmodeled client fields surface immediately during review.
 func TestCorpusUnmodeledFieldCensusGolden(t *testing.T) {
 	for _, proto := range []protocol.ProtocolID{
 		protocol.ProtocolAnthropicMessages,
 		protocol.ProtocolOpenAIResponses,
 		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolGeminiGenerateContent,
 	} {
 		t.Run(string(proto), func(t *testing.T) {
 			corpusReqs, err := testkit.CorpusRequests(proto)
@@ -141,11 +142,11 @@ func TestCorpusUnmodeledFieldCensusGolden(t *testing.T) {
 
 // TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens evaluates Laws Q3 (strict
 // target request validation), Q4 (Essence loss accounting), and Q5 (byte
-// determinism) across all six Stage 1 routes over every wire and corpus request
-// fixture, plus function-only Responses and passback Messages dialect variants.
-// Reported route loss inventories must also match testdata/golden/loss/*.json.
+// determinism) across all Stage 1 and Stage 3 Gemini routes over every wire and
+// corpus request fixture, plus restricted dialect variants. Reported route loss
+// inventories must also match testdata/golden/loss/*.json.
 func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
-	for _, spec := range stage1Routes {
+	for _, spec := range activeConversionRoutes {
 		t.Run(spec.slug, func(t *testing.T) {
 			reqs := allProtocolRequestFixtures(t, spec.route.Client)
 			var reqLossEntries []lossReportEntry
@@ -226,10 +227,11 @@ func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
 // (client stream grammar), S4 (response Essence loss accounting), S5 (arbitrary
 // SSE byte chunking and text delta split/merge invariance), S6 (Stream, Buffer,
 // and Response parity), S7 (truncation safety at every frame prefix), and S8
-// (disjoint client usage bucket projection) across all six Stage 1 routes.
-// Every wire and recorded upstream stream fixture must satisfy all applicable laws.
+// (disjoint client usage bucket projection) across all Stage 1 and Stage 3
+// Gemini routes. Every wire and recorded upstream stream fixture must satisfy
+// all applicable laws.
 func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
-	for _, spec := range stage1Routes {
+	for _, spec := range activeConversionRoutes {
 		t.Run(spec.slug, func(t *testing.T) {
 			wireStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
 			require.NoError(t, err)
@@ -321,8 +323,8 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 	}
 }
 
-// verifyDialectVariantsQ3Q4 checks function-only Responses and passback Messages
-// dialect variants under Laws Q3 and Q4.
+// verifyDialectVariantsQ3Q4 checks function-only Responses, passback Messages,
+// and budget/level-governed Gemini dialect variants under Laws Q3 and Q4.
 func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture) {
 	t.Helper()
 	switch spec.route.Upstream {
@@ -375,6 +377,39 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		dstIR, err := DecodeRequest(pbRoute.Upstream, upPB)
 		require.NoError(t, err)
 		diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), exPB.Losses())
+		require.NoError(t, err)
+		require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+	case protocol.ProtocolGeminiGenerateContent:
+		yes := true
+		gemBudgetRoute := spec.route
+		gemBudgetRoute.Dialect.Name = "gemini-2.5-pro-budget"
+		gemBudgetRoute.Dialect.Reasoning = ReasoningCapabilities{
+			ControlsKnown: true,
+			Supported:     &yes,
+			Toggle:        true,
+			Budget:        true,
+			BudgetMin:     128,
+			BudgetMax:     32768,
+		}
+		exGem, err := NewExchange(fix.Data, Options{
+			Route:       gemBudgetRoute,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upGem, err := exGem.UpstreamRequest()
+		require.NoError(t, err)
+		vGem := testkit.ValidateGeminiRequest(upGem, testkit.RequestValidationOptions{
+			DialectRules: []string{"gemini-signature"},
+		})
+		require.Empty(t, vGem, "gemini-2.5-pro-budget Q3 violations on %s: %v", fix.Path, vGem)
+
+		srcIR, err := DecodeRequest(gemBudgetRoute.Client, fix.Data)
+		require.NoError(t, err)
+		dstIR, err := DecodeRequest(gemBudgetRoute.Upstream, upGem)
+		require.NoError(t, err)
+		diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), exGem.Losses())
 		require.NoError(t, err)
 		require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 	}

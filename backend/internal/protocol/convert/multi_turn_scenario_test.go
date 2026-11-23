@@ -1,6 +1,8 @@
 package convert
 
 import (
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -13,12 +15,15 @@ import (
 )
 
 // multi_turn_scenario_test.go verifies Law M1 (two-turn conversion and replay
-// continuity) across all six Stage 1 cross-protocol routes over applicable wire
-// scenarios, recorded client corpus fixtures, and client SDK replay variants.
-// It exercises cross-scheme and cross-account switches, legacy_history turns,
-// and Turn 2 PrepareNativeReplay across exchange.go, stream.go, buffer.go,
-// registry.go, dialect.go, tools_lower.go, tools_raise.go, tools_map.go,
-// tools_responses.go, carriers.go, native_replay.go, markers.go, and output_meaning.go.
+// continuity) across all nine Stage 1 and Stage 3 cross-protocol routes over
+// applicable wire scenarios, recorded client corpus fixtures, and client SDK
+// replay variants. It exercises Gemini trc1:gemini reasoning envelopes,
+// CallMemory thoughtSignature and upstream call ID recall, late signature
+// backfill, unsigned parallel call preservation (4b05d79a5), cross-scheme and
+// cross-account switches, legacy_history turns, and Turn 2 PrepareNativeReplay
+// across exchange.go, stream.go, buffer.go, registry.go, dialect.go,
+// tools_lower.go, tools_raise.go, tools_map.go, tools_responses.go,
+// carriers.go, native_replay.go, markers.go, and output_meaning.go.
 
 var (
 	// m1ExcludedWireScenarios lists single-turn abnormal or native-only wire
@@ -104,6 +109,20 @@ var (
 				DialectRules: []string{"deepseek-thinking"},
 			},
 		},
+		{
+			name:     "gemini_strict_signature",
+			upstream: protocol.ProtocolGeminiGenerateContent,
+			dialect: Dialect{
+				Name:             "gemini",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ReplayScheme:     ir.SchemeGemini,
+				SchemaDialect:    SchemaGemini,
+				PlaceholderToken: geminiPlaceholderSignature,
+			},
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature"},
+			},
+		},
 	}
 )
 
@@ -115,6 +134,20 @@ type turn2Target struct {
 	validation testkit.RequestValidationOptions // strict request validator options
 }
 
+// geminiTestWirePart decodes a subset of Gemini Content.parts for continuity assertions.
+type geminiTestWirePart struct {
+	ThoughtSignature string `json:"thoughtSignature"` // decoded part-level thoughtSignature
+	FunctionCall     *struct {
+		ID   string `json:"id"`   // decoded functionCall.id
+		Name string `json:"name"` // decoded functionCall.name
+	} `json:"functionCall"` // decoded functionCall branch
+	FunctionResponse *struct {
+		ID       string         `json:"id"`       // decoded functionResponse.id
+		Name     string         `json:"name"`     // decoded functionResponse.name
+		Response jsontext.Value `json:"response"` // decoded functionResponse.response payload
+	} `json:"functionResponse"` // decoded functionResponse branch
+}
+
 // TestLawM1_MultiTurnReplayAcrossAllRoutesSchemesAndNative executes Turn 1
 // through each cross-protocol route P->Q across all applicable T3 wire fixtures
 // and T4 recorded client corpus requests, then constructs Turn 2 via P's client
@@ -122,7 +155,7 @@ type turn2Target struct {
 // request validation across all cross-protocol Q' targets and native
 // PrepareNativeReplay passthrough routes without leaving residual trc1 tokens.
 func TestLawM1_MultiTurnReplayAcrossAllRoutesSchemesAndNative(t *testing.T) {
-	for _, spec := range stage1Routes {
+	for _, spec := range activeConversionRoutes {
 		t.Run(spec.slug, func(t *testing.T) {
 			clientReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
 			require.NoError(t, err)
@@ -395,4 +428,406 @@ func verifyTurn2NativePath(
 		vNative,
 		string(nativeBody),
 	)
+}
+
+// TestLawM1_GeminiContinuityCallMemoryLateSignatureAndUnsignedStep exercises
+// Stage 3 Gemini two-turn continuity across Messages, Responses, and Chat
+// clients. It verifies trc1:gemini reasoning round-trips and foreign drops,
+// explicit and nameless CallMemory ID/signature recall, late tool signature
+// backfill across Stream and Buffer, unsigned parallel sibling preservation
+// (4b05d79a5), compatibility retry fallback, and legacy_history Loss accounting.
+func TestLawM1_GeminiContinuityCallMemoryLateSignatureAndUnsignedStep(t *testing.T) {
+	t.Run("trc1:gemini reasoning envelope roundtrip and cross-scheme switching", func(t *testing.T) {
+		for _, spec := range stage3GeminiRoutes[:2] { // messages_to_gemini and responses_to_gemini carry trc1 envelopes
+			t.Run(spec.slug, func(t *testing.T) {
+				mem := newMemCallMemory()
+				req1 := minimalToolClientRequest(spec.route.Client)
+				ex1, err := NewExchange(req1, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+
+				st1 := ex1.Stream()
+				upstreamFrames := []sse.Frame{
+					{Data: []byte(`{"responseId":"gem_rt_1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Checking weather service.","thought":true,"thoughtSignature":"CpEBCocB_gem_thought_sig_1"},{"functionCall":{"id":"gem-call-1","name":"get_weather","args":{"city":"Tokyo"}},"thoughtSignature":"CpEBCocB_gem_fc_sig_1"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":18,"candidatesTokenCount":12,"thoughtsTokenCount":9,"totalTokenCount":39}}`)},
+				}
+				var clientFrames []sse.Frame
+				for _, f := range upstreamFrames {
+					batch, wErr := st1.Write(f)
+					require.NoError(t, wErr)
+					clientFrames = append(clientFrames, batch...)
+				}
+				tail, err := st1.Close(nil)
+				require.NoError(t, err)
+				clientFrames = append(clientFrames, tail...)
+
+				rawClientSSE := string(formatSSEFrames(clientFrames))
+				require.Contains(t, rawClientSSE, `"trc1:gemini:`, "client SSE must seal Gemini thoughtSignature into trc1:gemini carrier")
+
+				turn2Req, err := testkit.SimulateNextTurn(spec.route.Client, testkit.TurnInput{
+					PrevRequest:              req1,
+					ResponseFrames:           clientFrames,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Summarize the forecast.",
+				})
+				require.NoError(t, err)
+
+				// Same-scheme Turn 2 back to Gemini unpacks both thoughtSignature values without leaking trc1.
+				ex2Gem, err := NewExchange(turn2Req, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				upGem2, err := ex2Gem.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, upGem2, spec.validation))
+				require.NotContains(t, string(upGem2), "trc1:")
+				require.Contains(t, string(upGem2), `"thought":true`)
+				require.Contains(t, string(upGem2), `"thoughtSignature":"CpEBCocB_gem_thought_sig_1"`)
+				require.Contains(t, string(upGem2), `"thoughtSignature":"CpEBCocB_gem_fc_sig_1"`)
+				require.Contains(t, string(upGem2), `"id":"gem-call-1"`)
+
+				// Switching Turn 2 to foreign schemes drops trc1:gemini with LossReplayTokenDropped and passes strict rules.
+				for _, foreign := range turn2Targets {
+					if foreign.upstream == protocol.ProtocolGeminiGenerateContent {
+						continue
+					}
+					if foreign.upstream == spec.route.Client {
+						nativeOut, nLosses, nErr := PrepareNativeReplay(Route{
+							Client:   spec.route.Client,
+							Upstream: foreign.upstream,
+							Dialect:  foreign.dialect,
+						}, turn2Req)
+						require.NoError(t, nErr)
+						require.Empty(t, testkit.ValidateRequestRules(foreign.upstream, nativeOut, foreign.validation))
+						require.NotContains(t, string(nativeOut), "trc1:")
+						require.True(t, containsLossKind(nLosses, ir.LossReplayTokenDropped))
+						continue
+					}
+					exForeign, fErr := NewExchange(turn2Req, Options{
+						Route: Route{
+							Client:   spec.route.Client,
+							Upstream: foreign.upstream,
+							Dialect:  foreign.dialect,
+						},
+						ClientModel: spec.clientMdl,
+						Runtime:     newDeterministicRuntime(),
+						Calls:       mem,
+					})
+					require.NoError(t, fErr)
+					upForeign, fErr := exForeign.UpstreamRequest()
+					require.NoError(t, fErr)
+					require.Empty(t, testkit.ValidateRequestRules(foreign.upstream, upForeign, foreign.validation))
+					require.NotContains(t, string(upForeign), "trc1:")
+					require.True(t, containsLossKind(exForeign.Losses(), ir.LossReplayTokenDropped))
+				}
+			})
+		}
+	})
+
+	t.Run("CallMemory explicit ID rewrite, nameless call omission, and compatibility retry", func(t *testing.T) {
+		for _, spec := range stage3GeminiRoutes {
+			t.Run(spec.slug, func(t *testing.T) {
+				mem := newMemCallMemory()
+				mem.Remember("client_paris_id", CallBinding{
+					UpstreamID: "gemini-paris",
+					Token:      &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: "sig_paris_explicit"},
+				})
+				mem.Remember("client_london_nameless", CallBinding{
+					UpstreamID: "",
+					Token:      &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: "sig_london_nameless"},
+				})
+
+				// Client returns tool results in reverse completion order (London before Paris).
+				turn2Body := buildTwoCallClientHistory(spec.route.Client, "client_paris_id", "client_london_nameless")
+				ex, err := NewExchange(turn2Body, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				upBytes, err := ex.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, upBytes, spec.validation))
+
+				parts1, parts2 := extractGeminiTurn1And2Parts(t, upBytes)
+				require.Len(t, parts1, 2)
+				require.Len(t, parts2, 2)
+
+				// Call 0 (Paris): recalled explicit Gemini ID + signature; Call 1 (London): nameless wire call + recalled signature.
+				require.Equal(t, "gemini-paris", parts1[0].FunctionCall.ID)
+				require.Equal(t, "sig_paris_explicit", parts1[0].ThoughtSignature)
+				require.Empty(t, parts1[1].FunctionCall.ID, "nameless Gemini call must omit wire id on Turn 2")
+				require.Equal(t, "sig_london_nameless", parts1[1].ThoughtSignature)
+
+				// Results reorder to [Paris, London]; Paris carries "gemini-paris" and London omits wire id.
+				require.Equal(t, "gemini-paris", parts2[0].FunctionResponse.ID)
+				require.Contains(t, string(parts2[0].FunctionResponse.Response), "Paris sunny")
+				require.Empty(t, parts2[1].FunctionResponse.ID)
+				require.Contains(t, string(parts2[1].FunctionResponse.Response), "London cloudy")
+
+				// Compatibility retry (ReplayScheme cleared, Calls=nil) omits all wire IDs and injects placeholder signature.
+				retryDialect := spec.route.Dialect
+				retryDialect.ReplayScheme = ""
+				exRetry, err := NewExchange(turn2Body, Options{
+					Route: Route{
+						Client:   spec.route.Client,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  retryDialect,
+					},
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				retryBytes, err := exRetry.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, retryBytes, spec.validation))
+				rParts1, rParts2 := extractGeminiTurn1And2Parts(t, retryBytes)
+				require.Empty(t, rParts1[0].FunctionCall.ID)
+				require.Empty(t, rParts1[1].FunctionCall.ID)
+				require.Empty(t, rParts2[0].FunctionResponse.ID)
+				require.Empty(t, rParts2[1].FunctionResponse.ID)
+				require.Equal(t, geminiPlaceholderSignature, rParts1[0].ThoughtSignature)
+				require.Equal(t, geminiPlaceholderSignature, rParts1[1].ThoughtSignature)
+			})
+		}
+	})
+
+	t.Run("late tool signature backfill replays across Stream and Buffer on all 3 routes", func(t *testing.T) {
+		lateFrames := []sse.Frame{
+			{Data: []byte(`{"responseId":"gem_late_m1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gemini-osaka-1","name":"get_weather","args":{"city":"Osaka"}}},{"text":"Checking second station."}]}}]}`)},
+			{Data: []byte(`{"responseId":"gem_late_m1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gemini-osaka-1","name":"get_weather","args":{"city":"Osaka"}},"thoughtSignature":"sig_backfilled_osaka"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":14,"candidatesTokenCount":10,"totalTokenCount":24}}`)},
+		}
+
+		for _, spec := range stage3GeminiRoutes {
+			t.Run(spec.slug+"/stream", func(t *testing.T) {
+				mem := newMemCallMemory()
+				req1 := minimalToolClientRequest(spec.route.Client)
+				ex1, err := NewExchange(req1, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				st := ex1.Stream()
+				var clientFrames []sse.Frame
+				for _, f := range lateFrames {
+					batch, wErr := st.Write(f)
+					require.NoError(t, wErr)
+					clientFrames = append(clientFrames, batch...)
+				}
+				tail, err := st.Close(nil)
+				require.NoError(t, err)
+				clientFrames = append(clientFrames, tail...)
+
+				turn2Client, err := testkit.SimulateNextTurn(spec.route.Client, testkit.TurnInput{
+					PrevRequest:              req1,
+					ResponseFrames:           clientFrames,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Done.",
+				})
+				require.NoError(t, err)
+
+				ex2, err := NewExchange(turn2Client, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up2, err := ex2.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, up2, spec.validation))
+				require.Contains(t, string(up2), `"id":"gemini-osaka-1"`)
+				require.Contains(t, string(up2), `"thoughtSignature":"sig_backfilled_osaka"`)
+			})
+
+			t.Run(spec.slug+"/buffer", func(t *testing.T) {
+				mem := newMemCallMemory()
+				req1 := minimalToolClientRequest(spec.route.Client)
+				ex1, err := NewExchange(req1, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				buf := ex1.Buffer()
+				for _, f := range lateFrames {
+					require.NoError(t, buf.Write(f))
+				}
+				_, err = buf.Close(nil)
+				require.NoError(t, err)
+
+				recalled, ok := mem.Recall("gemini-osaka-1")
+				require.True(t, ok)
+				require.NotNil(t, recalled.Token)
+				require.Equal(t, "sig_backfilled_osaka", recalled.Token.Data)
+			})
+		}
+	})
+
+	t.Run("unsigned parallel calls inject placeholder only on step-first call when known (4b05d79a5)", func(t *testing.T) {
+		unsignedFrames := []sse.Frame{
+			{Data: []byte(`{"responseId":"gem_unsigned_1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"gem-u1","name":"get_weather","args":{"city":"Paris"}}},{"functionCall":{"id":"gem-u2","name":"get_weather","args":{"city":"London"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":10,"totalTokenCount":22}}`)},
+		}
+
+		for _, spec := range stage3GeminiRoutes {
+			t.Run(spec.slug, func(t *testing.T) {
+				mem := newMemCallMemory()
+				req1 := minimalToolClientRequest(spec.route.Client)
+				ex1, err := NewExchange(req1, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				st := ex1.Stream()
+				var clientFrames []sse.Frame
+				for _, f := range unsignedFrames {
+					batch, wErr := st.Write(f)
+					require.NoError(t, wErr)
+					clientFrames = append(clientFrames, batch...)
+				}
+				tail, err := st.Close(nil)
+				require.NoError(t, err)
+				clientFrames = append(clientFrames, tail...)
+
+				turn2Client, err := testkit.SimulateNextTurn(spec.route.Client, testkit.TurnInput{
+					PrevRequest:              req1,
+					ResponseFrames:           clientFrames,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Compare both cities.",
+				})
+				require.NoError(t, err)
+
+				// Known-unsigned parallel calls via CallMemory: first gets placeholder, second stays unsigned.
+				exKnown, err := NewExchange(turn2Client, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				upKnown, err := exKnown.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, upKnown, spec.validation))
+
+				knownParts1, _ := extractGeminiTurn1And2Parts(t, upKnown)
+				require.Len(t, knownParts1, 2)
+				require.Equal(t, geminiPlaceholderSignature, knownParts1[0].ThoughtSignature)
+				require.Empty(t, knownParts1[1].ThoughtSignature, "second known-unsigned parallel call must stay free of thoughtSignature")
+
+				// Cold CallMemory (Calls == nil): both unknown-unsigned calls receive placeholder.
+				exCold, err := NewExchange(turn2Client, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				upCold, err := exCold.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, upCold, spec.validation))
+
+				coldParts1, _ := extractGeminiTurn1And2Parts(t, upCold)
+				require.Len(t, coldParts1, 2)
+				require.Equal(t, geminiPlaceholderSignature, coldParts1[0].ThoughtSignature)
+				require.Equal(t, geminiPlaceholderSignature, coldParts1[1].ThoughtSignature)
+			})
+		}
+	})
+
+	t.Run("legacy_history drops foreign bare tokens with replay_token_dropped and passes gemini-signature", func(t *testing.T) {
+		for _, spec := range stage3GeminiRoutes[:2] {
+			t.Run(spec.slug, func(t *testing.T) {
+				reqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
+				require.NoError(t, err)
+				found := false
+				for _, f := range reqs {
+					if f.Scenario != "legacy_history" {
+						continue
+					}
+					found = true
+					ex, exErr := NewExchange(f.Data, Options{
+						Route:       spec.route,
+						ClientModel: spec.clientMdl,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, exErr)
+					upBytes, upErr := ex.UpstreamRequest()
+					require.NoError(t, upErr)
+					require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, upBytes, spec.validation))
+					require.True(t, containsLossKind(ex.Losses(), ir.LossReplayTokenDropped),
+						"legacy_history on %s must report replay_token_dropped", spec.slug)
+					require.NotContains(t, string(upBytes), `"thought":true`)
+				}
+				require.True(t, found)
+			})
+		}
+	})
+}
+
+// containsLossKind reports whether losses contains at least one entry of kind.
+func containsLossKind(losses []ir.Loss, kind ir.LossKind) bool {
+	for _, l := range losses {
+		if l.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// minimalToolClientRequest builds a single-turn streaming client request for
+// clientProto declaring a single get_weather function tool. Unknown protocol
+// identifiers fall back to the OpenAI Chat Completions request shape.
+func minimalToolClientRequest(clientProto protocol.ProtocolID) []byte {
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		return []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"tools":[{"name":"get_weather","description":"Weather lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"messages":[{"role":"user","content":"Weather?"}]}`)
+	case protocol.ProtocolOpenAIResponses:
+		return []byte(`{"model":"gpt-5","stream":true,"tools":[{"type":"function","name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Weather?"}]}]}`)
+	default:
+		return []byte(`{"model":"gpt-4o","stream":true,"tools":[{"type":"function","function":{"name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}],"messages":[{"role":"user","content":"Weather?"}]}`)
+	}
+}
+
+// buildTwoCallClientHistory builds a Turn 2 client request for clientProto
+// containing two parallel get_weather calls (idA=Paris, idB=London) followed by
+// reversed tool results (London before Paris). All three protocol shapes set an
+// explicit 256-token output cap so cross-route comparisons share one token limit.
+func buildTwoCallClientHistory(clientProto protocol.ProtocolID, idA, idB string) []byte {
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		return []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"tools":[{"name":"get_weather","description":"Weather lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"messages":[{"role":"user","content":"Weather?"},{"role":"assistant","content":[{"type":"tool_use","id":"` + idA + `","name":"get_weather","input":{"city":"Paris"}},{"type":"tool_use","id":"` + idB + `","name":"get_weather","input":{"city":"London"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + idB + `","content":"London cloudy"},{"type":"tool_result","tool_use_id":"` + idA + `","content":"Paris sunny"}]}]}`)
+	case protocol.ProtocolOpenAIResponses:
+		return []byte(`{"model":"gpt-5","max_output_tokens":256,"tools":[{"type":"function","name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Weather?"}]},{"type":"function_call","call_id":"` + idA + `","name":"get_weather","arguments":"{\"city\":\"Paris\"}"},{"type":"function_call","call_id":"` + idB + `","name":"get_weather","arguments":"{\"city\":\"London\"}"},{"type":"function_call_output","call_id":"` + idB + `","output":"London cloudy"},{"type":"function_call_output","call_id":"` + idA + `","output":"Paris sunny"}]}`)
+	default:
+		return []byte(`{"model":"gpt-4o","max_tokens":256,"tools":[{"type":"function","function":{"name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}],"messages":[{"role":"user","content":"Weather?"},{"role":"assistant","tool_calls":[{"id":"` + idA + `","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}},{"id":"` + idB + `","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"London\"}"}}]},{"role":"tool","tool_call_id":"` + idB + `","content":"London cloudy"},{"role":"tool","tool_call_id":"` + idA + `","content":"Paris sunny"}]}`)
+	}
+}
+
+// extractGeminiTurn1And2Parts decodes contents[1].parts and contents[2].parts
+// from upBytes and asserts that Turn 1 uses role "model" and Turn 2 uses role "user".
+// Malformed JSON or fewer than three conversation turns fail t immediately.
+func extractGeminiTurn1And2Parts(t *testing.T, upBytes []byte) ([]geminiTestWirePart, []geminiTestWirePart) {
+	t.Helper()
+	var doc struct {
+		Contents []struct {
+			Role  string               `json:"role"`
+			Parts []geminiTestWirePart `json:"parts"`
+		} `json:"contents"`
+	}
+	require.NoError(t, jsonv2.Unmarshal(upBytes, &doc))
+	require.GreaterOrEqual(t, len(doc.Contents), 3)
+	require.Equal(t, "model", doc.Contents[1].Role)
+	require.Equal(t, "user", doc.Contents[2].Role)
+	return doc.Contents[1].Parts, doc.Contents[2].Parts
 }

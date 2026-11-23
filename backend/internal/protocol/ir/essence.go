@@ -219,7 +219,7 @@ func Essence(req *Request) EssenceDoc {
 		System:   summarizePartSlice(linked.System),
 		Sampling: cloneSampling(linked.Sampling),
 		Stop:     cloneNonEmpty(linked.Stop),
-		HasExtra: !linked.Extra.IsZero(),
+		HasExtra: hasMaterialRootExtra(linked.Extra),
 	}
 
 	if len(linked.Messages) > 0 {
@@ -349,6 +349,23 @@ func summarizePart(p Part) EssencePart {
 		ep.OpaqueType = formatOriginType(p.Opaque.Origin, p.Opaque.Type)
 	}
 	return ep
+}
+
+// hasMaterialRootExtra reports whether extra carries unmodeled request fields
+// beyond Gemini's round-trip generationConfig.thinkingConfig.includeThoughts=false hint.
+func hasMaterialRootExtra(extra Extra) bool {
+	if extra.IsZero() {
+		return false
+	}
+	if extra.Origin == protocol.ProtocolGeminiGenerateContent && len(extra.Members) == 1 {
+		if rawGC, ok := extra.Members["generationConfig"]; ok {
+			if canon, err := canonicalizeJSONBytes(rawGC); err == nil &&
+				bytes.Equal(canon, []byte(`{"thinkingConfig":{"includeThoughts":false}}`)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // hasMaterialPartExtra reports whether p.Extra holds protocol extension fields

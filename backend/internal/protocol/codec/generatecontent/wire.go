@@ -43,7 +43,6 @@ type Codec struct{}
 
 // wireInboundRequest decodes an incoming Gemini GenerateContent JSON request body.
 type wireInboundRequest struct {
-	Model             string                    `json:"model,omitzero"`             // optional body-level model identifier
 	SystemInstruction jsontext.Value            `json:"systemInstruction,omitzero"` // optional system instruction Content object
 	Contents          *[]jsontext.Value         `json:"contents,omitzero"`          // required non-empty conversation Content array
 	Tools             []jsontext.Value          `json:"tools,omitzero"`             // optional callable and hosted tool declarations
@@ -54,7 +53,6 @@ type wireInboundRequest struct {
 
 // wireOutRequest serializes a legalized outgoing Gemini GenerateContent request body.
 type wireOutRequest struct {
-	Model             string                    `json:"model,omitzero"`             // optional preserved body-level model identifier
 	SystemInstruction *wireSystemInstruction    `json:"systemInstruction,omitzero"` // merged system and developer instructions
 	Contents          []wireContent             `json:"contents"`                   // non-empty user and model conversation turns
 	Tools             []jsontext.Value          `json:"tools,omitzero"`             // serialized functionDeclarations and hosted tools

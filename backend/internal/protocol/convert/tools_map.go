@@ -242,6 +242,15 @@ func flattenNamespaceToolName(namespace, name string, maxBytes int) string {
 // sanitizeExecutableToolName replaces characters outside [a-zA-Z0-9_-] with '_'
 // and bounds the resulting identifier within maxBytes using a SHA-256 suffix.
 func sanitizeExecutableToolName(name string, maxBytes int) (string, bool) {
+	return sanitizeTargetToolName(name, maxBytes, false)
+}
+
+// sanitizeTargetToolName normalizes name into a target-legal ASCII tool
+// identifier bounded to maxBytes bytes using a deterministic SHA-256 suffix.
+// When requireAlphaUnderscoreStart is true (such as Google Gemini upstreams),
+// leading digits or hyphens receive a leading '_' so FunctionDeclaration names
+// start with an ASCII letter or underscore and register inside ToolMap.
+func sanitizeTargetToolName(name string, maxBytes int, requireAlphaUnderscoreStart bool) (string, bool) {
 	if maxBytes <= 0 {
 		maxBytes = defaultOpenAIToolNameMaxBytes
 	}
@@ -257,6 +266,13 @@ func sanitizeExecutableToolName(name string, maxBytes int) (string, bool) {
 	if mapped == "" {
 		mapped = "tool"
 		changed = true
+	} else if requireAlphaUnderscoreStart {
+		c0 := mapped[0]
+		validStart := (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_'
+		if !validStart {
+			mapped = "_" + mapped
+			changed = true
+		}
 	}
 	if len(mapped) <= maxBytes {
 		return mapped, changed

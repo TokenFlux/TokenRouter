@@ -1649,7 +1649,7 @@ func rewriteResponsesRawInputItems(
 			})
 		}
 	}
-	historyNames, err := allocateIRHistoryNames(syntheticMsgs, tm, maxBytes, needNamespace)
+	historyNames, err := allocateIRHistoryNames(syntheticMsgs, tm, maxBytes, needNamespace, false)
 	if err != nil {
 		return nil, false, nil, err
 	}

@@ -123,6 +123,20 @@ func resolveEffectiveDialect(route Route) Dialect {
 			out.ReasoningHistory = HistoryNone
 		}
 
+	case protocol.ProtocolGeminiGenerateContent:
+		if out.Tools == 0 {
+			out.Tools = ToolSupportFunction | ToolSupportHostedWebSearch
+		}
+		if out.ToolNameMaxBytes <= 0 {
+			out.ToolNameMaxBytes = defaultOpenAIToolNameMaxBytes
+		}
+		if out.ReasoningHistory == "" && route.Client != route.Upstream {
+			out.ReasoningHistory = HistoryNone
+		}
+		if out.SchemaDialect == "" && route.Client != route.Upstream {
+			out.SchemaDialect = SchemaGemini
+		}
+
 	default:
 		if out.Tools == 0 {
 			out.Tools = ToolSupportFunction
