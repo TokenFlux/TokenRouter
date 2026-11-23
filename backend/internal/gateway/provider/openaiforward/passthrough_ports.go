@@ -178,3 +178,13 @@ type PassthroughPorts interface {
 	// response processing.
 	ObservedServiceTier() string
 }
+
+// NativeResponsesReplayPreparer optionally upgrades a PassthroughPorts value to
+// unpack or remove trc1 continuity envelopes on native HTTP Responses
+// passthrough requests when UseIRConversion is enabled.
+type NativeResponsesReplayPreparer interface {
+	// PrepareNativeResponsesReplay unpacks matching trc1 continuity envelopes or
+	// strips incompatible items for the prepared outgoing model. Disabled
+	// adapters and carrier-free payloads return body unchanged.
+	PrepareNativeResponsesReplay(ctx context.Context, model string, body []byte) ([]byte, error)
+}

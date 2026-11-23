@@ -1,21 +1,27 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -63,6 +69,18 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 	if !provider.View().IsOpenAICompatible() {
 		writeOpenAIResponsesInputTokensError(c, http.StatusNotFound, "not_found_error", "Responses input token counting is not supported for this provider")
 		return nil
+	}
+
+	if s.useIRConversion() {
+		// Unpack matching trc1 encrypted_content or strip cross-account and
+		// foreign envelopes on the full preflight payload before field projection
+		// drops top-level store=false metadata.
+		var prepErr error
+		body, prepErr = s.prepareNativeInputTokensReplay(ctx, provider, body)
+		if prepErr != nil {
+			writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+			return prepErr
+		}
 	}
 
 	prepared, err := gatewayprovider.PrepareNativeInputTokens(body, provider)
@@ -238,4 +256,42 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 		return fmt.Errorf("responses input_tokens: upstream error %d", resp.StatusCode)
 	}
 	return fmt.Errorf("responses input_tokens: upstream error %d message=%s", resp.StatusCode, upstreamMsg)
+}
+
+// useIRConversion reports whether native continuity-carrier replay is enabled on
+// s through its bound OpenAIResponseOutput options.
+func (s *OpenAIAuxiliary) useIRConversion() bool {
+	return s != nil && s.Output != nil && s.Output.Options.UseIRConversion
+}
+
+// prepareNativeInputTokensReplay unpacks matching trc1 continuity envelopes or
+// removes incompatible items inside a native Responses input_tokens payload
+// for the mapped upstream model. Payloads lacking the "trc1:" prefix return
+// body unchanged without resolving model catalog attributes.
+func (s *OpenAIAuxiliary) prepareNativeInputTokensReplay(
+	ctx context.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+) ([]byte, error) {
+	if !bytes.Contains(body, []byte(ir.CarrierPrefix)) {
+		return body, nil
+	}
+	rawModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	effort := requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolOpenAIResponses)
+	billingModel := gatewayprovider.ExecutionModelPolicy(provider).WithEffort(effort).ForwardModel(rawModel, "")
+	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
+	var attrService *routing.ModelAttributeService
+	if s.Requests != nil && s.Requests.Readers != nil {
+		attrService = s.Requests.Readers.Attributes
+	}
+	rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+		ctx,
+		provider,
+		upstreamModel,
+		body,
+		attrService,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIResponses,
+	)
+	return rewritten, err
 }

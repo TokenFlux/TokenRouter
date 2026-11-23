@@ -56,6 +56,13 @@ type Options struct {
 	// Enter registers execution with application activity tracking when present;
 	// ResponsesExecutor defers the returned release through response reading.
 	Enter func() (func(), error)
+	// UseIRConversion enables native trc1 continuity-carrier replay on non-Compact
+	// Grok Responses requests via PrepareNativeReplay; production leaves it false.
+	UseIRConversion bool
+	// PrepareNativeReplay unpacks matching xai trc1 envelopes or strips foreign
+	// and cross-account envelopes for the resolved upstream model when
+	// UseIRConversion is enabled.
+	PrepareNativeReplay func(context.Context, string, []byte) ([]byte, error)
 }
 
 type (

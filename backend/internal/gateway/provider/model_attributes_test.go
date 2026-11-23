@@ -1555,9 +1555,142 @@ func TestConversionDialect_DisabledThinkingRealCatalogModels(t *testing.T) {
 				if tc.wantEffort == "" {
 					require.False(t, effRes.Exists(), "unexpected reasoning_effort: %s", string(upBytes))
 				} else {
-					require.Equal(t, tc.wantEffort, effRes.String(), "body=%s", string(upBytes))
+					require.Equal(t, effRes.String(), tc.wantEffort, "body=%s", string(upBytes))
 				}
 			}
 		})
 	}
+}
+
+// TestPrepareNativeReplay_DialectAndByteIdentity exercises PrepareNativeReplay
+// across Messages, HTTP Responses, and WebSocket Responses targets. Clean
+// payloads, literal "trc1:" user text, and session.update frames must stay
+// byte-for-byte identical, while matching schemes restore vendor tokens and
+// foreign or cross-account envelopes strip or retain passback thinking cleanly.
+func TestPrepareNativeReplay_DialectAndByteIdentity(t *testing.T) {
+	anthCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAnthropic,
+		Data:   "EqQBRealAnthropicSig",
+		Text:   "Canonical signed thinking text.",
+	})
+	require.NoError(t, err)
+	plainCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemePlain,
+		Text:   "Plain tool-turn thought.",
+	})
+	require.NoError(t, err)
+	openAICarrier42, err := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeOpenAI,
+		Data:       "gAAAA_openai_acct_42",
+		ProviderID: 42,
+	})
+	require.NoError(t, err)
+
+	t.Run("user_literal_trc1_and_ws_session_update_are_byte_identical", func(t *testing.T) {
+		msgLiteral := []byte("{\n  \"model\": \"claude-sonnet-4-6\",\n  \"nonce\": 9007199254740993,\n  \"messages\": [{\"role\": \"user\", \"content\": \"keep literal trc1:plain:eyJ0IjoiaGkifQ untouched\"}]\n}")
+		anthTarget := &ExecutionProvider{Record: providercore.Record{ID: 11, Platform: "anthropic", Type: "apikey"}}
+		gotMsg, losses, replayErr := PrepareNativeReplay(
+			t.Context(),
+			anthTarget,
+			"claude-sonnet-4-6",
+			msgLiteral,
+			nil,
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolAnthropicMessages,
+		)
+		require.NoError(t, replayErr)
+		require.Empty(t, losses)
+		require.Equal(t, msgLiteral, gotMsg)
+
+		wsSessionUpdate := []byte("{\n  \"type\": \"session.update\",\n  \"session\": {\"instructions\": \"mention trc1:openai:eyJkIjoiZiJ9 literally\"},\n  \"seq\": 9007199254740993\n}")
+		openAITarget := &ExecutionProvider{Record: providercore.Record{ID: 42, Platform: "openai", Type: "oauth"}}
+		gotWS, wsLosses, wsErr := PrepareNativeReplay(
+			t.Context(),
+			openAITarget,
+			"gpt-5.4",
+			wsSessionUpdate,
+			nil,
+			protocol.ProtocolResponsesWebSocket,
+			protocol.ProtocolResponsesWebSocket,
+		)
+		require.NoError(t, wsErr)
+		require.Empty(t, wsLosses)
+		require.Equal(t, wsSessionUpdate, gotWS)
+	})
+
+	t.Run("messages_same_scheme_restores_and_passback_retains_unsigned_thinking", func(t *testing.T) {
+		msgBody := []byte(`{"model":"claude-sonnet-4-6","max_tokens":256,"messages":[{"role":"user","content":"check"},{"role":"assistant","content":[{"type":"thinking","thinking":"abbreviated","signature":"` + anthCarrier + `"},{"type":"thinking","thinking":"","signature":"` + plainCarrier + `"},{"type":"text","text":"done"}]}]}`)
+
+		anthTarget := &ExecutionProvider{Record: providercore.Record{ID: 12, Platform: "anthropic", Type: "oauth"}}
+		gotAnth, anthLosses, anthErr := PrepareNativeReplay(
+			t.Context(),
+			anthTarget,
+			"claude-sonnet-4-6",
+			msgBody,
+			nil,
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolAnthropicMessages,
+		)
+		require.NoError(t, anthErr)
+		require.NotEmpty(t, anthLosses)
+		require.Equal(t, "EqQBRealAnthropicSig", gjson.GetBytes(gotAnth, "messages.1.content.0.signature").String())
+		require.Equal(t, "Canonical signed thinking text.", gjson.GetBytes(gotAnth, "messages.1.content.0.thinking").String())
+		require.Equal(t, "text", gjson.GetBytes(gotAnth, "messages.1.content.1.type").String())
+
+		passbackTarget := &ExecutionProvider{Record: providercore.Record{ID: 13, Platform: "deepseek", Type: "apikey"}}
+		gotPassback, _, pbErr := PrepareNativeReplay(
+			t.Context(),
+			passbackTarget,
+			"deepseek-reasoner",
+			msgBody,
+			nil,
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolAnthropicMessages,
+		)
+		require.NoError(t, pbErr)
+		require.Equal(t, "thinking", gjson.GetBytes(gotPassback, "messages.1.content.0.type").String())
+		require.Equal(t, "Canonical signed thinking text.", gjson.GetBytes(gotPassback, "messages.1.content.0.thinking").String())
+		require.False(t, gjson.GetBytes(gotPassback, "messages.1.content.0.signature").Exists())
+		require.Equal(t, "Plain tool-turn thought.", gjson.GetBytes(gotPassback, "messages.1.content.1.thinking").String())
+		require.False(t, gjson.GetBytes(gotPassback, "messages.1.content.1.signature").Exists())
+	})
+
+	t.Run("responses_http_and_ws_same_account_restores_and_cross_account_strips", func(t *testing.T) {
+		wsCreate := []byte(`{"type":"response.create","model":"gpt-5.4","store":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"hi"},{"type":"reasoning","id":"rs_vis","summary":[{"type":"summary_text","text":"visible summary"}],"encrypted_content":"` + openAICarrier42 + `"},{"type":"reasoning","id":"rs_empty","summary":[],"encrypted_content":"` + openAICarrier42 + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+
+		sameAcct := &ExecutionProvider{Record: providercore.Record{ID: 42, Platform: "openai", Type: "oauth"}}
+		gotSame, sameLosses, sameErr := PrepareNativeReplay(
+			t.Context(),
+			sameAcct,
+			"gpt-5.4",
+			wsCreate,
+			nil,
+			protocol.ProtocolResponsesWebSocket,
+			protocol.ProtocolResponsesWebSocket,
+		)
+		require.NoError(t, sameErr)
+		require.Empty(t, sameLosses)
+		require.Equal(t, "gAAAA_openai_acct_42", gjson.GetBytes(gotSame, "input.1.encrypted_content").String())
+		require.Equal(t, "gAAAA_openai_acct_42", gjson.GetBytes(gotSame, "input.2.encrypted_content").String())
+		require.Equal(t, "9007199254740993", gjson.GetBytes(gotSame, "nonce").Raw)
+
+		otherAcct := &ExecutionProvider{Record: providercore.Record{ID: 99, Platform: "openai", Type: "apikey"}}
+		gotOther, otherLosses, otherErr := PrepareNativeReplay(
+			t.Context(),
+			otherAcct,
+			"gpt-5.4",
+			wsCreate,
+			nil,
+			protocol.ProtocolOpenAIResponses,
+			protocol.ProtocolOpenAIResponses,
+		)
+		require.NoError(t, otherErr)
+		require.Len(t, otherLosses, 2)
+		require.Equal(t, "reasoning", gjson.GetBytes(gotOther, "input.1.type").String())
+		require.Equal(t, "visible summary", gjson.GetBytes(gotOther, "input.1.summary.0.text").String())
+		require.False(t, gjson.GetBytes(gotOther, "input.1.encrypted_content").Exists())
+		require.False(t, gjson.GetBytes(gotOther, "input.1.id").Exists())
+		require.Equal(t, "message", gjson.GetBytes(gotOther, "input.2.type").String())
+		require.Equal(t, "9007199254740993", gjson.GetBytes(gotOther, "nonce").Raw)
+	})
 }

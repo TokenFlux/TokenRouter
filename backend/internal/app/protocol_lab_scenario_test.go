@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
@@ -39,10 +41,11 @@ import (
 // gateway_response_output.go, gateway_messages_http.go,
 // gateway_messages_execution.go, gateway_message_attempts.go,
 // gateway_google.go, qoder_runtime.go, gateway_count_tokens.go,
-// gateway_openai_tokens.go, and gateway_models.go. Sending real HTTP requests
-// through middleware, admission, attempt loops, and completion recorders
-// surfaces transport-level framing and accounting bugs alongside pure
-// protocol conversion behavior.
+// gateway_openai_tokens.go, gateway_openai_ws_http.go, gateway_ws_connections.go,
+// and gateway_models.go. Sending real HTTP and WebSocket requests through
+// middleware, admission, attempt loops, and completion recorders surfaces
+// transport-level framing and accounting bugs alongside pure protocol conversion
+// behavior.
 //
 // Each subtest pairs newProtocolLabRouter with local mockupstream HTTP servers
 // so httpclient.UpstreamPool sockets, DownstreamSSEKeepalive heartbeats, strict
@@ -684,16 +687,8 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
-			if combo.slug == "chat_via_openai" {
-				require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
-					"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
-			} else {
-				// Native Anthropic PrepareNativeReplay lands in Stage 2 Step 4; verify
-				// Turn 1 and Turn 2 pass every check except the unstripped trc1: carrier.
-				require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
-				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
-					"messages_via_openai T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4")
-			}
+			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+				"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
 
@@ -933,11 +928,8 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
-			// Native Anthropic and Responses PrepareNativeReplay land in Stage 2 Step 4;
-			// verify Turn 1 and Turn 2 pass every check except the unstripped trc1: carrier.
-			require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
-			require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
-				"%s T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4", combo.slug)
+			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+				"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
 
@@ -1300,16 +1292,8 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
-			if strings.HasPrefix(combo.slug, "chat_via_") {
-				require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
-					"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
-			} else {
-				// Native OpenAI Responses PrepareNativeReplay lands in Stage 2 Step 4;
-				// verify Turn 1 and Turn 2 pass every check except unstripped_trc1_carrier.
-				require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
-				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
-					"%s T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4", combo.slug)
-			}
+			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+				"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
 
@@ -1881,16 +1865,8 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 				"IR Grok T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
-			if combo.client.protocol == protocol.ProtocolOpenAIChatCompletions {
-				require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
-					"IR Grok T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
-			} else {
-				// Native Anthropic PrepareNativeReplay lands in Stage 2 Step 4; verify
-				// Turn 1 and Turn 2 pass every check except the unstripped trc1: carrier.
-				require.Equal(t, testkit.BaselineStatusFail, toNativeEntry.Status)
-				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, toNativeEntry.Rules,
-					"%s T5_SWITCH_TO_NATIVE must exhibit only unstripped_trc1_carrier before Stage 2 Step 4", combo.slug)
-			}
+			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+				"IR Grok T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
 
@@ -2314,6 +2290,515 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 		logs := lab.UsageLogs()
 		require.Len(t, logs, 1)
 		require.Equal(t, int64(2), logs[0].ProviderID)
+	})
+}
+
+// TestProtocolLabIRNativeReplayMatrix exercises Stage 2 Step 4's native
+// PrepareNativeReplay wiring across all native Messages paths (Anthropic API Key
+// passthrough, OAuth, Vertex service_account, AWS Bedrock, compatible OpenCode
+// Claude, Kimi/DeepSeek passback, and /v1/messages/count_tokens) and all native
+// Responses paths (OpenAI and Grok HTTP Responses, /v1/responses/input_tokens,
+// dedicated WebSocket, pooled WebSocket, and WebSocket HTTP bridge). It verifies
+// switch-disabled preservation, byte-for-byte identity on non-carrier payloads
+// and session.update frames, same-scheme/same-account restoration, and
+// foreign/cross-account carrier stripping with zero T5 violations.
+func TestProtocolLabIRNativeReplayMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+
+	t.Run("canonical_reasoning_carrier_native_scenarios", func(t *testing.T) {
+		for _, combo := range activeLabRouteCombos() {
+			if combo.client.protocol != combo.provider.upstreamProtocol {
+				continue
+			}
+			if combo.client.protocol != protocol.ProtocolAnthropicMessages &&
+				combo.client.protocol != protocol.ProtocolOpenAIResponses {
+				continue
+			}
+			t.Run(combo.slug, func(t *testing.T) {
+				streamOff, _ := runLabScenarioCell(t, corpus, combo, "reasoning_carrier_native", false)
+				require.Equal(t, testkit.BaselineStatusFail, streamOff.Status)
+				require.Equal(t, []string{ruleUnstrippedTRC1Carrier}, streamOff.Rules)
+
+				streamOn, usageOn := runLabScenarioCell(t, corpus, combo, "reasoning_carrier_native", true)
+				require.Equal(t, testkit.BaselineStatusPass, streamOn.Status,
+					"IR native replay failed for %s: rules=%v", combo.slug, streamOn.Rules)
+				require.Equal(t, testkit.BaselineStatusPass, usageOn.Status,
+					"IR native replay usage failed for %s: rules=%v", combo.slug, usageOn.Rules)
+			})
+		}
+	})
+
+	t.Run("mixed_group_converted_then_native_messages_variants", func(t *testing.T) {
+		anthCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAnthropic,
+			Data:   "EqQBMixedGroupSig",
+			Text:   "Canonical Anthropic thought across mixed group.",
+		})
+		require.NoError(t, err)
+		plainCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemePlain,
+			Text:   "Plain tool-turn thought from Chat turn 1.",
+		})
+		require.NoError(t, err)
+		foreignOpenAICarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			Data:       "gAAAA_mixed_foreign",
+			ProviderID: 101,
+		})
+		require.NoError(t, err)
+
+		msgSSE := "event: message_start\n" +
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_nat_ok\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"content\":[],\"usage\":{\"input_tokens\":14,\"output_tokens\":0}}}\n\n" +
+			"event: content_block_start\n" +
+			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+			"event: content_block_delta\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"native-msg-ok\"}}\n\n" +
+			"event: content_block_stop\n" +
+			"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+			"event: message_delta\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n" +
+			"event: message_stop\n" +
+			"data: {\"type\":\"message_stop\"}\n\n"
+
+		replayReq := []byte(fmt.Sprintf(`{
+			"model":"claude-sonnet-4-5",
+			"max_tokens":2048,
+			"stream":true,
+			"thinking":{"type":"enabled","budget_tokens":1024},
+			"messages":[
+				{"role":"user","content":"keep literal trc1:plain:demo"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"stub","signature":%q},
+					{"type":"thinking","thinking":"","signature":%q},
+					{"type":"thinking","thinking":"foreign","signature":%q},
+					{"type":"text","text":"prior reply"}
+				]},
+				{"role":"user","content":"continue natively"}
+			]
+		}`, anthCarrier, plainCarrier, foreignOpenAICarrier))
+
+		for _, tc := range []struct {
+			name         string
+			platform     string
+			providerType string
+			model        string
+			extra        map[string]any
+			passback     bool
+			bedrock      bool
+		}{
+			{name: "anthropic_oauth", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeOAuth, model: "claude-sonnet-4-6"},
+			{name: "vertex_service_account", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeServiceAccount, model: "claude-sonnet-4-6"},
+			{name: "aws_bedrock", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeBedrock, model: "claude-sonnet-4-6", bedrock: true},
+			{name: "opencode_claude", platform: capability.PlatformOpenCode, providerType: capability.ProviderTypeAPIKey, model: "claude-sonnet-4-6"},
+			{name: "kimi_passback", platform: capability.PlatformKimi, providerType: capability.ProviderTypeAPIKey, model: "k3", passback: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var mu sync.Mutex
+				var capturedBodies [][]byte
+				var upSrv *httptest.Server
+				if tc.bedrock {
+					bedrockStream := buildLabBedrockChunkStream(
+						`{"type":"message_start","message":{"id":"msg_bdrk_nat","type":"message","role":"assistant","model":"us.anthropic.claude-sonnet-4-6","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`,
+						`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+						`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"native-msg-ok"}}`,
+						`{"type":"content_block_stop","index":0}`,
+						`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"amazon-bedrock-invocationMetrics":{"inputTokenCount":14,"outputTokenCount":3}}`,
+						`{"type":"message_stop"}`,
+					)
+					upSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						raw, rErr := io.ReadAll(r.Body)
+						require.NoError(t, rErr)
+						mu.Lock()
+						capturedBodies = append(capturedBodies, raw)
+						mu.Unlock()
+						w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write(bedrockStream)
+					}))
+				} else {
+					upSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						raw, rErr := io.ReadAll(r.Body)
+						require.NoError(t, rErr)
+						mu.Lock()
+						capturedBodies = append(capturedBodies, raw)
+						mu.Unlock()
+						w.Header().Set("Content-Type", "text/event-stream")
+						w.WriteHeader(http.StatusOK)
+						_, _ = io.WriteString(w, msgSSE)
+					}))
+				}
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers: []labProvider{{
+						ID:               201,
+						Name:             tc.name,
+						Platform:         tc.platform,
+						Type:             tc.providerType,
+						BaseURL:          upSrv.URL,
+						Models:           []string{tc.model, "us.anthropic." + tc.model},
+						ModelMapping:     map[string]string{"claude-sonnet-4-5": tc.model},
+						EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+						Extra:            tc.extra,
+					}},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[0], replayReq)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, string(respBytes), "native-msg-ok")
+
+				mu.Lock()
+				require.Len(t, capturedBodies, 1)
+				wireBody := capturedBodies[0]
+				mu.Unlock()
+
+				require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, wireBody))
+				require.Contains(t, string(wireBody), "trc1:plain:demo")
+				if tc.passback {
+					require.Equal(t, "Canonical Anthropic thought across mixed group.", gjson.GetBytes(wireBody, "messages.1.content.0.thinking").String())
+					require.False(t, gjson.GetBytes(wireBody, "messages.1.content.0.signature").Exists())
+					require.Equal(t, "Plain tool-turn thought from Chat turn 1.", gjson.GetBytes(wireBody, "messages.1.content.1.thinking").String())
+					require.False(t, gjson.GetBytes(wireBody, "messages.1.content.1.signature").Exists())
+					require.Equal(t, "text", gjson.GetBytes(wireBody, "messages.1.content.2.type").String())
+				} else {
+					// OAuth mimicry may prepend a system block, while messages[1] keeps assistant blocks in order.
+					require.Equal(t, "EqQBMixedGroupSig", gjson.GetBytes(wireBody, "messages.1.content.0.signature").String())
+					require.Equal(t, "Canonical Anthropic thought across mixed group.", gjson.GetBytes(wireBody, "messages.1.content.0.thinking").String())
+					require.Equal(t, "text", gjson.GetBytes(wireBody, "messages.1.content.1.type").String())
+				}
+			})
+		}
+	})
+
+	t.Run("mixed_group_responses_same_account_vs_cross_account", func(t *testing.T) {
+		oaCarrier101, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			Data:       "gAAAA_lab_acct_101",
+			ProviderID: 101,
+		})
+		require.NoError(t, err)
+		xaiCarrier301, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeXAI,
+			Data:       "xai_lab_acct_301",
+			ProviderID: 301,
+		})
+		require.NoError(t, err)
+
+		respSSE := "event: response.created\n" +
+			"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_nat_ok\",\"object\":\"response\",\"created_at\":1760000200,\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n" +
+			"event: response.output_item.done\n" +
+			"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_nat\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"native-resp-ok\"}]}}\n\n" +
+			"event: response.completed\n" +
+			"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_nat_ok\",\"object\":\"response\",\"created_at\":1760000200,\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"total_tokens\":12,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+		reqBody := []byte(fmt.Sprintf(`{
+			"model":"gpt-5",
+			"stream":true,
+			"store":false,
+			"input":[
+				{"type":"message","role":"user","content":"literal trc1:openai:demo"},
+				{"type":"reasoning","id":"rs_oa","summary":[{"type":"summary_text","text":"oa summary"}],"encrypted_content":%q},
+				{"type":"reasoning","id":"rs_xai","summary":[{"type":"summary_text","text":"xai summary"}],"encrypted_content":%q},
+				{"type":"message","role":"assistant","content":[{"type":"output_text","text":"prior"}]}
+			]
+		}`, oaCarrier101, xaiCarrier301))
+
+		for _, tc := range []struct {
+			name       string
+			providerID int64
+			spec       labProviderKindSpec
+			wantIndex1 string
+			wantIndex2 string
+		}{
+			{name: "openai_same_account", providerID: 101, spec: findLabProviderKind("openai"), wantIndex1: "gAAAA_lab_acct_101", wantIndex2: ""},
+			{name: "openai_cross_account", providerID: 202, spec: findLabProviderKind("openai"), wantIndex1: "", wantIndex2: ""},
+			{name: "grok_oauth_same_account", providerID: 301, spec: grokLabProviderSpecs()[0], wantIndex1: "", wantIndex2: "xai_lab_acct_301"},
+			{name: "grok_apikey_cross_account", providerID: 302, spec: grokLabProviderSpecs()[1], wantIndex1: "", wantIndex2: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				upH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: tc.name, Default: testkit.Reply{Raw: respSSE}},
+					Validation: tc.spec.validation,
+				})
+				upSrv := httptest.NewServer(upH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(tc.providerID, 0, upSrv.URL, tc.spec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				status, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], reqBody)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, string(respBytes), "native-resp-ok")
+				require.Empty(t, upH.Violations())
+				require.Len(t, upH.Requests(), 1)
+				wireBody := upH.Requests()[0].Body
+				require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, wireBody))
+				require.Equal(t, tc.wantIndex1, gjson.GetBytes(wireBody, "input.1.encrypted_content").String())
+				require.Equal(t, "oa summary", gjson.GetBytes(wireBody, "input.1.summary.0.text").String())
+				require.Equal(t, tc.wantIndex2, gjson.GetBytes(wireBody, "input.2.encrypted_content").String())
+				require.Equal(t, "xai summary", gjson.GetBytes(wireBody, "input.2.summary.0.text").String())
+			})
+		}
+	})
+
+	t.Run("auxiliary_count_tokens_and_input_tokens_preflight", func(t *testing.T) {
+		anthCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAnthropic,
+			Data:   "EqQBCountSig",
+			Text:   "Counted thought.",
+		})
+		require.NoError(t, err)
+		oaCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			Data:       "gAAAA_count_101",
+			ProviderID: 101,
+		})
+		require.NoError(t, err)
+
+		var mu sync.Mutex
+		var countMsgBodies [][]byte
+		var inputTokBodies [][]byte
+		upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, rErr := io.ReadAll(r.Body)
+			require.NoError(t, rErr)
+			mu.Lock()
+			if strings.Contains(r.URL.Path, "count_tokens") {
+				countMsgBodies = append(countMsgBodies, raw)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"input_tokens":42}`)
+				return
+			}
+			inputTokBodies = append(inputTokBodies, raw)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"object":"response.input_tokens","input_tokens":37}`)
+		}))
+		defer upSrv.Close()
+
+		anthSpec := findLabProviderKind("anthropic")
+		oaSpec := findLabProviderKind("openai")
+		countLab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, anthSpec)},
+			UseIRConversion: true,
+		})
+		countGWSrv := httptest.NewServer(countLab)
+		defer countGWSrv.Close()
+
+		inTokLab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(102, 0, upSrv.URL, oaSpec)},
+			UseIRConversion: true,
+		})
+		inTokGWSrv := httptest.NewServer(inTokLab)
+		defer inTokGWSrv.Close()
+
+		countReqBody := []byte(fmt.Sprintf(`{
+			"model":"claude-sonnet-4-5",
+			"thinking":{"type":"enabled","budget_tokens":1024},
+			"messages":[
+				{"role":"user","content":"literal trc1:plain:demo"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"stub","signature":%q},
+					{"type":"thinking","thinking":"drop","signature":%q},
+					{"type":"text","text":"ok"}
+				]},
+				{"role":"user","content":"count me"}
+			]
+		}`, anthCarrier, oaCarrier))
+
+		reqCount, err := http.NewRequestWithContext(t.Context(), http.MethodPost, countGWSrv.URL+"/v1/messages/count_tokens", bytes.NewReader(countReqBody))
+		require.NoError(t, err)
+		reqCount.Header.Set("Content-Type", "application/json")
+		reqCount.Header.Set("Authorization", "Bearer lab-api-key")
+		respCount, err := countGWSrv.Client().Do(reqCount)
+		require.NoError(t, err)
+		require.NoError(t, respCount.Body.Close())
+		require.Equal(t, http.StatusOK, respCount.StatusCode)
+
+		mu.Lock()
+		require.Len(t, countMsgBodies, 1)
+		gotCountMsg := countMsgBodies[0]
+		mu.Unlock()
+		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, gotCountMsg))
+		require.Equal(t, "EqQBCountSig", gjson.GetBytes(gotCountMsg, "messages.1.content.0.signature").String())
+		require.Equal(t, "text", gjson.GetBytes(gotCountMsg, "messages.1.content.1.type").String())
+
+		inputTokBody := []byte(fmt.Sprintf(`{
+			"model":"gpt-5",
+			"input":[
+				{"type":"message","role":"user","content":"literal trc1:plain:demo"},
+				{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"s"}],"encrypted_content":%q},
+				{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}
+			]
+		}`, oaCarrier))
+		reqInTok, err := http.NewRequestWithContext(t.Context(), http.MethodPost, inTokGWSrv.URL+"/v1/responses/input_tokens", bytes.NewReader(inputTokBody))
+		require.NoError(t, err)
+		reqInTok.Header.Set("Content-Type", "application/json")
+		reqInTok.Header.Set("Authorization", "Bearer lab-api-key")
+		respInTok, err := inTokGWSrv.Client().Do(reqInTok)
+		require.NoError(t, err)
+		respInTokRaw, err := io.ReadAll(respInTok.Body)
+		require.NoError(t, respInTok.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, respInTok.StatusCode)
+		require.Positive(t, gjson.GetBytes(respInTokRaw, "input_tokens").Int())
+	})
+
+	t.Run("websocket_dedicated_pooled_and_http_bridge", func(t *testing.T) {
+		oaCarrier401, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			Data:       "gAAAA_ws_lab_401",
+			ProviderID: 401,
+		})
+		require.NoError(t, err)
+		xaiCarrier501, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeXAI,
+			Data:       "xai_ws_lab_501",
+			ProviderID: 501,
+		})
+		require.NoError(t, err)
+
+		for _, wsMode := range []string{"per_session", "pooled"} {
+			t.Run("ws_"+wsMode, func(t *testing.T) {
+				var mu sync.Mutex
+				var upFrames [][]byte
+				upWSSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, acceptErr := websocket.Accept(w, r, nil)
+					if acceptErr != nil {
+						return
+					}
+					defer func() { _ = conn.CloseNow() }()
+					for {
+						_, data, readErr := conn.Read(r.Context())
+						if readErr != nil {
+							return
+						}
+						mu.Lock()
+						upFrames = append(upFrames, append([]byte(nil), data...))
+						mu.Unlock()
+						if gjson.GetBytes(data, "type").String() == "session.update" {
+							_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"session.updated","session":{"id":"sess_ws"}}`))
+							continue
+						}
+						_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_ws_1","object":"response","status":"in_progress","model":"gpt-5.4","output":[]}}`))
+						_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","sequence_number":1,"response":{"id":"resp_ws_1","object":"response","status":"completed","model":"gpt-5.4","output":[],"usage":{"input_tokens":6,"output_tokens":2,"total_tokens":8}}}`))
+					}
+				}))
+				defer upWSSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers: []labProvider{{
+						ID:               401,
+						Name:             "ws-" + wsMode,
+						Platform:         capability.PlatformOpenAI,
+						Type:             capability.ProviderTypeAPIKey,
+						BaseURL:          upWSSrv.URL,
+						Models:           []string{"gpt-5.4"},
+						ModelMapping:     map[string]string{"gpt-5": "gpt-5.4"},
+						EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+						Extra:            map[string]any{"responses_ws_connection_mode": wsMode},
+					}},
+					AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+					UseIRConversion:  true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				wsURL := "ws" + strings.TrimPrefix(gwSrv.URL, "http") + "/v1/responses"
+				dialCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				clientConn, _, dialErr := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+					HTTPHeader: http.Header{"Authorization": []string{"Bearer lab-api-key"}},
+				})
+				require.NoError(t, dialErr)
+				defer func() { _ = clientConn.CloseNow() }()
+
+				turnFrame := []byte(fmt.Sprintf(`{"type":"response.create","model":"gpt-5","store":false,"input":[{"type":"message","role":"user","content":"literal trc1:plain:demo"},{"type":"reasoning","id":"rs_same","summary":[{"type":"summary_text","text":"ws summary"}],"encrypted_content":%q},{"type":"reasoning","id":"rs_foreign","summary":[],"encrypted_content":%q},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`, oaCarrier401, xaiCarrier501))
+				require.NoError(t, clientConn.Write(dialCtx, websocket.MessageText, turnFrame))
+				for {
+					_, msg, rErr := clientConn.Read(dialCtx)
+					require.NoError(t, rErr)
+					if gjson.GetBytes(msg, "type").String() == "response.completed" {
+						break
+					}
+				}
+
+				if wsMode == "per_session" {
+					sessUpdate := []byte("{\n  \"type\": \"session.update\",\n  \"session\": {\"instructions\": \"keep trc1:openai:eyJkIjoiZiJ9 untouched\"}\n}")
+					require.NoError(t, clientConn.Write(dialCtx, websocket.MessageText, sessUpdate))
+					_, updAck, rErr := clientConn.Read(dialCtx)
+					require.NoError(t, rErr)
+					require.Equal(t, "session.updated", gjson.GetBytes(updAck, "type").String())
+				}
+				_ = clientConn.Close(websocket.StatusNormalClosure, "done")
+
+				mu.Lock()
+				gotFrames := slices.Clone(upFrames)
+				mu.Unlock()
+				require.NotEmpty(t, gotFrames)
+				require.Equal(t, "gAAAA_ws_lab_401", gjson.GetBytes(gotFrames[0], "input.1.encrypted_content").String())
+				require.Equal(t, "message", gjson.GetBytes(gotFrames[0], "input.2.type").String())
+				require.Contains(t, gjson.GetBytes(gotFrames[0], "input.0.content").String(), "trc1:plain:demo")
+				if wsMode == "per_session" {
+					require.Len(t, gotFrames, 2)
+					require.Contains(t, string(gotFrames[1]), "trc1:openai:eyJkIjoiZiJ9")
+				}
+			})
+		}
+
+		t.Run("ws_http_bridge_grok", func(t *testing.T) {
+			grokSSE := "data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_gbr\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"grok-4.5\",\"output\":[]}}\n\n" +
+				"data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_gbr\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"grok-4.5\",\"output\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7}}}\n\n"
+			grokSpec := grokLabProviderSpecs()[0]
+			upH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "ws_grok_bridge", Default: testkit.Reply{Raw: grokSSE}},
+				Validation: grokSpec.validation,
+			})
+			upSrv := httptest.NewServer(upH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:        []labProvider{makeLabProviderSpec(501, 0, upSrv.URL, grokSpec)},
+				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+				UseIRConversion:  true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			wsURL := "ws" + strings.TrimPrefix(gwSrv.URL, "http") + "/v1/responses"
+			dialCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			clientConn, _, dialErr := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+				HTTPHeader: http.Header{"Authorization": []string{"Bearer lab-api-key"}},
+			})
+			require.NoError(t, dialErr)
+			defer func() { _ = clientConn.CloseNow() }()
+
+			bridgeFrame := []byte(fmt.Sprintf(`{"type":"response.create","model":"gpt-5","input":[{"type":"message","role":"user","content":"literal trc1:xai:demo"},{"type":"reasoning","id":"rs_xai","summary":[{"type":"summary_text","text":"grok ws summary"}],"encrypted_content":%q},{"type":"reasoning","id":"rs_oa","summary":[],"encrypted_content":%q},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`, xaiCarrier501, oaCarrier401))
+			require.NoError(t, clientConn.Write(dialCtx, websocket.MessageText, bridgeFrame))
+			for {
+				_, msg, rErr := clientConn.Read(dialCtx)
+				require.NoError(t, rErr)
+				if gjson.GetBytes(msg, "type").String() == "response.completed" {
+					break
+				}
+			}
+			_ = clientConn.Close(websocket.StatusNormalClosure, "done")
+
+			require.Empty(t, upH.Violations())
+			require.Len(t, upH.Requests(), 1)
+			wireBody := upH.Requests()[0].Body
+			require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, wireBody))
+			require.Equal(t, "xai_ws_lab_501", gjson.GetBytes(wireBody, "input.1.encrypted_content").String())
+			require.Equal(t, "message", gjson.GetBytes(wireBody, "input.2.type").String())
+		})
 	})
 }
 

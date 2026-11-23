@@ -16,6 +16,7 @@ import (
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -43,6 +44,13 @@ import (
 // openAIResponsesRejectedFieldRetryBudgetContextKey identifies the request-wide repair allowance
 // reused by per-provider body-deduplication states during passthrough recovery.
 const openAIResponsesRejectedFieldRetryBudgetContextKey = "openai_responses_rejected_field_retry_budget"
+
+// Interface assertions confirm openAIPassthroughExecutionAdapter satisfies both
+// PassthroughPorts and optional native Responses continuity-carrier replay.
+var (
+	_ forward.PassthroughPorts              = (*openAIPassthroughExecutionAdapter)(nil)
+	_ forward.NativeResponsesReplayPreparer = (*openAIPassthroughExecutionAdapter)(nil)
+)
 
 // openAIPassthroughExecutionAdapter binds passthrough Responses execution to
 // shared text attempt services.
@@ -474,4 +482,30 @@ func (p *openAIPassthroughExecutionAdapter) ModelAttributes(ctx context.Context,
 		WriteOpenAIModelAttributeError(p.c, err, p.c.Writer.Written())
 	}
 	return result, err
+}
+
+// PrepareNativeResponsesReplay unpacks matching trc1 continuity envelopes or
+// strips incompatible items on native HTTP Responses passthrough when
+// UseIRConversion is enabled. Disabled executors and carrier-free payloads
+// return body unchanged without resolving model catalog attributes.
+func (p *openAIPassthroughExecutionAdapter) PrepareNativeResponsesReplay(ctx context.Context, model string, body []byte) ([]byte, error) {
+	if p == nil || p.s == nil || (!p.s.UseIRConversion && (p.s.Output == nil || !p.s.Output.Options.UseIRConversion)) {
+		return body, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+		if p.c != nil && p.c.Request != nil {
+			ctx = p.c.Request.Context()
+		}
+	}
+	rewritten, _, err := gatewayadapter.PrepareNativeReplay(
+		ctx,
+		p.provider,
+		model,
+		body,
+		p.s.modelAttributes(),
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIResponses,
+	)
+	return rewritten, err
 }

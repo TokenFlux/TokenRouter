@@ -302,6 +302,19 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 		imageInputSize = imageCfg.InputSize
 	}
 
+	if !p.CompactPath() {
+		if preparer, ok := p.(NativeResponsesReplayPreparer); ok {
+			// Unpack matching trc1 encrypted_content or strip cross-account and
+			// foreign envelopes after store=false compatibility checks so retained
+			// reasoning summaries survive OpenAI API Key normalization intact.
+			rewritten, prepErr := preparer.PrepareNativeResponsesReplay(ctx, policyModel, body)
+			if prepErr != nil {
+				return nil, prepErr
+			}
+			body = rewritten
+		}
+	}
+
 	logging.LegacyPrintf(
 		"service.openai_gateway",
 		"[OpenAI auto passthrough] Selected automatic passthrough: provider=%d name=%s type=%s model=%s stream=%v",

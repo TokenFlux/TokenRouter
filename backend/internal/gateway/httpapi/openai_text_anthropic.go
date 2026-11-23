@@ -18,9 +18,9 @@ import (
 // native runner chooses the right conversion and error output.
 
 // NativeMessages executes one selected provider through its native Anthropic
-// endpoint. The native runner maps the model, cleans the body and owns the
-// response lifetime; callers retain the HTTP context until its synchronous
-// output and usage observation finish.
+// endpoint. When UseIRConversion is enabled on s, the adapter unpacks or
+// removes trc1 continuity envelopes via PrepareNativeReplay before model
+// preparation; otherwise legacy native Messages forwarding runs unchanged.
 func (s *OpenAITextExecutor) NativeMessages(
 	ctx context.Context,
 	c *gin.Context,
@@ -28,7 +28,11 @@ func (s *OpenAITextExecutor) NativeMessages(
 	body []byte,
 	defaultMappedModel string,
 ) (*forwardcore.OpenAIResult, error) {
-	adapter := &openAINativeAnthropicAdapter{openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider}, kind: openaiexecution.NativeMessages}
+	adapter := &openAINativeAnthropicAdapter{
+		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider},
+		kind:                           openaiexecution.NativeMessages,
+		enabled:                        s != nil && s.UseIRConversion,
+	}
 	result, err := openaiexecution.ForwardNativeMessages(ctx, body, defaultMappedModel, adapter)
 	return openaiexecution.ToForwardResult(result), err
 }

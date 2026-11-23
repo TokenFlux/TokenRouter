@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -77,7 +78,21 @@ func (a *grokForwardAdapter) options() grokforward.Options {
 		return result.Attributes, err
 	}, Codec: grok.BodyCodec{
 		NewID: uuid.NewString,
-	}, MaxLineSize: maxLine, Enter: a.s.Enter}
+	}, MaxLineSize: maxLine, Enter: a.s.Enter, UseIRConversion: a.s != nil && a.s.UseIRConversion, PrepareNativeReplay: func(ctx context.Context, model string, body []byte) ([]byte, error) {
+		if ctx == nil && a.c != nil && a.c.Request != nil {
+			ctx = a.c.Request.Context()
+		}
+		rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+			ctx,
+			a.provider,
+			model,
+			body,
+			a.s.Attributes,
+			protocol.ProtocolOpenAIResponses,
+			protocol.ProtocolOpenAIResponses,
+		)
+		return rewritten, err
+	}}
 }
 
 // input captures provider identity and request flags for grokforward

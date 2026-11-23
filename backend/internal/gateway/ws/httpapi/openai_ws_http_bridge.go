@@ -42,10 +42,11 @@ import (
 
 // openai_ws_http_bridge.go executes Responses WebSocket turns over HTTP and
 // converts upstream SSE data into client events. HTTP conversion removes the
-// continuation anchor after ingress rebuilds input, and function-tool
-// adaptation retains declarations and name mappings for later turns that omit
-// tools. Local generate=false warmups publish matching created and completed
-// IDs while saving that tool state for real execution.
+// continuation anchor after ingress rebuilds input, prepares native continuity
+// carriers when IR conversion is enabled, and retains adapted function-tool
+// declarations and name mappings for later turns that omit tools. Local
+// generate=false warmups publish matching created and completed IDs while
+// saving that tool state for real execution.
 //
 // First-turn OpenAI progress is staged until client output or a terminal
 // commits the attempt. Provider policy executes before capacity-code
@@ -695,6 +696,23 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		mappedModelBytes = []byte(mappedModel)
 	}
 
+	// Unpack matching trc1 continuity envelopes or strip foreign envelopes before
+	// Grok cache identity hashing and upstream HTTP request construction.
+	replayModel := mappedModel
+	if provider.Record.Platform == capability.PlatformGrok {
+		replayModel = resolveGrokWSUpstreamModel(provider, body, originalModel)
+	}
+	if replayModel == "" {
+		replayModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	}
+	if replayModel == "" {
+		replayModel = strings.TrimSpace(originalModel)
+	}
+	body, err = s.prepareHTTPBridgeNativeReplay(ctx, provider, replayModel, body)
+	if err != nil {
+		return nil, fmt.Errorf("prepare http bridge native replay: %w", err)
+	}
+
 	if provider.Record.Platform == capability.PlatformGrok {
 		upstreamModel := resolveGrokWSUpstreamModel(provider, body, originalModel)
 		body, err = s.prepareGrokResponses(ctx, provider, upstreamModel, body)
@@ -1327,6 +1345,12 @@ func (s *OpenAIWebSocketExecutor) resolveGrokWSCacheIdentity(ctx context.Context
 		return "", err
 	}
 	upstreamModel := resolveGrokWSUpstreamModel(provider, body, routingModel)
+	// Keep Grok WS cache identity aligned with the post-replay HTTP body forwarded
+	// by proxyOpenAIWSHTTPBridgeTurn when IR conversion is enabled.
+	body, err = s.prepareHTTPBridgeNativeReplay(ctx, provider, upstreamModel, body)
+	if err != nil {
+		return "", err
+	}
 	body, err = s.prepareGrokResponses(ctx, provider, upstreamModel, body)
 	if err != nil {
 		return "", err
@@ -1401,6 +1425,30 @@ func completeHTTPBridgeWarmup(model string, write func([]byte) error) (*forward.
 		LocalWarmup: true, RequestID: responseID, ResponseID: responseID, Model: model,
 		Stream: true, OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Duration: time.Since(started),
 	}, nil
+}
+
+// prepareHTTPBridgeNativeReplay unpacks matching trc1 continuity envelopes or
+// strips foreign envelopes on an HTTP-bridged Responses WebSocket turn when
+// UseIRConversion is enabled. Disabled executors leave body untouched so legacy
+// production assembly preserves exact prior bridge behavior.
+func (s *OpenAIWebSocketExecutor) prepareHTTPBridgeNativeReplay(ctx context.Context, provider *gatewayprovider.ExecutionProvider, model string, body []byte) ([]byte, error) {
+	if s == nil || !s.UseIRConversion {
+		return body, nil
+	}
+	var service *routing.ModelAttributeService
+	if s.Requests != nil && s.Requests.Readers != nil {
+		service = s.Requests.Readers.Attributes
+	}
+	rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+		ctx,
+		provider,
+		model,
+		body,
+		service,
+		protocolcore.ProtocolResponsesWebSocket,
+		protocolcore.ProtocolOpenAIResponses,
+	)
+	return rewritten, err
 }
 
 // prepareGrokResponses applies shared Grok preparation using the supplied

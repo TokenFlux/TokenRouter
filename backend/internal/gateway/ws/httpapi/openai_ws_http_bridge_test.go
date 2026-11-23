@@ -31,6 +31,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -2900,4 +2901,116 @@ func TestHTTPBridgeRetryTimingBelongsToAcceptedDispatch(t *testing.T) {
 	t.Logf("accepted attempt starts at %d ms; attributed performance=%+v", secondStart, result.Timings.Values)
 	require.GreaterOrEqual(t, result.Timings.Values["upstream_started_ms"], delayed.released.Sub(origin).Milliseconds())
 	require.GreaterOrEqual(t, result.Duration.Milliseconds()-int64(*result.Timings.DurationMs()), int64(49))
+}
+
+// TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter exercises
+// proxyOpenAIWSHTTPBridgeTurn, resolveGrokWSCacheIdentity, and
+// wsPassthroughAdapter.ResolveNativeReplayDialect across OpenAI and Grok targets.
+// Disabled executors leave trc1 envelopes untouched, literal user "trc1:" stays
+// intact, same-account OpenAI/Grok targets unpack vendor ciphertext, and
+// cross-account targets strip mismatched envelopes consistently across cache hashing and forwarding.
+func TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter(t *testing.T) {
+	openAICarrier7, err := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeOpenAI,
+		Data:       "gAAAA_bridge_acct_7",
+		ProviderID: 7,
+	})
+	require.NoError(t, err)
+	xaiCarrier11, err := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeXAI,
+		Data:       "xai_bridge_acct_11",
+		ProviderID: 11,
+	})
+	require.NoError(t, err)
+
+	sseDone := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_br_ok\",\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n"
+
+	runBridge := func(provider *gatewayprovider.ExecutionProvider, model string, useIR bool, payload []byte) []byte {
+		upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseDone)),
+		}}
+		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}, transport: upstream})
+		svc.UseIRConversion = useIR
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		cacheID := ""
+		if provider.Record.Platform == capability.PlatformGrok {
+			cacheID, err = svc.resolveGrokWSCacheIdentity(context.Background(), c, provider, payload, model)
+			require.NoError(t, err)
+		}
+		_, runErr := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider:          provider,
+			Token:             "bridge-token",
+			Payload:           payload,
+			PayloadBytes:      len(payload),
+			OriginalModel:     model,
+			RoutingModel:      model,
+			GrokCacheIdentity: cacheID,
+			Turn:              1,
+			WriteClient:       func([]byte) error { return nil },
+		})
+		require.NoError(t, runErr)
+		return upstream.lastBody
+	}
+
+	openAI7 := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1},
+	}
+	openAI8 := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 8, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1},
+	}
+	grok11 := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 11, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth, Concurrency: 1},
+	}
+	grok12 := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 12, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Concurrency: 1},
+	}
+
+	openAIPayload := []byte(`{"type":"response.create","model":"gpt-5.4","store":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:plain:demo"},{"type":"reasoning","id":"rs_oa","summary":[{"type":"summary_text","text":"bridge summary"}],"encrypted_content":"` + openAICarrier7 + `"},{"type":"reasoning","id":"rs_xai_foreign","summary":[],"encrypted_content":"` + xaiCarrier11 + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+	grokPayload := []byte(`{"type":"response.create","model":"grok-4.5","nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:xai:demo"},{"type":"reasoning","id":"rs_xai","summary":[{"type":"summary_text","text":"grok bridge summary"}],"encrypted_content":"` + xaiCarrier11 + `"},{"type":"reasoning","id":"rs_oa_foreign","summary":[],"encrypted_content":"` + openAICarrier7 + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+
+	// OpenAI disabled vs same-account vs cross-account.
+	gotOAOff := runBridge(openAI7, "gpt-5.4", false, openAIPayload)
+	require.Equal(t, openAICarrier7, gjson.GetBytes(gotOAOff, "input.1.encrypted_content").String())
+
+	gotOASame := runBridge(openAI7, "gpt-5.4", true, openAIPayload)
+	require.Equal(t, "gAAAA_bridge_acct_7", gjson.GetBytes(gotOASame, "input.1.encrypted_content").String())
+	require.Equal(t, "message", gjson.GetBytes(gotOASame, "input.2.type").String())
+	require.Contains(t, gjson.GetBytes(gotOASame, "input.0.content").String(), "trc1:plain:demo")
+	require.Equal(t, "9007199254740993", gjson.GetBytes(gotOASame, "nonce").Raw)
+
+	gotOACross := runBridge(openAI8, "gpt-5.4", true, openAIPayload)
+	require.Equal(t, "bridge summary", gjson.GetBytes(gotOACross, "input.1.summary.0.text").String())
+	require.False(t, gjson.GetBytes(gotOACross, "input.1.encrypted_content").Exists())
+	require.False(t, gjson.GetBytes(gotOACross, "input.1.id").Exists())
+	require.Equal(t, "message", gjson.GetBytes(gotOACross, "input.2.type").String())
+
+	// Grok disabled vs same-account vs cross-account.
+	gotGrokOff := runBridge(grok11, "grok-4.5", false, grokPayload)
+	require.Equal(t, xaiCarrier11, gjson.GetBytes(gotGrokOff, "input.1.encrypted_content").String())
+
+	gotGrokSame := runBridge(grok11, "grok-4.5", true, grokPayload)
+	require.Equal(t, "xai_bridge_acct_11", gjson.GetBytes(gotGrokSame, "input.1.encrypted_content").String())
+	require.Equal(t, "message", gjson.GetBytes(gotGrokSame, "input.2.type").String())
+
+	gotGrokCross := runBridge(grok12, "grok-4.5", true, grokPayload)
+	require.Equal(t, "grok bridge summary", gjson.GetBytes(gotGrokCross, "input.1.summary.0.text").String())
+	require.False(t, gjson.GetBytes(gotGrokCross, "input.1.encrypted_content").Exists())
+	require.Equal(t, "message", gjson.GetBytes(gotGrokCross, "input.2.type").String())
+
+	// Verify wsPassthroughAdapter.ResolveNativeReplayDialect resolves openai and xai schemes with ProviderID.
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}})
+	oaAdapter := &wsPassthroughAdapter{service: svc.OpenAIWebSocketExecutor, provider: openAI7}
+	oaDialect, err := oaAdapter.ResolveNativeReplayDialect(context.Background(), "gpt-5.4", openAIPayload)
+	require.NoError(t, err)
+	require.Equal(t, ir.SchemeOpenAI, oaDialect.ReplayScheme)
+	require.Equal(t, int64(7), oaDialect.ProviderID)
+
+	grokAdapter := &wsPassthroughAdapter{service: svc.OpenAIWebSocketExecutor, provider: grok11}
+	grokDialect, err := grokAdapter.ResolveNativeReplayDialect(context.Background(), "grok-4.5", grokPayload)
+	require.NoError(t, err)
+	require.Equal(t, ir.SchemeXAI, grokDialect.ReplayScheme)
+	require.Equal(t, int64(11), grokDialect.ProviderID)
 }

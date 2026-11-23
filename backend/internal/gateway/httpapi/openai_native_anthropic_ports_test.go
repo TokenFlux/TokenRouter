@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -252,4 +253,40 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 	assert.Equal(t, beforeOverloads, store.overloadedCalls, "post-output stream errors must not mutate provider health")
 	assert.Equal(t, http.StatusBadGateway, fStarted.Status)
 	assert.Equal(t, "overloaded_error", fStarted.Type)
+
+	// 6. PrepareNativeMessagesReplay honors adapter enabled gating and passback rules.
+	plainCarrier, err := ir.FormatCarrier(ir.Carrier{Scheme: ir.SchemePlain, Text: "Passback adapter thought."})
+	require.NoError(t, err)
+	msgWithCarrier := []byte(`{"model":"deepseek-reasoner","max_tokens":64,"messages":[{"role":"user","content":"literal trc1:plain:demo"},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"` + plainCarrier + `"},{"type":"text","text":"ok"}]}]}`)
+	msgLiteralOnly := []byte(`{"model":"deepseek-reasoner","max_tokens":64,"messages":[{"role":"user","content":"literal trc1:plain:demo"}]}`)
+
+	dsCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	dsCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	dsReplayBase := &openAIMessagesExecutionAdapter{
+		s:        &OpenAITextExecutor{Requests: newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests, UseIRConversion: true},
+		c:        dsCtx,
+		provider: prov,
+	}
+	dsOff := &openAINativeAnthropicAdapter{
+		openAIMessagesExecutionAdapter: dsReplayBase,
+		kind:                           openaiexecution.NativeMessages,
+		enabled:                        false,
+	}
+	dsOn := &openAINativeAnthropicAdapter{
+		openAIMessagesExecutionAdapter: dsReplayBase,
+		kind:                           openaiexecution.NativeMessages,
+		enabled:                        true,
+	}
+	unchangedOff, err := dsOff.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgWithCarrier)
+	require.NoError(t, err)
+	assert.Equal(t, msgWithCarrier, unchangedOff)
+
+	unchangedLit, err := dsOn.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgLiteralOnly)
+	require.NoError(t, err)
+	assert.Equal(t, msgLiteralOnly, unchangedLit)
+
+	rewrittenDS, err := dsOn.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgWithCarrier)
+	require.NoError(t, err)
+	assert.Equal(t, "Passback adapter thought.", gjson.GetBytes(rewrittenDS, "messages.1.content.0.thinking").String())
+	assert.False(t, gjson.GetBytes(rewrittenDS, "messages.1.content.0.signature").Exists())
 }

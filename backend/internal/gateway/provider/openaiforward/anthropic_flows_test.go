@@ -16,6 +16,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -37,6 +38,13 @@ type nativeFlowTestPorts struct {
 	streamResponse bool                               // whether SendNative returns SSE instead of JSON
 	builtBodies    [][]byte                           // captured request payloads passed to BuildNative
 	cacheModels    []string                           // captured model arguments passed to CacheTTL
+}
+
+// nativeReplayFlowTestPorts extends nativeFlowTestPorts with optional
+// NativeMessagesReplayPreparer support to test compatible Messages carrier replay.
+type nativeReplayFlowTestPorts struct {
+	*nativeFlowTestPorts                                      // shared compatible Anthropic flow test ports
+	replayFn             func([]byte, string) ([]byte, error) // optional native replay callback
 }
 
 // BillingModel selects fallback when non-empty and otherwise retains model.
@@ -298,4 +306,94 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 		require.Empty(t, ports.cacheModels)
 		require.NotContains(t, string(ports.builtBodies[0]), "cache_control")
 	})
+}
+
+// PrepareNativeMessagesReplay delegates to replayFn when configured and leaves
+// body untouched otherwise.
+func (p *nativeReplayFlowTestPorts) PrepareNativeMessagesReplay(_ context.Context, model string, body []byte) ([]byte, error) {
+	if p.replayFn == nil {
+		return body, nil
+	}
+	return p.replayFn(body, model)
+}
+
+// TestForwardNativeMessages_PrepareNativeMessagesReplay exercises compatible
+// platform ForwardNativeMessages with and without NativeMessagesReplayPreparer.
+// Disabled ports preserve trc1 envelopes, literal user "trc1:" stays byte-identical,
+// OpenCode Claude restores Anthropic signatures, and passback retains unsigned thinking.
+func TestForwardNativeMessages_PrepareNativeMessagesReplay(t *testing.T) {
+	anthCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAnthropic,
+		Data:   "EqQBOpenCodeClaudeSig",
+		Text:   "OpenCode Claude signed thought.",
+	})
+	require.NoError(t, err)
+	plainCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemePlain,
+		Text:   "Kimi passback thought.",
+	})
+	require.NoError(t, err)
+
+	body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":128,"nonce":9007199254740993,"messages":[{"role":"user","content":"keep trc1:plain:demo"},{"role":"assistant","content":[{"type":"thinking","thinking":"stub","signature":"` + anthCarrier + `"},{"type":"thinking","thinking":"","signature":"` + plainCarrier + `"},{"type":"text","text":"done"}]}]}`)
+	literalOnly := []byte(`{"model":"claude-sonnet-4-6","max_tokens":128,"nonce":9007199254740993,"messages":[{"role":"user","content":"keep trc1:plain:demo"}]}`)
+
+	openCodeTarget := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 71, Platform: capability.PlatformOpenCode, Type: capability.ProviderTypeAPIKey},
+	}
+	kimiTarget := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 72, Platform: capability.PlatformKimi, Type: capability.ProviderTypeAPIKey},
+	}
+
+	// Ports without NativeMessagesReplayPreparer (or disabled) preserve trc1: verbatim.
+	offPorts := &nativeFlowTestPorts{sink: &cacheOutputSink{}, provider: openCodeTarget, upstreamModel: "claude-sonnet-4-6"}
+	_, err = ForwardNativeMessages(context.Background(), body, "", offPorts)
+	require.NoError(t, err)
+	require.Equal(t, anthCarrier, gjson.GetBytes(offPorts.builtBodies[0], "messages.1.content.0.signature").String())
+
+	// Literal user "trc1:" without token-path carriers remains byte-for-byte identical.
+	litPorts := &nativeReplayFlowTestPorts{
+		nativeFlowTestPorts: &nativeFlowTestPorts{sink: &cacheOutputSink{}, provider: openCodeTarget, upstreamModel: "claude-sonnet-4-6"},
+		replayFn: func(b []byte, model string) ([]byte, error) {
+			out, _, rErr := gatewayprovider.PrepareNativeReplay(context.Background(), openCodeTarget, model, b, nil, "anthropic_messages", "anthropic_messages")
+			return out, rErr
+		},
+	}
+	_, err = ForwardNativeMessages(context.Background(), literalOnly, "", litPorts)
+	require.NoError(t, err)
+	require.Equal(t, literalOnly, litPorts.builtBodies[0])
+
+	// OpenCode Claude with canonical author resolution restores trc1:anthropic and strips trc1:plain.
+	claudePorts := &nativeReplayFlowTestPorts{
+		nativeFlowTestPorts: &nativeFlowTestPorts{sink: &cacheOutputSink{}, provider: openCodeTarget, upstreamModel: "claude-sonnet-4-6"},
+		replayFn: func(b []byte, model string) ([]byte, error) {
+			res, rErr := gatewayprovider.ResolveModelAttributes(context.Background(), openCodeTarget, model, nil, "anthropic_messages")
+			if rErr != nil {
+				return nil, rErr
+			}
+			res.Target.AttributeModel = "anthropic/claude-sonnet-4-6"
+			out, _, rErr := gatewayprovider.PrepareNativeReplayWithResolution(context.Background(), openCodeTarget, res, b, "anthropic_messages", "anthropic_messages")
+			return out, rErr
+		},
+	}
+	_, err = ForwardNativeMessages(context.Background(), body, "", claudePorts)
+	require.NoError(t, err)
+	require.Equal(t, "EqQBOpenCodeClaudeSig", gjson.GetBytes(claudePorts.builtBodies[0], "messages.1.content.0.signature").String())
+	require.Equal(t, "OpenCode Claude signed thought.", gjson.GetBytes(claudePorts.builtBodies[0], "messages.1.content.0.thinking").String())
+	require.Equal(t, "text", gjson.GetBytes(claudePorts.builtBodies[0], "messages.1.content.1.type").String())
+	require.Equal(t, "9007199254740993", gjson.GetBytes(claudePorts.builtBodies[0], "nonce").Raw)
+
+	// Kimi passback retains unsigned thinking text from both trc1:anthropic and trc1:plain.
+	kimiPorts := &nativeReplayFlowTestPorts{
+		nativeFlowTestPorts: &nativeFlowTestPorts{sink: &cacheOutputSink{}, provider: kimiTarget, upstreamModel: "kimi-k2.5"},
+		replayFn: func(b []byte, model string) ([]byte, error) {
+			out, _, rErr := gatewayprovider.PrepareNativeReplay(context.Background(), kimiTarget, model, b, nil, "anthropic_messages", "anthropic_messages")
+			return out, rErr
+		},
+	}
+	_, err = ForwardNativeMessages(context.Background(), body, "", kimiPorts)
+	require.NoError(t, err)
+	require.Equal(t, "OpenCode Claude signed thought.", gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.0.thinking").String())
+	require.False(t, gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.0.signature").Exists())
+	require.Equal(t, "Kimi passback thought.", gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.1.thinking").String())
+	require.False(t, gjson.GetBytes(kimiPorts.builtBodies[0], "messages.1.content.1.signature").Exists())
 }

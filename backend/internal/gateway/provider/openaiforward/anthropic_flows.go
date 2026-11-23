@@ -74,6 +74,16 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 		}
 		body = rewritten
 	}
+	if preparer, ok := p.(NativeMessagesReplayPreparer); ok {
+		// Unpack matching trc1 signatures or retain passback unsigned thinking
+		// ahead of PrepareModel and ThinkingFallback so downgraded active tool
+		// loops update top-level thinking before attribute and effort inspection.
+		rewritten, prepErr := preparer.PrepareNativeMessagesReplay(ctx, upstreamModel, body)
+		if prepErr != nil {
+			return nil, prepErr
+		}
+		body = rewritten
+	}
 	body, err := p.PrepareModel(ctx, body, upstreamModel)
 	if err != nil {
 		return nil, err

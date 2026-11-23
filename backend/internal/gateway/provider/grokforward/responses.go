@@ -72,6 +72,19 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 		}
 		return nil, err
 	}
+	if o.UseIRConversion && !in.Compact && o.PrepareNativeReplay != nil {
+		// Unpack same-account trc1:xai envelopes or strip cross-account and
+		// foreign carriers before Grok body patching and cache-identity hashing.
+		rewritten, prepErr := o.PrepareNativeReplay(ctx, upstreamModel, body)
+		if prepErr != nil {
+			p.SetError(http.StatusBadRequest, prepErr.Error(), "")
+			if in.HTTPPresent {
+				p.InvalidRequest(prepErr.Error(), "input")
+			}
+			return nil, prepErr
+		}
+		body = rewritten
+	}
 	patchedBody, clientToolMapping, err := o.Codec.PatchGrokResponsesBodyWithClientTools(body, upstreamModel)
 	if err != nil {
 		p.SetError(http.StatusBadRequest, err.Error(), "")

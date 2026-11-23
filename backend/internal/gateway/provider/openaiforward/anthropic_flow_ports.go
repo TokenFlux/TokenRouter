@@ -127,3 +127,13 @@ type NativeAnthropicPorts interface {
 	// client error format.
 	OutputOptions() AnthropicOutputOptions
 }
+
+// NativeMessagesReplayPreparer optionally upgrades a NativeAnthropicPorts value
+// to unpack or remove trc1 continuity envelopes on native Messages forwarding
+// when UseIRConversion is enabled.
+type NativeMessagesReplayPreparer interface {
+	// PrepareNativeMessagesReplay unpacks matching trc1 continuity envelopes or
+	// removes incompatible blocks for the mapped upstream model. Disabled
+	// adapters and carrier-free payloads return body unchanged.
+	PrepareNativeMessagesReplay(ctx context.Context, model string, body []byte) ([]byte, error)
+}

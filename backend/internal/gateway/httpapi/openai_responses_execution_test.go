@@ -41,6 +41,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -7577,4 +7578,119 @@ func TestResponsesPassthroughOAuthPromptAdditionalToolsSanitizesSchemas(t *testi
 	require.NotNil(t, result)
 	require.Equal(t, "object", gjson.GetBytes(upstream.lastBody, `input.#(type=="additional_tools").tools.0.parameters.type`).String())
 	require.False(t, gjson.GetBytes(upstream.lastBody, `input.#(type=="additional_tools").tools.0.parameters.properties.q.pattern`).Exists())
+}
+
+// TestOpenAIResponsesForward_PrepareNativeReplayPassthroughAndTransform exercises
+// OpenAIResponsesExecutor.Forward across API key passthrough and non-passthrough
+// TransformRequest branches with UseIRConversion disabled and enabled. Disabled
+// executors preserve trc1 envelopes, literal user "trc1:" stays byte-identical,
+// same-account envelopes restore encrypted_content, and cross-account envelopes
+// strip encrypted_content while retaining visible summary text under store=false.
+func TestOpenAIResponsesForward_PrepareNativeReplayPassthroughAndTransform(t *testing.T) {
+	carrierAcct42, err := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeOpenAI,
+		Data:       "gAAAA_openai_acct_42",
+		ProviderID: 42,
+	})
+	require.NoError(t, err)
+	foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAnthropic,
+		Data:   "EqQBForeignAnthropicSig",
+		Text:   "Foreign thought.",
+	})
+	require.NoError(t, err)
+
+	okResp := func() *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(namespaceForwardOKResponse)),
+		}
+	}
+
+	carrierBody := []byte(`{"model":"gpt-5.4","stream":false,"store":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"keep literal trc1:plain:demo"},{"type":"reasoning","id":"rs_same","summary":[{"type":"summary_text","text":"kept summary"}],"encrypted_content":"` + carrierAcct42 + `"},{"type":"reasoning","id":"rs_foreign","summary":[],"encrypted_content":"` + foreignCarrier + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+	literalBody := []byte("{\n  \"model\": \"gpt-5.4\",\n  \"stream\": false,\n  \"nonce\": 9007199254740993,\n  \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"keep literal trc1:plain:demo\"}]\n}")
+
+	makeAPIKeyProvider := func(id int64, passthrough bool) *gatewayprovider.ExecutionProvider {
+		extra := map[string]any{}
+		if passthrough {
+			extra["openai_passthrough"] = true
+		}
+		return &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation:   time.LoadLocation,
+				ID:             id,
+				Name:           "openai-native-replay",
+				Platform:       capability.PlatformOpenAI,
+				Type:           capability.ProviderTypeAPIKey,
+				Concurrency:    1,
+				Status:         billingcore.StatusActive,
+				Schedulable:    true,
+				RateMultiplier: new(float64(1)),
+				Credentials:    map[string]any{"api_key": "sk-openai-test", "base_url": "https://api.openai.com/v1"},
+				Extra:          extra,
+			},
+		}
+	}
+
+	for _, passthrough := range []bool{true, false} {
+		modeName := "transform_non_passthrough"
+		if passthrough {
+			modeName = "passthrough"
+		}
+		t.Run(modeName, func(t *testing.T) {
+			// UseIRConversion=false leaves trc1: envelopes untouched.
+			upOff := &auxiliaryHTTPRecorder{resp: okResp()}
+			svcOff := newResponsesFixture(responsesFixtureInputs{transport: upOff})
+			svcOff.Text.UseIRConversion = false
+			svcOff.Output.Options.UseIRConversion = false
+			cOff, _ := gin.CreateTestContext(httptest.NewRecorder())
+			cOff.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(carrierBody))
+			_, err := svcOff.Forward(context.Background(), cOff, makeAPIKeyProvider(42, passthrough), carrierBody)
+			require.NoError(t, err)
+			require.Equal(t, carrierAcct42, gjson.GetBytes(upOff.lastBody, "input.1.encrypted_content").String())
+
+			// UseIRConversion=true with literal user "trc1:" preserves exact bytes on passthrough.
+			if passthrough {
+				upLit := &auxiliaryHTTPRecorder{resp: okResp()}
+				svcLit := newResponsesFixture(responsesFixtureInputs{transport: upLit})
+				svcLit.Text.UseIRConversion = true
+				svcLit.Output.Options.UseIRConversion = true
+				cLit, _ := gin.CreateTestContext(httptest.NewRecorder())
+				cLit.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(literalBody))
+				_, err = svcLit.Forward(context.Background(), cLit, makeAPIKeyProvider(42, true), literalBody)
+				require.NoError(t, err)
+				require.Equal(t, literalBody, upLit.lastBody)
+			}
+
+			// Same account (ID=42) unpacks carrierAcct42 and removes empty foreignCarrier item.
+			upSame := &auxiliaryHTTPRecorder{resp: okResp()}
+			svcSame := newResponsesFixture(responsesFixtureInputs{transport: upSame})
+			svcSame.Text.UseIRConversion = true
+			svcSame.Output.Options.UseIRConversion = true
+			cSame, _ := gin.CreateTestContext(httptest.NewRecorder())
+			cSame.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(carrierBody))
+			_, err = svcSame.Forward(context.Background(), cSame, makeAPIKeyProvider(42, passthrough), carrierBody)
+			require.NoError(t, err)
+			require.Equal(t, "gAAAA_openai_acct_42", gjson.GetBytes(upSame.lastBody, "input.1.encrypted_content").String())
+			require.Equal(t, "message", gjson.GetBytes(upSame.lastBody, "input.2.type").String())
+			require.Contains(t, gjson.GetBytes(upSame.lastBody, "input.0.content").String(), "trc1:plain:demo")
+			require.Equal(t, "9007199254740993", gjson.GetBytes(upSame.lastBody, "nonce").Raw)
+
+			// Cross account (ID=99) strips encrypted_content and synthetic id while retaining visible summary.
+			upCross := &auxiliaryHTTPRecorder{resp: okResp()}
+			svcCross := newResponsesFixture(responsesFixtureInputs{transport: upCross})
+			svcCross.Text.UseIRConversion = true
+			svcCross.Output.Options.UseIRConversion = true
+			cCross, _ := gin.CreateTestContext(httptest.NewRecorder())
+			cCross.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(carrierBody))
+			_, err = svcCross.Forward(context.Background(), cCross, makeAPIKeyProvider(99, passthrough), carrierBody)
+			require.NoError(t, err)
+			require.Equal(t, "reasoning", gjson.GetBytes(upCross.lastBody, "input.1.type").String())
+			require.Equal(t, "kept summary", gjson.GetBytes(upCross.lastBody, "input.1.summary.0.text").String())
+			require.False(t, gjson.GetBytes(upCross.lastBody, "input.1.encrypted_content").Exists())
+			require.False(t, gjson.GetBytes(upCross.lastBody, "input.1.id").Exists())
+			require.Equal(t, "message", gjson.GetBytes(upCross.lastBody, "input.2.type").String())
+		})
+	}
 }

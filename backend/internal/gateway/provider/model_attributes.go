@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"strconv"
@@ -8,9 +9,11 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -26,7 +29,8 @@ import (
 )
 
 // model_attributes.go resolves final-route capabilities, builds IR conversion
-// dialects, and applies request parameter policy.
+// dialects, prepares native continuity-carrier replay, and applies request
+// parameter policy.
 // Final-route attributes decide request sampling, reasoning controls, output
 // limits, tool constraints, and image-tool options after model mapping.
 // Resolution reuses a request catalogue session and group context, keeping each
@@ -35,10 +39,13 @@ import (
 //
 // ConversionDialect translates provider authentication, canonical model author
 // identity, and resolved execution rules into a pure convert.Dialect value so
-// protocol codecs never branch on platform names. Wire parameter policy
-// separately interprets client controls to activate conditional attributes,
-// applies clamping and effort aliases, validates named image-tool models before
-// removing input_fidelity, and binds Grok attributes to body patching.
+// protocol codecs and native carrier replay never branch on platform names.
+// PrepareNativeReplay short-circuits when no trc1 prefix is present and
+// otherwise resolves route rules to unpack matching carriers or strip foreign
+// carriers losslessly. Wire parameter policy separately interprets client
+// controls to activate conditional attributes, applies clamping and effort
+// aliases, validates named image-tool models before removing input_fidelity,
+// and binds Grok attributes to body patching.
 
 const (
 	// Tool name byte caps bound converted function declarations and historical calls per upstream wire specification.
@@ -276,6 +283,99 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		AllowBillingHeader:  upstream == protocol.ProtocolQoderChat,
 		PlaceholderToken:    placeholderToken,
 	}
+}
+
+// PrepareNativeReplay unpacks matching trc1 continuity envelopes or strips
+// incompatible envelopes inside a native Anthropic Messages, OpenAI Responses
+// HTTP, or Responses WebSocket request body for target and model. Payloads
+// without the "trc1:" prefix return body immediately without resolving catalog
+// attributes or allocating; when "trc1:" is present, route attributes and
+// conditional request rules are resolved to construct ConversionDialect before
+// delegating surgical jsontext rewriting to convert.PrepareNativeReplay.
+//
+// Responses WebSocket routes resolve model catalog attributes under the
+// "openai_responses" wire family while retaining ProtocolResponsesWebSocket on
+// convert.Route so session.update and non-token frames stay byte-for-byte
+// untouched. Reported replay losses are logged at debug level without blocking
+// request forwarding.
+func PrepareNativeReplay(
+	ctx context.Context,
+	target *ExecutionProvider,
+	model string,
+	body []byte,
+	service *routing.ModelAttributeService,
+	clientProto protocol.ProtocolID,
+	upstreamProto protocol.ProtocolID,
+) ([]byte, []ir.Loss, error) {
+	if !bytes.Contains(body, []byte(ir.CarrierPrefix)) {
+		return body, nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if upstreamProto == "" {
+		upstreamProto = clientProto
+	}
+	if clientProto == "" {
+		clientProto = upstreamProto
+	}
+	// Resolve catalog attributes under openai_responses for WebSocket turns so
+	// protocol-scoped endpoint rules select the Responses slot rather than Chat.
+	attrProto := string(upstreamProto)
+	if upstreamProto == protocol.ProtocolResponsesWebSocket {
+		attrProto = string(protocol.ProtocolOpenAIResponses)
+	}
+	result, err := ResolveModelAttributes(ctx, target, model, service, attrProto)
+	if err != nil {
+		return nil, nil, err
+	}
+	return PrepareNativeReplayWithResolution(ctx, target, result, body, clientProto, upstreamProto)
+}
+
+// PrepareNativeReplayWithResolution unpacks matching trc1 continuity envelopes
+// or strips incompatible envelopes using an already resolved base
+// modelrules.Resolution. Payloads lacking the "trc1:" prefix return body
+// untouched; otherwise baseResult is specialized with ModelRequestState(body)
+// to derive ConversionDialect and run convert.PrepareNativeReplay, logging any
+// recorded losses at debug level.
+func PrepareNativeReplayWithResolution(
+	ctx context.Context,
+	target *ExecutionProvider,
+	baseResult modelrules.Resolution,
+	body []byte,
+	clientProto protocol.ProtocolID,
+	upstreamProto protocol.ProtocolID,
+) ([]byte, []ir.Loss, error) {
+	if !bytes.Contains(body, []byte(ir.CarrierPrefix)) {
+		return body, nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if upstreamProto == "" {
+		upstreamProto = clientProto
+	}
+	if clientProto == "" {
+		clientProto = upstreamProto
+	}
+	resolved := baseResult.ForRequest(ModelRequestState(body))
+	dialect := ConversionDialect(ctx, target, resolved, upstreamProto)
+	rewritten, losses, err := convert.PrepareNativeReplay(convert.Route{
+		Client:   clientProto,
+		Upstream: upstreamProto,
+		Dialect:  dialect,
+	}, body)
+	if err == nil && len(losses) > 0 {
+		logging.L().Debug(
+			"gateway.native_replay_losses",
+			zap.String("client_protocol", string(clientProto)),
+			zap.String("upstream_protocol", string(upstreamProto)),
+			zap.String("dialect", dialect.Name),
+			zap.Int64("provider_id", dialect.ProviderID),
+			zap.Int("loss_count", len(losses)),
+		)
+	}
+	return rewritten, losses, err
 }
 
 // conversionTools selects the native ToolSupport bitmask for upstream from

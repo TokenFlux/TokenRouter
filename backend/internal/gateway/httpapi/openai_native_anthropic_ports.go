@@ -33,12 +33,14 @@ import (
 // attempt state supplies credentials, request observations and synchronous
 // output until the runner closes the upstream response.
 
-// Interface assertions guarantee openAINativeAnthropicAdapter satisfies both
-// legacy NativeAnthropicPorts and IR-converted ConvertedAnthropicPorts contracts.
+// Interface assertions guarantee openAINativeAnthropicAdapter satisfies
+// legacy NativeAnthropicPorts, native Messages carrier replay, and IR-converted
+// ConvertedAnthropicPorts contracts.
 var (
-	_ forward.NativeAnthropicPorts      = (*openAINativeAnthropicAdapter)(nil)
-	_ forward.ConvertedAnthropicCarrier = (*openAINativeAnthropicAdapter)(nil)
-	_ forward.ConvertedAnthropicPorts   = (*openAINativeAnthropicAdapter)(nil)
+	_ forward.NativeAnthropicPorts         = (*openAINativeAnthropicAdapter)(nil)
+	_ forward.NativeMessagesReplayPreparer = (*openAINativeAnthropicAdapter)(nil)
+	_ forward.ConvertedAnthropicCarrier    = (*openAINativeAnthropicAdapter)(nil)
+	_ forward.ConvertedAnthropicPorts      = (*openAINativeAnthropicAdapter)(nil)
 )
 
 // openAINativeAnthropicAdapter binds native Anthropic exchange to shared text
@@ -50,8 +52,8 @@ type openAINativeAnthropicAdapter struct {
 	// kind selects the client error and conversion format. The native entry
 	// constructor supplies Messages, Chat or Responses for the current call.
 	kind forward.NativeAnthropicKind
-	// enabled activates IR-converted Chat and Responses forwarding via
-	// ForwardConvertedAnthropic when UseIRConversion is true on OpenAITextExecutor.
+	// enabled activates native Messages carrier replay and IR-converted Chat and
+	// Responses forwarding when UseIRConversion is true on OpenAITextExecutor.
 	enabled bool
 }
 
@@ -241,6 +243,32 @@ func (p *openAINativeAnthropicAdapter) IRConvertedAnthropicPorts() (forward.Conv
 		return nil, false
 	}
 	return p, true
+}
+
+// PrepareNativeMessagesReplay unpacks matching trc1 continuity envelopes or
+// strips incompatible blocks on compatible Anthropic endpoints when
+// UseIRConversion is enabled. Disabled adapters and carrier-free payloads
+// return body unchanged without resolving model catalog attributes.
+func (p *openAINativeAnthropicAdapter) PrepareNativeMessagesReplay(ctx context.Context, model string, body []byte) ([]byte, error) {
+	if p == nil || !p.enabled {
+		return body, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+		if p.c != nil && p.c.Request != nil {
+			ctx = p.c.Request.Context()
+		}
+	}
+	rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+		ctx,
+		p.provider,
+		model,
+		body,
+		p.s.modelAttributes(),
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolAnthropicMessages,
+	)
+	return rewritten, err
 }
 
 // ResolveAnthropicDialect resolves catalog model attributes and execution rules

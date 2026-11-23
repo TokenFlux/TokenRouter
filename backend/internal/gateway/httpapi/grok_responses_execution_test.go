@@ -23,6 +23,7 @@ import (
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -1388,4 +1389,81 @@ func requireGrokProtocolFrame(t *testing.T, frames []grokProtocolSSEFrame, event
 	}
 	t.Fatalf("missing SSE frame event=%q %s=%q", eventType, path, value)
 	return grokProtocolSSEFrame{}
+}
+
+// TestForwardGrokResponses_PrepareNativeReplay exercises Grok OAuth and API Key
+// native Responses forwarding with UseIRConversion disabled and enabled. Disabled
+// executors forward trc1:xai envelopes verbatim, same-account targets restore
+// raw xAI ciphertext, and cross-account targets strip mismatched envelopes cleanly.
+func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
+	xaiCarrier77, err := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeXAI,
+		Data:       "xai_enc_acct_77",
+		ProviderID: 77,
+	})
+	require.NoError(t, err)
+	foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeOpenAI,
+		Data:       "gAAAA_foreign_openai",
+		ProviderID: 77,
+	})
+	require.NoError(t, err)
+
+	body := []byte(`{"model":"grok-4.5","stream":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:xai:demo"},{"type":"reasoning","id":"rs_xai","summary":[{"type":"summary_text","text":"grok summary"}],"encrypted_content":"` + xaiCarrier77 + `"},{"type":"reasoning","id":"rs_foreign","summary":[],"encrypted_content":"` + foreignCarrier + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+
+	okResp := func() *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"id":"resp_grok_replay","object":"response","model":"grok-4.5","status":"completed",
+				"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],
+				"usage":{"input_tokens":8,"output_tokens":2}
+			}`)),
+		}
+	}
+
+	runAttempt := func(provider *gatewayprovider.ExecutionProvider, useIR bool) []byte {
+		repo := &grokFixtureProviders{providersByID: map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}}
+		upstream := &auxiliaryHTTPRecorder{resp: okResp()}
+		svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: upstream, providers: repo})
+		svc.Grok.UseIRConversion = useIR
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		_, fErr := svc.Grok.ForwardResponses(context.Background(), c, provider, body, "grok-4.5", false, time.Now())
+		require.NoError(t, fErr)
+		return upstream.lastBody
+	}
+
+	// Disabled switch preserves trc1:xai verbatim.
+	oauth77 := gatewaytestkit.HealthyGrokOAuthProvider(77, "access-token")
+	gotOff := runAttempt(oauth77, false)
+	require.Equal(t, xaiCarrier77, gjson.GetBytes(gotOff, "input.1.encrypted_content").String())
+
+	// Same-account Grok OAuth (ID=77) unpacks xai_enc_acct_77 and drops empty foreign item.
+	gotSameOAuth := runAttempt(oauth77, true)
+	require.Equal(t, "xai_enc_acct_77", gjson.GetBytes(gotSameOAuth, "input.1.encrypted_content").String())
+	require.Equal(t, "message", gjson.GetBytes(gotSameOAuth, "input.2.type").String())
+	require.Contains(t, gjson.GetBytes(gotSameOAuth, "input.0.content").String(), "trc1:xai:demo")
+	require.Equal(t, "9007199254740993", gjson.GetBytes(gotSameOAuth, "nonce").Raw)
+
+	// Cross-account Grok API Key (ID=88) strips mismatched account encrypted_content while keeping summary.
+	apiKey88 := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           88,
+			Name:         "grok-apikey-88",
+			Platform:     capability.PlatformGrok,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  1,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Credentials:  map[string]any{"api_key": "xai-key-88", "base_url": "https://api.x.ai/v1"},
+		},
+	}
+	gotCrossAPIKey := runAttempt(apiKey88, true)
+	require.Equal(t, "reasoning", gjson.GetBytes(gotCrossAPIKey, "input.1.type").String())
+	require.Equal(t, "grok summary", gjson.GetBytes(gotCrossAPIKey, "input.1.summary.0.text").String())
+	require.False(t, gjson.GetBytes(gotCrossAPIKey, "input.1.encrypted_content").Exists())
+	require.Equal(t, "message", gjson.GetBytes(gotCrossAPIKey, "input.2.type").String())
 }
