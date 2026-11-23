@@ -403,10 +403,18 @@ func NormalizeOpenAIResponsesLegacyIngressIR(body []byte) ([]byte, bool, error) 
 	return normalized, true, nil
 }
 
-// convertLegacyResponsesMessagesIR converts the Chat-shaped subset of members
-// into OpenAI Responses fields via convert.NewExchange without routing schemas
-// or integer bounds through any or float64. Non-Chat flat Responses tools and
-// tool_choice stay outside the sub-request so codec/chat never rejects them.
+// convertLegacyResponsesMessagesIR converts the Chat-shaped member subset of
+// members into lossless jsontext.Value Responses fields through
+// convert.NewExchange. Malformed Chat message arrays, dialect conversion
+// failures, or empty converted input slices return an error without mutating
+// caller-supplied members.
+//
+// Sub-request assembly copies only Chat-compatible controls (model, messages,
+// token caps, sampling scalars, service_tier, explicit reasoning_effort, nested
+// function tools or tool_choice, and deprecated functions or function_call).
+// Leaving flat Responses tools, tool_choice, and reasoning objects outside that
+// temporary sub-request prevents codec/chat from rejecting hybrid requests while
+// preserving 64-bit integer bounds and unmodeled schema keywords.
 func convertLegacyResponsesMessagesIR(members []rawLegacyIngressMember) (convertedLegacyResponsesMessagesIR, error) {
 	var out convertedLegacyResponsesMessagesIR
 
@@ -471,16 +479,16 @@ func convertLegacyResponsesMessagesIR(members []rawLegacyIngressMember) (convert
 	}
 
 	var encoded struct {
-		Input           jsontext.Value            `json:"input"`
-		Instructions    jsontext.Value            `json:"instructions"`
-		MaxOutputTokens jsontext.Value            `json:"max_output_tokens"`
-		Temperature     jsontext.Value            `json:"temperature"`
-		TopP            jsontext.Value            `json:"top_p"`
-		Tools           jsontext.Value            `json:"tools"`
-		Reasoning       jsontext.Value            `json:"reasoning"`
-		ToolChoice      jsontext.Value            `json:"tool_choice"`
-		ServiceTier     jsontext.Value            `json:"service_tier"`
-		Unknown         map[string]jsontext.Value `json:",embed"`
+		Input           jsontext.Value            `json:"input"`             // converted Responses input item array
+		Instructions    jsontext.Value            `json:"instructions"`      // converted system instructions string
+		MaxOutputTokens jsontext.Value            `json:"max_output_tokens"` // converted output token cap
+		Temperature     jsontext.Value            `json:"temperature"`       // converted sampling temperature scalar
+		TopP            jsontext.Value            `json:"top_p"`             // converted nucleus sampling scalar
+		Tools           jsontext.Value            `json:"tools"`             // converted flat Responses tool array
+		Reasoning       jsontext.Value            `json:"reasoning"`         // converted Responses reasoning configuration
+		ToolChoice      jsontext.Value            `json:"tool_choice"`       // converted Responses tool selection
+		ServiceTier     jsontext.Value            `json:"service_tier"`      // converted upstream service tier string
+		Unknown         map[string]jsontext.Value `json:",embed"`            // unused converted sibling members
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(convertedBytes), jsontext.AllowInvalidUTF8(true))
 	if err := jsonv2.UnmarshalDecode(dec, &encoded); err != nil {
@@ -651,8 +659,10 @@ func marshalRawLegacyIngressObject(members []rawLegacyIngressMember) ([]byte, er
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-// findRawLegacyMember looks up key in members and returns its raw value with true.
-// Absent keys return nil and false without allocating or modifying members.
+// findRawLegacyMember scans members in appearance order for key and returns its
+// stored raw JSON value with true when present. Missing keys return nil and
+// false without allocating or mutating members, and callers must not modify the
+// returned slice in place.
 func findRawLegacyMember(members []rawLegacyIngressMember, key string) (jsontext.Value, bool) {
 	for _, m := range members {
 		if m.name == key {
@@ -662,14 +672,18 @@ func findRawLegacyMember(members []rawLegacyIngressMember, key string) (jsontext
 	return nil, false
 }
 
-// hasNonNullRawLegacyMember reports whether key is present in members with a non-null value.
+// hasNonNullRawLegacyMember reports whether key appears in members with a
+// non-blank value other than literal JSON null. Absent keys and explicit null
+// values both return false so legacy fallbacks can populate missing inputs.
 func hasNonNullRawLegacyMember(members []rawLegacyIngressMember, key string) bool {
 	val, ok := findRawLegacyMember(members, key)
 	return ok && isNonNullRawJSON(val)
 }
 
-// upsertRawLegacyMember replaces key in place when present or appends a cloned
-// entry at the end of members. Callers retain independent ownership of val.
+// upsertRawLegacyMember replaces the value of key at its existing index when
+// present or appends a new entry at the end of members. The stored jsontext
+// bytes are cloned from val so callers retain independent ownership of their
+// input slice.
 func upsertRawLegacyMember(members *[]rawLegacyIngressMember, key string, val jsontext.Value) {
 	cloned := jsontext.Value(bytes.Clone(val))
 	for i := range *members {
@@ -681,8 +695,9 @@ func upsertRawLegacyMember(members *[]rawLegacyIngressMember, key string, val js
 	*members = append(*members, rawLegacyIngressMember{name: key, value: cloned})
 }
 
-// deleteRawLegacyMember removes every occurrence of key from members in place.
-// Remaining entries keep their original relative appearance order.
+// deleteRawLegacyMember removes every member matching key from members in place
+// while compacting the backing slice. All surviving entries retain their
+// original relative appearance order and raw JSON byte slices.
 func deleteRawLegacyMember(members *[]rawLegacyIngressMember, key string) {
 	out := (*members)[:0]
 	for _, m := range *members {
@@ -743,8 +758,8 @@ func hasNestedFunctionObjectRaw(raw jsontext.Value) bool {
 		return false
 	}
 	var obj struct {
-		Function jsontext.Value            `json:"function"`
-		Unknown  map[string]jsontext.Value `json:",embed"`
+		Function jsontext.Value            `json:"function"` // candidate nested function member value
+		Unknown  map[string]jsontext.Value `json:",embed"`   // remaining tool or choice members
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true))
 	if err := jsonv2.UnmarshalDecode(dec, &obj); err != nil {

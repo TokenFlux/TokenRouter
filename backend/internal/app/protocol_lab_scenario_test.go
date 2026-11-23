@@ -313,7 +313,8 @@ type stage2BaselineResolutionReport struct {
 // baseline reconciliation evaluates Laws Q3, S3, and S7 directly on convert.
 type stage2IRConverter struct{}
 
-// stage2IRStreamConverter wraps convert.Stream to implement testkit.StreamConverter.
+// stage2IRStreamConverter wraps a stateful convert.Stream session so Laws S3
+// and S7 can feed upstream SSE frames through testkit.StreamConverter.
 type stage2IRStreamConverter struct {
 	stream *convert.Stream // underlying stateful IR stream converter
 }
@@ -1251,7 +1252,8 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 }
 
 // buildLabEventStreamFrame encodes one binary AWS EventStream frame with typed
-// string headers and IEEE CRC32 prelude and message checksums for T5 Bedrock tests.
+// string headers and IEEE CRC32 prelude and message checksums. T5 Bedrock
+// tests use the returned bytes to simulate invoke-with-response-stream replies.
 func buildLabEventStreamFrame(headers map[string]string, payload []byte) []byte {
 	var hdrBuf bytes.Buffer
 	for k, v := range headers {
@@ -1279,8 +1281,9 @@ func buildLabEventStreamFrame(headers map[string]string, payload []byte) []byte 
 	return frame.Bytes()
 }
 
-// buildLabBedrockChunkStream wraps Claude JSON events in base64 chunk AWS
-// EventStream frames preceded by an initial-response metadata frame.
+// buildLabBedrockChunkStream wraps Claude JSON event strings inside base64
+// chunk AWS EventStream frames preceded by an initial-response metadata frame.
+// Empty event slices still emit the initial-response preamble frame cleanly.
 func buildLabBedrockChunkStream(events ...string) []byte {
 	var out bytes.Buffer
 	_, _ = out.Write(buildLabEventStreamFrame(map[string]string{
@@ -4662,9 +4665,10 @@ func (stage2IRConverter) ConvertRequest(route testkit.ConvertRoute, clientBody [
 	}, nil
 }
 
-// ConvertResponse converts a buffered upstream response body via the Exchange
-// stored in req.State. Missing Exchange state or malformed upstream response
-// JSON returns an error.
+// ConvertResponse converts a buffered upstream response JSON body into the
+// client protocol using the Exchange saved in req.State. Missing Exchange
+// state or malformed upstream response JSON returns an error without mutating
+// req.
 func (stage2IRConverter) ConvertResponse(_ testkit.ConvertRoute, req testkit.ConvertedRequest, upstreamBody []byte) (testkit.ConvertedResponse, error) {
 	ex, ok := req.State.(*convert.Exchange)
 	if !ok || ex == nil {
@@ -5173,8 +5177,9 @@ func isStage2BaselineUpstream(proto protocol.ProtocolID) bool {
 	}
 }
 
-// stage2ConvertRoute builds a convert.Route with Stage 2 capability defaults
-// matching route's client and upstream protocols.
+// stage2ConvertRoute builds a convert.Route populated with Stage 2 dialect
+// capability defaults matching route.Upstream. Unlisted upstream protocols
+// leave Dialect zero-valued so callers test only the three Stage 2 text families.
 func stage2ConvertRoute(route testkit.ConvertRoute) convert.Route {
 	out := convert.Route{
 		Client:   route.Client,
@@ -5204,8 +5209,9 @@ func stage2ConvertRoute(route testkit.ConvertRoute) convert.Route {
 	return out
 }
 
-// stage2DeterministicConvertRuntime returns a repeatable clock and SHA-256 ID
-// generator so pure matrix evaluations stay deterministic across runs.
+// stage2DeterministicConvertRuntime returns a convert.Runtime configured with a
+// fixed UTC timestamp and monotonic SHA-256 ID generator. Each invocation gets
+// an independent counter so pure matrix cells stay deterministic across runs.
 func stage2DeterministicConvertRuntime() convert.Runtime {
 	var seq uint64
 	return convert.Runtime{
@@ -5220,8 +5226,10 @@ func stage2DeterministicConvertRuntime() convert.Runtime {
 	}
 }
 
-// evaluateStage2PureMatrixCells runs Laws Q3, S3, and S7 via stage2IRConverter
-// across all six Stage 2 pure text conversion routes and 33 canonical scenarios.
+// evaluateStage2PureMatrixCells executes Laws Q3, S3, and S7 through
+// stage2IRConverter across all six Stage 2 pure text conversion routes and 33
+// canonical scenarios. Missing request or stream fixtures record
+// BaselineStatusSkip in the returned route|scenario|law lookup map.
 func evaluateStage2PureMatrixCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
 	t.Helper()
 	routes := []struct {
@@ -5372,7 +5380,9 @@ func evaluateStage2PureMatrixCells(t *testing.T, corpus *testkit.Corpus) map[str
 }
 
 // evaluateStage2GatewayMatrixCells executes all 12 Stage 2 T5 gateway routes
-// with UseIRConversion enabled and returns a lookup map keyed by route|scenario|law.
+// with UseIRConversion enabled across stream, usage, failover, disconnect,
+// error, and two-turn switch laws. Results are indexed by route|scenario|law
+// for baseline reconciliation.
 func evaluateStage2GatewayMatrixCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
 	t.Helper()
 	out := make(map[string]testkit.LegacyBaselineEntry, 900)
@@ -5400,10 +5410,10 @@ func evaluateStage2GatewayMatrixCells(t *testing.T, corpus *testkit.Corpus) map[
 	return out
 }
 
-// evaluateStage2ClientLabCells verifies every Stage 2 client_lab cell on
-// UseIRConversion=true by replaying the recorded client corpus turns through
-// newProtocolLabRouter, and additionally runs live CLI subprocesses on failing
-// legacy cells when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode.
+// evaluateStage2ClientLabCells verifies every Stage 2 client_lab cell with
+// UseIRConversion enabled by replaying recorded client corpus turns through
+// newProtocolLabRouter. When TOKENROUTER_CLIENTLAB=1 is active in scripted
+// mode, legacy failing cells also run live CLI subprocesses end to end.
 func evaluateStage2ClientLabCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
 	t.Helper()
 	routes := buildClientLabRoutes()
@@ -5438,8 +5448,9 @@ func evaluateStage2ClientLabCells(t *testing.T, corpus *testkit.Corpus) map[stri
 
 // verifyStage2RecordedClientCorpusCell replays the sanitized recorded client
 // requests for (route.profile, scenario) through newProtocolLabRouter with
-// UseIRConversion=true so standard go test verifies T6 conversion cells without
-// requiring external Node CLI processes.
+// UseIRConversion enabled. HTTP failures, SSE grammar violations, mockupstream
+// rule errors, or UsageLog count mismatches record BaselineStatusFail on the
+// returned entry.
 func verifyStage2RecordedClientCorpusCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
@@ -5578,7 +5589,8 @@ func recordStage2Comparison(
 }
 
 // describeStage2FixedResolution returns a verified single-line explanation of
-// the Stage 1/2 mechanism that resolved leg's legacy defect.
+// the Stage 1 or Stage 2 mechanism that resolved leg's legacy defect. Every
+// returned string avoids line breaks so golden report validation succeeds.
 func describeStage2FixedResolution(section string, leg testkit.LegacyBaselineEntry) string {
 	if section == "client_lab" && leg.Route == "codex_via_anthropic" {
 		return "convert/dialect capability-guarded disabled thinking omits unsupported output_config.effort \"none\" and thinking budget inflation on Claude targets."
@@ -5655,7 +5667,9 @@ func describeStage2StillPresentResolution(leg testkit.LegacyBaselineEntry, gotRu
 	return ""
 }
 
-// sumStage2Summaries adds cell and defect counters across multiple section summaries.
+// sumStage2Summaries accumulates cell and defect resolution counters across
+// parts into one aggregate stage2ResolutionSummary value. Empty input slices
+// return a zero-valued summary without allocating additional storage.
 func sumStage2Summaries(parts ...stage2ResolutionSummary) stage2ResolutionSummary {
 	var total stage2ResolutionSummary
 	for _, p := range parts {

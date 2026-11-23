@@ -165,9 +165,11 @@ func ProjectCountingPayload(body []byte) (CountingPayload, error) {
 
 // MarshalCountingPayload serializes p as compact UTF-8 JSON with literal HTML
 // characters and field declaration order {model, instructions, input, tools,
-// tool_choice}. Encoding failures return an error without a trailing newline.
+// tool_choice}. Invalid UTF-8 byte sequences retained inside raw string values
+// are replaced with U+FFFD, while structural encoding errors return without a
+// trailing newline.
 func MarshalCountingPayload(p CountingPayload) ([]byte, error) {
-	return jsonv2.Marshal(p)
+	return jsonv2.Marshal(p, jsontext.AllowInvalidUTF8(true))
 }
 
 // AnthropicIR estimates request input tokens by converting Anthropic Messages

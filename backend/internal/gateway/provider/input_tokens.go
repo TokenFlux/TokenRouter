@@ -72,9 +72,10 @@ func (p *InputTokensPrepared) MarshalBody() ([]byte, error) {
 	return wirejson.Marshal(p.Request)
 }
 
-// EstimateLocal computes a local tiktoken approximation for p. IR-prepared
-// values delegate to tokenestimate.EstimateCountingPayload, while legacy values
-// with a zero Payload delegate to tokenestimate.Responses(p.Request).
+// EstimateLocal computes a local tiktoken input-token approximation for p. Nil
+// receivers return an error, IR-prepared values delegate to
+// tokenestimate.EstimateCountingPayload, and legacy values with a zero Payload
+// fall back to tokenestimate.Responses(p.Request).
 func (p *InputTokensPrepared) EstimateLocal() (int, error) {
 	if p == nil {
 		return 0, errors.New("prepared input_tokens request is nil")
@@ -208,8 +209,17 @@ func PrepareAnthropicInputTokensIR(
 
 // PrepareAnthropicInputTokensWithAttributes converts an Anthropic Messages
 // count_tokens request into the five official /v1/responses/input_tokens fields
-// using optional catalog attributes from service when non-nil. Nil contexts
-// and nil attribute services fall back to provider record metadata safely.
+// {model, instructions, input, tools, tool_choice} using optional catalog
+// attributes from service. Nil contexts select context.Background(), and a nil
+// service resolves target model rules from provider record metadata. Malformed
+// JSON, duplicate object keys, or conversion errors abort before returning a
+// prepared counting request.
+//
+// OriginalModel and NormalizedModel retain the untrimmed Anthropic model string,
+// while BillingModel records provider mapping and UpstreamModel records OpenAI
+// wire normalization. Matching OpenAI trc1 continuity envelopes inside input
+// unpack to raw encrypted_content, whereas cross-account and foreign envelopes
+// strip during conversion so upstream counting never receives internal wrappers.
 func PrepareAnthropicInputTokensWithAttributes(
 	ctx context.Context,
 	body []byte,
@@ -267,10 +277,17 @@ func PrepareAnthropicInputTokensWithAttributes(
 }
 
 // PrepareNativeInputTokensIR validates a native OpenAI Responses input_tokens
-// request via jsontext, unpacks or strips trc1 continuity envelopes before
-// field projection drops store=false metadata, and projects {model,
-// instructions, input, tools, tool_choice}. Malformed JSON, duplicate keys, or
-// blank models return an error before provider mapping finishes.
+// request via jsontext and projects {model, instructions, input, tools,
+// tool_choice} onto both Payload and Request. Non-object JSON roots, duplicate
+// object keys, or blank trimmed models return an error before provider mapping
+// finishes.
+//
+// Preparation invokes PrepareNativeReplay on the full request body before
+// ProjectCountingPayload removes top-level store=false and sibling generation
+// controls. Running replay preparation first allows store=false counting
+// requests to unpack matching trc1:openai: carriers or strip cross-account and
+// foreign envelopes while retaining 64-bit integer literals and custom tool
+// grammars.
 func PrepareNativeInputTokensIR(body []byte, provider *ExecutionProvider) (*InputTokensPrepared, error) {
 	rawModel, err := extractCountingModelRaw(body)
 	if err != nil {
@@ -367,8 +384,8 @@ func extractCountingModelRaw(body []byte) (string, error) {
 		return "", errors.New("request body must be a JSON object")
 	}
 	var modelOnly struct {
-		Model   string                    `json:"model"`
-		Unknown map[string]jsontext.Value `json:",embed"`
+		Model   string                    `json:"model"`  // top-level request model string
+		Unknown map[string]jsontext.Value `json:",embed"` // unmodeled sibling request members
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true))
 	if err := jsonv2.UnmarshalDecode(dec, &modelOnly); err != nil {
@@ -396,7 +413,7 @@ func countingPayloadToLegacyRequest(p tokenestimate.CountingPayload) tokenestima
 		req.Input = json.RawMessage(bytes.Clone(p.Input))
 	}
 	if len(p.Tools) > 0 {
-		rawTools, err := jsonv2.Marshal(p.Tools)
+		rawTools, err := jsonv2.Marshal(p.Tools, jsontext.AllowInvalidUTF8(true))
 		if err == nil {
 			// Best-effort legacy view population skips tool shapes that ResponsesTool
 			// cannot decode because MarshalBody and EstimateLocal read p.Payload directly.

@@ -3,7 +3,8 @@ package provider
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -122,10 +123,12 @@ func TestNormalizeOpenAIResponsesLegacyIngressPreservesUnknownPromptShapeWhileDr
 }
 
 // TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preservation
-// verifies NormalizeOpenAIResponsesLegacyIngressIR across Chat messages, flat
-// Responses tools, legacy functions/function_call, authoritative native input,
-// prompt aliases, 64-bit integer literals, invalid UTF-8 strings, and duplicate
-// key rejection.
+// supplies hybrid Chat messages, flat Responses tools, legacy functions and
+// function_call fields, authoritative native input, prompt aliases, 64-bit
+// integer literals, invalid UTF-8 bytes, and duplicate object keys.
+// Normalization must convert Chat-shaped controls while preserving native
+// Responses shapes, unrounded 64-bit integers, and unknown top-level extensions
+// and rejecting duplicate keys.
 func TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preservation(t *testing.T) {
 	t.Run("messages_system_and_tools_with_uint64_and_unknown_top_level_fields", func(t *testing.T) {
 		body := []byte(`{
@@ -258,11 +261,12 @@ func TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preserva
 	})
 }
 
-// TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential verifies
-// byte-identical fast paths across all native Responses fixtures and runs
-// differential checks between NormalizeOpenAIResponsesLegacyIngress and
-// NormalizeOpenAIResponsesLegacyIngressIR across all Chat Completions wire and
-// client corpus fixtures.
+// TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential replays every
+// OpenAI Responses and Chat Completions request fixture from DefaultCorpus
+// through legacy and IR ingress normalizers. Native Responses fixtures without
+// legacy keys must return byte-identical slices, while Chat Completions
+// fixtures must match all non-input top-level fields and reconcile every input
+// difference against Section 6.2.4 categories D2, D4, and D11(b).
 func TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 
@@ -290,8 +294,10 @@ func TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential(t *testing.T
 					require.True(t, bytes.Equal(f.Data, gotIR), "unmodified Responses fixture must stay byte-identical on %s", f.Path)
 				} else {
 					require.True(t, gjson.GetBytes(gotIR, "input").Exists())
+					diffs, diffErr := testkit.JSONDiff(gotLeg, gotIR, testkit.WithAllowInvalidUTF8(true))
+					require.NoError(t, diffErr)
+					require.Empty(t, diffs, "unexpected diff on modified Responses fixture %s:\n%s", f.Path, testkit.FormatJSONDiff(diffs))
 				}
-				_ = gotLeg
 			})
 		}
 	})
@@ -318,7 +324,19 @@ func TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential(t *testing.T
 				gotIR, chIR, errIR := NormalizeOpenAIResponsesLegacyIngressIR(f.Data)
 				require.NoError(t, errIR)
 				require.True(t, chIR)
-				require.False(t, gjson.GetBytes(gotIR, "messages").Exists())
+
+				for _, removedKey := range []string{
+					"messages",
+					"max_tokens",
+					"max_completion_tokens",
+					"reasoning_effort",
+					"functions",
+					"function_call",
+					"previous_response_id",
+				} {
+					require.False(t, gjson.GetBytes(gotLeg, removedKey).Exists(), "legacy kept %s on %s", removedKey, f.Path)
+					require.False(t, gjson.GetBytes(gotIR, removedKey).Exists(), "IR kept %s on %s", removedKey, f.Path)
+				}
 				require.True(t, gjson.GetBytes(gotIR, "input").Exists())
 
 				// Project Responses-valid fields converted by ingress normalization and
@@ -331,39 +349,148 @@ func TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential(t *testing.T
 				)
 				require.Empty(t, violations, "IR legacy ingress violated Responses rules on %s: %v", f.Path, violations)
 
-				// Scalar top-level fields adopted by both implementations must match.
-				require.Equal(t, gjson.GetBytes(gotLeg, "model").String(), gjson.GetBytes(gotIR, "model").String())
-				require.Equal(t, gjson.GetBytes(gotLeg, "max_output_tokens").Int(), gjson.GetBytes(gotIR, "max_output_tokens").Int())
-				require.Equal(t, gjson.GetBytes(gotLeg, "reasoning.effort").String(), gjson.GetBytes(gotIR, "reasoning.effort").String())
-
-				if f.Scenario == "reasoning_tool_replay" {
-					// D11(b): IR drops unsigned Chat reasoning_content rather than injecting <thinking> tags into text.
-					require.NotContains(t, string(gotIR), "<thinking>")
-				}
-				if f.Scenario == "document_input" {
-					// D2: IR preserves base64 PDF file attachment as input_file, whereas legacy drops it.
-					require.Contains(t, string(gotIR), `"input_file"`)
-				}
+				reconcileLegacyIngressChatFixture(t, f, gotLeg, gotIR)
 			})
 		}
 	})
 }
 
 // projectConvertedIngressValidationBody extracts the Responses fields produced
-// by legacy ingress normalization so Chat-only sibling keys left for downstream
-// handlers (such as stream_options or response_format) do not obscure validation.
+// by legacy ingress normalization into a standalone JSON object. Chat-only
+// sibling keys left for downstream handlers (such as stream_options or
+// response_format) are excluded so strict Responses validation inspects only
+// normalized fields.
 func projectConvertedIngressValidationBody(t *testing.T, body []byte) []byte {
 	t.Helper()
 	var src map[string]jsontext.Value
 	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
-	require.NoError(t, jsonv2.UnmarshalDecode(dec, &src))
+	require.NoError(t, json.UnmarshalDecode(dec, &src))
 	dst := make(map[string]jsontext.Value)
 	for _, k := range []string{"model", "instructions", "input", "tools", "tool_choice", "max_output_tokens", "temperature", "top_p", "reasoning", "service_tier", "stream"} {
 		if v, ok := src[k]; ok {
 			dst[k] = v
 		}
 	}
-	out, err := jsonv2.Marshal(dst)
+	out, err := json.Marshal(dst, jsontext.AllowInvalidUTF8(true))
 	require.NoError(t, err)
 	return out
+}
+
+// reconcileLegacyIngressChatFixture checks that all non-input top-level members
+// match between gotLeg and gotIR apart from preserved D2 tool schema keywords.
+// Every difference inside input must satisfy the fixture's Section 6.2.4 D2,
+// D4, or D11(b) predicate, or t fails immediately.
+func reconcileLegacyIngressChatFixture(t *testing.T, f testkit.Fixture, gotLeg, gotIR []byte) {
+	t.Helper()
+	legTop, legInput := splitIngressBodyWithoutInputForTest(t, gotLeg)
+	irTop, irInput := splitIngressBodyWithoutInputForTest(t, gotIR)
+
+	topDiffs, err := testkit.JSONDiff(legTop, irTop, testkit.WithAllowInvalidUTF8(true))
+	require.NoError(t, err)
+	assertAllIngressDiffsMatch(t, f.Path, "top-level", topDiffs, func(it testkit.JSONDiffItem) bool {
+		// D2 preserves unmodeled JSON Schema keywords inside $.tools[*].parameters,
+		// and D8 sanitizes overlong or special-character tool names.
+		return strings.HasPrefix(it.Path, "$.tools[")
+	})
+
+	inputDiffs, err := testkit.JSONDiff(legInput, irInput, testkit.WithAllowInvalidUTF8(true))
+	require.NoError(t, err)
+
+	switch f.Scenario {
+	case "document_input":
+		// Both legacy ChatCompletionsToResponses and IR convert Chat PDF file parts into Responses input_file parts.
+		require.Contains(t, string(gotIR), `"input_file"`)
+		require.Empty(t, inputDiffs, "unexpected document_input diff on %s:\n%s", f.Path, testkit.FormatJSONDiff(inputDiffs))
+
+	case "image_input":
+		// D2: IR preserves remote HTTPS image URLs and detail metadata inside input_image parts.
+		require.NotEmpty(t, inputDiffs)
+		assertAllIngressDiffsMatch(t, f.Path, "input", inputDiffs, func(it testkit.JSONDiffItem) bool {
+			return strings.HasPrefix(it.Path, "$[") && strings.Contains(it.Path, ".content")
+		})
+
+	case "system_roles":
+		// D2: IR preserves mid-conversation developer role and discrete multi-block text arrays instead of downgrading to user or joining with "\n\n".
+		require.NotEmpty(t, inputDiffs)
+		assertAllIngressDiffsMatch(t, f.Path, "input", inputDiffs, func(it testkit.JSONDiffItem) bool {
+			return strings.HasSuffix(it.Path, ".role") || strings.Contains(it.Path, ".content")
+		})
+
+	case "refusal":
+		// D2: IR preserves historical assistant refusal strings as Responses refusal content parts.
+		require.Contains(t, string(gotIR), `"refusal"`)
+		require.NotEmpty(t, inputDiffs)
+		assertAllIngressDiffsMatch(t, f.Path, "input", inputDiffs, func(it testkit.JSONDiffItem) bool {
+			return strings.HasPrefix(it.Path, "$[")
+		})
+
+	case "reasoning_tool_replay":
+		// D11(b): IR drops unsigned Chat reasoning_content under HistoryNone rather than injecting <thinking> tags into text.
+		require.NotContains(t, string(gotIR), "<thinking>")
+		require.NotEmpty(t, inputDiffs)
+		assertAllIngressDiffsMatch(t, f.Path, "input", inputDiffs, func(it testkit.JSONDiffItem) bool {
+			return strings.HasPrefix(it.Path, "$[")
+		})
+
+	case "tool_ids_missing":
+		// D4: IR synthesizes deterministic content-derived call_id and item id values.
+		assertAllIngressDiffsMatch(t, f.Path, "input", inputDiffs, func(it testkit.JSONDiffItem) bool {
+			return strings.HasSuffix(it.Path, ".call_id") || strings.HasSuffix(it.Path, ".id")
+		})
+
+	default:
+		// All remaining Chat wire scenarios and recorded pi_chat client fixtures
+		// must match identically apart from D4 function_call item IDs or D2
+		// developer role / multi-block content arrays on recorded client requests.
+		isClientFixture := strings.HasPrefix(f.Path, "corpus/clients/")
+		assertAllIngressDiffsMatch(t, f.Path, "input", inputDiffs, func(it testkit.JSONDiffItem) bool {
+			if strings.HasPrefix(it.Path, "$[") && strings.HasSuffix(it.Path, "].id") {
+				return true
+			}
+			if isClientFixture && (strings.HasSuffix(it.Path, ".role") || strings.Contains(it.Path, ".content")) {
+				return true
+			}
+			return false
+		})
+	}
+}
+
+// splitIngressBodyWithoutInputForTest separates raw into deterministic JSON
+// bytes for all non-input top-level members and a wire-alias-normalized JSON
+// array of input items. Missing input members or malformed JSON fail t
+// immediately.
+func splitIngressBodyWithoutInputForTest(t *testing.T, raw []byte) ([]byte, []byte) {
+	t.Helper()
+	var root map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(raw, &root, jsontext.AllowInvalidUTF8(true)))
+
+	rawInput, hasInput := root["input"]
+	require.True(t, hasInput)
+	delete(root, "input")
+
+	topBytes, err := json.Marshal(root, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	require.NoError(t, err)
+
+	var items []map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(rawInput, &items, jsontext.AllowInvalidUTF8(true)))
+	for i := range items {
+		normalizePreparedResponsesInputItemForTest(items[i])
+	}
+	inputBytes, err := json.Marshal(items, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	require.NoError(t, err)
+	return topBytes, inputBytes
+}
+
+// assertAllIngressDiffsMatch verifies that every JSONDiffItem in diffs matches
+// allow for the named comparison surface. Any unexplained item fails t
+// immediately with formatted JSON path diagnostics for fixturePath.
+func assertAllIngressDiffsMatch(t *testing.T, fixturePath, surface string, diffs []testkit.JSONDiffItem, allow func(testkit.JSONDiffItem) bool) {
+	t.Helper()
+	var unexplained []testkit.JSONDiffItem
+	for _, it := range diffs {
+		if !allow(it) {
+			unexplained = append(unexplained, it)
+		}
+	}
+	require.Empty(t, unexplained, "unexplained %s legacy ingress diff on %s:\n%s", surface, fixturePath, testkit.FormatJSONDiff(unexplained))
 }

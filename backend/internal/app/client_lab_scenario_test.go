@@ -28,6 +28,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -955,7 +956,18 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 	})
 
 	t.Run(clientLabScenarioSwitchProvider, func(t *testing.T) {
-		switchCases := []struct {
+		for _, route := range stage2Routes {
+			turn2Spec := findLabProviderKind(route.profile.nativeProviderKind)
+			if route.isNative {
+				turn2Spec = stage2AlternateSwitchProvider(route.provider.upstreamProtocol)
+			}
+			caseName := route.slug + "_to_" + turn2Spec.kind
+			t.Run(caseName, func(t *testing.T) {
+				runExtendedSwitchProviderCell(t, labRoot, route.profile, route.provider, turn2Spec)
+			})
+		}
+
+		extraDialectSwitches := []struct {
 			name        string              // subtest scenario name
 			profileSlug string              // CLI profile slug
 			turn1Spec   labProviderKindSpec // Turn 1 upstream provider specification
@@ -972,12 +984,6 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 				profileSlug: "codex",
 				turn1Spec:   findLabProviderKind("anthropic"),
 				turn2Spec:   deepseekChatSpec,
-			},
-			{
-				name:        "claude_default_openai_to_native_anthropic",
-				profileSlug: "claude_default",
-				turn1Spec:   findLabProviderKind("openai"),
-				turn2Spec:   findLabProviderKind("anthropic"),
 			},
 			{
 				name:        "claude_bare_openai_chat_to_grok_oauth",
@@ -997,8 +1003,14 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 				turn1Spec:   findLabProviderKind("openai"),
 				turn2Spec:   findLabProviderKind("anthropic"),
 			},
+			{
+				name:        "pi_responses_openai_chat_to_anthropic",
+				profileSlug: "pi_responses",
+				turn1Spec:   findLabProviderKind("openai_chat"),
+				turn2Spec:   findLabProviderKind("anthropic"),
+			},
 		}
-		for _, sc := range switchCases {
+		for _, sc := range extraDialectSwitches {
 			t.Run(sc.name, func(t *testing.T) {
 				prof := findClientLabProfile(sc.profileSlug)
 				runExtendedSwitchProviderCell(t, labRoot, prof, sc.turn1Spec, sc.turn2Spec)
@@ -1020,10 +1032,6 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 
 	t.Run(clientLabScenarioTruncated, func(t *testing.T) {
 		for _, route := range stage2Routes {
-			if route.profile.slug == "claude_default" {
-				// claude_bare already exercises Claude Code SSE error termination without full-beta retry backoff.
-				continue
-			}
 			t.Run(route.slug, func(t *testing.T) {
 				runExtendedTruncatedCell(t, labRoot, route)
 			})
@@ -1046,10 +1054,6 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 
 	t.Run(clientLabScenarioLongStream, func(t *testing.T) {
 		for _, route := range stage2Routes {
-			if route.profile.slug == "claude_bare" {
-				// claude_default already exercises Claude Code multi-chunk streaming and large tool output.
-				continue
-			}
 			t.Run(route.slug, func(t *testing.T) {
 				runExtendedLongStreamCell(t, labRoot, route)
 			})
@@ -2230,9 +2234,10 @@ func describeLegacyClientLabFailureReason(route, scenario string, rules []string
 	return ""
 }
 
-// stage2ClientLabExtendedRoutes returns the Stage 2 client-to-upstream route
-// set covering native controls and cross-protocol conversion routes across
-// Responses, Chat Completions, and Anthropic Messages upstreams.
+// stage2ClientLabExtendedRoutes returns all 18 Stage 2 client-to-upstream
+// matrix cells (6 native controls and 12 cross-protocol conversion routes)
+// from buildClientLabRoutes(). Gemini client and Gemini upstream cells stay
+// excluded until Stage 3 wires Gemini GenerateContent.
 func stage2ClientLabExtendedRoutes() []clientLabRoute {
 	var out []clientLabRoute
 	for _, r := range buildClientLabRoutes() {
@@ -2242,19 +2247,29 @@ func stage2ClientLabExtendedRoutes() []clientLabRoute {
 		if !isStage2BaselineUpstream(r.provider.upstreamProtocol) {
 			continue
 		}
-		// Retain three representative native controls (one per client protocol)
-		// alongside every Stage 2 cross-protocol conversion route.
-		if r.isNative && r.slug != "codex_via_openai" && r.slug != "claude_default_via_anthropic" && r.slug != "pi_chat_via_openai_chat" {
-			continue
-		}
 		out = append(out, r)
 	}
 	return out
 }
 
-// findClientLabProfile looks up the static clientLabProfile matching slug.
-// Passing an unregistered slug panics immediately because all T6 CLI profiles
-// are statically declared in clientLabProfiles.
+// stage2AlternateSwitchProvider picks a distinct Stage 2 labProviderKindSpec
+// whose upstream protocol differs from turn1Proto so native control cells in
+// lab_switch_provider switch from protocol A to protocol B on Turn 2.
+// Unsupported protocol identifiers panic immediately.
+func stage2AlternateSwitchProvider(turn1Proto protocol.ProtocolID) labProviderKindSpec {
+	switch turn1Proto {
+	case protocol.ProtocolOpenAIResponses:
+		return findLabProviderKind("anthropic")
+	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions:
+		return findLabProviderKind("openai")
+	default:
+		panic("unsupported Stage 2 upstream protocol: " + string(turn1Proto))
+	}
+}
+
+// findClientLabProfile looks up the static clientLabProfile entry matching slug
+// in clientLabProfiles. Passing an unregistered profile slug panics immediately
+// because every supported T6 CLI profile is statically declared in this file.
 func findClientLabProfile(slug string) clientLabProfile {
 	for _, p := range clientLabProfiles {
 		if p.slug == slug {
@@ -2264,8 +2279,9 @@ func findClientLabProfile(slug string) clientLabProfile {
 	panic("unknown clientLabProfile: " + slug)
 }
 
-// makeCustomClientLabRoute pairs profileSlug with provSpec for targeted Stage 2
-// T6 cells and sets isNative when client and upstream protocols match.
+// makeCustomClientLabRoute pairs profileSlug with provSpec to construct a
+// targeted Stage 2 T6 route value. The returned clientLabRoute sets isNative
+// true whenever the client wire protocol matches provSpec.upstreamProtocol.
 func makeCustomClientLabRoute(profileSlug string, provSpec labProviderKindSpec) clientLabRoute {
 	prof := findClientLabProfile(profileSlug)
 	return clientLabRoute{
@@ -2276,10 +2292,10 @@ func makeCustomClientLabRoute(profileSlug string, provSpec labProviderKindSpec) 
 	}
 }
 
-// runExtendedParallelToolCell verifies Section 5.7's lab_tool_parallel scenario:
-// Turn 1 emits two parallel shell tool calls writing distinct markers to
-// part_a.txt and part_b.txt, and Turn 2 confirms completion after receiving
-// both tool outputs.
+// runExtendedParallelToolCell executes Section 5.7's lab_tool_parallel scenario
+// on route with UseIRConversion enabled. Turn 1 streams two parallel shell tool
+// calls writing markers to part_a.txt and part_b.txt, and Turn 2 verifies both
+// files, zero gateway 5xx responses, and single usage settlement per request.
 func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioToolParallel)
@@ -2371,10 +2387,11 @@ func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRo
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
 
-// runExtendedReasoningToolCell verifies Section 5.7's lab_reasoning_tool
-// scenario: Turn 1 emits reasoning with the upstream's continuity token plus a
-// shell tool call, and Turn 2 validates strict upstream dialect rules (including
-// deepseek-thinking, MSG-THINKING, passback, and zero leaked trc1: carriers).
+// runExtendedReasoningToolCell executes Section 5.7's lab_reasoning_tool
+// scenario on route with UseIRConversion enabled. Turn 1 streams reasoning with
+// the upstream's continuity token plus a shell tool call, and Turn 2 enforces
+// strict dialect validation, zero leaked trc1: carriers, and single usage
+// settlement per request.
 func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioReasoningTool)
@@ -2453,10 +2470,11 @@ func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabR
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
 
-// runExtendedSwitchProviderCell verifies Section 5.7's lab_switch_provider
-// scenario: Turn 1 runs against turn1Spec (emitting reasoning + tool call) and
-// Turn 2 switches the group's provider to turn2Spec before dispatching the
-// tool-result continuation.
+// runExtendedSwitchProviderCell executes Section 5.7's lab_switch_provider
+// scenario across prof, turn1Spec, and turn2Spec. Turn 1 emits reasoning plus a
+// tool call on turn1Spec, and Turn 2 switches the group's provider to turn2Spec
+// before verifying dialect compliance, carrier isolation, and single usage
+// settlement per request.
 func runExtendedSwitchProviderCell(
 	t *testing.T,
 	labRoot string,
@@ -2569,9 +2587,10 @@ func runExtendedSwitchProviderCell(
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
 
-// runExtendedFailoverCell verifies Section 5.7's lab_failover scenario:
-// Provider 1 returns HTTP 529 before emitting semantic output, and the gateway
-// switches transparently to Provider 2 so the real CLI succeeds without error.
+// runExtendedFailoverCell executes Section 5.7's lab_failover scenario on route
+// with two configured providers. Provider 1 returns HTTP 529 before emitting
+// semantic bytes, and the gateway fails over transparently to Provider 2 with
+// zero gateway 5xx responses and one settled usage log per HTTP 200 generation.
 func runExtendedFailoverCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioFailover)
@@ -2637,30 +2656,43 @@ func runExtendedFailoverCell(t *testing.T, labRoot string, route clientLabRoute)
 	}
 }
 
-// runExtendedTruncatedCell verifies Section 5.7's lab_truncated scenario:
-// mid-stream upstream socket truncation closes cleanly without gateway 5xx or
-// client hangs, and the CLI reports an error or abnormal termination promptly.
+// runExtendedTruncatedCell executes Section 5.7's lab_truncated scenario on
+// route by truncating the first main generation stream mid-output while pairing
+// an identical-Match twin Turn and Default recovery reply for client retries.
+// The CLI must either report an error or complete via its own retry policy
+// without hanging, gateway 5xx responses, or duplicate per-request usage logs.
 func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioTruncated)
 	rawStream, cutAfter := partialStreamWithEarlyUsage(route.provider.upstreamProtocol)
+	recoveryReply := testkit.Reply{
+		Response: &ir.Response{
+			ID:     "resp_trunc_recover",
+			Model:  route.provider.upstreamModel,
+			Finish: ir.Finish{Reason: ir.FinishStop},
+			Parts:  []ir.Part{{Kind: ir.PartText, Text: "Recovered after truncation: " + token}},
+			Usage:  &ir.Usage{Input: 20, Output: 6},
+		},
+	}
+
+	zeroResults := 0
+	hasTools := true
+	mainMatch := testkit.Match{ToolResults: &zeroResults, HasTools: &hasTools}
 	mockH := mockupstream.NewWithConfig(mockupstream.Config{
 		Script: testkit.Script{
 			Name: "clientlab_truncated",
 			Turns: []testkit.Turn{
 				{
+					Match: mainMatch,
 					Reply: testkit.Reply{Raw: rawStream},
 					Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
 				},
 				{
-					Reply: testkit.Reply{Raw: rawStream},
-					Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
-				},
-				{
-					Reply: testkit.Reply{Raw: rawStream},
-					Fault: &testkit.Fault{TruncateAfterFrames: &cutAfter},
+					Match: mainMatch,
+					Reply: recoveryReply,
 				},
 			},
-			Default: testkit.Reply{Raw: rawStream},
+			Default: recoveryReply,
 		},
 		Validation: route.provider.validation,
 	})
@@ -2678,18 +2710,39 @@ func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute
 	inv := prepareClientLabInvocation(t, labRoot, route.profile, gwSrv.URL, "Stream a detailed reply.", false)
 	res := runClientLabSubprocess(t.Context(), inv, 20*time.Second)
 
-	gw5xx, _, _ := gwRec.summary()
+	gw5xx, gen200, _ := gwRec.summary()
 	require.Empty(t, mockH.Violations())
 	require.Zero(t, gw5xx, "gateway must not return 5xx on mid-stream truncation")
+	require.GreaterOrEqual(t, gen200, 1)
+
+	hitTruncatedTurn := false
+	for _, rec := range mockH.Requests() {
+		if rec.MatchedTurn == 0 {
+			hitTruncatedTurn = true
+			break
+		}
+	}
+	require.True(t, hitTruncatedTurn, "main client turn never exercised truncated upstream stream on %s", route.slug)
+
 	require.NotEqual(t, -1, res.exitCode, "CLI hung until context timeout on truncated stream: stderr=%s", res.stderr)
 	reportedFailure := res.exitCode != 0 || len(res.errorMessages) > 0 || !res.completed
-	require.True(t, reportedFailure, "CLI neither exited non-zero nor reported stream error on truncated stream: %+v", res)
+	retriedCleanly := gen200 >= 2 && res.exitCode == 0 && res.completed && strings.Contains(res.finalText, token)
+	require.True(t, reportedFailure || retriedCleanly,
+		"CLI neither reported stream error nor retried to clean completion on %s: %+v", route.slug, res)
+
+	if route.isNative {
+		require.LessOrEqual(t, len(lab.UsageLogs()), gen200,
+			"native route settled usage more than once per generation request on %s", route.slug)
+	} else {
+		require.Equal(t, gen200, len(lab.UsageLogs()),
+			"converted route must settle usage once per generation request on %s", route.slug)
+	}
 }
 
-// runExtendedCustomToolCell verifies Section 5.7's lab_custom_tool scenario on
-// Codex CLI: Turn 1 lowers apply_patch to a JSON function tool on Chat and
-// Messages upstreams, unwraps the upstream response back into a freeform
-// custom_tool_call so Codex patches target.txt on disk, and completes Turn 2.
+// runExtendedCustomToolCell executes Section 5.7's lab_custom_tool scenario on
+// Codex CLI with UseIRConversion enabled. Turn 1 lowers apply_patch to a JSON
+// function tool on Chat and Messages upstreams and restores a freeform
+// custom_tool_call so Codex patches target.txt before completing Turn 2.
 func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioCustomTool)
@@ -2759,10 +2812,10 @@ func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRout
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
 
-// runExtendedLongStreamCell verifies Section 5.7's lab_long_stream scenario:
-// Turn 1 streams a multi-chunk tool call with a 2 KiB payload fragmented across
-// 16 argument deltas, and Turn 2 streams a 32-chunk text response (~4 KiB),
-// checking zero dropped fragments across both turns.
+// runExtendedLongStreamCell executes Section 5.7's lab_long_stream scenario on
+// route with UseIRConversion enabled. Turn 1 streams a 2 KiB shell payload
+// fragmented across 16 argument deltas and Turn 2 streams 32 text delta chunks,
+// verifying intact disk output and single usage settlement per request.
 func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioLongStream)
@@ -2845,8 +2898,9 @@ func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRout
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
 
-// clientRequestCarriesToolResult reports whether rawBody in clientProto contains
-// at least one historical tool result item so lab_switch_provider triggers on Turn 2.
+// clientRequestCarriesToolResult reports whether rawBody in clientProto carries
+// at least one historical tool result item. Unrecognized protocol identifiers or
+// malformed JSON payloads return false so provider switching waits until Turn 2.
 func clientRequestCarriesToolResult(clientProto protocol.ProtocolID, rawBody []byte) bool {
 	switch clientProto {
 	case protocol.ProtocolAnthropicMessages:
@@ -2888,9 +2942,10 @@ func clientRequestCarriesToolResult(clientProto protocol.ProtocolID, rawBody []b
 	}
 }
 
-// buildUpstreamParallelToolCallsSSE synthesizes a single assistant turn
-// containing two parallel tool calls in upProto's native streaming SSE format.
-// Unsupported upstream protocol identifiers panic immediately.
+// buildUpstreamParallelToolCallsSSE synthesizes a single streaming assistant
+// turn containing two parallel tool calls in upProto's native SSE wire format.
+// Unsupported upstream protocol identifiers panic immediately instead of
+// returning malformed frames.
 func buildUpstreamParallelToolCallsSSE(
 	upProto protocol.ProtocolID,
 	upModel, callID1, callID2, toolName, argsJSON1, argsJSON2 string,
@@ -2991,9 +3046,10 @@ func buildUpstreamParallelToolCallsSSE(
 	}
 }
 
-// buildUpstreamReasoningToolCallSSE synthesizes a streaming reasoning + tool
-// call SSE payload carrying the replay token appropriate for provSpec's dialect.
-// Unsupported upstream protocol identifiers panic immediately.
+// buildUpstreamReasoningToolCallSSE synthesizes a streaming reasoning and tool
+// call SSE payload carrying the continuity token required by provSpec's
+// upstream dialect. Unsupported upstream protocol identifiers panic immediately
+// instead of returning empty text.
 func buildUpstreamReasoningToolCallSSE(provSpec labProviderKindSpec, callID, toolName, argsJSON string) string {
 	argsQ, _ := json.Marshal(argsJSON)
 	modelJSON, _ := json.Marshal(provSpec.upstreamModel)
@@ -3154,8 +3210,9 @@ func buildUpstreamCustomPatchSSE(upProto protocol.ProtocolID, upModel, callID, p
 }
 
 // buildUpstreamFragmentedToolCallSSE splits argsJSON across numFragments SSE
-// delta frames to exercise multi-chunk large tool argument reassembly.
-// Unsupported upstream protocol identifiers panic immediately.
+// delta frames in upProto's wire format to exercise multi-chunk tool argument
+// reassembly. Unsupported upstream protocol identifiers panic immediately
+// instead of returning partial output.
 func buildUpstreamFragmentedToolCallSSE(upProto protocol.ProtocolID, upModel, callID, toolName, argsJSON string, numFragments int) string {
 	fragments := splitStringEvenly(argsJSON, numFragments)
 	modelJSON, _ := json.Marshal(upModel)
@@ -3266,9 +3323,10 @@ func buildUpstreamFragmentedToolCallSSE(upProto protocol.ProtocolID, upModel, ca
 	}
 }
 
-// buildUpstreamFragmentedTextSSE emits chunks as individual streaming text delta
-// frames in upProto's native wire format. Unsupported upstream protocol
-// identifiers panic immediately.
+// buildUpstreamFragmentedTextSSE emits chunks as individual streaming text
+// delta frames in upProto's native SSE wire format alongside terminal usage.
+// Unsupported upstream protocol identifiers panic immediately instead of
+// returning empty payloads.
 func buildUpstreamFragmentedTextSSE(upProto protocol.ProtocolID, upModel, idSuffix string, chunks []string) string {
 	fullText := strings.Join(chunks, "")
 	fullQ, _ := json.Marshal(fullText)
@@ -3336,10 +3394,10 @@ func buildUpstreamFragmentedTextSSE(upProto protocol.ProtocolID, upModel, idSuff
 		}
 		lines = append(lines,
 			"event: response.output_text.done",
-			fmt.Sprintf(`data: {"type":"response.output_text.done","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"text":%s}}`, seq, msgID, fullQ),
+			fmt.Sprintf(`data: {"type":"response.output_text.done","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"text":%s}`, seq, msgID, fullQ),
 			"",
 			"event: response.content_part.done",
-			fmt.Sprintf(`data: {"type":"response.content_part.done","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":%s}}}`, seq+1, msgID, fullQ),
+			fmt.Sprintf(`data: {"type":"response.content_part.done","sequence_number":%d,"item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":%s}}`, seq+1, msgID, fullQ),
 			"",
 			"event: response.output_item.done",
 			fmt.Sprintf(`data: {"type":"response.output_item.done","sequence_number":%d,"output_index":0,"item":{"id":%q,"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":%s}]}}`, seq+2, msgID, fullQ),
