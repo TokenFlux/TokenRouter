@@ -313,9 +313,10 @@ func (o Options) ErrorDetail(body []byte) string {
 	return logredact.TruncateUTF8(string(body), n)
 }
 
-// UseIRConversion reports whether s uses protocol/convert and
-// codec/generatecontent for cross-protocol Gemini conversion. Nil receivers
-// return false so unconfigured callers retain the legacy bridge path.
+// UseIRConversion reports whether this Gemini runtime executes request and
+// response translations through protocol/convert and codec/generatecontent.
+// Nil receivers or disabled startup options return false so callers retain the
+// legacy bridge path without dereferencing options.
 func (s *Gemini) UseIRConversion() bool {
 	return s != nil && s.Options.UseIRConversion
 }

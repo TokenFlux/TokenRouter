@@ -34,7 +34,9 @@ type recordingConvertedSink struct {
 	completedEvents  int                    // count of empty Terminal+Flush Complete signals observed
 }
 
-// InitialOutput returns the sink's configured initial commitment state.
+// InitialOutput returns the sink's configured initial commitment state before
+// any response write runs. Pre-committed sinks report HTTP 200 with an empty
+// header map, whereas unstarted sinks report status zero.
 func (s *recordingConvertedSink) InitialOutput() upstream.OutputHead {
 	status := 0
 	if s.initialCommitted {
@@ -47,7 +49,9 @@ func (s *recordingConvertedSink) InitialOutput() upstream.OutputHead {
 	}
 }
 
-// OutputState reports current commitment without initializing deferred headers.
+// OutputState reports current header and payload commitment without
+// initializing deferred headers. ContentCommitted turns true only after at
+// least one non-empty payload write has been accepted into s.body.
 func (s *recordingConvertedSink) OutputState() upstream.OutputHead {
 	committed := s.initialCommitted || s.begun
 	return upstream.OutputHead{
@@ -57,7 +61,9 @@ func (s *recordingConvertedSink) OutputState() upstream.OutputHead {
 	}
 }
 
-// Begin records the supplied OutputHead once before payload emission.
+// Begin records the supplied OutputHead status and cloned headers before
+// payload emission starts. Subsequent OutputState inspections report Committed
+// as true with the captured header map.
 func (s *recordingConvertedSink) Begin(head upstream.OutputHead) error {
 	s.begun = true
 	s.head = upstream.OutputHead{
@@ -68,8 +74,10 @@ func (s *recordingConvertedSink) Begin(head upstream.OutputHead) error {
 	return nil
 }
 
-// Emit records a cloned OutputEvent, returns io.ErrClosedPipe when
-// failAfterWrites triggers, and appends accepted bytes onto s.body.
+// Emit records a cloned OutputEvent, counts empty Terminal+Flush completion
+// signals separately from payload writes, and appends accepted payload bytes
+// onto s.body. When failAfterWrites is positive, reaching that 1-based payload
+// write threshold returns io.ErrClosedPipe to simulate a client disconnect.
 func (s *recordingConvertedSink) Emit(ev upstream.OutputEvent) error {
 	cloned := ev
 	cloned.Data = bytes.Clone(ev.Data)
@@ -506,5 +514,40 @@ func TestReadConvertedBuffered_HandlesUnaryJSONAndCollectedOAuthSSE(t *testing.T
 		require.JSONEq(t, `{"city":"Tokyo"}`, gjson.GetBytes(sink.body.Bytes(), "content.0.input").Raw)
 		require.Equal(t, int64(20), gjson.GetBytes(sink.body.Bytes(), "usage.input_tokens").Int())
 		require.Equal(t, int64(11), gjson.GetBytes(sink.body.Bytes(), "usage.output_tokens").Int())
+	})
+
+	t.Run("inline_http_200_error_classifies_once_for_failover", func(t *testing.T) {
+		inlineErrJSON := `{"error":{"code":429,"message":"Resource exhausted"}}`
+		sink := &recordingConvertedSink{}
+		outCtx := upstream.NewDeferredOutputContext(sink)
+		ex := newTestGeminiExchange(t, protocol.ProtocolOpenAIResponses, false)
+
+		wantFailover := errors.New("inline-429-failover")
+		classifyCalls := 0
+		adapter := &ResponseAdapter{
+			Options: ResponseOptions{
+				Context:       t.Context(),
+				ObserveImages: func([]byte) {},
+			},
+		}
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(inlineErrJSON)),
+		}
+
+		_, err := adapter.ReadConvertedBuffered(outCtx, resp, ConvertedOptions{
+			Exchange: ex,
+			ClassifyStreamFailure: func(_ context.Context, streamErr *upstream.GeminiStreamError, started bool) ConvertedStreamFailure {
+				classifyCalls++
+				require.False(t, started)
+				require.Equal(t, http.StatusTooManyRequests, streamErr.Status)
+				require.Equal(t, "Resource exhausted", streamErr.Message)
+				return ConvertedStreamFailure{Failover: wantFailover}
+			},
+		}, false, false)
+		require.ErrorIs(t, err, wantFailover)
+		require.Equal(t, 1, classifyCalls)
+		require.Zero(t, sink.body.Len())
 	})
 }

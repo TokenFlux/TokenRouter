@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -678,7 +679,22 @@ func (s *GeminiOutput) WriteConvertedError(
 		if errCode == "" {
 			errCode = errType
 		}
-		s.Context.JSON(status, gin.H{"error": gin.H{"code": errCode, "message": message}})
+		// responsesErrorBody formats the code and message fields of an uncommitted Responses HTTP error.
+		type responsesErrorBody struct {
+			Code    string `json:"code"`    // Responses error code
+			Message string `json:"message"` // client-safe error message
+		}
+		// responsesErrorEnvelope wraps responsesErrorBody under a top-level "error" key.
+		type responsesErrorEnvelope struct {
+			Error responsesErrorBody `json:"error"` // top-level Responses error object
+		}
+		encoded, err := jsonv2.Marshal(responsesErrorEnvelope{
+			Error: responsesErrorBody{Code: errCode, Message: message},
+		})
+		if err != nil {
+			encoded = []byte(`{"error":{"code":"upstream_error","message":"Upstream request failed"}}`)
+		}
+		s.Context.Data(status, "application/json; charset=utf-8", encoded)
 	default:
 		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(s.Context, status, errType, code, message, false, true)
 	}

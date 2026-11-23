@@ -22,8 +22,9 @@ import (
 // gateway_ir_conversion_wiring_scenario_test.go verifies that production
 // gateway constructors across gateway_openai_text_execution.go,
 // gateway_response_output.go, gateway_ws_connections.go,
-// gateway_grok_execution.go, gateway_messages_execution.go, gateway_google.go,
-// gateway_count_tokens.go, and qoder_runtime.go keep UseIRConversion disabled.
+// gateway_grok_execution.go, gateway_messages_execution.go,
+// gateway_message_attempts.go, gateway_google.go, gateway_count_tokens.go, and
+// qoder_runtime.go keep UseIRConversion disabled.
 // Production traffic continues on the legacy conversion paths until the Stage 8
 // switchover deletes the assembly switch, while newProtocolLabRouter enables it
 // only for test-lab verification.
@@ -136,6 +137,10 @@ func TestProductionGatewayProvidersKeepUseIRConversionDisabled(t *testing.T) {
 	require.False(t, countTokensHTTP.UseIRConversion)
 	nilCfgCountTokensHTTP := provideCountTokensHTTP(nil, messagesExec, nil, nil, nil, nil, activity, nil, nil, nil, nil, auxiliaryExec, geminiExec, nil)
 	require.False(t, nilCfgCountTokensHTTP.UseIRConversion)
+
+	msgAttempt := messageAttemptBindings(nil, nil, messagesExec, antigravityExec, geminiExec, nil, nil, GatewayCompletionRecorders{}, &messageHTTPBindings{}, nil, nil, nil, cfg, nil, nil, nil, cache, nil)
+	require.NotNil(t, msgAttempt.Forward.UseGeminiIRConversion)
+	require.False(t, msgAttempt.Forward.UseGeminiIRConversion())
 
 	var nilMessagesExec *gatewayhttp.MessagesExecutor
 	var nilQoderRuntime *gatewayprovider.QoderRuntime

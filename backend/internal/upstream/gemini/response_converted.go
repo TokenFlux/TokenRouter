@@ -3,13 +3,14 @@ package gemini
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 
-	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -641,23 +642,52 @@ func (s *ResponseAdapter) writeBufferedResponseHeaders(
 	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 }
 
-// extractInlineGeminiStreamError inspects a unary HTTP 200 JSON body for an
-// embedded Google error object and converts it into a GeminiStreamError.
-// Valid generation payloads or null error fields return nil; out-of-range error
-// codes normalize to HTTP 502 with sanitized upstream message text.
+// extractInlineGeminiStreamError inspects a unary HTTP 200 JSON body via
+// jsontext for an embedded top-level "error" member and converts it into a
+// GeminiStreamError. Valid generation payloads, non-object JSON, or null error
+// fields return nil; out-of-range error codes normalize to HTTP 502 with
+// sanitized upstream message text.
 func extractInlineGeminiStreamError(body []byte) *upstream.GeminiStreamError {
 	if len(body) == 0 {
 		return nil
 	}
-	root := gjson.ParseBytes(body)
-	if !root.IsObject() {
+	// inlineGoogleErrorCode decodes an optional numeric HTTP status code inside a Google error object.
+	type inlineGoogleErrorCode struct {
+		Code int `json:"code"` // optional numeric status code
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
 		return nil
 	}
-	errVal := root.Get("error")
-	if !errVal.Exists() || errVal.Type == gjson.Null {
+	foundError := false
+	status := 0
+	for dec.PeekKind() != '}' {
+		kTok, kErr := dec.ReadToken()
+		if kErr != nil {
+			return nil
+		}
+		key := kTok.String()
+		val, vErr := dec.ReadValue()
+		if vErr != nil {
+			return nil
+		}
+		if key != "error" || len(val) == 0 || val.Kind() == 'n' {
+			continue
+		}
+		foundError = true
+		if val.Kind() == '{' {
+			var parsed inlineGoogleErrorCode
+			if json.Unmarshal(val, &parsed, jsontext.AllowInvalidUTF8(true)) == nil {
+				status = parsed.Code
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
 		return nil
 	}
-	status := int(errVal.Get("code").Int())
+	if _, err := dec.ReadToken(); err != io.EOF || !foundError {
+		return nil
+	}
 	// Map missing or non-HTTP Google error codes onto 502 Bad Gateway so policy
 	// classifiers always receive a valid 4xx/5xx upstream status code.
 	if status < http.StatusBadRequest || status > 599 {
@@ -701,9 +731,10 @@ func newConvertedDecodeStreamError(message string, cause error) *upstream.Gemini
 	}
 }
 
-// defaultConvertedGeminiErrorType returns fallback when non-empty,
-// "invalid_request_error" on HTTP 400, and "upstream_error" otherwise. Callers
-// use this helper when policy classification leaves Type blank.
+// defaultConvertedGeminiErrorType selects the client error category when stream
+// failure classification leaves Type blank. Non-empty fallback strings win
+// directly; empty fallbacks map HTTP 400 onto "invalid_request_error" and every
+// other status onto "upstream_error".
 func defaultConvertedGeminiErrorType(fallback string, status int) string {
 	if fallback != "" {
 		return fallback
@@ -740,17 +771,23 @@ func writeConvertedUnstartedError(
 	type standaloneErrorEnvelope struct {
 		Error standaloneErrorBody `json:"error"` // top-level error object
 	}
-	c.JSON(status, standaloneErrorEnvelope{
+	encoded, err := json.Marshal(standaloneErrorEnvelope{
 		Error: standaloneErrorBody{
 			Type:    errType,
 			Code:    errCode,
 			Message: message,
 		},
 	})
+	if err != nil {
+		encoded = []byte(`{"error":{"type":"upstream_error","message":"Upstream request failed"}}`)
+	}
+	c.Data(status, "application/json; charset=utf-8", encoded)
 }
 
-// logConvertedExchangeLossesDebug records the total conversion Loss count on
-// exchange at debug level when positive. Nil exchanges and lossless runs are skipped.
+// logConvertedExchangeLossesDebug records the total conversion Loss count from
+// exchange at debug level alongside requestID whenever at least one loss
+// occurred. Nil exchanges and lossless conversions return immediately without
+// emitting log entries.
 func logConvertedExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 	if exchange == nil {
 		return

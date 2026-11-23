@@ -285,6 +285,8 @@ func TestGeminiForwardConverted_CursorInputShapedChatSingleHopPreservesToolMapAn
 	res, err := svc.ForwardAsChatCompletions(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, []byte(cursorBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
+	require.NotNil(t, res.ReasoningEffort)
+	require.Equal(t, "high", *res.ReasoningEffort)
 	require.Equal(t, 1, stub.callCount)
 
 	sent := stub.requestBodies[0]
@@ -394,9 +396,10 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 }
 
 // TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupported
-// verifies malformed JSON, missing model, and unsupported "ultra" effort across
-// all three client protocols, including CommittedSSE promotion to untimed
-// terminal SSE error frames, without invoking upstream transport or health writes.
+// submits malformed JSON, missing models, and unsupported "ultra" reasoning
+// effort across Messages, Responses, and Chat Completions under UseIRConversion.
+// Every case must return MODEL_CAPABILITY_UNSUPPORTED without upstream calls or
+// health writes, rendering HTTP 400 JSON or untimed terminal SSE when pre-committed.
 func TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupported(t *testing.T) {
 	for _, proto := range []protocol.ProtocolID{
 		protocol.ProtocolAnthropicMessages,
@@ -473,9 +476,9 @@ func TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupport
 }
 
 // TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailures
-// exercises both HTTP >= 400 and HTTP 200 in-stream error frames through
-// ForwardConverted with UseIRConversion enabled, asserting provider health is
-// persisted at most once per attempt and never duplicated.
+// exercises both HTTP >= 400 responses and HTTP 200 in-stream error frames
+// through ForwardConverted with UseIRConversion enabled. Provider health policy
+// must persist at most once per attempt and never duplicate writes across stages.
 func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailures(t *testing.T) {
 	t.Run("http_401_and_503_temp_rule_write_health_once", func(t *testing.T) {
 		for _, proto := range []protocol.ProtocolID{
@@ -580,10 +583,119 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 			})
 		}
 	})
+
+	t.Run("committed_sse_upstream_http_400_emits_typed_terminal_error_once", func(t *testing.T) {
+		for _, proto := range []protocol.ProtocolID{
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolOpenAIResponses,
+			protocol.ProtocolOpenAIChatCompletions,
+		} {
+			t.Run(string(proto), func(t *testing.T) {
+				stub := &queuedHTTPUpstreamStub{
+					responses: []*http.Response{{
+						StatusCode: http.StatusBadRequest,
+						Header:     http.Header{"X-Goog-Request-Id": {"req-400-sse"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"unsupported parameter value"}}`)),
+					}},
+				}
+				svc := newGeminiFixture(geminiDependencies{
+					httpUpstream: stub,
+					cfg:          &googleforward.Options{Configured: true, UseIRConversion: true},
+				})
+				provider := &gatewayprovider.ExecutionProvider{
+					Record: providercore.Record{
+						ID:           503,
+						Name:         "committed-sse-400",
+						Platform:     capability.PlatformGemini,
+						Type:         capability.ProviderTypeAPIKey,
+						Credentials:  map[string]any{"api_key": "k"},
+						LoadLocation: time.LoadLocation,
+					},
+				}
+
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				path := "/v1/chat/completions"
+				switch proto {
+				case protocol.ProtocolAnthropicMessages:
+					path = "/v1/messages"
+				case protocol.ProtocolOpenAIResponses:
+					path = "/v1/responses"
+				}
+				c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				c.Header("Content-Type", "text/event-stream")
+				c.Writer.WriteHeader(http.StatusOK)
+				c.Writer.Flush()
+
+				boundary := httpapi.NewGoogleBoundary(c, svc.Options, false)
+				res, err := svc.ForwardConverted(t.Context(), boundary, provider, proto, validBodyForProto(proto, true))
+				require.Nil(t, res)
+				require.Error(t, err)
+				require.Equal(t, http.StatusOK, rec.Code)
+
+				bodyBeforeDup := rec.Body.String()
+				// Second error attempt must be suppressed by beginGoogleError deduplication.
+				_ = boundary.ClaudeError(http.StatusBadGateway, "api_error", "duplicate")
+				require.Equal(t, bodyBeforeDup, rec.Body.String())
+
+				switch proto {
+				case protocol.ProtocolAnthropicMessages:
+					require.Contains(t, bodyBeforeDup, "event: error\n")
+					require.Contains(t, bodyBeforeDup, `"type":"invalid_request_error"`)
+					require.Contains(t, bodyBeforeDup, "unsupported parameter value")
+				case protocol.ProtocolOpenAIResponses:
+					require.Contains(t, bodyBeforeDup, "event: response.failed\n")
+					require.Contains(t, bodyBeforeDup, `"code":"invalid_request_error"`)
+					require.Contains(t, bodyBeforeDup, "Invalid request")
+				case protocol.ProtocolOpenAIChatCompletions:
+					require.Contains(t, bodyBeforeDup, "event: error\n")
+					require.Contains(t, bodyBeforeDup, `"type":"invalid_request_error"`)
+					require.Contains(t, bodyBeforeDup, "Invalid request")
+				}
+			})
+		}
+	})
+
+	t.Run("legacy_responses_messages_ingress_uses_lossless_ir_normalizer", func(t *testing.T) {
+		stub := &queuedHTTPUpstreamStub{
+			responses: []*http.Response{{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":2}}`)),
+			}},
+		}
+		svc := newGeminiFixture(geminiDependencies{
+			httpUpstream: stub,
+			cfg:          &googleforward.Options{Configured: true, UseIRConversion: true},
+		})
+		provider := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				ID:           504,
+				Platform:     capability.PlatformGemini,
+				Type:         capability.ProviderTypeAPIKey,
+				Credentials:  map[string]any{"api_key": "k"},
+				LoadLocation: time.LoadLocation,
+			},
+		}
+		legacyResponsesBody := []byte(`{
+			"model":"gemini-2.5-flash",
+			"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"seq":{"type":"integer","minimum":9007199254740993}}}}],
+			"messages":[{"role":"user","content":"check seq 9007199254740993"}]
+		}`)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+		res, err := svc.ForwardAsResponses(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, legacyResponsesBody, nil)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Contains(t, string(stub.requestBodies[0]), "9007199254740993")
+	})
 }
 
-// extractClientToolIDsForTest extracts emitted tool call IDs from buffered or
-// streaming Messages, Responses, or Chat client responses.
+// extractClientToolIDsForTest extracts non-empty emitted tool call IDs from
+// buffered JSON or streaming SSE Messages, Responses, or Chat client responses.
+// Streaming inputs scan data lines in emission order and ignore non-tool events.
 func extractClientToolIDsForTest(rawOut, proto string, stream bool) []string {
 	var payloads []string
 	if stream {
@@ -628,8 +740,9 @@ func extractClientToolIDsForTest(rawOut, proto string, stream bool) []string {
 }
 
 // buildReplayTurnBodyForTest constructs a second-turn request body carrying
-// replayed tool calls, out-of-order tool results, optional trc1:gemini
-// carriers, and optional high effort controls.
+// replayed tool calls and reversed tool results for proto. Messages and
+// Responses payloads include the supplied trc1:gemini carrier, and
+// withHighEffort appends protocol-specific high effort controls.
 func buildReplayTurnBodyForTest(proto, model string, stream bool, carrier, id0, id1 string, withHighEffort bool) string {
 	switch proto {
 	case "messages":

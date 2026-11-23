@@ -264,10 +264,6 @@ func wrapGeminiCountTokensRequestBytes(geminiBody []byte, upstreamModel string) 
 	}
 
 	qualifiedModel := "models/" + strings.TrimPrefix(strings.TrimSpace(upstreamModel), "models/")
-	rawModel, err := json.Marshal(qualifiedModel)
-	if err != nil {
-		return nil, nil, err
-	}
 
 	var innerBuf bytes.Buffer
 	innerEnc := jsontext.NewEncoder(&innerBuf, jsontext.AllowInvalidUTF8(true))
@@ -277,7 +273,7 @@ func wrapGeminiCountTokensRequestBytes(geminiBody []byte, upstreamModel string) 
 	if err := innerEnc.WriteToken(jsontext.String("model")); err != nil {
 		return nil, nil, err
 	}
-	if err := innerEnc.WriteValue(jsontext.Value(rawModel)); err != nil {
+	if err := innerEnc.WriteToken(jsontext.String(qualifiedModel)); err != nil {
 		return nil, nil, err
 	}
 	for _, m := range members {

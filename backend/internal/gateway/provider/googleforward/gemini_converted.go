@@ -3,8 +3,8 @@ package googleforward
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -48,14 +48,6 @@ import (
 // once across HTTP and stream failures while keeping logical client models,
 // mapped wire models, and raw UpstreamResponseModel observations distinct.
 
-// convertedGeminiClientBody summarizes top-level scalar and shape observations
-// scanned from an incoming client JSON object before full IR request decoding.
-type convertedGeminiClientBody struct {
-	model       string // decoded top-level model string
-	hasMessages bool   // whether a top-level "messages" member is present
-	hasInput    bool   // whether a top-level "input" member is present
-}
-
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected-provider Gemini attempt via
 // convert.Exchange and reads streaming or buffered client output through
@@ -91,7 +83,7 @@ func (s *Gemini) ForwardConverted(
 	startTime := time.Now()
 
 	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
 		if err != nil {
 			s.writeConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
@@ -101,14 +93,12 @@ func (s *Gemini) ForwardConverted(
 		}
 	}
 
-	clientInfo, ok := inspectConvertedGeminiClientBody(body)
+	originalModel, ok := inspectConvertedGeminiClientModel(body)
 	if !ok {
 		s.writeConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
-
-	originalModel := clientInfo.model
 	if strings.TrimSpace(originalModel) == "" {
 		s.writeConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", "model is required")
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
@@ -219,7 +209,6 @@ func (s *Gemini) ForwardConverted(
 		return true
 	}
 
-	isResponsesShape := !clientInfo.hasMessages && clientInfo.hasInput
 	var (
 		requestID                  string
 		upstreamHeaders            http.Header
@@ -312,7 +301,7 @@ func (s *Gemini) ForwardConverted(
 			}
 			upstreamHeaders = resp.Header.Clone()
 
-			reasoningEffort = extractConvertedGeminiEffort(source, isResponsesShape, dialect.StripEffort, exchange.Info().Effort, body, mappedModel, originalModel)
+			reasoningEffort = extractConvertedGeminiEffort(source, dialect.StripEffort, exchange.Info().Effort, body, mappedModel, originalModel)
 
 			if resp.StatusCode >= http.StatusBadRequest {
 				return nil, s.handleConvertedHTTPFailure(respCtx, c, targetProvider, source, originalModel, mappedModel, requestID, resp)
@@ -414,8 +403,9 @@ func (s *Gemini) geminiConvertedExchangeOptions(
 
 // handleConvertedHTTPFailure evaluates provider error policy once on an HTTP >=
 // 400 response before body conversion starts. Retryable outcomes return an
-// UpstreamFailoverError, while terminal failures render source's client JSON or
-// untimed terminal SSE error when CommittedSSE is already true.
+// UpstreamFailoverError, pre-committed SSE streams across all client protocols
+// emit an untimed local terminal SSE error frame, and uncommitted terminal
+// failures render source's client JSON error format.
 func (s *Gemini) handleConvertedHTTPFailure(
 	ctx context.Context,
 	c *attempt,
@@ -427,8 +417,14 @@ func (s *Gemini) handleConvertedHTTPFailure(
 	respBody := s.readUpstreamErrorBody(resp)
 	outcome := s.buildGeminiFailureOutcome(ctx, targetProvider, resp, respBody, mappedModel)
 
-	if source == protocol.ProtocolAnthropicMessages {
-		if outcome.failover != nil {
+	isOAuth := targetProvider.Record.Type == capability.ProviderTypeOAuth
+	evBody := respBody
+	if source != protocol.ProtocolAnthropicMessages {
+		evBody = gemini.UnwrapIfNeeded(isOAuth, respBody)
+	}
+
+	if outcome.failover != nil {
+		if source == protocol.ProtocolAnthropicMessages {
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
 			c.Observe(ops.OpsUpstreamErrorEvent{
 				Platform:           targetProvider.Record.Platform,
@@ -445,17 +441,7 @@ func (s *Gemini) handleConvertedHTTPFailure(
 			}
 			return outcome.failover
 		}
-		if outcome.policy == provider.ErrorPolicyCustomSkipped {
-			return c.GeminiCustomCodeSkippedError(targetProvider, resp.StatusCode, requestID, respBody, func() {
-				s.writeConvertedClientError(c, source, originalModel, http.StatusInternalServerError, "api_error", "", geminiCustomCodeSkippedClientMessage)
-			})
-		}
-		return c.GeminiMappedError(targetProvider, resp.StatusCode, requestID, respBody)
-	}
 
-	isOAuth := targetProvider.Record.Type == capability.ProviderTypeOAuth
-	evBody := gemini.UnwrapIfNeeded(isOAuth, respBody)
-	if outcome.failover != nil {
 		// OpenAI-compatible ordinary failures expose the unwrapped OAuth error
 		// without body detail, whereas skipped/pool policies retain raw bytes.
 		upstreamDetail := ""
@@ -478,6 +464,9 @@ func (s *Gemini) handleConvertedHTTPFailure(
 		return outcome.failover
 	}
 
+	// Route pre-committed HTTP 200 SSE responses through the untimed local
+	// terminal SSE writer for all client protocols (including Anthropic Messages
+	// event: error framing) and deduplicate via beginGoogleError.
 	convOut, hasConvOut := c.Output.(ConvertedOutput)
 	if hasConvOut && convOut.CommittedSSE() {
 		customSkipped := outcome.policy == provider.ErrorPolicyCustomSkipped
@@ -488,6 +477,15 @@ func (s *Gemini) handleConvertedHTTPFailure(
 		st, tp, cd, msg, mErr := convOut.MapGeminiStreamFailure(targetProvider, source, resp.StatusCode, requestID, mapBody, customSkipped)
 		convOut.WriteLocalTerminalError(source, originalModel, st, tp, cd, msg)
 		return mErr
+	}
+
+	if source == protocol.ProtocolAnthropicMessages {
+		if outcome.policy == provider.ErrorPolicyCustomSkipped {
+			return c.GeminiCustomCodeSkippedError(targetProvider, resp.StatusCode, requestID, respBody, func() {
+				s.writeConvertedClientError(c, source, originalModel, http.StatusInternalServerError, "api_error", "", geminiCustomCodeSkippedClientMessage)
+			})
+		}
+		return c.GeminiMappedError(targetProvider, resp.StatusCode, requestID, respBody)
 	}
 
 	compatProto := geminiCompatProtocolForSource(source)
@@ -519,14 +517,9 @@ func (s *Gemini) classifyConvertedStreamFailure(
 ) (gemini.ConvertedStreamFailure, bool) {
 	body := streamErr.Body
 	if len(body) == 0 {
-		// Marshal a minimal Google error envelope from scalar fields when an
+		// Synthesize a typed Google error envelope from scalar fields when an
 		// upstream stream failure carried no raw JSON payload.
-		body, _ = json.Marshal(map[string]any{
-			"error": map[string]any{
-				"code":    streamErr.Status,
-				"message": streamErr.Message,
-			},
-		})
+		body = marshalSyntheticGoogleErrorBytes(streamErr.Status, streamErr.Message)
 	}
 	synthResp := &http.Response{
 		StatusCode: streamErr.Status,
@@ -590,12 +583,7 @@ func (s *Gemini) classifyConvertedStreamFailure(
 		var presented error
 		if customSkipped {
 			presented = c.GeminiCustomCodeSkippedError(targetProvider, streamErr.Status, requestID, body, func() {
-				fallback, _ := json.Marshal(map[string]any{
-					"error": map[string]any{
-						"code":    http.StatusInternalServerError,
-						"message": geminiCustomCodeSkippedClientMessage,
-					},
-				})
+				fallback := marshalSyntheticGoogleErrorBytes(http.StatusInternalServerError, geminiCustomCodeSkippedClientMessage)
 				// Discard the companion error because GeminiCustomCodeSkippedError returns
 				// the canonical custom-code miss error to the outer caller.
 				_ = present(http.StatusInternalServerError, fallback)
@@ -630,6 +618,32 @@ func (s *Gemini) classifyConvertedStreamFailure(
 	}, false
 }
 
+// marshalSyntheticGoogleErrorBytes encodes a minimal Google JSON error object
+// carrying code and message via encoding/json/v2 using private typed structs.
+// Encoding failures fall back to a static HTTP 502 error literal so policy
+// classifiers always receive valid JSON bytes.
+func marshalSyntheticGoogleErrorBytes(code int, message string) []byte {
+	// synthGoogleErrorBody carries numeric status and message inside a synthetic Google error object.
+	type synthGoogleErrorBody struct {
+		Code    int    `json:"code"`    // HTTP or Google status code
+		Message string `json:"message"` // sanitized diagnostic message
+	}
+	// synthGoogleErrorEnvelope wraps synthGoogleErrorBody under a top-level "error" member.
+	type synthGoogleErrorEnvelope struct {
+		Error synthGoogleErrorBody `json:"error"` // nested Google error payload
+	}
+	encoded, err := json.Marshal(synthGoogleErrorEnvelope{
+		Error: synthGoogleErrorBody{
+			Code:    code,
+			Message: message,
+		},
+	})
+	if err != nil {
+		return []byte(`{"error":{"code":502,"message":"Upstream stream failed"}}`)
+	}
+	return encoded
+}
+
 // writeConvertedClientError writes a client-protocol error response via
 // ConvertedOutput when available, promoting to an untimed terminal SSE error
 // when CommittedSSE is true. Callers supplying custom Output mocks without
@@ -658,12 +672,12 @@ func (s *Gemini) writeConvertedClientError(
 }
 
 // extractConvertedGeminiEffort derives the recorded reasoning effort attached
-// to MessagesResult for OpenAI Responses, Chat Completions, Cursor input-shaped
-// Chat requests, or StripEffort Anthropic Messages requests. Non-stripped
-// Anthropic Messages requests return nil so outer completion fills effort rules.
+// to MessagesResult for OpenAI Responses, Chat Completions (including Cursor
+// input-shaped Chat requests carrying top-level reasoning_effort), or
+// StripEffort Anthropic Messages requests. Non-stripped Anthropic Messages
+// requests return nil so outer completion fills effort rules.
 func extractConvertedGeminiEffort(
 	source protocol.ProtocolID,
-	isResponsesShape bool,
 	stripEffort bool,
 	preStripEffort string,
 	body []byte,
@@ -674,7 +688,7 @@ func extractConvertedGeminiEffort(
 		eff := forward.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
 		return gatewayprovider.ApplyThinkingEnabledFallback(eff, body, mappedModel)
 	case protocol.ProtocolOpenAIChatCompletions:
-		eff := forward.ExtractEffort(body, !isResponsesShape, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
+		eff := forward.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
 		return gatewayprovider.ApplyThinkingEnabledFallback(eff, body, mappedModel)
 	default:
 		if stripEffort && preStripEffort != "" {
@@ -684,7 +698,9 @@ func extractConvertedGeminiEffort(
 	}
 }
 
-// geminiCompatProtocolForSource selects the OpenAICompatProtocol enum matching source.
+// geminiCompatProtocolForSource maps source onto OpenAICompatResponses for
+// OpenAI Responses requests and OpenAICompatChatCompletions for every other
+// client protocol.
 func geminiCompatProtocolForSource(source protocol.ProtocolID) gemini.OpenAICompatProtocol {
 	if source == protocol.ProtocolOpenAIResponses {
 		return gemini.OpenAICompatResponses
@@ -692,48 +708,41 @@ func geminiCompatProtocolForSource(source protocol.ProtocolID) gemini.OpenAIComp
 	return gemini.OpenAICompatChatCompletions
 }
 
-// inspectConvertedGeminiClientBody scans top-level JSON object members from
-// body via jsontext, allowing invalid UTF-8 in strings, to extract the request
-// model and detect messages/input shape without lossy map decoding. Non-object
-// inputs, malformed tokens, or trailing data return false.
-func inspectConvertedGeminiClientBody(body []byte) (convertedGeminiClientBody, bool) {
-	var out convertedGeminiClientBody
+// inspectConvertedGeminiClientModel scans top-level JSON object members from
+// body via jsontext, allowing invalid UTF-8 in strings, to extract the first
+// string model field without map decoding. Non-object inputs, malformed tokens,
+// or trailing data return false.
+func inspectConvertedGeminiClientModel(body []byte) (string, bool) {
+	var model string
 	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {
-		return out, false
+		return "", false
 	}
 	sawModel := false
 	for dec.PeekKind() != '}' {
 		keyTok, err := dec.ReadToken()
 		if err != nil {
-			return out, false
+			return "", false
 		}
-		switch keyTok.String() {
-		case "model":
-			if !sawModel && dec.PeekKind() == '"' {
-				valTok, vErr := dec.ReadToken()
-				if vErr != nil {
-					return out, false
-				}
-				out.model = valTok.String()
-				sawModel = true
-				continue
+		if keyTok.String() == "model" && !sawModel && dec.PeekKind() == '"' {
+			valTok, vErr := dec.ReadToken()
+			if vErr != nil {
+				return "", false
 			}
-		case "messages":
-			out.hasMessages = true
-		case "input":
-			out.hasInput = true
+			model = valTok.String()
+			sawModel = true
+			continue
 		}
 		if err := dec.SkipValue(); err != nil {
-			return out, false
+			return "", false
 		}
 	}
 	if _, err := dec.ReadToken(); err != nil {
-		return out, false
+		return "", false
 	}
 	if _, err := dec.ReadToken(); err != io.EOF {
-		return out, false
+		return "", false
 	}
-	return out, true
+	return model, true
 }

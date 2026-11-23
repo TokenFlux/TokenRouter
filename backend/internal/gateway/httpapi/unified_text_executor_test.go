@@ -456,7 +456,9 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 	require.Equal(t, "claude-opus-5-5-max", cand.Models.ProviderMappedModel)
 }
 
-// Do captures req and returns the next queued HTTP response.
+// Do reads and records req's body bytes alongside cloned request headers, then
+// returns the queued HTTP response at the current zero-based call index. Nil
+// request bodies record an empty byte slice without failing.
 func (t *openCodeGeminiSequenceTransport) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
 	var raw []byte
 	if req.Body != nil {
