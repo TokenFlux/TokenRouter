@@ -451,8 +451,10 @@ func encodeSingleFunctionTool(
 	return jsontext.Value(raw), nil
 }
 
-// isStrictGeminiParametersSchema reports whether rawSchema uses uppercase Gemini
-// type names and avoids JSON Schema keywords rejected on FunctionDeclaration.parameters.
+// isStrictGeminiParametersSchema reports whether rawSchema already satisfies
+// Gemini FunctionDeclaration.parameters syntax with uppercase type names and no
+// forbidden JSON Schema keywords. Malformed or non-conforming schemas return
+// false so callers emit parametersJsonSchema instead.
 func isStrictGeminiParametersSchema(rawSchema jsontext.Value) bool {
 	parsed, err := decodeSchemaMap(bytes.TrimSpace(rawSchema))
 	if err != nil {
@@ -462,7 +464,9 @@ func isStrictGeminiParametersSchema(rawSchema jsontext.Value) bool {
 }
 
 // checkStrictGeminiSchemaMap recursively checks that m contains no forbidden
-// Gemini parameters keywords, no type arrays, and uppercase type strings when present.
+// Gemini parameters keywords, no type arrays, and uppercase type strings when
+// present. Non-conforming subtrees return false so callers fall back to
+// parametersJsonSchema or responseJsonSchema.
 func checkStrictGeminiSchemaMap(m map[string]any) bool {
 	if typeVal, hasType := m["type"]; hasType {
 		ts, ok := typeVal.(string)
@@ -581,6 +585,7 @@ func encodeToolConfig(
 
 // encodeAllowedToolNames converts AllowedTools references into sanitized Gemini
 // function names and reports whether any reference was lowered or renamed.
+// Empty input slices return (nil, false) without allocating.
 func encodeAllowedToolNames(refs []ir.ToolRef, maxNameBytes int) ([]string, bool) {
 	if len(refs) == 0 {
 		return nil, false
@@ -898,9 +903,11 @@ func encodeOutputFormatIntoConfig(
 //
 // Configs carrying only IncludeEncrypted or Summary metadata without an
 // explicit mode, budget, or effort return no thinkingConfig unless same-origin
-// Extra fields must be restored. Enabled thinking sets includeThoughts=true on
-// upstream dialects (and when Summary is non-empty on empty-dialect round trips)
-// while choosing mutually exclusive thinkingBudget or thinkingLevel from caps.
+// Extra fields must be restored. Disabled thinking emits thinkingBudget=0 with
+// includeThoughts=false on upstream dialects, whereas enabled thinking sets
+// includeThoughts=true on upstream dialects (and when Summary is non-empty on
+// empty-dialect round trips) while choosing mutually exclusive thinkingBudget
+// or thinkingLevel from caps.
 func resolveAndEncodeThinkingConfig(
 	rc *ir.ReasoningConfig,
 	caps ir.ReasoningCapabilities,
@@ -942,7 +949,7 @@ func resolveAndEncodeThinkingConfig(
 		}
 		zero := int64(0)
 		var incPtr *bool
-		if explicitIncludeFalse {
+		if explicitIncludeFalse || ((schemaDialect != "" || caps.ControlsKnown || caps.ForceBudget) && rc.Summary == "") {
 			f := false
 			incPtr = &f
 		} else if rc.Summary != "" {
@@ -996,10 +1003,9 @@ func resolveAndEncodeThinkingConfig(
 		incPtr = &t
 	}
 
-	hasInputBudget := rc.BudgetTokens != nil || rc.Mode == "adaptive"
 	useBudget := caps.ForceBudget ||
-		(caps.Budget && (hasInputBudget || len(caps.Efforts) == 0)) ||
-		(!caps.ControlsKnown && rc.BudgetTokens != nil && effort == "")
+		(caps.Budget && (rc.BudgetTokens != nil || len(caps.Efforts) == 0)) ||
+		(!caps.ControlsKnown && rc.BudgetTokens != nil)
 
 	if useBudget {
 		budget, err := selectAndClampGeminiBudget(rc, effort, caps)
@@ -1135,7 +1141,10 @@ func selectCompatibleGeminiEffort(effort string, allowed []string) (string, erro
 	return selected, nil
 }
 
-// defaultGeminiEffortBudget maps canonical effort labels onto Gemini token budgets.
+// defaultGeminiEffortBudget maps canonical effort labels onto fixed Gemini
+// thinkingBudget token allowances matching defaultThinkingBudget. Unrecognized
+// or default effort labels fall back to 10240 tokens so positive budget conversion
+// stays consistent with legacy Gemini thinking resolution.
 func defaultGeminiEffortBudget(effort string) int64 {
 	switch effort {
 	case "low":
@@ -1143,15 +1152,17 @@ func defaultGeminiEffortBudget(effort string) int64 {
 	case "medium":
 		return 4096
 	case "high":
-		return 24576
+		return 10240
 	case "xhigh", "max":
 		return 32768
 	default:
-		return 4096
+		return 10240
 	}
 }
 
-// geminiBudgetToEffort maps a positive token budget onto "low", "medium", or "high".
+// geminiBudgetToEffort maps a positive token budget onto "low" (<=1024),
+// "medium" (<=4096), or "high" (>4096) for level-only Gemini models. Callers
+// pass only positive budgets after handling disabled zero and dynamic -1.
 func geminiBudgetToEffort(budget int64) string {
 	switch {
 	case budget <= 1024:
@@ -1181,8 +1192,10 @@ func rewriteThinkingBudget(raw jsontext.Value, clamped int64, thUnknown map[stri
 	return jsontext.Value(updated), nil
 }
 
-// extractNestedSubObjectUnknown extracts an unknown map from topUnknown[parentKey][childKey]
-// while stripping stripKeys and reporting whether childKey was present.
+// extractNestedSubObjectUnknown extracts an unknown map from
+// topUnknown[parentKey][childKey] while stripping modeled stripKeys and
+// reporting whether childKey originally held a JSON object. Missing or
+// non-object parent and child entries return (nil, false).
 func extractNestedSubObjectUnknown(
 	topUnknown map[string]jsontext.Value,
 	parentKey string,
@@ -1196,7 +1209,9 @@ func extractNestedSubObjectUnknown(
 	return extractSubObjectUnknown(parentMap, childKey, stripKeys...)
 }
 
-// extractNestedBoolMember reads an optional boolean stored at topUnknown[parentKey][childKey].
+// extractNestedBoolMember reads an optional boolean stored under childKey inside
+// topUnknown[parentKey]. Missing keys, non-object parent containers, or
+// non-boolean JSON tokens return nil without failing request encoding.
 func extractNestedBoolMember(topUnknown map[string]jsontext.Value, parentKey, childKey string) *bool {
 	parentMap, ok := extractSubObjectUnknown(topUnknown, parentKey)
 	if !ok || len(parentMap) == 0 {
@@ -1213,7 +1228,9 @@ func extractNestedBoolMember(topUnknown map[string]jsontext.Value, parentKey, ch
 	return &b
 }
 
-// extractNestedStringMember walks keys inside topUnknown and returns any string leaf value.
+// extractNestedStringMember walks keys inside topUnknown and returns the JSON
+// string value stored at the leaf key. Missing intermediate maps, non-object
+// containers, or non-string leaf values return "".
 func extractNestedStringMember(topUnknown map[string]jsontext.Value, keys ...string) string {
 	cur := topUnknown
 	for i, k := range keys {

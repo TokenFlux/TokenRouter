@@ -248,22 +248,31 @@ type wireGroundingWeb struct {
 	Title string `json:"title,omitzero"` // cited web page title
 }
 
-// DecodeRequest parses a raw Gemini GenerateContent JSON request body into a validated ir.Request.
+// DecodeRequest parses a raw Gemini GenerateContent JSON request body into a
+// validated ir.Request. Malformed JSON, duplicate object keys, or invalid
+// Gemini request fields return an error.
 func (Codec) DecodeRequest(body []byte) (*ir.Request, error) {
 	return DecodeRequest(body)
 }
 
-// EncodeRequest serializes req into deterministic Gemini GenerateContent JSON bytes under dialect.
+// EncodeRequest serializes req into deterministic Gemini GenerateContent JSON
+// bytes under dialect and returns all incurred information-loss records. Nil
+// requests, unsupported thinking controls, or invalid schemas return an error.
 func (Codec) EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, error) {
 	return EncodeRequest(req, dialect)
 }
 
-// DecodeResponse parses a buffered Gemini GenerateContentResponse JSON body into a validated ir.Response.
+// DecodeResponse parses a buffered Gemini GenerateContentResponse JSON body
+// into a validated ir.Response. Inline Google error envelopes, duplicate keys,
+// or malformed candidate parts return an error.
 func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
 	return DecodeResponse(body)
 }
 
-// EncodeResponse serializes resp into deterministic Gemini GenerateContentResponse JSON bytes using view.
+// EncodeResponse serializes resp into deterministic Gemini
+// GenerateContentResponse JSON bytes using view and returns all incurred
+// information-loss records. Nil responses or invalid completed tool arguments
+// return an error.
 func (Codec) EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, error) {
 	return EncodeResponse(resp, view)
 }

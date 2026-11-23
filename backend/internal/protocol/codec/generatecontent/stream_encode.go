@@ -12,9 +12,14 @@ import (
 // stream_encode.go incrementally encodes canonical sequential IR Event streams
 // into client-facing Google Gemini GenerateContent SSE frames. Gemini SSE
 // streams emit self-contained GenerateContentResponse JSON objects on unnamed
-// data: frames without [DONE] sentinels, carrying incremental text/thought parts
-// on intermediate frames, atomic functionCall objects at part_end, and
-// finishReason alongside usageMetadata on the terminal response_end frame.
+// data: frames without [DONE] sentinels, carrying incremental text and thought
+// parts on intermediate frames and finishReason on the terminal frame.
+//
+// Buffering envelope metadata until the first content or terminal event avoids
+// emitting empty candidate frames that Gemini SDKs reject. Tracking whether
+// visible deltas already streamed lets encodePartEnd append trailing signature
+// frames without duplicating text, emit complete tool calls atomically, and keep
+// Loss records identical to buffered EncodeResponse under Law S6.
 
 // StreamEncoder encodes canonical sequential IR events into client-facing
 // Gemini GenerateContent SSE frames for mockupstream and Law S3/S6/S7 tests.
@@ -283,7 +288,9 @@ func (e *StreamEncoder) encodePartEnd(
 	}
 }
 
-// marshalSinglePartFrame wraps wp inside a single-part GenerateContentResponse SSE frame.
+// marshalSinglePartFrame serializes wp deterministically and wraps it inside a
+// single-part GenerateContentResponse SSE frame carrying e.responseID and
+// e.modelVersion. Serialization errors return an empty sse.Frame and the error.
 func (e *StreamEncoder) marshalSinglePartFrame(wp wirePart) (sse.Frame, error) {
 	partBytes, err := marshalDeterministic(wp)
 	if err != nil {
@@ -292,7 +299,10 @@ func (e *StreamEncoder) marshalSinglePartFrame(wp wirePart) (sse.Frame, error) {
 	return e.marshalRawPartFrame(jsontext.Value(partBytes))
 }
 
-// marshalRawPartFrame wraps pre-serialized part JSON bytes inside candidates[0].content.parts.
+// marshalRawPartFrame wraps pre-serialized part JSON bytes inside
+// candidates[0].content.parts on an unnamed data-only Gemini SSE frame. Every
+// emitted frame populates responseId, modelVersion, and role="model", returning
+// any serialization error alongside an empty sse.Frame.
 func (e *StreamEncoder) marshalRawPartFrame(rawPart jsontext.Value) (sse.Frame, error) {
 	payload, err := marshalDeterministic(wireResponseWrite{
 		ResponseID:   e.responseID,

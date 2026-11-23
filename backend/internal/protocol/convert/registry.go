@@ -122,7 +122,8 @@ type lateToolSignature struct {
 // observe late continuity tokens on already-closed explicit-ID tool calls.
 type lateToolSignatureDrainer interface {
 	// drainLateToolSignatures returns and clears pending late tool-call signature
-	// revisions accumulated since the previous drain call.
+	// revisions accumulated since the previous drain call. Empty pending queues
+	// return nil without allocating, and callers must drain after Decode and Close.
 	drainLateToolSignatures() []lateToolSignature
 }
 

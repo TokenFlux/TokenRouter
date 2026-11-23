@@ -390,7 +390,7 @@ func TestAntigravityClaudeUnsignedThinkingInlinesAndStripsThinkingConfig(t *test
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
 
-// countSubstring counts non-overlapping occurrences of sub inside s.
+// countSubstring counts non-overlapping occurrences of sub inside s for encoded JSON assertions.
 func countSubstring(s, sub string) int {
 	n := 0
 	for i := 0; i+len(sub) <= len(s); i++ {

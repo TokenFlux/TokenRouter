@@ -337,8 +337,9 @@ func indexRequestCallRefs(msgs []ir.Message) map[string]ir.ToolRef {
 	return seen
 }
 
-// dropMessageExtraOnRelocate records LossExtraDropped when a relocated system or
-// developer message carried non-zero Extra metadata.
+// dropMessageExtraOnRelocate appends LossExtraDropped at mPath when a relocated
+// system or developer message carried non-zero Extra metadata. Messages with
+// zero Extra values leave losses untouched without allocating.
 func dropMessageExtraOnRelocate(extra ir.Extra, mPath string, losses *[]ir.Loss) {
 	if !extra.IsZero() {
 		*losses = append(*losses, ir.Loss{
@@ -349,7 +350,8 @@ func dropMessageExtraOnRelocate(extra ir.Extra, mPath string, losses *[]ir.Loss)
 }
 
 // dropExtraOnMergedAssistantStage clears Message.Extra on both merged
-// RoleAssistant turns and records LossExtraDropped so VerifyEssence coalescing holds.
+// RoleAssistant turns and appends LossExtraDropped for each side carrying Extra
+// members. Clearing both sides keeps turn coalescing aligned with VerifyEssence.
 func dropExtraOnMergedAssistantStage(
 	target *stageTurn,
 	msgUnknown map[string]jsontext.Value,
@@ -483,8 +485,10 @@ func prepareCallCandidate(
 	}, true, nil
 }
 
-// buildGeminiCallArgs normalizes ToolCall.Arguments into a single JSON object,
-// wrapping custom free-form strings inside {"input": "..."}.
+// buildGeminiCallArgs normalizes call.Arguments into a single JSON object and
+// wraps custom free-form strings inside `{"input":"..."}`. Blank arguments
+// default to `"{}"`, whereas non-object JSON strings return `(nil, false, nil)`
+// so callers can prune malformed historical calls or substitute empty objects.
 func buildGeminiCallArgs(call ir.ToolCall) (jsontext.Value, bool, error) {
 	if call.Tool.Kind == ir.ToolCustom {
 		raw, err := marshalDeterministic(map[string]string{"input": call.Arguments})
@@ -1330,8 +1334,10 @@ func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value
 	return jsontext.Value(raw), true, nil
 }
 
-// defaultModalityMIME supplies a canonical fallback MIME type when a cross-protocol
-// base64 Media part lacks an explicit MIME string.
+// defaultModalityMIME supplies a canonical fallback MIME type when a
+// cross-protocol base64 Media part lacks an explicit MIME string. Image, audio,
+// and video modalities map to PNG, WAV, and MP4, while unrecognized modalities
+// default to "application/pdf".
 func defaultModalityMIME(t ir.MediaType) string {
 	switch t {
 	case ir.MediaImage:
@@ -1522,8 +1528,9 @@ func sanitizeGeminiToolName(name string, maxBytes int) string {
 	return trimmed[:prefixLen] + suffix
 }
 
-// stripModeledPartKeys removes modeled Gemini Part member names from unknown so
-// json:",embed" serialization never emits duplicate keys.
+// stripModeledPartKeys deletes modeled Gemini Part member names from unknown in
+// place so json:",embed" serialization never emits duplicate JSON object keys.
+// Nil maps are ignored safely without allocation.
 func stripModeledPartKeys(unknown map[string]jsontext.Value) {
 	for _, k := range []string{
 		"text",
@@ -1538,7 +1545,9 @@ func stripModeledPartKeys(unknown map[string]jsontext.Value) {
 	}
 }
 
-// stripModeledContentKeys removes "role" and "parts" from a Content Unknown map.
+// stripModeledContentKeys deletes "role" and "parts" from unknown in place and
+// returns the remaining map. Empty maps or maps left empty after stripping
+// return nil so Content objects omit empty Unknown maps.
 func stripModeledContentKeys(unknown map[string]jsontext.Value) map[string]jsontext.Value {
 	if len(unknown) == 0 {
 		return nil

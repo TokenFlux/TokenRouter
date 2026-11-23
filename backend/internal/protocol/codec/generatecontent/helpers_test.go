@@ -29,8 +29,8 @@ func newDeterministicRuntime() ir.Runtime {
 }
 
 // decodeFullSSEStream scans rawSSE with sse.NewReader, feeds every frame into a
-// fresh StreamDecoder, and appends Close(nil). Any reader or frame decode error
-// fails tb immediately.
+// fresh StreamDecoder, and appends Close(nil) to finalize the stream. Any SSE
+// reader error or frame decode error fails tb immediately.
 func decodeFullSSEStream(tb testing.TB, rawSSE []byte) []ir.Event {
 	tb.Helper()
 	rd := sse.NewReader(bytes.NewReader(rawSSE))

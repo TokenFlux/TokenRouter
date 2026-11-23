@@ -238,3 +238,96 @@ func TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts(t *testing
 	require.Contains(t, string(encUnlistedAdaptive), `"includeThoughts":true`)
 	require.NotContains(t, string(encUnlistedAdaptive), `"thinkingBudget"`)
 }
+
+// TestEncodeRequestResolveGeminiThinkingTableParity ports the legacy
+// TestResolveGeminiThinkingWireControls fixture matrix (gemini_thinking_test.go)
+// alongside dual-capability adaptive-effort and unlisted budget-plus-effort cases.
+// Every case must produce the exact serialized thinkingConfig JSON or error
+// produced by ResolveGeminiThinking.
+func TestEncodeRequestResolveGeminiThinkingTableParity(t *testing.T) {
+	yes := true
+	output := 64000
+	budgetCaps := ir.ReasoningCapabilities{
+		ControlsKnown: true,
+		Supported:     &yes,
+		Toggle:        true,
+		Budget:        true,
+		BudgetMax:     24576,
+	}
+	levelCaps := ir.ReasoningCapabilities{
+		ControlsKnown: true,
+		Supported:     &yes,
+		Efforts:       []string{"low", "medium", "high"},
+	}
+	privateCaps := ir.ReasoningCapabilities{
+		ControlsKnown:  true,
+		Supported:      &yes,
+		ForceBudget:    true,
+		AdaptiveBudget: 24576,
+		OutputLimit:    &output,
+		BudgetPadding:  1000,
+		Efforts:        []string{"low", "medium", "high", "max"},
+	}
+	dualCaps := ir.ReasoningCapabilities{
+		ControlsKnown: true,
+		Supported:     &yes,
+		Budget:        true,
+		Efforts:       []string{"low", "medium", "high"},
+	}
+
+	negOne := int64(-1)
+	b1024 := int64(1024)
+	b2048 := int64(2048)
+	b4096 := int64(4096)
+
+	cases := []struct {
+		name    string                   // subtest case label
+		rc      *ir.ReasoningConfig      // client IR reasoning configuration
+		caps    ir.ReasoningCapabilities // resolved model thinking capabilities
+		want    string                   // expected serialized thinkingConfig JSON ("" when omitted)
+		failure bool                     // whether EncodeRequest must return an error
+	}{
+		{"absent", nil, levelCaps, "", false},
+		{"budget high", &ir.ReasoningConfig{Effort: "high"}, budgetCaps, `{"includeThoughts":true,"thinkingBudget":10240}`, false},
+		{"budget max capped", &ir.ReasoningConfig{Effort: "max"}, budgetCaps, `{"includeThoughts":true,"thinkingBudget":24576}`, false},
+		{"dynamic", &ir.ReasoningConfig{Mode: "enabled", BudgetTokens: &negOne}, budgetCaps, `{"includeThoughts":true,"thinkingBudget":-1}`, false},
+		{"disabled zero retained", &ir.ReasoningConfig{Mode: "disabled", Effort: "high"}, budgetCaps, `{"includeThoughts":false,"thinkingBudget":0}`, false},
+		{"none cannot disable level", &ir.ReasoningConfig{Effort: "none"}, levelCaps, "", true},
+		{"level high", &ir.ReasoningConfig{Effort: "high"}, levelCaps, `{"includeThoughts":true,"thinkingLevel":"high"}`, false},
+		{"level minimal maps low", &ir.ReasoningConfig{Effort: "minimal"}, levelCaps, `{"includeThoughts":true,"thinkingLevel":"low"}`, false},
+		{"level xhigh maps high", &ir.ReasoningConfig{Effort: "xhigh"}, levelCaps, `{"includeThoughts":true,"thinkingLevel":"high"}`, false},
+		{"budget translated to level", &ir.ReasoningConfig{Mode: "enabled", BudgetTokens: &b4096}, levelCaps, `{"includeThoughts":true,"thinkingLevel":"medium"}`, false},
+		{"private adaptive", &ir.ReasoningConfig{Mode: "adaptive", BudgetTokens: &b1024}, privateCaps, `{"includeThoughts":true,"thinkingBudget":24576}`, false},
+		{"private effort", &ir.ReasoningConfig{Mode: "adaptive", Effort: "max"}, privateCaps, `{"includeThoughts":true,"thinkingBudget":32768}`, false},
+		{"unknown controls preserved", &ir.ReasoningConfig{Effort: "future-level"}, ir.ReasoningCapabilities{}, `{"includeThoughts":true,"thinkingLevel":"future-level"}`, false},
+		{"known no controls", &ir.ReasoningConfig{Effort: "high"}, ir.ReasoningCapabilities{ControlsKnown: true, Supported: &yes}, "", true},
+		{"dual budget and effort adaptive without budget uses level", &ir.ReasoningConfig{Mode: "adaptive", Effort: "high"}, dualCaps, `{"includeThoughts":true,"thinkingLevel":"high"}`, false},
+		{"unknown controls with explicit budget and effort uses budget", &ir.ReasoningConfig{Mode: "enabled", BudgetTokens: &b2048, Effort: "high"}, ir.ReasoningCapabilities{}, `{"includeThoughts":true,"thinkingBudget":2048}`, false},
+	}
+
+	msgs := []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "ping"}}}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, _, err := EncodeRequest(&ir.Request{
+				Reasoning: tc.rc,
+				Messages:  msgs,
+			}, ir.Dialect{
+				SchemaDialect: ir.SchemaGemini,
+				Reasoning:     tc.caps,
+			})
+			if tc.failure {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want == "" {
+				require.NotContains(t, string(encoded), `"thinkingConfig"`)
+				return
+			}
+			var parsed wireOutRequest
+			require.NoError(t, unmarshalJSONObject(encoded, &parsed))
+			require.NotNil(t, parsed.GenerationConfig)
+			require.JSONEq(t, tc.want, string(parsed.GenerationConfig.ThinkingConfig))
+		})
+	}
+}

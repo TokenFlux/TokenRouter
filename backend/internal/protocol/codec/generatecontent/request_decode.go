@@ -146,9 +146,9 @@ func decodeSystemInstruction(raw jsontext.Value) ([]ir.Part, jsontext.Value, err
 	return parts, extraRaw, nil
 }
 
-// decodeSystemPart parses one Part inside systemInstruction, permitting only
-// text, inlineData, fileData, or opaque extensions while rejecting thought,
-// functionCall, and functionResponse branches forbidden in IR System slices.
+// decodeSystemPart parses one Part inside systemInstruction into an IR system
+// Part. Only text, inlineData, fileData, and opaque vendor branches are
+// permitted; thought, functionCall, and functionResponse parts return an error.
 func decodeSystemPart(raw jsontext.Value) (ir.Part, error) {
 	p, isToolResult, err := decodeContentPart(raw, geminiRoleUser, 0, 0, nil)
 	if err != nil {
@@ -161,8 +161,15 @@ func decodeSystemPart(raw jsontext.Value) (ir.Part, error) {
 }
 
 // decodeRequestContents parses the top-level contents array into ordered IR
-// Messages, splitting mixed user turns that contain both functionResponse and
-// ordinary user parts into contiguous RoleTool and RoleUser messages.
+// Messages while validating speaker roles and non-empty part slices. Omitted
+// content.role strings default to "user", whereas roles other than "user" and
+// "model" or functionResponse parts inside model turns return an error.
+//
+// Each model turn increments modelStepOrdinal and collects derived gemcall_
+// entries in pendingCalls so nameless functionResponse parts in the immediately
+// following user turn correlate in invocation order by function name. Mixed
+// user turns containing both functionResponse and ordinary user parts split into
+// contiguous RoleTool and RoleUser messages via splitDecodedUserTurn.
 func decodeRequestContents(rawContents []jsontext.Value) ([]ir.Message, error) {
 	var messages []ir.Message
 	var pendingCalls []pendingNamelessCall
@@ -235,7 +242,8 @@ func decodeRequestContents(rawContents []jsontext.Value) ([]ir.Message, error) {
 
 // splitDecodedUserTurn partitions a Gemini "user" Content turn's parts into
 // alternating contiguous RoleTool and RoleUser IR messages without reordering
-// parts, attaching turnExtra once so same-protocol round trips restore it cleanly.
+// parts. Non-zero turnExtra attaches to the first emitted RoleUser run (or to
+// runs[0] on tool-only turns) so same-protocol round trips restore Content.Extra.
 func splitDecodedUserTurn(
 	cIdx int,
 	rawParts []jsontext.Value,
@@ -367,8 +375,9 @@ func decodeContentPart(
 }
 
 // decodeTextOrThoughtPart converts a Gemini text or thought-text wirePart into
-// PartReasoning (when Thought is true) or PartText (preserving any part-level
-// thoughtSignature inside Part.Extra per section 4.4).
+// PartReasoning (when Thought is true) or PartText. Thought parts outside model
+// turns return an error, whereas plain text parts carrying a wire
+// thoughtSignature store that signature inside Part.Extra for lossless replay.
 func decodeTextOrThoughtPart(wp wirePart, wireRole string) (ir.Part, bool, error) {
 	txt := *wp.Text
 	if wp.Thought {
@@ -412,7 +421,8 @@ func decodeTextOrThoughtPart(wp wirePart, wireRole string) (ir.Part, bool, error
 }
 
 // decodeInlineDataPart converts a Gemini inlineData wirePart into a base64
-// PartMedia while preserving any nested inlineData vendor extensions in Part.Extra.
+// PartMedia and preserves nested inlineData vendor extensions inside Part.Extra.
+// Setting thought=true or leaving mimeType or data blank returns an error.
 func decodeInlineDataPart(wp wirePart) (ir.Part, error) {
 	if wp.Thought {
 		return ir.Part{}, errors.New("inlineData part cannot set thought=true")
@@ -441,7 +451,9 @@ func decodeInlineDataPart(wp wirePart) (ir.Part, error) {
 }
 
 // decodeFileDataPart converts a Gemini fileData wirePart into a URL or file_id
-// PartMedia based on URI scheme while keeping nested extensions in Part.Extra.
+// PartMedia and preserves nested fileData vendor extensions inside Part.Extra.
+// Setting thought=true or leaving fileUri blank returns an error, while omitted
+// mimeType values infer modality from fileUri suffixes.
 func decodeFileDataPart(wp wirePart) (ir.Part, error) {
 	if wp.Thought {
 		return ir.Part{}, errors.New("fileData part cannot set thought=true")
@@ -468,8 +480,9 @@ func decodeFileDataPart(wp wirePart) (ir.Part, error) {
 	}, nil
 }
 
-// classifyFileURISource maps HTTP(S), Cloud Storage, and data URIs to
-// MediaSourceURL while treating bare Gemini Files API resource names as MediaSourceFileID.
+// classifyFileURISource maps HTTP, HTTPS, Cloud Storage ("gs://"), and inline
+// data URIs onto MediaSourceURL. Bare Gemini Files API resource identifiers
+// without those URI prefixes fall back to MediaSourceFileID.
 func classifyFileURISource(uri string) string {
 	lower := strings.ToLower(strings.TrimSpace(uri))
 	if strings.HasPrefix(lower, "http://") ||
@@ -482,7 +495,8 @@ func classifyFileURISource(uri string) string {
 }
 
 // classifyMimeModality selects MediaImage, MediaAudio, MediaVideo, or
-// MediaDocument from mime (or file extension fallback when mime is omitted).
+// MediaDocument from mime when non-empty. Omitted mime strings inspect known
+// file extensions on uri and default to MediaDocument when unrecognized.
 func classifyMimeModality(mime, uri string) ir.MediaType {
 	lower := strings.ToLower(strings.TrimSpace(mime))
 	switch {
@@ -516,8 +530,10 @@ func classifyMimeModality(mime, uri string) ir.MediaType {
 	}
 }
 
-// decodeFunctionCallPart converts a Gemini functionCall wirePart into a
-// PartToolCall, deriving a deterministic gemcall_ CallID when fc.ID is omitted.
+// decodeFunctionCallPart converts a Gemini functionCall wirePart into an IR
+// PartToolCall and stores any wire thoughtSignature inside Call.Token.Data.
+// Omitted wire IDs derive a deterministic gemcall_ CallID from modelStepOrd and
+// callOrd, whereas blank names, thought=true, or non-object args return an error.
 func decodeFunctionCallPart(wp wirePart, modelStepOrd, callOrd int) (ir.Part, error) {
 	if wp.Thought {
 		return ir.Part{}, errors.New("functionCall part cannot set thought=true")
@@ -558,8 +574,9 @@ func decodeFunctionCallPart(wp wirePart, modelStepOrd, callOrd int) (ir.Part, er
 	}, nil
 }
 
-// normalizeInboundCallArgs validates that rawArgs is omitted, null, or a single
-// valid JSON object and returns its compacted string spelling (defaulting to "{}").
+// normalizeInboundCallArgs validates rawArgs on an incoming request functionCall
+// and returns its canonicalized JSON object string. Omitted or null rawArgs
+// default to "{}", whereas arrays, scalars, or duplicate keys return an error.
 func normalizeInboundCallArgs(rawArgs jsontext.Value) (string, error) {
 	trimmed := bytes.TrimSpace(rawArgs)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -572,23 +589,34 @@ func normalizeInboundCallArgs(rawArgs jsontext.Value) (string, error) {
 }
 
 // deriveNamelessCallID computes a deterministic gemcall_ identifier from the
-// model step ordinal, call ordinal within that step, function name, and
-// canonicalized JSON arguments so re-decoding legalized requests yields the same ID.
+// 1-based model step ordinal, 0-based call ordinal, function name, and compacted
+// JSON arguments. Matching ordinals and arguments reproduce the exact CallID on
+// re-decoding so Law Q2 holds without writing synthetic IDs onto wire JSON.
 func deriveNamelessCallID(stepOrd, callOrd int, name, canonicalArgs string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "call:%d:%d:%s:%s", stepOrd, callOrd, name, canonicalArgs))
 	return namelessCallIDPrefix + hex.EncodeToString(sum[:6])
 }
 
-// deriveOrphanResultCallID computes a deterministic gemcall_ identifier for an
-// unmatched nameless functionResponse part.
+// deriveOrphanResultCallID computes a deterministic gemcall_ identifier for a
+// nameless functionResponse part that matched no unclaimed preceding model call.
+// Hashing turnOrd, resOrd, name, and canonicalResp keeps orphan IDs distinct
+// from paired call hashes and stable across repeated decodes.
 func deriveOrphanResultCallID(turnOrd, resOrd int, name, canonicalResp string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "resp:%d:%d:%s:%s", turnOrd, resOrd, name, canonicalResp))
 	return namelessCallIDPrefix + hex.EncodeToString(sum[:6])
 }
 
-// decodeFunctionResponsePart converts a Gemini functionResponse wirePart into a
-// PartToolResult, binding nameless responses to unclaimed preceding calls by Name
-// and unwrapping {"error":"..."} or {"result":"..."} single-key string envelopes.
+// decodeFunctionResponsePart converts a Gemini functionResponse wirePart into an
+// IR PartToolResult while preserving outer and nested vendor extensions in Extra.
+// Setting thought=true, leaving functionResponse.name blank, or supplying a
+// non-object response payload returns an error.
+//
+// When functionResponse.id is omitted, decodeFunctionResponsePart claims the
+// earliest unclaimed entry in pendingCalls with a matching function name so
+// parallel nameless calls to the same tool pair in invocation order. Unmatched
+// nameless responses fall back to deriveOrphanResultCallID and retain a direct
+// Result.Tool reference, while unwrapFunctionResponseObject extracts plain-text
+// and error wrappers.
 func decodeFunctionResponsePart(
 	wp wirePart,
 	turnOrd int,
@@ -651,10 +679,11 @@ func decodeFunctionResponsePart(
 	}, nil
 }
 
-// unwrapFunctionResponseObject recognizes single-key {"error":"<string>"} (and
-// {"error":"<string>","is_error":true}) error envelopes as IsError=true text and
-// single-key {"result":"<string>"} plain-text wrappers as IsError=false text,
-// keeping arbitrary structured JSON objects intact as compacted JSON text.
+// unwrapFunctionResponseObject extracts ToolResult.Content parts and IsError
+// status from a validated functionResponse.response JSON object. Single-key
+// {"error":"<string>"} (or {"error":"<string>","is_error":true}) envelopes return
+// IsError=true text and {"result":"<string>"} wrappers return IsError=false text,
+// whereas structured multi-key objects remain intact as compacted JSON text.
 func unwrapFunctionResponseObject(trimmed []byte, compacted string) ([]ir.Part, bool) {
 	var rawMap map[string]jsontext.Value
 	if unmarshalJSONObject(trimmed, &rawMap) == nil {
@@ -682,7 +711,9 @@ func unwrapFunctionResponseObject(trimmed []byte, compacted string) ([]ir.Part, 
 	return []ir.Part{{Kind: ir.PartText, Text: compacted}}, false
 }
 
-// tryDecodeJSONString attempts to unmarshal raw as a JSON string value.
+// tryDecodeJSONString unmarshals raw as a JSON string literal and reports
+// whether decoding succeeded. Empty slices, non-string JSON tokens, or invalid
+// string escapes return ("", false) without raising an error.
 func tryDecodeJSONString(raw jsontext.Value) (string, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '"' {
@@ -695,8 +726,9 @@ func tryDecodeJSONString(raw jsontext.Value) (string, bool) {
 	return s, true
 }
 
-// singleTextSlice builds a non-nil ToolResult.Content slice containing s when
-// non-empty or an allocated empty slice when s is "".
+// singleTextSlice builds a non-nil ToolResult.Content slice from unwrapped text s.
+// Empty strings return an allocated zero-length slice rather than a blank PartText
+// so ir.Validate and re-encoding preserve empty tool outputs cleanly.
 func singleTextSlice(s string) []ir.Part {
 	if s == "" {
 		return []ir.Part{}
@@ -704,8 +736,9 @@ func singleTextSlice(s string) []ir.Part {
 	return []ir.Part{{Kind: ir.PartText, Text: s}}
 }
 
-// mergeNestedPartUnknown combines outer part Unknown fields, optional non-call
-// thoughtSignature strings, and nested union-branch Unknown maps under branchKey.
+// mergeNestedPartUnknown clones partUnknown and inserts optional non-call
+// thoughtSig strings plus serialized branchUnknown members under branchKey. When
+// all inputs are empty, it returns (nil, nil) without allocating an Extra map.
 func mergeNestedPartUnknown(
 	partUnknown map[string]jsontext.Value,
 	thoughtSig string,
@@ -765,7 +798,9 @@ func decodeOpaquePart(trimmed []byte, unknown map[string]jsontext.Value) (ir.Par
 }
 
 // decodeGeminiTools parses the top-level Gemini tools array into ordered IR
-// function and hosted Tool declarations.
+// function and hosted Tool declarations. Empty tool slices return (nil, nil),
+// whereas empty tool objects, non-object built-in configs, or blank hosted keys
+// return an error.
 func decodeGeminiTools(rawTools []jsontext.Value) ([]ir.Tool, error) {
 	if len(rawTools) == 0 {
 		return nil, nil
@@ -860,7 +895,9 @@ func decodeGeminiTools(rawTools []jsontext.Value) ([]ir.Tool, error) {
 }
 
 // decodeFunctionDeclaration parses one Gemini FunctionDeclaration into an
-// ir.Tool, accepting either parameters or parametersJsonSchema (never both).
+// ir.Tool while preserving unmodeled fields inside Tool.Extra. Declarations
+// must carry a non-empty name and at most one JSON-object schema across
+// parameters and parametersJsonSchema, returning an error on violations.
 func decodeFunctionDeclaration(raw jsontext.Value) (ir.Tool, error) {
 	var decl wireFunctionDeclaration
 	if err := unmarshalJSONObject(raw, &decl); err != nil {
@@ -919,9 +956,17 @@ func hasMixedDecodedTools(tools []ir.Tool) bool {
 	return hasFunc && hasBuiltIn
 }
 
-// decodeToolConfigField parses toolConfig.functionCallingConfig into an
-// ir.ToolChoice while preserving non-default includeServerSideToolInvocations,
-// VALIDATED mode distinctions, and unmodeled fields inside topUnknown["toolConfig"].
+// decodeToolConfigField parses the top-level Gemini toolConfig JSON value into
+// an optional ir.ToolChoice and Extra bytes for topUnknown["toolConfig"].
+// Omitted or null raw values return (nil, nil, nil), whereas non-object JSON,
+// blank allowedFunctionNames, or unsupported modes return an error.
+//
+// Mode "VALIDATED" maps to ToolChoiceAuto while recording `"mode":"VALIDATED"`
+// in Extra for same-protocol round trips, and mode "ANY" selects ToolChoiceTool
+// when allowedFunctionNames names a single function or ToolChoiceRequired
+// otherwise. An explicit includeServerSideToolInvocations=true is omitted from
+// Extra when hasMixedTools already implies it, and empty `{}` objects return
+// `jsontext.Value("{}")` so empty wrappers stay distinct from absent fields.
 func decodeToolConfigField(raw jsontext.Value, hasMixedTools bool) (*ir.ToolChoice, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -1029,6 +1074,9 @@ func decodeToolConfigField(raw jsontext.Value, hasMixedTools bool) (*ir.ToolChoi
 
 // decodeGenerationConfigField parses generationConfig into Sampling,
 // MaxOutputTokens, Stop, Reasoning, OutputFormat, and preserved Extra bytes.
+// Omitted or null values return a zero decodedGenConfig, empty `{}` wrappers
+// record `res.extra = "{}"`, and non-positive maxOutputTokens/candidateCount or
+// negative topK values return an error.
 func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
 	var res decodedGenConfig
 	trimmed := bytes.TrimSpace(raw)
@@ -1112,7 +1160,9 @@ func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
 }
 
 // decodeGenerationOutputFormat maps responseMimeType, responseSchema, and
-// responseJsonSchema onto ir.OutputFormat while routing custom MIME types to Extra.
+// responseJsonSchema onto ir.OutputFormat and reports whether mime must stay in
+// Extra as an unmodeled custom MIME type. Setting both schema fields, pairing a
+// schema with a non-JSON MIME type, or passing a non-object schema returns an error.
 func decodeGenerationOutputFormat(
 	mime string,
 	respSchema jsontext.Value,
@@ -1157,7 +1207,15 @@ func decodeGenerationOutputFormat(
 }
 
 // decodeThinkingConfigField parses generationConfig.thinkingConfig into an
-// ir.ReasoningConfig and preserves unmodeled fields or explicit includeThoughts=false.
+// optional ir.ReasoningConfig and Extra bytes for unmodeled fields. Omitted or
+// null values return (nil, nil, nil), whereas budgets below -1 or configs
+// setting both thinkingBudget and thinkingLevel return an error.
+//
+// Budgets of 0, -1, and positive counts map onto "disabled", "adaptive", and
+// "enabled" modes respectively, while includeThoughts=true populates
+// Summary="auto" (and Mode="enabled" when unset). Explicit includeThoughts=false
+// values and empty `{}` wrappers persist in extraBytes so same-protocol round
+// trips remain byte-identical without activating cross-protocol thinking.
 func decodeThinkingConfigField(raw jsontext.Value) (*ir.ReasoningConfig, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

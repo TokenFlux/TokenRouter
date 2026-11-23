@@ -303,7 +303,9 @@ func collectBufferedFunctionCall(
 }
 
 // decodeNonToolResponsePart parses one non-functionCall Gemini Part inside
-// candidates[0].content.parts while rejecting functionResponse or multi-branch objects.
+// candidates[0].content.parts into an IR Part. Parts carrying functionResponse
+// or multiple union branches return an error, whereas signature-only
+// thought=true objects with omitted text decode as empty-segment PartReasoning.
 func decodeNonToolResponsePart(trimmed []byte, wp wirePart) (ir.Part, error) {
 	branches := 0
 	if wp.Text != nil {

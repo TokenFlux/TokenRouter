@@ -15,6 +15,12 @@ import (
 // pauses through FinishReason="STOP" accompanied by functionCall parts rather
 // than a dedicated tool_calls enum, while grouping safety, recitation, blocklist,
 // PII, and image-safety rejections under distinct filter enumerations.
+//
+// Inline error envelopes on HTTP 200 Gemini streams can carry numeric HTTP
+// status codes alongside string gRPC status identifiers or compatible proxy
+// error payloads. Reconciling both code and status tokens inside
+// decodeStreamError preserves HTTP status classification and machine-readable
+// error codes across streaming aborts and re-encoded error frames.
 
 const (
 	// defaultStreamErrorMessage and truncatedStreamErrorMessage provide non-empty

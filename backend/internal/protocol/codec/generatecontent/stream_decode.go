@@ -211,11 +211,15 @@ func (d *StreamDecoder) Decode(frame sse.Frame) ([]ir.Event, error) {
 	return events, nil
 }
 
-// Close finalizes the stream when the upstream SSE reader reaches EOF (cause==nil)
-// or aborts with a transport error (cause!=nil). When finishReason was recorded
-// and cause is nil, Close flushes any pending grounding footer, closes the open
-// part (validating completed tool arguments), and emits EventResponseEnd;
-// otherwise Close aborts open parts and emits a terminal EventError.
+// Close finalizes the stream when the upstream SSE reader reaches EOF
+// (cause==nil) or aborts with a transport error (cause!=nil). Calling Close on
+// an already-terminated StreamDecoder returns nil without emitting further events.
+//
+// When finishReason was recorded and cause is nil, Close flushes any pending
+// grounding footer, validates and closes the open part, and emits
+// EventResponseEnd. Missing finishReason at EOF, non-nil cause errors, or
+// malformed streamed tool arguments abort open parts (marking open tool calls
+// Incomplete=true) and emit a terminal EventError.
 func (d *StreamDecoder) Close(cause error) []ir.Event {
 	if d.terminated {
 		return nil
@@ -254,7 +258,9 @@ func (d *StreamDecoder) Close(cause error) []ir.Event {
 	return events
 }
 
-// ensureStarted emits EventResponseStart once before any part, usage, or terminal event.
+// ensureStarted emits EventResponseStart once through d.seq before any part,
+// usage, or terminal event is pushed. Subsequent calls on an already-started
+// decoder return immediately without emitting duplicate start events.
 func (d *StreamDecoder) ensureStarted(events *[]ir.Event, respID, model string) {
 	if d.started {
 		return
@@ -269,7 +275,9 @@ func (d *StreamDecoder) ensureStarted(events *[]ir.Event, respID, model string) 
 	})...)
 }
 
-// allocatePartSlot reserves and returns the next contiguous slot index for Sequencer.
+// allocatePartSlot advances d.nextSlot, updates d.activeSlot, and returns the
+// newly reserved zero-based sequential slot index. Callers must immediately
+// push an EventPartStart at the returned slot to keep d.seq contiguous.
 func (d *StreamDecoder) allocatePartSlot() int {
 	slot := d.nextSlot
 	d.nextSlot++
@@ -277,7 +285,9 @@ func (d *StreamDecoder) allocatePartSlot() int {
 	return slot
 }
 
-// pushAtomicPart opens and immediately closes complete on a fresh Sequencer slot.
+// pushAtomicPart allocates a fresh Sequencer slot and pushes a paired
+// EventPartStart (using skeleton) and EventPartEnd (using complete) onto events.
+// Callers must close any currently open part before invoking pushAtomicPart.
 func (d *StreamDecoder) pushAtomicPart(events *[]ir.Event, skeleton, complete ir.Part) {
 	slot := d.allocatePartSlot()
 	*events = append(*events, d.seq.Push(
@@ -353,7 +363,10 @@ func (d *StreamDecoder) trimAdjacentToolReplay(parsed []wirePart) int {
 	return 0
 }
 
-// processSingleStreamPart advances d's open part state for one validated wirePart.
+// processSingleStreamPart advances d's open part state for one validated
+// wirePart and appends emitted IR events to events. Parts carrying
+// functionResponse, thought=true on a functionCall, or multiple content union
+// branches return an error, while *toolSeenInFrame turns true on the first call.
 func (d *StreamDecoder) processSingleStreamPart(
 	events *[]ir.Event,
 	wp wirePart,
@@ -549,8 +562,10 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 	return nil
 }
 
-// isCumulativeTextContinuation reports whether incoming is empty (after trailing
-// NUL removal) or shares a cumulative prefix relationship with non-empty seen.
+// isCumulativeTextContinuation reports whether incoming continues seen under
+// cumulative prefix streaming after stripping a single trailing NUL byte. Empty
+// incoming chunks return true, whereas empty seen strings with non-empty
+// incoming chunks return false.
 func isCumulativeTextContinuation(seen, incoming string) bool {
 	cleaned := strings.TrimSuffix(incoming, "\u0000")
 	if cleaned == "" {
@@ -666,12 +681,13 @@ func (d *StreamDecoder) updateClosedTool(rawID, sig string) bool {
 }
 
 // continuesActiveTool reports whether fc continues d.activeTool rather than
-// starting a distinct tool invocation.
+// closing the open slot and starting a distinct tool invocation.
 //
-// Non-empty functionCall.id values are authoritative when either call carries an
-// ID. For unnamed calls, toolSeenInFrame keeps second calls within the same SSE
-// frame separate (d91aacd8e), and already-complete JSON argument objects reject
-// further chunks so consecutive unnamed calls across frames never concatenate.
+// Non-empty functionCall.id values are authoritative whenever either call
+// carries an explicit ID, requiring both ID and function name to match. For
+// unnamed calls, toolSeenInFrame keeps second invocations within the same SSE
+// frame separate (d91aacd8e), conflicting signatures split calls, and
+// already-complete JSON argument objects reject further chunks across frames.
 func (d *StreamDecoder) continuesActiveTool(
 	fc *wireFunctionCall,
 	argChunk string,
@@ -739,7 +755,8 @@ func appendActiveToolArgs(
 }
 
 // canContinueJSONObjectPrefix reports whether combined is either a complete JSON
-// object or an incomplete JSON prefix ending with io.ErrUnexpectedEOF.
+// object or an incomplete JSON object prefix ending with io.ErrUnexpectedEOF.
+// Non-object prefixes, duplicate keys, or syntax errors before EOF return false.
 func canContinueJSONObjectPrefix(combined string) bool {
 	trimmed := strings.TrimSpace(combined)
 	if trimmed == "" || trimmed[0] != '{' {
@@ -774,8 +791,10 @@ func extractStreamCallArgs(rawArgs jsontext.Value) (string, bool, error) {
 	return string(compactRawJSON(trimmed)), true, nil
 }
 
-// flushNormalCompletion appends any pending grounding footer and closes the
-// active part prior to emitting EventResponseEnd.
+// flushNormalCompletion appends any pending Markdown grounding footer and
+// citations before closing d's active part ahead of EventResponseEnd. When a
+// text part is already open, grounding appends directly to that slot; otherwise
+// flushNormalCompletion closes the active part and emits a dedicated text slot.
 func (d *StreamDecoder) flushNormalCompletion(events *[]ir.Event) error {
 	footer, anns := d.grounding.format()
 	if footer != "" || len(anns) > 0 {
@@ -823,7 +842,9 @@ func (d *StreamDecoder) flushNormalCompletion(events *[]ir.Event) error {
 }
 
 // closeCurrentOpenPart finalizes d's currently open text, thought, or tool part
-// and validates that completed tool arguments form a single JSON object.
+// and resets d.openKind to openNone. Tool calls with blank arguments default to
+// "{}", whereas non-object streamed tool arguments close as Incomplete=true and
+// return an error.
 func (d *StreamDecoder) closeCurrentOpenPart(events *[]ir.Event) error {
 	switch d.openKind {
 	case openNone:
@@ -920,8 +941,9 @@ func (d *StreamDecoder) closeCurrentOpenPart(events *[]ir.Event) error {
 	}
 }
 
-// reopenAndCloseIncompleteTool closes slot inside d.seq as an Incomplete tool call
-// when fragmented JSON argument validation fails or the stream aborts mid-call.
+// reopenAndCloseIncompleteTool closes slot inside d.seq as an Incomplete=true
+// PartToolCall when fragmented JSON argument validation fails or the stream
+// aborts mid-call. Calls when d.seq has no open parts return without emitting events.
 func (d *StreamDecoder) reopenAndCloseIncompleteTool(events *[]ir.Event, slot int, rec *toolRecord) {
 	if !d.seq.HasOpenParts() {
 		return
@@ -947,7 +969,10 @@ func (d *StreamDecoder) reopenAndCloseIncompleteTool(events *[]ir.Event, slot in
 	})...)
 }
 
-// closeTextPartWithAnnotations closes the open PartText with optional grounding annotations.
+// closeTextPartWithAnnotations emits EventPartEnd for d's open PartText slot
+// with accumulated d.seenText, optional grounding anns, and any pending
+// thoughtSignature stored in Part.Extra. After pushing EventPartEnd, it resets
+// d.openKind, d.seenText, d.openSig, and d.openUnknown.
 func (d *StreamDecoder) closeTextPartWithAnnotations(events *[]ir.Event, anns []ir.Annotation) error {
 	unknown := cloneValueMap(d.openUnknown)
 	if d.openSig != "" {
@@ -975,8 +1000,10 @@ func (d *StreamDecoder) closeTextPartWithAnnotations(events *[]ir.Event, anns []
 	return nil
 }
 
-// abortOpenPartForError closes any open part inside d.seq before emitting a
-// terminal EventError, marking interrupted tool calls with Incomplete=true.
+// abortOpenPartForError closes any open part inside d.seq before a terminal
+// EventError is emitted so section 3.5 invariant 7 holds. Interrupted tool
+// calls close with Incomplete=true, while decoders with no open Sequencer parts
+// simply clear d.openKind and d.activeTool.
 func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 	if !d.seq.HasOpenParts() {
 		d.openKind = openNone

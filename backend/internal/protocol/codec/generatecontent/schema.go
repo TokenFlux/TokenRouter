@@ -69,7 +69,9 @@ var (
 // integer exclusiveMinimum increments, and deterministic re-serialization.
 type schemaNumber string
 
-// MarshalJSONTo writes n back as a raw JSON number token without float64 rounding.
+// MarshalJSONTo writes n directly into enc as a raw JSON numeric token without
+// float64 rounding or exponent rewriting. Invalid numeric literals return the
+// underlying encoder error from enc.WriteValue.
 func (n schemaNumber) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteValue(jsontext.Value(n))
 }
@@ -209,7 +211,8 @@ func cleanGeminiSchemaValue(schema any) any {
 }
 
 // normalizeGeminiEnum converts scalar enum values into JSON-formatted strings
-// and returns (_, false) when any element is a map, array, or unsupported type.
+// for Gemini's string-only enum constraint. When any element is a map, array, or
+// unsupported Go type, it returns (nil, false) so callers omit the invalid enum.
 func normalizeGeminiEnum(values []any) ([]any, bool) {
 	normalized := make([]any, len(values))
 	for i, val := range values {
@@ -232,8 +235,9 @@ func normalizeGeminiEnum(values []any) ([]any, bool) {
 	return normalized, true
 }
 
-// incrementIntegralSchemaBound adds one to an integral exclusiveMinimum value
-// while guarding against int64 overflow and rejecting fractional numbers.
+// incrementIntegralSchemaBound adds one to an integral exclusiveMinimum value to
+// form an equivalent inclusive INTEGER minimum bound. Fractional numbers, NaN or
+// Inf floats, integer overflows, and float64 precision loss return (nil, false).
 func incrementIntegralSchemaBound(value any) (any, bool) {
 	switch v := value.(type) {
 	case schemaNumber:
@@ -275,7 +279,9 @@ func schemaNumberLess(left, right any) bool {
 	return lOK && rOK && lVal < rVal
 }
 
-// schemaNumberFloat64 converts a supported numeric schema value into a finite float64.
+// schemaNumberFloat64 converts a supported numeric schema value into a finite
+// float64 for inclusive bound comparison. Non-numeric Go types, unparseable
+// numeric strings, NaN values, and infinities return (0, false).
 func schemaNumberFloat64(value any) (float64, bool) {
 	switch v := value.(type) {
 	case schemaNumber:
@@ -365,8 +371,10 @@ func DeepCleanUndefined(value any) {
 	}
 }
 
-// extractRootSchemaDefs removes map-valued root $defs and definitions entries
-// from schema and returns their merged lookup map.
+// extractRootSchemaDefs deletes map-valued root "$defs" and "definitions"
+// entries from schema in place and returns their merged lookup table. Entries
+// present under both keys prefer "definitions" on collision, and absent maps
+// return an empty lookup table.
 func extractRootSchemaDefs(schema map[string]any) map[string]any {
 	defs := make(map[string]any)
 	if d, ok := schema["$defs"].(map[string]any); ok {
@@ -380,9 +388,10 @@ func extractRootSchemaDefs(schema map[string]any) map[string]any {
 	return defs
 }
 
-// flattenSchemaRefs expands $ref pointers against defs up to maxSchemaRefDepth
-// hops while deep-copying substituted definition fields so sibling references
-// never alias mutated maps.
+// flattenSchemaRefs expands "$ref" pointers inside schema in place against defs
+// up to maxSchemaRefDepth hops. Substituted definition fields are deep-copied
+// without overwriting existing local keys, and cyclic or deeper references strip
+// "$ref" cleanly once depth reaches maxSchemaRefDepth.
 func flattenSchemaRefs(schema map[string]any, defs map[string]any, depth int) {
 	if len(defs) == 0 || depth >= maxSchemaRefDepth {
 		return
@@ -565,8 +574,9 @@ func cleanAntigravitySchemaNode(value any) any {
 }
 
 // mergeSelectedUnionBranch merges properties, string required entries, and
-// missing scalar fields from bestMap into schemaMap without comparing
-// non-comparable map or slice values inside malformed required arrays.
+// missing fields from bestMap into schemaMap in place. Existing keys on
+// schemaMap take precedence, and non-string entries inside malformed required
+// arrays are skipped without panicking on non-comparable values.
 func mergeSelectedUnionBranch(schemaMap, bestMap map[string]any) {
 	for k, v := range bestMap {
 		switch k {
@@ -614,9 +624,11 @@ func mergeSelectedUnionBranch(schemaMap, bestMap map[string]any) {
 	}
 }
 
-// normalizeAntigravityTypeAndEnum normalizes schemaMap["type"] to a single
-// lowercase string (appending "(nullable)" to description when null was removed)
-// and formats non-string enum entries as strings.
+// normalizeAntigravityTypeAndEnum normalizes schemaMap["type"] in place to a
+// single lowercase string (defaulting missing types to "object" and null-only
+// types to "string") while appending "(nullable)" to description when null was
+// removed. Non-string enum elements stringify in place and coerce type to
+// "string", whereas non-slice enum fields are deleted.
 func normalizeAntigravityTypeAndEnum(schemaMap map[string]any) {
 	isNullable := false
 	if typeVal, exists := schemaMap["type"]; exists {
@@ -686,8 +698,9 @@ func normalizeAntigravityTypeAndEnum(schemaMap map[string]any) {
 }
 
 // migrateAntigravityConstraints appends unsupported JSON Schema validation
-// keywords onto schemaMap["description"] in deterministic label order before
-// the Antigravity field whitelist deletes those keywords.
+// keywords onto m["description"] in deterministic label order before the
+// Antigravity whitelist deletes those keywords. Duplicate `[Constraint: ...]`
+// suffixes are suppressed when m["description"] already contains the exact hint.
 func migrateAntigravityConstraints(m map[string]any) {
 	constraints := []struct {
 		key   string // JSON Schema validation keyword
@@ -722,9 +735,9 @@ func migrateAntigravityConstraints(m map[string]any) {
 	}
 }
 
-// mergeSchemaAllOf folds immediate map branches from m["allOf"] into m while
-// keeping parent fields authoritative and sorting newly contributed required
-// names deterministically.
+// mergeSchemaAllOf folds immediate map branches from m["allOf"] into m in place
+// and deletes "allOf". Parent fields on m remain authoritative on collision,
+// while newly contributed string required names sort deterministically.
 func mergeSchemaAllOf(m map[string]any) {
 	allOf, ok := m["allOf"].([]any)
 	if !ok {
@@ -801,7 +814,8 @@ func mergeSchemaAllOf(m map[string]any) {
 }
 
 // extractBestUnionBranch picks the first element in unionArray achieving the
-// highest structural score (object > array > non-null scalar > untyped).
+// highest structural score (object > array > non-null scalar > untyped). Empty
+// unionArray slices return nil without allocating a fallback map.
 func extractBestUnionBranch(unionArray []any) any {
 	var best any
 	bestScore := -1
@@ -845,7 +859,8 @@ func containsAnyString(items []any, target string) bool {
 }
 
 // decodeSchemaMap parses trimmed JSON object bytes into a map[string]any while
-// keeping JSON numbers as exact schemaNumber tokens and rejecting duplicate keys.
+// keeping JSON numbers as exact schemaNumber tokens. Empty inputs, non-object
+// roots, duplicate object keys, or trailing JSON tokens return an error.
 func decodeSchemaMap(trimmed []byte) (map[string]any, error) {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, errors.New("schema must be a JSON object")
@@ -865,8 +880,9 @@ func decodeSchemaMap(trimmed []byte) (map[string]any, error) {
 	return m, nil
 }
 
-// readLosslessSchemaValue decodes one JSON value from dec into map[string]any,
-// []any, string, bool, nil, or schemaNumber while relying on dec's duplicate-key guard.
+// readLosslessSchemaValue consumes one complete JSON value from dec into
+// map[string]any, []any, string, bool, nil, or schemaNumber. Syntax errors or
+// duplicate object member names detected by dec return an error immediately.
 func readLosslessSchemaValue(dec *jsontext.Decoder) (any, error) {
 	tok, err := dec.ReadToken()
 	if err != nil {

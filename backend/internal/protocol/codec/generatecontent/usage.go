@@ -224,7 +224,8 @@ func checkCaseInsensitiveObjectKeys(raw []byte, rootOnlyUsageMeta bool) error {
 }
 
 // scanNestedCaseInsensitiveObject recursively verifies that an already-opened
-// JSON object in dec contains no case-folded duplicate keys at any depth.
+// JSON object in dec contains no case-folded duplicate keys at any depth. It
+// consumes the closing '}' token and returns an error on syntax or key collisions.
 func scanNestedCaseInsensitiveObject(dec *jsontext.Decoder) error {
 	seen := make(map[string]struct{})
 	for dec.PeekKind() != '}' {
@@ -245,8 +246,9 @@ func scanNestedCaseInsensitiveObject(dec *jsontext.Decoder) error {
 	return err
 }
 
-// skipOrScanNestedUsageValue advances dec past one JSON value while recursing
-// into nested objects and arrays to enforce case-folded key uniqueness.
+// skipOrScanNestedUsageValue advances dec past one complete JSON value while
+// recursing into nested objects and arrays. Scalar tokens are consumed directly,
+// whereas nested objects enforce case-folded key uniqueness.
 func skipOrScanNestedUsageValue(dec *jsontext.Decoder) error {
 	switch dec.PeekKind() {
 	case '{':
@@ -271,8 +273,9 @@ func skipOrScanNestedUsageValue(dec *jsontext.Decoder) error {
 	}
 }
 
-// validateNonNegativeGeminiUsage rejects negative scalar or modality token
-// counts inside w before disjoint bucket subtraction runs.
+// validateNonNegativeGeminiUsage checks scalar and per-modality token counters
+// inside w before disjoint bucket subtraction runs. Any negative counter
+// returns an error, while nil counter pointers are ignored.
 func validateNonNegativeGeminiUsage(w wireUsageMetadata) error {
 	for _, ptr := range []*int64{
 		w.PromptTokenCount,
@@ -299,6 +302,8 @@ func validateNonNegativeGeminiUsage(w wireUsageMetadata) error {
 }
 
 // sumModalityTokens totals positive IMAGE and AUDIO token counts across details.
+// Entries with nil or non-positive TokenCount pointers and non-media modalities
+// such as TEXT are skipped without error.
 func sumModalityTokens(details []wireModalityCount) (imageTokens, audioTokens int64) {
 	for _, d := range details {
 		if d.TokenCount == nil || *d.TokenCount <= 0 {
