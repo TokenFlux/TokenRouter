@@ -69,6 +69,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	routeidentity "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
@@ -964,6 +965,18 @@ type protocolLabTransport struct {
 // protocolLabNoSearch disables external web searchers while keeping search-tool
 // emulation wired as in production.
 type protocolLabNoSearch struct{}
+
+// protocolLabKeyRepo supplies the active laboratory APIKey and cloned group
+// policies to APIKeyService.GetByKey and Reauthenticate across multi-turn
+// Responses WebSocket sessions.
+type protocolLabKeyRepo struct {
+	apikey.APIKeyRepository                    // unused management methods remain nil
+	lab                     *protocolLabRouter // owning lab router holding APIKey and live group
+	keyID                   int64              // authenticated API key identifier
+	userID                  int64              // authenticated user identifier
+	groupID                 int64              // bound routing group identifier
+	user                    *identity.User     // active user summary with positive balance
+}
 
 // protocolLabGatewayCache implements session.GatewayCache and
 // session.ReasoningContentCache in memory with mutex synchronization.
@@ -4966,6 +4979,24 @@ func (r *protocolLabRouter) ResetUsageLogs() {
 	r.settlements.mu.Unlock()
 }
 
+// ProviderRecord returns a snapshot of the stored provider.Record matching id
+// under r.providers.mu together with a presence flag. Callers inspect Status,
+// Schedulable, ErrorMessage, RateLimitResetAt, and TempUnschedulableUntil to
+// verify health-penalty isolation without racing live handler goroutines.
+func (r *protocolLabRouter) ProviderRecord(id int64) (providercore.Record, bool) {
+	if r == nil || r.providers == nil {
+		return providercore.Record{}, false
+	}
+	r.providers.mu.Lock()
+	defer r.providers.mu.Unlock()
+	for i := range r.providers.values {
+		if r.providers.values[i].Record.ID == id {
+			return r.providers.values[i].Record, true
+		}
+	}
+	return providercore.Record{}, false
+}
+
 // SetProviders replaces the active provider list on r's group with fresh
 // schedulable records and clears runtime block, model-transient cooldown, and
 // cached OAuth access-token state for old and new provider IDs. Multi-turn
@@ -5144,6 +5175,27 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	cfg.Gateway.UpstreamResponseMaxBytes = 16 << 20
 	// Convert stall into whole seconds for DataIdleTimeoutSeconds and clamp sub-second test budgets to one second.
 	cfg.Gateway.Streaming.DataIdleTimeoutSeconds = max(int(stall/time.Second), 1)
+	wsDefaults := ws.DefaultParameters()
+	cfg.Gateway.OpenAI.ResponsesWS.MaxConnsPerProvider = wsDefaults.MaxConnsPerProvider
+	cfg.Gateway.OpenAI.ResponsesWS.MinIdlePerProvider = wsDefaults.MinIdlePerProvider
+	cfg.Gateway.OpenAI.ResponsesWS.MaxIdlePerProvider = wsDefaults.MaxIdlePerProvider
+	cfg.Gateway.OpenAI.ResponsesWS.DynamicMaxConnsByProviderConcurrencyEnabled = wsDefaults.DynamicMaxConnsByProviderConcurrencyEnabled
+	cfg.Gateway.OpenAI.ResponsesWS.OAuthMaxConnsFactor = wsDefaults.OAuthMaxConnsFactor
+	cfg.Gateway.OpenAI.ResponsesWS.APIKeyMaxConnsFactor = wsDefaults.APIKeyMaxConnsFactor
+	cfg.Gateway.OpenAI.ResponsesWS.QueueLimitPerConn = wsDefaults.QueueLimitPerConn
+	cfg.Gateway.OpenAI.ResponsesWS.PoolTargetUtilization = wsDefaults.PoolTargetUtilization
+	cfg.Gateway.OpenAI.ResponsesWS.PrewarmCooldownMS = wsDefaults.PrewarmCooldownMS
+	cfg.Gateway.OpenAI.ResponsesWS.ClientFirstMessageTimeoutSeconds = wsDefaults.ClientFirstMessageTimeoutSeconds
+	cfg.Gateway.OpenAI.ResponsesWS.IngressInterTurnIdleTimeoutSeconds = wsDefaults.IngressInterTurnIdleTimeoutSeconds
+	// Leave MaxIngressConnectionsPerAPIKey at zero because fakeConcurrencyCache
+	// does not emulate Redis WebSocket ingress connection lease scripts.
+	cfg.Gateway.OpenAI.ResponsesWS.MaxIngressConnectionsPerAPIKey = 0
+	cfg.Gateway.OpenAI.ResponsesWS.ClientReadLimitBytes = wsDefaults.ClientReadLimitBytes
+	cfg.Gateway.OpenAI.ResponsesWS.HTTPBridgeThresholdBytes = wsDefaults.HTTPBridgeThresholdBytes
+	cfg.Gateway.OpenAI.ResponsesWS.DialTimeoutSeconds = wsDefaults.DialTimeoutSeconds
+	cfg.Gateway.OpenAI.ResponsesWS.ReadTimeoutSeconds = wsDefaults.ReadTimeoutSeconds
+	cfg.Gateway.OpenAI.ResponsesWS.WriteTimeoutSeconds = wsDefaults.WriteTimeoutSeconds
+	cfg.Gateway.OpenAI.ResponsesWS.IngressPreviousResponseRecoveryEnabled = wsDefaults.IngressPreviousResponseRecoveryEnabled
 
 	group := &routing.Group{
 		ID:                groupID,
@@ -5424,10 +5476,18 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	lab.unified = unified
 	lab.wsExecutor = sockets
 
+	user := &identity.User{ID: userID, Balance: 1000, Status: billing.StatusActive, Concurrency: 16}
 	eligibility := newBillingEligibilityFixture(cfg)
 	tb.Cleanup(eligibility.Stop)
 	funding := newFundingAdmissionFixture(eligibility, cfg)
-	keys := keytestkit.NewService(nil, nil, nil, nil, nil, nil, cfg)
+	keyRepo := &protocolLabKeyRepo{
+		lab:     lab,
+		keyID:   keyID,
+		userID:  userID,
+		groupID: groupID,
+		user:    user,
+	}
+	keys := keytestkit.NewService(keyRepo, nil, groupRepo, nil, nil, nil, cfg)
 	tb.Cleanup(keys.Stop)
 
 	availability := newExecutionAvailabilityForTest(providerStore, pricingConfigs, nil)
@@ -5513,7 +5573,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Subscription: gatewayhttp.SubscriptionFromContext,
 	}, timezone.NewCalendar(time.UTC)).Usage
 
-	user := &identity.User{ID: userID, Balance: 1000, Status: billing.StatusActive, Concurrency: 16}
 	auth := keyhttp.APIKeyAuthMiddleware(func(c *gin.Context) {
 		grp := lab.cloneGroup(groupID)
 		gid := groupID
@@ -6803,3 +6862,28 @@ func wrapAntigravityV1InternalSSE(raw []byte) []byte {
 	}
 	return out.Bytes()
 }
+
+// GetByKeyForAuth returns a fresh APIKey copy bound to r.lab's current group
+// configuration when credential matches r.lab.APIKey, or ErrAPIKeyNotFound
+// otherwise. Multi-turn WebSocket sessions call Reauthenticate through this
+// method before admitting Turn 2 and later frames.
+func (r *protocolLabKeyRepo) GetByKeyForAuth(_ context.Context, credential string) (*apikey.APIKey, error) {
+	if r == nil || r.lab == nil || credential != r.lab.APIKey {
+		return nil, apikey.ErrAPIKeyNotFound
+	}
+	grp := r.lab.cloneGroup(r.groupID)
+	gid := r.groupID
+	return &apikey.APIKey{
+		ID:          r.keyID,
+		Key:         r.lab.APIKey,
+		Status:      billing.StatusActive,
+		UserID:      r.userID,
+		User:        r.user,
+		GroupID:     &gid,
+		Group:       grp,
+		BillingMode: apikey.APIKeyBillingModeBalance,
+	}, nil
+}
+
+// UpdateLastUsed accepts fire-and-forget key usage timestamp touches in tests.
+func (*protocolLabKeyRepo) UpdateLastUsed(context.Context, int64, time.Time) error { return nil }

@@ -38,12 +38,14 @@ import (
 // agent subprocesses against registered gateway routes in http_routes.go,
 // gateway_middleware.go, gateway_selection.go, gateway_openai_text_http.go,
 // gateway_openai_text_execution.go, gateway_openai_attempts.go,
-// gateway_response_output.go, gateway_messages_http.go,
-// gateway_messages_execution.go, gateway_message_attempts.go,
-// gateway_google.go, gateway_count_tokens.go, gateway_openai_tokens.go, and
-// gateway_models.go. Pure self-consistency laws cannot expose shared protocol
-// misunderstandings between an encoder and decoder, so T6 pairs real CLI
-// request builders and SSE consumers with strict mockupstream validators.
+// gateway_response_output.go, gateway_grok_execution.go,
+// gateway_openai_ws_http.go, gateway_ws_connections.go,
+// gateway_messages_http.go, gateway_messages_execution.go,
+// gateway_message_attempts.go, gateway_google.go, gateway_count_tokens.go,
+// gateway_openai_tokens.go, and gateway_models.go. Pure self-consistency laws
+// cannot expose shared protocol misunderstandings between an encoder and
+// decoder, so T6 pairs real CLI request builders and SSE consumers with strict
+// mockupstream validators.
 //
 // Scripted runs execute inside isolated temporary directories with synthetic
 // lab API keys and deterministic or per-run random markers, verifying native
@@ -1296,6 +1298,66 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestClientLabIRStage5ResponsesCustomToolScenarios exercises Section 6.6 Step 4's
+// Codex CLI lab_custom_tool apply_patch workflow across same-protocol function-only
+// OpenAI Responses upstreams (OpenAI API Key passthrough, Grok OAuth and API Key,
+// and DeepSeek API Key Responses) as well as the Responses WebSocket HTTP bridge
+// when TOKENROUTER_CLIENTLAB=1 is enabled. Scripted runs verify both legacy and IR
+// adaptation paths with zero regressions and full function-only validation, while
+// record mode captures raw two-turn Codex apply_patch requests into _incoming/.
+func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Stage 5 Responses custom-tool subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode == clientLabModeLive {
+		t.Skip("skipping scripted/record Stage 5 Responses custom-tool T6 verification in live mode")
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	if mode == clientLabModeRecord {
+		incomingDir := resolveClientLabIncomingDir(mode)
+		require.NoError(t, os.MkdirAll(incomingDir, 0o755))
+		nativeRoute := makeCustomClientLabRoute("codex", findLabProviderKind("openai"))
+		runStage5CodexCustomToolCell(t, labRoot, nativeRoute, mode, incomingDir, false, true)
+		return
+	}
+
+	httpProviders := stage5FunctionOnlyResponsesProviders()
+	for _, provSpec := range httpProviders {
+		route := makeCustomClientLabRoute("codex", provSpec)
+		t.Run(route.slug+"/legacy", func(t *testing.T) {
+			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", false, false)
+		})
+		t.Run(route.slug+"/ir", func(t *testing.T) {
+			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", false, true)
+		})
+	}
+
+	wsBridgeProviders := []labProviderKindSpec{
+		stage5OpenAIAPIKeyPassthroughLabSpec(),
+		grokLabProviderSpecs()[0],
+		grokLabProviderSpecs()[1],
+	}
+	for _, provSpec := range wsBridgeProviders {
+		route := clientLabRoute{
+			slug:     "codex_ws_via_" + provSpec.kind,
+			profile:  findClientLabProfile("codex"),
+			provider: provSpec,
+		}
+		t.Run(route.slug+"/legacy", func(t *testing.T) {
+			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", true, false)
+		})
+		t.Run(route.slug+"/ir", func(t *testing.T) {
+			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", true, true)
+		})
+	}
 }
 
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
@@ -2626,7 +2688,7 @@ func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRo
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout: %s", res.stdout)
-	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Empty(t, res.errorMessages, "client errors: %v (upstreamReqs=%d stderr=%s stdout=%s)", res.errorMessages, len(mockH.Requests()), res.stderr, res.stdout)
 	require.Equal(t, 2, res.toolExecutions)
 	require.Contains(t, res.finalText, doneToken)
 
@@ -2712,7 +2774,7 @@ func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabR
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout: %s", res.stdout)
-	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Empty(t, res.errorMessages, "client errors: %v (upstreamReqs=%d stderr=%s stdout=%s)", res.errorMessages, len(mockH.Requests()), res.stderr, res.stdout)
 	require.Equal(t, 1, res.toolExecutions)
 	require.Contains(t, res.finalText, doneToken)
 
@@ -3026,22 +3088,95 @@ func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute
 
 // runExtendedCustomToolCell executes Section 5.7's lab_custom_tool scenario on
 // Codex CLI with UseIRConversion enabled. Turn 1 lowers apply_patch to a JSON
-// function tool on Chat, Messages, and Gemini GenerateContent upstreams and
-// restores a freeform custom_tool_call so Codex patches target.txt before
-// completing Turn 2.
+// function tool on Chat, Messages, Gemini GenerateContent, and function-only
+// Responses upstreams and restores a freeform custom_tool_call so Codex patches
+// target.txt before completing Turn 2.
 func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
-	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioCustomTool)
+	runStage5CodexCustomToolCell(t, labRoot, route, clientLabModeScripted, "", false, true)
+}
+
+// stage5OpenAIAPIKeyPassthroughLabSpec returns an OpenAI API Key Responses
+// provider specification with openai_passthrough enabled and strict function-only
+// request validation for Stage 5 client-tool adaptation tests.
+func stage5OpenAIAPIKeyPassthroughLabSpec() labProviderKindSpec {
+	return labProviderKindSpec{
+		kind:             "openai_apikey_passthrough",
+		platform:         capability.PlatformOpenAI,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIResponses,
+		upstreamModel:    "gpt-5.4",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		extra:            map[string]any{"openai_passthrough": true},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		},
+		failoverStatus: 529,
+	}
+}
+
+// stage5DeepSeekResponsesLabSpec returns a DeepSeek API Key compatible Responses
+// provider specification with strict function-only request validation for Stage 5
+// prelude client-tool lowering and response restoration tests.
+func stage5DeepSeekResponsesLabSpec() labProviderKindSpec {
+	return labProviderKindSpec{
+		kind:             "deepseek_responses",
+		platform:         capability.PlatformDeepseek,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIResponses,
+		upstreamModel:    "deepseek-chat",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		},
+		failoverStatus: 529,
+	}
+}
+
+// stage5FunctionOnlyResponsesProviders returns all four Stage 5 HTTP Responses
+// provider specifications that require same-protocol client-tool lowering.
+func stage5FunctionOnlyResponsesProviders() []labProviderKindSpec {
+	grokSpecs := grokLabProviderSpecs()
+	return []labProviderKindSpec{
+		stage5OpenAIAPIKeyPassthroughLabSpec(),
+		grokSpecs[0],
+		grokSpecs[1],
+		stage5DeepSeekResponsesLabSpec(),
+	}
+}
+
+// runStage5CodexCustomToolCell drives one Codex CLI apply_patch exchange over
+// either HTTP Responses or the Responses WebSocket HTTP bridge. It asserts
+// clean subprocess completion, zero gateway 5xx responses, zero mockupstream
+// validation violations, patched file contents, Turn 2 tool-output replay, and
+// exact UsageLog settlement parity.
+func runStage5CodexCustomToolCell(
+	t *testing.T,
+	labRoot string,
+	route clientLabRoute,
+	mode clientLabMode,
+	captureDir string,
+	useWebSocket bool,
+	useIR bool,
+) {
+	t.Helper()
+	token := generateClientLabMarker(t, mode, route.slug, clientLabScenarioCustomTool)
 	doneToken := "PATCH_DONE_" + token
 	patchBody := fmt.Sprintf("*** Begin Patch\n*** Update File: target.txt\n@@\n-placeholder\n+%s\n*** End Patch\n", token)
 
-	turn1SSE := buildUpstreamCustomPatchSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "call_patch_1", patchBody)
+	turn1SSE := buildUpstreamCustomPatchSSEForProvider(route.provider, "call_patch_1", patchBody)
 	turn2SSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_patch_2", "Applied patch: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_patch_bg", "Background")
 
 	zeroResults := 0
 	oneResult := 1
 	hasTools := true
+	if useWebSocket {
+		// Responses WebSocket HTTP bridge Turn 2 continuations after a local
+		// generate=false warmup may omit tools on the client frame before session
+		// LoweredTools are injected, while the outbound HTTP request carries tools.
+		hasTools = true
+	}
 	mockH := mockupstream.NewWithConfig(mockupstream.Config{
 		Script: testkit.Script{
 			Name: "clientlab_custom_tool",
@@ -3062,11 +3197,31 @@ func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRout
 	upSrv := httptest.NewServer(mockH)
 	defer upSrv.Close()
 
+	var allowed []protocol.ProtocolID
+	if useWebSocket {
+		allowed = []protocol.ProtocolID{
+			protocol.ProtocolResponsesWebSocket,
+			protocol.ProtocolOpenAIResponses,
+		}
+	}
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		UseIRConversion: true,
+		Providers:        []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		AllowedProtocols: allowed,
+		UseIRConversion:  useIR,
 	})
-	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwRec := &clientLabGatewayRecorder{
+		next:       lab,
+		captureDir: captureDir,
+		baseMeta: testkit.CorpusMeta{
+			Protocol:   route.profile.clientProtocol,
+			Client:     route.profile.corpusClient,
+			Version:    route.profile.version,
+			Model:      route.profile.clientModel,
+			CapturedAt: clientLabCaptureDate,
+			Stream:     true,
+			Scenario:   clientLabScenarioCustomTool + route.profile.corpusScenarioSuffix,
+		},
+	}
 	gwSrv := httptest.NewServer(gwRec)
 	defer gwSrv.Close()
 
@@ -3078,24 +3233,39 @@ func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRout
 		"Use apply_patch to update target.txt as instructed and confirm.",
 		false,
 	)
+	if useWebSocket {
+		// Override supports_websockets via CLI -c flag so the pinned template
+		// remains unchanged for standard HTTP Responses client laboratory runs.
+		inv.args = slices.Insert(inv.args, 1, "-c", "model_providers.lab.supports_websockets=true")
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(inv.workDir, "target.txt"), []byte("placeholder\n"), 0o600))
 
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
-	gw5xx, gen200, _ := gwRec.summary()
+	gw5xx, gen200, capErrs := gwRec.summary()
+	require.Empty(t, capErrs, "ingress capture errors: %v", capErrs)
 	require.Empty(t, mockH.Violations(), "upstream violations on %s: %+v", route.slug, mockH.Violations())
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout: %s", res.stdout)
-	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Empty(t, res.errorMessages, "client errors: %v (upstreamReqs=%d stderr=%s stdout=%s)", res.errorMessages, len(mockH.Requests()), res.stderr, res.stdout)
 	require.Contains(t, res.finalText, doneToken)
 
 	patchedBytes, err := os.ReadFile(filepath.Join(inv.workDir, "target.txt"))
 	require.NoError(t, err)
 	require.Equal(t, token, strings.TrimSpace(string(patchedBytes)))
 	require.True(t, hasTurn2ToolResultRequest(mockH.Requests()))
-	require.GreaterOrEqual(t, gen200, 2)
-	require.Equal(t, gen200, len(lab.UsageLogs()))
+
+	settledCount := len(lab.UsageLogs())
+	if useWebSocket {
+		// WebSocket upgrades return HTTP 101 once at ingress while each real
+		// upstream HTTP bridge turn settles exactly one UsageLog entry (warmup=0).
+		require.Equal(t, len(mockH.Requests()), settledCount)
+		require.GreaterOrEqual(t, settledCount, 2)
+	} else {
+		require.GreaterOrEqual(t, gen200, 2)
+		require.Equal(t, gen200, settledCount)
+	}
 }
 
 // runExtendedLongStreamCell executes Section 5.7's lab_long_stream scenario on
@@ -3172,7 +3342,7 @@ func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRout
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout: %s", res.stdout)
-	require.Empty(t, res.errorMessages, "client errors: %v", res.errorMessages)
+	require.Empty(t, res.errorMessages, "client errors: %v (upstreamReqs=%d stderr=%s stdout=%s)", res.errorMessages, len(mockH.Requests()), res.stderr, res.stdout)
 	require.Contains(t, res.finalText, "BLOCK_00_")
 	require.Contains(t, res.finalText, "BLOCK_31_")
 	require.Contains(t, res.finalText, doneToken)
@@ -3492,6 +3662,20 @@ func buildUpstreamReasoningToolCallSSE(provSpec labProviderKindSpec, callID, too
 	default:
 		panic("unsupported upstream protocol: " + string(provSpec.upstreamProtocol))
 	}
+}
+
+// buildUpstreamCustomPatchSSEForProvider synthesizes a native custom_tool_call
+// only when provSpec accepts full OpenAI Responses client tools natively, and
+// emits a lowered {"input": patchText} function call on function-only Responses,
+// Chat, Messages, and Gemini GenerateContent upstreams so gateway response
+// restorers reconstruct apply_patch.
+func buildUpstreamCustomPatchSSEForProvider(provSpec labProviderKindSpec, callID, patchText string) string {
+	if provSpec.upstreamProtocol == protocol.ProtocolOpenAIResponses &&
+		slices.Contains(provSpec.validation.DialectRules, "function-only") {
+		wrappedArgs, _ := json.Marshal(map[string]string{"input": patchText})
+		return buildUpstreamToolCallSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, callID, "apply_patch", string(wrappedArgs))
+	}
+	return buildUpstreamCustomPatchSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, callID, patchText)
 }
 
 // buildUpstreamCustomPatchSSE synthesizes a native custom_tool_call on OpenAI
