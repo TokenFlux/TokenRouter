@@ -335,17 +335,19 @@ type stage3ResolutionSummary struct {
 // stage3DefectResolution records the item-by-item Stage 3 verification outcome
 // for one legacy Gemini "fail" cell from legacy_baseline.json.
 type stage3DefectResolution struct {
-	Section      string              `json:"section"`               // "entries", "gateway_routes", or "client_lab"
-	Route        string              `json:"route"`                 // route slug from legacy_baseline.json
-	Client       protocol.ProtocolID `json:"client"`                // client wire protocol
-	Upstream     protocol.ProtocolID `json:"upstream"`              // Stage 3 Gemini upstream wire protocol
-	Scenario     string              `json:"scenario"`              // scenario slug
-	Law          string              `json:"law"`                   // evaluated law identifier
-	LegacyRules  []string            `json:"legacy_rules"`          // violated rule IDs recorded in legacy_baseline.json
-	LegacyReason string              `json:"legacy_reason"`         // single-line legacy root cause
-	Stage3Status string              `json:"stage3_status"`         // "fixed" or "still_present"
-	Stage3Rules  []string            `json:"stage3_rules,omitzero"` // remaining rule IDs when stage3_status is "still_present"
-	Resolution   string              `json:"resolution"`            // verified single-line explanation of Stage 3 outcome
+	Section      string              `json:"section"`       // "entries", "gateway_routes", or "client_lab"
+	Route        string              `json:"route"`         // route slug from legacy_baseline.json
+	Client       protocol.ProtocolID `json:"client"`        // client wire protocol
+	Upstream     protocol.ProtocolID `json:"upstream"`      // Stage 3 Gemini upstream wire protocol
+	Scenario     string              `json:"scenario"`      // scenario slug
+	Law          string              `json:"law"`           // evaluated law identifier
+	LegacyRules  []string            `json:"legacy_rules"`  // violated rule IDs recorded in legacy_baseline.json
+	LegacyReason string              `json:"legacy_reason"` // single-line legacy root cause
+	Stage3Status string              `json:"stage3_status"` // "fixed" or "still_present"
+	// Stage3Rules records remaining rule IDs only when Stage3Status is
+	// "still_present" and omits the field when "fixed".
+	Stage3Rules []string `json:"stage3_rules,omitzero"` // remaining rule IDs
+	Resolution  string   `json:"resolution"`            // verified single-line explanation of Stage 3 outcome
 }
 
 // stage3BaselineResolutionReport serializes into testdata/golden/stage3_baseline_resolution.json
@@ -5783,6 +5785,17 @@ func vertexGeminiLabSpec() labProviderKindSpec {
 	}
 }
 
+// vertexGeminiFlashLabSpec returns a Google Vertex service_account Gemini
+// GenerateContent provider archetype targeting toggle-capable gemini-2.5-flash.
+// Non-reasoning T6 scenarios that inject disabled thinking controls use this
+// specification while reasoning scenarios exercise non-toggle gemini-2.5-pro.
+func vertexGeminiFlashLabSpec() labProviderKindSpec {
+	spec := vertexGeminiLabSpec()
+	spec.kind = "gemini_vertex_flash"
+	spec.upstreamModel = "gemini-2.5-flash"
+	return spec
+}
+
 // TestProtocolLabIRGeminiUpstreamMatrix exercises Stage 3's merged Gemini
 // GenerateContent conversion path across Google Gemini (API Key, Vertex
 // service_account, and Code Assist OAuth), OpenCode Gemini, and
@@ -6194,27 +6207,59 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				defer gwSrv.Close()
 
 				badPayloads := []struct {
-					client labClientSpec // inbound client protocol descriptor
-					body   []byte        // invalid client request payload
+					name    string        // rejection case label
+					client  labClientSpec // inbound client protocol descriptor
+					body    []byte        // invalid client request payload
+					wantMsg string        // expected substring inside HTTP 400 error body
 				}{
 					{
+						name:   "messages_ultra_effort",
 						client: protocolLabClients[0],
 						body:   []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`),
 					},
 					{
+						name:   "responses_ultra_effort",
 						client: protocolLabClients[1],
 						body:   []byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"ultra"},"input":"hi"}`),
 					},
 					{
+						name:   "chat_ultra_effort",
 						client: protocolLabClients[2],
 						body:   []byte(`{"model":"gpt-4o","stream":false,"reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`),
+					},
+					{
+						name:    "messages_disabled_thinking_on_non_toggle_gemini",
+						client:  protocolLabClients[0],
+						body:    []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`),
+						wantMsg: "selected model does not support disabling thinking",
+					},
+					{
+						name:    "messages_zero_budget_enabled_thinking",
+						client:  protocolLabClients[0],
+						body:    []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":false,"thinking":{"type":"enabled","budget_tokens":0},"messages":[{"role":"user","content":"hi"}]}`),
+						wantMsg: "enabled mode requires positive budget_tokens",
+					},
+					{
+						name:    "responses_effort_none_on_non_toggle_gemini",
+						client:  protocolLabClients[1],
+						body:    []byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"none"},"input":"hi"}`),
+						wantMsg: "selected model does not support disabling thinking",
+					},
+					{
+						name:    "chat_effort_none_on_non_toggle_gemini",
+						client:  protocolLabClients[2],
+						body:    []byte(`{"model":"gpt-4o","stream":false,"reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`),
+						wantMsg: "selected model does not support disabling thinking",
 					},
 				}
 
 				for _, bp := range badPayloads {
 					st, _, errBytes := sendLabClientRequest(t, gwSrv, bp.client, bp.body)
-					require.Equal(t, http.StatusBadRequest, st, bp.client.slug)
-					require.True(t, hasClientErrorEnvelope(bp.client.protocol, errBytes), "%s: %s", bp.client.slug, string(errBytes))
+					require.Equal(t, http.StatusBadRequest, st, bp.name)
+					require.True(t, hasClientErrorEnvelope(bp.client.protocol, errBytes), "%s: %s", bp.name, string(errBytes))
+					if bp.wantMsg != "" {
+						require.Contains(t, string(errBytes), bp.wantMsg, bp.name)
+					}
 				}
 				require.Empty(t, upH.Requests(), "upstream must not be contacted on local 400 validation failure")
 				require.Empty(t, lab.UsageLogs())
@@ -7372,8 +7417,10 @@ func isStage3BaselineUpstream(proto protocol.ProtocolID) bool {
 }
 
 // stage3ConvertRoute builds a convert.Route populated with Stage 3 Gemini
-// GenerateContent dialect capability defaults when route.Upstream targets
-// Gemini. Non-Gemini targets leave Dialect zero-valued.
+// GenerateContent dialect capability defaults (function and hosted web search
+// tools, SchemeGemini continuity, HistoryNone, SchemaGemini, and
+// PlaceholderToken) when route.Upstream targets Gemini. Non-Gemini targets
+// leave Dialect zero-valued so callers isolate Stage 3 routes.
 func stage3ConvertRoute(route testkit.ConvertRoute) convert.Route {
 	out := convert.Route{
 		Client:   route.Client,
@@ -7575,11 +7622,12 @@ func evaluateStage3GatewayMatrixCells(t *testing.T, corpus *testkit.Corpus) map[
 
 // evaluateStage3ClientLabCells verifies every Stage 3 Gemini client_lab cell
 // with UseIRConversion enabled by replaying recorded client corpus turns
-// through newProtocolLabRouter. When TOKENROUTER_CLIENTLAB=1 is active in
-// scripted mode, codex_via_gemini also runs its live CLI subprocess end to end.
+// through newProtocolLabRouter against toggle-capable gemini-2.5-flash. When
+// TOKENROUTER_CLIENTLAB=1 is active in scripted mode, codex_via_gemini also
+// runs its live CLI subprocess end to end.
 func evaluateStage3ClientLabCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
 	t.Helper()
-	routes := buildClientLabRoutes()
+	routes := stage3ClientLabGeminiRoutes()
 	out := make(map[string]testkit.LegacyBaselineEntry, 16)
 
 	runSubprocess := false
@@ -7593,9 +7641,6 @@ func evaluateStage3ClientLabCells(t *testing.T, corpus *testkit.Corpus) map[stri
 	}
 
 	for _, route := range routes {
-		if !isStage3BaselineUpstream(route.provider.upstreamProtocol) {
-			continue
-		}
 		for _, scenario := range clientLabScenarios {
 			if runSubprocess && route.slug == "codex_via_gemini" {
 				entry, _ := executeClientLabScriptedCell(t, labRoot, route, scenario, clientLabModeScripted, "", true)

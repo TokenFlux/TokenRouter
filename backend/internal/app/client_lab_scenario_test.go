@@ -1063,10 +1063,11 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 
 // TestClientLabIRGeminiUpstreamScenarios runs real Codex CLI, Claude Code
 // (--bare and default), and pi (Chat, Responses, Messages, and native Gemini)
-// CLI subprocesses against Google Gemini and OpenCode Gemini GenerateContent
-// upstreams with UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set.
-// Every base lab_text and lab_tool cell must pass with zero gateway 5xx
-// responses, zero upstream validation violations, and exact usage settlement parity.
+// CLI subprocesses against Google Gemini, Vertex Gemini, and OpenCode Gemini
+// GenerateContent upstreams with UseIRConversion enabled when
+// TOKENROUTER_CLIENTLAB=1 is set. Every base lab_text and lab_tool cell must
+// pass with zero gateway 5xx responses, zero upstream validation violations,
+// and exact usage settlement parity.
 func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 	if os.Getenv(clientLabEnableEnv) != "1" {
 		t.Skipf("skipping T6 IR Gemini client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
@@ -1084,11 +1085,17 @@ func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 	geminiRoutes := stage3ClientLabGeminiRoutes()
 	require.Len(t, geminiRoutes, 7)
 
+	// Pair non-reasoning CLI runs that inject disabled-thinking controls (Codex
+	// and Claude Code) with toggle-capable Vertex gemini-2.5-flash, and pair pi
+	// profiles (which omit disabled-thinking fields) with OpenCode gemini-3-flash.
 	openCodeSpec := openCodeGeminiLabSpec()
+	vertexFlashSpec := vertexGeminiFlashLabSpec()
 	routes := append(slices.Clone(geminiRoutes),
-		makeCustomClientLabRoute("codex", openCodeSpec),
-		makeCustomClientLabRoute("claude_bare", openCodeSpec),
+		makeCustomClientLabRoute("codex", vertexFlashSpec),
+		makeCustomClientLabRoute("claude_bare", vertexFlashSpec),
 		makeCustomClientLabRoute("pi_chat", openCodeSpec),
+		makeCustomClientLabRoute("pi_responses", openCodeSpec),
+		makeCustomClientLabRoute("pi_messages", openCodeSpec),
 	)
 
 	for _, route := range routes {
@@ -1151,7 +1158,9 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 		failoverStatus: 529,
 	}
 	grokOAuthSpec := grokLabProviderSpecs()[0]
-	vertexSpec := vertexGeminiLabSpec()
+	geminiProSpec := findLabProviderKind("gemini")
+	vertexProSpec := vertexGeminiLabSpec()
+	vertexFlashSpec := vertexGeminiFlashLabSpec()
 	openCodeSpec := openCodeGeminiLabSpec()
 
 	stage3Routes := stage3ClientLabGeminiRoutes()
@@ -1167,8 +1176,8 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 
 	t.Run(clientLabScenarioReasoningTool, func(t *testing.T) {
 		reasoningRoutes := append(slices.Clone(stage3Routes),
-			makeCustomClientLabRoute("codex", vertexSpec),
-			makeCustomClientLabRoute("claude_default", vertexSpec),
+			makeCustomClientLabRoute("codex", vertexProSpec),
+			makeCustomClientLabRoute("claude_default", vertexProSpec),
 			makeCustomClientLabRoute("codex", openCodeSpec),
 			makeCustomClientLabRoute("claude_bare", openCodeSpec),
 			makeCustomClientLabRoute("pi_chat", openCodeSpec),
@@ -1184,7 +1193,7 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 		for _, route := range stage3Routes {
 			if route.isNative {
 				t.Run("pi_gemini_via_gemini_to_gemini_vertex", func(t *testing.T) {
-					runExtendedSwitchProviderCell(t, labRoot, route.profile, route.provider, vertexSpec)
+					runExtendedSwitchProviderCell(t, labRoot, route.profile, route.provider, vertexProSpec)
 				})
 				continue
 			}
@@ -1204,21 +1213,33 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 			turn2Spec   labProviderKindSpec // Turn 2 upstream provider specification
 		}{
 			{
-				name:        "codex_gemini_to_deepseek_chat",
+				name:        "codex_gemini_pro_to_deepseek_chat",
 				profileSlug: "codex",
-				turn1Spec:   findLabProviderKind("gemini"),
+				turn1Spec:   geminiProSpec,
 				turn2Spec:   deepseekChatSpec,
 			},
 			{
-				name:        "claude_bare_grok_oauth_to_gemini",
+				name:        "claude_bare_grok_oauth_to_gemini_pro",
 				profileSlug: "claude_bare",
 				turn1Spec:   grokOAuthSpec,
-				turn2Spec:   findLabProviderKind("gemini"),
+				turn2Spec:   geminiProSpec,
 			},
 			{
-				name:        "pi_messages_gemini_to_kimi_passback",
+				name:        "claude_default_gemini_vertex_pro_to_anthropic",
+				profileSlug: "claude_default",
+				turn1Spec:   vertexProSpec,
+				turn2Spec:   findLabProviderKind("anthropic"),
+			},
+			{
+				name:        "codex_opencode_gemini_to_openai",
+				profileSlug: "codex",
+				turn1Spec:   openCodeSpec,
+				turn2Spec:   findLabProviderKind("openai"),
+			},
+			{
+				name:        "pi_messages_gemini_pro_to_kimi_passback",
 				profileSlug: "pi_messages",
-				turn1Spec:   findLabProviderKind("gemini"),
+				turn1Spec:   geminiProSpec,
 				turn2Spec:   kimiPassbackSpec,
 			},
 			{
@@ -1238,8 +1259,8 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 
 	t.Run(clientLabScenarioFailover, func(t *testing.T) {
 		failoverRoutes := append(slices.Clone(stage3Routes),
-			makeCustomClientLabRoute("codex", openCodeSpec),
-			makeCustomClientLabRoute("claude_default", vertexSpec),
+			makeCustomClientLabRoute("pi_responses", openCodeSpec),
+			makeCustomClientLabRoute("claude_default", vertexFlashSpec),
 		)
 		for _, route := range failoverRoutes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -1258,9 +1279,8 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 
 	t.Run(clientLabScenarioCustomTool, func(t *testing.T) {
 		for _, provSpec := range []labProviderKindSpec{
-			findLabProviderKind("gemini"),
-			vertexSpec,
-			openCodeSpec,
+			stage3ClientLabGeminiRoutes()[0].provider,
+			vertexFlashSpec,
 		} {
 			route := makeCustomClientLabRoute("codex", provSpec)
 			t.Run(route.slug, func(t *testing.T) {
@@ -2472,10 +2492,14 @@ func stage2ClientLabExtendedRoutes() []clientLabRoute {
 // stage3ClientLabGeminiRoutes returns all seven Gemini GenerateContent T6
 // cells (six cross-protocol conversion routes plus the pi_gemini_via_gemini
 // native control) from buildClientLabRoutes() in deterministic profile order.
+// Each cell targets toggle-capable gemini-2.5-flash so non-reasoning CLI runs
+// configured with effort="none" or MAX_THINKING_TOKENS=0 encode thinkingBudget=0
+// under UseIRConversion while keeping protocolLabProviders' legacy model intact.
 func stage3ClientLabGeminiRoutes() []clientLabRoute {
 	var out []clientLabRoute
 	for _, r := range buildClientLabRoutes() {
 		if r.provider.upstreamProtocol == protocol.ProtocolGeminiGenerateContent {
+			r.provider.upstreamModel = "gemini-2.5-flash"
 			out = append(out, r)
 		}
 	}
@@ -2510,8 +2534,8 @@ func findClientLabProfile(slug string) clientLabProfile {
 }
 
 // makeCustomClientLabRoute pairs profileSlug with provSpec to construct a
-// targeted Stage 2 T6 route value. The returned clientLabRoute sets isNative
-// true whenever the client wire protocol matches provSpec.upstreamProtocol.
+// targeted Stage 2 or Stage 3 T6 route value. The returned clientLabRoute sets
+// isNative true whenever the client wire protocol matches provSpec.upstreamProtocol.
 func makeCustomClientLabRoute(profileSlug string, provSpec labProviderKindSpec) clientLabRoute {
 	prof := findClientLabProfile(profileSlug)
 	return clientLabRoute{
@@ -3002,8 +3026,9 @@ func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute
 
 // runExtendedCustomToolCell executes Section 5.7's lab_custom_tool scenario on
 // Codex CLI with UseIRConversion enabled. Turn 1 lowers apply_patch to a JSON
-// function tool on Chat and Messages upstreams and restores a freeform
-// custom_tool_call so Codex patches target.txt before completing Turn 2.
+// function tool on Chat, Messages, and Gemini GenerateContent upstreams and
+// restores a freeform custom_tool_call so Codex patches target.txt before
+// completing Turn 2.
 func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioCustomTool)
@@ -3470,9 +3495,10 @@ func buildUpstreamReasoningToolCallSSE(provSpec labProviderKindSpec, callID, too
 }
 
 // buildUpstreamCustomPatchSSE synthesizes a native custom_tool_call on OpenAI
-// Responses and a lowered {"input": patchText} function/tool_use call on Chat
-// and Messages upstreams so convert.raiseTools reconstructs apply_patch.
-// Unsupported upstream protocol identifiers panic immediately.
+// Responses and a lowered {"input": patchText} function, tool_use, or
+// functionCall payload on Chat, Messages, and Gemini GenerateContent upstreams
+// so convert.raiseTools reconstructs apply_patch. Unsupported upstream protocol
+// identifiers panic immediately.
 func buildUpstreamCustomPatchSSE(upProto protocol.ProtocolID, upModel, callID, patchText string) string {
 	if upProto == protocol.ProtocolOpenAIResponses {
 		patchQ, _ := json.Marshal(patchText)
