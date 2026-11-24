@@ -197,11 +197,13 @@ type IRClientToolPassthroughPorts interface {
 	// UseIRClientToolAdaptation reports whether UseIRConversion is enabled for
 	// this passthrough execution attempt.
 	UseIRClientToolAdaptation() bool
-	// NeedsClientToolAdaptationIR clears prior attempt IR tool state and reports
-	// whether body carries client tools or history unsupported by model's Dialect.
+	// NeedsClientToolAdaptationIR clears any prior attempt's IR ToolMap from
+	// request state before evaluating body against model's resolved Dialect. It
+	// reports whether declarations, tool_choice, or history items require lowering.
 	NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool
-	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools,
-	// stores the resulting ToolMap on request state, and presents local 400
-	// rejections on tool conflicts before returning the error.
+	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools
+	// and stores the resulting ToolMap on request state for response restoration.
+	// Tool validation or collision failures write a local HTTP 400 rejection on
+	// tools before returning the error.
 	AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error)
 }

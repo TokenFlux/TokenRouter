@@ -1470,10 +1470,11 @@ func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
 	require.Equal(t, "message", gjson.GetBytes(gotCrossAPIKey, "input.2.type").String())
 }
 
-// TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection exercises Grok
-// Responses forwarding with UseIRConversion disabled and enabled across
-// buffered and streaming client-tool restoration, Compact summary construction,
-// Grok wire field stripping, and local 400 conflict handling without failover.
+// TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection sends Grok
+// Responses requests with custom, search, namespace, and additional_tools items
+// when UseIRConversion is disabled and enabled. It verifies buffered and
+// streaming client-tool restoration, Compact summary wrapping, Grok wire field
+// stripping, and local HTTP 400 conflict responses without provider failover.
 func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T) {
 	provider := gatewaytestkit.HealthyGrokOAuthProvider(77, "access-token")
 	repo := &grokFixtureProviders{providersByID: map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}}
@@ -1494,7 +1495,10 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 			],
 			"input":[
 				{"type":"additional_tools","tools":[
-					{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+					{"type":"namespace","name":"db","tools":[
+						{"type":"function","name":"query","parameters":{"type":"object"}},
+						{"type":"function","name":"tool_search","parameters":{"type":"object"}}
+					]}
 				]},
 				{"type":"message","role":"user","content":"run grok tools"}
 			]
@@ -1551,7 +1555,9 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 				``,
 				`data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}","status":"completed"}}`,
 				``,
-				`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_grok_sse","model":"grok-4.5","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"date\"}"},{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}"}],"usage":{"input_tokens":5,"output_tokens":3}}}`,
+				`data: {"type":"response.output_item.done","sequence_number":4,"output_index":2,"item":{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__tool_search","arguments":"{\"q\":\"idx\"}","status":"completed"}}`,
+				``,
+				`data: {"type":"response.completed","sequence_number":5,"response":{"id":"resp_grok_sse","model":"grok-4.5","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"date\"}"},{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}"},{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__tool_search","arguments":"{\"q\":\"idx\"}"}],"usage":{"input_tokens":5,"output_tokens":3}}}`,
 				``,
 			}, "\n")
 			up := &auxiliaryHTTPRecorder{resp: &http.Response{
@@ -1574,6 +1580,10 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 			require.Contains(t, out, `"input":"date"`)
 			require.Contains(t, out, `"namespace":"db"`)
 			require.Contains(t, out, `"name":"query"`)
+			if useIR {
+				require.Contains(t, out, `"name":"tool_search"`)
+				require.NotContains(t, out, `"type":"tool_search_call"`)
+			}
 		})
 	}
 

@@ -21,7 +21,7 @@ type stubPreludePorts struct {
 	adaptedPayload []byte // replacement payload returned by adaptation
 }
 
-// BlockGroupImages returns false so test payloads skip local image blocking.
+// BlockGroupImages returns false so test payloads skip local group image blocking.
 func (*stubPreludePorts) BlockGroupImages() bool { return false }
 
 // Begin is a no-op attempt observation hook for prelude unit tests.
@@ -30,15 +30,15 @@ func (*stubPreludePorts) Begin() {}
 // ClearMappings is a no-op mapping reset hook for prelude unit tests.
 func (*stubPreludePorts) ClearMappings() {}
 
-// PrepareIdentity succeeds without mutating Codex identity state.
+// PrepareIdentity succeeds immediately without mutating request Codex identity state in tests.
 func (*stubPreludePorts) PrepareIdentity(context.Context) error { return nil }
 
-// MatchTLS returns an empty TLS fingerprint match result.
+// MatchTLS returns an empty TLS fingerprint router match result for prelude tests.
 func (*stubPreludePorts) MatchTLS() egress.TLSFingerprintRouterMatchResult {
 	return egress.TLSFingerprintRouterMatchResult{}
 }
 
-// ClientAllowed admits all test requests.
+// ClientAllowed admits every incoming test request without returning a client policy error.
 func (*stubPreludePorts) ClientAllowed(context.Context, egress.TLSFingerprintRouterMatchResult, []byte) (bool, string) {
 	return true, ""
 }
@@ -46,53 +46,54 @@ func (*stubPreludePorts) ClientAllowed(context.Context, egress.TLSFingerprintRou
 // Reject is a no-op local rejection writer for valid prelude test inputs.
 func (*stubPreludePorts) Reject(Rejection) {}
 
-// LiteHeader disables Responses Lite normalization in prelude unit tests.
+// LiteHeader disables Responses Lite header normalization in prelude unit tests.
 func (*stubPreludePorts) LiteHeader() bool { return false }
 
-// LitePayload returns input bytes unchanged.
+// LitePayload returns the supplied request bytes unchanged with no rejection parameter.
 func (*stubPreludePorts) LitePayload(b []byte) ([]byte, bool, string, error) {
 	return b, false, "", nil
 }
 
-// Transport selects HTTP SSE transport for test preparation.
+// Transport selects standard HTTP SSE transport for prelude unit test preparation.
 func (*stubPreludePorts) Transport() TransportDecision {
 	return TransportDecision{Transport: "http_sse", Reason: "test"}
 }
 
-// CompactPath reports non-Compact Responses preparation.
+// CompactPath reports false so PreparePrelude runs ordinary non-Compact tool preparation.
 func (*stubPreludePorts) CompactPath() bool { return false }
 
 // FlattenRequired disables OAuth namespace flattening in API Key prelude tests.
 func (*stubPreludePorts) FlattenRequired(TransportDecision, bool, bool) bool { return false }
 
-// Flatten returns input bytes unchanged.
+// Flatten returns the supplied request bytes unchanged when namespace flattening is skipped.
 func (*stubPreludePorts) Flatten(b []byte) ([]byte, error) { return b, nil }
 
-// StripNamespacesRequired disables input namespace stripping in DeepSeek tests.
+// StripNamespacesRequired disables historical input namespace stripping in DeepSeek prelude tests.
 func (*stubPreludePorts) StripNamespacesRequired(TransportDecision, bool) bool { return false }
 
-// KeepNamespaces reports false when namespace stripping is disabled.
+// KeepNamespaces reports false when historical input namespace stripping is disabled.
 func (*stubPreludePorts) KeepNamespaces(TransportDecision, bool, bool) bool { return false }
 
-// AdaptClientTools records legacy adaptation calls and returns adaptedPayload.
+// AdaptClientTools increments legacyCalled and returns s.adaptedPayload for legacy branch assertions.
 func (s *stubPreludePorts) AdaptClientTools([]byte) ([]byte, error) {
 	s.legacyCalled++
 	return s.adaptedPayload, nil
 }
 
-// BindMessagesBridge ignores Messages-bridge markers in prelude unit tests.
+// BindMessagesBridge ignores Messages-bridge context markers in prelude unit tests.
 func (*stubPreludePorts) BindMessagesBridge(bool) {}
 
-// CodexClient reports false for generic API Key clients.
+// CodexClient reports false so PreparePrelude treats the caller as a generic API Key client.
 func (*stubPreludePorts) CodexClient() bool { return false }
 
-// ImageToolPolicy returns an empty policy string.
+// ImageToolPolicy returns an empty explicit image-generation tool policy string for tests.
 func (*stubPreludePorts) ImageToolPolicy() string { return "" }
 
-// ObserveTransport ignores transport diagnostics in prelude unit tests.
+// ObserveTransport ignores resolved transport mode diagnostics in prelude unit tests.
 func (*stubPreludePorts) ObserveTransport(TransportDecision, string, bool) {}
 
-// MappedModel returns mappedModel when set, or echoes model otherwise.
+// MappedModel returns s.mappedModel when configured, or echoes model unchanged otherwise.
+// PreparePrelude passes this resolved upstream model name into IR client-tool lowering.
 func (s *stubPreludePorts) MappedModel(model string) string {
 	if s.mappedModel != "" {
 		return s.mappedModel
@@ -100,27 +101,28 @@ func (s *stubPreludePorts) MappedModel(model string) string {
 	return model
 }
 
-// UseIRClientToolAdaptation returns s.useIR to select between IR and legacy branches.
+// UseIRClientToolAdaptation returns s.useIR to select between IR and legacy prelude branches.
 func (s *stubPreludePorts) UseIRClientToolAdaptation() bool { return s.useIR }
 
-// NeedsClientToolAdaptationIR records the resolved model and reports true.
+// NeedsClientToolAdaptationIR increments irNeedsCalled, records model, and reports true.
 func (s *stubPreludePorts) NeedsClientToolAdaptationIR(_ context.Context, model string, _ []byte) bool {
 	s.irNeedsCalled++
 	s.lastIRModel = model
 	return true
 }
 
-// AdaptClientToolsIR records the resolved model and returns adaptedPayload.
+// AdaptClientToolsIR increments irAdaptCalled, records model, and returns s.adaptedPayload.
 func (s *stubPreludePorts) AdaptClientToolsIR(_ context.Context, model string, _ []byte) ([]byte, error) {
 	s.irAdaptCalled++
 	s.lastIRModel = model
 	return s.adaptedPayload, nil
 }
 
-// TestPreparePrelude_SwitchesBetweenLegacyAndIRClientToolAdaptation verifies
-// that PreparePrelude routes EncodeResponsesClientTools API Key requests to
-// legacy AdaptClientTools when UseIRConversion is disabled and to
-// IRClientToolPreludePorts with the mapped model when enabled.
+// TestPreparePrelude_SwitchesBetweenLegacyAndIRClientToolAdaptation prepares
+// compatible API Key Responses requests that require client-tool encoding with
+// UseIRConversion disabled and enabled. It verifies legacy AdaptClientTools
+// selection when disabled and mapped-model IRClientToolPreludePorts delegation
+// with schema-cache invalidation when enabled.
 func TestPreparePrelude_SwitchesBetweenLegacyAndIRClientToolAdaptation(t *testing.T) {
 	body := []byte(`{"model":"ds-alias","tools":[{"type":"custom","name":"exec"}],"input":"hi"}`)
 	adapted := []byte(`{"model":"ds-alias","tools":[{"type":"function","name":"exec","parameters":{"type":"object"}}],"input":"hi"}`)

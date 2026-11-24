@@ -217,7 +217,9 @@ type Ports interface {
 // convert.ToolMap for buffered and per-event response restoration when
 // UseIRConversion is enabled.
 type IRClientToolPorts interface {
-	// ClientToolMap publishes this attempt's IR ToolMap for response restoration.
+	// ClientToolMap publishes a detached snapshot of this attempt's IR ToolMap
+	// for buffered and per-event response restoration. Passing nil or a map
+	// without active call restorations clears any previously stored mapping.
 	ClientToolMap(*convert.ToolMap)
 }
 

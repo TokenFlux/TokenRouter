@@ -132,7 +132,7 @@ func (r *toolStreamRaiser) raisePartStart(ev ir.Event) ir.Event {
 		}
 		return cp
 	}
-	if r.tools.IsToolSearchProxy(name) {
+	if r.tools.IsToolSearchProxyCall(ns, name) {
 		cp := ev.Clone()
 		r.mode = raiseModeSearch
 		cp.Part.ID = retypeToolCallItemID(cp.Part.ID, "tool_search_call")
@@ -140,7 +140,8 @@ func (r *toolStreamRaiser) raisePartStart(ev ir.Event) ir.Event {
 		cp.Part.Call.Arguments = ""
 		return cp
 	}
-	if ev.Part.Call.Tool.Kind == ir.ToolFunction {
+	trimmedNS := strings.TrimSpace(ns)
+	if ev.Part.Call.Tool.Kind == ir.ToolFunction && (trimmedNS == "" || trimmedNS == defaultFunctionsNamespace) {
 		if pair, ok := r.tools.LookupNamespaceTool(name); ok {
 			cp := ev.Clone()
 			r.mode = raiseModeNamespace
@@ -243,7 +244,7 @@ func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
 		p.Call.Arguments = unwrapCustomToolInput(p.Call.Arguments)
 		return
 	}
-	if tools.IsToolSearchProxy(name) {
+	if tools.IsToolSearchProxyCall(ns, name) {
 		p.ID = retypeToolCallItemID(p.ID, "tool_search_call")
 		p.Call.Tool = ir.ToolRef{Kind: ir.ToolClientSearch}
 		if strings.TrimSpace(p.Call.Arguments) == "" && !p.Call.Incomplete {
@@ -251,7 +252,8 @@ func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
 		}
 		return
 	}
-	if p.Call.Tool.Kind == ir.ToolFunction {
+	trimmedNS := strings.TrimSpace(ns)
+	if p.Call.Tool.Kind == ir.ToolFunction && (trimmedNS == "" || trimmedNS == defaultFunctionsNamespace) {
 		if pair, ok := tools.LookupNamespaceTool(name); ok {
 			p.Call.Tool = ir.ToolRef{
 				Kind:      ir.ToolFunction,

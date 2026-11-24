@@ -333,7 +333,7 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 		members = setRawMember(members, "item", encItem)
 		return s.emitModifiedEvent(members, hasInSeq)
 
-	case s.tools.IsToolSearchProxy(name):
+	case s.tools.IsToolSearchProxyCall(ns, name):
 		call := s.registerProxyCall("tool_search", name, "", "", itemID, callID, outIdx, hasOutIdx, iMembers)
 		call.sawAdded = true
 		iMembers = setStringMember(iMembers, "type", "tool_search_call")
@@ -469,7 +469,7 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 	if orig, ok := s.tools.LookupCustomCall(ns, name); ok {
 		kind = "custom"
 		origCustom = orig
-	} else if s.tools.IsToolSearchProxy(name) {
+	} else if s.tools.IsToolSearchProxyCall(ns, name) {
 		kind = "tool_search"
 	}
 	if kind != "" {
@@ -3175,7 +3175,7 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 			out[i] = enc
 			changed = true
 
-		case tools.IsToolSearchProxy(trimmedName):
+		case tools.IsToolSearchProxyCall(ns, trimmedName):
 			args := extractRawArgumentsAsString(m)
 			m = setStringMember(m, "type", "tool_search_call")
 			if retyped := retypeToolCallItemID(strings.TrimSpace(itemID), "tool_search_call"); retyped != itemID && itemID != "" {
@@ -3233,9 +3233,10 @@ func isResponsesTerminalStreamType(evType string) bool {
 }
 
 // isPermissiveJSONObject reports whether trimmed is a single syntactically
-// valid JSON object under jsontext.AllowInvalidUTF8(true) and
-// jsontext.AllowDuplicateNames(true) so parseOrderedObject surfaces duplicate-key
-// errors during active stream restoration while non-object keepalives pass through.
+// complete JSON object under jsontext.AllowInvalidUTF8(true) and
+// jsontext.AllowDuplicateNames(true). Non-object scalars, arrays, or raw SSE
+// keepalives return false, while duplicate-key objects enter parseOrderedObject
+// to surface a structured duplicate-key error.
 func isPermissiveJSONObject(trimmed []byte) bool {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return false

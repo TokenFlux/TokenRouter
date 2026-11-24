@@ -30,8 +30,9 @@ func (c *countingReadCloser) Close() error {
 }
 
 // TestNewResponsesToolStreamBody_FlushesLiveFrameBeforeEOF writes one complete
-// SSE frame to an open pipe and verifies the restored stream delivers it before
-// upstream EOF closes the source.
+// SSE frame to an open upstream pipe before closing the writer. It verifies
+// that NewResponsesToolStreamBody flushes the restored frame to downstream
+// readers without waiting for upstream EOF.
 func TestNewResponsesToolStreamBody_FlushesLiveFrameBeforeEOF(t *testing.T) {
 	sourceReader, sourceWriter := io.Pipe()
 	body := NewResponsesToolStreamBody(sourceReader, &convert.ToolMap{
@@ -183,10 +184,11 @@ func TestNewResponsesToolStreamBody_RestoresToolsHeartbeatsMultilineAndHostedEve
 	require.Contains(t, out, "data: [DONE]\n\n")
 }
 
-// TestNewResponsesToolStreamBody_ErrorPropagationAndEarlyClose verifies that
-// oversized lines report bufio.ErrTooLong, duplicate JSON keys inside active
-// stream restoration surface an error, bare event: error frames pass through,
-// and closing the reader early unblocks a stalled upstream pipe writer.
+// TestNewResponsesToolStreamBody_ErrorPropagationAndEarlyClose feeds oversized
+// multiline payloads, duplicate-key JSON objects, bare error events, and
+// unconsumed large chunks into NewResponsesToolStreamBody. It verifies
+// bufio.ErrTooLong reporting, restoration error propagation, control-frame
+// pass-through, and early reader-close wakeup of blocked upstream writers.
 func TestNewResponsesToolStreamBody_ErrorPropagationAndEarlyClose(t *testing.T) {
 	t.Run("multiline overflow reports bufio.ErrTooLong", func(t *testing.T) {
 		tm := &convert.ToolMap{CustomTools: map[string]bool{"exec": true}}

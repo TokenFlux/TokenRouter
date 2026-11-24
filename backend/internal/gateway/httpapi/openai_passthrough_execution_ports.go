@@ -521,13 +521,15 @@ func (p *openAIPassthroughExecutionAdapter) PrepareNativeResponsesReplay(ctx con
 }
 
 // useIRConversion reports whether UseIRConversion is enabled on either the
-// text executor or its attached response output options.
+// text executor or its attached response output options. Nil adapters or
+// uninitialized executor pointers safely report false.
 func (p *openAIPassthroughExecutionAdapter) useIRConversion() bool {
 	return p != nil && p.s != nil && (p.s.UseIRConversion || (p.s.Output != nil && p.s.Output.Options.UseIRConversion))
 }
 
-// resolveContext returns ctx when non-nil, falling back to the inbound Gin HTTP
-// request context or context.Background when no request context is attached.
+// resolveContext returns ctx when non-nil for downstream attribute and replay
+// lookups. When ctx is nil, it falls back to the inbound Gin HTTP request
+// context or context.Background if no request is attached.
 func (p *openAIPassthroughExecutionAdapter) resolveContext(ctx context.Context) context.Context {
 	if ctx != nil {
 		return ctx
@@ -544,9 +546,9 @@ func (p *openAIPassthroughExecutionAdapter) UseIRClientToolAdaptation() bool {
 	return p.useIRConversion()
 }
 
-// NeedsClientToolAdaptationIR clears any prior attempt's IR ToolMap on request
-// state and reports whether body requires Responses client-tool lowering under
-// the selected provider and model dialect.
+// NeedsClientToolAdaptationIR clears any prior attempt's IR ToolMap from
+// request state before resolving model's target Dialect. It reports whether
+// body requires Responses client-tool lowering on this API Key passthrough attempt.
 func (p *openAIPassthroughExecutionAdapter) NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool {
 	ClearOpenAIResponsesClientToolMap(p.c)
 	dialect := p.resolveClientToolDialect(ctx, model, body)

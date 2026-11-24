@@ -211,6 +211,17 @@ func (m *ToolMap) IsToolSearchProxy(upstreamName string) bool {
 	return trimmed == toolSearchProxyName && !m.CustomTools[trimmed]
 }
 
+// IsToolSearchProxyCall reports whether a function call in namespace invokes the
+// lowered client tool_search proxy. Explicit non-default namespaces return false
+// so scoped functions named tool_search keep their namespace function identity.
+func (m *ToolMap) IsToolSearchProxyCall(namespace, upstreamName string) bool {
+	trimmedNS := strings.TrimSpace(namespace)
+	if trimmedNS != "" && trimmedNS != defaultFunctionsNamespace {
+		return false
+	}
+	return m.IsToolSearchProxy(upstreamName)
+}
+
 // LookupNamespaceTool returns the original (Namespace, Name) pair for a
 // flattened function name when present in m.NamespaceTools. Nil maps or
 // unmapped bare function names return (NamespacedName{}, false).

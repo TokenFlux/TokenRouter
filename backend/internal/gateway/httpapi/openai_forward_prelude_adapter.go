@@ -285,8 +285,9 @@ func (p openAIForwardPreludeAdapter) UseIRClientToolAdaptation() bool {
 	return p.s != nil && p.s.useIRConversion()
 }
 
-// NeedsClientToolAdaptationIR reports whether body carries client tools or
-// history unsupported by the target provider and model dialect.
+// NeedsClientToolAdaptationIR resolves model's target Dialect and evaluates
+// body without mutating request state. It reports whether compatible API Key
+// Responses preparation must lower client tools before TransformRequest runs.
 func (p openAIForwardPreludeAdapter) NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool {
 	dialect := p.resolveClientToolDialect(ctx, model, body)
 	return convert.NeedsResponsesToolAdaptation(dialect, body, nil)
@@ -326,8 +327,9 @@ func (p openAIForwardPreludeAdapter) AdaptClientToolsIR(ctx context.Context, mod
 }
 
 // resolveClientToolDialect constructs the target convert.Dialect for prelude
-// client-tool lowering, falling back to zero resolution on catalog errors so
-// downstream TransformRequest keeps ownership of model-attribute admission.
+// client-tool lowering from provider and model attributes. Catalog lookup
+// failures fall back to a zero resolution so downstream TransformRequest keeps
+// single ownership of model-attribute admission.
 func (p openAIForwardPreludeAdapter) resolveClientToolDialect(ctx context.Context, model string, body []byte) convert.Dialect {
 	reqCtx := p.resolveContext(ctx)
 	var attrs modelrules.Resolution
@@ -341,8 +343,9 @@ func (p openAIForwardPreludeAdapter) resolveClientToolDialect(ctx context.Contex
 	return gatewayprovider.ConversionDialect(reqCtx, p.provider, attrs, protocol.ProtocolOpenAIResponses)
 }
 
-// resolveContext returns ctx when non-nil, falling back to the adapter's
-// stored execution context, inbound Gin request context, or context.Background.
+// resolveContext returns ctx when non-nil for prelude attribute resolution and
+// diagnostics. When ctx is nil, it falls back to the adapter's stored execution
+// context, inbound Gin request context, or context.Background.
 func (p openAIForwardPreludeAdapter) resolveContext(ctx context.Context) context.Context {
 	if ctx != nil {
 		return ctx

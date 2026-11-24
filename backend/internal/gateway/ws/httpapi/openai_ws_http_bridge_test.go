@@ -3016,10 +3016,10 @@ func TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter(t *testing.T) {
 }
 
 // TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConflict
-// exercises WebSocket HTTP bridge client-tool lowering and restoration with
-// UseIRConversion disabled and enabled across generate=false warmups, omitted
-// tools/model continuations, explicit tools:[] resets, plain-function sessions,
-// and local 1008 policy-close conflict classification without health penalties.
+// runs WebSocket HTTP bridge turns across OpenAI API Key and Grok providers with
+// UseIRConversion disabled and enabled. It verifies warmup tool retention,
+// omitted-tools continuations, explicit tools resets, pre-commit failover
+// isolation, and local 1008 policy-close conflict classification.
 func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConflict(t *testing.T) {
 	openAIProv := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
@@ -3229,5 +3229,134 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 		require.True(t, closeSpec.Present)
 		require.Equal(t, 1008, closeSpec.Status)
 		require.Empty(t, up.bodies)
+	})
+
+	t.Run("ir_turn1_additional_tools_502_failover_does_not_duplicate_tools", func(t *testing.T) {
+		doneSSE := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_b\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n"
+		up := &auxiliaryHTTPRecorder{responses: []*http.Response{
+			{
+				StatusCode: http.StatusBadGateway,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"upstream 502"}}`)),
+			},
+			{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(doneSSE)),
+			},
+		}}
+		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
+		svc.UseIRConversion = true
+
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		turn1Payload := []byte(`{
+			"type":"response.create",
+			"model":"gpt-5.4",
+			"input":[
+				{"type":"additional_tools","tools":[{"type":"custom","name":"exec","description":"Run shell"}]},
+				{"type":"message","role":"user","content":"hello"}
+			]
+		}`)
+
+		// Provider A fails with HTTP 502 before committing output; session state must remain empty.
+		_, errA := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-a", Payload: turn1Payload, PayloadBytes: len(turn1Payload),
+			OriginalModel: "gpt-5.4", Turn: 1, WriteClient: func([]byte) error { return nil },
+		})
+		var failoverA *forwardcore.UpstreamFailoverError
+		require.ErrorAs(t, errA, &failoverA)
+		_, hasPrematureMap := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
+		require.False(t, hasPrematureMap, "failed Turn 1 attempt must not publish session ToolMap onto shared Gin context")
+
+		// Provider B retries the same Turn 1 payload and must emit exactly one lowered exec tool.
+		provB := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 9103, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+			},
+		}
+		_, errB := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: provB, Token: "sk-b", Payload: turn1Payload, PayloadBytes: len(turn1Payload),
+			OriginalModel: "gpt-5.4", Turn: 1, WriteClient: func([]byte) error { return nil },
+		})
+		require.NoError(t, errB)
+		require.Len(t, up.bodies, 2)
+		require.Len(t, gjson.GetBytes(up.bodies[1], "tools").Array(), 1, "Provider B must not duplicate additional_tools after Provider A failover")
+		require.Equal(t, "exec", gjson.GetBytes(up.bodies[1], "tools.0.name").String())
+	})
+
+	t.Run("ir_turn2_tools_reset_429_failover_preserves_prior_turn_inherited_map", func(t *testing.T) {
+		doneSSE := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n"
+		up := &auxiliaryHTTPRecorder{responses: []*http.Response{
+			{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(doneSSE)),
+			},
+			{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_error","message":"rate limited"}}`)),
+			},
+			{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(doneSSE)),
+			},
+		}}
+		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
+		svc.UseIRConversion = true
+
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+
+		// Turn 1 commits custom tool "exec" in session state.
+		turn1 := []byte(`{"type":"response.create","model":"gpt-5.4","tools":[{"type":"custom","name":"exec","description":"Run shell"}],"input":"start"}`)
+		_, err1 := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-a", Payload: turn1, PayloadBytes: len(turn1),
+			OriginalModel: "gpt-5.4", Turn: 1, WriteClient: func([]byte) error { return nil },
+		})
+		require.NoError(t, err1)
+
+		// Turn 2 sends tools: [] while carrying Turn 1's historical custom_tool_call;
+		// Provider A fails with HTTP 429 before output, so Turn 1's inherited map must survive for Provider B.
+		turn2ResetWithHistory := []byte(`{
+			"type":"response.create",
+			"model":"gpt-5.4",
+			"tools":[],
+			"input":[
+				{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"exec","input":"ls"},
+				{"type":"custom_tool_call_output","call_id":"call_1","output":"ok"},
+				{"type":"message","role":"user","content":"done"}
+			]
+		}`)
+		_, err2A := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-a", Payload: turn2ResetWithHistory, PayloadBytes: len(turn2ResetWithHistory),
+			OriginalModel: "gpt-5.4", Turn: 2, WriteClient: func([]byte) error { return nil },
+		})
+		var failover2A *forwardcore.UpstreamFailoverError
+		require.ErrorAs(t, err2A, &failover2A)
+		savedAfter429, presentAfter429 := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
+		require.True(t, presentAfter429)
+		require.NotNil(t, savedAfter429, "HTTP 429 failover on Turn 2 must not overwrite Turn 1's session ToolMap")
+
+		provB := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 9104, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+			},
+		}
+		_, err2B := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: provB, Token: "sk-b", Payload: turn2ResetWithHistory, PayloadBytes: len(turn2ResetWithHistory),
+			OriginalModel: "gpt-5.4", Turn: 2, WriteClient: func([]byte) error { return nil },
+		})
+		require.NoError(t, err2B)
+		require.Len(t, up.bodies, 3)
+		require.Equal(t, "function_call", gjson.GetBytes(up.bodies[2], "input.0.type").String())
+		require.Equal(t, "exec", gjson.GetBytes(up.bodies[2], "input.0.name").String())
+
+		// After Provider B completes Turn 2, session state reflects the explicit tools: [] reset.
+		savedAfterCommit, presentAfterCommit := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
+		require.True(t, presentAfterCommit)
+		require.Nil(t, savedAfterCommit)
 	})
 }

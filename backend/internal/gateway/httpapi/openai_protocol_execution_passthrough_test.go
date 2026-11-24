@@ -246,9 +246,10 @@ func TestOpenAICyberPolicyWrapped5xxNeverFailsOver(t *testing.T) {
 }
 
 // TestOpenAIPassthroughAPIKey_IRClientToolsStreamingBufferedAndLocalRejection
-// exercises OpenAI API Key HTTP passthrough with UseIRConversion disabled and
-// enabled across buffered and streaming responses, PrepareNativeReplay carrier
-// unpacking, CodexToolNameReverse composition, and local 400 conflict handling.
+// runs OpenAI API Key HTTP passthrough requests with UseIRConversion disabled
+// and enabled across buffered and streaming responses. It verifies PrepareNativeReplay
+// carrier unpacking, CodexToolNameReverse alias restoration, and local HTTP 400
+// tool-conflict responses that skip failover and health penalties.
 func TestOpenAIPassthroughAPIKey_IRClientToolsStreamingBufferedAndLocalRejection(t *testing.T) {
 	carrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeOpenAI,

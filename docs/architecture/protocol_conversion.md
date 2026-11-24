@@ -191,7 +191,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 | OpenAI API Key HTTP 透传 | 在兼容归一化之后、`PrepareNativeReplay` 解封之前按映射后模型方言调用 `AdaptResponsesTools`，在请求状态保存 `ToolMap` | 流式经 `NewResponsesToolStream` 管道包装，缓冲经 `RestoreResponsesTools` 还原并在展开命名空间后重跑 `CodexToolNameReverse` |
 | 兼容 Responses API Key 转发（如 DeepSeek） | 在请求前奏按映射后模型方言降级客户端工具并保存 `ToolMap`，随后剥离非 OpenAI 平台的顶层 `prompt_cache_options` | 流式与缓冲响应按当次请求 `ToolMap` 还原，与原生命名空间还原及 `CodexToolNameReverse` 依次组合 |
 | Grok Responses 转发 | 先提升 `additional_tools` 条目再调用 `AdaptResponsesTools`，保留 Grok 模型映射、不支持字段剥离与 `Compact` 摘要回合构造 | 流式在执行器层包装 `NewResponsesToolStream`，缓冲及流事件兜底回调共用幂等的 `RestoreResponsesTools` |
-| Responses WebSocket HTTP 桥 | 每轮（含本地直接返回的 `generate: false` 预热轮）将含 `LoweredTools` 的会话 `ToolMap` 存入连接状态，续聊轮省略 `tools` 或 `model` 时自动继承，显式 `tools: []` 时清空 | 按当轮快照 `ToolMap` 包装上游 SSE 流并过滤非错误心跳帧，还原后再写入重放采集器与下游 WS 帧 |
+| Responses WebSocket HTTP 桥 | 每轮（含本地直接返回的 `generate: false` 预热轮）在预热完成或真实输出提交后将含 `LoweredTools` 的会话 `ToolMap` 存入连接状态（未输出前切号保留上轮状态），续聊轮省略 `tools` 或 `model` 时自动继承，显式 `tools: []` 时清空 | 按当轮快照 `ToolMap` 包装上游 SSE 流并过滤非错误心跳帧，还原后再写入重放采集器与下游 WS 帧 |
 
 四个接入点遇到客户端工具名称冲突或非法声明时直接返回本地 HTTP 400（WebSocket 关闭码 `1008`），并标记模型能力类本地拒绝以跳过外层切号与提供商健康扣分。
 

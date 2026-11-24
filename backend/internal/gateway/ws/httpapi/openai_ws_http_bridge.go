@@ -632,9 +632,18 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	_, grokExplicitToolsField := openAIWSHTTPBridgeRawField(grokIntentSourceBody, "tools")
 	grokExplicitToolIntent := provider.Record.Platform == capability.PlatformGrok && grok.HasGrokResponsesToolIntent(grokIntentSourceBody)
 	var (
-		clientToolMapping bridge.ResponsesClientToolMapping
-		clientToolMap     *convert.ToolMap
+		clientToolMapping       bridge.ResponsesClientToolMapping
+		clientToolMap           *convert.ToolMap
+		sessionToolMap          *convert.ToolMap
+		commitSessionToolMap    bool
+		sessionToolMapCommitted bool
 	)
+	publishSessionToolMap := func() {
+		if commitSessionToolMap && !sessionToolMapCommitted {
+			sessionToolMapCommitted = true
+			gatewayhttp.SetOpenAIWSHTTPBridgeToolMap(c, sessionToolMap)
+		}
+	}
 	functionToolUpstream := (provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeAPIKey) || provider.Record.Platform == capability.PlatformGrok
 	if functionToolUpstream {
 		if provider.Record.Platform == capability.PlatformGrok {
@@ -672,9 +681,11 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				// grokIntentSourceBody so Grok tool-cache routing observes that intent.
 				grokIntentSourceBody = append(grokIntentSourceBody[:0], body...)
 			}
-			// Persist lowered declarations and reverse identities before local warmup
-			// exit so subsequent turns omitting tools or model inherit session tools.
-			gatewayhttp.SetOpenAIWSHTTPBridgeToolMap(c, buildWSHTTPBridgeSessionToolMap(body, clientToolMap))
+			// Snapshot this turn's session ToolMap before Grok companion-tool
+			// injection, deferring context publication until warmup or output commits
+			// so pre-output provider failover keeps the prior turn's session state.
+			sessionToolMap = buildWSHTTPBridgeSessionToolMap(body, clientToolMap)
+			commitSessionToolMap = true
 		} else {
 			inheritedState, _ := gatewayhttp.OpenAIWSHTTPBridgeToolStateFromContext(c)
 			inheritedLoweredTools := decodeOpenAIWSHTTPBridgeLoweredTools(inheritedState.LoweredTools)
@@ -705,7 +716,13 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	// Retain warmup declarations and reverse mapping before returning local events,
 	// so the next anchored turn can omit tools without losing its client functions.
 	if openai.IsWSWarmupPayload(payload) {
-		return completeHTTPBridgeWarmup(originalModel, writeClientMessage)
+		warmupResult, warmupErr := completeHTTPBridgeWarmup(originalModel, writeClientMessage)
+		if warmupErr == nil {
+			// Commit warmup tool declarations only after local events deliver cleanly
+			// so failed warmup writes never pollute subsequent connection state.
+			publishSessionToolMap()
+		}
+		return warmupResult, warmupErr
 	}
 	if s.Requests == nil || s.Requests.Transport == nil {
 		return nil, errors.New("openai http upstream is nil")
@@ -951,6 +968,9 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	bareErrorMessage := ""
 	failureProviderSideEffectsApplied := false
 	resultWithUsage := func() *forward.OpenAIResult {
+		// Commit this turn's session ToolMap once non-failover settlement begins so
+		// disconnected drains and completed turns publish declarations atomically.
+		publishSessionToolMap()
 		performance.FinishAt(time.Now())
 		imageCount := imageCounter.Count()
 		result := &forward.OpenAIResult{
@@ -1039,6 +1059,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				return fmt.Errorf("write synthesized websocket response.failed: %w", err)
 			}
 			wroteDownstream = true
+			publishSessionToolMap()
 		}
 		markOpenAIWSClientVisibleFailure(c, "response.failed", clientMessage)
 		return nil
@@ -1335,6 +1356,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 						)
 					}
 					wroteDownstream = true
+					publishSessionToolMap()
 				}
 			}
 		}
@@ -1571,10 +1593,14 @@ func buildWSHTTPBridgeSessionToolMap(body []byte, clientToolMap *convert.ToolMap
 	return &convert.ToolMap{LoweredTools: elems}
 }
 
-// extractWSHTTPBridgeToolElements extracts top-level tools[] elements from body
-// via jsontext without float64 re-encoding. Missing, null, empty, or malformed
-// tools fields return nil.
+// extractWSHTTPBridgeToolElements extracts top-level tools array elements from
+// body via jsontext without decoding unrelated fields through float64. Missing,
+// null, empty, or syntactically invalid tools fields return nil so callers omit
+// session LoweredTools cleanly.
 func extractWSHTTPBridgeToolElements(body []byte) []jsontext.Value {
+	// Convert malformed JSON or non-array tools values to nil because upstream
+	// request decoding already validated syntax and non-array tools carry no
+	// inheritable session declarations.
 	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {

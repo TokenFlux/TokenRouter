@@ -295,12 +295,15 @@ func transformResponsesToolStream(
 		_ = destination.CloseWithError(closeErr)
 		return
 	}
-	// Close the pipe writer cleanly with EOF once all buffered frames have flushed.
+	// Close the pipe writer with EOF after buffered frames flush so downstream
+	// readers observe clean stream completion without losing trailing events.
 	_ = destination.Close()
 }
 
 // isEmptyDataHeartbeatFrame reports whether a data-free SSE frame holds only a
-// non-error heartbeat event header with no id or retry metadata lines.
+// non-error heartbeat event header with no id or retry metadata lines. Bare
+// event: error frames and frames carrying id or retry fields return false so
+// control metadata still flushes downstream.
 func isEmptyDataHeartbeatFrame(nonEventFields []string, frameHadEvent bool, pendingEvent string) bool {
 	return len(nonEventFields) == 0 &&
 		frameHadEvent &&
@@ -308,9 +311,10 @@ func isEmptyDataHeartbeatFrame(nonEventFields []string, frameHadEvent bool, pend
 		IsSSEHeartbeatEvent(pendingEvent, "")
 }
 
-// isCompleteJSONObjectBytes reports whether raw contains exactly one syntactically
-// complete JSON object, tolerating invalid UTF-8 bytes and duplicate keys so
-// restorer validation can surface duplicate-key errors immediately.
+// isCompleteJSONObjectBytes reports whether raw contains one syntactically
+// complete JSON object while tolerating invalid UTF-8 bytes and duplicate keys.
+// Truncated objects or trailing tokens return false, whereas duplicate-key
+// objects complete here so restorer validation surfaces the duplicate-key error.
 func isCompleteJSONObjectBytes(raw []byte) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -335,8 +339,8 @@ func compactSingleLineJSON(data []byte) []byte {
 	if cloned.Compact() == nil {
 		return []byte(cloned)
 	}
-	// Permissive fallback compacts multiline JSON carrying raw invalid UTF-8
-	// string bytes without re-encoding numbers through float64.
+	// Permissive token re-serialization compacts multiline JSON carrying raw
+	// invalid UTF-8 string bytes when strict Compact fails, keeping exact integer digits.
 	var out bytes.Buffer
 	out.Grow(len(data))
 	dec := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowInvalidUTF8(true))

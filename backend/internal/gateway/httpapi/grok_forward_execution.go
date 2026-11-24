@@ -168,8 +168,10 @@ func (a *grokForwardAdapter) ClientTools(mapping bridge.ResponsesClientToolMappi
 	SetGrokResponsesClientToolMapping(a.c, mapping)
 }
 
-// ClientToolMap stores a detached clone of this attempt's Grok IR ToolMap on
-// the active HTTP context for buffered and per-event response restoration.
+// ClientToolMap stores a detached deep copy of this attempt's Grok IR ToolMap
+// on the active HTTP context for buffered and per-event response restoration.
+// Passing nil or a map without active call restorations clears existing state so
+// a non-lowered retry never reuses stale mappings.
 func (a *grokForwardAdapter) ClientToolMap(tools *convert.ToolMap) {
 	SetGrokResponsesClientToolMap(a.c, tools)
 }

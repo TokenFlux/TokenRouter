@@ -189,12 +189,14 @@ type IRClientToolPreludePorts interface {
 	// UseIRClientToolAdaptation reports whether UseIRConversion is enabled for
 	// this prelude preparation attempt.
 	UseIRClientToolAdaptation() bool
-	// NeedsClientToolAdaptationIR reports whether body carries client tools or
-	// history unsupported by the resolved upstream model Dialect.
+	// NeedsClientToolAdaptationIR evaluates body against the resolved upstream
+	// model Dialect without allocating an IR tree on unsupported frames. It
+	// reports whether declarations, tool_choice, or history items require lowering.
 	NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool
-	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools,
-	// stores the resulting ToolMap on request state, and presents local 400
-	// rejections on tool conflicts before returning the error.
+	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools
+	// and stores the resulting ToolMap on request state for response restoration.
+	// Tool validation or collision failures write a local HTTP 400 rejection on
+	// tools before returning the error.
 	AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error)
 }
 

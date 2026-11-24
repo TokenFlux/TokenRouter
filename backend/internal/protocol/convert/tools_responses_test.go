@@ -1016,10 +1016,11 @@ func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	}
 }
 
-// TestRestoreResponsesTools_IdempotentAfterStreamRestoration verifies that
-// calling RestoreResponsesTools on terminal frames already restored by
-// NewResponsesToolStream leaves explicit non-default namespaces intact even when
-// a homonymous function also exists in default "functions" or discovered scope.
+// TestRestoreResponsesTools_IdempotentAfterStreamRestoration runs terminal SSE
+// frames already restored by NewResponsesToolStream through a second pass of
+// RestoreResponsesTools. It verifies that explicit non-default namespaces keep
+// their function identities even when default functions or client tool_search
+// proxies share the same tool name.
 func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
 	fnOnlyDialect := Dialect{
 		Name:             "grok",
@@ -1029,7 +1030,11 @@ func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
 	reqBody := []byte(`{
 		"model":"grok-4.5",
 		"tools":[
-			{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]},
+			{"type":"tool_search","execution":"client"},
+			{"type":"namespace","name":"git","tools":[
+				{"type":"function","name":"status","parameters":{"type":"object"}},
+				{"type":"function","name":"tool_search","parameters":{"type":"object"}}
+			]},
 			{"type":"namespace","name":"functions","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]},
 			{"type":"custom","name":"apply_patch"}
 		],
@@ -1038,11 +1043,12 @@ func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
 	_, tm, _, err := AdaptResponsesTools(reqBody, fnOnlyDialect, nil)
 	require.NoError(t, err)
 	require.NotNil(t, tm)
+	require.True(t, tm.ToolSearch)
 
 	stream := NewResponsesToolStream(tm)
 	terminal := sse.Frame{
 		Event: "response.completed",
-		Data:  []byte(`{"type":"response.completed","sequence_number":0,"response":{"id":"resp_idem","status":"completed","output":[{"type":"function_call","id":"fc_git","call_id":"call_git","name":"git__status","arguments":"{}"},{"type":"function_call","id":"fc_def","call_id":"call_def","namespace":"functions","name":"status","arguments":"{}"},{"type":"function_call","id":"fc_patch","call_id":"call_patch","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}]}}`),
+		Data:  []byte(`{"type":"response.completed","sequence_number":0,"response":{"id":"resp_idem","status":"completed","output":[{"type":"function_call","id":"fc_git","call_id":"call_git","name":"git__status","arguments":"{}"},{"type":"function_call","id":"fc_git_ts","call_id":"call_git_ts","name":"git__tool_search","arguments":"{\"q\":\"blame\"}"},{"type":"function_call","id":"fc_ts","call_id":"call_ts","name":"tool_search","arguments":"{\"query\":\"git\"}"},{"type":"function_call","id":"fc_def","call_id":"call_def","namespace":"functions","name":"status","arguments":"{}"},{"type":"function_call","id":"fc_patch","call_id":"call_patch","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}]}}`),
 	}
 	frames, err := stream.Write(terminal)
 	require.NoError(t, err)
@@ -1051,7 +1057,8 @@ func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
 	secondPass, err := RestoreResponsesTools(frames[0].Data, tm)
 	require.NoError(t, err)
 	require.Equal(t, frames[0].Data, secondPass, "RestoreResponsesTools must be byte-for-byte idempotent on already-restored terminal output")
-	require.Contains(t, string(secondPass), `"namespace":"git"`)
+	require.Contains(t, string(secondPass), `"id":"fc_git_ts","call_id":"call_git_ts","name":"tool_search","arguments":"{\"q\":\"blame\"}","namespace":"git"`)
+	require.Contains(t, string(secondPass), `"type":"tool_search_call"`)
 	require.Contains(t, string(secondPass), `"type":"custom_tool_call"`)
 }
 
