@@ -250,6 +250,8 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/upstream/antigravity/response_converted.go", modulePath + "/internal/protocol/convert", true},
 		{"internal/upstream/antigravity/response_converted.go", modulePath + "/internal/protocol/ir", true},
 		{"internal/upstream/antigravity/response_converted.go", modulePath + "/internal/protocol/sse", true},
+		{"internal/upstream/antigravity/response_converted.go", modulePath + "/internal/protocol/wirejson", true},
+		{"internal/upstream/antigravity/response_converted_integration_test.go", modulePath + "/internal/protocol/wirejson", true},
 		{"internal/upstream/antigravity/dual_baseline_diff_scenario_test.go", modulePath + "/internal/protocol/testkit", true},
 		{"internal/upstream/antigravity/dual_baseline_diff_scenario_integration_test.go", modulePath + "/internal/protocol/testkit", true},
 		{"internal/upstream/antigravity/request_transformer.go", modulePath + "/internal/protocol/testkit", false},

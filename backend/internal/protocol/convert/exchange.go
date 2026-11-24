@@ -3,6 +3,7 @@ package convert
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -176,6 +177,57 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 		return nil, x.upstreamErr
 	}
 	return bytes.Clone(x.upstreamBytes), nil
+}
+
+// ReencodeUpstream prepares a fresh clone of x's decoded client request through
+// carrier unpacking, marker stripping, tool lowering, token selection, and
+// dialect adjustments, then invokes mutate before encoding deterministic
+// upstream wire JSON bytes. Returning changed == false from mutate short-circuits
+// without running target request encoding and returns (nil, false, nil).
+//
+// x's cached UpstreamRequest bytes, lowered ToolMap, and recorded Losses remain
+// untouched so response, stream, and buffer converters on x continue restoring
+// client tool identities and sealing continuity carriers after a retry succeeds.
+// Nil receivers, nil mutate callbacks, or pipeline and encoder failures return
+// an error alongside changed == false.
+func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, bool, error) {
+	if x == nil {
+		return nil, false, errors.New("convert: nil Exchange")
+	}
+	if mutate == nil {
+		return nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
+	}
+	x.ensureUpstreamPrepared()
+	if x.upstreamErr != nil {
+		return nil, false, x.upstreamErr
+	}
+
+	work := x.origReq.Clone()
+	coords := newSourceCoords(work)
+	_, recalledSlots := openCarriers(work, coords, x.route, x.calls)
+	_ = stripClientMarkers(work, coords, x.route)
+	if _, _, err := lowerTools(work, coords, x.route, x.inheritedMap); err != nil {
+		return nil, false, err
+	}
+	_ = selectReplayTokens(work, coords, x.route, recalledSlots)
+	if _, err := applyDialectRequestAdjustments(work, coords, x.route); err != nil {
+		return nil, false, err
+	}
+	ir.Link(work)
+
+	dialect := x.route.Dialect
+	dialect.Reasoning = dialect.Reasoning.Clone()
+	changed, err := mutate(work, &dialect)
+	if err != nil || !changed {
+		return nil, false, err
+	}
+	ir.Link(work)
+
+	encoded, _, err := x.upCodec.EncodeRequest(work, dialect)
+	if err != nil {
+		return nil, false, err
+	}
+	return encoded, true, nil
 }
 
 // Losses returns a detached copy of all ir.Loss entries recorded so far by

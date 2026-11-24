@@ -197,3 +197,93 @@ func TestExecutePartialUsageSurvivesReadFailure(t *testing.T) {
 	require.Equal(t, 9, result.Usage.InputTokens)
 	require.Equal(t, 4, result.Usage.OutputTokens)
 }
+
+// TestExecuteConvertedModeStreamingBufferedAndCollisionGuard runs
+// ModeConvertedResponse across Anthropic Messages, OpenAI Responses, and OpenAI
+// Chat Completions in streaming and buffered modes, then checks colliding usage
+// rejection. Executor must record UpstreamResponseModel, retain sparse usage
+// across read failures, and reject colliding usageMetadata keys via wirejson.
+func TestExecuteConvertedModeStreamingBufferedAndCollisionGuard(t *testing.T) {
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", proto, stream), func(t *testing.T) {
+				reqBytes := buildTestClientRequest(proto, "claude-opus-4-6-thinking", stream)
+				ex := newTestAntigravityExchange(t, proto, reqBytes, "claude-opus-4-6-thinking", true, nil)
+
+				sseBody := "data: {\"responseId\":\"exec_conv_1\",\"modelVersion\":\"claude-opus-4-6-runtime\",\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"converted ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"cachedContentTokenCount\":4,\"candidatesTokenCount\":6,\"thoughtsTokenCount\":2}}}\n\n"
+				var closes, releases atomic.Int32
+				sink := &convertedTestSink{}
+				target := &Target{
+					ProviderID: 21,
+					Model:      "claude-opus-4-6-thinking",
+					Mode:       ModeConvertedResponse,
+					Converted:  ConvertedOptions{Exchange: ex},
+					Enter:      func() (func(), error) { return func() { releases.Add(1) }, nil },
+					Exchange: func(context.Context) (*http.Response, error) {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"X-Request-Id": []string{"exec-conv-req"}},
+							Body:       &executionBody{ReadCloser: io.NopCloser(strings.NewReader(sseBody)), closes: &closes},
+						}, nil
+					},
+				}
+
+				result, err := (Executor{}).Execute(
+					t.Context(),
+					upstream.AttemptInput{
+						Protocol:      proto,
+						ResponseModel: "claude-opus-4-6-thinking",
+						Stream:        stream,
+						Target:        target,
+					},
+					sink,
+				)
+				require.NoError(t, err)
+				require.Contains(t, sink.body.String(), "converted ok")
+				require.Equal(t, "exec-conv-req", result.RequestID)
+				require.Equal(t, "claude-opus-4-6-runtime", result.UpstreamResponseModel)
+				require.Equal(t, 10, result.Usage.InputTokens)
+				require.Equal(t, 4, result.Usage.CacheReadInputTokens)
+				require.Equal(t, 8, result.Usage.OutputTokens)
+				require.True(t, result.HasUsage)
+				require.True(t, result.Served)
+				require.EqualValues(t, 1, closes.Load())
+				require.EqualValues(t, 1, releases.Load())
+			})
+		}
+	}
+
+	t.Run("colliding_usage_never_marks_has_usage", func(t *testing.T) {
+		reqBytes := buildTestClientRequest(protocol.ProtocolOpenAIResponses, "gemini-3.1-pro-high", true)
+		ex := newTestAntigravityExchange(t, protocol.ProtocolOpenAIResponses, reqBytes, "gemini-3.1-pro-high", false, nil)
+		colliding := "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x\"}]}}],\"usageMetadata\":{\"promptTokenCount\":1,\"promptTokenCount\":99}}}\n\n"
+		target := &Target{
+			Mode:      ModeConvertedResponse,
+			Converted: ConvertedOptions{Exchange: ex},
+			Exchange: func(context.Context) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(colliding)),
+				}, nil
+			},
+		}
+		res, err := (Executor{}).Execute(
+			t.Context(),
+			upstream.AttemptInput{
+				Protocol:      protocol.ProtocolOpenAIResponses,
+				ResponseModel: "gemini-3.1-pro-high",
+				Stream:        true,
+				Target:        target,
+			},
+			&convertedTestSink{},
+		)
+		require.Error(t, err)
+		require.False(t, res.HasUsage)
+		require.Zero(t, res.Usage.InputTokens)
+	})
+}

@@ -764,3 +764,110 @@ func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
 		require.Equal(t, "skip_thought_signature_validator", docCleared.Contents[1].Parts[1].ThoughtSignature)
 	})
 }
+
+// TestExchange_ReencodeUpstreamPreservesOriginalExchangeState verifies that
+// ReencodeUpstream unpacks carriers and lowers tools on a detached request copy
+// for retry encoding. Cached UpstreamRequest bytes, lowered ToolMap entries,
+// and recorded Losses on the original Exchange must remain untouched for
+// subsequent response restoration and carrier sealing.
+func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
+	carrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAntigravityClaude,
+		Data:   "sig_claude_orig",
+		Text:   "unpacked reasoning text",
+	})
+	require.NoError(t, err)
+
+	clientBody := []byte(`{
+		"model":"gpt-5",
+		"stream":false,
+		"reasoning":{"effort":"high"},
+		"tools":[{"type":"custom","name":"apply_patch","description":"Apply patch"}],
+		"input":[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix bug"}]},
+			{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"` + carrier + `"},
+			{"type":"custom_tool_call","call_id":"call_patch_1","name":"apply_patch","input":"*** Begin Patch"},
+			{"type":"custom_tool_call_output","call_id":"call_patch_1","output":"ok"}
+		]
+	}`)
+
+	ex, err := NewExchange(clientBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect: Dialect{
+				Name:          "antigravity",
+				ReplayScheme:  ir.SchemeAntigravityClaude,
+				SchemaDialect: SchemaAntigravity,
+				Reasoning: ReasoningCapabilities{
+					ForceBudget: true,
+				},
+			},
+		},
+		ClientModel: "gpt-5",
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+
+	origBytes, err := ex.UpstreamRequest()
+	require.NoError(t, err)
+	origLosses := ex.Losses()
+	origToolMap := ex.ToolMap()
+	require.NotNil(t, origToolMap)
+	require.Contains(t, string(origBytes), `"thought":true`)
+	require.Contains(t, string(origBytes), `"thoughtSignature":"sig_claude_orig"`)
+
+	// Unchanged callback short-circuits without encoding.
+	noopBytes, changed, err := ex.ReencodeUpstream(func(_ *ir.Request, _ *Dialect) (bool, error) {
+		return false, nil
+	})
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Nil(t, noopBytes)
+
+	// Stripping reasoning on the detached copy unpacks trc1 text into PartText and
+	// omits thinkingConfig without altering ex's cached UpstreamRequest or ToolMap.
+	reencoded, changed, err := ex.ReencodeUpstream(func(req *ir.Request, _ *Dialect) (bool, error) {
+		req.Reasoning = nil
+		for m := range req.Messages {
+			for p := range req.Messages[m].Parts {
+				part := &req.Messages[m].Parts[p]
+				if part.Kind == ir.PartReasoning && part.Reasoning != nil {
+					*part = ir.Part{Kind: ir.PartText, Text: part.Reasoning.Segments[0]}
+				}
+			}
+		}
+		return true, nil
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Contains(t, string(reencoded), `"text":"unpacked reasoning text"`)
+	require.NotContains(t, string(reencoded), `"thought":true`)
+	require.NotContains(t, string(reencoded), `"thinkingConfig"`)
+
+	afterBytes, err := ex.UpstreamRequest()
+	require.NoError(t, err)
+	require.Equal(t, origBytes, afterBytes)
+	require.Equal(t, origLosses, ex.Losses())
+
+	// Verify response conversion on ex still restores lowered custom tool calls and
+	// seals antigravity_claude carriers after ReencodeUpstream ran.
+	geminiReply := []byte(`{
+		"responseId":"resp_after_retry",
+		"modelVersion":"claude-opus-4-6-thinking",
+		"candidates":[{
+			"index":0,
+			"content":{"role":"model","parts":[
+				{"text":"new claude thought","thought":true,"thoughtSignature":"sig_new_turn"},
+				{"functionCall":{"id":"call_patch_2","name":"apply_patch","args":{"input":"*** End Patch"}}}
+			]},
+			"finishReason":"STOP"
+		}],
+		"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":5,"thoughtsTokenCount":3,"totalTokenCount":28}
+	}`)
+	clientJSON, err := ex.Response(geminiReply)
+	require.NoError(t, err)
+	require.Contains(t, string(clientJSON), `"type":"custom_tool_call"`)
+	require.Contains(t, string(clientJSON), `"input":"*** End Patch"`)
+	require.Contains(t, string(clientJSON), `trc1:antigravity_claude:`)
+}

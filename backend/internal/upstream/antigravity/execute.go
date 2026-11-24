@@ -40,6 +40,7 @@ const (
 	ModeGeminiResponse                        // Gemini response forwarding mode
 	ModeChatResponse                          // Chat Completions compatibility mode
 	ModeResponsesResponse                     // Responses API compatibility mode
+	ModeConvertedResponse                     // protocol/convert IR response mode
 )
 
 // ResponseMode selects the client response representation used by an
@@ -76,6 +77,9 @@ type Target struct {
 	// Response supplies adapter callbacks and limits copied for the attempt;
 	// ObserveRaw is chained with executor model and usage observation.
 	Response ResponseOptions
+	// Converted supplies protocol/convert exchange and error callbacks when Mode
+	// is ModeConvertedResponse; legacy response modes ignore this value.
+	Converted ConvertedOptions
 	// Enter optionally registers lifecycle ownership and returns a nonnil release
 	// callback on success, held until the final response body closes.
 	Enter func() (func(), error)
@@ -179,43 +183,76 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 	var modelObserver protocol.ResponseModelObserver
 	defer func() { result.UpstreamResponseModel = modelObserver.Model() }()
 	priorRaw := options.ObserveRaw
-	// Accumulate only present nonnull Gemini usage fields across raw payloads so
-	// sparse later updates can retain earlier token observations during read failure.
-	observedUsage := make(map[string]json.RawMessage)
-	options.ObserveRaw = func(raw []byte) {
-		if priorRaw != nil {
-			priorRaw(raw)
-		}
-		data := strings.TrimSpace(string(raw))
-		if after, ok0 := strings.CutPrefix(data, "data:"); ok0 {
-			data = strings.TrimSpace(after)
-		}
-		body, _ := (&ResponseAdapter{}).UnwrapV1InternalResponse([]byte(data))
-		modelObserver.ObserveGemini(body)
-		observed := geminiwire.ObservePayload(body)
-		hasUsage, served := observed.HasUsage, observed.Semantic
-		if hasUsage {
-			for _, field := range []string{"promptTokenCount", "candidatesTokenCount", "cachedContentTokenCount", "thoughtsTokenCount", "totalTokenCount", "candidatesTokensDetails"} {
-				value := gjson.GetBytes(body, "usageMetadata."+field)
-				if value.Exists() && value.Type != gjson.Null {
-					observedUsage[field] = json.RawMessage(value.Raw)
+	var output *upstream.OutputContext
+	if target.Mode == ModeConvertedResponse {
+		// Guard converted raw usage accumulation with wirejson and lossless jsontext
+		// unwrapping while deferring OutputContext header initialization until first
+		// payload delivery so waiting keepalive heartbeats remain active.
+		var rawUsage antigravityRawUsageAccumulator
+		options.ObserveRaw = func(raw []byte) {
+			if priorRaw != nil {
+				priorRaw(raw)
+			}
+			data := strings.TrimSpace(string(raw))
+			if after, ok0 := strings.CutPrefix(data, "data:"); ok0 {
+				data = strings.TrimSpace(after)
+			}
+			body, unwrapErr := unwrapV1InternalConvertedPayload([]byte(data))
+			if unwrapErr != nil {
+				return
+			}
+			modelObserver.ObserveGemini(body)
+			observed := geminiwire.ObservePayload(body)
+			if observed.HasUsage {
+				if usage, okUsage := rawUsage.observe(body); okUsage {
+					if usage != nil {
+						result.Usage = *usage
+					}
+					result.HasUsage = true
 				}
 			}
-			// Project accumulated fields together because raw chunks may expose only
-			// part of usage; later null or missing fields do not erase prior data. A
-			// discarded encoding error leaves counters unchanged, while usage presence
-			// still accumulates from the raw observation.
-			payload, _ := json.Marshal(map[string]any{"usageMetadata": observedUsage})
-			if usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(payload)); usage != nil {
-				result.Usage = *usage
-			}
+			result.Served = result.Served || observed.Semantic
 		}
-		result.HasUsage = result.HasUsage || hasUsage
-		result.Served = result.Served || served
-	}
-	output := upstream.NewOutputContext(&observedSink{OutputSink: sink, nonStream: !input.Stream, validatedGemini: target.Mode == ModeGeminiResponse})
-	if result.RequestID != "" {
-		output.Header("x-request-id", result.RequestID)
+		output = upstream.NewDeferredOutputContext(sink)
+	} else {
+		// Accumulate only present nonnull Gemini usage fields across raw payloads so
+		// sparse later updates can retain earlier token observations during read failure.
+		observedUsage := make(map[string]json.RawMessage)
+		options.ObserveRaw = func(raw []byte) {
+			if priorRaw != nil {
+				priorRaw(raw)
+			}
+			data := strings.TrimSpace(string(raw))
+			if after, ok0 := strings.CutPrefix(data, "data:"); ok0 {
+				data = strings.TrimSpace(after)
+			}
+			body, _ := (&ResponseAdapter{}).UnwrapV1InternalResponse([]byte(data))
+			modelObserver.ObserveGemini(body)
+			observed := geminiwire.ObservePayload(body)
+			hasUsage, served := observed.HasUsage, observed.Semantic
+			if hasUsage {
+				for _, field := range []string{"promptTokenCount", "candidatesTokenCount", "cachedContentTokenCount", "thoughtsTokenCount", "totalTokenCount", "candidatesTokensDetails"} {
+					value := gjson.GetBytes(body, "usageMetadata."+field)
+					if value.Exists() && value.Type != gjson.Null {
+						observedUsage[field] = json.RawMessage(value.Raw)
+					}
+				}
+				// Project accumulated fields together because raw chunks may expose only
+				// part of usage; later null or missing fields do not erase prior data. A
+				// discarded encoding error leaves counters unchanged, while usage presence
+				// still accumulates from the raw observation.
+				payload, _ := json.Marshal(map[string]any{"usageMetadata": observedUsage})
+				if usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(payload)); usage != nil {
+					result.Usage = *usage
+				}
+			}
+			result.HasUsage = result.HasUsage || hasUsage
+			result.Served = result.Served || served
+		}
+		output = upstream.NewOutputContext(&observedSink{OutputSink: sink, nonStream: !input.Stream, validatedGemini: target.Mode == ModeGeminiResponse})
+		if result.RequestID != "" {
+			output.Header("x-request-id", result.RequestID)
+		}
 	}
 	adapter := &ResponseAdapter{Options: options}
 	var stream *StreamResult
@@ -244,6 +281,16 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		} else {
 			stream, err = adapter.HandleResponsesNonStreamingFromAntigravity(output, resp, started, input.ResponseModel, target.ClientTools)
 		}
+	case ModeConvertedResponse:
+		conv := target.Converted
+		if conv.RequestID == "" {
+			conv.RequestID = result.RequestID
+		}
+		if input.Stream {
+			stream, err = adapter.ReadConvertedStreaming(output, resp, conv)
+		} else {
+			stream, err = adapter.ReadConvertedBuffered(output, resp, conv)
+		}
 	default:
 		return result, errors.New("unsupported antigravity response mode")
 	}
@@ -254,7 +301,9 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 			result.Usage = *stream.Usage
 		}
 
-		result.ClientDisconnect = stream.ClientDisconnect
+		result.ClientDisconnect = stream.ClientDisconnect || (target.Mode == ModeConvertedResponse && output.Err() != nil)
+	} else if target.Mode == ModeConvertedResponse {
+		result.ClientDisconnect = output.Err() != nil
 	}
 	if err != nil && target.OutputError != nil {
 		target.OutputError(err)

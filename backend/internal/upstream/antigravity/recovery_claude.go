@@ -11,7 +11,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // recovery_claude.go retries rejected Claude requests with staged signature
@@ -86,6 +88,54 @@ type ClaudeRecoveryOptions struct {
 	TruncateForLog func([]byte, int) string
 	// TruncateString bounds captured signature-retry detail when body logging is
 	// enabled, using the byte limit returned by LogConfig.
+	TruncateString func(string, int) string
+}
+
+// ClaudeIRRecoveryInput supplies the attempt Exchange, routing identity, and
+// wire preparation inputs for IR-backed Claude signature and budget recovery.
+type ClaudeIRRecoveryInput struct {
+	ProviderID int64 // selected recovery provider identifier
+	// ProviderName labels diagnostics; Prefix labels gateway logs; ProjectID
+	// supplies v1internal project routing; Model selects the mapped Claude model.
+	ProviderName, Prefix, ProjectID, Model string
+	// IdentityPatchPrompt supplies the operator identity_patch_prompt override
+	// passed to InjectIdentityPatchToGeminiRequestWithPrompt; empty uses default.
+	IdentityPatchPrompt string
+	// Exchange holds the original per-attempt converter whose cached ToolMap and
+	// Dialect remain untouched for response tool restoration and carrier sealing.
+	Exchange *convert.Exchange
+	// InitialGeminiBody optionally supplies the initial unpatched Gemini request
+	// bytes from Exchange.UpstreamRequest so unchanged stages skip duplicate sends.
+	InitialGeminiBody []byte
+}
+
+// ClaudeIRRecoveryOptions supplies recovery predicates, retry dispatch, budget
+// rectification bounds, and diagnostic callbacks for RecoverClaudeIR.
+type ClaudeIRRecoveryOptions struct {
+	// Retry dispatches a rebuilt v1internal request body and returns an open
+	// response on nil error; failed responses are captured and closed by recovery.
+	Retry func([]byte) (*http.Response, error)
+	// SignatureEnabled gates staged signature degradation; BudgetEnabled gates
+	// non-adaptive thinking budget rectification. Nil callbacks disable that stage.
+	SignatureEnabled, BudgetEnabled func(context.Context) bool
+	// LogConfig reports whether diagnostic error-body logging is enabled alongside
+	// its UTF-8 byte cap for signature retry observations.
+	LogConfig func() (bool, int)
+	// ErrorDetail formats bounded diagnostic body text when body logging is active.
+	ErrorDetail func([]byte) string
+	// ReadErrorBody captures error bytes from an unsuccessful HTTP response.
+	ReadErrorBody func(*http.Response) []byte
+	// Observe records synchronous RetryObservation events for Ops diagnostics.
+	Observe func(RetryObservation)
+	// IsBudgetConstraint reports whether extracted upstream error wording matches
+	// an eligible thinking budget constraint failure.
+	IsBudgetConstraint func(string) bool
+	// BudgetTokens supplies the replacement thinking budget; MinMaxTokens sets the
+	// output threshold below which MaxTokens replaces the request output cap.
+	BudgetTokens, MinMaxTokens, MaxTokens int
+	// TruncateForLog formats bounded HTTP 429 retry error bodies for log lines.
+	TruncateForLog func([]byte, int) string
+	// TruncateString bounds UTF-8 detail text under LogConfig's byte limit.
 	TruncateString func(string, int) string
 }
 
@@ -318,4 +368,504 @@ func RecoverClaude(ctx context.Context, input ClaudeRecoveryInput, resp *http.Re
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 	}
 	return resp
+}
+
+// RecoverClaudeIR retries rejected Antigravity Claude exchanges behind
+// UseIRConversion by re-encoding detached IR clones through input.Exchange,
+// InjectIdentityPatchToGeminiRequestWithPrompt, CleanGeminiRequest, and
+// WrapV1InternalRequest. Successful replacement responses return with their
+// body open while input.Exchange retains its original ToolMap and ReplayScheme
+// for downstream response conversion and CallMemory sealing.
+//
+// Signature-related HTTP 400 responses try thinking-only degradation before
+// thinking-and-tool text degradation, stopping early if a retry leaves
+// signature classification so subsequent non-signature HTTP 400 budget
+// constraint checks can inspect the latest failure. Budget rectification skips
+// adaptive thinking requests and raises undersized output limits to MaxTokens.
+func RecoverClaudeIR(
+	ctx context.Context,
+	input ClaudeIRRecoveryInput,
+	resp *http.Response,
+	options ClaudeIRRecoveryOptions,
+) *http.Response {
+	if resp == nil || resp.StatusCode < http.StatusBadRequest || input.Exchange == nil {
+		return resp
+	}
+	var respBody []byte
+	if options.ReadErrorBody != nil {
+		respBody = options.ReadErrorBody(resp)
+	} else if resp.Body != nil {
+		respBody, _ = io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	}
+	if resp.Body != nil {
+		// Close the consumed network body immediately before reconstructing an
+		// in-memory reader so replaced failure responses never leak connections.
+		_ = resp.Body.Close()
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(respBody))
+
+	// Select staged IR degradation on signature-related HTTP 400 responses while
+	// keeping unrelated bad requests untouched for budget or terminal handling.
+	if resp.StatusCode == http.StatusBadRequest &&
+		isClaudeRecoverySignatureError(respBody) &&
+		options.SignatureEnabled != nil &&
+		options.SignatureEnabled(ctx) {
+		upstreamMsg := logredact.SanitizeUpstreamQueries(extractClaudeRecoveryErrorMessage(respBody))
+		var logBody bool
+		var maxBytes int
+		if options.LogConfig != nil {
+			logBody, maxBytes = options.LogConfig()
+		}
+		upstreamDetail := ""
+		if options.ErrorDetail != nil {
+			upstreamDetail = options.ErrorDetail(respBody)
+		}
+		if options.Observe != nil {
+			options.Observe(RetryObservation{
+				ProviderID:         input.ProviderID,
+				ProviderName:       input.ProviderName,
+				UpstreamStatusCode: resp.StatusCode,
+				UpstreamRequestID:  resp.Header.Get("x-request-id"),
+				Kind:               "signature_error",
+				Message:            upstreamMsg,
+				Detail:             upstreamDetail,
+			})
+		}
+
+		// Try thinking-only removal ahead of tool-block downgrading so structured
+		// functionCall and functionResponse turns survive whenever possible.
+		stages := []struct {
+			name   string                                            // diagnostic recovery stage label
+			mutate func(*ir.Request, *convert.Dialect) (bool, error) // detached IR mutation stage
+		}{
+			{name: "thinking-only", mutate: stripIRThinkingForClaudeRecovery},
+			{name: "thinking+tools", mutate: stripIRThinkingAndToolsForClaudeRecovery},
+		}
+
+		lastGeminiBody := input.InitialGeminiBody
+		for _, stage := range stages {
+			reencodedGemini, changed, txErr := input.Exchange.ReencodeUpstream(stage.mutate)
+			if txErr != nil || !changed || (len(lastGeminiBody) > 0 && bytes.Equal(reencodedGemini, lastGeminiBody)) {
+				continue
+			}
+			lastGeminiBody = reencodedGemini
+
+			wrappedRetryBody, wrapErr := wrapClaudeRecoveryGeminiBody(
+				input.ProjectID,
+				input.Model,
+				input.IdentityPatchPrompt,
+				reencodedGemini,
+			)
+			if wrapErr != nil || options.Retry == nil {
+				continue
+			}
+
+			logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: detected signature-related 400, retrying once (%s)", input.ProviderID, stage.name)
+
+			retryResp, retryErr := options.Retry(wrappedRetryBody)
+			if retryErr != nil {
+				if options.Observe != nil {
+					options.Observe(RetryObservation{
+						ProviderID:         input.ProviderID,
+						ProviderName:       input.ProviderName,
+						UpstreamStatusCode: 0,
+						Kind:               "signature_retry_request_error",
+						Message:            logredact.SanitizeUpstreamQueries(retryErr.Error()),
+					})
+				}
+				logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: signature retry request failed (%s): %v", input.ProviderID, stage.name, retryErr)
+				continue
+			}
+
+			if retryResp.StatusCode < http.StatusBadRequest {
+				_ = resp.Body.Close()
+				return retryResp
+			}
+
+			// Bound failed signature-retry body reads to eight KiB and close the
+			// retry network stream before rebuilding an in-memory failure response.
+			retryBody, _ := io.ReadAll(io.LimitReader(retryResp.Body, 8<<10))
+			_ = retryResp.Body.Close()
+			if retryResp.StatusCode == http.StatusTooManyRequests && options.TruncateForLog != nil {
+				retryBaseURL := ""
+				if retryResp.Request != nil && retryResp.Request.URL != nil {
+					retryBaseURL = retryResp.Request.URL.Scheme + "://" + retryResp.Request.URL.Host
+				}
+				logger.LegacyPrintf("service.antigravity_gateway", "%s status=429 rate_limited base_url=%s retry_stage=%s body=%s", input.Prefix, retryBaseURL, stage.name, options.TruncateForLog(retryBody, 200))
+			}
+
+			kind := "signature_retry"
+			if strings.TrimSpace(stage.name) != "" {
+				kind = "signature_retry_" + strings.ReplaceAll(stage.name, "+", "_")
+			}
+			retryUpstreamMsg := logredact.SanitizeUpstreamQueries(extractClaudeRecoveryErrorMessage(retryBody))
+			retryUpstreamDetail := ""
+			if logBody && options.TruncateString != nil {
+				retryUpstreamDetail = options.TruncateString(string(retryBody), maxBytes)
+			}
+			if options.Observe != nil {
+				options.Observe(RetryObservation{
+					ProviderID:         input.ProviderID,
+					ProviderName:       input.ProviderName,
+					UpstreamStatusCode: retryResp.StatusCode,
+					UpstreamRequestID:  retryResp.Header.Get("x-request-id"),
+					Kind:               kind,
+					Message:            retryUpstreamMsg,
+					Detail:             retryUpstreamDetail,
+				})
+			}
+
+			_ = resp.Body.Close()
+			respBody = retryBody
+			resp = &http.Response{
+				StatusCode: retryResp.StatusCode,
+				Header:     retryResp.Header.Clone(),
+				Body:       io.NopCloser(bytes.NewReader(retryBody)),
+			}
+
+			// Stop degrading history once the retry leaves signature classification so
+			// budget rectification below can inspect a newly surfaced constraint 400.
+			if retryResp.StatusCode != http.StatusBadRequest || !isClaudeRecoverySignatureError(retryBody) {
+				break
+			}
+		}
+	}
+
+	// Evaluate non-adaptive thinking budget rectification on non-signature HTTP 400
+	// responses, including constraint errors surfaced after signature recovery.
+	if resp.StatusCode == http.StatusBadRequest && respBody != nil && !isClaudeRecoverySignatureError(respBody) {
+		errMsg := extractClaudeRecoveryErrorMessage(respBody)
+		if options.IsBudgetConstraint != nil &&
+			options.IsBudgetConstraint(errMsg) &&
+			options.BudgetEnabled != nil &&
+			options.BudgetEnabled(ctx) {
+			detail := ""
+			if options.ErrorDetail != nil {
+				detail = options.ErrorDetail(respBody)
+			}
+			if options.Observe != nil {
+				options.Observe(RetryObservation{
+					ProviderID:         input.ProviderID,
+					ProviderName:       input.ProviderName,
+					UpstreamStatusCode: resp.StatusCode,
+					UpstreamRequestID:  resp.Header.Get("x-request-id"),
+					Kind:               "budget_constraint_error",
+					Message:            errMsg,
+					Detail:             detail,
+				})
+			}
+
+			reencodedBudget, changed, txErr := input.Exchange.ReencodeUpstream(func(req *ir.Request, dialect *convert.Dialect) (bool, error) {
+				return applyIRBudgetRectification(req, dialect, options.BudgetTokens, options.MinMaxTokens, options.MaxTokens), nil
+			})
+			if txErr == nil && changed && options.Retry != nil {
+				wrappedBudget, wrapErr := wrapClaudeRecoveryGeminiBody(
+					input.ProjectID,
+					input.Model,
+					input.IdentityPatchPrompt,
+					reencodedBudget,
+				)
+				if wrapErr == nil {
+					logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: detected budget_tokens constraint error, retrying with rectified budget (budget_tokens=%d, max_tokens=%d)", input.ProviderID, options.BudgetTokens, options.MaxTokens)
+					retryResp, retryErr := options.Retry(wrappedBudget)
+					if retryErr == nil {
+						if retryResp.StatusCode < http.StatusBadRequest {
+							_ = resp.Body.Close()
+							return retryResp
+						}
+						var retryBody []byte
+						if options.ReadErrorBody != nil {
+							retryBody = options.ReadErrorBody(retryResp)
+						} else if retryResp.Body != nil {
+							retryBody, _ = io.ReadAll(io.LimitReader(retryResp.Body, 8<<10))
+						}
+						_ = retryResp.Body.Close()
+						_ = resp.Body.Close()
+						respBody = retryBody
+						resp = &http.Response{
+							StatusCode: retryResp.StatusCode,
+							Header:     retryResp.Header.Clone(),
+							Body:       io.NopCloser(bytes.NewReader(retryBody)),
+						}
+					} else {
+						logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: budget rectifier retry failed: %v", input.ProviderID, retryErr)
+					}
+				}
+			}
+		}
+	}
+
+	if resp.StatusCode >= http.StatusBadRequest {
+		resp.Body = io.NopCloser(bytes.NewReader(respBody))
+	}
+	return resp
+}
+
+// stripIRThinkingForClaudeRecovery disables top-level reasoning, clears any
+// tool-call replay tokens, converts readable historical reasoning segments to
+// plain text parts, and removes redacted reasoning parts. Messages emptied by
+// reasoning removal receive a "(content removed)" placeholder part.
+func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect) (bool, error) {
+	if req == nil {
+		return false, nil
+	}
+	changed := false
+	if req.Reasoning != nil {
+		req.Reasoning = nil
+		changed = true
+	}
+
+	for m := range req.Messages {
+		msg := &req.Messages[m]
+		if len(msg.Parts) == 0 {
+			continue
+		}
+		filtered := make([]ir.Part, 0, len(msg.Parts))
+		modifiedMsg := false
+		for _, part := range msg.Parts {
+			switch part.Kind {
+			case ir.PartReasoning:
+				modifiedMsg = true
+				if part.Reasoning != nil && !part.Reasoning.Redacted {
+					if text := strings.Join(part.Reasoning.Segments, ""); text != "" {
+						filtered = append(filtered, ir.Part{
+							Kind: ir.PartText,
+							Text: text,
+						})
+					}
+				}
+			case ir.PartToolCall:
+				if part.Call != nil && part.Call.Token != nil {
+					callCopy := *part.Call
+					callCopy.Token = nil
+					part.Call = &callCopy
+					changed = true
+				}
+				filtered = append(filtered, part)
+			default:
+				filtered = append(filtered, part)
+			}
+		}
+		if !modifiedMsg {
+			continue
+		}
+		if len(filtered) == 0 {
+			// Supply non-empty placeholder text when every block in the turn was
+			// removed so Gemini contents legalization retains turn structure.
+			filtered = append(filtered, ir.Part{
+				Kind: ir.PartText,
+				Text: "(content removed)",
+			})
+		}
+		msg.Parts = filtered
+		changed = true
+	}
+	return changed, nil
+}
+
+// stripIRThinkingAndToolsForClaudeRecovery disables top-level reasoning and
+// downgrades historical reasoning, tool calls, and tool results into readable
+// text parts for the second Claude signature recovery stage. Dedicated RoleTool
+// messages convert to RoleUser while retaining embedded media attachments.
+func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialect) (bool, error) {
+	if req == nil {
+		return false, nil
+	}
+	changed := false
+	if req.Reasoning != nil {
+		req.Reasoning = nil
+		changed = true
+	}
+
+	for m := range req.Messages {
+		msg := &req.Messages[m]
+		if len(msg.Parts) == 0 {
+			continue
+		}
+		filtered := make([]ir.Part, 0, len(msg.Parts))
+		modifiedMsg := false
+		for _, part := range msg.Parts {
+			switch part.Kind {
+			case ir.PartReasoning:
+				modifiedMsg = true
+				if part.Reasoning != nil && !part.Reasoning.Redacted {
+					if text := strings.Join(part.Reasoning.Segments, ""); text != "" {
+						filtered = append(filtered, ir.Part{
+							Kind: ir.PartText,
+							Text: text,
+						})
+					}
+				}
+			case ir.PartToolCall:
+				if part.Call == nil {
+					continue
+				}
+				modifiedMsg = true
+				filtered = append(filtered, ir.Part{
+					Kind: ir.PartText,
+					Text: formatDowngradedIRToolCall(part.Call),
+				})
+			case ir.PartToolResult:
+				if part.Result == nil {
+					continue
+				}
+				modifiedMsg = true
+				filtered = append(filtered, formatDowngradedIRToolResultParts(part.Result)...)
+			default:
+				filtered = append(filtered, part)
+			}
+		}
+		if !modifiedMsg {
+			continue
+		}
+		if msg.Role == ir.RoleTool {
+			// Switch downgraded RoleTool turns to RoleUser because IR RoleTool
+			// messages only carry structured PartToolResult entries.
+			msg.Role = ir.RoleUser
+		}
+		if len(filtered) == 0 {
+			// Insert placeholder text when removing redacted reasoning empties the turn
+			// so Gemini contents legalization preserves turn alternation.
+			filtered = append(filtered, ir.Part{
+				Kind: ir.PartText,
+				Text: "(content removed)",
+			})
+		}
+		msg.Parts = filtered
+		changed = true
+	}
+	return changed, nil
+}
+
+// formatDowngradedIRToolCall renders a structured IR ToolCall into the readable
+// "(tool_use)" text format used by stage-two Claude signature recovery.
+func formatDowngradedIRToolCall(call *ir.ToolCall) string {
+	text := "(tool_use)"
+	if call.Tool.Name != "" {
+		text += " name=" + call.Tool.Name
+	}
+	if call.CallID != "" {
+		text += " id=" + call.CallID
+	}
+	args := strings.TrimSpace(call.Arguments)
+	if args != "" && args != "null" {
+		text += " input=" + args
+	}
+	return text
+}
+
+// formatDowngradedIRToolResultParts renders an IR ToolResult into a readable
+// "(tool_result)" text part followed by any preserved media attachments.
+func formatDowngradedIRToolResultParts(res *ir.ToolResult) []ir.Part {
+	header := "(tool_result)"
+	if res.CallID != "" {
+		header += " tool_use_id=" + res.CallID
+	}
+	if res.IsError {
+		header += " is_error=true"
+	}
+
+	var textLines []string
+	var mediaParts []ir.Part
+	for _, sub := range res.Content {
+		switch sub.Kind {
+		case ir.PartText:
+			if sub.Text != "" {
+				textLines = append(textLines, sub.Text)
+			}
+		case ir.PartMedia:
+			mediaParts = append(mediaParts, sub)
+		}
+	}
+	if len(textLines) > 0 {
+		header += "\n" + strings.Join(textLines, "\n")
+	}
+
+	out := make([]ir.Part, 0, 1+len(mediaParts))
+	out = append(out, ir.Part{
+		Kind: ir.PartText,
+		Text: header,
+	})
+	out = append(out, mediaParts...)
+	return out
+}
+
+// applyIRBudgetRectification configures non-adaptive enabled thinking with
+// budgetTokens on req and dialect while raising maxOutputTokens below
+// minMaxTokens to maxTokens. Adaptive thinking requests return false unchanged.
+func applyIRBudgetRectification(
+	req *ir.Request,
+	dialect *convert.Dialect,
+	budgetTokens, minMaxTokens, maxTokens int,
+) bool {
+	if req == nil || dialect == nil || budgetTokens <= 0 {
+		return false
+	}
+	// Skip explicit budget rectification when the inbound request requested
+	// adaptive thinking, whose budget follows model-rule adaptive defaults.
+	if req.Reasoning != nil && req.Reasoning.Mode == "adaptive" {
+		return false
+	}
+
+	b := int64(budgetTokens)
+	req.Reasoning = &ir.ReasoningConfig{
+		Mode:         "enabled",
+		BudgetTokens: &b,
+	}
+	dialect.Reasoning.ForceBudget = true
+	dialect.Reasoning.Budget = true
+	dialect.Reasoning.BudgetMin = 0
+	dialect.Reasoning.BudgetMax = 0
+	dialect.Reasoning.Supported = nil
+
+	if maxTokens > 0 && (req.MaxOutputTokens == nil || *req.MaxOutputTokens < int64(minMaxTokens)) {
+		m := int64(maxTokens)
+		req.MaxOutputTokens = &m
+	}
+	return true
+}
+
+// wrapClaudeRecoveryGeminiBody runs InjectIdentityPatchToGeminiRequestWithPrompt,
+// best-effort CleanGeminiRequest, and WrapV1InternalRequest around reencodedGemini.
+func wrapClaudeRecoveryGeminiBody(
+	projectID, mappedModel, identityPatchPrompt string,
+	reencodedGemini []byte,
+) ([]byte, error) {
+	patched, err := InjectIdentityPatchToGeminiRequestWithPrompt(reencodedGemini, identityPatchPrompt)
+	if err != nil {
+		return nil, err
+	}
+	// Accept wire schema cleanup when it succeeds while retaining already-cleaned
+	// codec/generatecontent schemas if CleanGeminiRequest reports an error.
+	if cleaned, cleanErr := CleanGeminiRequest(patched); cleanErr == nil {
+		patched = cleaned
+	}
+	return WrapV1InternalRequest(projectID, mappedModel, patched)
+}
+
+// isClaudeRecoverySignatureError checks both raw and v1internal-unwrapped error
+// payloads for signature or expected-thinking wording.
+func isClaudeRecoverySignatureError(respBody []byte) bool {
+	if IsSignatureRelatedError(respBody) {
+		return true
+	}
+	if unwrapped, err := unwrapV1InternalConvertedPayload(respBody); err == nil && len(unwrapped) > 0 {
+		return IsSignatureRelatedError(unwrapped)
+	}
+	return false
+}
+
+// extractClaudeRecoveryErrorMessage extracts trimmed Google platform error text
+// from respBody, falling back to an unwrapped v1internal response object when
+// the outer wrapper carries the error nested under "response". Bodies without
+// an extractable platform error message return an empty string.
+func extractClaudeRecoveryErrorMessage(respBody []byte) string {
+	msg := strings.TrimSpace(googlewire.ExtractPlatformMessage(respBody))
+	if msg != "" {
+		return msg
+	}
+	if unwrapped, err := unwrapV1InternalConvertedPayload(respBody); err == nil && len(unwrapped) > 0 {
+		return strings.TrimSpace(googlewire.ExtractPlatformMessage(unwrapped))
+	}
+	return ""
 }

@@ -226,8 +226,8 @@ type seededToolReplay struct {
 	Signature  string // raw thoughtSignature (empty for known-unsigned call)
 }
 
-// dualBaselineReport is serialized deterministically into
-// testdata/golden/stage4_dual_baseline_diff.json.
+// dualBaselineReport aggregates six-group dual-baseline corpus comparison
+// statistics for deterministic golden serialization into stage4_dual_baseline_diff.json.
 type dualBaselineReport struct {
 	Stage      string                      `json:"stage"`      // stage identifier
 	Summary    dualBaselineSummary         `json:"summary"`    // aggregate counts across all 6 groups
@@ -251,7 +251,8 @@ type dualBaselineDimensionStat struct {
 	FixturesAffected          int `json:"fixtures_affected"`     // group-fixture pairs hitting this dimension
 }
 
-// dualBaselineGroupReport summarizes one {ClientProtocol x ModelFamily} cell.
+// dualBaselineGroupReport summarizes fixture counts, exact matches, and
+// dimension breakdowns for one client-protocol and model-family group.
 type dualBaselineGroupReport struct {
 	GroupID                  string                           `json:"group_id"`                   // e.g. "messages_claude"
 	ClientProtocol           protocol.ProtocolID              `json:"client_protocol"`            // inbound wire protocol
@@ -1205,30 +1206,28 @@ func verifyAntigravityLawQ4AndPostProcess(
 		require.Equal(t, expectedIdentity, postIR.System[0].Text, "unexpected injected identity text on %s/%s", grp.ID, fx.Name)
 		postIR.System = postIR.System[1:]
 	}
-	if !strings.Contains(fx.Name, "large_int64") {
-		// WrapV1InternalRequest unmarshals through legacy encoding/json interface{},
-		// which rounds >53-bit integers on large_int64.json and alphabetizes JSON
-		// object keys inside direct-object functionResponse.response payloads; all
-		// other post-processed fields must satisfy Law Q4 VerifyEssence with zero diffs.
-		postDiffs, postErr := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(postIR), irLosses)
-		require.NoError(t, postErr, "post-process Law Q4 VerifyEssence error on %s/%s", grp.ID, fx.Name)
-		filteredPostDiffs := postDiffs[:0]
-		for _, d := range postDiffs {
-			if d.Kind == testkit.DiffChanged &&
-				strings.Contains(d.Path, ".result.content[") &&
-				strings.HasSuffix(d.Path, ".text") &&
-				semanticallyEqualJSONEncodedStrings(d.Want, d.Got) {
-				continue
-			}
-			filteredPostDiffs = append(filteredPostDiffs, d)
+	// WrapV1InternalRequest re-serializes through legacy encoding/json any, which
+	// alphabetizes JSON object keys inside direct-object functionResponse.response
+	// payloads while keeping semantic JSON equality; all other post-processed
+	// fields must satisfy Law Q4 VerifyEssence with zero diffs.
+	postDiffs, postErr := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(postIR), irLosses)
+	require.NoError(t, postErr, "post-process Law Q4 VerifyEssence error on %s/%s", grp.ID, fx.Name)
+	filteredPostDiffs := postDiffs[:0]
+	for _, d := range postDiffs {
+		if d.Kind == testkit.DiffChanged &&
+			strings.Contains(d.Path, ".result.content[") &&
+			strings.HasSuffix(d.Path, ".text") &&
+			semanticallyEqualJSONEncodedStrings(d.Want, d.Got) {
+			continue
 		}
-		require.Empty(
-			t,
-			filteredPostDiffs,
-			"post-process Law Q4 Essence mismatch on %s/%s:\n%s",
-			grp.ID, fx.Name, testkit.FormatJSONDiff(filteredPostDiffs),
-		)
+		filteredPostDiffs = append(filteredPostDiffs, d)
 	}
+	require.Empty(
+		t,
+		filteredPostDiffs,
+		"post-process Law Q4 Essence mismatch on %s/%s:\n%s",
+		grp.ID, fx.Name, testkit.FormatJSONDiff(filteredPostDiffs),
+	)
 }
 
 // semanticallyEqualJSONEncodedStrings reports whether wantLit and gotLit are
@@ -2303,7 +2302,8 @@ func isPositiveIntJSON(s string) bool {
 	return true
 }
 
-// isIndexedElementOnlyPath reports whether p equals prefix + "<digits>]".
+// isIndexedElementOnlyPath reports whether p consists solely of prefix
+// followed by decimal digits and a closing bracket.
 func isIndexedElementOnlyPath(p, prefix string) bool {
 	if prefix == "" || !strings.HasPrefix(p, prefix) {
 		return false
