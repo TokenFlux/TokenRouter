@@ -50,14 +50,14 @@ type capturedAntigravityEnvelope struct {
 	Project     string                `json:"project"`     // GCP project identifier
 	RequestID   string                `json:"requestId"`   // generated agent request identifier
 	UserAgent   string                `json:"userAgent"`   // fixed protocol userAgent
-	RequestType string                `json:"requestType"` // v1internal requestType
+	RequestType string                `json:"requestType"` // fixed v1internal requestType value
 	Model       string                `json:"model"`       // mapped upstream model
 	Request     capturedGeminiRequest `json:"request"`     // inner GenerateContent payload
 }
 
 // capturedGeminiRequest decodes top-level Gemini GenerateContent fields for assertions.
 type capturedGeminiRequest struct {
-	SystemInstruction capturedGeminiContent `json:"systemInstruction"` // systemInstruction container
+	SystemInstruction capturedGeminiContent `json:"systemInstruction"` // injected systemInstruction object
 	Contents          []capturedGeminiTurn  `json:"contents"`          // ordered conversation turns
 	Tools             []capturedGeminiTools `json:"tools"`             // tool declaration groups
 	GenerationConfig  jsontext.Value        `json:"generationConfig"`  // raw generationConfig JSON
@@ -72,14 +72,14 @@ type capturedGeminiContent struct {
 // capturedGeminiTurn decodes one role-annotated user or model turn inside Gemini contents.
 type capturedGeminiTurn struct {
 	Role  string               `json:"role"`  // "user" or "model"
-	Parts []capturedGeminiPart `json:"parts"` // turn parts
+	Parts []capturedGeminiPart `json:"parts"` // ordered turn content parts
 }
 
 // capturedGeminiPart decodes text, thought, signature, and tool fields of a Gemini part.
 type capturedGeminiPart struct {
 	Text             string                      `json:"text"`             // text or thought text
-	Thought          bool                        `json:"thought"`          // reasoning indicator
-	ThoughtSignature string                      `json:"thoughtSignature"` // replay signature
+	Thought          bool                        `json:"thought"`          // reasoning thought part indicator
+	ThoughtSignature string                      `json:"thoughtSignature"` // upstream thought replay signature
 	FunctionCall     *capturedGeminiFunctionCall `json:"functionCall"`     // model tool call
 	FunctionResponse *capturedGeminiFuncResp     `json:"functionResponse"` // user tool result
 }
@@ -100,14 +100,27 @@ type capturedGeminiFuncResp struct {
 
 // capturedGeminiTools decodes one Gemini tool entry containing declared function schemas.
 type capturedGeminiTools struct {
-	FunctionDeclarations []capturedGeminiFuncDecl `json:"functionDeclarations"` // declared functions
+	FunctionDeclarations []capturedGeminiFuncDecl `json:"functionDeclarations"` // declared Gemini tool functions
 }
 
 // capturedGeminiFuncDecl decodes the name, description, and cleaned parameter schema of one Gemini function.
 type capturedGeminiFuncDecl struct {
-	Name        string         `json:"name"`        // function name
-	Description string         `json:"description"` // function description
+	Name        string         `json:"name"`        // declared tool function name
+	Description string         `json:"description"` // declared tool function description
 	Parameters  jsontext.Value `json:"parameters"`  // cleaned schema JSON
+}
+
+// capturedResponsesOutputItem decodes one output entry from a buffered OpenAI Responses reply.
+type capturedResponsesOutputItem struct {
+	Type             string `json:"type"`              // Responses output item category
+	CallID           string `json:"call_id"`           // client tool call identifier
+	Name             string `json:"name"`              // invoked tool function name
+	EncryptedContent string `json:"encrypted_content"` // sealed continuity carrier token
+}
+
+// capturedResponsesEnvelope decodes output items from a buffered OpenAI Responses reply.
+type capturedResponsesEnvelope struct {
+	Output []capturedResponsesOutputItem `json:"output"` // ordered Responses output items
 }
 
 // antigravityCustomPromptSettingStub overrides configured gateway and routing
@@ -403,7 +416,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 // 400 or 403 error and return MODEL_CAPABILITY_UNSUPPORTED only when UseIRConversion is enabled.
 func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPenalty(t *testing.T) {
 	cases := []struct {
-		name           string              // subtest name
+		name           string              // table subtest scenario label
 		source         protocol.ProtocolID // inbound client protocol
 		body           []byte              // inbound request payload
 		providerType   string              // provider type override
@@ -799,8 +812,9 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 	})
 }
 
-// GetValue returns configured setting overrides or SettingKeyIdentityPatchPrompt,
-// falling back to ErrSettingNotFound for unconfigured keys.
+// GetValue looks up key in s.values first and then returns s.prompt when key
+// matches SettingKeyIdentityPatchPrompt. Unconfigured setting keys fall back to
+// settingscore.ErrSettingNotFound so callers apply runtime defaults.
 func (s *antigravityCustomPromptSettingStub) GetValue(_ context.Context, key string) (string, error) {
 	if s.values != nil {
 		if val, ok := s.values[key]; ok {
@@ -1303,20 +1317,37 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 		require.Contains(t, string(retryEnv.Request.GenerationConfig), `"maxOutputTokens":64000`)
 	})
 
-	t.Run("gemini_model_404_fallback_reencodes_and_succeeds", func(t *testing.T) {
-		reqBody := []byte(`{"model":"gemini-3.1-pro-high","stream":false,"input":"Check fallback"}`)
-		gemSuccessSSE := `data: {"responseId":"gem_fb_ok","modelVersion":"gemini-2.5-pro","response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"fallback ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":3}}}` + "\n\n"
+	t.Run("gemini_model_404_fallback_reencodes_and_persists_fallback_call_memory_across_turns", func(t *testing.T) {
+		turn1Req := []byte(`{
+			"model":"gemini-3.1-pro-high",
+			"stream":false,
+			"tools":[{"type":"function","name":"lookup_order","description":"Lookup order","parameters":{"type":"object","properties":{"order":{"type":"string"}}}}],
+			"input":"Check order A1"
+		}`)
+		turn1FallbackSSE := `data: {"responseId":"gem_fb_t1","modelVersion":"gemini-2.5-pro","response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"up_fb_call_1","name":"lookup_order","args":{"order":"A1"}},"thoughtSignature":"sig_fb_25_pro_turn1"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":6}}}` + "\n\n"
+		turn2FallbackSSE := `data: {"responseId":"gem_fb_t2","modelVersion":"gemini-2.5-pro","response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Order A1 shipped"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":24,"candidatesTokenCount":4}}}` + "\n\n"
+
 		upstreamStub := &queuedHTTPUpstreamStub{
 			responses: []*http.Response{
 				{
 					StatusCode: http.StatusNotFound,
-					Header:     http.Header{"X-Request-Id": {"req-404"}},
+					Header:     http.Header{"X-Request-Id": {"req-t1-404"}},
 					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)),
 				},
 				{
 					StatusCode: http.StatusOK,
-					Header:     http.Header{"Content-Type": {"text/event-stream"}, "X-Request-Id": {"req-fb-200"}},
-					Body:       io.NopCloser(strings.NewReader(gemSuccessSSE)),
+					Header:     http.Header{"Content-Type": {"text/event-stream"}, "X-Request-Id": {"req-t1-fb-200"}},
+					Body:       io.NopCloser(strings.NewReader(turn1FallbackSSE)),
+				},
+				{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"X-Request-Id": {"req-t2-404"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)),
+				},
+				{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}, "X-Request-Id": {"req-t2-fb-200"}},
+					Body:       io.NopCloser(strings.NewReader(turn2FallbackSSE)),
 				},
 			},
 		}
@@ -1328,6 +1359,127 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 				values: map[string]string{
 					routing.SettingKeyEnableModelFallback:      "true",
 					routing.SettingKeyFallbackModelAntigravity: "gemini-2.5-pro",
+				},
+			}),
+			options: fixtureOptions(&googleforward.Options{
+				MaxLineSize:     500 * 1024 * 1024,
+				UseIRConversion: true,
+			}),
+		})
+		prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
+
+		c1, rec1 := newAntigravityCompatContext(http.MethodPost, "/v1/responses", turn1Req)
+		c1.Set("api_key", &apikey.APIKey{ID: 91})
+		res1, execErr1 := svc.ForwardAsResponses(
+			t.Context(),
+			gatewayhttp.NewGoogleBoundary(c1, svc.Options, true),
+			prov,
+			turn1Req,
+			nil,
+		)
+		require.NoError(t, execErr1)
+		require.NotNil(t, res1)
+		require.Equal(t, http.StatusOK, rec1.Code)
+		require.Len(t, upstreamStub.requestBodies, 2)
+
+		var turn1Reply capturedResponsesEnvelope
+		require.NoError(t, json.UnmarshalDecode(jsontext.NewDecoder(bytes.NewReader(rec1.Body.Bytes())), &turn1Reply))
+		var clientCallID string
+		for _, item := range turn1Reply.Output {
+			if item.Type == "function_call" {
+				clientCallID = item.CallID
+			}
+		}
+		require.NotEmpty(t, clientCallID)
+
+		// Verify CallMemory recorded Turn 1's signature under gemini-2.5-pro (fbScope)
+		// rather than the missing initial model scope.
+		fbMem := svc.CallMemory(session.GeminiToolScope{
+			APIKeyID:   91,
+			ProviderID: prov.Record.ID,
+			Model:      "gemini-2.5-pro",
+		})
+		fbBinding, fbHit := fbMem.Recall(clientCallID)
+		require.True(t, fbHit, "fallback model CallMemory scope must store Turn 1 tool call binding")
+		require.Equal(t, "up_fb_call_1", fbBinding.UpstreamID)
+		require.NotNil(t, fbBinding.Token)
+		require.Equal(t, "sig_fb_25_pro_turn1", fbBinding.Token.Data)
+
+		origMem := svc.CallMemory(session.GeminiToolScope{
+			APIKeyID:   91,
+			ProviderID: prov.Record.ID,
+			Model:      "gemini-3.1-pro-high",
+		})
+		_, origHit := origMem.Recall(clientCallID)
+		require.False(t, origHit, "missing initial model scope must not receive fallback response bindings")
+
+		// Turn 2: omit reasoning items so Prepare on the second 404 fallback must
+		// recall sig_fb_25_pro_turn1 and up_fb_call_1 from fbScope CallMemory.
+		turn2Req := []byte(`{
+			"model":"gemini-3.1-pro-high",
+			"stream":false,
+			"tools":[{"type":"function","name":"lookup_order","description":"Lookup order","parameters":{"type":"object","properties":{"order":{"type":"string"}}}}],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"Check order A1"}]},
+				{"type":"function_call","call_id":"` + clientCallID + `","name":"lookup_order","arguments":"{\"order\":\"A1\"}"},
+				{"type":"function_call_output","call_id":"` + clientCallID + `","output":"shipped"}
+			]
+		}`)
+		c2, rec2 := newAntigravityCompatContext(http.MethodPost, "/v1/responses", turn2Req)
+		c2.Set("api_key", &apikey.APIKey{ID: 91})
+		res2, execErr2 := svc.ForwardAsResponses(
+			t.Context(),
+			gatewayhttp.NewGoogleBoundary(c2, svc.Options, true),
+			prov,
+			turn2Req,
+			nil,
+		)
+		require.NoError(t, execErr2)
+		require.NotNil(t, res2)
+		require.Equal(t, http.StatusOK, rec2.Code)
+		require.Len(t, upstreamStub.requestBodies, 4)
+
+		turn2FallbackEnv := decodeCapturedAntigravityEnvelope(t, upstreamStub.requestBodies[3])
+		require.Equal(t, "gemini-2.5-pro", turn2FallbackEnv.Model)
+		var recalledCall *capturedGeminiPart
+		for _, content := range turn2FallbackEnv.Request.Contents {
+			for i := range content.Parts {
+				if content.Parts[i].FunctionCall != nil {
+					recalledCall = &content.Parts[i]
+				}
+			}
+		}
+		require.NotNil(t, recalledCall)
+		require.Equal(t, "up_fb_call_1", recalledCall.FunctionCall.ID)
+		require.Equal(t, "sig_fb_25_pro_turn1", recalledCall.ThoughtSignature)
+		require.Contains(t, rec2.Body.String(), "Order A1 shipped")
+	})
+
+	t.Run("gemini_model_404_cross_family_fallback_seals_antigravity_claude_carrier", func(t *testing.T) {
+		reqBody := []byte(`{"model":"gemini-3.1-pro-high","stream":false,"input":"Cross family fallback"}`)
+		claudeFallbackSSE := `data: {"responseId":"cl_fb_ok","modelVersion":"claude-sonnet-4-5","response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"claude fallback thought","thought":true,"thoughtSignature":"sig_claude_fb"},{"text":"claude fallback answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":14,"candidatesTokenCount":5,"thoughtsTokenCount":3}}}` + "\n\n"
+		upstreamStub := &queuedHTTPUpstreamStub{
+			responses: []*http.Response{
+				{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"X-Request-Id": {"req-cf-404"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)),
+				},
+				{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}, "X-Request-Id": {"req-cf-200"}},
+					Body:       io.NopCloser(strings.NewReader(claudeFallbackSSE)),
+				},
+			},
+		}
+		tokenProvider := newAntigravityTokenSourceForTest(&antigravityCompatTokenCache{token: "fresh-oauth-token"})
+		svc := newAntigravityFixture(antigravityDependencies{
+			tokenProvider: tokenProvider,
+			httpUpstream:  upstreamStub,
+			settingService: newExecutionReadersFixture(&antigravityCustomPromptSettingStub{
+				values: map[string]string{
+					routing.SettingKeyEnableModelFallback:      "true",
+					routing.SettingKeyFallbackModelAntigravity: "claude-sonnet-4-5",
 				},
 			}),
 			options: fixtureOptions(&googleforward.Options{
@@ -1347,13 +1499,23 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 		require.NoError(t, execErr)
 		require.NotNil(t, res)
 		require.Equal(t, http.StatusOK, rec.Code)
-		require.Len(t, upstreamStub.requestBodies, 2)
-		fallbackEnv := decodeCapturedAntigravityEnvelope(t, upstreamStub.requestBodies[1])
-		require.Equal(t, "gemini-2.5-pro", fallbackEnv.Model)
-		require.Contains(t, rec.Body.String(), "fallback ok")
+		require.Contains(t, rec.Body.String(), "trc1:antigravity_claude:")
+
+		var reply capturedResponsesEnvelope
+		require.NoError(t, json.UnmarshalDecode(jsontext.NewDecoder(bytes.NewReader(rec.Body.Bytes())), &reply))
+		var carrierStr string
+		for _, item := range reply.Output {
+			if item.Type == "reasoning" {
+				carrierStr = item.EncryptedContent
+			}
+		}
+		parsedCarrier, ok := ir.ParseCarrier(carrierStr)
+		require.True(t, ok)
+		require.Equal(t, ir.SchemeAntigravityClaude, parsedCarrier.Scheme)
+		require.Equal(t, "claude fallback thought", parsedCarrier.Text)
 	})
 
-	t.Run("gemini_signature_400_replaces_thought_signatures_losslessly", func(t *testing.T) {
+	t.Run("gemini_signature_400_replaces_thought_signatures_and_retains_exchange", func(t *testing.T) {
 		gemCarrier, err := ir.FormatCarrier(ir.Carrier{
 			Scheme: ir.SchemeGemini,
 			Data:   "stale_gemini_thought_sig",
@@ -1367,7 +1529,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 			"input":[
 				{"type":"message","role":"user","content":[{"type":"input_text","text":"Check ID"}]},
 				{"type":"reasoning","id":"rs_gem","summary":[{"type":"summary_text","text":"gem summary"}],"encrypted_content":"` + gemCarrier + `"},
-				{"type":"function_call","call_id":"call_g1","name":"check_id","arguments":"{\"n\":9007199254740993}"},
+				{"type":"function_call","call_id":"call_g1","name":"check_id","arguments":"{\"n\":42}"},
 				{"type":"function_call_output","call_id":"call_g1","output":"ok"}
 			]
 		}`)
@@ -1426,4 +1588,20 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 		}
 		require.Contains(t, rec.Body.String(), "trc1:gemini:")
 	})
+}
+
+// TestReplaceGeminiThoughtSignaturesLossless_PreservesInt64AndMemberOrder feeds
+// inner Gemini request JSON carrying >53-bit integer literals, nested objects,
+// and exact "thoughtSignature" fields into ReplaceThoughtSignaturesLosslessForTest.
+// Signature values must change to the placeholder while 64-bit integer literals,
+// member ordering, and malformed fallback bytes remain untouched.
+func TestReplaceGeminiThoughtSignaturesLossless_PreservesInt64AndMemberOrder(t *testing.T) {
+	raw := []byte(`{"zFirst":1,"contents":[{"role":"model","parts":[{"text":"t","thought":true,"thoughtSignature":"stale_sig_1"},{"functionCall":{"name":"check_id","args":{"seq":9007199254740993,"note":"thoughtSignature stays literal inside string"}},"thoughtSignature":"stale_sig_2"}]}],"aLast":true}`)
+	got := googleforward.ReplaceThoughtSignaturesLosslessForTest(raw, "skip_thought_signature_validator")
+	want := `{"zFirst":1,"contents":[{"role":"model","parts":[{"text":"t","thought":true,"thoughtSignature":"skip_thought_signature_validator"},{"functionCall":{"name":"check_id","args":{"seq":9007199254740993,"note":"thoughtSignature stays literal inside string"}},"thoughtSignature":"skip_thought_signature_validator"}]}],"aLast":true}`
+	require.Equal(t, want, string(got))
+
+	malformed := []byte(`{"contents":[{"thoughtSignature":`)
+	require.Equal(t, malformed, googleforward.ReplaceThoughtSignaturesLosslessForTest(malformed, "skip"))
+	require.Nil(t, googleforward.ReplaceThoughtSignaturesLosslessForTest(nil, "skip"))
 }

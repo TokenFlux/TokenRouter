@@ -47,10 +47,11 @@ func decodeTestRecoveryEnvelope(t *testing.T, raw []byte) decodedRecoveryEnvelop
 // TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealing
 // triggers an HTTP 400 signature error on an OpenAI Responses request carrying a
 // custom apply_patch tool, an encrypted-only trc1:antigravity_claude carrier,
-// and a 64-bit integer argument. Stage-one thinking-only recovery must unpack
-// reasoning text into plain text, omit thinkingConfig, retain structured tool
-// calls and 64-bit integers, honor custom IdentityPatchPrompt, and leave the
-// original Exchange intact to restore custom tool calls and seal response tokens.
+// and a 64-bit integer argument. Exchange.ReencodeUpstream must preserve the
+// 64-bit integer literal before v1internal envelope wrapping, while stage-one
+// RecoverClaudeIR unpacks reasoning text into plain text, omits thinkingConfig,
+// retains structured tool calls without text degradation, honors custom
+// IdentityPatchPrompt, and keeps the original Exchange intact for response conversion.
 func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealing(t *testing.T) {
 	carrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemeAntigravityClaude,
@@ -83,6 +84,14 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 	require.NoError(t, err)
 	require.Contains(t, string(initialGemini), `"thought":true`)
 	require.Contains(t, string(initialGemini), `"thoughtSignature":"stale_sonnet_sig"`)
+	require.Contains(t, string(initialGemini), `9007199254740993`)
+
+	// Verify Exchange.ReencodeUpstream preserves >53-bit integer literals verbatim
+	// prior to legacy CleanGeminiRequest and WrapV1InternalRequest post-processing.
+	stage1Reencoded, stage1Changed, stage1Err := ex.ReencodeUpstream(stripIRThinkingForClaudeRecovery)
+	require.NoError(t, stage1Err)
+	require.True(t, stage1Changed)
+	require.Contains(t, string(stage1Reencoded), `9007199254740993`)
 
 	initialResp := &http.Response{
 		StatusCode: http.StatusBadRequest,
@@ -138,7 +147,9 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 	require.NotContains(t, string(sent.Request.Contents), `"thought":true`)
 	require.NotContains(t, string(sent.Request.Contents), "stale_sonnet_sig")
 	require.Contains(t, string(sent.Request.Contents), `"functionCall"`)
+	require.Contains(t, string(sent.Request.Contents), `"name":"check_seq"`)
 	require.Contains(t, string(sent.Request.Contents), `"functionResponse"`)
+	require.NotContains(t, string(sent.Request.Contents), "(tool_use)")
 	require.NotContains(t, string(sent.Request.GenerationConfig), "thinkingConfig")
 
 	// Feed the recovered upstream response through ReadConvertedBuffered using the

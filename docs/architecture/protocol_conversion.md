@@ -205,7 +205,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 3. Gemini 与 Antigravity 流在观测到 `finishReason` 后立即调用 `c.Complete()` 停止下游保活心跳，继续等待最多 5 秒收集稀疏 `usageMetadata` 尾帧，待上游读取结束后再调用 `Stream.Close(nil)` 发出最终 `usage` 与 `response_end`。
 4. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
 5. Gemini 上游返回签名相关 HTTP 400 时，`ExchangeConverted` 以清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的选项重建兼容请求同号重试一次，原 `Exchange` 保持用于封装新响应令牌与 `CallMemory`。
-6. Antigravity 上游返回可恢复失败时，`claude-*` 模型经 `RecoverClaudeIR` 与 `Exchange.ReencodeUpstream` 依次尝试仅剥离思考、剥离思考加工具文本降级及非 `adaptive` 思考预算修正，`gemini-*` 模型沿用 `RecoverGemini` 执行备用模型切换与无损 `thoughtSignature` 占位替换，原 `Exchange` 保持用于还原工具身份与封装连续性信封。
+6. Antigravity 上游返回可恢复失败时，`claude-*` 模型经 `RecoverClaudeIR` 与 `Exchange.ReencodeUpstream` 依次尝试仅剥离思考、剥离思考加工具文本降级及非 `adaptive` 思考预算修正。`gemini-*` 模型沿用 `RecoverGemini` 执行 404 备用模型切换与基于 `jsontext` 的 `thoughtSignature` 占位替换。同模型恢复保持原 `Exchange` 还原工具身份并封装连续性信封，404 备用模型回退成功后切换为备用模型的 `Exchange`。
 7. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
 同协议 Responses 客户端工具轻量适配及 Qoder 尚未接入该开关，无开关包级辅助函数（含 Antigravity 连接探针 `BuildClaudeTestRequestIR`）的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。

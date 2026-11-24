@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -42,6 +43,23 @@ type convertedTestSink struct {
 type testScopedCallMemory struct {
 	mu    sync.Mutex                     // serializes concurrent test inspections
 	items map[string]convert.CallBinding // stored bindings keyed by client call ID
+}
+
+// deadlineErrorReader serves prefix bytes first and then fails subsequent reads
+// with err, invoking onFinalRead when configured so tests can model either an
+// outbound HTTP client timeout with active ctx or an expired execution context.
+type deadlineErrorReader struct {
+	prefix      *strings.Reader // initial SSE frames yielded before read failure
+	err         error           // terminal read error returned once prefix drains
+	onFinalRead func()          // optional hook invoked immediately before returning err
+}
+
+// testDeadlineContext models an execution context whose deadline expires
+// deterministically when expire runs, returning context.DeadlineExceeded from Err.
+type testDeadlineContext struct {
+	context.Context               // parent test context
+	done            chan struct{} // closed once expire marks the deadline exceeded
+	once            sync.Once     // guards closing done at most once
 }
 
 // Begin records the committed response status and cloned headers once.
@@ -126,6 +144,42 @@ func (m *testScopedCallMemory) Recall(clientCallID string) (convert.CallBinding,
 		b.Token = &cp
 	}
 	return b, true
+}
+
+// Read yields bytes from r.prefix until EOF and then invokes onFinalRead once
+// before returning r.err to simulate mid-stream or pre-output transport timeouts.
+func (r *deadlineErrorReader) Read(p []byte) (int, error) {
+	if r.prefix != nil && r.prefix.Len() > 0 {
+		return r.prefix.Read(p)
+	}
+	if r.onFinalRead != nil {
+		fn := r.onFinalRead
+		r.onFinalRead = nil
+		fn()
+	}
+	return 0, r.err
+}
+
+// Done returns the channel closed when expire marks the deadline exceeded.
+func (d *testDeadlineContext) Done() <-chan struct{} {
+	return d.done
+}
+
+// Err returns context.DeadlineExceeded once d.done closes, or the parent error while active.
+func (d *testDeadlineContext) Err() error {
+	select {
+	case <-d.done:
+		return context.DeadlineExceeded
+	default:
+		return d.Context.Err()
+	}
+}
+
+// expire closes d.done once so subsequent Done and Err calls report DeadlineExceeded.
+func (d *testDeadlineContext) expire() {
+	d.once.Do(func() {
+		close(d.done)
+	})
 }
 
 // newTestAntigravityExchange constructs a convert.Exchange from clientBody onto
@@ -574,5 +628,264 @@ func TestUnwrapV1InternalConvertedPayload_LosslessAndCollisionGuard(t *testing.T
 		dupResp := []byte(`{"Response":{"candidates":[]},"response":{"candidates":[]}}`)
 		_, err := unwrapV1InternalConvertedPayload(dupResp)
 		require.ErrorIs(t, err, ErrAmbiguousUsagePayload)
+	})
+}
+
+// TestReadConverted_UpstreamDeadlineExceededAndContextTimeoutInvariants feeds
+// GeminiStreamError causes wrapping context.DeadlineExceeded with an active
+// request context alongside execution-context timeouts across streaming and
+// buffered modes. Upstream timeouts must preserve pre-semantic failover and
+// client error output, while CommittedSSE and started streams always receive
+// untimed terminal SSE error frames.
+func TestReadConverted_UpstreamDeadlineExceededAndContextTimeoutInvariants(t *testing.T) {
+	outboundClientTimeout := fmt.Errorf("Client.Timeout exceeded while awaiting body: %w", context.DeadlineExceeded)
+	sentinelFailover := errors.New("outbound-timeout-failover")
+
+	t.Run("streaming_upstream_deadline_exceeded_after_preamble_triggers_failover", func(t *testing.T) {
+		preamble := "data: {\"response\":{\"responseId\":\"ag_to_pre\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[]}}]}}\n\n"
+		ex := newTestAntigravityExchange(
+			t,
+			protocol.ProtocolOpenAIResponses,
+			buildTestClientRequest(protocol.ProtocolOpenAIResponses, "claude-sonnet-4-5", true),
+			"claude-sonnet-4-5",
+			true,
+			nil,
+		)
+		sink := &convertedTestSink{}
+		outCtx := upstream.NewDeferredOutputContext(sink)
+		adapter := &ResponseAdapter{Options: ResponseOptions{Context: t.Context()}}
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body: io.NopCloser(&deadlineErrorReader{
+				prefix: strings.NewReader(preamble),
+				err:    outboundClientTimeout,
+			}),
+		}
+
+		classifyCalls := 0
+		_, err := adapter.ReadConvertedStreaming(outCtx, resp, ConvertedOptions{
+			Exchange:         ex,
+			DefaultErrorType: "upstream_error",
+			ClassifyStreamFailure: func(_ context.Context, streamErr *upstream.GeminiStreamError, started bool) ConvertedStreamFailure {
+				classifyCalls++
+				require.False(t, started)
+				require.Equal(t, "stream_read_error", streamErr.Kind)
+				require.ErrorIs(t, streamErr, context.DeadlineExceeded)
+				return ConvertedStreamFailure{Failover: sentinelFailover}
+			},
+		})
+		require.ErrorIs(t, err, sentinelFailover)
+		require.Equal(t, 1, classifyCalls)
+		require.False(t, sink.begun, "staged non-semantic preamble must remain uncommitted on upstream timeout failover")
+	})
+
+	t.Run("streaming_upstream_deadline_exceeded_with_committed_sse_writes_terminal_error", func(t *testing.T) {
+		ex := newTestAntigravityExchange(
+			t,
+			protocol.ProtocolAnthropicMessages,
+			buildTestClientRequest(protocol.ProtocolAnthropicMessages, "claude-sonnet-4-5", true),
+			"claude-sonnet-4-5",
+			true,
+			nil,
+		)
+		sink := &convertedTestSink{
+			initialHead: upstream.OutputHead{Committed: true, Status: http.StatusOK},
+		}
+		outCtx := upstream.NewDeferredOutputContext(sink)
+		adapter := &ResponseAdapter{Options: ResponseOptions{Context: t.Context()}}
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(&deadlineErrorReader{err: outboundClientTimeout}),
+		}
+
+		localCalls := 0
+		_, err := adapter.ReadConvertedStreaming(outCtx, resp, ConvertedOptions{
+			Exchange:         ex,
+			DefaultErrorType: "api_error",
+			CommittedSSE:     func() bool { return true },
+			WriteLocalTerminalError: func(status int, errType, code, message string) {
+				localCalls++
+				require.Equal(t, http.StatusBadGateway, status)
+				require.Equal(t, "api_error", errType)
+				require.NotEmpty(t, message)
+			},
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, 1, localCalls)
+	})
+
+	t.Run("streaming_started_upstream_deadline_exceeded_and_ctx_deadline_close_blocks", func(t *testing.T) {
+		for _, expireExecCtx := range []bool{false, true} {
+			name := "active_ctx_outbound_timeout"
+			if expireExecCtx {
+				name = "expired_execution_ctx_after_output_started"
+			}
+			t.Run(name, func(t *testing.T) {
+				opening := "data: {\"response\":{\"responseId\":\"ag_to_open\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}]}}\n\n"
+				ex := newTestAntigravityExchange(
+					t,
+					protocol.ProtocolOpenAIResponses,
+					buildTestClientRequest(protocol.ProtocolOpenAIResponses, "claude-sonnet-4-5", true),
+					"claude-sonnet-4-5",
+					true,
+					nil,
+				)
+				sink := &convertedTestSink{}
+				outCtx := upstream.NewDeferredOutputContext(sink)
+				execCtx := &testDeadlineContext{
+					Context: t.Context(),
+					done:    make(chan struct{}),
+				}
+
+				reader := &deadlineErrorReader{
+					prefix: strings.NewReader(opening),
+					err:    outboundClientTimeout,
+				}
+				if expireExecCtx {
+					reader.onFinalRead = execCtx.expire
+				}
+
+				adapter := &ResponseAdapter{Options: ResponseOptions{Context: execCtx}}
+				resp := &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{},
+					Body:       io.NopCloser(reader),
+				}
+
+				rawTerminalCalls := 0
+				_, err := adapter.ReadConvertedStreaming(outCtx, resp, ConvertedOptions{
+					Exchange:         ex,
+					DefaultErrorType: "upstream_error",
+					WriteRawTerminalSSE: func(status int, _, _, _ string, data []byte) bool {
+						rawTerminalCalls++
+						require.Equal(t, http.StatusBadGateway, status)
+						_, _ = sink.body.Write(data)
+						return true
+					},
+				})
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Equal(t, 1, rawTerminalCalls)
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, parseTestSSEFrames(t, sink.body.Bytes()), testkit.GrammarOptions{
+					AllowAbnormal: true,
+				}))
+			})
+		}
+	})
+
+	t.Run("streaming_ctx_deadline_with_committed_sse_writes_local_terminal_error", func(t *testing.T) {
+		ex := newTestAntigravityExchange(
+			t,
+			protocol.ProtocolOpenAIChatCompletions,
+			buildTestClientRequest(protocol.ProtocolOpenAIChatCompletions, "gemini-2.5-pro", true),
+			"gemini-2.5-pro",
+			false,
+			nil,
+		)
+		sink := &convertedTestSink{
+			initialHead: upstream.OutputHead{Committed: true, Status: http.StatusOK},
+		}
+		outCtx := upstream.NewDeferredOutputContext(sink)
+		execCtx := &testDeadlineContext{
+			Context: t.Context(),
+			done:    make(chan struct{}),
+		}
+		execCtx.expire()
+
+		adapter := &ResponseAdapter{Options: ResponseOptions{Context: execCtx}}
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(&deadlineErrorReader{err: context.DeadlineExceeded}),
+		}
+
+		localCalls := 0
+		_, err := adapter.ReadConvertedStreaming(outCtx, resp, ConvertedOptions{
+			Exchange:         ex,
+			DefaultErrorType: "upstream_error",
+			CommittedSSE:     func() bool { return true },
+			WriteLocalTerminalError: func(status int, errType, code, message string) {
+				localCalls++
+				require.Equal(t, http.StatusBadGateway, status)
+				require.Equal(t, "upstream_error", errType)
+				require.Equal(t, "upstream_stream_error", code)
+				require.Equal(t, "Stream interrupted before completion", message)
+			},
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, 1, localCalls)
+	})
+
+	t.Run("buffered_upstream_deadline_exceeded_supports_failover_json_and_committed_sse", func(t *testing.T) {
+		newBufferedEx := func() *convert.Exchange {
+			return newTestAntigravityExchange(
+				t,
+				protocol.ProtocolAnthropicMessages,
+				buildTestClientRequest(protocol.ProtocolAnthropicMessages, "claude-sonnet-4-5", false),
+				"claude-sonnet-4-5",
+				true,
+				nil,
+			)
+		}
+
+		// Subcase A: active ctx + outbound timeout -> failover returned without committing sink.
+		sinkFailover := &convertedTestSink{}
+		adapter := &ResponseAdapter{Options: ResponseOptions{Context: t.Context()}}
+		_, foErr := adapter.ReadConvertedBuffered(
+			upstream.NewDeferredOutputContext(sinkFailover),
+			&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(&deadlineErrorReader{err: outboundClientTimeout})},
+			ConvertedOptions{
+				Exchange: newBufferedEx(),
+				ClassifyStreamFailure: func(_ context.Context, streamErr *upstream.GeminiStreamError, started bool) ConvertedStreamFailure {
+					require.False(t, started)
+					require.ErrorIs(t, streamErr, context.DeadlineExceeded)
+					return ConvertedStreamFailure{Failover: sentinelFailover}
+				},
+			},
+		)
+		require.ErrorIs(t, foErr, sentinelFailover)
+		require.False(t, sinkFailover.begun)
+
+		// Subcase B: active ctx + outbound timeout + no failover -> writes 502 JSON error.
+		sinkJSON := &convertedTestSink{}
+		_, jsonErr := adapter.ReadConvertedBuffered(
+			upstream.NewDeferredOutputContext(sinkJSON),
+			&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(&deadlineErrorReader{err: outboundClientTimeout})},
+			ConvertedOptions{
+				Exchange:         newBufferedEx(),
+				DefaultErrorType: "api_error",
+			},
+		)
+		require.ErrorIs(t, jsonErr, context.DeadlineExceeded)
+		require.True(t, sinkJSON.begun)
+		require.Equal(t, http.StatusBadGateway, sinkJSON.head.Status)
+		require.Contains(t, sinkJSON.body.String(), `"type":"api_error"`)
+
+		// Subcase C: expired execution ctx with pre-committed SSE -> WriteLocalTerminalError runs.
+		execCtx := &testDeadlineContext{
+			Context: t.Context(),
+			done:    make(chan struct{}),
+		}
+		execCtx.expire()
+		expiredAdapter := &ResponseAdapter{Options: ResponseOptions{Context: execCtx}}
+		localCalls := 0
+		_, termErr := expiredAdapter.ReadConvertedBuffered(
+			upstream.NewDeferredOutputContext(&convertedTestSink{initialHead: upstream.OutputHead{Committed: true, Status: http.StatusOK}}),
+			&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(&deadlineErrorReader{err: context.DeadlineExceeded})},
+			ConvertedOptions{
+				Exchange:         newBufferedEx(),
+				DefaultErrorType: "api_error",
+				CommittedSSE:     func() bool { return true },
+				WriteLocalTerminalError: func(status int, errType, code, _ string) {
+					localCalls++
+					require.Equal(t, http.StatusBadGateway, status)
+					require.Equal(t, "api_error", errType)
+					require.Equal(t, "upstream_stream_error", code)
+				},
+			},
+		)
+		require.ErrorIs(t, termErr, context.DeadlineExceeded)
+		require.Equal(t, 1, localCalls)
 	})
 }

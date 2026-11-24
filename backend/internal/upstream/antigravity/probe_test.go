@@ -48,7 +48,7 @@ type decodedProbePart struct {
 	Text string `json:"text"` // probe prompt or identity text
 }
 
-// decodedProbeGenCfg decodes generationConfig.maxOutputTokens on probe payloads.
+// decodedProbeGenCfg decodes the maxOutputTokens limit inside a probe payload's generationConfig object.
 type decodedProbeGenCfg struct {
 	MaxOutputTokens int `json:"maxOutputTokens"` // expected 1-token probe cap
 }

@@ -236,10 +236,7 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 	completedKeepalive := false
 
 	isSSECommitted := func() bool {
-		if conv.CommittedSSE != nil && conv.CommittedSSE() {
-			return true
-		}
-		return c != nil && c.Writer != nil && c.Writer.Written()
+		return isConvertedSSECommitted(c, conv)
 	}
 
 	writeSingleClientFrame := func(f sse.Frame) bool {
@@ -355,11 +352,31 @@ func (s *ResponseAdapter) ReadConvertedStreaming(
 	}
 
 	if readErr != nil {
-		if ctx.Err() != nil || errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-			// Finalize open converter state on caller cancellation while suppressing
-			// synthetic SSE error frames onto the cancelled client connection.
-			_, _ = stream.Close(readErr)
-			logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
+		if ctx.Err() != nil || errors.Is(readErr, context.Canceled) {
+			if !clientDisconnected && clientOutputStarted {
+				// Close open client blocks and deliver an untimed terminal SSE error when
+				// execution context cancellation or deadline interrupts an active stream.
+				s.emitStartedConvertedAbortFrames(c, conv, stream, &ir.StreamError{
+					Type:    defaultConvertedAntigravityErrorType(conv.DefaultErrorType, http.StatusBadGateway),
+					Code:    "upstream_stream_error",
+					Message: "Stream interrupted before completion",
+					Status:  http.StatusBadGateway,
+				}, writeStreamHeaders)
+			} else {
+				// Finalize unstarted converter state on caller cancellation or execution
+				// timeout, emitting one untimed terminal SSE error when HTTP 200 SSE
+				// headers were already committed on an active client connection.
+				_, _ = stream.Close(readErr)
+				logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
+				if !clientDisconnected && isSSECommitted() && conv.WriteLocalTerminalError != nil {
+					conv.WriteLocalTerminalError(
+						http.StatusBadGateway,
+						defaultConvertedAntigravityErrorType(conv.DefaultErrorType, http.StatusBadGateway),
+						"upstream_stream_error",
+						"Stream interrupted before completion",
+					)
+				}
+			}
 			return &StreamResult{Usage: billingUsage}, readErr
 		}
 		streamErr := coerceAntigravityStreamError(readErr)
@@ -437,31 +454,7 @@ func (s *ResponseAdapter) deliverConvertedStreamFailure(
 	}
 
 	if clientOutputStarted {
-		closingFrames, closeErr := stream.Close(cause)
-		logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
-		// Fall back to WriteLocalTerminalError when Stream.Close was already
-		// consumed or failed so started client streams always terminate cleanly.
-		if closeErr != nil || len(closingFrames) == 0 {
-			if conv.WriteLocalTerminalError != nil {
-				conv.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
-			}
-			return errors.Join(rawErr, classified.Err)
-		}
-		writeStreamHeaders()
-		for i, f := range closingFrames {
-			raw := sse.Append(nil, f)
-			isLastTerminal := i == len(closingFrames)-1 && f.Terminal
-			if isLastTerminal &&
-				conv.WriteRawTerminalSSE != nil &&
-				conv.WriteRawTerminalSSE(cause.Status, cause.Type, cause.Code, cause.Message, raw) {
-				continue
-			}
-			c.NextEvent(f.Semantic, f.Terminal)
-			if _, wErr := c.Writer.Write(raw); wErr != nil {
-				return errors.Join(rawErr, classified.Err)
-			}
-		}
-		c.Writer.Flush()
+		s.emitStartedConvertedAbortFrames(c, conv, stream, cause, writeStreamHeaders)
 		return errors.Join(rawErr, classified.Err)
 	}
 
@@ -477,18 +470,77 @@ func (s *ResponseAdapter) deliverConvertedStreamFailure(
 	return errors.Join(rawErr, classified.Err)
 }
 
+// emitStartedConvertedAbortFrames closes open blocks on stream with cause and
+// writes the resulting closing frames, routing any final terminal error frame
+// through conv.WriteRawTerminalSSE when available. Already-completed streams
+// return quietly, while empty or failed closes on unfinished streams fall back
+// to conv.WriteLocalTerminalError.
+func (s *ResponseAdapter) emitStartedConvertedAbortFrames(
+	c *upstream.OutputContext,
+	conv ConvertedOptions,
+	stream *convert.Stream,
+	cause *ir.StreamError,
+	writeStreamHeaders func(),
+) {
+	closingFrames, closeErr := stream.Close(cause)
+	logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
+	// Suppress fallback terminal error frames when Stream.Close reports a clean
+	// prior finish without error so completed responses never append a second terminal.
+	if closeErr == nil && len(closingFrames) == 0 && stream.Summary().Finish.Reason != "" && stream.Summary().Err == nil {
+		return
+	}
+	// Fall back to WriteLocalTerminalError when Stream.Close was already consumed
+	// or failed on an unfinished stream so started client streams terminate cleanly.
+	if closeErr != nil || len(closingFrames) == 0 {
+		if conv.WriteLocalTerminalError != nil {
+			conv.WriteLocalTerminalError(cause.Status, cause.Type, cause.Code, cause.Message)
+		}
+		return
+	}
+	writeStreamHeaders()
+	for i, f := range closingFrames {
+		raw := sse.Append(nil, f)
+		isLastTerminal := i == len(closingFrames)-1 && f.Terminal
+		if isLastTerminal &&
+			conv.WriteRawTerminalSSE != nil &&
+			conv.WriteRawTerminalSSE(cause.Status, cause.Type, cause.Code, cause.Message, raw) {
+			continue
+		}
+		if c == nil || c.Writer == nil {
+			return
+		}
+		c.NextEvent(f.Semantic, f.Terminal)
+		if _, wErr := c.Writer.Write(raw); wErr != nil {
+			return
+		}
+	}
+	if c != nil && c.Writer != nil {
+		c.Writer.Flush()
+	}
+}
+
 // handleBufferedStreamFailure classifies readErr once for buffered Antigravity
 // SSE collection, returning pre-output failover errors directly or presenting
-// the resolved client error response. Cancelled requests and non-GeminiStreamError
-// causes bypass client presentation and return readErr unchanged.
+// the resolved client error response. Context cancellations or execution
+// deadlines emit an untimed terminal SSE error when SSE headers were already
+// committed, while upstream read timeouts with an active ctx enter single-pass
+// stream failure classification.
 func (s *ResponseAdapter) handleBufferedStreamFailure(
 	ctx context.Context,
 	c *upstream.OutputContext,
 	conv ConvertedOptions,
 	readErr error,
 ) error {
-	if ctx.Err() != nil || errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+	if ctx.Err() != nil || errors.Is(readErr, context.Canceled) {
 		logAntigravityExchangeLossesDebug(conv.Exchange, conv.RequestID)
+		if isConvertedSSECommitted(c, conv) && conv.WriteLocalTerminalError != nil {
+			conv.WriteLocalTerminalError(
+				http.StatusBadGateway,
+				defaultConvertedAntigravityErrorType(conv.DefaultErrorType, http.StatusBadGateway),
+				"upstream_stream_error",
+				"Stream interrupted before completion",
+			)
+		}
 		return readErr
 	}
 	var streamErr *upstream.GeminiStreamError
@@ -501,12 +553,21 @@ func (s *ResponseAdapter) handleBufferedStreamFailure(
 	if classified.Failover != nil {
 		return classified.Failover
 	}
-	if conv.CommittedSSE != nil && conv.CommittedSSE() && conv.WriteLocalTerminalError != nil {
+	if isConvertedSSECommitted(c, conv) && conv.WriteLocalTerminalError != nil {
 		conv.WriteLocalTerminalError(classified.Status, classified.Type, classified.Code, classified.Message)
 		return errors.Join(readErr, classified.Err)
 	}
 	writeConvertedAntigravityUnstartedError(c, conv, classified.Status, classified.Type, classified.Code, classified.Message)
 	return errors.Join(readErr, classified.Err)
+}
+
+// isConvertedSSECommitted reports whether downstream HTTP 200 SSE headers were
+// already committed via conv.CommittedSSE or direct OutputContext writer writes.
+func isConvertedSSECommitted(c *upstream.OutputContext, conv ConvertedOptions) bool {
+	if conv.CommittedSSE != nil && conv.CommittedSSE() {
+		return true
+	}
+	return c != nil && c.Writer != nil && c.Writer.Written()
 }
 
 // classifyConvertedFailure invokes conv.ClassifyStreamFailure when configured
@@ -803,7 +864,9 @@ func parseOrderedJSONObject(raw []byte) ([]rawJSONObjectMember, error) {
 }
 
 // encodeOrderedJSONObject serializes members into a compact JSON object while
-// preserving each member's exact raw value bytes and tolerating invalid UTF-8.
+// preserving each member's exact raw value bytes and tolerating invalid UTF-8
+// byte sequences. Trailing encoder newlines are trimmed, while invalid raw
+// member values return a jsontext encoding error.
 func encodeOrderedJSONObject(members []rawJSONObjectMember) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
@@ -824,8 +887,9 @@ func encodeOrderedJSONObject(members []rawJSONObjectMember) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// unmarshalJSONString decodes a JSON string value from raw into dst while
-// tolerating invalid UTF-8 byte sequences. Non-string values leave dst empty.
+// unmarshalJSONString decodes a JSON string token from raw into dst using
+// encoding/json/v2 while tolerating invalid UTF-8 byte sequences. Non-string
+// JSON tokens or malformed syntax return a decode error without overwriting *dst.
 func unmarshalJSONString(raw jsontext.Value, dst *string) error {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
 	return json.UnmarshalDecode(dec, dst)

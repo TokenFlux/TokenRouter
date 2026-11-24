@@ -94,12 +94,16 @@ type ClaudeRecoveryOptions struct {
 // ClaudeIRRecoveryInput supplies the attempt Exchange, routing identity, and
 // wire preparation inputs for IR-backed Claude signature and budget recovery.
 type ClaudeIRRecoveryInput struct {
-	ProviderID int64 // selected recovery provider identifier
-	// ProviderName labels diagnostics; Prefix labels gateway logs; ProjectID
-	// supplies v1internal project routing; Model selects the mapped Claude model.
-	ProviderName, Prefix, ProjectID, Model string
+	ProviderID   int64  // selected recovery provider identifier
+	ProviderName string // provider display name for diagnostics
+	Prefix       string // gateway log prefix string
+	// ProjectID supplies the v1internal GCP project identifier required by
+	// WrapV1InternalRequest; blank values skip retry wrapping with ErrProjectIDRequired.
+	ProjectID string
+	Model     string // mapped upstream Claude model identifier
 	// IdentityPatchPrompt supplies the operator identity_patch_prompt override
-	// passed to InjectIdentityPatchToGeminiRequestWithPrompt; empty uses default.
+	// passed to InjectIdentityPatchToGeminiRequestWithPrompt; empty strings use
+	// the default Antigravity identity prompt.
 	IdentityPatchPrompt string
 	// Exchange holds the original per-attempt converter whose cached ToolMap and
 	// Dialect remain untouched for response tool restoration and carrier sealing.
@@ -115,27 +119,38 @@ type ClaudeIRRecoveryOptions struct {
 	// Retry dispatches a rebuilt v1internal request body and returns an open
 	// response on nil error; failed responses are captured and closed by recovery.
 	Retry func([]byte) (*http.Response, error)
-	// SignatureEnabled gates staged signature degradation; BudgetEnabled gates
-	// non-adaptive thinking budget rectification. Nil callbacks disable that stage.
-	SignatureEnabled, BudgetEnabled func(context.Context) bool
+	// SignatureEnabled reports whether staged signature degradation is permitted
+	// for ctx; nil disables both thinking-removal and tool-downgrade retries.
+	SignatureEnabled func(context.Context) bool
+	// BudgetEnabled reports whether thinking budget rectification is permitted for
+	// ctx after non-signature HTTP 400 errors; nil disables budget retries.
+	BudgetEnabled func(context.Context) bool
 	// LogConfig reports whether diagnostic error-body logging is enabled alongside
-	// its UTF-8 byte cap for signature retry observations.
+	// its UTF-8 byte cap; nil leaves diagnostic body logging disabled.
 	LogConfig func() (bool, int)
-	// ErrorDetail formats bounded diagnostic body text when body logging is active.
+	// ErrorDetail formats bounded diagnostic body text for RetryObservation events
+	// when present; nil leaves observation Detail fields empty.
 	ErrorDetail func([]byte) string
-	// ReadErrorBody captures error bytes from an unsuccessful HTTP response.
+	// ReadErrorBody captures error bytes from an unsuccessful HTTP response; nil
+	// falls back to a bounded 8 KiB read from resp.Body.
 	ReadErrorBody func(*http.Response) []byte
-	// Observe records synchronous RetryObservation events for Ops diagnostics.
+	// Observe records synchronous RetryObservation events for Ops diagnostics when
+	// configured; nil skips observation callbacks without affecting retry selection.
 	Observe func(RetryObservation)
 	// IsBudgetConstraint reports whether extracted upstream error wording matches
-	// an eligible thinking budget constraint failure.
+	// an eligible thinking budget constraint failure; nil disables budget matching.
 	IsBudgetConstraint func(string) bool
-	// BudgetTokens supplies the replacement thinking budget; MinMaxTokens sets the
-	// output threshold below which MaxTokens replaces the request output cap.
-	BudgetTokens, MinMaxTokens, MaxTokens int
-	// TruncateForLog formats bounded HTTP 429 retry error bodies for log lines.
+	// BudgetTokens, MinMaxTokens, and MaxTokens configure thinking budget
+	// rectification: BudgetTokens sets the replacement thinkingBudget, while output
+	// caps missing or below MinMaxTokens rise to MaxTokens.
+	BudgetTokens int // rectified thinkingBudget token allowance
+	MinMaxTokens int // output token floor triggering MaxTokens override
+	MaxTokens    int // replacement maxOutputTokens cap when below floor
+	// TruncateForLog formats bounded HTTP 429 retry error bodies for log lines
+	// when body logging is active; nil falls back to raw string conversion.
 	TruncateForLog func([]byte, int) string
-	// TruncateString bounds UTF-8 detail text under LogConfig's byte limit.
+	// TruncateString bounds UTF-8 detail text under LogConfig's byte limit when
+	// body logging is active; nil leaves extracted detail text unbounded.
 	TruncateString func(string, int) string
 }
 
@@ -738,7 +753,8 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 }
 
 // formatDowngradedIRToolCall renders a structured IR ToolCall into the readable
-// "(tool_use)" text format used by stage-two Claude signature recovery.
+// "(tool_use)" text format used by stage-two Claude signature recovery. Blank
+// tool names, blank call IDs, and empty or "null" JSON arguments are omitted.
 func formatDowngradedIRToolCall(call *ir.ToolCall) string {
 	text := "(tool_use)"
 	if call.Tool.Name != "" {
@@ -755,7 +771,8 @@ func formatDowngradedIRToolCall(call *ir.ToolCall) string {
 }
 
 // formatDowngradedIRToolResultParts renders an IR ToolResult into a readable
-// "(tool_result)" text part followed by any preserved media attachments.
+// "(tool_result)" text part followed by any preserved media attachments. Error
+// results append "is_error=true" to the header before joining non-empty text lines.
 func formatDowngradedIRToolResultParts(res *ir.ToolResult) []ir.Part {
 	header := "(tool_result)"
 	if res.CallID != "" {
@@ -790,9 +807,10 @@ func formatDowngradedIRToolResultParts(res *ir.ToolResult) []ir.Part {
 	return out
 }
 
-// applyIRBudgetRectification configures non-adaptive enabled thinking with
-// budgetTokens on req and dialect while raising maxOutputTokens below
-// minMaxTokens to maxTokens. Adaptive thinking requests return false unchanged.
+// applyIRBudgetRectification configures explicit enabled thinking with
+// budgetTokens on req and dialect while raising missing or sub-threshold
+// maxOutputTokens below minMaxTokens up to maxTokens. Nil inputs, non-positive
+// budgets, and adaptive thinking requests return false without mutating req or dialect.
 func applyIRBudgetRectification(
 	req *ir.Request,
 	dialect *convert.Dialect,
@@ -825,8 +843,12 @@ func applyIRBudgetRectification(
 	return true
 }
 
-// wrapClaudeRecoveryGeminiBody runs InjectIdentityPatchToGeminiRequestWithPrompt,
-// best-effort CleanGeminiRequest, and WrapV1InternalRequest around reencodedGemini.
+// wrapClaudeRecoveryGeminiBody injects the Antigravity identity prompt into
+// reencodedGemini, runs CleanGeminiRequest schema normalization, and wraps the
+// resulting payload inside a v1internal envelope for mappedModel. Empty
+// identityPatchPrompt values use the default Antigravity prompt, CleanGeminiRequest
+// errors fall back to the patched Gemini bytes, and blank projectID values
+// return ErrProjectIDRequired.
 func wrapClaudeRecoveryGeminiBody(
 	projectID, mappedModel, identityPatchPrompt string,
 	reencodedGemini []byte,
@@ -835,16 +857,17 @@ func wrapClaudeRecoveryGeminiBody(
 	if err != nil {
 		return nil, err
 	}
-	// Accept wire schema cleanup when it succeeds while retaining already-cleaned
-	// codec/generatecontent schemas if CleanGeminiRequest reports an error.
+	// Keep the identity-patched Gemini bytes emitted by codec/generatecontent when
+	// CleanGeminiRequest fails so recovery envelope wrapping still proceeds.
 	if cleaned, cleanErr := CleanGeminiRequest(patched); cleanErr == nil {
 		patched = cleaned
 	}
 	return WrapV1InternalRequest(projectID, mappedModel, patched)
 }
 
-// isClaudeRecoverySignatureError checks both raw and v1internal-unwrapped error
-// payloads for signature or expected-thinking wording.
+// isClaudeRecoverySignatureError reports whether respBody or its unwrapped
+// v1internal response object matches Claude signature or expected-thinking
+// error wording. Unwrap failures fall back to the direct raw payload check.
 func isClaudeRecoverySignatureError(respBody []byte) bool {
 	if IsSignatureRelatedError(respBody) {
 		return true

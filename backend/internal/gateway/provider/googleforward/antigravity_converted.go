@@ -47,9 +47,10 @@ import (
 // (promoting to an untimed terminal SSE error when CommittedSSE is true) and
 // return MODEL_CAPABILITY_UNSUPPORTED so outer attempt loops skip scheduler
 // penalties. Rejected claude-* exchanges run RecoverClaudeIR while gemini-*
-// exchanges run RecoverGemini, leaving the original Exchange intact for response
-// ToolMap restoration and continuity carrier sealing, and provider health policy
-// evaluates at most once across HTTP and HTTP 200 SSE stream failures.
+// exchanges run RecoverGemini, preserving the initial Exchange across same-model
+// recovery while switching onto the fallback model's Exchange after successful
+// 404 model fallback, and provider health policy evaluates at most once across
+// HTTP and HTTP 200 SSE stream failures.
 
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected Antigravity OAuth v1internal attempt
@@ -308,7 +309,8 @@ func (s *Antigravity) ForwardConverted(
 		},
 	}
 
-	target := &antigravity.Target{
+	var target *antigravity.Target
+	target = &antigravity.Target{
 		ProviderID:   targetProvider.Record.ID,
 		Model:        mappedModel,
 		Mode:         antigravity.ModeConvertedResponse,
@@ -340,7 +342,7 @@ func (s *Antigravity) ForwardConverted(
 					res.Resp,
 				), nil
 			}
-			recoveredResp, recoverErr := s.recoverAntigravityConvertedGemini(
+			recoveredResp, recoveredEx, recoverErr := s.recoverAntigravityConvertedGemini(
 				modelCtx,
 				c,
 				targetProvider,
@@ -359,6 +361,9 @@ func (s *Antigravity) ForwardConverted(
 			)
 			if recoverErr != nil {
 				return nil, s.handleAntigravityConvertedTransportError(c, source, originalModel, recoverErr)
+			}
+			if recoveredEx != nil {
+				target.Converted.Exchange = recoveredEx
 			}
 			return recoveredResp, nil
 		},
@@ -430,8 +435,9 @@ func (s *Antigravity) ForwardConverted(
 }
 
 // recoverAntigravityConvertedClaude invokes RecoverClaudeIR for rejected
-// claude-* Antigravity exchanges. It preserves exchange's original ToolMap and
-// ReplayScheme so downstream response conversion restores client tools and seals carriers.
+// claude-* Antigravity exchanges and returns the selected HTTP response.
+// Callers keep exchange's original ToolMap and ReplayScheme active so downstream
+// response conversion restores lowered client tools and seals continuity carriers.
 func (s *Antigravity) recoverAntigravityConvertedClaude(
 	ctx context.Context,
 	targetProvider *gatewayprovider.ExecutionProvider,
@@ -482,9 +488,10 @@ func (s *Antigravity) recoverAntigravityConvertedClaude(
 
 // recoverAntigravityConvertedGemini delegates missing-model fallback and
 // thoughtSignature cleanup on gemini-* Antigravity exchanges to RecoverGemini.
-// Alternate fallback models re-encode through convert.NewExchange with the
-// fallback model's resolved attributes, while same-model signature retries
-// replace thoughtSignature fields losslessly via jsontext.
+// Successful 404 fallback attempts return the fallback model's convert.Exchange
+// so response conversion seals carriers and stores CallMemory under the fallback
+// model's scope, whereas same-model signature retries return a nil exchange and
+// rewrite inner Gemini thoughtSignature fields via jsontext before envelope wrapping.
 func (s *Antigravity) recoverAntigravityConvertedGemini(
 	ctx context.Context,
 	c *attempt,
@@ -497,7 +504,8 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 	retry *antigravity.RetryAdapter,
 	params antigravity.RetryInput,
 	resp *http.Response,
-) (*http.Response, error) {
+) (*http.Response, *convert.Exchange, error) {
+	var fallbackExchange *convert.Exchange
 	recovered, err := antigravity.RecoverGemini(ctx, antigravity.GeminiRecoveryInput{
 		ProviderID:   targetProvider.Record.ID,
 		ProviderName: targetProvider.Record.Name,
@@ -509,6 +517,7 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 	}, resp, antigravity.GeminiRecoveryOptions{
 		Prepare: func(candidateModel string, candidateBody []byte) ([]byte, error) {
 			if candidateModel == "" || candidateModel == mappedModel {
+				fallbackExchange = nil
 				return candidateBody, nil
 			}
 			fbAttrs, attrErr := gatewayprovider.ResolveModelAttributes(ctx, targetProvider, candidateModel, s.Attributes, "gemini_generate_content")
@@ -545,9 +554,13 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 			if patchErr != nil {
 				return nil, patchErr
 			}
+			// Keep the identity-patched fallback Gemini bytes emitted by
+			// codec/generatecontent when CleanGeminiRequest fails so 404 fallback
+			// wrapping still proceeds.
 			if fbCleaned, cleanErr := antigravity.CleanGeminiRequest(fbPatched); cleanErr == nil {
 				fbPatched = fbCleaned
 			}
+			fallbackExchange = fbEx
 			return fbPatched, nil
 		},
 		Retry: func(retryBody []byte) (*http.Response, error) {
@@ -581,9 +594,15 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 		Observe:       retry.Options.Observe,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return recovered.Response, nil
+	if recovered.Response != nil &&
+		recovered.Response != resp &&
+		recovered.Response.StatusCode < http.StatusBadRequest &&
+		fallbackExchange != nil {
+		return recovered.Response, fallbackExchange, nil
+	}
+	return recovered.Response, nil, nil
 }
 
 // classifyAntigravityConvertedStreamFailure evaluates provider health and
@@ -611,7 +630,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 	committed := clientOutputStarted
 	if !committed {
 		if state, ok := c.Sink().(interface {
-			// OutputState inspects content commitment without initializing headers.
+			// OutputState reports current sink content commitment without initializing deferred response headers.
 			OutputState() upstream.OutputHead
 		}); ok {
 			committed = state.OutputState().ContentCommitted
@@ -835,9 +854,10 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 }
 
 // replaceGeminiThoughtSignaturesLossless rewrites every exact "thoughtSignature"
-// object member value in body to placeholder via jsontext token streaming so
-// 64-bit integer literals and member ordering survive signature-400 recovery.
-// Empty or syntactically invalid inputs return body unchanged.
+// object member value in body to placeholder via jsontext token streaming,
+// preserving 64-bit integer literals and member ordering in the inner Gemini
+// payload before WrapV1InternalRequest envelope serialization. Empty or
+// syntactically invalid inputs return body unchanged.
 func replaceGeminiThoughtSignaturesLossless(body []byte, placeholder string) []byte {
 	if len(body) == 0 {
 		return body
@@ -855,7 +875,8 @@ func replaceGeminiThoughtSignaturesLossless(body []byte, placeholder string) []b
 }
 
 // rewriteThoughtSignaturesTokens copies one complete JSON value from dec to enc
-// while replacing exact "thoughtSignature" object field values with placeholder.
+// while replacing exact "thoughtSignature" object member values with placeholder.
+// Syntax errors or writer failures propagate to the caller so malformed inputs abort cleanly.
 func rewriteThoughtSignaturesTokens(dec *jsontext.Decoder, enc *jsontext.Encoder, placeholder string) error {
 	switch dec.PeekKind() {
 	case '{':

@@ -202,8 +202,9 @@ func BuildClaudeTestRequestIR(projectID, mappedModel string, prompts ...string) 
 	if err != nil {
 		return nil, fmt.Errorf("inject claude probe identity patch: %w", err)
 	}
-	// Retain already-cleaned codec/generatecontent schemas when CleanGeminiRequest
-	// returns an error so probe wrapping still proceeds.
+	// Keep the identity-patched Gemini bytes emitted by codec/generatecontent when
+	// CleanGeminiRequest fails so probe envelope wrapping still succeeds without
+	// aborting connection diagnostics.
 	if cleaned, cleanErr := CleanGeminiRequest(patched); cleanErr == nil {
 		patched = cleaned
 	}
