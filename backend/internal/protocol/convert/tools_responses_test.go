@@ -1016,6 +1016,45 @@ func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	}
 }
 
+// TestRestoreResponsesTools_IdempotentAfterStreamRestoration verifies that
+// calling RestoreResponsesTools on terminal frames already restored by
+// NewResponsesToolStream leaves explicit non-default namespaces intact even when
+// a homonymous function also exists in default "functions" or discovered scope.
+func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
+	fnOnlyDialect := Dialect{
+		Name:             "grok",
+		Tools:            ToolSupportFunction,
+		ToolNameMaxBytes: 64,
+	}
+	reqBody := []byte(`{
+		"model":"grok-4.5",
+		"tools":[
+			{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]},
+			{"type":"namespace","name":"functions","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]},
+			{"type":"custom","name":"apply_patch"}
+		],
+		"input":"check"
+	}`)
+	_, tm, _, err := AdaptResponsesTools(reqBody, fnOnlyDialect, nil)
+	require.NoError(t, err)
+	require.NotNil(t, tm)
+
+	stream := NewResponsesToolStream(tm)
+	terminal := sse.Frame{
+		Event: "response.completed",
+		Data:  []byte(`{"type":"response.completed","sequence_number":0,"response":{"id":"resp_idem","status":"completed","output":[{"type":"function_call","id":"fc_git","call_id":"call_git","name":"git__status","arguments":"{}"},{"type":"function_call","id":"fc_def","call_id":"call_def","namespace":"functions","name":"status","arguments":"{}"},{"type":"function_call","id":"fc_patch","call_id":"call_patch","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}]}}`),
+	}
+	frames, err := stream.Write(terminal)
+	require.NoError(t, err)
+	require.Len(t, frames, 1)
+
+	secondPass, err := RestoreResponsesTools(frames[0].Data, tm)
+	require.NoError(t, err)
+	require.Equal(t, frames[0].Data, secondPass, "RestoreResponsesTools must be byte-for-byte idempotent on already-restored terminal output")
+	require.Contains(t, string(secondPass), `"namespace":"git"`)
+	require.Contains(t, string(secondPass), `"type":"custom_tool_call"`)
+}
+
 // stripLowerableToolsFromRawRequest removes custom, namespace, tool_search, and
 // defer_loading declarations from tools[] to construct a control Codex request
 // requiring zero lowering. Payloads without a tools[] array return orig unchanged.

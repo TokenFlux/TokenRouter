@@ -352,15 +352,18 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 		return s.emitModifiedEvent(members, hasInSeq)
 
 	default:
-		if pair, ok := s.tools.LookupNamespaceTool(name); ok {
-			updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
-			if itemChanged {
-				encItem, err := encodeOrderedObject(updatedItem)
-				if err != nil {
-					return nil, false, err
+		trimmedNS := strings.TrimSpace(ns)
+		if trimmedNS == "" || trimmedNS == defaultFunctionsNamespace {
+			if pair, ok := s.tools.LookupNamespaceTool(name); ok {
+				updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
+				if itemChanged {
+					encItem, err := encodeOrderedObject(updatedItem)
+					if err != nil {
+						return nil, false, err
+					}
+					members = setRawMember(members, "item", encItem)
+					return s.emitModifiedEvent(members, hasInSeq)
 				}
-				members = setRawMember(members, "item", encItem)
-				return s.emitModifiedEvent(members, hasInSeq)
 			}
 		}
 		return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
@@ -520,15 +523,18 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 		return outBatch, true, nil
 	}
 
-	if pair, found := s.tools.LookupNamespaceTool(name); found {
-		updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
-		if itemChanged {
-			encItem, err := encodeOrderedObject(updatedItem)
-			if err != nil {
-				return nil, false, err
+	trimmedNS := strings.TrimSpace(ns)
+	if trimmedNS == "" || trimmedNS == defaultFunctionsNamespace {
+		if pair, found := s.tools.LookupNamespaceTool(name); found {
+			updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
+			if itemChanged {
+				encItem, err := encodeOrderedObject(updatedItem)
+				if err != nil {
+					return nil, false, err
+				}
+				members = setRawMember(members, "item", encItem)
+				return s.emitModifiedEvent(members, hasInSeq)
 			}
-			members = setRawMember(members, "item", encItem)
-			return s.emitModifiedEvent(members, hasInSeq)
 		}
 	}
 	return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
@@ -3187,16 +3193,19 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 			changed = true
 
 		default:
-			if pair, found := tools.LookupNamespaceTool(trimmedName); found {
-				updatedItem, itemChanged := applyRestoredNamespaceMembers(m, name, pair)
-				if itemChanged {
-					enc, err := encodeOrderedObject(updatedItem)
-					if err != nil {
-						return nil, false, err
+			trimmedNS := strings.TrimSpace(ns)
+			if trimmedNS == "" || trimmedNS == defaultFunctionsNamespace {
+				if pair, found := tools.LookupNamespaceTool(trimmedName); found {
+					updatedItem, itemChanged := applyRestoredNamespaceMembers(m, name, pair)
+					if itemChanged {
+						enc, err := encodeOrderedObject(updatedItem)
+						if err != nil {
+							return nil, false, err
+						}
+						out[i] = enc
+						changed = true
+						continue
 					}
-					out[i] = enc
-					changed = true
-					continue
 				}
 			}
 			out[i] = item
@@ -3224,13 +3233,14 @@ func isResponsesTerminalStreamType(evType string) bool {
 }
 
 // isPermissiveJSONObject reports whether trimmed is a single syntactically
-// valid JSON object under jsontext.AllowInvalidUTF8(true) with no trailing tokens.
-// Non-object JSON scalars, arrays, or raw SSE keepalive text return false.
+// valid JSON object under jsontext.AllowInvalidUTF8(true) and
+// jsontext.AllowDuplicateNames(true) so parseOrderedObject surfaces duplicate-key
+// errors during active stream restoration while non-object keepalives pass through.
 func isPermissiveJSONObject(trimmed []byte) bool {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return false
 	}
-	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true))
+	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	if _, err := dec.ReadValue(); err != nil {
 		return false
 	}

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 )
 
 // response_tools.go stores tool restoration mappings for active requests, later
@@ -14,26 +15,31 @@ import (
 // names while future declarations change.
 //
 // The mutex synchronizes reference publication and retrieval, while consumers
-// keep published maps immutable after retrieval. Client mappings and namespace
-// maps are retained; Codex-name publication clones its string map, and bridge
-// publication clones declaration bytes while sharing its client mapping.
-// Getters return those captured references, so callers replace whole maps for a
-// later turn and keep retrieved storage read-only. Synchronizing a getter
-// cannot protect later mutation by its consumer.
+// keep published maps immutable after retrieval. Legacy client mappings and
+// namespace maps are retained; Codex-name publication clones its string map,
+// legacy bridge publication clones declaration bytes while sharing its client
+// mapping, and IR ToolMap publication and retrieval return detached deep copies.
+// Getters return captured or cloned references so callers replace whole maps for
+// a later turn without mutating active output state.
 
 // ResponseTools holds separate request, active-turn, session, and HTTP-bridge
 // restoration state. Its lock protects slot access; callers treat the maps and
 // bytes returned from those slots as immutable while restoration uses them.
 type ResponseTools struct {
-	// mu protects openai, grok, namespaces, activeNames, sessionNames, bridgeState,
-	// and bridgePresent during publication and retrieval. Published map contents
-	// stay immutable after a getter releases the lock.
+	// mu protects openai, grok, openaiToolMap, grokToolMap, namespaces,
+	// activeNames, sessionNames, bridgeState, bridgePresent, bridgeToolMap, and
+	// bridgeToolMapPresent during publication and retrieval. Published map
+	// contents stay immutable after a getter releases the lock.
 	mu                        sync.RWMutex                             // mapping reference publication lock
 	openai, grok              bridge.ResponsesClientToolMapping        // OpenAI lowered-tool mapping and Grok lowered-tool mapping
+	openaiToolMap             *convert.ToolMap                         // OpenAI IR lowered-tool identity map
+	grokToolMap               *convert.ToolMap                         // Grok IR lowered-tool identity map
 	namespaces                map[string]bridge.ResponsesNamespaceName // shared flattened namespace reverse map
 	activeNames, sessionNames map[string]string                        // active-turn name restoration and future-session name restoration
 	bridgeState               WSBridgeTools                            // captured next HTTP-bridge tool state
 	bridgePresent             bool                                     // bridge state publication presence flag
+	bridgeToolMap             *convert.ToolMap                         // captured next HTTP-bridge IR tool state
+	bridgeToolMapPresent      bool                                     // IR bridge tool state publication presence flag
 }
 
 // WSBridgeTools carries lowered tool declarations and client mappings into an
@@ -184,5 +190,75 @@ func (s *ResponseTools) SetBridge(state WSBridgeTools) {
 	// bridge turn cannot observe newly present state with the preceding declarations.
 	s.mu.Lock()
 	s.bridgeState, s.bridgePresent = state, true
+	s.mu.Unlock()
+}
+
+// ClientToolMap returns an independent deep copy of the selected OpenAI or Grok
+// IR tool map under a read lock. Nil state or an unset slot returns nil so
+// callers can inspect HasRestorations safely without aliasing internal storage.
+func (s *ResponseTools) ClientToolMap(grok bool) *convert.ToolMap {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	var selected *convert.ToolMap
+	if grok {
+		selected = s.grokToolMap
+	} else {
+		selected = s.openaiToolMap
+	}
+	s.mu.RUnlock()
+	return selected.Clone()
+}
+
+// SetClientToolMap publishes a detached deep copy of tools to the OpenAI or
+// Grok IR restoration slot and ignores nil state. Maps without active
+// restorations clear the slot to nil so non-lowered attempts leave no stale state.
+func (s *ResponseTools) SetClientToolMap(grok bool, tools *convert.ToolMap) {
+	if s == nil {
+		return
+	}
+	var cloned *convert.ToolMap
+	if tools.HasRestorations() {
+		cloned = tools.Clone()
+	}
+	// Replace the selected platform's IR tool map atomically under the write
+	// lock so concurrent stream and buffered readers observe one coherent snapshot.
+	s.mu.Lock()
+	if grok {
+		s.grokToolMap = cloned
+	} else {
+		s.openaiToolMap = cloned
+	}
+	s.mu.Unlock()
+}
+
+// BridgeToolMap returns an independent deep copy of the captured HTTP-bridge IR
+// tool map and its presence flag under a read lock. Nil state returns (nil, false),
+// while an explicit nil publication returns (nil, true) after a tools reset turn.
+func (s *ResponseTools) BridgeToolMap() (*convert.ToolMap, bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.mu.RLock()
+	selected := s.bridgeToolMap
+	present := s.bridgeToolMapPresent
+	s.mu.RUnlock()
+	return selected.Clone(), present
+}
+
+// SetBridgeToolMap publishes a detached deep copy of tools into the HTTP-bridge
+// IR session slot and marks it present, ignoring nil state. Cloning happens
+// outside the write lock, and nil tools record an explicit reset while keeping
+// the presence marker true for subsequent continuation turns.
+func (s *ResponseTools) SetBridgeToolMap(tools *convert.ToolMap) {
+	if s == nil {
+		return
+	}
+	cloned := tools.Clone()
+	// Update the cloned session ToolMap and presence flag under one lock so the
+	// next WebSocket bridge turn observes atomic declaration and mapping state.
+	s.mu.Lock()
+	s.bridgeToolMap, s.bridgeToolMapPresent = cloned, true
 	s.mu.Unlock()
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -29,11 +30,13 @@ import (
 //
 // The request state pointer is initialized through a shared mutex, and
 // ResponseTools synchronizes publication of its individual slots. Name
-// publication copies string maps; client and namespace mappings retain their
-// internal maps, and getters return shared references. Consumers keep published
-// storage immutable. SSE restoration can temporarily borrow its event-line type
-// for missing payload metadata, removing that added field after a successful
-// name rewrite.
+// publication copies string maps, IR ToolMap publication and retrieval return
+// detached deep copies, and legacy client and namespace mappings retain shared
+// internal maps that consumers keep immutable. When IR conversion is active,
+// buffered restoration prefers the stored ToolMap and falls back to legacy
+// bridge mappings when UseIRConversion is disabled. SSE restoration can
+// temporarily borrow its event-line type for missing payload metadata, removing
+// that added field after a successful name rewrite.
 
 // responseToolsContextKey names shared request restoration state read by HTTP
 // and turn output adapters before restoring client-visible tool metadata.
@@ -182,10 +185,26 @@ func HasOpenAIResponsesClientToolMapping(mapping protocolbridge.ResponsesClientT
 }
 
 // RestoreOpenAIResponsesClientToolPayload restores lowered client tool
-// representations using the stored OpenAI mapping. Missing mappings or invalid
-// JSON return supplied bytes with no error; a mapped valid payload receives the
-// shared bridge result and its restoration error.
+// representations using the stored OpenAI IR ToolMap or legacy bridge mapping.
+// Missing mappings, non-object JSON, or invalid JSON return supplied bytes with
+// no error; IR restoration preserves untouched numeric precision and re-applies
+// Codex alias reversal when un-flattening exposes an aliased function name.
 func RestoreOpenAIResponsesClientToolPayload(c *gin.Context, payload []byte) ([]byte, error) {
+	if toolMap, ok := OpenAIResponsesClientToolMap(c); ok {
+		if !isJSONObjectBytes(payload) {
+			return payload, nil
+		}
+		restored, err := convert.RestoreResponsesTools(payload, toolMap)
+		if err != nil {
+			return payload, err
+		}
+		// Buffered passthrough runs Codex alias restoration before client-tool
+		// un-flattening, so re-apply alias reversal once namespace names emerge.
+		if !bytes.Equal(restored, payload) && len(CodexToolNameReverseFromContext(c)) > 0 {
+			restored = RestoreCodexToolNamesFromContext(c, restored)
+		}
+		return restored, nil
+	}
 	mapping, ok := OpenAIResponsesClientToolMapping(c)
 	if !ok || !json.Valid(payload) {
 		return payload, nil
@@ -195,16 +214,34 @@ func RestoreOpenAIResponsesClientToolPayload(c *gin.Context, payload []byte) ([]
 }
 
 // RestoreGrokResponsesClientToolPayload restores lowered tool representations
-// using the Grok mapping. Missing mapping, absent raw function_call marker or
-// invalid JSON returns supplied bytes with no error; otherwise the shared
-// bridge supplies restored bytes and any error.
+// using the stored Grok IR ToolMap or legacy bridge mapping. Missing mappings,
+// absent raw function_call markers, non-object JSON, or invalid JSON return
+// supplied bytes with no error; otherwise the active restorer rewrites output.
 func RestoreGrokResponsesClientToolPayload(c *gin.Context, payload []byte) ([]byte, error) {
+	if toolMap, ok := GrokResponsesClientToolMap(c); ok {
+		if !bytes.Contains(payload, []byte(`"function_call"`)) || !isJSONObjectBytes(payload) {
+			return payload, nil
+		}
+		restored, err := convert.RestoreResponsesTools(payload, toolMap)
+		if err != nil {
+			return payload, err
+		}
+		return restored, nil
+	}
 	mapping, ok := GrokResponsesClientToolMapping(c)
 	if !ok || !bytes.Contains(payload, []byte(`"function_call"`)) || !json.Valid(payload) {
 		return payload, nil
 	}
 	restored, _, err := protocolbridge.RestoreResponsesClientToolPayload(payload, mapping)
 	return restored, err
+}
+
+// isJSONObjectBytes reports whether payload is a syntactically valid top-level
+// JSON object after trimming outer whitespace. Non-object JSON scalars or
+// arrays return false so envelope restorers skip non-response payloads cleanly.
+func isJSONObjectBytes(payload []byte) bool {
+	trimmed := bytes.TrimSpace(payload)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(payload)
 }
 
 // FlattenOpenAIResponsesNamespaces lowers supported namespace declarations
@@ -391,4 +428,70 @@ func OpenAIWSHTTPBridgeToolStateFromContext(c *gin.Context) (requeststate.WSBrid
 // for the next bridge turn.
 func SetOpenAIWSHTTPBridgeToolState(c *gin.Context, state requeststate.WSBridgeTools) {
 	responseTools(c, true).SetBridge(state)
+}
+
+// SetOpenAIResponsesClientToolMap publishes an OpenAI IR ToolMap with active
+// call restorations or clears existing state when tools has none. ResponseTools
+// stores a detached deep copy so callers may reuse or discard tools safely.
+func SetOpenAIResponsesClientToolMap(c *gin.Context, tools *convert.ToolMap) {
+	if !tools.HasRestorations() {
+		ClearOpenAIResponsesClientToolMap(c)
+		return
+	}
+	responseTools(c, true).SetClientToolMap(false, tools)
+}
+
+// ClearOpenAIResponsesClientToolMap clears the OpenAI IR ToolMap from existing
+// request state without allocating a new ResponseTools instance when absent.
+// Callers invoke this before a new attempt so stale lowered state never leaks.
+func ClearOpenAIResponsesClientToolMap(c *gin.Context) {
+	responseTools(c, false).SetClientToolMap(false, nil)
+}
+
+// OpenAIResponsesClientToolMap returns a detached copy of the stored OpenAI IR
+// ToolMap and reports whether active call restorations exist. Missing state or
+// maps without call restorations return nil and false.
+func OpenAIResponsesClientToolMap(c *gin.Context) (*convert.ToolMap, bool) {
+	tools := responseTools(c, false).ClientToolMap(false)
+	return tools, tools.HasRestorations()
+}
+
+// SetGrokResponsesClientToolMap publishes a Grok IR ToolMap with active call
+// restorations or clears existing state when tools has none. ResponseTools
+// stores a detached deep copy so output readers observe stable snapshot state.
+func SetGrokResponsesClientToolMap(c *gin.Context, tools *convert.ToolMap) {
+	if !tools.HasRestorations() {
+		ClearGrokResponsesClientToolMap(c)
+		return
+	}
+	responseTools(c, true).SetClientToolMap(true, tools)
+}
+
+// ClearGrokResponsesClientToolMap clears the Grok IR ToolMap from existing
+// request state without allocating a new ResponseTools instance when absent.
+// Callers invoke this before another attempt discards prior lowered evidence.
+func ClearGrokResponsesClientToolMap(c *gin.Context) {
+	responseTools(c, false).SetClientToolMap(true, nil)
+}
+
+// GrokResponsesClientToolMap returns a detached copy of the stored Grok IR
+// ToolMap and reports whether active call restorations exist. Missing state or
+// maps without call restorations return nil and false.
+func GrokResponsesClientToolMap(c *gin.Context) (*convert.ToolMap, bool) {
+	tools := responseTools(c, false).ClientToolMap(true)
+	return tools, tools.HasRestorations()
+}
+
+// OpenAIWSHTTPBridgeToolMapFromContext returns a detached copy of the retained
+// HTTP-bridge IR ToolMap and its publication-presence flag. Missing state
+// returns (nil, false), while an explicit tools reset returns (nil, true).
+func OpenAIWSHTTPBridgeToolMapFromContext(c *gin.Context) (*convert.ToolMap, bool) {
+	return responseTools(c, false).BridgeToolMap()
+}
+
+// SetOpenAIWSHTTPBridgeToolMap publishes a detached copy of tools into the
+// HTTP-bridge session slot and marks it present, including a nil reset value.
+// Nil context is ignored by the underlying nil-safe ResponseTools setter.
+func SetOpenAIWSHTTPBridgeToolMap(c *gin.Context, tools *convert.ToolMap) {
+	responseTools(c, true).SetBridgeToolMap(tools)
 }
