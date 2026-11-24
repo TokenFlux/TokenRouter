@@ -78,6 +78,14 @@ func (s *GeminiExecutor) ForwardAsChatCompletions(ctx context.Context, c *gin.Co
 	return s.Runtime.ForwardAsChatCompletions(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, body)
 }
 
+// UseIRConversion reports whether the bound Antigravity runtime uses
+// protocol/convert and codec/generatecontent for cross-protocol conversion.
+// Nil executors or unconfigured runtimes return false so legacy Antigravity
+// callers continue unchanged without dereferencing a nil Runtime pointer.
+func (s *AntigravityExecutor) UseIRConversion() bool {
+	return s != nil && s.Runtime.UseIRConversion()
+}
+
 // Forward delegates Messages execution to the bound Antigravity runtime and
 // its HTTP output. The caller retains provider selection and completion
 // ownership, including any partial result returned with an error.

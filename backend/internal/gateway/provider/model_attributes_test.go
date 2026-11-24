@@ -1694,3 +1694,496 @@ func TestPrepareNativeReplay_DialectAndByteIdentity(t *testing.T) {
 		require.Equal(t, "9007199254740993", gjson.GetBytes(gotOther, "nonce").Raw)
 	})
 }
+
+// TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment resolves
+// Antigravity claude-* and gemini-* families across resource/author prefixes,
+// thinking variants, count_tokens preflights, native pass-through routes, and
+// administrator overrides. Every Dialect and ReasoningCapabilities field must
+// match legacy GeminiThinking budgets, family-isolated replay schemes, and
+// convert.NewExchange encoding behavior.
+func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testing.T) {
+	t.Parallel()
+
+	view := testkit.OfflineView()
+	agProvider := &ExecutionProvider{
+		Record: providercore.Record{
+			ID:       588,
+			Platform: "antigravity",
+			Type:     "oauth",
+		},
+	}
+	wantTools := convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch
+
+	t.Run("claude_and_gemini_prefixes_and_thinking_variants", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name              string              // table scenario label
+			model             string              // outbound Antigravity model spelling
+			clientProto       string              // client protocol identifier
+			endpoint          string              // optional count_tokens endpoint
+			upstream          protocol.ProtocolID // explicit or empty upstream protocol
+			wantScheme        string              // expected ReplayScheme
+			wantPlaceholder   string              // expected PlaceholderToken
+			wantForceBudget   bool                // expected Reasoning.ForceBudget
+			wantAdaptive      int                 // expected Reasoning.AdaptiveBudget
+			wantOutputLimit   int                 // expected *Reasoning.OutputLimit (0 means nil)
+			wantPadding       int                 // expected Reasoning.BudgetPadding
+			wantControlsKnown bool                // expected Reasoning.ControlsKnown
+			wantDropSampling  bool                // expected DropTemperature/DropTopP/DropTopK/OmitStopSequences
+		}{
+			{
+				name:              "claude_sonnet_4_5_messages",
+				model:             "claude-sonnet-4-5",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      0,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "claude_sonnet_4_5_thinking_messages",
+				model:             "claude-sonnet-4-5-thinking",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      0,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "models_prefix_claude_opus_4_6_responses",
+				model:             "models/claude-opus-4-6",
+				clientProto:       "openai_responses",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      24576,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "anthropic_prefix_claude_opus_4_7_messages",
+				model:             "anthropic/claude-opus-4-7",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      24576,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "anthropic_prefix_claude_opus_4_6_thinking_chat",
+				model:             "anthropic/claude-opus-4-6-thinking",
+				clientProto:       "openai_chat_completions",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      24576,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+			},
+			{
+				name:              "publisher_anthropic_claude_opus_4_8_thinking",
+				model:             "publishers/anthropic/models/claude-opus-4-8-thinking",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      24576,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+			},
+			{
+				name:              "project_publisher_anthropic_claude_sonnet_4_5",
+				model:             "projects/my-proj/locations/global/publishers/anthropic/models/claude-sonnet-4-5",
+				clientProto:       "openai_responses",
+				upstream:          "",
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      0,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+			},
+			{
+				name:              "vertex_anthropic_prefix_with_version_suffix",
+				model:             "google-vertex-anthropic/claude-opus-4-6@default",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeAntigravityClaude,
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      24576,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "claude_count_tokens_clears_replay_scheme",
+				model:             "anthropic/claude-opus-4-6",
+				clientProto:       "anthropic_messages",
+				endpoint:          "count_tokens",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        "",
+				wantPlaceholder:   "",
+				wantForceBudget:   true,
+				wantAdaptive:      24576,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "gemini_2_5_pro_messages_uses_65000_cap",
+				model:             "gemini-2.5-pro",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "google_prefix_gemini_2_5_flash_responses",
+				model:             "google/gemini-2.5-flash",
+				clientProto:       "openai_responses",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "models_prefix_gemini_3_flash_chat_uses_64000_cap",
+				model:             "models/gemini-3-flash-preview",
+				clientProto:       "openai_chat_completions",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   64000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "project_publisher_google_gemini_2_5_pro",
+				model:             "projects/my-proj/locations/us-central1/publishers/google/models/gemini-2.5-pro",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "google_prefix_gemini_3_pro_high_suppresses_sampling_and_stops",
+				model:             "google/gemini-3-pro-high",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+				wantDropSampling:  true,
+			},
+			{
+				name:              "models_prefix_gemini_3_6_flash_tiered_suppresses_sampling_and_stops",
+				model:             "models/gemini-3.6-flash-tiered",
+				clientProto:       "openai_responses",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+				wantDropSampling:  true,
+			},
+			{
+				name:              "smaller_catalog_output_limit_is_preserved",
+				model:             "gemini-3-pro-image-preview",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   32768,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+			},
+			{
+				name:              "native_gemini_client_keeps_catalog_output_limit_and_zero_padding",
+				model:             "gemini-2.5-flash",
+				clientProto:       "gemini_generate_content",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        ir.SchemeGemini,
+				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65536,
+				wantPadding:       0,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "gemini_count_tokens_clears_scheme_and_placeholder",
+				model:             "google/gemini-2.5-pro",
+				clientProto:       "anthropic_messages",
+				endpoint:          "count_tokens",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        "",
+				wantPlaceholder:   "",
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: true,
+			},
+			{
+				name:              "foreign_vendor_prefix_clears_scheme_placeholder_and_force_budget",
+				model:             "foreign/claude-opus-4-6",
+				clientProto:       "anthropic_messages",
+				upstream:          protocol.ProtocolGeminiGenerateContent,
+				wantScheme:        "",
+				wantPlaceholder:   "",
+				wantForceBudget:   false,
+				wantAdaptive:      0,
+				wantOutputLimit:   65000,
+				wantPadding:       1000,
+				wantControlsKnown: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				resolved := view.Resolve(modelrules.Target{
+					Platform:         "antigravity",
+					ProviderType:     "oauth",
+					Model:            tc.model,
+					ClientProtocol:   tc.clientProto,
+					UpstreamProtocol: string(tc.upstream),
+					Endpoint:         tc.endpoint,
+				}, modelcatalog.Attributes{})
+
+				got := ConversionDialect(t.Context(), agProvider, resolved, tc.upstream)
+				require.Equal(t, "antigravity", got.Name)
+				require.Equal(t, int64(588), got.ProviderID)
+				require.Equal(t, wantTools, got.Tools)
+				require.Equal(t, 64, got.ToolNameMaxBytes)
+				require.Equal(t, convert.SchemaAntigravity, got.SchemaDialect)
+				require.Equal(t, tc.wantScheme, got.ReplayScheme)
+				require.Equal(t, convert.HistoryNone, got.ReasoningHistory)
+				require.Equal(t, tc.wantPlaceholder, got.PlaceholderToken)
+				require.False(t, got.OmitStoreAndInclude)
+				require.False(t, got.AllowBillingHeader)
+				require.Equal(t, tc.wantForceBudget, got.Reasoning.ForceBudget)
+				require.Equal(t, tc.wantAdaptive, got.Reasoning.AdaptiveBudget)
+				require.Equal(t, tc.wantPadding, got.Reasoning.BudgetPadding)
+				require.Equal(t, tc.wantControlsKnown, got.Reasoning.ControlsKnown)
+				if tc.wantOutputLimit == 0 {
+					require.Nil(t, got.Reasoning.OutputLimit)
+				} else {
+					require.NotNil(t, got.Reasoning.OutputLimit)
+					require.Equal(t, tc.wantOutputLimit, *got.Reasoning.OutputLimit)
+				}
+				if tc.wantDropSampling {
+					require.True(t, got.DropTemperature)
+					require.True(t, got.DropTopP)
+					require.True(t, got.DropTopK)
+					require.True(t, got.OmitStopSequences)
+				}
+			})
+		}
+	})
+
+	t.Run("admin_overrides_and_models_prefix_strip_effort", func(t *testing.T) {
+		t.Parallel()
+		override := modelcatalog.Attributes{
+			OutputLimit: new(90000),
+			Temperature: new(true),
+			TopP:        new(true),
+		}
+		resolved := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "google/gemini-3-pro-high",
+			ClientProtocol:   "anthropic_messages",
+			UpstreamProtocol: "gemini_generate_content",
+		}, override)
+		got := ConversionDialect(t.Context(), agProvider, resolved, protocol.ProtocolGeminiGenerateContent)
+		require.NotNil(t, got.Reasoning.OutputLimit)
+		require.Equal(t, 90000, *got.Reasoning.OutputLimit)
+		require.False(t, got.DropTemperature)
+		require.False(t, got.DropTopP)
+
+		stripProv := &ExecutionProvider{
+			Record: providercore.Record{
+				ID:          589,
+				Platform:    "antigravity",
+				Type:        "oauth",
+				Status:      "active",
+				Schedulable: true,
+				Credentials: map[string]any{
+					"access_token": "tok",
+					"project_id":   "proj",
+					providercore.EffortModelMappingStripEffortCredentialKey: true,
+					providercore.EffortModelMappingCredentialKey: map[string]any{
+						"claude-sonnet-4-5": map[string]any{"high": "claude-opus-4-6-thinking"},
+					},
+				},
+			},
+		}
+		ctx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolOpenAIResponses)
+		ctx = requeststate.WithRoutingReasoningEffort(ctx, "high")
+		plan := RoutePlanForMapping(ctx, nil, nil, "models/claude-sonnet-4-5", routing.GroupMappingResult{MappedModel: "models/claude-sonnet-4-5"})
+		ctx = requeststate.WithRoutePlan(ctx, plan)
+		mappedRes := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "claude-opus-4-6-thinking",
+			ClientProtocol:   "openai_responses",
+			UpstreamProtocol: "gemini_generate_content",
+		}, modelcatalog.Attributes{})
+		require.True(t, ConversionDialect(ctx, stripProv, mappedRes, protocol.ProtocolGeminiGenerateContent).StripEffort)
+	})
+
+	t.Run("exchange_thinking_and_continuity_parity_with_legacy_antigravity", func(t *testing.T) {
+		t.Parallel()
+		// 1. Effort-only Claude Opus 4.7 converts effort to thinkingBudget via ForceBudget (matching GeminiThinking).
+		opus47Res := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "anthropic/claude-opus-4-7",
+			ClientProtocol:   "openai_responses",
+			UpstreamProtocol: "gemini_generate_content",
+		}, modelcatalog.Attributes{})
+		respEffortBody := []byte(`{"model":"claude-opus-4-7","reasoning":{"effort":"high"},"max_output_tokens":70000,"input":"solve"}`)
+		opus47Dialect := ConversionDialect(t.Context(), agProvider, opus47Res.ForRequest(ModelRequestState(respEffortBody)), protocol.ProtocolGeminiGenerateContent)
+		exOpus47, err := convert.NewExchange(respEffortBody, convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  opus47Dialect,
+			},
+		})
+		require.NoError(t, err)
+		upOpus47, err := exOpus47.UpstreamRequest()
+		require.NoError(t, err)
+		require.Equal(t, int64(10240), gjson.GetBytes(upOpus47, "generationConfig.thinkingConfig.thinkingBudget").Int())
+		require.False(t, gjson.GetBytes(upOpus47, "generationConfig.thinkingConfig.thinkingLevel").Exists())
+		require.Equal(t, int64(64000), gjson.GetBytes(upOpus47, "generationConfig.maxOutputTokens").Int())
+
+		// 2. Adaptive Claude Opus 4.6 without effort uses 24,576 adaptive budget and pads maxOutputTokens by 1,000.
+		opus46Res := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "models/claude-opus-4-6-thinking",
+			ClientProtocol:   "anthropic_messages",
+			UpstreamProtocol: "gemini_generate_content",
+		}, modelcatalog.Attributes{})
+		adaptiveBody := []byte(`{"model":"claude-opus-4-6-thinking","max_tokens":4096,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"analyze"}]}`)
+		opus46Dialect := ConversionDialect(t.Context(), agProvider, opus46Res.ForRequest(ModelRequestState(adaptiveBody)), protocol.ProtocolGeminiGenerateContent)
+		exAdaptive, err := convert.NewExchange(adaptiveBody, convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  opus46Dialect,
+			},
+		})
+		require.NoError(t, err)
+		upAdaptive, err := exAdaptive.UpstreamRequest()
+		require.NoError(t, err)
+		require.Equal(t, int64(24576), gjson.GetBytes(upAdaptive, "generationConfig.thinkingConfig.thinkingBudget").Int())
+		require.Equal(t, int64(25576), gjson.GetBytes(upAdaptive, "generationConfig.maxOutputTokens").Int())
+
+		// 3. Unsigned historical thinking on antigravity_claude inlines as text and suppresses thinkingConfig.
+		unsignedHistoryBody := []byte(`{"model":"claude-opus-4-6-thinking","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":2048},"messages":[{"role":"user","content":"q1"},{"role":"assistant","content":[{"type":"thinking","thinking":"unsigned thought","signature":""},{"type":"text","text":"a1"}]},{"role":"user","content":"q2"}]}`)
+		exDowngrade, err := convert.NewExchange(unsignedHistoryBody, convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  opus46Dialect,
+			},
+		})
+		require.NoError(t, err)
+		upDowngrade, err := exDowngrade.UpstreamRequest()
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(upDowngrade, "generationConfig.thinkingConfig").Exists())
+		require.Equal(t, "unsigned thought", gjson.GetBytes(upDowngrade, "contents.1.parts.0.text").String())
+		require.False(t, gjson.GetBytes(upDowngrade, "contents.1.parts.0.thought").Bool())
+
+		// 4. Signed trc1:antigravity_claude carrier restores exact text + signature on Claude, and drops on Gemini.
+		agClaudeCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAntigravityClaude,
+			Data:   "sig_ag_claude_v1",
+			Text:   "Exact signed Antigravity Claude thought.",
+		})
+		require.NoError(t, err)
+		carrierHistoryBody := []byte(`{"model":"claude-opus-4-6-thinking","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":2048},"messages":[{"role":"user","content":"q1"},{"role":"assistant","content":[{"type":"thinking","thinking":"abbreviated","signature":"` + agClaudeCarrier + `"},{"type":"text","text":"a1"}]},{"role":"user","content":"q2"}]}`)
+		exSignedClaude, err := convert.NewExchange(carrierHistoryBody, convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  opus46Dialect,
+			},
+		})
+		require.NoError(t, err)
+		upSignedClaude, err := exSignedClaude.UpstreamRequest()
+		require.NoError(t, err)
+		require.True(t, gjson.GetBytes(upSignedClaude, "contents.1.parts.0.thought").Bool())
+		require.Equal(t, "Exact signed Antigravity Claude thought.", gjson.GetBytes(upSignedClaude, "contents.1.parts.0.text").String())
+		require.Equal(t, "sig_ag_claude_v1", gjson.GetBytes(upSignedClaude, "contents.1.parts.0.thoughtSignature").String())
+
+		gemRes := view.Resolve(modelrules.Target{
+			Platform:         "antigravity",
+			ProviderType:     "oauth",
+			Model:            "google/gemini-2.5-pro",
+			ClientProtocol:   "anthropic_messages",
+			UpstreamProtocol: "gemini_generate_content",
+		}, modelcatalog.Attributes{})
+		gemDialect := ConversionDialect(t.Context(), agProvider, gemRes.ForRequest(ModelRequestState(carrierHistoryBody)), protocol.ProtocolGeminiGenerateContent)
+		exMismatchGem, err := convert.NewExchange(carrierHistoryBody, convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  gemDialect,
+			},
+		})
+		require.NoError(t, err)
+		upMismatchGem, err := exMismatchGem.UpstreamRequest()
+		require.NoError(t, err)
+		require.NotContains(t, string(upMismatchGem), "sig_ag_claude_v1")
+		require.Equal(t, "a1", gjson.GetBytes(upMismatchGem, "contents.1.parts.0.text").String())
+	})
+}

@@ -10,7 +10,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
@@ -115,15 +117,53 @@ func TestProductionGatewayProvidersKeepUseIRConversionDisabled(t *testing.T) {
 	googleOpts := googleForwardOptions(cfg)
 	require.False(t, googleOpts.UseIRConversion)
 
-	geminiRuntime := provideGeminiForward(providerStore, &providercore.GeminiTokenSource{}, health, nil, nil, headerFilter, cfg, activity, readers.Attributes)
+	toolCalls := provideGeminiToolCalls()
+	require.NotNil(t, toolCalls)
+
+	geminiRuntime := provideGeminiForward(providerStore, &providercore.GeminiTokenSource{}, health, nil, nil, headerFilter, cfg, activity, readers.Attributes, toolCalls)
 	require.False(t, geminiRuntime.Options.UseIRConversion)
+	require.False(t, geminiRuntime.UseIRConversion())
+	require.Same(t, toolCalls, geminiRuntime.ToolCalls)
 	geminiExec := provideGeminiExecutor(geminiRuntime)
 	require.False(t, geminiExec.Runtime.Options.UseIRConversion)
+	require.False(t, geminiExec.UseIRConversion())
 
-	antigravityRuntime := provideAntigravityForward(providerStore, &providercore.AntigravityTokenSource{}, nil, nil, nil, readers, cache, cfg, activity)
+	antigravityRuntime := provideAntigravityForward(providerStore, &providercore.AntigravityTokenSource{}, nil, nil, nil, readers, cache, cfg, activity, toolCalls)
 	require.False(t, antigravityRuntime.Options.UseIRConversion)
+	require.False(t, antigravityRuntime.UseIRConversion())
+	require.Same(t, toolCalls, antigravityRuntime.ToolCalls)
+	antigravityScope := session.GeminiToolScope{APIKeyID: 11, ProviderID: 22, Model: "claude-sonnet-4-5-thinking"}
+	require.NotNil(t, antigravityRuntime.CallMemory(antigravityScope))
 	antigravityExec := provideAntigravityExecutor(antigravityRuntime)
 	require.False(t, antigravityExec.Runtime.Options.UseIRConversion)
+	require.False(t, antigravityExec.UseIRConversion())
+
+	labRouter := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{{
+			ID:       91,
+			Platform: "antigravity",
+			Type:     "oauth",
+			BaseURL:  "http://127.0.0.1:18080",
+			Model:    "claude-sonnet-4-5",
+		}},
+	})
+	require.NotNil(t, labRouter.unified.Gemini.Runtime.ToolCalls)
+	require.Same(t, labRouter.unified.Gemini.Runtime.ToolCalls, labRouter.unified.Antigravity.Runtime.ToolCalls)
+	require.False(t, labRouter.unified.Antigravity.UseIRConversion())
+
+	irLabRouter := newProtocolLabRouter(t, labOptions{
+		UseIRConversion: true,
+		Providers: []labProvider{{
+			ID:       92,
+			Platform: "antigravity",
+			Type:     "oauth",
+			BaseURL:  "http://127.0.0.1:18080",
+			Model:    "claude-sonnet-4-5",
+		}},
+	})
+	require.True(t, irLabRouter.unified.Antigravity.UseIRConversion())
+	require.NotNil(t, irLabRouter.unified.Antigravity.Runtime.ToolCalls)
+	require.Same(t, irLabRouter.unified.Gemini.Runtime.ToolCalls, irLabRouter.unified.Antigravity.Runtime.ToolCalls)
 
 	qoderTokens := provideradapter.NewQoderTokenProvider(qoder.SessionBuilder{})
 	qoderRuntime := provideQoderRuntime(qoderTokens, nil, nil, &providerpostgres.ProviderStore{}, readers.Attributes)
@@ -143,7 +183,17 @@ func TestProductionGatewayProvidersKeepUseIRConversionDisabled(t *testing.T) {
 	require.False(t, msgAttempt.Forward.UseGeminiIRConversion())
 
 	var nilMessagesExec *gatewayhttp.MessagesExecutor
+	var nilGeminiRuntime *googleforward.Gemini
+	var nilAntigravityRuntime *googleforward.Antigravity
+	var nilGeminiExec *gatewayhttp.GeminiExecutor
+	var nilAntigravityExec *gatewayhttp.AntigravityExecutor
 	var nilQoderRuntime *gatewayprovider.QoderRuntime
 	require.False(t, nilMessagesExec.UseIRConversion())
+	require.False(t, nilGeminiRuntime.UseIRConversion())
+	require.False(t, nilAntigravityRuntime.UseIRConversion())
+	require.Nil(t, nilGeminiRuntime.CallMemory(antigravityScope))
+	require.Nil(t, nilAntigravityRuntime.CallMemory(antigravityScope))
+	require.False(t, nilGeminiExec.UseIRConversion())
+	require.False(t, nilAntigravityExec.UseIRConversion())
 	require.False(t, nilQoderRuntime.UseIRConversion())
 }

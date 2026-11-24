@@ -145,7 +145,7 @@ func (s *Gemini) ForwardConverted(
 		},
 		ClientModel: originalModel,
 		Runtime:     convert.DefaultRuntime(),
-		Calls:       s.toolCalls.CallMemory(toolScope),
+		Calls:       s.CallMemory(toolScope),
 	})
 	if err != nil {
 		s.writeConvertedClientError(c, source, originalModel, http.StatusBadRequest, "invalid_request_error", "", err.Error())

@@ -53,7 +53,7 @@ func (s *Gemini) geminiResponseAdapter(c *attempt, scope session.GeminiToolScope
 	}
 	if scope.APIKeyID > 0 {
 		options.RememberToolCall = func(clientID string, call bridge.NativeGeminiToolCall) {
-			s.toolCalls.Remember(scope, clientID, call.ID, call.Signature)
+			s.toolCallStore().Remember(scope, clientID, call.ID, call.Signature)
 		}
 	}
 	return &gemininative.ResponseAdapter{Options: options}
@@ -66,7 +66,7 @@ func (s *Gemini) geminiToolOptions(scope session.GeminiToolScope) bridge.NativeG
 	options := bridge.NativeGeminiOptions{DummyThoughtSignature: geminiDummyThoughtSignature}
 	if scope.APIKeyID > 0 {
 		options.LookupToolCall = func(clientID string) (bridge.NativeGeminiToolCall, bool) {
-			id, signature, ok := s.toolCalls.Lookup(scope, clientID)
+			id, signature, ok := s.toolCallStore().Lookup(scope, clientID)
 			return bridge.NativeGeminiToolCall{ID: id, Signature: signature}, ok
 		}
 	}

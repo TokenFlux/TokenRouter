@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -35,10 +36,11 @@ import (
 //
 // The request-local counter and tool restoration map travel with one attempt
 // and synchronous HTTP output. Injected Gemini and Antigravity services remain
-// application-owned, while startup options control body limits and URL policy.
-// Model names, usage, image observations, and client output are separate
-// values; the result wrapper copies the outer forwarding value while retaining
-// its reference-valued fields.
+// application-owned, sharing process-local GeminiToolCalls storage for scoped
+// CallMemory bindings when wired together while falling back to runtime-local
+// stores in isolated callers. Model names, usage, image observations, and
+// client output stay separate values; the result wrapper copies the outer
+// forwarding value while retaining its reference-valued fields.
 
 // Options supplies startup limits, diagnostics, and URL policy for Google
 // forwarding.
@@ -228,9 +230,12 @@ type Gemini struct {
 	Transport httpclient.UpstreamTransport
 	// response header filtering policy
 	HeaderFilter *egress.CompiledHeaderFilter
-	// toolCalls binds client call IDs to Gemini metadata across requests.
-	// The zero value is ready to use for the lifetime of this runtime.
-	toolCalls session.GeminiToolCalls
+	// ToolCalls and toolCalls store destination-scoped tool-call replay bindings
+	// across turns. A non-nil ToolCalls pointer shares process-wide capacity with
+	// sibling Google runtimes, whereas nil falls back to the embedded zero-value
+	// toolCalls store for standalone callers.
+	ToolCalls *session.GeminiToolCalls // optional shared scoped tool-call store
+	toolCalls session.GeminiToolCalls  // fallback runtime-local tool-call store
 	// Enter is optional; a successful admission returns the release
 	// callback that the platform executor holds through response-body
 	// cleanup.
@@ -264,6 +269,12 @@ type Antigravity struct {
 	Gateway *gateway.RuntimeSettings
 	Routing *routing.RuntimeSettings // request-time model route settings
 	Sticky  session.GatewayCache     // session provider binding cache
+	// ToolCalls and toolCalls store destination-scoped tool-call replay bindings
+	// across turns. A non-nil ToolCalls pointer shares process-wide capacity with
+	// sibling Google runtimes, whereas nil falls back to the embedded zero-value
+	// toolCalls store for standalone callers.
+	ToolCalls *session.GeminiToolCalls // optional shared scoped tool-call store
+	toolCalls session.GeminiToolCalls  // fallback runtime-local tool-call store
 	// Enter is optional; a successful admission returns the release
 	// callback that the platform executor holds through response-body
 	// cleanup.
@@ -319,6 +330,56 @@ func (o Options) ErrorDetail(body []byte) string {
 // legacy bridge path without dereferencing options.
 func (s *Gemini) UseIRConversion() bool {
 	return s != nil && s.Options.UseIRConversion
+}
+
+// CallMemory returns a destination-scoped convert.CallMemory view backed by
+// s.ToolCalls when configured or s's embedded toolCalls store otherwise. Nil
+// receivers or scopes lacking a positive APIKeyID, positive ProviderID, or
+// non-empty Model return nil so conversion skips call-binding state cleanly.
+func (s *Gemini) CallMemory(scope session.GeminiToolScope) convert.CallMemory {
+	return s.toolCallStore().CallMemory(scope)
+}
+
+// toolCallStore selects s.ToolCalls when injected by application assembly and
+// falls back to the embedded zero-value toolCalls store on standalone runtimes.
+// Nil receivers return nil without panicking so callers can chain CallMemory safely.
+func (s *Gemini) toolCallStore() *session.GeminiToolCalls {
+	if s == nil {
+		return nil
+	}
+	if s.ToolCalls != nil {
+		return s.ToolCalls
+	}
+	return &s.toolCalls
+}
+
+// UseIRConversion reports whether this Antigravity runtime executes request and
+// response translations through protocol/convert and codec/generatecontent.
+// Nil receivers or disabled startup options return false so callers retain the
+// legacy Antigravity path without dereferencing options.
+func (s *Antigravity) UseIRConversion() bool {
+	return s != nil && s.Options.UseIRConversion
+}
+
+// CallMemory returns a destination-scoped convert.CallMemory view backed by
+// s.ToolCalls when configured or s's embedded toolCalls store otherwise. Nil
+// receivers or scopes lacking a positive APIKeyID, positive ProviderID, or
+// non-empty Model return nil so conversion skips call-binding state cleanly.
+func (s *Antigravity) CallMemory(scope session.GeminiToolScope) convert.CallMemory {
+	return s.toolCallStore().CallMemory(scope)
+}
+
+// toolCallStore selects s.ToolCalls when injected by application assembly and
+// falls back to the embedded zero-value toolCalls store on standalone runtimes.
+// Nil receivers return nil without panicking so callers can chain CallMemory safely.
+func (s *Antigravity) toolCallStore() *session.GeminiToolCalls {
+	if s == nil {
+		return nil
+	}
+	if s.ToolCalls != nil {
+		return s.ToolCalls
+	}
+	return &s.toolCalls
 }
 
 // reverseTools delegates response tool-name restoration using this attempt

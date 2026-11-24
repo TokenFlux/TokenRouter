@@ -51,6 +51,7 @@ var gatewayExecutionProviders = wire.NewSet(
 	provideGatewayBillingRates,
 	provideCreativeExecutor,
 	provideCreativeTargets,
+	provideGeminiToolCalls,
 	provideGeminiForward,
 	provideGeminiExecutor,
 	provideAntigravityForward,

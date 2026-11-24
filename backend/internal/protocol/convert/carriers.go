@@ -73,11 +73,13 @@ func newStreamCarrierSealer(route Route, calls CallMemory, runtime Runtime) *str
 // came from CallMemory rather than incoming wire JSON.
 //
 // When CallMemory recalls an original UpstreamID that differs from the client's
-// CallID, correlated downstream ToolResult.CallID references rewrite in lockstep
-// and report LossIDRewritten against original source coordinates. Cross-protocol
-// requests targeting standard Gemini omit client-originated wire call IDs unless
-// CallMemory recalls a non-empty Gemini UpstreamID for the active replay scheme,
-// matching Gemini's output-only FunctionCall.id contract and compatibility retries.
+// CallID under a matching active replay scheme, correlated downstream
+// ToolResult.CallID references rewrite in lockstep and report LossIDRewritten
+// against original source coordinates. Cross-protocol requests targeting
+// standard Gemini omit client-originated wire call IDs unless CallMemory
+// recalls a non-empty Gemini UpstreamID, whereas SchemaAntigravity preserves
+// client call IDs across claude-* and gemini-* families when CallMemory misses
+// or records an empty UpstreamID so v1internal tool pairing stays intact.
 func openCarriers(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -117,7 +119,8 @@ func openCarriers(
 				if calls != nil && part.Call.CallID != "" {
 					binding, recalled = calls.Recall(part.Call.CallID)
 				}
-				if recalled && part.Call.Token == nil {
+				bindingMatches := recalled && callBindingMatchesRoute(binding, route.Dialect)
+				if bindingMatches && part.Call.Token == nil {
 					if binding.Token != nil && binding.Token.Data != "" {
 						cp := *binding.Token
 						part.Call.Token = &cp
@@ -139,7 +142,7 @@ func openCarriers(
 					// active Gemini replay scheme; otherwise tag with a gemcall_ sentinel
 					// so generatecontent omits client-invented wire IDs while keeping
 					// invocation-order pairing intact.
-					keepExplicitID := recalled &&
+					keepExplicitID := bindingMatches &&
 						binding.UpstreamID != "" &&
 						schemeAndProviderMatch(ir.SchemeGemini, 0, route.Dialect)
 					if keepExplicitID {
@@ -171,7 +174,10 @@ func openCarriers(
 					continue
 				}
 
-				if recalled && binding.UpstreamID != "" && binding.UpstreamID != part.Call.CallID {
+				// Under SchemaAntigravity (and non-Gemini upstreams), preserve client
+				// call IDs when CallMemory misses or records an empty UpstreamID, and
+				// restore a distinct UpstreamID only when the binding matches route.Dialect.
+				if bindingMatches && binding.UpstreamID != "" && binding.UpstreamID != part.Call.CallID {
 					oldID := part.Call.CallID
 					part.Call.CallID = binding.UpstreamID
 					rewriteCorrelatedResultCallID(req.Messages, m, p, oldID, binding.UpstreamID)
@@ -184,6 +190,20 @@ func openCarriers(
 		}
 	}
 	return losses, recalledSlots
+}
+
+// callBindingMatchesRoute reports whether a recalled CallBinding applies to
+// dialect. Routes with an empty ReplayScheme ignore CallMemory state for
+// count_tokens and compatibility retries, and signed bindings must match
+// dialect's ReplayScheme and account-bound ProviderID rules.
+func callBindingMatchesRoute(binding CallBinding, dialect Dialect) bool {
+	if dialect.ReplayScheme == "" {
+		return false
+	}
+	if binding.Token != nil && binding.Token.Scheme != "" {
+		return schemeAndProviderMatch(binding.Token.Scheme, binding.Token.ProviderID, dialect)
+	}
+	return true
 }
 
 // unpackReasoningCarrier parses r.Token.Data through ir.ParseCarrier, restoring

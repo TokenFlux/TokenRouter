@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/ollama"
 )
 
@@ -38,19 +39,23 @@ import (
 // selection and model identity are supplied separately.
 //
 // ConversionDialect translates provider authentication, canonical model author
-// identity, and resolved execution rules into a pure convert.Dialect value so
-// protocol codecs and native carrier replay never branch on platform names.
-// PrepareNativeReplay short-circuits when no trc1 prefix is present and
-// otherwise resolves route rules to unpack matching carriers or strip foreign
-// carriers losslessly. Wire parameter policy separately interprets client
-// controls to activate conditional attributes, applies clamping and effort
-// aliases, validates named image-tool models before removing input_fidelity,
-// and binds Grok attributes to body patching.
+// identity, normalized Antigravity model families, and resolved execution rules
+// into a pure convert.Dialect value so protocol codecs and native carrier
+// replay never branch on platform names. PrepareNativeReplay short-circuits
+// when no trc1 prefix is present and otherwise resolves route rules to unpack
+// matching carriers or strip foreign carriers losslessly. Wire parameter policy
+// separately interprets client controls to activate conditional attributes,
+// applies clamping and effort aliases, validates named image-tool models before
+// removing input_fidelity, and binds Grok attributes to body patching.
 
 const (
 	// Tool name byte caps bound converted function declarations and historical calls per upstream wire specification.
 	openAIToolNameMaxBytes   = 64  // OpenAI, Gemini, and Qoder function name byte limit
 	messagesToolNameMaxBytes = 128 // Anthropic Messages tool name byte limit
+
+	// antigravityNonClaudeOutputLimit caps converted non-Claude Messages and
+	// Responses output tokens on Antigravity routes, matching modelrules.antigravityPatch.
+	antigravityNonClaudeOutputLimit = 65000 // tokens
 )
 
 // ResolveModelAttributes resolves attributes for the final model, admitted
@@ -133,11 +138,12 @@ func GeminiThinking(result modelrules.Resolution, body []byte) (*bridge.GeminiTh
 // result.Target metadata without panicking.
 //
 // Replay schemes derive from result.Rules.SignatureMode, canonical model author
-// identity on result.Target, and upstream protocol rather than platform names
-// alone, isolating Antigravity claude-* signatures from gemini-* models and
-// omitting tokens on passback and count_tokens routes. StripEffort consults the
-// pre-mapped route model so convert preserves Info().Effort for billing before
-// clearing outgoing wire effort fields.
+// identity on result.Target, normalized Antigravity claude-* and gemini-*
+// families (including models/, publisher, and author-qualified prefixes), and
+// upstream protocol rather than platform names alone, isolating Antigravity
+// Claude signatures from Gemini models and omitting tokens on passback and
+// count_tokens routes. StripEffort consults the pre-mapped route model so
+// convert preserves Info().Effort for billing before clearing outgoing wire effort.
 func ConversionDialect(ctx context.Context, target *ExecutionProvider, result modelrules.Resolution, upstream protocol.ProtocolID) convert.Dialect {
 	if ctx == nil {
 		ctx = context.Background()
@@ -163,6 +169,11 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 			providerType = recType
 		}
 	}
+	if upstream == "" && platform == "antigravity" {
+		// Antigravity forwards exclusively over v1internal Gemini GenerateContent, so
+		// infer that wire protocol when callers omit UpstreamProtocol on Target.
+		upstream = protocol.ProtocolGeminiGenerateContent
+	}
 
 	routeTarget := result.Target
 	if routeTarget.Platform == "" {
@@ -187,7 +198,13 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 	}
 
 	shortModel := shortGoogleModel(routeTarget.Model)
+	antigravityModel := shortModel
+	if platform == "antigravity" {
+		antigravityModel = normalizeAntigravityModel(routeTarget.Model)
+	}
 	countTokens := isCountTokensEndpoint(routeTarget.Endpoint)
+	convertedAntigravity := platform == "antigravity" &&
+		routeTarget.ClientProtocol != string(protocol.ProtocolGeminiGenerateContent)
 
 	toolNameMaxBytes := openAIToolNameMaxBytes
 	if upstream == protocol.ProtocolAnthropicMessages {
@@ -217,6 +234,32 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 	if maximum != nil {
 		budgetMax = *maximum
 	}
+
+	adaptiveBudget := result.Rules.AdaptiveThinkingBudget
+	budgetPadding := result.Rules.BudgetPadding
+	outputLimit := attrs.OutputLimit
+	if convertedAntigravity {
+		// Normalize prefixed Antigravity Claude and Gemini variants so resource or
+		// author prefixes receive the same adaptive budget, padding, and output caps
+		// as bare model names resolved through modelrules.antigravityPatch.
+		if adaptiveBudget == 0 && isAntigravityAdaptiveClaudeModel(antigravityModel) {
+			adaptiveBudget = modelrules.AntigravityAdaptiveBudget
+		}
+		if budgetPadding == 0 {
+			budgetPadding = antigravity.MaxTokensBudgetPadding
+		}
+		if !isExplicitAttributeSource(result.Sources["output_limit"]) {
+			agLimit := antigravityNonClaudeOutputLimit
+			if strings.HasPrefix(antigravityModel, "claude-") ||
+				routeTarget.ClientProtocol == string(protocol.ProtocolOpenAIChatCompletions) {
+				agLimit = modelrules.AntigravityDefaultOutputLimit
+			}
+			if outputLimit != nil || routeTarget.ClientProtocol != "" || result.Sources != nil {
+				outputLimit = modelcatalog.MinimumLimit(outputLimit, &agLimit)
+			}
+		}
+	}
+
 	reasoning := (convert.ReasoningCapabilities{
 		ControlsKnown:  attrs.ReasoningOptions != nil,
 		Supported:      attrs.Reasoning,
@@ -225,10 +268,10 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		Budget:         attrs.HasReasoningOption("budget_tokens"),
 		BudgetMin:      budgetMin,
 		BudgetMax:      budgetMax,
-		ForceBudget:    platform == "antigravity" && strings.HasPrefix(shortModel, "claude-"),
-		AdaptiveBudget: result.Rules.AdaptiveThinkingBudget,
-		OutputLimit:    attrs.OutputLimit,
-		BudgetPadding:  result.Rules.BudgetPadding,
+		ForceBudget:    platform == "antigravity" && strings.HasPrefix(antigravityModel, "claude-"),
+		AdaptiveBudget: adaptiveBudget,
+		OutputLimit:    outputLimit,
+		BudgetPadding:  budgetPadding,
 	}).Clone()
 
 	// Resolve effort_model_mapping against the pre-provider-mapped request or group
@@ -241,7 +284,15 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 			sourceModel = requested
 		}
 	}
-	stripEffort := ExecutionModelPolicy(target).ShouldStripWireEffort(ctx, sourceModel)
+	policy := ExecutionModelPolicy(target)
+	stripEffort := policy.ShouldStripWireEffort(ctx, sourceModel)
+	if !stripEffort && platform == "antigravity" {
+		// Antigravity model resolution strips a leading models/ prefix before matching
+		// effort_model_mapping, so recheck the unprefixed request spelling here.
+		if trimmedSource, hadModelsPrefix := strings.CutPrefix(strings.TrimSpace(sourceModel), "models/"); hadModelsPrefix && trimmedSource != "" {
+			stripEffort = policy.ShouldStripWireEffort(ctx, strings.TrimSpace(trimmedSource))
+		}
+	}
 
 	dropFields := result.Rules.DropFields
 	dropTemperature := (attrs.Temperature != nil && !*attrs.Temperature) ||
@@ -255,12 +306,25 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		slices.Contains(dropFields, "stop") ||
 		slices.Contains(dropFields, "stop_sequences") ||
 		slices.Contains(dropFields, "stopSequences")
+	if convertedAntigravity && isAntigravityGeminiThinkingModel(antigravityModel) {
+		// Prefixed Antigravity Gemini reasoning variants miss antigravityPatch's raw
+		// name check; suppress non-overridden sampling controls and stop sequences.
+		if !isExplicitAttributeSource(result.Sources["temperature"]) {
+			dropTemperature = true
+		}
+		if !isExplicitAttributeSource(result.Sources["top_p"]) {
+			dropTopP = true
+		}
+		dropTopK = true
+		omitStop = true
+	}
 
 	placeholderToken := ""
 	if upstream == protocol.ProtocolGeminiGenerateContent && !countTokens {
-		// Antigravity claude-* routes reject Gemini dummy thoughtSignature placeholders,
-		// whereas Gemini and Antigravity gemini-* routes need them on unsigned calls.
-		if platform != "antigravity" || strings.HasPrefix(shortModel, "gemini-") {
+		// Antigravity claude-* and unrecognized families reject Gemini dummy
+		// thoughtSignature placeholders, whereas Gemini and Antigravity gemini-*
+		// routes need them on unsigned step-leading calls.
+		if platform != "antigravity" || strings.HasPrefix(antigravityModel, "gemini-") {
 			placeholderToken = bridge.DummyThoughtSignature
 		}
 	}
@@ -270,7 +334,7 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		ProviderID:          providerID,
 		Tools:               conversionTools(target, routeTarget.ServiceID(), platform, providerType, upstream),
 		ToolNameMaxBytes:    toolNameMaxBytes,
-		ReplayScheme:        conversionReplayScheme(routeTarget, result.Rules.SignatureMode, platform, shortModel, upstream),
+		ReplayScheme:        conversionReplayScheme(routeTarget, result.Rules.SignatureMode, platform, shortModel, antigravityModel, upstream),
 		ReasoningHistory:    reasoningHistory,
 		SchemaDialect:       schemaDialect,
 		Reasoning:           reasoning,
@@ -443,6 +507,7 @@ func conversionReplayScheme(
 	signatureMode string,
 	platform string,
 	shortModel string,
+	antigravityModel string,
 	upstream protocol.ProtocolID,
 ) string {
 	if isCountTokensEndpoint(route.Endpoint) || signatureMode == "passback" {
@@ -499,9 +564,9 @@ func conversionReplayScheme(
 			// Separate Antigravity Claude signatures from Gemini signatures so mixed-model
 			// groups drop incompatible tokens locally instead of triggering upstream 400s.
 			switch {
-			case strings.HasPrefix(shortModel, "claude-"):
+			case strings.HasPrefix(antigravityModel, "claude-"):
 				return ir.SchemeAntigravityClaude
-			case strings.HasPrefix(shortModel, "gemini-"):
+			case strings.HasPrefix(antigravityModel, "gemini-"):
 				return ir.SchemeGemini
 			default:
 				return ""
@@ -551,6 +616,75 @@ func shortGoogleModel(model string) string {
 		return parts[7]
 	}
 	return normalized
+}
+
+// normalizeAntigravityModel reduces Google and Anthropic resource paths,
+// leading models/ prefixes, and single-segment Google or Anthropic author
+// qualifiers to a lowercase Antigravity model name. Unrecognized vendor
+// qualifiers and nested custom relay paths stay intact so unknown families do
+// not match claude-* or gemini-* rules.
+func normalizeAntigravityModel(model string) string {
+	trimmed := strings.TrimLeft(strings.TrimSpace(model), "/")
+	normalized := antigravity.NormalizeAntigravityModelName(trimmed)
+	for _, prefix := range []string{
+		"anthropic/",
+		"google/",
+		"gemini/",
+		"google-vertex/",
+		"google-vertex-anthropic/",
+		"antigravity/",
+	} {
+		if after, ok := strings.CutPrefix(normalized, prefix); ok && after != "" && !strings.Contains(after, "/") {
+			return after
+		}
+	}
+	return normalized
+}
+
+// isAntigravityAdaptiveClaudeModel reports whether normalizedModel names one of
+// the registered Antigravity Claude Opus variants that encode adaptive thinking
+// with AntigravityAdaptiveBudget (24,576 tokens). Trailing @version suffixes
+// are stripped before matching so Vertex-style Claude identifiers resolve identically.
+func isAntigravityAdaptiveClaudeModel(normalizedModel string) bool {
+	base, _, _ := strings.Cut(normalizedModel, "@")
+	switch base {
+	case "claude-opus-4-6",
+		"claude-opus-4-6-thinking",
+		"claude-opus-4-7",
+		"claude-opus-4-7-thinking",
+		"claude-opus-4-8",
+		"claude-opus-4-8-thinking":
+		return true
+	default:
+		return false
+	}
+}
+
+// isAntigravityGeminiThinkingModel reports whether normalizedModel names one of
+// the registered Antigravity Gemini reasoning variants that suppress sampling
+// controls and stop sequences on converted requests. Trailing @version suffixes
+// are stripped before matching so versioned resource names follow the same rules.
+func isAntigravityGeminiThinkingModel(normalizedModel string) bool {
+	base, _, _ := strings.Cut(normalizedModel, "@")
+	switch base {
+	case "gemini-2.5-flash-thinking",
+		"gemini-3-pro-high",
+		"gemini-3.1-pro-high",
+		"gemini-3.6-flash-high",
+		"gemini-3.6-flash-low",
+		"gemini-3.6-flash-medium",
+		"gemini-3.6-flash-tiered":
+		return true
+	default:
+		return false
+	}
+}
+
+// isExplicitAttributeSource reports whether source identifies an administrator
+// profile override ("config") or immutable provider publication ("provider")
+// that takes precedence over platform defaults.
+func isExplicitAttributeSource(source string) bool {
+	return source == "config" || source == "provider"
 }
 
 // isCountTokensEndpoint reports whether endpoint identifies a token-counting

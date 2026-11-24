@@ -5249,6 +5249,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	// Truncate stall to whole seconds for Google stream idle polling and clamp sub-second budgets to one second.
 	googleOpts.StreamInterval = max(int(stall/time.Second), 1)
 	googleOpts.UseIRConversion = opts.UseIRConversion
+	googleToolCalls := provideGeminiToolCalls()
 	geminiRuntime := &googleforward.Gemini{
 		Attributes: readers.Attributes,
 		Options:    googleOpts,
@@ -5268,6 +5269,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		},
 		Health:    health,
 		Transport: transport,
+		ToolCalls: googleToolCalls,
 		Enter:     activity.Enter,
 		Errors: &provideradapter.GeminiErrorObserver{
 			Other:          health,
@@ -5278,7 +5280,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 	geminiExec := provideGeminiExecutor(geminiRuntime)
 
-	antigravityExec := buildProtocolLabAntigravityExecutor(providerStore, transport, health, readers, cache, googleOpts, dailyReset, activity)
+	antigravityExec := buildProtocolLabAntigravityExecutor(providerStore, transport, health, readers, cache, googleOpts, dailyReset, activity, googleToolCalls)
 	qoderRuntime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
 		Attributes:      readers.Attributes,
 		Tokens:          qoderTokens,
@@ -5539,9 +5541,9 @@ func newHeartbeatRouteRouter(t *testing.T, url, kind string, interval time.Durat
 }
 
 // buildProtocolLabAntigravityExecutor constructs a local-HTTP-capable
-// AntigravityExecutor wired to store, transport, health, and cache. Provider
-// records with a non-empty base_url credential route v1internal requests to
-// local httptest servers instead of live Antigravity endpoints.
+// AntigravityExecutor wired to store, transport, health, cache, and shared
+// toolCalls. Provider records with a non-empty base_url credential route
+// v1internal requests to local httptest servers instead of live Antigravity endpoints.
 func buildProtocolLabAntigravityExecutor(
 	store *protocolLabProviderStore,
 	transport httpclient.UpstreamTransport,
@@ -5551,6 +5553,7 @@ func buildProtocolLabAntigravityExecutor(
 	opts googleforward.Options,
 	dailyReset func() *int64,
 	activity *gatewayRequestActivity,
+	toolCalls *session.GeminiToolCalls,
 ) *gatewayhttp.AntigravityExecutor {
 	agHealth := &providercore.AntigravityHealth{
 		Store:     store,
@@ -5604,6 +5607,7 @@ func buildProtocolLabAntigravityExecutor(
 		Gateway:    readers.Gateway,
 		Routing:    readers.Routing,
 		Sticky:     cache,
+		ToolCalls:  toolCalls,
 		Enter:      activity.Enter,
 	})
 }

@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"strings"
 	"testing"
@@ -557,5 +558,209 @@ func TestExchangeCrossProtocolToolSanitizationAndOrphanDeferLoading(t *testing.T
 		londonBufBinding, ok := bufMem.Recall("toolu_1")
 		require.True(t, ok)
 		require.Empty(t, londonBufBinding.UpstreamID)
+	})
+}
+
+// TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules exercises CallMemory
+// recall, wire functionCall/functionResponse ID retention, placeholder
+// signatures, and scheme isolation under SchemaAntigravity. Both claude-* and
+// gemini-* Antigravity dialects must preserve client call IDs on misses or
+// nameless bindings while rejecting foreign or cleared replay schemes.
+func TestExchange_AntigravitySchemaCallMemoryIDAndSchemeRules(t *testing.T) {
+	// antigravityWireView decodes outgoing Gemini contents parts for call ID and signature assertions.
+	type antigravityWireView struct {
+		Contents []struct {
+			Role  string `json:"role"` // outgoing Gemini turn role
+			Parts []struct {
+				ThoughtSignature string `json:"thoughtSignature"` // optional replay or placeholder token
+				FunctionCall     *struct {
+					ID   string         `json:"id"`   // wire functionCall identifier
+					Name string         `json:"name"` // wire functionCall name
+					Args map[string]any `json:"args"` // wire functionCall arguments
+				} `json:"functionCall"` // assistant tool invocation payload
+				FunctionResponse *struct {
+					ID       string         `json:"id"`       // wire functionResponse identifier
+					Name     string         `json:"name"`     // wire functionResponse name
+					Response map[string]any `json:"response"` // wrapped tool output object
+				} `json:"functionResponse"` // user tool result payload
+			} `json:"parts"` // ordered Gemini turn parts
+		} `json:"contents"` // outgoing Gemini conversation turns
+	}
+
+	decodeWire := func(t *testing.T, raw []byte) antigravityWireView {
+		t.Helper()
+		var doc antigravityWireView
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		return doc
+	}
+
+	msgTwoCallBody := []byte(`{
+		"model":"claude-sonnet-4-5",
+		"max_tokens":256,
+		"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],
+		"messages":[
+			{"role":"user","content":"check cities"},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_client_1","name":"lookup","input":{"city":"Tokyo"}},
+				{"type":"tool_use","id":"toolu_client_2","name":"lookup","input":{"city":"Osaka"}}
+			]},
+			{"role":"user","content":[
+				{"type":"tool_result","tool_use_id":"toolu_client_1","content":"Sunny"},
+				{"type":"tool_result","tool_use_id":"toolu_client_2","content":"Rain"}
+			]}
+		]
+	}`)
+
+	t.Run("CallMemory miss preserves wire call IDs on SchemaAntigravity claude and gemini dialects", func(t *testing.T) {
+		exClaude, err := NewExchange(msgTwoCallBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					ReplayScheme:     ir.SchemeAntigravityClaude,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: "",
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		rawClaude, err := exClaude.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, rawClaude, testkit.RequestValidationOptions{
+			DialectRules: []string{"antigravity-schema"},
+		}))
+		docClaude := decodeWire(t, rawClaude)
+		require.Equal(t, "toolu_client_1", docClaude.Contents[1].Parts[0].FunctionCall.ID)
+		require.Empty(t, docClaude.Contents[1].Parts[0].ThoughtSignature)
+		require.Equal(t, "toolu_client_2", docClaude.Contents[1].Parts[1].FunctionCall.ID)
+		require.Empty(t, docClaude.Contents[1].Parts[1].ThoughtSignature)
+		require.Equal(t, "toolu_client_1", docClaude.Contents[2].Parts[0].FunctionResponse.ID)
+		require.Equal(t, "Sunny", docClaude.Contents[2].Parts[0].FunctionResponse.Response["result"])
+		require.Equal(t, "toolu_client_2", docClaude.Contents[2].Parts[1].FunctionResponse.ID)
+
+		exGemini, err := NewExchange(msgTwoCallBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					ReplayScheme:     ir.SchemeGemini,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: "skip_thought_signature_validator",
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		rawGemini, err := exGemini.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, rawGemini, testkit.RequestValidationOptions{
+			DialectRules: []string{"antigravity-schema", "gemini-signature"},
+		}))
+		docGemini := decodeWire(t, rawGemini)
+		require.Equal(t, "toolu_client_1", docGemini.Contents[1].Parts[0].FunctionCall.ID)
+		require.Equal(t, "skip_thought_signature_validator", docGemini.Contents[1].Parts[0].ThoughtSignature)
+		require.Equal(t, "toolu_client_2", docGemini.Contents[1].Parts[1].FunctionCall.ID)
+		require.Equal(t, "skip_thought_signature_validator", docGemini.Contents[1].Parts[1].ThoughtSignature)
+		require.Equal(t, "toolu_client_1", docGemini.Contents[2].Parts[0].FunctionResponse.ID)
+		require.Equal(t, "toolu_client_2", docGemini.Contents[2].Parts[1].FunctionResponse.ID)
+	})
+
+	t.Run("CallMemory hit restores matching UpstreamID and preserves synthesized IDs when UpstreamID is empty", func(t *testing.T) {
+		mem := newMemCallMemory()
+		mem.Remember("toolu_client_1", CallBinding{
+			UpstreamID: "up_ag_explicit_1",
+			Token:      &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: "sig_step_lead"},
+		})
+		mem.Remember("toolu_client_2", CallBinding{
+			UpstreamID: "",
+			Token:      nil,
+		})
+
+		exGemHit, err := NewExchange(msgTwoCallBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					ReplayScheme:     ir.SchemeGemini,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: "skip_thought_signature_validator",
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+			Calls:   mem,
+		})
+		require.NoError(t, err)
+		rawGemHit, err := exGemHit.UpstreamRequest()
+		require.NoError(t, err)
+		docGemHit := decodeWire(t, rawGemHit)
+		require.Equal(t, "up_ag_explicit_1", docGemHit.Contents[1].Parts[0].FunctionCall.ID)
+		require.Equal(t, "sig_step_lead", docGemHit.Contents[1].Parts[0].ThoughtSignature)
+		// Known-unsigned parallel sibling keeps its client ID without receiving DummyThoughtSignature.
+		require.Equal(t, "toolu_client_2", docGemHit.Contents[1].Parts[1].FunctionCall.ID)
+		require.Empty(t, docGemHit.Contents[1].Parts[1].ThoughtSignature)
+		require.Equal(t, "up_ag_explicit_1", docGemHit.Contents[2].Parts[0].FunctionResponse.ID)
+		require.Equal(t, "toolu_client_2", docGemHit.Contents[2].Parts[1].FunctionResponse.ID)
+
+		hasIDRewritten := false
+		for _, loss := range exGemHit.Losses() {
+			if loss.Kind == ir.LossIDRewritten && loss.Path == "messages[1].parts[0].call_id" {
+				hasIDRewritten = true
+			}
+		}
+		require.True(t, hasIDRewritten, "expected LossIDRewritten for rewritten UpstreamID")
+
+		// Mismatched scheme (antigravity_claude reading gemini bindings) ignores foreign UpstreamID and Token cleanly.
+		exForeign, err := NewExchange(msgTwoCallBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					ReplayScheme:     ir.SchemeAntigravityClaude,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: "",
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+			Calls:   mem,
+		})
+		require.NoError(t, err)
+		rawForeign, err := exForeign.UpstreamRequest()
+		require.NoError(t, err)
+		docForeign := decodeWire(t, rawForeign)
+		require.Equal(t, "toolu_client_1", docForeign.Contents[1].Parts[0].FunctionCall.ID)
+		require.Empty(t, docForeign.Contents[1].Parts[0].ThoughtSignature)
+		require.Equal(t, "toolu_client_1", docForeign.Contents[2].Parts[0].FunctionResponse.ID)
+		for _, loss := range exForeign.Losses() {
+			require.NotEqual(t, ir.LossReplayTokenDropped, loss.Kind)
+		}
+
+		// Cleared ReplayScheme (compatibility retry or count_tokens) ignores CallMemory UpstreamID and Unsigned flags.
+		exCleared, err := NewExchange(msgTwoCallBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					ReplayScheme:     "",
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: "skip_thought_signature_validator",
+				},
+			},
+			Runtime: newDeterministicRuntime(),
+			Calls:   mem,
+		})
+		require.NoError(t, err)
+		rawCleared, err := exCleared.UpstreamRequest()
+		require.NoError(t, err)
+		docCleared := decodeWire(t, rawCleared)
+		require.Equal(t, "toolu_client_1", docCleared.Contents[1].Parts[0].FunctionCall.ID)
+		require.Equal(t, "skip_thought_signature_validator", docCleared.Contents[1].Parts[0].ThoughtSignature)
+		require.Equal(t, "toolu_client_2", docCleared.Contents[1].Parts[1].FunctionCall.ID)
+		require.Equal(t, "skip_thought_signature_validator", docCleared.Contents[1].Parts[1].ThoughtSignature)
 	})
 }
