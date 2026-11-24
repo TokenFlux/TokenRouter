@@ -164,16 +164,26 @@ func lowerTools(
 		case ir.ToolCustom:
 			if needCustom && t.Name != "" {
 				sanitized, _ := sanitizeTargetToolName(t.Name, maxBytes, alphaStart)
-				tm.CustomTools[sanitized] = true
-				canon := NamespacedName{Namespace: origNS, Name: origName}
-				if canon.Namespace == defaultFunctionsNamespace {
-					canon.Namespace = ""
-				}
-				if canon.Namespace != "" || canon.Name != sanitized {
-					if tm.CustomNames == nil {
-						tm.CustomNames = make(map[string]NamespacedName)
+				if !needNamespace && origNS != "" {
+					if tm.ScopedCustom == nil {
+						tm.ScopedCustom = make(map[NamespacedName]NamespacedName)
 					}
-					tm.CustomNames[sanitized] = canon
+					tm.ScopedCustom[NamespacedName{Namespace: origNS, Name: sanitized}] = NamespacedName{
+						Namespace: origNS,
+						Name:      origName,
+					}
+				} else {
+					tm.CustomTools[sanitized] = true
+					canon := NamespacedName{Namespace: origNS, Name: origName}
+					if canon.Namespace == defaultFunctionsNamespace {
+						canon.Namespace = ""
+					}
+					if canon.Namespace != "" || canon.Name != sanitized {
+						if tm.CustomNames == nil {
+							tm.CustomNames = make(map[string]NamespacedName)
+						}
+						tm.CustomNames[sanitized] = canon
+					}
 				}
 				hadExtra := !t.Extra.IsZero()
 				t.Kind = ir.ToolFunction
@@ -279,6 +289,9 @@ func lowerTools(
 	if len(tm.CustomNames) == 0 {
 		tm.CustomNames = nil
 	}
+	if len(tm.ScopedCustom) == 0 {
+		tm.ScopedCustom = nil
+	}
 	if len(tm.NamespaceTools) == 0 {
 		tm.NamespaceTools = nil
 	}
@@ -345,6 +358,8 @@ func hasClientSearchTool(tools []ir.Tool) bool {
 // promoteIRToolSearchDiscoveries scans non-error tool_search_output turns in
 // req.Messages, validates discovered tool declarations against static tools,
 // and appends newly admitted tools onto req.Tools with coords.toolIdx = -1.
+// Exact duplicate discoveries are deduplicated silently, whereas conflicting
+// names, namespaces, or schemas return an error.
 func promoteIRToolSearchDiscoveries(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -401,7 +416,10 @@ func promoteIRToolSearchDiscoveries(
 	return discoveredPlainFunctions, nil
 }
 
-// registerStaticIRToolSlot records t's comparison fingerprint in known for conflict checks.
+// registerStaticIRToolSlot records t's comparison fingerprint in known so
+// subsequent tool_search_output discoveries can detect collisions within
+// maxBytes. Empty names or hosted tools are ignored, while conflicting static
+// declarations sharing the same key mark the slot ambiguous.
 func registerStaticIRToolSlot(known map[string]existingToolSlot, t ir.Tool, maxBytes int) {
 	var slot existingToolSlot
 	var key string
@@ -563,7 +581,8 @@ func expandDiscoveredCandidates(dt wireDiscoveredTool, maxBytes int) []discovere
 }
 
 // cloneDiscoveredUnknownExtra copies non-empty unknown JSON fields from a
-// discovered Responses tool declaration into a detached ir.Extra value.
+// discovered Responses tool declaration into a detached ir.Extra value. Nil or
+// empty maps return a zero ir.Extra without allocating a map.
 func cloneDiscoveredUnknownExtra(unknown map[string]jsontext.Value) ir.Extra {
 	if len(unknown) == 0 {
 		return ir.Extra{}
@@ -579,8 +598,9 @@ func cloneDiscoveredUnknownExtra(unknown map[string]jsontext.Value) ir.Extra {
 }
 
 // admitDiscoveredSlot checks cand against known static and previously admitted
-// discovery tools, returning true for new tools, false for exact duplicates, and
-// an error for conflicting declarations.
+// discovery tools. Unseen keys record into known and return true, exact
+// duplicates return false without re-appending, and conflicting shapes or
+// namespaces return a descriptive error.
 func admitDiscoveredSlot(known map[string]existingToolSlot, cand discoveredToolCandidate) (bool, error) {
 	prev, exists := known[cand.key]
 	if !exists {
@@ -641,6 +661,7 @@ func buildIRToolIdentityMap(
 	tm := &ToolMap{
 		CustomTools:        make(map[string]bool),
 		CustomNames:        make(map[string]NamespacedName),
+		ScopedCustom:       make(map[NamespacedName]NamespacedName),
 		NamespaceTools:     make(map[string]NamespacedName),
 		CallNames:          make(map[NamespacedName]string),
 		FunctionTools:      make(map[string]bool),
@@ -669,6 +690,29 @@ func buildIRToolIdentityMap(
 			if t.Namespace != "" {
 				tm.DeclaredNamespaces[t.Namespace] = true
 				if !needNamespace {
+					upstream := t.Name
+					if t.Kind == ir.ToolCustom && needCustom {
+						upstream, _ = sanitizeTargetToolName(t.Name, maxBytes, alphaStart)
+					} else if t.Kind == ir.ToolFunction && needSanitize {
+						upstream, _ = sanitizeTargetToolName(t.Name, maxBytes, alphaStart)
+					}
+					kindTag := string(t.Kind)
+					if t.Kind == ir.ToolCustom && needCustom {
+						kindTag = "custom"
+					}
+					scopedOwnerKey := fmt.Sprintf("ns:%q:%q", t.Namespace, upstream)
+					owner := fmt.Sprintf("%s:%q:%q", kindTag, t.Namespace, t.Name)
+					if prev, exists := owners[scopedOwnerKey]; exists && prev != owner {
+						return nil, fmt.Errorf("namespace tool %q/%q conflicts with scoped function name %q", t.Namespace, t.Name, upstream)
+					}
+					owners[scopedOwnerKey] = owner
+					tm.CallNames[NamespacedName{Namespace: t.Namespace, Name: t.Name}] = upstream
+					if t.Kind == ir.ToolCustom && needCustom {
+						tm.ScopedCustom[NamespacedName{Namespace: t.Namespace, Name: upstream}] = NamespacedName{
+							Namespace: t.Namespace,
+							Name:      t.Name,
+						}
+					}
 					continue
 				}
 				if t.Kind != ir.ToolFunction && !needCustom {
@@ -920,12 +964,15 @@ func rewriteIRToolHistory(
 				case ir.ToolCustom:
 					if needCustom {
 						name := part.Call.Tool.Name
+						keptNS := ""
 						if needNamespace && part.Call.Tool.Namespace != "" {
 							name = flattenNamespaceToolName(part.Call.Tool.Namespace, name, maxBytes)
+						} else if !needNamespace {
+							keptNS = part.Call.Tool.Namespace
 						}
 						sanitized, _ := sanitizeTargetToolName(name, maxBytes, alphaStart)
 						part.Call.Arguments = wrapCustomToolInput(part.Call.Arguments)
-						part.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Name: sanitized}
+						part.Call.Tool = ir.ToolRef{Kind: ir.ToolFunction, Namespace: keptNS, Name: sanitized}
 						if retypeResponsesIDs {
 							retypedID, idChanged := normalizeLoweredItemID(part.ID)
 							if idChanged {
@@ -1130,7 +1177,8 @@ func allocateIRHistoryNames(
 		candidate := base
 		limit := len(reserved) + 1
 		for attempt := 0; reserved[candidate] && attempt < limit; attempt++ {
-			// Append a 16-hex component digest when two historical namespaces collide on base.
+			// Append a sixteen-character SHA-256 component digest when two historical
+			// namespaces flatten onto the same base identifier so replay calls stay distinct.
 			digest := sha256.Sum256(fmt.Appendf(nil, "%q/%q/%d", ident.Namespace, ident.Name, attempt))
 			suffix := "__" + hex.EncodeToString(digest[:8])
 			if maxBytes <= len(suffix) {
@@ -1148,7 +1196,9 @@ func allocateIRHistoryNames(
 	return names, nil
 }
 
-// cloneBoolPtrLocal duplicates a *bool value without aliasing caller memory.
+// cloneBoolPtrLocal allocates an independent boolean copy of *p on the heap so
+// lowered IR tool declarations never alias caller-owned boolean pointers. Nil
+// pointer inputs return nil without allocating storage.
 func cloneBoolPtrLocal(p *bool) *bool {
 	if p == nil {
 		return nil

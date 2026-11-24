@@ -52,14 +52,15 @@ type NamespacedName struct {
 // ToolMap records lowered client tool identities, forward call aliases, and
 // lowered Responses tool JSON declarations for response restoration and WS inheritance.
 type ToolMap struct {
-	CustomTools        map[string]bool           `json:"custom_tools,omitzero"`        // upstream function names lowered from custom tools
-	CustomNames        map[string]NamespacedName `json:"custom_names,omitzero"`        // sanitized or scoped custom upstream name -> client identity
-	ToolSearch         bool                      `json:"tool_search,omitzero"`         // whether client tool_search proxy was enabled
-	NamespaceTools     map[string]NamespacedName `json:"namespace_tools,omitzero"`     // upstream flat name -> original client identity
-	CallNames          map[NamespacedName]string `json:"call_names,omitzero"`          // client (namespace, name) -> upstream function name
-	FunctionTools      map[string]bool           `json:"function_tools,omitzero"`      // declared bare function tool names
-	DeclaredNamespaces map[string]bool           `json:"declared_namespaces,omitzero"` // declared namespace group names
-	LoweredTools       []jsontext.Value          `json:"lowered_tools,omitzero"`       // lowered Responses tools[] JSON elements for WS turns
+	CustomTools        map[string]bool                   `json:"custom_tools,omitzero"`        // upstream function names lowered from custom tools
+	CustomNames        map[string]NamespacedName         `json:"custom_names,omitzero"`        // sanitized or flattened custom upstream name -> client identity
+	ScopedCustom       map[NamespacedName]NamespacedName `json:"scoped_custom,omitzero"`       // (namespace, sanitized name) -> client identity when namespaces stay unflattened
+	ToolSearch         bool                              `json:"tool_search,omitzero"`         // whether client tool_search proxy was enabled
+	NamespaceTools     map[string]NamespacedName         `json:"namespace_tools,omitzero"`     // upstream flat name -> original client identity
+	CallNames          map[NamespacedName]string         `json:"call_names,omitzero"`          // client (namespace, name) -> upstream function name
+	FunctionTools      map[string]bool                   `json:"function_tools,omitzero"`      // declared bare function tool names
+	DeclaredNamespaces map[string]bool                   `json:"declared_namespaces,omitzero"` // declared namespace group names
+	LoweredTools       []jsontext.Value                  `json:"lowered_tools,omitzero"`       // lowered Responses tools[] JSON elements for WS turns
 }
 
 // customWrapperWrite serializes {"input": ...} deterministically for lowered custom calls.
@@ -91,11 +92,14 @@ func (n *NamespacedName) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// IsEmpty reports whether m is nil or holds no lowered identities, aliases, or declarations.
+// IsEmpty reports whether m holds zero lowered tool identities, forward call
+// aliases, declared namespaces, or serialized tool declarations. Nil receivers
+// return true without dereferencing map fields.
 func (m *ToolMap) IsEmpty() bool {
 	return m == nil ||
 		(len(m.CustomTools) == 0 &&
 			len(m.CustomNames) == 0 &&
+			len(m.ScopedCustom) == 0 &&
 			!m.ToolSearch &&
 			len(m.NamespaceTools) == 0 &&
 			len(m.CallNames) == 0 &&
@@ -104,10 +108,11 @@ func (m *ToolMap) IsEmpty() bool {
 			len(m.LoweredTools) == 0)
 }
 
-// HasRestorations reports whether m carries any custom, search, or namespace
-// identity requiring response-side tool call restoration.
+// HasRestorations reports whether m carries any lowered custom, scoped custom,
+// client search, or flattened namespace identity requiring response-side
+// restoration. Nil receivers or declaration-only maps return false.
 func (m *ToolMap) HasRestorations() bool {
-	return m != nil && (len(m.CustomTools) > 0 || m.ToolSearch || len(m.NamespaceTools) > 0)
+	return m != nil && (len(m.CustomTools) > 0 || len(m.ScopedCustom) > 0 || m.ToolSearch || len(m.NamespaceTools) > 0)
 }
 
 // Clone returns an independent deep copy of m with detached maps and byte slices.
@@ -124,6 +129,9 @@ func (m *ToolMap) Clone() *ToolMap {
 	}
 	if len(m.CustomNames) > 0 {
 		out.CustomNames = maps.Clone(m.CustomNames)
+	}
+	if len(m.ScopedCustom) > 0 {
+		out.ScopedCustom = maps.Clone(m.ScopedCustom)
 	}
 	if len(m.NamespaceTools) > 0 {
 		out.NamespaceTools = maps.Clone(m.NamespaceTools)
@@ -152,8 +160,8 @@ func (m *ToolMap) IsCustomTool(upstreamName string) bool {
 }
 
 // LookupCustomTool returns the original client (Namespace, Name) identity for a
-// lowered custom tool name, falling back to bare upstreamName when unsanitized.
-// Nil maps or unrecognized upstream names return (NamespacedName{}, false).
+// lowered bare or flattened custom tool name, falling back to bare upstreamName
+// when unsanitized. Nil maps or unrecognized upstream names return (NamespacedName{}, false).
 func (m *ToolMap) LookupCustomTool(upstreamName string) (NamespacedName, bool) {
 	trimmed := strings.TrimSpace(upstreamName)
 	if m == nil || !m.CustomTools[trimmed] {
@@ -163,6 +171,35 @@ func (m *ToolMap) LookupCustomTool(upstreamName string) (NamespacedName, bool) {
 		return orig, true
 	}
 	return NamespacedName{Name: trimmed}, true
+}
+
+// LookupCustomCall resolves an upstream function call's (namespace, name) back
+// to its lowered client custom tool identity across both unflattened namespace
+// scopes and flattened bare upstream names. Non-default upstream namespaces only
+// match entries declared in that scope so unrelated top-level custom tools never
+// shadow scoped functions, while nil maps or unmapped names return false.
+func (m *ToolMap) LookupCustomCall(namespace, upstreamName string) (NamespacedName, bool) {
+	trimmedNS := strings.TrimSpace(namespace)
+	trimmedName := strings.TrimSpace(upstreamName)
+	if m == nil || trimmedName == "" {
+		return NamespacedName{}, false
+	}
+	if trimmedNS != "" {
+		if orig, ok := m.ScopedCustom[NamespacedName{Namespace: trimmedNS, Name: trimmedName}]; ok {
+			return orig, true
+		}
+		if trimmedNS == defaultFunctionsNamespace {
+			if orig, ok := m.ScopedCustom[NamespacedName{Namespace: "", Name: trimmedName}]; ok {
+				return orig, true
+			}
+			return m.LookupCustomTool(trimmedName)
+		}
+		return NamespacedName{}, false
+	}
+	if orig, ok := m.ScopedCustom[NamespacedName{Namespace: "", Name: trimmedName}]; ok {
+		return orig, true
+	}
+	return m.LookupCustomTool(trimmedName)
 }
 
 // IsToolSearchProxy reports whether upstreamName invokes the lowered tool_search proxy.

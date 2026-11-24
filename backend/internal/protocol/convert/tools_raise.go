@@ -109,11 +109,13 @@ func (r *toolStreamRaiser) resetActive() {
 	r.argBuf.Reset()
 }
 
-// raisePartStart classifies an opening PartToolCall against r.tools and rewrites
-// its skeleton identity before client stream encoding begins.
+// raisePartStart classifies an opening PartToolCall against r.tools and
+// rewrites its skeleton identity on a cloned event before client stream
+// encoding begins. Unmapped function or hosted tool calls return ev unchanged.
 func (r *toolStreamRaiser) raisePartStart(ev ir.Event) ir.Event {
+	ns := ev.Part.Call.Tool.Namespace
 	name := ev.Part.Call.Tool.Name
-	if orig, ok := r.tools.LookupCustomTool(name); ok {
+	if orig, ok := r.tools.LookupCustomCall(ns, name); ok {
 		cp := ev.Clone()
 		r.mode = raiseModeCustom
 		r.nsIdent = orig
@@ -222,13 +224,16 @@ func raiseResponseTools(resp *ir.Response, tools *ToolMap) {
 	}
 }
 
-// raiseSingleToolCallPart restores p's ToolCall identity and arguments against tools.
+// raiseSingleToolCallPart restores p's ToolCall identity, item ID prefix, and
+// unwrapped custom or default search arguments in place against tools. Nil
+// parts, non-call parts, or unmapped tool names return without modifying p.
 func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
 	if p == nil || p.Call == nil || !tools.HasRestorations() {
 		return
 	}
+	ns := p.Call.Tool.Namespace
 	name := p.Call.Tool.Name
-	if orig, ok := tools.LookupCustomTool(name); ok {
+	if orig, ok := tools.LookupCustomCall(ns, name); ok {
 		p.ID = retypeToolCallItemID(p.ID, "custom_tool_call")
 		p.Call.Tool = ir.ToolRef{
 			Kind:      ir.ToolCustom,

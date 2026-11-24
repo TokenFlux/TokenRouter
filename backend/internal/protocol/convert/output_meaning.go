@@ -28,19 +28,30 @@ import (
 type wireResponsesStreamProbe struct {
 	Type            string                `json:"type"`                       // Responses SSE event discriminator
 	Object          string                `json:"object,omitzero"`            // top-level object tag on bare response envelopes
+	OutputIndex     *int                  `json:"output_index,omitzero"`      // item slot index on item and delta events
+	ItemID          string                `json:"item_id,omitzero"`           // target item identifier on incremental delta events
 	Delta           string                `json:"delta,omitzero"`             // incremental text or argument delta
 	PartialImageB64 string                `json:"partial_image_b64,omitzero"` // incremental base64 image preview on partial_image events
 	Item            *wireResponsesItemTag `json:"item,omitzero"`              // added or completed output item header
 	Error           jsontext.Value        `json:"error,omitzero"`             // top-level error object on bare error frames
 }
 
-// wireResponsesItemTag captures the discriminator and summary-less reasoning
-// fields of an item on response.output_item.added or response.output_item.done.
+// wireResponsesItemTag captures the discriminator, item ID, and content blocks
+// of an item on response.output_item.added or response.output_item.done.
 type wireResponsesItemTag struct {
-	Type             string           `json:"type"`                       // function_call, custom_tool_call, tool_search_call, message, or reasoning
-	Summary          []jsontext.Value `json:"summary,omitzero"`           // reasoning summary blocks when present
-	Content          []jsontext.Value `json:"content,omitzero"`           // reasoning content blocks when present
-	EncryptedContent string           `json:"encrypted_content,omitzero"` // continuity ciphertext on summary-less reasoning items
+	ID               string                   `json:"id,omitzero"`                // output item identifier
+	Type             string                   `json:"type"`                       // function_call, custom_tool_call, tool_search_call, message, or reasoning
+	Summary          []wireResponsesTextBlock `json:"summary,omitzero"`           // reasoning summary blocks when present
+	Content          []wireResponsesTextBlock `json:"content,omitzero"`           // message or reasoning content blocks when present
+	EncryptedContent string                   `json:"encrypted_content,omitzero"` // continuity ciphertext on summary-less reasoning items
+}
+
+// wireResponsesTextBlock captures text and refusal strings inside a completed
+// message or reasoning block on response.output_item.done.
+type wireResponsesTextBlock struct {
+	Type    string `json:"type,omitzero"`    // output_text, refusal, summary_text, or reasoning_text
+	Text    string `json:"text,omitzero"`    // visible assistant or reasoning text
+	Refusal string `json:"refusal,omitzero"` // assistant refusal message string
 }
 
 // outputObserver tracks cumulative content flags and validates Semantic and
@@ -160,11 +171,13 @@ func classifyResponsesWireFrame(payload []byte) (string, bool, bool) {
 
 // classifyResponsesWireFrameWithEvent inspects a single native Responses SSE
 // payload and optional SSE event header, falling back to fallbackEvent when the
-// JSON payload omits a top-level type discriminator. Non-empty text, reasoning,
-// callable tool, and hosted-tool preview or argument deltas mark Semantic=true
-// so gateway streaming loops flush live progress immediately. Lifecycle
-// completion, cancellation, error events, and [DONE] sentinels mark
-// Terminal=true so keepalive timers terminate cleanly.
+// JSON payload omits a top-level type discriminator. Empty payloads or non-JSON
+// lines other than [DONE] return ("", false, false).
+//
+// Non-empty text, reasoning, callable tool, and hosted-tool preview or argument
+// deltas mark Semantic=true so gateway streaming loops flush live progress,
+// while lifecycle completion, cancellation, error events, and [DONE] sentinels
+// mark Terminal=true so keepalive timers terminate cleanly.
 func classifyResponsesWireFrameWithEvent(payload []byte, fallbackEvent string) (string, bool, bool) {
 	trimmed := bytes.TrimSpace(payload)
 	if len(trimmed) == 0 {
@@ -224,4 +237,58 @@ func classifyResponsesWireFrameWithEvent(payload []byte, fallbackEvent string) (
 	default:
 		return evType, false, false
 	}
+}
+
+// inspectResponsesStreamFrameItem extracts item correlation keys (output_index,
+// hasOutputIndex, itemID) alongside whether a response.output_item.done payload
+// delivers semantic message, reasoning, or callable tool content on its own.
+// Compatible upstreams that emit one-shot output_item.done frames without prior
+// output_item.added or delta events rely on this check to mark Semantic=true.
+func inspectResponsesStreamFrameItem(payload []byte) (int, bool, string, bool) {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return 0, false, "", false
+	}
+	var probe wireResponsesStreamProbe
+	if err := json.Unmarshal(trimmed, &probe, jsontext.AllowInvalidUTF8(true)); err != nil {
+		return 0, false, "", false
+	}
+	outIdx := 0
+	hasOutIdx := false
+	if probe.OutputIndex != nil {
+		outIdx = *probe.OutputIndex
+		hasOutIdx = true
+	}
+	itemID := strings.TrimSpace(probe.ItemID)
+	if itemID == "" && probe.Item != nil {
+		itemID = strings.TrimSpace(probe.Item.ID)
+	}
+	if probe.Item == nil {
+		return outIdx, hasOutIdx, itemID, false
+	}
+	switch strings.TrimSpace(probe.Item.Type) {
+	case "function_call", "custom_tool_call", "tool_search_call":
+		return outIdx, hasOutIdx, itemID, true
+	case "message":
+		for _, blk := range probe.Item.Content {
+			if blk.Text != "" || blk.Refusal != "" {
+				return outIdx, hasOutIdx, itemID, true
+			}
+		}
+	case "reasoning":
+		if probe.Item.EncryptedContent != "" {
+			return outIdx, hasOutIdx, itemID, true
+		}
+		for _, blk := range probe.Item.Summary {
+			if blk.Text != "" {
+				return outIdx, hasOutIdx, itemID, true
+			}
+		}
+		for _, blk := range probe.Item.Content {
+			if blk.Text != "" {
+				return outIdx, hasOutIdx, itemID, true
+			}
+		}
+	}
+	return outIdx, hasOutIdx, itemID, false
 }

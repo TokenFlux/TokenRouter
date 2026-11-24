@@ -373,21 +373,27 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 			want:    false,
 		},
 		{
-			name:    "namespace-only request skipped when dialect supports namespace",
+			name:    "empty namespace request skipped and kept byte-identical when dialect supports namespace",
 			dialect: keepNS,
-			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status"}]}],"input":"hi"}`,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"empty_ns","tools":[]}],"input":"hi"}`,
+			want:    false,
+		},
+		{
+			name:    "multi-child namespace request skipped and kept byte-identical when dialect supports namespace",
+			dialect: keepNS,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}},{"type":"function","name":"diff","parameters":{"type":"object"}}]}],"input":"hi"}`,
 			want:    false,
 		},
 		{
 			name:    "custom child inside namespace detected even when dialect supports namespace",
 			dialect: keepNS,
-			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"patch","tools":[{"type":"custom","name":"apply"}]}],"input":"hi"}`,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"patch","tools":[{"type":"custom","name":"apply.patch"},{"type":"function","name":"check","parameters":{"type":"object"}}]}],"tool_choice":{"type":"custom","namespace":"patch","name":"apply.patch"},"input":[{"id":"ctc_1","type":"custom_tool_call","call_id":"c1","namespace":"patch","name":"apply.patch","input":"***"},{"type":"custom_tool_call_output","call_id":"c1","output":"ok"}]}`,
 			want:    true,
 		},
 		{
-			name:    "defer_loading child inside namespace detected when dialect lacks search",
+			name:    "defer_loading child inside multi-child namespace detected when dialect lacks search",
 			dialect: keepSearch,
-			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","defer_loading":true}]}],"input":"hi"}`,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","defer_loading":true,"parameters":{"type":"object"}},{"type":"function","name":"diff","parameters":{"type":"object"}}]}],"input":"hi"}`,
 			want:    true,
 		},
 		{
@@ -422,15 +428,15 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 			want:    true,
 		},
 		{
-			name:    "flat allowed_tools selector with custom entry detected",
+			name:    "flat allowed_tools selector with custom and namespace entries detected",
 			dialect: fnOnly,
-			body:    `{"model":"gpt-5","tools":[{"type":"function","name":"ping"}],"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"custom","name":"exec"}]},"input":"hi"}`,
+			body:    `{"model":"gpt-5","tools":[{"type":"custom","name":"exec"},{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]}],"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"custom","name":"exec"},{"type":"namespace","name":"git"}]},"input":"hi"}`,
 			want:    true,
 		},
 		{
 			name:    "nested allowed_tools selector with namespaced entry detected",
 			dialect: fnOnly,
-			body:    `{"model":"gpt-5","tools":[{"type":"function","name":"ping"}],"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","namespace":"git","name":"status"}]}},"input":"hi"}`,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]}],"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","namespace":"git","name":"status"}]}},"input":"hi"}`,
 			want:    true,
 		},
 	}
@@ -440,10 +446,69 @@ func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) 
 			raw := []byte(tc.body)
 			got := NeedsResponsesToolAdaptation(tc.dialect, raw, tc.inh)
 			require.Equal(t, tc.want, got)
+			adapted, tm, _, err := AdaptResponsesTools(raw, tc.dialect, tc.inh)
+			require.NoError(t, err)
 			if !tc.want {
-				adapted, _, _, err := AdaptResponsesTools(raw, tc.dialect, tc.inh)
-				require.NoError(t, err)
 				require.True(t, bytes.Equal(raw, adapted), "non-adapted request must remain byte-for-byte identical")
+				return
+			}
+			withModel := adapted
+			if !strings.Contains(string(adapted), `"model"`) {
+				withModel = append([]byte(`{"model":"gpt-5",`), adapted[1:]...)
+			}
+			var rules []string
+			if tc.dialect.Tools == ToolSupportFunction {
+				rules = []string{"function-only"}
+			}
+			// Grok Compact single-object input and Chat-nested allowed_tools wrappers
+			// preserve their vendor envelope shapes rather than canonical /v1/responses create schema.
+			if !strings.Contains(string(adapted), `"type":"response.create"`) &&
+				!strings.Contains(tc.name, "single-object input") &&
+				!strings.Contains(tc.name, "nested allowed_tools") {
+				require.Empty(t, testkit.ValidateResponsesRequest(withModel, testkit.RequestValidationOptions{
+					DialectRules: rules,
+				}))
+			}
+			if strings.Contains(tc.name, "nested allowed_tools") {
+				require.Contains(t, string(adapted), `"tools":[{"type":"function","name":"git__status"}]`)
+				require.NotContains(t, string(adapted), `"namespace":"git"`)
+			}
+			if tc.dialect.Tools.Has(ToolSupportNamespace) && !tc.dialect.Tools.Has(ToolSupportCustom) && strings.Contains(tc.body, `"namespace":"patch"`) {
+				adaptedStr := string(adapted)
+				require.Contains(t, adaptedStr, `"type":"namespace"`)
+				require.Contains(t, adaptedStr, `"name":"apply_patch"`)
+				require.Contains(t, adaptedStr, `"name":"check"`)
+				require.Contains(t, adaptedStr, `"tool_choice":{"type":"function","namespace":"patch","name":"apply_patch"}`)
+				require.Contains(t, adaptedStr, `"type":"function_call","call_id":"c1","namespace":"patch","name":"apply_patch"`)
+				require.NotNil(t, tm)
+
+				// Round-trip WS omitted-tools continuation + streaming/buffered restoration under keepNS.
+				wsCont := []byte(`{"type":"response.create","input":"next"}`)
+				adaptedWS, tmWS, _, wsErr := AdaptResponsesTools(wsCont, tc.dialect, tm)
+				require.NoError(t, wsErr)
+				require.Contains(t, string(adaptedWS), `"type":"namespace"`)
+				require.Contains(t, string(adaptedWS), `"name":"apply_patch"`)
+
+				bufUp := []byte(`{"id":"r1","object":"response","status":"completed","output":[{"id":"fc_1","type":"function_call","call_id":"c2","namespace":"patch","name":"apply_patch","arguments":"{\"input\":\"patch text\"}"}]}`)
+				restoredBuf, rErr := RestoreResponsesTools(bufUp, tmWS)
+				require.NoError(t, rErr)
+				require.Contains(t, string(restoredBuf), `"type":"custom_tool_call"`)
+				require.Contains(t, string(restoredBuf), `"namespace":"patch"`)
+				require.Contains(t, string(restoredBuf), `"name":"apply.patch"`)
+
+				stream := NewResponsesToolStream(tmWS)
+				fAdded, sErr := stream.Write(sse.Frame{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"c2","namespace":"patch","name":"apply_patch","arguments":""}}`)})
+				require.NoError(t, sErr)
+				require.Len(t, fAdded, 1)
+				require.Contains(t, string(fAdded[0].Data), `"type":"custom_tool_call"`)
+				require.Contains(t, string(fAdded[0].Data), `"namespace":"patch"`)
+				require.Contains(t, string(fAdded[0].Data), `"name":"apply.patch"`)
+			}
+			if tc.dialect.Tools.Has(ToolSupportNamespace) && !tc.dialect.Tools.Has(ToolSupportClientSearch) {
+				adaptedStr := string(adapted)
+				require.Contains(t, adaptedStr, `"type":"namespace"`)
+				require.NotContains(t, adaptedStr, `"defer_loading"`)
+				require.Contains(t, adaptedStr, `"name":"diff"`)
 			}
 		})
 	}
@@ -542,6 +607,7 @@ func TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions(t 
 				"mode":"required",
 				"tools":[
 					{"type":"custom","name":"code.exec"},
+					{"type":"namespace","name":"git"},
 					{"type":"function","namespace":"git","name":"status"},
 					{"type":"tool_search"}
 				]
@@ -566,7 +632,21 @@ func TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions(t 
 		require.Contains(t, adaptedStr, `"disc_ext":7`)
 		require.Contains(t, adaptedStr, `{"type":"function","name":"code_exec"}`)
 		require.Contains(t, adaptedStr, `{"type":"function","name":"git__status"}`)
+		require.Contains(t, adaptedStr, `{"type":"function","name":"git__diff"}`)
 		require.Contains(t, adaptedStr, `{"type":"function","name":"tool_search"}`)
+		require.NotContains(t, adaptedStr, `{"type":"namespace","name":"git"}`)
+		require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		}))
+
+		// Empty declared namespace as sole allowed_tools entry degrades tool_choice to "auto".
+		emptyAllowedNS := []byte(`{"model":"gpt-5","tools":[{"type":"namespace","name":"empty_ns","tools":[]}],"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"namespace","name":"empty_ns"}]},"input":"hi"}`)
+		adaptedEmptyAllowed, _, _, err := AdaptResponsesTools(emptyAllowedNS, fnOnly, nil)
+		require.NoError(t, err)
+		require.Contains(t, string(adaptedEmptyAllowed), `"tool_choice":"auto"`)
+		require.Empty(t, testkit.ValidateResponsesRequest(adaptedEmptyAllowed, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		}))
 	})
 
 	t.Run("single-object Compact input and incomplete tool_search_output preserve shape", func(t *testing.T) {
@@ -648,6 +728,7 @@ func TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions(t 
 			"historical discovery collides with top-level":      `{"model":"gpt-5","tools":[{"type":"function","name":"browser__js"}],"input":[{"type":"tool_search_output","status":"completed","tools":[{"type":"namespace","name":"browser","tools":[{"type":"function","name":"js"}]}]}]}`,
 			"discovered plain function collides with namespace": `{"model":"gpt-5","tools":[{"type":"namespace","name":"inspect","tools":[{"type":"function","name":"inspect"}]}],"input":[{"type":"tool_search_output","status":"completed","tools":[{"type":"function","name":"inspect"}]}]}`,
 			"undeclared namespace tool_choice":                  `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status"}]}],"tool_choice":{"type":"namespace","name":"unknown"},"input":"hi"}`,
+			"undeclared namespace inside allowed_tools":         `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status"}]}],"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"namespace","name":"unknown"}]},"input":"hi"}`,
 			"undeclared qualified function tool_choice":         `{"model":"gpt-5","tools":[{"type":"function","name":"js"}],"tool_choice":{"type":"function","namespace":"unknown","name":"js"},"input":"hi"}`,
 		}
 		for name, raw := range conflictBodies {
@@ -775,6 +856,32 @@ func TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks(t *testin
 		gotUnchanged, err := RestoreResponsesTools(unchanged, tm)
 		require.NoError(t, err)
 		require.True(t, bytes.Equal(unchanged, gotUnchanged))
+
+		// Unnumbered ping frames and non-JSON-object keepalive lines must not gain
+		// sequence_number, advance nextSeq, or fail Write when restorations are active.
+		pingStream := NewResponsesToolStream(tm)
+		pingFrames := []sse.Frame{
+			{Event: "response.created", Data: []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"r_ping","object":"response","status":"in_progress","output":[]}}`)},
+			{Event: "ping", Data: []byte(`{"type":"ping","cost":0}`)},
+			{Event: "keepalive", Data: []byte(`keepalive-raw-text`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":1,"output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"One-shot message."}]}}`)},
+			{Event: "response.completed", Data: []byte(`{"type":"response.completed","sequence_number":2,"response":{"id":"r_ping","object":"response","status":"completed","output":[]}}`)},
+			{Data: []byte(`[DONE]`)},
+		}
+		var pingOut []sse.Frame
+		for _, pf := range pingFrames {
+			batch, pErr := pingStream.Write(pf)
+			require.NoError(t, pErr)
+			pingOut = append(pingOut, batch...)
+		}
+		require.Len(t, pingOut, 6)
+		require.Equal(t, `{"type":"ping","cost":0}`, string(pingOut[1].Data), "ping must not receive injected sequence_number")
+		require.Equal(t, `keepalive-raw-text`, string(pingOut[2].Data), "non-JSON keepalive must pass through without error")
+		require.Contains(t, string(pingOut[3].Data), `"sequence_number":1`, "subsequent event must keep contiguous sequence_number 1")
+		require.True(t, pingOut[3].Semantic, "unannounced one-shot output_item.done with visible text must mark Semantic=true")
+		require.Contains(t, string(pingOut[4].Data), `"sequence_number":2`)
+		require.True(t, pingOut[4].Terminal)
+		require.True(t, pingOut[5].Terminal)
 	})
 }
 
@@ -860,6 +967,8 @@ func TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation(t *testing
 // assertOnlyToolsAdaptedInCorpusRequest verifies that adapted preserves all
 // non-tools top-level members and all non-lowered tool elements byte-for-byte
 // compared with orig on a recorded Codex request without lowerable input history.
+// Any unexpected member reorder, numeric token change, or semantic JSON diff
+// fails t immediately.
 func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	t.Helper()
 	origMembers, err := parseOrderedObject(orig)
@@ -907,8 +1016,9 @@ func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	}
 }
 
-// stripLowerableToolsFromRawRequest removes custom, namespace, and tool_search
-// declarations from tools[] to construct a control Codex request needing no lowering.
+// stripLowerableToolsFromRawRequest removes custom, namespace, tool_search, and
+// defer_loading declarations from tools[] to construct a control Codex request
+// requiring zero lowering. Payloads without a tools[] array return orig unchanged.
 func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
 	t.Helper()
 	members, err := parseOrderedObject(orig)

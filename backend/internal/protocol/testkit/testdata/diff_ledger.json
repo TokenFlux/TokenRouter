@@ -1,13 +1,13 @@
 {
   "version": 1,
   "summary": {
-    "total": 550,
+    "total": 551,
     "by_category": {
       "D1": 1,
       "D10": 7,
       "D11": 22,
       "D12": 36,
-      "D2": 131,
+      "D2": 132,
       "D3": 281,
       "D5": 5,
       "D6": 42,
@@ -5625,7 +5625,7 @@
       "upstream": "openai_responses",
       "direction": "request",
       "fixture": "synthetic/responses/stage5_allowed_tools_choice_lowering.json",
-      "summary": "Lowers custom, tool_search, and namespaced function selectors inside tool_choice.allowed_tools to standard function references whereas legacy bridge left unlowered client tool kinds in tool_choice.tools[].",
+      "summary": "Lowers custom, tool_search, namespace-group, and namespaced function selectors inside tool_choice.allowed_tools to standard function references whereas legacy bridge left unlowered client tool kinds in tool_choice.tools[].",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
     },
     {
@@ -5693,13 +5693,13 @@
     },
     {
       "scope": "stage5_responses_tools",
-      "category": "D8",
+      "category": "D2",
       "route": "responses_same_protocol_tools",
       "client": "openai_responses",
       "upstream": "openai_responses",
       "direction": "stream",
-      "fixture": "synthetic/responses_stream/stage5_sanitized_and_namespaced_custom.sse",
-      "summary": "Restores sanitized custom tool code_exec -> code.exec and scoped custom tool patcher__apply_patch -> patcher/apply_patch across streaming and buffered Responses outputs."
+      "fixture": "synthetic/responses_stream/stage5_namespaced_custom_and_function.sse",
+      "summary": "Restores custom_tool_call identity and unwrapped input for custom tools declared inside namespace groups (patcher/apply_patch) across streaming and buffered Responses outputs whereas legacy FlattenResponsesNamespaces dropped scoped custom mappings."
     },
     {
       "scope": "stage5_responses_tools",
@@ -5719,8 +5719,8 @@
       "client": "openai_responses",
       "upstream": "openai_responses",
       "direction": "stream_flags",
-      "fixture": "synthetic/responses_stream/stage5_sanitized_and_namespaced_custom.sse",
-      "summary": "Expands restored scoped custom_tool_call arguments.done into custom_tool_call_input.delta and custom_tool_call_input.done frames whereas legacy missed the scoped custom mapping."
+      "fixture": "synthetic/responses_stream/stage5_namespaced_custom_and_function.sse",
+      "summary": "Expands restored scoped custom_tool_call arguments.done into custom_tool_call_input.delta and custom_tool_call_input.done frames while keeping all remaining shared frames aligned."
     },
     {
       "scope": "stage5_responses_tools",
@@ -5785,8 +5785,18 @@
       "upstream": "openai_responses",
       "direction": "stream_flags",
       "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
-      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](response.done): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=false,Terminal=true)].",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.done): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[2](response.done): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=false,Terminal=true)].",
       "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D8",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "tool_names",
+      "fixture": "synthetic/responses/custom_punctuation_and_disappeared_history.json",
+      "summary": "Sanitizes lowered custom tool identifier to target-legal [a-zA-Z0-9_-] characters while restoring identical client tool names (declared_tool[0]: \"code.exec\" -> \"code_exec\"; history_call[call_exec_1]: \"code.exec\" -> \"code_exec\")."
     },
     {
       "scope": "stage5_responses_tools",
