@@ -209,13 +209,13 @@
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a fallback error event on truncated EOF without sequence_number and without closing open output items.",
+      "legacy_reason": "Native upstream/openai ReadPassthroughStreaming returns a missing-terminal error on truncated EOF, causing outer HTTP error handling to call httpapi.WriteResponsesFailedSSE, which appends a synthetic response.failed frame without sequence_number or open-item closure.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse, whose fallback truncated-EOF error frame remains unchanged per Section 2.2."
+      "resolution": "Same-protocol OpenAI API Key passthrough without lowered tools bypasses convert and uses native ReadPassthroughStreaming plus outer httpapi.WriteResponsesFailedSSE on truncated EOF per Section 2.2."
     },
     {
       "route": "responses_via_openai_apikey_passthrough",
@@ -227,12 +227,12 @@
       "legacy_rules": [
         "missing_response_output"
       ],
-      "legacy_reason": "Native upstream/openai BuildOpenAIResponseFailedSSE rewrites upstream response.failed events into a minimal Response object omitting the required output array.",
+      "legacy_reason": "Native upstream/openai ReadPassthroughStreaming calls SanitizeOpenAIResponseFailedEventForClient on upstream response.failed events, deleting response.output before forwarding the sanitized frame to the client.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_response_output"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native BuildOpenAIResponseFailedSSE, keeping existing response.failed passthrough framing per Section 2.2."
+      "resolution": "Same-protocol OpenAI API Key passthrough without lowered tools bypasses convert and uses native ReadPassthroughStreaming with SanitizeOpenAIResponseFailedEventForClient per Section 2.2, which strips response.output on response.failed frames."
     },
     {
       "route": "responses_via_openai_apikey_passthrough",
@@ -246,14 +246,14 @@
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk events without synthesizing missing output_item.added frames or normalizing sequence_number gaps.",
+      "legacy_reason": "Native upstream/openai ReadPassthroughStreaming forwards raw upstream quirk SSE frames without synthesizing missing output_item.added events or renumbering sequence_number gaps.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without full IR item synthesis per Section 2.2."
+      "resolution": "Same-protocol OpenAI API Key passthrough without lowered tools bypasses convert and uses native ReadPassthroughStreaming without IR item synthesis or sequence renumbering per Section 2.2."
     },
     {
       "route": "responses_via_openai_apikey_passthrough",
@@ -267,14 +267,14 @@
         "dangling_item_before_failed",
         "missing_usage_log"
       ],
-      "legacy_reason": "Native OpenAI passthrough stream forwarding emits an unnumbered fallback response.failed event on mid-stream disconnect without closing open output items or settling non-terminal usage.",
+      "legacy_reason": "Native upstream/openai ReadPassthroughStreaming returns a mid-stream read error without settling non-terminal response.in_progress usage, and outer HTTP error handling appends an unnumbered response.failed frame via httpapi.WriteResponsesFailedSSE without closing open items.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "dangling_item_before_failed",
         "missing_usage_log"
       ],
-      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic uses native ReadStreamingResponse without convert.Stream closure per Section 2.2."
+      "resolution": "Same-protocol OpenAI API Key passthrough mid-stream socket disconnect on text_basic stays outside convert per Section 2.2, retaining native ReadPassthroughStreaming and outer httpapi.WriteResponsesFailedSSE behavior."
     },
     {
       "route": "responses_via_openai_apikey_passthrough",
@@ -286,9 +286,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept filters namespace children to type==\"function\", dropping the custom code/exec declaration when flattening sibling namespaces and leaving buffered code__exec calls without custom_tool_call or namespace restoration state.",
       "stage5_status": "fixed",
-      "resolution": "RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
+      "resolution": "AdaptResponsesTools lowers custom children inside namespaces via ToolMap and RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
     },
     {
       "route": "responses_via_openai_apikey_passthrough",
@@ -301,9 +301,9 @@
         "RSP-DIALECT-FUNCTION-ONLY",
         "gateway_http_400"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools leaves custom child declarations nested inside namespaces unlowered, causing function-only Responses upstreams to reject the request with HTTP 400.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept ignores non-function namespace children and returns unchanged when no function child exists, leaving the outer namespace wrapper intact so function-only Responses upstreams reject the request with HTTP 400.",
       "stage5_status": "fixed",
-      "resolution": "ToolMap.ScopedCustom and NewResponsesToolStream restore custom_tool_call items together with their enclosing namespace and original custom tool name."
+      "resolution": "AdaptResponsesTools flattens and lowers custom children inside namespaces on function-only targets while ToolMap and NewResponsesToolStream restore custom_tool_call items with their enclosing namespace and original custom name."
     },
     {
       "route": "responses_via_openai_apikey_passthrough",
@@ -331,7 +331,7 @@
       ],
       "legacy_reason": "Legacy client-tool collision handling returns an untyped error (triggering HTTP 502 or provider failover/health observations on OpenAI passthrough and DeepSeek prelude) instead of a local MODEL_CAPABILITY_UNSUPPORTED HTTP 400.",
       "stage5_status": "fixed",
-      "resolution": "AdaptClientToolsIR and PatchGrokResponsesBodyWithToolMap write a local HTTP 400 invalid_request_error (param=\"tools\") wrapped with MODEL_CAPABILITY_UNSUPPORTED to skip failover and health penalties."
+      "resolution": "httpapi.AdaptClientToolsIR (on OpenAI API Key passthrough and DeepSeek Responses prelude, mirrored by grokforward.Forward on Grok) writes a local HTTP 400 invalid_request_error (param=\"tools\") and returns MODEL_CAPABILITY_UNSUPPORTED to skip failover and health penalties."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -358,13 +358,13 @@
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a fallback error event on truncated EOF without sequence_number and without closing open output items.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse returns a missing-terminal error on truncated EOF, causing outer HTTP error handling to call httpapi.WriteResponsesFailedSSE, which appends a synthetic response.failed frame without sequence_number or open-item closure.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse, whose fallback truncated-EOF error frame remains unchanged per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse plus outer httpapi.WriteResponsesFailedSSE on truncated EOF per Section 2.2."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -376,12 +376,12 @@
       "legacy_rules": [
         "missing_response_output"
       ],
-      "legacy_reason": "Native upstream/openai BuildOpenAIResponseFailedSSE rewrites upstream response.failed events into a minimal Response object omitting the required output array.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse calls SanitizeOpenAIResponseFailedEventForClient on upstream response.failed events, deleting response.output before delivering the sanitized frame to the client.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_response_output"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native BuildOpenAIResponseFailedSSE, keeping existing response.failed passthrough framing per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse with SanitizeOpenAIResponseFailedEventForClient per Section 2.2, which strips response.output on response.failed frames."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -395,14 +395,14 @@
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk events without synthesizing missing output_item.added frames or normalizing sequence_number gaps.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk SSE frames without synthesizing missing output_item.added events or renumbering sequence_number gaps.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without full IR item synthesis per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without IR item synthesis or sequence renumbering per Section 2.2."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -416,14 +416,14 @@
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits an unnumbered bare error event after response.created on mid-stream disconnect and ignores non-terminal response.in_progress usage.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a local bare error frame with fixed sequence_number=0 after response.created via sendErrorEvent on mid-stream disconnect and ignores non-terminal response.in_progress usage.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "non_contiguous_sequence_number",
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic uses native ReadStreamingResponse without convert.Stream closure per Section 2.2."
+      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic stays outside convert per Section 2.2, retaining native ReadStreamingResponse sendErrorEvent(sequence_number=0) framing."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -435,12 +435,12 @@
       "legacy_rules": [
         "unexpected_error_status_502"
       ],
-      "legacy_reason": "Native OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, mapping unspecified non-OpenAI upstream HTTP 400 responses to HTTP 502 via MapOpenAIUpstreamError.",
+      "legacy_reason": "Native httpapi.OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, falling into its internal status switch default branch (http.StatusBadGateway) on unspecified non-OpenAI upstream HTTP 400 responses.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "unexpected_error_status_502"
       ],
-      "resolution": "Native OpenAIResponseOutput.ResponseError error-policy masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
+      "resolution": "Native httpapi.OpenAIResponseOutput.ResponseError status masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -452,9 +452,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept filters namespace children to type==\"function\", dropping the custom code/exec declaration when flattening sibling namespaces and leaving buffered code__exec calls without custom_tool_call or namespace restoration state.",
       "stage5_status": "fixed",
-      "resolution": "RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
+      "resolution": "AdaptResponsesTools lowers custom children inside namespaces via ToolMap and RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -466,9 +466,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept leaves custom-only namespace wrappers intact (len(names)==0) and SanitizeGrokResponsesTools strips unsupported namespace entries from tools[], leaving an empty client-tool mapping so streamed code__exec calls are never restored.",
       "stage5_status": "fixed",
-      "resolution": "ToolMap.ScopedCustom and NewResponsesToolStream restore custom_tool_call items together with their enclosing namespace and original custom tool name."
+      "resolution": "AdaptResponsesTools flattens and lowers custom children inside namespaces on function-only targets while ToolMap and NewResponsesToolStream restore custom_tool_call items with their enclosing namespace and original custom name."
     },
     {
       "route": "responses_via_grok_oauth",
@@ -509,13 +509,13 @@
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a fallback error event on truncated EOF without sequence_number and without closing open output items.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse returns a missing-terminal error on truncated EOF, causing outer HTTP error handling to call httpapi.WriteResponsesFailedSSE, which appends a synthetic response.failed frame without sequence_number or open-item closure.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse, whose fallback truncated-EOF error frame remains unchanged per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse plus outer httpapi.WriteResponsesFailedSSE on truncated EOF per Section 2.2."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -527,12 +527,12 @@
       "legacy_rules": [
         "missing_response_output"
       ],
-      "legacy_reason": "Native upstream/openai BuildOpenAIResponseFailedSSE rewrites upstream response.failed events into a minimal Response object omitting the required output array.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse calls SanitizeOpenAIResponseFailedEventForClient on upstream response.failed events, deleting response.output before delivering the sanitized frame to the client.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_response_output"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native BuildOpenAIResponseFailedSSE, keeping existing response.failed passthrough framing per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse with SanitizeOpenAIResponseFailedEventForClient per Section 2.2, which strips response.output on response.failed frames."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -546,14 +546,14 @@
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk events without synthesizing missing output_item.added frames or normalizing sequence_number gaps.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk SSE frames without synthesizing missing output_item.added events or renumbering sequence_number gaps.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without full IR item synthesis per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without IR item synthesis or sequence renumbering per Section 2.2."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -567,14 +567,14 @@
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits an unnumbered bare error event after response.created on mid-stream disconnect and ignores non-terminal response.in_progress usage.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a local bare error frame with fixed sequence_number=0 after response.created via sendErrorEvent on mid-stream disconnect and ignores non-terminal response.in_progress usage.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "non_contiguous_sequence_number",
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic uses native ReadStreamingResponse without convert.Stream closure per Section 2.2."
+      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic stays outside convert per Section 2.2, retaining native ReadStreamingResponse sendErrorEvent(sequence_number=0) framing."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -586,12 +586,12 @@
       "legacy_rules": [
         "unexpected_error_status_502"
       ],
-      "legacy_reason": "Native OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, mapping unspecified non-OpenAI upstream HTTP 400 responses to HTTP 502 via MapOpenAIUpstreamError.",
+      "legacy_reason": "Native httpapi.OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, falling into its internal status switch default branch (http.StatusBadGateway) on unspecified non-OpenAI upstream HTTP 400 responses.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "unexpected_error_status_502"
       ],
-      "resolution": "Native OpenAIResponseOutput.ResponseError error-policy masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
+      "resolution": "Native httpapi.OpenAIResponseOutput.ResponseError status masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -603,9 +603,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept filters namespace children to type==\"function\", dropping the custom code/exec declaration when flattening sibling namespaces and leaving buffered code__exec calls without custom_tool_call or namespace restoration state.",
       "stage5_status": "fixed",
-      "resolution": "RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
+      "resolution": "AdaptResponsesTools lowers custom children inside namespaces via ToolMap and RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -617,9 +617,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept leaves custom-only namespace wrappers intact (len(names)==0) and SanitizeGrokResponsesTools strips unsupported namespace entries from tools[], leaving an empty client-tool mapping so streamed code__exec calls are never restored.",
       "stage5_status": "fixed",
-      "resolution": "ToolMap.ScopedCustom and NewResponsesToolStream restore custom_tool_call items together with their enclosing namespace and original custom tool name."
+      "resolution": "AdaptResponsesTools flattens and lowers custom children inside namespaces on function-only targets while ToolMap and NewResponsesToolStream restore custom_tool_call items with their enclosing namespace and original custom name."
     },
     {
       "route": "responses_via_grok_apikey",
@@ -688,13 +688,13 @@
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a fallback error event on truncated EOF without sequence_number and without closing open output items.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse returns a missing-terminal error on truncated EOF, causing outer HTTP error handling to call httpapi.WriteResponsesFailedSSE, which appends a synthetic response.failed frame without sequence_number or open-item closure.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "dangling_item_before_failed"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse, whose fallback truncated-EOF error frame remains unchanged per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse plus outer httpapi.WriteResponsesFailedSSE on truncated EOF per Section 2.2."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -706,12 +706,12 @@
       "legacy_rules": [
         "missing_response_output"
       ],
-      "legacy_reason": "Native upstream/openai BuildOpenAIResponseFailedSSE rewrites upstream response.failed events into a minimal Response object omitting the required output array.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse calls SanitizeOpenAIResponseFailedEventForClient on upstream response.failed events, deleting response.output before delivering the sanitized frame to the client.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_response_output"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native BuildOpenAIResponseFailedSSE, keeping existing response.failed passthrough framing per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse with SanitizeOpenAIResponseFailedEventForClient per Section 2.2, which strips response.output on response.failed frames."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -725,14 +725,14 @@
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk events without synthesizing missing output_item.added frames or normalizing sequence_number gaps.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk SSE frames without synthesizing missing output_item.added events or renumbering sequence_number gaps.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "missing_sequence_number",
         "invalid_output_index",
         "non_contiguous_sequence_number"
       ],
-      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without full IR item synthesis per Section 2.2."
+      "resolution": "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without IR item synthesis or sequence renumbering per Section 2.2."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -746,14 +746,14 @@
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits an unnumbered bare error event after response.created on mid-stream disconnect and ignores non-terminal response.in_progress usage.",
+      "legacy_reason": "Native upstream/openai ReadStreamingResponse emits a local bare error frame with fixed sequence_number=0 after response.created via sendErrorEvent on mid-stream disconnect and ignores non-terminal response.in_progress usage.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "non_contiguous_sequence_number",
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic uses native ReadStreamingResponse without convert.Stream closure per Section 2.2."
+      "resolution": "Same-protocol Responses mid-stream socket disconnect on text_basic stays outside convert per Section 2.2, retaining native ReadStreamingResponse sendErrorEvent(sequence_number=0) framing."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -765,12 +765,12 @@
       "legacy_rules": [
         "unexpected_error_status_502"
       ],
-      "legacy_reason": "Native OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, mapping unspecified non-OpenAI upstream HTTP 400 responses to HTTP 502 via MapOpenAIUpstreamError.",
+      "legacy_reason": "Native httpapi.OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, falling into its internal status switch default branch (http.StatusBadGateway) on unspecified non-OpenAI upstream HTTP 400 responses.",
       "stage5_status": "still_present",
       "stage5_rules": [
         "unexpected_error_status_502"
       ],
-      "resolution": "Native OpenAIResponseOutput.ResponseError error-policy masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
+      "resolution": "Native httpapi.OpenAIResponseOutput.ResponseError status masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -782,9 +782,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept filters namespace children to type==\"function\", dropping the custom code/exec declaration when flattening sibling namespaces and leaving buffered code__exec calls without custom_tool_call or namespace restoration state.",
       "stage5_status": "fixed",
-      "resolution": "RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
+      "resolution": "AdaptResponsesTools lowers custom children inside namespaces via ToolMap and RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -797,9 +797,9 @@
         "RSP-DIALECT-FUNCTION-ONLY",
         "gateway_http_502"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientTools leaves custom child declarations nested inside namespaces unlowered, causing function-only Responses upstreams to reject the request with HTTP 400.",
+      "legacy_reason": "Legacy bridge.FlattenResponsesNamespacesExcept ignores non-function namespace children and returns unchanged when no function child exists, leaving the outer namespace wrapper intact so function-only Responses upstreams reject the request with HTTP 400.",
       "stage5_status": "fixed",
-      "resolution": "ToolMap.ScopedCustom and NewResponsesToolStream restore custom_tool_call items together with their enclosing namespace and original custom tool name."
+      "resolution": "AdaptResponsesTools flattens and lowers custom children inside namespaces on function-only targets while ToolMap and NewResponsesToolStream restore custom_tool_call items with their enclosing namespace and original custom name."
     },
     {
       "route": "responses_via_deepseek_responses",
@@ -827,7 +827,7 @@
       ],
       "legacy_reason": "Legacy client-tool collision handling returns an untyped error (triggering HTTP 502 or provider failover/health observations on OpenAI passthrough and DeepSeek prelude) instead of a local MODEL_CAPABILITY_UNSUPPORTED HTTP 400.",
       "stage5_status": "fixed",
-      "resolution": "AdaptClientToolsIR and PatchGrokResponsesBodyWithToolMap write a local HTTP 400 invalid_request_error (param=\"tools\") wrapped with MODEL_CAPABILITY_UNSUPPORTED to skip failover and health penalties."
+      "resolution": "httpapi.AdaptClientToolsIR (on OpenAI API Key passthrough and DeepSeek Responses prelude, mirrored by grokforward.Forward on Grok) writes a local HTTP 400 invalid_request_error (param=\"tools\") and returns MODEL_CAPABILITY_UNSUPPORTED to skip failover and health penalties."
     },
     {
       "route": "responses_ws_via_openai_apikey_passthrough",
@@ -855,9 +855,9 @@
         "RSP-DIALECT-FUNCTION-ONLY",
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientToolsJSONWithMapping flattens custom children inside namespaces without retaining namespace metadata for WebSocket custom_tool_call restoration.",
+      "legacy_reason": "Legacy AdaptResponsesClientToolsJSONWithMapping delegates to FlattenResponsesNamespacesExcept, which ignores custom children and leaves custom-only namespace declarations unflattened so the function-only upstream rejects the WebSocket HTTP bridge request with HTTP 400.",
       "stage5_status": "fixed",
-      "resolution": "AdaptResponsesTools and NewResponsesToolStreamBody preserve and restore scoped custom tool identities and namespaces across WebSocket HTTP bridge streams."
+      "resolution": "AdaptResponsesTools flattens and lowers scoped custom children inside namespaces while NewResponsesToolStreamBody restores custom_tool_call identities and namespaces across WebSocket HTTP bridge streams."
     },
     {
       "route": "responses_ws_via_openai_apikey_passthrough",
@@ -911,9 +911,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientToolsJSONWithMapping flattens custom children inside namespaces without retaining namespace metadata for WebSocket custom_tool_call restoration.",
+      "legacy_reason": "Legacy AdaptResponsesClientToolsJSONWithMapping leaves custom-only namespace wrappers unflattened and SanitizeGrokResponsesTools strips unsupported namespace entries during Grok preparation, leaving an empty mapping so WebSocket code__exec calls are not restored.",
       "stage5_status": "fixed",
-      "resolution": "AdaptResponsesTools and NewResponsesToolStreamBody preserve and restore scoped custom tool identities and namespaces across WebSocket HTTP bridge streams."
+      "resolution": "AdaptResponsesTools flattens and lowers scoped custom children inside namespaces while NewResponsesToolStreamBody restores custom_tool_call identities and namespaces across WebSocket HTTP bridge streams."
     },
     {
       "route": "responses_ws_via_grok_oauth",
@@ -967,9 +967,9 @@
       "legacy_rules": [
         "client_tool_not_restored"
       ],
-      "legacy_reason": "Legacy AdaptResponsesClientToolsJSONWithMapping flattens custom children inside namespaces without retaining namespace metadata for WebSocket custom_tool_call restoration.",
+      "legacy_reason": "Legacy AdaptResponsesClientToolsJSONWithMapping leaves custom-only namespace wrappers unflattened and SanitizeGrokResponsesTools strips unsupported namespace entries during Grok preparation, leaving an empty mapping so WebSocket code__exec calls are not restored.",
       "stage5_status": "fixed",
-      "resolution": "AdaptResponsesTools and NewResponsesToolStreamBody preserve and restore scoped custom tool identities and namespaces across WebSocket HTTP bridge streams."
+      "resolution": "AdaptResponsesTools flattens and lowers scoped custom children inside namespaces while NewResponsesToolStreamBody restores custom_tool_call identities and namespaces across WebSocket HTTP bridge streams."
     },
     {
       "route": "responses_ws_via_grok_apikey",

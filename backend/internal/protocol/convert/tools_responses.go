@@ -1446,6 +1446,9 @@ func adaptResponsesScopeMembers(
 func appendInheritedAdditionalTools(base, added []jsontext.Value) []jsontext.Value {
 	baseTools, baseNS, _, _, err := parseRawResponsesToolsForLowering(base)
 	if err != nil {
+		// Preserve all inherited and newly lifted elements when pre-parsing base
+		// fails so adaptResponsesScopeMembers's main parseRawResponsesToolsForLowering
+		// call reports the authoritative JSON syntax error without losing added items.
 		return append(base, added...)
 	}
 	seen := make(map[string]bool, len(baseTools))
@@ -1465,6 +1468,9 @@ func appendInheritedAdditionalTools(base, added []jsontext.Value) []jsontext.Val
 	for _, el := range added {
 		elTools, _, topEntries, origins, pErr := parseRawResponsesToolsForLowering([]jsontext.Value{el})
 		if pErr != nil || len(topEntries) == 0 {
+			// Retain malformed or unparsed additional_tools elements verbatim in out
+			// so the subsequent lowering pass surfaces the exact tool decoding failure
+			// rather than silently discarding invalid carrier entries.
 			out = append(out, el)
 			continue
 		}
@@ -1522,6 +1528,9 @@ func appendInheritedAdditionalTools(base, added []jsontext.Value) []jsontext.Val
 				}
 			}
 		}
+		// Retain the original namespace wrapper when partial child re-encoding fails
+		// so surviving novel or conflicting child declarations are never dropped before
+		// downstream lowering and collision validation run.
 		out = append(out, el)
 	}
 	return out
@@ -1530,6 +1539,9 @@ func appendInheritedAdditionalTools(base, added []jsontext.Value) []jsontext.Val
 // inheritedToolFingerprint returns a canonical identity key combining tool kind,
 // namespace, bare name, and normalized schema or grammar shape for deduplicating
 // replayed WebSocket additional_tools items against inherited session tools.
+// Unnamed function or custom tools, hosted items with nil raw payloads, and
+// unrecognized ToolKind values return an empty string so callers skip seen-map
+// deduplication and preserve those entries untouched.
 func inheritedToolFingerprint(t ir.Tool) string {
 	switch t.Kind {
 	case ir.ToolClientSearch:

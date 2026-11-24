@@ -3170,13 +3170,9 @@ func runStage5CodexCustomToolCell(
 
 	zeroResults := 0
 	oneResult := 1
+	// Both HTTP turns and WebSocket HTTP bridge continuations after local
+	// generate=false warmups carry lowered tool declarations on the outbound HTTP request.
 	hasTools := true
-	if useWebSocket {
-		// Responses WebSocket HTTP bridge Turn 2 continuations after a local
-		// generate=false warmup may omit tools on the client frame before session
-		// LoweredTools are injected, while the outbound HTTP request carries tools.
-		hasTools = true
-	}
 	mockH := mockupstream.NewWithConfig(mockupstream.Config{
 		Script: testkit.Script{
 			Name: "clientlab_custom_tool",
@@ -3668,7 +3664,8 @@ func buildUpstreamReasoningToolCallSSE(provSpec labProviderKindSpec, callID, too
 // only when provSpec accepts full OpenAI Responses client tools natively, and
 // emits a lowered {"input": patchText} function call on function-only Responses,
 // Chat, Messages, and Gemini GenerateContent upstreams so gateway response
-// restorers reconstruct apply_patch.
+// restorers reconstruct apply_patch. Unsupported upstream protocol identifiers
+// panic immediately in buildUpstreamCustomPatchSSE.
 func buildUpstreamCustomPatchSSEForProvider(provSpec labProviderKindSpec, callID, patchText string) string {
 	if provSpec.upstreamProtocol == protocol.ProtocolOpenAIResponses &&
 		slices.Contains(provSpec.validation.DialectRules, "function-only") {

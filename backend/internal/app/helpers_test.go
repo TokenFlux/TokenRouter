@@ -4980,9 +4980,10 @@ func (r *protocolLabRouter) ResetUsageLogs() {
 }
 
 // ProviderRecord returns a snapshot of the stored provider.Record matching id
-// under r.providers.mu together with a presence flag. Callers inspect Status,
-// Schedulable, ErrorMessage, RateLimitResetAt, and TempUnschedulableUntil to
-// verify health-penalty isolation without racing live handler goroutines.
+// under r.providers.mu together with a presence flag, or a zero Record and
+// false when r or id is absent. Callers inspect Status, Schedulable,
+// ErrorMessage, RateLimitResetAt, and TempUnschedulableUntil to verify
+// health-penalty isolation without racing live handler goroutines.
 func (r *protocolLabRouter) ProviderRecord(id int64) (providercore.Record, bool) {
 	if r == nil || r.providers == nil {
 		return providercore.Record{}, false

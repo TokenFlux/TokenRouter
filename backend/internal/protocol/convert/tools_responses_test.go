@@ -1079,7 +1079,8 @@ func TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation(t *testing
 // top-level member outside tools, tool_choice, and input, every non-lowered
 // tool declaration, and every non-lowered input[] item (including unknown
 // fields, cache breakpoints, compaction items, and bare reasoning tokens)
-// byte-for-byte and semantically compared with orig.
+// byte-for-byte and semantically compared with orig. Any structural mismatch,
+// reordered member key, or altered numeric literal fails t immediately.
 func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	t.Helper()
 	origMembers, err := parseOrderedObject(orig)
@@ -1132,8 +1133,10 @@ func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 }
 
 // assertNonLoweredToolElementsUnchanged verifies that every non-lowered tool
-// declaration present at the prefix of origTools retains exact member order,
-// numeric tokens, and JSON semantics inside adaptedTools.
+// declaration present at the prefix of origRaw retains exact member order,
+// numeric tokens, and JSON semantics inside adaptedRaw. Flattened namespace
+// slots advance adaptedIdx by their child count while promoted discoveries
+// append after the original prefix.
 func assertNonLoweredToolElementsUnchanged(t *testing.T, origRaw, adaptedRaw jsontext.Value) {
 	t.Helper()
 	origTools, err := parseRawArray(origRaw)
@@ -1154,9 +1157,8 @@ func assertNonLoweredToolElementsUnchanged(t *testing.T, origRaw, adaptedRaw jso
 				children, _ = findRawMember(tm, "children")
 			}
 			childElems, chErr := parseRawArray(children)
-			if chErr == nil {
-				adaptedIdx += len(childElems)
-			}
+			require.NoError(t, chErr)
+			adaptedIdx += len(childElems)
 			continue
 		}
 		if typ != "custom" && typ != "tool_search" && readMemberBoolPtr(tm, "defer_loading") == nil {
@@ -1174,9 +1176,10 @@ func assertNonLoweredToolElementsUnchanged(t *testing.T, origRaw, adaptedRaw jso
 }
 
 // assertNonLoweredInputItemsUnchanged verifies that every input[] item other
-// than additional_tools and lowered tool call/output items remains byte-for-byte
-// and semantically identical, while lowered tool call/output items preserve
-// their call_id, payload values, and unrelated extension fields.
+// than additional_tools and lowered tool call or output items remains
+// byte-for-byte and semantically identical between origRaw and adaptedRaw.
+// Lowered tool call and output items must still preserve their call_id and all
+// unrelated vendor extension members without failing t.
 func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsontext.Value) {
 	t.Helper()
 	if origRaw.Kind() != '[' {
@@ -1240,10 +1243,11 @@ func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsont
 	require.Equal(t, len(adaptedItems), adaptedIdx, "adapted input[] length mismatch")
 }
 
-// enrichRecordedCodexWithNativeExtensions returns a copy of a recorded Codex
-// request augmented with an unknown top-level 64-bit integer field,
+// enrichRecordedCodexWithNativeExtensions returns a detached copy of a recorded
+// Codex request augmented with an unknown top-level 64-bit integer field,
 // prompt_cache_options, custom tool_choice, additional_tools, item-level
 // prompt_cache_breakpoint, a compaction item, and a bare reasoning token item.
+// Callers require orig to contain a non-empty array-shaped input[] field.
 func enrichRecordedCodexWithNativeExtensions(t *testing.T, orig []byte) []byte {
 	t.Helper()
 	members, err := parseOrderedObject(orig)
@@ -1345,9 +1349,7 @@ func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
 				return false
 			}
 			m, objErr := parseOrderedObject(el)
-			if objErr != nil {
-				return false
-			}
+			require.NoError(t, objErr)
 			typ, _ := readMemberString(m, "type")
 			if typ == "custom" || typ == "tool_search" || typ == "namespace" {
 				return true
@@ -1366,9 +1368,7 @@ func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
 				return false
 			}
 			m, objErr := parseOrderedObject(el)
-			if objErr != nil {
-				return false
-			}
+			require.NoError(t, objErr)
 			typ, _ := readMemberString(m, "type")
 			switch typ {
 			case "additional_tools", "custom_tool_call", "custom_tool_call_output",

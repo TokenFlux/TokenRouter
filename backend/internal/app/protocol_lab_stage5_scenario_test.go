@@ -295,9 +295,9 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 		}`
 
 		for _, tc := range []struct {
-			name                  string
-			spec                  labProviderKindSpec
-			wantPromptCacheOption bool
+			name                  string              // subtest scenario name
+			spec                  labProviderKindSpec // target provider specification under test
+			wantPromptCacheOption bool                // whether top-level prompt_cache_options survives upstream
 		}{
 			{
 				name:                  "deepseek_responses_strips_top_level_prompt_cache_options",
@@ -762,7 +762,9 @@ func stage5WSBridgeProviders() []labProviderKindSpec {
 }
 
 // evaluateStage5HTTPComboCells executes all 74 ordered T5 gateway cells for one
-// Stage 5 HTTP function-only Responses route under useIR.
+// Stage 5 HTTP function-only Responses route under useIR. Each returned
+// LegacyBaselineEntry records pass, skip, or fail status alongside any violated
+// request, stream, or usage rule identifiers.
 func evaluateStage5HTTPComboCells(
 	t *testing.T,
 	corpus *testkit.Corpus,
@@ -789,7 +791,9 @@ func evaluateStage5HTTPComboCells(
 }
 
 // evaluateStage5WSBridgeCells executes all 6 ordered T5 WebSocket HTTP bridge
-// cells for prov under useIR.
+// cells for prov under useIR and stamps routeSlug onto every returned entry.
+// Each entry reports BaselineStatusPass or BaselineStatusFail with deduplicated
+// violation rule codes for paired reconciliation.
 func evaluateStage5WSBridgeCells(
 	t *testing.T,
 	routeSlug string,
@@ -814,8 +818,8 @@ func evaluateStage5WSBridgeCells(
 // runStage5ResponsesScenarioCell executes one canonical wire scenario over a
 // function-only Responses HTTP route, substituting realistic lowered
 // function_call upstream streams on tools_custom, tools_namespace, and
-// tools_search and verifying client-side restoration of custom_tool_call,
-// namespace, and tool_search_call items.
+// tools_search. Other scenarios delegate directly to runLabScenarioCell, while
+// client-tool scenarios return paired T5_STREAM and T5_USAGE baseline entries.
 func runStage5ResponsesScenarioCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
@@ -929,7 +933,8 @@ func runStage5ResponsesScenarioCell(
 
 // stage5LoweredUpstreamStreamForScenario returns the lowered function_call
 // Responses SSE stream emitted by a function-only upstream for tools_custom,
-// tools_namespace, or tools_search.
+// tools_namespace, or tools_search. Unrecognized scenario names panic
+// immediately so callers cannot evaluate empty synthetic streams.
 func stage5LoweredUpstreamStreamForScenario(scenario, model string) string {
 	modelJSON, _ := json.Marshal(model)
 	switch scenario {
@@ -1047,7 +1052,9 @@ func stage5LoweredUpstreamStreamForScenario(scenario, model string) string {
 }
 
 // stage5ClientStreamRestoredScenario reports whether respBody contains the
-// restored client tool items expected for tools_custom, tools_namespace, or tools_search.
+// restored client tool items expected for tools_custom, tools_namespace, or
+// tools_search. Scenarios outside those three client-tool cases return true so
+// callers skip tool-specific marker checks.
 func stage5ClientStreamRestoredScenario(scenario string, respBody []byte) bool {
 	s := string(respBody)
 	switch scenario {
@@ -1072,7 +1079,9 @@ func stage5ClientStreamRestoredScenario(scenario string, respBody []byte) bool {
 // runStage5BufferedToolsCell exercises non-streaming (stream=false) lowering
 // and buffered JSON response restoration across custom, tool_search,
 // namespace function, and scoped namespace custom tools while preserving large
-// 64-bit integer metadata.
+// 64-bit integer metadata. It returns BaselineStatusPass when all four output
+// items, 64-bit integers, and settled UsageLog counts match expectations, or
+// BaselineStatusFail with violated rule codes otherwise.
 func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1168,7 +1177,9 @@ func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo, useIR bool) t
 
 // runStage5ScopedCustomCell exercises a custom tool nested inside a namespace
 // declaration, verifying both function-only lowering and streaming restoration
-// of custom_tool_call with its original namespace and name.
+// of custom_tool_call with its original namespace and name. Upstream rule
+// rejections, stream grammar errors, or missing namespace metadata return
+// BaselineStatusFail with the offending rule codes.
 func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1262,7 +1273,9 @@ func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo, useIR bool) te
 
 // runStage5OmittedArgsDoneCell exercises a compatible function-only Responses
 // stream that emits function_call_arguments.delta followed directly by
-// response.output_item.done without response.function_call_arguments.done.
+// response.output_item.done without response.function_call_arguments.done. The
+// returned entry passes only when downstream SSE grammar succeeds and both
+// custom_tool_call_input.delta and custom_tool_call_input.done are synthesized.
 func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1349,7 +1362,9 @@ func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo, useIR bool)
 
 // runStage5HostedIntermediateEventsCell verifies that partial_image,
 // web_search_call.searching, and mcp_* intermediate SSE events pass through
-// untouched alongside restored custom_tool_call and namespaced function_call items.
+// untouched alongside restored custom_tool_call and namespaced function_call
+// items. Dropped intermediate frames, un-restored client tools, or UsageLog
+// mismatches record BaselineStatusFail with the corresponding rule identifier.
 func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1509,8 +1524,9 @@ func buildStage5HostedAndClientToolSSE(model string) string {
 
 // runStage5HTTPToolCollisionCell sends colliding custom/namespace/function tool
 // declarations through a two-provider group and checks for a local HTTP 400
-// invalid_request_error with zero upstream calls, zero failover, and zero
-// provider schedule health penalties.
+// invalid_request_error with param="tools". Any upstream HTTP call, provider
+// failover, schedule health penalty, or settled UsageLog row marks the entry
+// BaselineStatusFail.
 func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1590,7 +1606,8 @@ func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo, useIR boo
 // tool_search, namespace, and additional_tools; Turn 2 omitting tools and model
 // while streaming hosted intermediate events and lowered custom + namespace
 // calls; Turn 3 replaying custom_tool_call_output and function_call_output while
-// omitting tools and model.
+// omitting tools and model. Both legacy and IR runs enforce identical checks
+// against duplicate outbound tool names, un-restored calls, and UsageLog drift.
 func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1746,17 +1763,16 @@ func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec, u
 			rules = appendUniqueLabRule(rules, rv.RuleID)
 		}
 	}
-	if useIR {
-		// Verify Turn 2 and Turn 3 outbound requests contain no duplicate lowered tool names.
-		for _, rec := range mockH.Requests() {
-			seenNames := make(map[string]bool)
-			for _, tool := range gjson.GetBytes(rec.Body, "tools").Array() {
-				name := strings.TrimSpace(tool.Get("name").String())
-				if name != "" && seenNames[name] {
-					rules = appendUniqueLabRule(rules, ruleWSStaleToolsLeaked)
-				}
-				seenNames[name] = true
+	// Verify Turn 2 and Turn 3 outbound requests contain no duplicate lowered tool names
+	// across both UseIRConversion=false and UseIRConversion=true runs.
+	for _, rec := range mockH.Requests() {
+		seenNames := make(map[string]bool)
+		for _, tool := range gjson.GetBytes(rec.Body, "tools").Array() {
+			name := strings.TrimSpace(tool.Get("name").String())
+			if name != "" && seenNames[name] {
+				rules = appendUniqueLabRule(rules, ruleWSStaleToolsLeaked)
 			}
+			seenNames[name] = true
 		}
 	}
 	logs := lab.UsageLogs()
@@ -1777,7 +1793,8 @@ func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec, u
 
 // runStage5WSExplicitToolsResetCell verifies that sending tools:[] on a later
 // WebSocket turn clears inherited LoweredTools so subsequent omitted-tools
-// turns do not leak stale lowered declarations.
+// turns do not leak stale lowered declarations. Any reappearance of apply_patch
+// or unexpected upstream turn count records BaselineStatusFail.
 func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1878,6 +1895,8 @@ func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec, u
 // failover on the WebSocket HTTP bridge across both Turn 1 additional_tools
 // requests (preventing duplicate tool promotion on Provider 2) and Turn 2
 // omitted-tools HTTP 429 failovers (preserving Turn 1's inherited ToolMap).
+// Leaked primary error text, duplicated declarations, or misattributed UsageLog
+// entries mark the returned baseline cell failed.
 func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindSpec, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -2061,7 +2080,9 @@ func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindS
 }
 
 // runStage5WSScopedCustomCell exercises a custom child tool nested inside a
-// namespace declaration over the Responses WebSocket HTTP bridge.
+// namespace declaration over the Responses WebSocket HTTP bridge. It returns
+// BaselineStatusPass only when upstream function-only validation succeeds and
+// client frames restore custom_tool_call with namespace="code" and name="exec".
 func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -2145,7 +2166,9 @@ func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec, useIR b
 }
 
 // runStage5WSNativeCarrierCell verifies PrepareNativeReplay coexisting with
-// client-tool lowering on the Responses WebSocket HTTP bridge.
+// client-tool lowering on the Responses WebSocket HTTP bridge. Matching
+// same-account trc1: carriers must unpack to raw ciphertext while foreign
+// carriers strip cleanly and user-text trc1: literals stay untouched.
 func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -2239,7 +2262,8 @@ func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec, useIR 
 
 // runStage5WSToolCollisionCell sends colliding tool names over the Responses
 // WebSocket HTTP bridge and verifies WebSocket close code 1008 with zero
-// upstream requests, zero failover, and zero schedule health penalties.
+// upstream requests, zero failover, and zero schedule health penalties. Any
+// non-1008 close status, upstream request, or health mutation marks the cell failed.
 func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec, useIR bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -2328,7 +2352,8 @@ func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec, useIR 
 
 // stage5ProviderWasPenalized reports whether provider id on lab recorded any
 // error message, status degradation, rate-limit window, overload cooldown, or
-// temporary unschedulable penalty.
+// temporary unschedulable penalty. Missing provider IDs return false without
+// failing the caller.
 func stage5ProviderWasPenalized(lab *protocolLabRouter, id int64) bool {
 	rec, ok := lab.ProviderRecord(id)
 	if !ok {
@@ -2343,7 +2368,9 @@ func stage5ProviderWasPenalized(lab *protocolLabRouter, id int64) bool {
 }
 
 // dialStage5LabWS upgrades a Responses WebSocket client connection to gwSrv's
-// /v1/responses endpoint with synthetic lab bearer credentials.
+// /v1/responses endpoint with synthetic lab bearer credentials under a 10-second
+// dial timeout. Callers must invoke the returned CancelFunc and close the
+// connection when the turn exchange finishes.
 func dialStage5LabWS(t *testing.T, gwSrv *httptest.Server) (*websocket.Conn, context.CancelFunc) {
 	t.Helper()
 	wsURL := "ws" + strings.TrimPrefix(gwSrv.URL, "http") + "/v1/responses"
@@ -2355,9 +2382,11 @@ func dialStage5LabWS(t *testing.T, gwSrv *httptest.Server) (*websocket.Conn, con
 	return conn, cancel
 }
 
-// sendAndReadStage5WSTurn writes frame over conn and collects server JSON text
-// frames until a terminal response.completed, response.failed, response.incomplete,
-// or error event arrives.
+// sendAndReadStage5WSTurn writes frame over conn under a 10-second turn budget
+// and collects server JSON text frames until a terminal response.completed,
+// response.failed, response.incomplete, or error event arrives. Transport read
+// failures or standalone error frames return a non-nil error alongside all
+// frames received up to that point.
 func sendAndReadStage5WSTurn(parentCtx context.Context, conn *websocket.Conn, frame []byte) ([][]byte, error) {
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
@@ -2380,8 +2409,9 @@ func sendAndReadStage5WSTurn(parentCtx context.Context, conn *websocket.Conn, fr
 	}
 }
 
-// extractStage5WSCompletedID returns response.id from the terminal
-// response.completed frame in events, or empty when absent.
+// extractStage5WSCompletedID scans events in reverse order and returns the
+// trimmed response.id from the latest terminal response.completed frame. Slices
+// without a completed frame or with a blank identifier return an empty string.
 func extractStage5WSCompletedID(events [][]byte) string {
 	for _, ev := range slices.Backward(events) {
 		if gjson.GetBytes(ev, "type").String() == "response.completed" {
@@ -2391,8 +2421,11 @@ func extractStage5WSCompletedID(events [][]byte) string {
 	return ""
 }
 
-// recordStage5Comparison updates summary counters for one paired legacy-vs-IR
-// cell and appends a verified stage5DefectResolution whenever leg failed.
+// recordStage5Comparison updates summary counters in place for one paired
+// legacy-vs-IR cell and appends diagnostic strings onto regressedDetails or
+// unresolvedToolDetails when regressions or unexpected IR failures occur.
+// Whenever leg failed, it also appends a verified stage5DefectResolution record
+// onto defects.
 func recordStage5Comparison(
 	summary *stage5ReconciliationSummary,
 	defects *[]stage5DefectResolution,
@@ -2476,7 +2509,9 @@ func addStage5Summaries(a, b stage5ReconciliationSummary) stage5ReconciliationSu
 
 // isStage5NativeNonConvertedBehavior reports whether entry is one of the known
 // native same-protocol HTTP SSE framing or non-OpenAI error-masking behaviors
-// on requests without lowered client tools (unchanged per Section 2.2).
+// on requests without lowered client tools. WebSocket bridge entries and any
+// client-tool adaptation failures return false so unresolved defects fail
+// reconciliation immediately.
 func isStage5NativeNonConvertedBehavior(providerKind string, entry testkit.LegacyBaselineEntry) bool {
 	if entry.Client != protocol.ProtocolOpenAIResponses || entry.Upstream != protocol.ProtocolOpenAIResponses {
 		return false
@@ -2512,6 +2547,8 @@ func describeStage5LegacyReason(providerKind string, leg testkit.LegacyBaselineE
 		return true
 	}
 
+	isOpenAIPassthrough := providerKind == "openai_apikey_passthrough"
+
 	switch leg.Law {
 	case lawT5Stream:
 		switch {
@@ -2520,11 +2557,20 @@ func describeStage5LegacyReason(providerKind string, leg testkit.LegacyBaselineE
 		case leg.Scenario == "tools_namespace" && slices.Contains(leg.Rules, "RSP-DIALECT-FUNCTION-ONLY"):
 			return "Legacy bridge.NeedsOpenAIResponsesClientToolAdaptation screens only custom and tool_search types, leaving namespace-only declarations and function_call.namespace unflattened on OpenAI API Key passthrough and DeepSeek."
 		case only("missing_response_output"):
-			return "Native upstream/openai BuildOpenAIResponseFailedSSE rewrites upstream response.failed events into a minimal Response object omitting the required output array."
+			if isOpenAIPassthrough {
+				return "Native upstream/openai ReadPassthroughStreaming calls SanitizeOpenAIResponseFailedEventForClient on upstream response.failed events, deleting response.output before forwarding the sanitized frame to the client."
+			}
+			return "Native upstream/openai ReadStreamingResponse calls SanitizeOpenAIResponseFailedEventForClient on upstream response.failed events, deleting response.output before delivering the sanitized frame to the client."
 		case only("missing_sequence_number", "dangling_item_before_failed"):
-			return "Native upstream/openai ReadStreamingResponse emits a fallback error event on truncated EOF without sequence_number and without closing open output items."
+			if isOpenAIPassthrough {
+				return "Native upstream/openai ReadPassthroughStreaming returns a missing-terminal error on truncated EOF, causing outer HTTP error handling to call httpapi.WriteResponsesFailedSSE, which appends a synthetic response.failed frame without sequence_number or open-item closure."
+			}
+			return "Native upstream/openai ReadStreamingResponse returns a missing-terminal error on truncated EOF, causing outer HTTP error handling to call httpapi.WriteResponsesFailedSSE, which appends a synthetic response.failed frame without sequence_number or open-item closure."
 		case only("missing_sequence_number", "invalid_output_index", "non_contiguous_sequence_number"):
-			return "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk events without synthesizing missing output_item.added frames or normalizing sequence_number gaps."
+			if isOpenAIPassthrough {
+				return "Native upstream/openai ReadPassthroughStreaming forwards raw upstream quirk SSE frames without synthesizing missing output_item.added events or renumbering sequence_number gaps."
+			}
+			return "Native upstream/openai ReadStreamingResponse forwards raw upstream quirk SSE frames without synthesizing missing output_item.added events or renumbering sequence_number gaps."
 		}
 
 	case lawT5Usage:
@@ -2533,29 +2579,33 @@ func describeStage5LegacyReason(providerKind string, leg testkit.LegacyBaselineE
 		}
 
 	case lawT5MidstreamTruncate:
-		if only("missing_sequence_number", "dangling_item_before_failed", ruleMissingUsageLog) {
-			return "Native OpenAI passthrough stream forwarding emits an unnumbered fallback response.failed event on mid-stream disconnect without closing open output items or settling non-terminal usage."
+		if isOpenAIPassthrough && only("missing_sequence_number", "dangling_item_before_failed", ruleMissingUsageLog) {
+			return "Native upstream/openai ReadPassthroughStreaming returns a mid-stream read error without settling non-terminal response.in_progress usage, and outer HTTP error handling appends an unnumbered response.failed frame via httpapi.WriteResponsesFailedSSE without closing open items."
 		}
 		if only("non_contiguous_sequence_number", "bare_error_after_response_created", ruleMissingUsageLog) {
-			return "Native upstream/openai ReadStreamingResponse emits an unnumbered bare error event after response.created on mid-stream disconnect and ignores non-terminal response.in_progress usage."
+			return "Native upstream/openai ReadStreamingResponse emits a local bare error frame with fixed sequence_number=0 after response.created via sendErrorEvent on mid-stream disconnect and ignores non-terminal response.in_progress usage."
 		}
 		if only("non_contiguous_sequence_number", "bare_error_after_response_created") {
-			return "Native same-protocol Responses stream forwarding emits an unnumbered bare error event after response.created when the upstream TCP socket disconnects mid-stream."
+			return "Native upstream/openai ReadStreamingResponse (invoked by Grok Responses streaming) emits a local bare error frame with fixed sequence_number=0 after response.created via sendErrorEvent when the upstream TCP socket disconnects mid-stream."
 		}
 
 	case lawT5ErrorFormat:
-		if providerKind != "openai_apikey_passthrough" && only("unexpected_error_status_502") {
-			return "Native OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, mapping unspecified non-OpenAI upstream HTTP 400 responses to HTTP 502 via MapOpenAIUpstreamError."
+		if !isOpenAIPassthrough && only("unexpected_error_status_502") {
+			return "Native httpapi.OpenAIResponseOutput.ResponseError passes deterministic HTTP 400 client errors through only on PlatformOpenAI, falling into its internal status switch default branch (http.StatusBadGateway) on unspecified non-OpenAI upstream HTTP 400 responses."
 		}
 
 	case lawT5ClientTools:
 		switch leg.Scenario {
-		case scenarioStage5BufferedTools, scenarioStage5ScopedCustom:
+		case scenarioStage5BufferedTools:
+			if only(ruleClientToolNotRestored) {
+				return "Legacy bridge.FlattenResponsesNamespacesExcept filters namespace children to type==\"function\", dropping the custom code/exec declaration when flattening sibling namespaces and leaving buffered code__exec calls without custom_tool_call or namespace restoration state."
+			}
+		case scenarioStage5ScopedCustom:
 			if slices.Contains(leg.Rules, "RSP-DIALECT-FUNCTION-ONLY") {
-				return "Legacy AdaptResponsesClientTools leaves custom child declarations nested inside namespaces unlowered, causing function-only Responses upstreams to reject the request with HTTP 400."
+				return "Legacy bridge.FlattenResponsesNamespacesExcept ignores non-function namespace children and returns unchanged when no function child exists, leaving the outer namespace wrapper intact so function-only Responses upstreams reject the request with HTTP 400."
 			}
 			if only(ruleClientToolNotRestored) {
-				return "Legacy AdaptResponsesClientTools flattens custom children inside namespaces to code__exec but fails to preserve and restore the original namespace alongside custom_tool_call."
+				return "Legacy bridge.FlattenResponsesNamespacesExcept leaves custom-only namespace wrappers intact (len(names)==0) and SanitizeGrokResponsesTools strips unsupported namespace entries from tools[], leaving an empty client-tool mapping so streamed code__exec calls are never restored."
 			}
 		case scenarioStage5OmittedArgsDone:
 			if only(ruleClientToolNotRestored) {
@@ -2568,11 +2618,18 @@ func describeStage5LegacyReason(providerKind string, leg testkit.LegacyBaselineE
 	case lawT5WSBridge:
 		switch leg.Scenario {
 		case scenarioStage5WSWarmupContinuation:
-			return "Legacy Grok proxyOpenAIWSHTTPBridgeTurn runs SanitizeGrokResponsesInput before AdaptResponsesClientToolsJSONWithMapping, promoting replayed warmup additional_tools into top-level tools and discarding Turn 1's inherited custom, search, and namespace declarations."
+			if only(ruleClientToolNotRestored) {
+				return "Legacy Grok proxyOpenAIWSHTTPBridgeTurn runs SanitizeGrokResponsesInput before AdaptResponsesClientToolsJSONWithMapping, promoting replayed warmup additional_tools into top-level tools and discarding Turn 1's inherited custom, search, and namespace declarations."
+			}
 		case scenarioStage5WSPrebyteFailover:
 			return "Legacy proxyOpenAIWSHTTPBridgeTurn overwrites request-context WSBridgeTools before upstream HTTP dispatch, duplicating promoted additional_tools or losing prior session state across pre-output failover."
 		case scenarioStage5WSScopedCustom:
-			return "Legacy AdaptResponsesClientToolsJSONWithMapping flattens custom children inside namespaces without retaining namespace metadata for WebSocket custom_tool_call restoration."
+			if slices.Contains(leg.Rules, "RSP-DIALECT-FUNCTION-ONLY") {
+				return "Legacy AdaptResponsesClientToolsJSONWithMapping delegates to FlattenResponsesNamespacesExcept, which ignores custom children and leaves custom-only namespace declarations unflattened so the function-only upstream rejects the WebSocket HTTP bridge request with HTTP 400."
+			}
+			if only(ruleClientToolNotRestored) {
+				return "Legacy AdaptResponsesClientToolsJSONWithMapping leaves custom-only namespace wrappers unflattened and SanitizeGrokResponsesTools strips unsupported namespace entries during Grok preparation, leaving an empty mapping so WebSocket code__exec calls are not restored."
+			}
 		case scenarioStage5WSNativeCarrier:
 			return "Legacy proxyOpenAIWSHTTPBridgeTurn forwards trc1: continuity envelopes verbatim without invoking PrepareNativeReplay before outbound HTTP bridge dispatch."
 		case scenarioStage5WSToolCollision1008:
@@ -2584,6 +2641,8 @@ func describeStage5LegacyReason(providerKind string, leg testkit.LegacyBaselineE
 
 // describeStage5FixedResolution returns a verified single-line explanation of
 // how Stage 5's IR client-tool adaptation resolved leg on UseIRConversion=true.
+// Unrecognized law or scenario combinations return an empty string so
+// TestProtocolLabStage5ResponsesToolsLegacyVsIR fails immediately.
 func describeStage5FixedResolution(_ string, leg testkit.LegacyBaselineEntry) string {
 	switch leg.Law {
 	case lawT5Stream:
@@ -2600,13 +2659,13 @@ func describeStage5FixedResolution(_ string, leg testkit.LegacyBaselineEntry) st
 	case lawT5ClientTools:
 		switch leg.Scenario {
 		case scenarioStage5BufferedTools:
-			return "RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
+			return "AdaptResponsesTools lowers custom children inside namespaces via ToolMap and RestoreResponsesTools restores buffered custom_tool_call, tool_search_call, namespaced function_call, and scoped custom_tool_call items while preserving 64-bit integer metadata."
 		case scenarioStage5ScopedCustom:
-			return "ToolMap.ScopedCustom and NewResponsesToolStream restore custom_tool_call items together with their enclosing namespace and original custom tool name."
+			return "AdaptResponsesTools flattens and lowers custom children inside namespaces on function-only targets while ToolMap and NewResponsesToolStream restore custom_tool_call items with their enclosing namespace and original custom name."
 		case scenarioStage5OmittedArgsDone:
 			return "NewResponsesToolStream synthesizes missing custom_tool_call_input.delta and custom_tool_call_input.done frames before response.output_item.done when upstreams omit arguments.done."
 		case scenarioStage5ToolCollision400:
-			return "AdaptClientToolsIR and PatchGrokResponsesBodyWithToolMap write a local HTTP 400 invalid_request_error (param=\"tools\") wrapped with MODEL_CAPABILITY_UNSUPPORTED to skip failover and health penalties."
+			return "httpapi.AdaptClientToolsIR (on OpenAI API Key passthrough and DeepSeek Responses prelude, mirrored by grokforward.Forward on Grok) writes a local HTTP 400 invalid_request_error (param=\"tools\") and returns MODEL_CAPABILITY_UNSUPPORTED to skip failover and health penalties."
 		}
 	case lawT5WSBridge:
 		switch leg.Scenario {
@@ -2615,7 +2674,7 @@ func describeStage5FixedResolution(_ string, leg testkit.LegacyBaselineEntry) st
 		case scenarioStage5WSPrebyteFailover:
 			return "proxyOpenAIWSHTTPBridgeTurn defers SetOpenAIWSHTTPBridgeToolMap publication until local warmup delivery or downstream stream commitment, keeping pre-output failovers isolated."
 		case scenarioStage5WSScopedCustom:
-			return "AdaptResponsesTools and NewResponsesToolStreamBody preserve and restore scoped custom tool identities and namespaces across WebSocket HTTP bridge streams."
+			return "AdaptResponsesTools flattens and lowers scoped custom children inside namespaces while NewResponsesToolStreamBody restores custom_tool_call identities and namespaces across WebSocket HTTP bridge streams."
 		case scenarioStage5WSNativeCarrier:
 			return "prepareHTTPBridgeNativeReplay unpacks matching trc1: continuity carriers and strips foreign envelopes before Grok cache hashing and HTTP bridge request dispatch."
 		case scenarioStage5WSToolCollision1008:
@@ -2627,19 +2686,34 @@ func describeStage5FixedResolution(_ string, leg testkit.LegacyBaselineEntry) st
 
 // describeStage5StillPresentResolution returns a verified single-line
 // explanation for native non-converted HTTP SSE framing and error-masking
-// behaviors that remain outside Stage 5's client-tool adaptation scope per Section 2.2.
-func describeStage5StillPresentResolution(_ string, got testkit.LegacyBaselineEntry) string {
+// behaviors that remain outside Stage 5's client-tool adaptation scope per
+// Section 2.2. Unrecognized scenarios return an empty string so reconciliation
+// assertions reject unverified entries.
+func describeStage5StillPresentResolution(providerKind string, got testkit.LegacyBaselineEntry) string {
+	isOpenAIPassthrough := providerKind == "openai_apikey_passthrough"
 	switch got.Scenario {
 	case "stream_truncated":
-		return "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse, whose fallback truncated-EOF error frame remains unchanged per Section 2.2."
+		if isOpenAIPassthrough {
+			return "Same-protocol OpenAI API Key passthrough without lowered tools bypasses convert and uses native ReadPassthroughStreaming plus outer httpapi.WriteResponsesFailedSSE on truncated EOF per Section 2.2."
+		}
+		return "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse plus outer httpapi.WriteResponsesFailedSSE on truncated EOF per Section 2.2."
 	case "stream_error_event":
-		return "Same-protocol Responses without lowered tools bypasses convert and uses native BuildOpenAIResponseFailedSSE, keeping existing response.failed passthrough framing per Section 2.2."
+		if isOpenAIPassthrough {
+			return "Same-protocol OpenAI API Key passthrough without lowered tools bypasses convert and uses native ReadPassthroughStreaming with SanitizeOpenAIResponseFailedEventForClient per Section 2.2, which strips response.output on response.failed frames."
+		}
+		return "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse with SanitizeOpenAIResponseFailedEventForClient per Section 2.2, which strips response.output on response.failed frames."
 	case "upstream_sse_quirks":
-		return "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without full IR item synthesis per Section 2.2."
+		if isOpenAIPassthrough {
+			return "Same-protocol OpenAI API Key passthrough without lowered tools bypasses convert and uses native ReadPassthroughStreaming without IR item synthesis or sequence renumbering per Section 2.2."
+		}
+		return "Same-protocol Responses without lowered tools bypasses convert and uses native ReadStreamingResponse without IR item synthesis or sequence renumbering per Section 2.2."
 	case scenarioDisconnectAfterData:
-		return "Same-protocol Responses mid-stream socket disconnect on text_basic uses native ReadStreamingResponse without convert.Stream closure per Section 2.2."
+		if isOpenAIPassthrough {
+			return "Same-protocol OpenAI API Key passthrough mid-stream socket disconnect on text_basic stays outside convert per Section 2.2, retaining native ReadPassthroughStreaming and outer httpapi.WriteResponsesFailedSSE behavior."
+		}
+		return "Same-protocol Responses mid-stream socket disconnect on text_basic stays outside convert per Section 2.2, retaining native ReadStreamingResponse sendErrorEvent(sequence_number=0) framing."
 	case scenarioUpstreamHTTPError:
-		return "Native OpenAIResponseOutput.ResponseError error-policy masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
+		return "Native httpapi.OpenAIResponseOutput.ResponseError status masking for non-OpenAI platforms without passthrough rules stays unchanged outside convert per Section 2.2, returning a valid OpenAI JSON error envelope with HTTP 502."
 	default:
 		return ""
 	}
