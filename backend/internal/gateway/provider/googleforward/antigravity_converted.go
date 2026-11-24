@@ -1,9 +1,12 @@
 package googleforward
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -18,37 +21,40 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
-// antigravity_converted.go executes protocol-agnostic IR request conversion
-// from Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions
-// (including Cursor input-shaped Chat requests) onto Antigravity OAuth
-// v1internal upstreams behind UseIRConversion. Instead of splitting OpenAI
-// compatibility by model-name prefix while routing Messages through a separate
-// Claude transformer, one convert.Exchange translates the inbound payload into
-// Gemini GenerateContent JSON parameterized by gatewayprovider.ConversionDialect
-// and scoped session.GeminiToolCalls.CallMemory, then applies Antigravity's
-// wire identity patch, CleanGeminiRequest schema pass, and WrapV1InternalRequest
-// envelope.
+// antigravity_converted.go executes protocol-agnostic IR request and response
+// conversion from Anthropic Messages, OpenAI Responses, and OpenAI Chat
+// Completions (including Cursor input-shaped Chat requests) onto Antigravity
+// OAuth v1internal upstreams behind UseIRConversion. One convert.Exchange
+// translates the inbound payload into Gemini GenerateContent JSON parameterized
+// by gatewayprovider.ConversionDialect and scoped session.GeminiToolCalls
+// CallMemory, applies Antigravity's wire identity patch, CleanGeminiRequest
+// schema pass, and WrapV1InternalRequest envelope, and reads responses through
+// upstream/antigravity's merged ReadConvertedStreaming and ReadConvertedBuffered.
 //
 // Client validation, unsupported reasoning effort, non-OAuth provider types,
 // and model-whitelist rejections commit a client-protocol error response
 // (promoting to an untimed terminal SSE error when CommittedSSE is true) and
 // return MODEL_CAPABILITY_UNSUPPORTED so outer attempt loops skip scheduler
-// score penalties. Upstream HTTP failures preserve Messages prompt-too-long
-// typed group fallback, Google project-configuration same-provider retryability,
-// OAuth HTTP 401 credential-rejection failover metadata, and sticky-session
-// cache-billing propagation while Executor dispatches response adaptation by
-// client protocol.
+// penalties. Rejected claude-* exchanges run RecoverClaudeIR while gemini-*
+// exchanges run RecoverGemini, leaving the original Exchange intact for response
+// ToolMap restoration and continuity carrier sealing, and provider health policy
+// evaluates at most once across HTTP and HTTP 200 SSE stream failures.
 
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected Antigravity OAuth v1internal attempt
-// via convert.Exchange and executes upstream streaming adaptation.
+// via convert.Exchange, runs family-matched recovery on rejected exchanges, and
+// reads streaming or buffered client output through ModeConvertedResponse.
 //
 // Inbound JSON syntax errors, blank model names, "ultra" reasoning effort,
 // non-OAuth targets, whitelist denials, and IR capability rejections write a
@@ -56,8 +62,8 @@ import (
 // CommittedSSE is true) and return MODEL_CAPABILITY_UNSUPPORTED so provider
 // health scores stay unaffected. Thinking-qualified final model selection
 // precedes whitelist and attribute lookup, CallMemory binds per
-// (APIKeyID, ProviderID, mappedModel), and upstream HTTP errors preserve
-// sticky failover, prompt-length fallback, and OAuth credential diagnostics.
+// (APIKeyID, ProviderID, mappedModel), and HTTP or stream failures evaluate
+// health policy once while preserving sticky failover and prompt-length fallback.
 // @project-doc docs/interfaces/antigravity_upstream.md#antigravity_native_execution
 func (s *Antigravity) ForwardConverted(
 	ctx context.Context,
@@ -89,8 +95,7 @@ func (s *Antigravity) ForwardConverted(
 	if source == protocol.ProtocolOpenAIResponses {
 		// Normalize legacy Responses messages payloads via jsontext so mixed client
 		// inputs keep 64-bit integer literals and unknown extensions intact through
-		// ingress normalization and convert.NewExchange IR decoding (downstream
-		// CleanGeminiRequest and WrapV1InternalRequest still re-encode via encoding/json).
+		// ingress normalization and convert.NewExchange IR decoding.
 		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
 		if err != nil {
 			const msg = "Failed to parse request body"
@@ -235,23 +240,131 @@ func (s *Antigravity) ForwardConverted(
 		sessionHash:     "",
 	})
 
-	respOpts := s.antigravityConvertedResponseOptions(c, source, originalModel)
+	var (
+		requestID                  string
+		upstreamHeaders            http.Header
+		alreadyPresentedInClassify bool
+	)
+
+	convOut, hasConvOut := c.Output.(ConvertedOutput)
+	defaultErrType := "upstream_error"
+	if source == protocol.ProtocolAnthropicMessages {
+		defaultErrType = "api_error"
+	}
+
+	respOpts := s.antigravityResponseAdapter(c).Options
+	// Leave ReverseTools unset on converted paths because ForwardConverted sends
+	// raw tool names without Anthropic OAuth cc_sess_* obfuscation, and convert's
+	// ToolMap restores lowered custom, namespace, and search tool identities.
+	respOpts.ReverseTools = nil
+
+	convReaderOpts := antigravity.ConvertedOptions{
+		Exchange:         exchange,
+		DefaultErrorType: defaultErrType,
+		CommittedSSE: func() bool {
+			return hasConvOut && convOut.CommittedSSE()
+		},
+		WriteError: func(status int, errType, code, message string) {
+			if alreadyPresentedInClassify {
+				return
+			}
+			s.writeAntigravityConvertedClientError(c, source, originalModel, status, errType, code, message)
+		},
+		WriteLocalTerminalError: func(status int, errType, code, message string) {
+			if alreadyPresentedInClassify {
+				return
+			}
+			if hasConvOut {
+				convOut.WriteLocalTerminalError(source, originalModel, status, errType, code, message)
+				return
+			}
+			s.writeAntigravityConvertedClientError(c, source, originalModel, status, errType, code, message)
+		},
+		WriteRawTerminalSSE: func(status int, errType, code, message string, data []byte) bool {
+			if hasConvOut {
+				return convOut.WriteRawTerminalSSE(source, status, errType, code, message, data)
+			}
+			return false
+		},
+		ClassifyStreamFailure: func(streamCtx context.Context, streamErr *upstream.GeminiStreamError, clientOutputStarted bool) antigravity.ConvertedStreamFailure {
+			classified, presented := s.classifyAntigravityConvertedStreamFailure(
+				streamCtx,
+				c,
+				targetProvider,
+				source,
+				originalModel,
+				prefix,
+				isStickySession,
+				requestID,
+				upstreamHeaders,
+				streamErr,
+				clientOutputStarted,
+				clientStream,
+			)
+			if presented {
+				alreadyPresentedInClassify = true
+			}
+			return classified
+		},
+	}
+
 	target := &antigravity.Target{
 		ProviderID:   targetProvider.Record.ID,
 		Model:        mappedModel,
-		Mode:         antigravityResponseModeForSource(source),
+		Mode:         antigravity.ModeConvertedResponse,
 		StartedAt:    startTime,
 		IncludeUsage: info.IncludeUsage,
 		Response:     respOpts,
+		Converted:    convReaderOpts,
 		Enter:        s.Enter,
 		Exchange: func(context.Context) (*http.Response, error) {
 			res, loopErr := retry.AntigravityRetryLoop(params)
 			if loopErr != nil {
 				return nil, s.handleAntigravityConvertedTransportError(c, source, originalModel, loopErr)
 			}
-			return res.Resp, nil
+			if res.Resp == nil || res.Resp.StatusCode < http.StatusBadRequest {
+				return res.Resp, nil
+			}
+			if dialect.ReplayScheme == ir.SchemeAntigravityClaude {
+				return s.recoverAntigravityConvertedClaude(
+					modelCtx,
+					targetProvider,
+					prefix,
+					projectID,
+					mappedModel,
+					customIdentityPrompt,
+					exchange,
+					rawGeminiBody,
+					retry,
+					params,
+					res.Resp,
+				), nil
+			}
+			recoveredResp, recoverErr := s.recoverAntigravityConvertedGemini(
+				modelCtx,
+				c,
+				targetProvider,
+				source,
+				originalModel,
+				mappedModel,
+				projectID,
+				accessToken,
+				customIdentityPrompt,
+				body,
+				reqState,
+				geminiBody,
+				retry,
+				params,
+				res.Resp,
+			)
+			if recoverErr != nil {
+				return nil, s.handleAntigravityConvertedTransportError(c, source, originalModel, recoverErr)
+			}
+			return recoveredResp, nil
 		},
 		BeforeResponse: func(respCtx context.Context, resp *http.Response) (bool, error) {
+			requestID = resp.Header.Get("x-request-id")
+			upstreamHeaders = resp.Header.Clone()
 			if resp.StatusCode < http.StatusBadRequest {
 				return false, nil
 			}
@@ -316,6 +429,499 @@ func (s *Antigravity) ForwardConverted(
 	}, executeErr
 }
 
+// recoverAntigravityConvertedClaude invokes RecoverClaudeIR for rejected
+// claude-* Antigravity exchanges. It preserves exchange's original ToolMap and
+// ReplayScheme so downstream response conversion restores client tools and seals carriers.
+func (s *Antigravity) recoverAntigravityConvertedClaude(
+	ctx context.Context,
+	targetProvider *gatewayprovider.ExecutionProvider,
+	prefix, projectID, mappedModel, customIdentityPrompt string,
+	exchange *convert.Exchange,
+	initialGeminiBody []byte,
+	retry *antigravity.RetryAdapter,
+	params antigravity.RetryInput,
+	resp *http.Response,
+) *http.Response {
+	return antigravity.RecoverClaudeIR(ctx, antigravity.ClaudeIRRecoveryInput{
+		ProviderID:          targetProvider.Record.ID,
+		ProviderName:        targetProvider.Record.Name,
+		Prefix:              prefix,
+		ProjectID:           projectID,
+		Model:               mappedModel,
+		IdentityPatchPrompt: customIdentityPrompt,
+		Exchange:            exchange,
+		InitialGeminiBody:   initialGeminiBody,
+	}, resp, antigravity.ClaudeIRRecoveryOptions{
+		Retry: func(retryBody []byte) (*http.Response, error) {
+			next := params
+			next.Body = retryBody
+			value, err := retry.AntigravityRetryLoop(next)
+			if err != nil {
+				return nil, err
+			}
+			return value.Resp, nil
+		},
+		SignatureEnabled: func(rCtx context.Context) bool {
+			return s.Gateway != nil && s.Gateway.IsSignatureRectifierEnabled(rCtx)
+		},
+		BudgetEnabled: func(rCtx context.Context) bool {
+			return s.Gateway != nil && s.Gateway.IsBudgetRectifierEnabled(rCtx)
+		},
+		LogConfig:          s.getLogConfig,
+		ErrorDetail:        s.getUpstreamErrorDetail,
+		ReadErrorBody:      s.readUpstreamErrorBody,
+		Observe:            retry.Options.Observe,
+		IsBudgetConstraint: anthropic.IsThinkingBudgetConstraintError,
+		BudgetTokens:       anthropic.BudgetRectifyBudgetTokens,
+		MinMaxTokens:       anthropic.BudgetRectifyMinMaxTokens,
+		MaxTokens:          anthropic.BudgetRectifyMaxTokens,
+		TruncateForLog:     logredact.TruncateLine,
+		TruncateString:     logredact.TruncateUTF8,
+	})
+}
+
+// recoverAntigravityConvertedGemini delegates missing-model fallback and
+// thoughtSignature cleanup on gemini-* Antigravity exchanges to RecoverGemini.
+// Alternate fallback models re-encode through convert.NewExchange with the
+// fallback model's resolved attributes, while same-model signature retries
+// replace thoughtSignature fields losslessly via jsontext.
+func (s *Antigravity) recoverAntigravityConvertedGemini(
+	ctx context.Context,
+	c *attempt,
+	targetProvider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	originalModel, mappedModel, projectID, accessToken, customIdentityPrompt string,
+	clientBody []byte,
+	reqState modelrules.RequestState,
+	injectedGeminiBody []byte,
+	retry *antigravity.RetryAdapter,
+	params antigravity.RetryInput,
+	resp *http.Response,
+) (*http.Response, error) {
+	recovered, err := antigravity.RecoverGemini(ctx, antigravity.GeminiRecoveryInput{
+		ProviderID:   targetProvider.Record.ID,
+		ProviderName: targetProvider.Record.Name,
+		ProjectID:    projectID,
+		Model:        mappedModel,
+		Action:       "streamGenerateContent",
+		AccessToken:  accessToken,
+		Body:         injectedGeminiBody,
+	}, resp, antigravity.GeminiRecoveryOptions{
+		Prepare: func(candidateModel string, candidateBody []byte) ([]byte, error) {
+			if candidateModel == "" || candidateModel == mappedModel {
+				return candidateBody, nil
+			}
+			fbAttrs, attrErr := gatewayprovider.ResolveModelAttributes(ctx, targetProvider, candidateModel, s.Attributes, "gemini_generate_content")
+			if attrErr != nil {
+				return nil, attrErr
+			}
+			fbDialect := gatewayprovider.ConversionDialect(ctx, targetProvider, fbAttrs.ForRequest(reqState), protocol.ProtocolGeminiGenerateContent)
+			if !fbDialect.StripEffort && gatewayprovider.ExecutionModelPolicy(targetProvider).ShouldStripWireEffort(ctx, originalModel) {
+				fbDialect.StripEffort = true
+			}
+			fbScope := session.GeminiToolScope{
+				APIKeyID:   c.APIKeyID(),
+				ProviderID: targetProvider.Record.ID,
+				Model:      candidateModel,
+			}
+			fbEx, exErr := convert.NewExchange(clientBody, convert.Options{
+				Route: convert.Route{
+					Client:   source,
+					Upstream: protocol.ProtocolGeminiGenerateContent,
+					Dialect:  fbDialect,
+				},
+				ClientModel: originalModel,
+				Runtime:     convert.DefaultRuntime(),
+				Calls:       s.CallMemory(fbScope),
+			})
+			if exErr != nil {
+				return nil, exErr
+			}
+			fbRaw, encErr := fbEx.UpstreamRequest()
+			if encErr != nil {
+				return nil, encErr
+			}
+			fbPatched, patchErr := antigravity.InjectIdentityPatchToGeminiRequestWithPrompt(fbRaw, customIdentityPrompt)
+			if patchErr != nil {
+				return nil, patchErr
+			}
+			if fbCleaned, cleanErr := antigravity.CleanGeminiRequest(fbPatched); cleanErr == nil {
+				fbPatched = fbCleaned
+			}
+			return fbPatched, nil
+		},
+		Retry: func(retryBody []byte) (*http.Response, error) {
+			next := params
+			next.Body = retryBody
+			value, rErr := retry.AntigravityRetryLoop(next)
+			if rErr != nil {
+				return nil, rErr
+			}
+			return value.Resp, nil
+		},
+		Do: retry.Options.Do,
+		FallbackEnabled: func(rCtx context.Context) bool {
+			return s.Routing != nil && s.Routing.IsModelFallbackEnabled(rCtx)
+		},
+		SignatureEnabled: func(rCtx context.Context) bool {
+			return s.Gateway != nil && s.Gateway.IsSignatureRectifierEnabled(rCtx)
+		},
+		FallbackModel: func(rCtx context.Context) string {
+			if s.Routing == nil {
+				return ""
+			}
+			return s.Routing.GetFallbackModel(rCtx, capability.PlatformAntigravity)
+		},
+		IsModelNotFound: upstream.IsModelNotFoundOrBare404,
+		CleanSignatures: func(rawBody []byte) []byte {
+			return replaceGeminiThoughtSignaturesLossless(rawBody, bridge.DummyThoughtSignature)
+		},
+		ReadErrorBody: s.readUpstreamErrorBody,
+		ErrorDetail:   s.getUpstreamErrorDetail,
+		Observe:       retry.Options.Observe,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return recovered.Response, nil
+}
+
+// classifyAntigravityConvertedStreamFailure evaluates provider health and
+// failover rules at most once for an HTTP 200 SSE inline error or stream reader
+// failure. Pre-semantic retryable errors return Failover without touching the
+// client writer, whereas post-semantic or terminal failures resolve client
+// error metadata and report whether fallback presentation already ran.
+//
+// Explicit inline Google errors run handleUpstreamError once before selecting
+// failover or MapAntigravityFailure, while oversize or wirejson-colliding frames
+// skip retryable empty-stream failover and render terminal client errors immediately.
+func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
+	ctx context.Context,
+	c *attempt,
+	targetProvider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	originalModel, prefix string,
+	isStickySession bool,
+	requestID string,
+	upstreamHeaders http.Header,
+	streamErr *upstream.GeminiStreamError,
+	clientOutputStarted bool,
+	isClientStream bool,
+) (antigravity.ConvertedStreamFailure, bool) {
+	committed := clientOutputStarted
+	if !committed {
+		if state, ok := c.Sink().(interface {
+			// OutputState inspects content commitment without initializing headers.
+			OutputState() upstream.OutputHead
+		}); ok {
+			committed = state.OutputState().ContentCommitted
+		}
+	}
+
+	if streamErr.Kind == "upstream_error" {
+		body := streamErr.Body
+		if len(body) == 0 {
+			body = marshalSyntheticGoogleErrorBytes(streamErr.Status, streamErr.Message)
+		}
+		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(body)))
+		if upstreamMsg == "" {
+			upstreamMsg = logredact.SanitizeUpstreamQueries(strings.TrimSpace(streamErr.Message))
+		}
+		upstreamDetail := s.getUpstreamErrorDetail(body)
+
+		// Preserve typed prompt-too-long fallback ahead of health penalties when an
+		// inline HTTP 200 error arrives before semantic content on Messages routes.
+		if !committed &&
+			source == protocol.ProtocolAnthropicMessages &&
+			streamErr.Status == http.StatusBadRequest &&
+			antigravity.IsPromptTooLongError(body) {
+			logBody, maxBytes := s.getLogConfig()
+			if logBody {
+				logging.LegacyPrintf(
+					"service.antigravity_gateway",
+					"%s status=400 prompt_too_long=true upstream_message=%q request_id=%s body=%s",
+					prefix,
+					upstreamMsg,
+					requestID,
+					logredact.TruncateLine(body, maxBytes),
+				)
+			}
+			c.Observe(ops.OpsUpstreamErrorEvent{
+				Platform:           targetProvider.Record.Platform,
+				ProviderID:         targetProvider.Record.ID,
+				ProviderName:       targetProvider.Record.Name,
+				UpstreamStatusCode: streamErr.Status,
+				UpstreamRequestID:  requestID,
+				Kind:               "prompt_too_long",
+				Message:            upstreamMsg,
+				Detail:             upstreamDetail,
+			})
+			return antigravity.ConvertedStreamFailure{
+				Failover: &antigravity.PromptTooLongError{
+					StatusCode: streamErr.Status,
+					RequestID:  requestID,
+					Body:       body,
+				},
+			}, false
+		}
+
+		s.handleUpstreamError(ctx, prefix, targetProvider, streamErr.Status, upstreamHeaders, body, originalModel, 0, "", isStickySession)
+
+		if !committed {
+			if streamErr.Status == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(strings.ToLower(upstreamMsg)) {
+				logging.LegacyPrintf(
+					"gateway.antigravity",
+					"%s status=400 google_config_error failover=true upstream_message=%q provider=%d",
+					prefix,
+					upstreamMsg,
+					targetProvider.Record.ID,
+				)
+				c.Observe(ops.OpsUpstreamErrorEvent{
+					Platform:           targetProvider.Record.Platform,
+					ProviderID:         targetProvider.Record.ID,
+					ProviderName:       targetProvider.Record.Name,
+					UpstreamStatusCode: streamErr.Status,
+					UpstreamRequestID:  requestID,
+					Kind:               "failover",
+					Message:            upstreamMsg,
+					Detail:             upstreamDetail,
+				})
+				return antigravity.ConvertedStreamFailure{
+					Failover: &forwardcore.UpstreamFailoverError{
+						StatusCode:              streamErr.Status,
+						ResponseBody:            body,
+						ResponseHeaders:         upstreamHeaders.Clone(),
+						RetryableOnSameProvider: true,
+					},
+				}, false
+			}
+
+			if s.shouldFailoverUpstreamError(streamErr.Status) {
+				event := ops.OpsUpstreamErrorEvent{
+					Platform:           targetProvider.Record.Platform,
+					ProviderID:         targetProvider.Record.ID,
+					ProviderName:       targetProvider.Record.Name,
+					UpstreamStatusCode: streamErr.Status,
+					UpstreamRequestID:  requestID,
+					Kind:               "failover",
+					Message:            upstreamMsg,
+					Detail:             upstreamDetail,
+				}
+				if streamErr.Status == http.StatusUnauthorized && source != protocol.ProtocolAnthropicMessages {
+					event.Stage = string(forwardcore.GatewayFailureStageProviderAuth)
+					event.Scope = string(forwardcore.GatewayFailureScopeProvider)
+					event.Reason = string(forwardcore.AntigravityCredentialRejectedReason)
+					c.Observe(event)
+					synthResp := &http.Response{
+						StatusCode: streamErr.Status,
+						Header:     upstreamHeaders.Clone(),
+					}
+					return antigravity.ConvertedStreamFailure{
+						Failover: antigravityCredentialRejectedError(synthResp, body),
+					}, false
+				}
+				c.Observe(event)
+				return antigravity.ConvertedStreamFailure{
+					Failover: &forwardcore.UpstreamFailoverError{
+						StatusCode:      streamErr.Status,
+						ResponseBody:    body,
+						ResponseHeaders: upstreamHeaders.Clone(),
+					},
+				}, false
+			}
+		}
+
+		if convOut, hasConvOut := c.Output.(ConvertedOutput); hasConvOut {
+			st, tp, cd, clientMsg, mErr := convOut.MapAntigravityFailure(targetProvider, source, streamErr.Status, requestID, body)
+			return antigravity.ConvertedStreamFailure{
+				Status:  st,
+				Type:    tp,
+				Code:    cd,
+				Message: clientMsg,
+				Err:     mErr,
+			}, false
+		}
+		if !clientOutputStarted {
+			var mErr error
+			if source == protocol.ProtocolAnthropicMessages {
+				mErr = c.MappedClaudeError(targetProvider, streamErr.Status, requestID, body)
+			} else {
+				mErr = c.MappedAntigravityCompatError(targetProvider, streamErr.Status, requestID, body)
+			}
+			return antigravity.ConvertedStreamFailure{
+				Status:  streamErr.Status,
+				Type:    "upstream_error",
+				Message: upstreamMsg,
+				Err:     mErr,
+			}, true
+		}
+		return antigravity.ConvertedStreamFailure{
+			Status:  http.StatusBadGateway,
+			Type:    "upstream_error",
+			Message: antigravity.GetPassthroughOrDefault(upstreamMsg, "Upstream request failed"),
+		}, false
+	}
+
+	if !committed && streamErr.Kind == "stream_empty" {
+		return antigravity.ConvertedStreamFailure{
+			Failover: &forwardcore.UpstreamFailoverError{
+				StatusCode:              http.StatusBadGateway,
+				ResponseBody:            []byte(`{"error":"empty stream response from upstream"}`),
+				RetryableOnSameProvider: true,
+			},
+		}, false
+	}
+
+	// Keep pre-semantic streaming transport, truncation, and non-collision JSON
+	// failures eligible for outer provider failover, matching Antigravity stream
+	// recovery while rejecting oversize or wirejson-colliding frames immediately.
+	if isClientStream &&
+		!committed &&
+		streamErr.Kind != "stream_frame_too_large" &&
+		!errors.Is(streamErr, antigravity.ErrAmbiguousUsagePayload) {
+		return antigravity.ConvertedStreamFailure{
+			Failover: &forwardcore.UpstreamFailoverError{
+				StatusCode:              http.StatusBadGateway,
+				ResponseBody:            []byte(`{"error":"empty stream response from upstream"}`),
+				RetryableOnSameProvider: true,
+			},
+		}, false
+	}
+
+	errType := "upstream_error"
+	if source == protocol.ProtocolAnthropicMessages {
+		errType = "api_error"
+	}
+	clientMsg := "Failed to parse upstream response"
+	if clientOutputStarted {
+		clientMsg = "Upstream stream failed"
+	}
+	switch streamErr.Kind {
+	case "stream_frame_too_large":
+		errType = "response_too_large"
+		clientMsg = "Upstream response line too long"
+	case "stream_timeout":
+		errType = "upstream_timeout"
+		clientMsg = "Upstream stream data interval timeout"
+	}
+	code := ""
+	if source == protocol.ProtocolOpenAIResponses {
+		code = streamErr.Kind
+		if code == "" {
+			code = errType
+		}
+	}
+
+	diagMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(streamErr.Message))
+	if diagMsg == "" {
+		diagMsg = clientMsg
+	}
+	c.SetError(http.StatusBadGateway, diagMsg, "")
+	c.Observe(ops.OpsUpstreamErrorEvent{
+		Platform:           targetProvider.Record.Platform,
+		ProviderID:         targetProvider.Record.ID,
+		ProviderName:       targetProvider.Record.Name,
+		UpstreamStatusCode: http.StatusBadGateway,
+		UpstreamRequestID:  requestID,
+		Kind:               "stream_error",
+		Message:            diagMsg,
+	})
+	return antigravity.ConvertedStreamFailure{
+		Status:  http.StatusBadGateway,
+		Type:    errType,
+		Code:    code,
+		Message: clientMsg,
+	}, false
+}
+
+// replaceGeminiThoughtSignaturesLossless rewrites every exact "thoughtSignature"
+// object member value in body to placeholder via jsontext token streaming so
+// 64-bit integer literals and member ordering survive signature-400 recovery.
+// Empty or syntactically invalid inputs return body unchanged.
+func replaceGeminiThoughtSignaturesLossless(body []byte, placeholder string) []byte {
+	if len(body) == 0 {
+		return body
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	var out bytes.Buffer
+	enc := jsontext.NewEncoder(&out, jsontext.AllowInvalidUTF8(true))
+	if err := rewriteThoughtSignaturesTokens(dec, enc, placeholder); err != nil {
+		return body
+	}
+	if _, err := dec.ReadToken(); err != io.EOF {
+		return body
+	}
+	return bytes.TrimRight(out.Bytes(), "\n")
+}
+
+// rewriteThoughtSignaturesTokens copies one complete JSON value from dec to enc
+// while replacing exact "thoughtSignature" object field values with placeholder.
+func rewriteThoughtSignaturesTokens(dec *jsontext.Decoder, enc *jsontext.Encoder, placeholder string) error {
+	switch dec.PeekKind() {
+	case '{':
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if err := enc.WriteToken(tok); err != nil {
+			return err
+		}
+		for dec.PeekKind() != '}' {
+			kTok, kErr := dec.ReadToken()
+			if kErr != nil {
+				return kErr
+			}
+			key := kTok.String()
+			if err := enc.WriteToken(jsontext.String(key)); err != nil {
+				return err
+			}
+			if key == "thoughtSignature" {
+				if err := dec.SkipValue(); err != nil {
+					return err
+				}
+				if err := enc.WriteToken(jsontext.String(placeholder)); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := rewriteThoughtSignaturesTokens(dec, enc, placeholder); err != nil {
+				return err
+			}
+		}
+		endTok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		return enc.WriteToken(endTok)
+
+	case '[':
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if err := enc.WriteToken(tok); err != nil {
+			return err
+		}
+		for dec.PeekKind() != ']' {
+			if err := rewriteThoughtSignaturesTokens(dec, enc, placeholder); err != nil {
+				return err
+			}
+		}
+		endTok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		return enc.WriteToken(endTok)
+
+	default:
+		val, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		return enc.WriteValue(val)
+	}
+}
+
 // prepareAntigravityWireBody runs Antigravity's wire-level identity injection
 // (using customIdentityPrompt when non-blank or the built-in default prompt),
 // best-effort schema cleanup, and v1internal project/model wrapping on
@@ -336,40 +942,6 @@ func prepareAntigravityWireBody(projectID, mappedModel, customIdentityPrompt str
 		return nil, nil, err
 	}
 	return geminiBody, wrappedBody, nil
-}
-
-// antigravityResponseModeForSource maps source onto the Antigravity Executor
-// response representation for Messages, Responses, or Chat Completions output.
-func antigravityResponseModeForSource(source protocol.ProtocolID) antigravity.ResponseMode {
-	switch source {
-	case protocol.ProtocolAnthropicMessages:
-		return antigravity.ModeClaudeResponse
-	case protocol.ProtocolOpenAIResponses:
-		return antigravity.ModeResponsesResponse
-	default:
-		return antigravity.ModeChatResponse
-	}
-}
-
-// antigravityConvertedResponseOptions builds ResponseOptions for c while routing
-// stream and collection presentation errors through writeAntigravityConvertedClientError.
-// Pre-committed SSE streams receive protocol-specific terminal events, and callers
-// still receive a non-nil presentation error for attempt failure tracking.
-func (s *Antigravity) antigravityConvertedResponseOptions(
-	c *attempt,
-	source protocol.ProtocolID,
-	originalModel string,
-) antigravity.ResponseOptions {
-	opts := s.antigravityResponseAdapter(c).Options
-	opts.ClaudeError = func(status int, kind, message string) error {
-		s.writeAntigravityConvertedClientError(c, source, originalModel, status, kind, "", message)
-		return fmt.Errorf("%s", message)
-	}
-	opts.CompatError = func(status int, kind, message string) error {
-		s.writeAntigravityConvertedClientError(c, source, originalModel, status, kind, "", message)
-		return errors.New(message)
-	}
-	return opts
 }
 
 // handleAntigravityConvertedTransportError translates retry-loop provider-switch
@@ -417,7 +989,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 ) error {
 	respBody := s.readUpstreamErrorBody(resp)
 	requestID := resp.Header.Get("x-request-id")
-	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(googlewire.ExtractPlatformMessage(respBody)))
+	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(respBody)))
 	upstreamDetail := s.getUpstreamErrorDetail(respBody)
 
 	// Return typed prompt-length evidence ahead of ordinary health handling on
