@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -44,9 +45,14 @@ type ResponsesTarget struct {
 	// MaxLineSize bounds filtered stream lines; nonpositive values select the
 	// wrapper's default SSE line limit.
 	MaxLineSize int // SSE line bytes
-	// ClientTools pairs adapted request tools with stream restoration; leave its
-	// maps stable throughout this attempt's response reading.
-	ClientTools bridge.ResponsesClientToolMapping // client tool mapping
+	// ClientTools pairs adapted request tools with legacy stream restoration;
+	// leave its maps stable throughout this attempt's response reading.
+	ClientTools bridge.ResponsesClientToolMapping // legacy client tool mapping
+	// UseIRConversion and ClientToolMap coordinate IR stream restoration: when
+	// UseIRConversion is true and ClientToolMap carries active restorations, Execute
+	// wraps event streams with NewResponsesToolStreamBody instead of ClientTools.
+	UseIRConversion bool             // IR stream tool-restoration switch
+	ClientToolMap   *convert.ToolMap // IR client tool mapping
 	// ReadResponse supplies parsed observations with its error. Execute copies
 	// HasUsage alongside values when Usage is nonnil, while commitment, disconnect
 	// and timing observations are transferred separately.
@@ -118,7 +124,11 @@ func (ResponsesExecutor) Execute(ctx context.Context, input upstream.AttemptInpu
 	// reader consumes billing pings with the same upstream heartbeat rules used
 	// for other providers; raw bridge readers interpret vendor events themselves.
 	if input.Stream && !t.PassRawStream {
-		if len(t.ClientTools.CustomTools) > 0 || t.ClientTools.ToolSearch || len(t.ClientTools.NamespaceTools) > 0 {
+		if t.UseIRConversion {
+			if t.ClientToolMap.HasRestorations() {
+				resp.Body = upstream.NewResponsesToolStreamBody(resp.Body, t.ClientToolMap, t.MaxLineSize)
+			}
+		} else if len(t.ClientTools.CustomTools) > 0 || t.ClientTools.ToolSearch || len(t.ClientTools.NamespaceTools) > 0 {
 			resp.Body = upstream.NewResponsesClientToolStreamBody(resp.Body, t.ClientTools, t.MaxLineSize)
 		}
 	}

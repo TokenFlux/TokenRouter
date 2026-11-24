@@ -13,6 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	groktestkit "github.com/TokenFlux/TokenRouter/internal/upstream/grok/testkit"
 )
@@ -584,4 +586,55 @@ func TestQualifiedGrokReasoningKeepsCapabilityBounds(t *testing.T) {
 		require.False(t, gjson.GetBytes(body, "reasoning.effort").Exists())
 		require.Equal(t, model, gjson.GetBytes(body, "model").String())
 	}
+}
+
+// TestPatchGrokResponsesBodyWithToolMap_LowersToolsPreservesPatchesAndCompacts
+// sends custom, tool_search, namespace, and additional_tools declarations with
+// Grok-unsupported controls through PatchGrokResponsesBodyWithToolMap. It
+// verifies lowered function schemas, base wire stripping, and Compact summary compatibility.
+func TestPatchGrokResponsesBodyWithToolMap_LowersToolsPreservesPatchesAndCompacts(t *testing.T) {
+	codec := BodyCodec{NewID: uuid.NewString}
+	body := []byte(`{
+		"model":"client-grok",
+		"prompt_cache_retention":"24h",
+		"safety_identifier":"user_1",
+		"metadata":{"trace":"abc"},
+		"tools":[
+			{"type":"custom","name":"exec","description":"Run shell"},
+			{"type":"tool_search","execution":"client"},
+			{"type":"web_search","external_web_access":true}
+		],
+		"input":[
+			{"type":"additional_tools","tools":[
+				{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+			]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"run db"}]}
+		]
+	}`)
+
+	patched, toolMap, _, err := codec.PatchGrokResponsesBodyWithToolMap(body, "grok-4.5", convert.Dialect{
+		Tools: ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, toolMap)
+	require.True(t, toolMap.HasRestorations())
+	require.Equal(t, "grok-4.5", gjson.GetBytes(patched, "model").String())
+	require.False(t, gjson.GetBytes(patched, "prompt_cache_retention").Exists())
+	require.False(t, gjson.GetBytes(patched, "safety_identifier").Exists())
+	require.False(t, gjson.GetBytes(patched, "metadata").Exists())
+	require.NotContains(t, string(patched), "external_web_access")
+	require.Equal(t, "function", gjson.GetBytes(patched, "tools.0.type").String())
+	require.Equal(t, "exec", gjson.GetBytes(patched, "tools.0.name").String())
+	require.Equal(t, "function", gjson.GetBytes(patched, "tools.1.type").String())
+	require.Equal(t, "tool_search", gjson.GetBytes(patched, "tools.1.name").String())
+	require.Equal(t, "web_search", gjson.GetBytes(patched, "tools.2.type").String())
+	require.Equal(t, "function", gjson.GetBytes(patched, "tools.3.type").String())
+	require.Equal(t, "db__query", gjson.GetBytes(patched, "tools.3.name").String())
+	require.Len(t, gjson.GetBytes(patched, "input").Array(), 1)
+
+	compactBody, err := codec.BuildGrokCompactRequestBody(patched)
+	require.NoError(t, err)
+	require.Equal(t, "none", gjson.GetBytes(compactBody, "tool_choice").String())
+	require.False(t, gjson.GetBytes(compactBody, "stream").Bool())
+	require.False(t, gjson.GetBytes(compactBody, "store").Bool())
 }

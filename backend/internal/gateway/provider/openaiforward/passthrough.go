@@ -234,13 +234,26 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	// Lower client tools for non-Compact API Key passthrough before exchange,
 	// retaining request-local mappings so response wrappers can restore the
 	// caller's tool representation.
-	if profile.OpenAI && profile.APIKey &&
-		!p.CompactPath() && protocolbridge.NeedsOpenAIResponsesClientToolAdaptation(body) {
-		adaptedBody, adaptErr := p.AdaptClientTools(body)
-		if adaptErr != nil {
-			return nil, adaptErr
+	if profile.OpenAI && profile.APIKey && !p.CompactPath() {
+		if irPorts, ok := p.(IRClientToolPassthroughPorts); ok && irPorts.UseIRClientToolAdaptation() {
+			adaptModel := strings.Clone(strings.TrimSpace(wirejson.ParseView(body).Get("model").String()))
+			if adaptModel == "" {
+				adaptModel = reqModel
+			}
+			if irPorts.NeedsClientToolAdaptationIR(ctx, adaptModel, body) {
+				adaptedBody, adaptErr := irPorts.AdaptClientToolsIR(ctx, adaptModel, body)
+				if adaptErr != nil {
+					return nil, adaptErr
+				}
+				body = adaptedBody
+			}
+		} else if protocolbridge.NeedsOpenAIResponsesClientToolAdaptation(body) {
+			adaptedBody, adaptErr := p.AdaptClientTools(body)
+			if adaptErr != nil {
+				return nil, adaptErr
+			}
+			body = adaptedBody
 		}
-		body = adaptedBody
 	}
 
 	// Clean empty base64 image placeholders after client-tool preparation so late

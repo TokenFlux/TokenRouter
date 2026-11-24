@@ -16,8 +16,10 @@ import (
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -45,11 +47,12 @@ import (
 // reused by per-provider body-deduplication states during passthrough recovery.
 const openAIResponsesRejectedFieldRetryBudgetContextKey = "openai_responses_rejected_field_retry_budget"
 
-// Interface assertions confirm openAIPassthroughExecutionAdapter satisfies both
-// PassthroughPorts and optional native Responses continuity-carrier replay.
+// Interface assertions confirm openAIPassthroughExecutionAdapter satisfies
+// PassthroughPorts, native continuity-carrier replay, and IR client-tool adaptation.
 var (
 	_ forward.PassthroughPorts              = (*openAIPassthroughExecutionAdapter)(nil)
 	_ forward.NativeResponsesReplayPreparer = (*openAIPassthroughExecutionAdapter)(nil)
+	_ forward.IRClientToolPassthroughPorts  = (*openAIPassthroughExecutionAdapter)(nil)
 )
 
 // openAIPassthroughExecutionAdapter binds passthrough Responses execution to
@@ -359,10 +362,22 @@ func (p *openAIPassthroughExecutionAdapter) ErrorResponsePass(ctx context.Contex
 }
 
 // WrapResponseBody installs client-tool SSE restoration when this request has
-// a mapping and the upstream declares event-stream. A positive MaxLineSize is
-// used regardless of Configured; otherwise the default applies, and response
-// closure follows the wrapper's underlying body.
+// a mapping and the upstream declares event-stream. When UseIRConversion is
+// enabled it installs NewResponsesToolStreamBody from the stored IR ToolMap;
+// otherwise it installs the legacy bridge wrapper, preserving Close propagation.
 func (p *openAIPassthroughExecutionAdapter) WrapResponseBody(r *http.Response) {
+	if p.useIRConversion() {
+		if toolMap, ok := OpenAIResponsesClientToolMap(p.c); ok && openai.IsEventStreamResponse(r.Header) {
+			limit := OpenAIResponseDefaultMaxLineSize
+			if p.s.Output != nil && p.s.Output.Options.MaxLineSize > 0 {
+				limit = p.s.Output.Options.MaxLineSize
+			}
+			// Restore lowered client-tool SSE events through convert.NewResponsesToolStream
+			// while retaining closure of the underlying HTTP response body on Close.
+			r.Body = upstream.NewResponsesToolStreamBody(r.Body, toolMap, limit)
+		}
+		return
+	}
 	if mapping, ok := OpenAIResponsesClientToolMapping(p.c); ok && openai.IsEventStreamResponse(r.Header) {
 		limit := OpenAIResponseDefaultMaxLineSize
 		if p.s.Output.Options.MaxLineSize > 0 {
@@ -489,15 +504,10 @@ func (p *openAIPassthroughExecutionAdapter) ModelAttributes(ctx context.Context,
 // UseIRConversion is enabled. Disabled executors and carrier-free payloads
 // return body unchanged without resolving model catalog attributes.
 func (p *openAIPassthroughExecutionAdapter) PrepareNativeResponsesReplay(ctx context.Context, model string, body []byte) ([]byte, error) {
-	if p == nil || p.s == nil || (!p.s.UseIRConversion && (p.s.Output == nil || !p.s.Output.Options.UseIRConversion)) {
+	if !p.useIRConversion() {
 		return body, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-		if p.c != nil && p.c.Request != nil {
-			ctx = p.c.Request.Context()
-		}
-	}
+	ctx = p.resolveContext(ctx)
 	rewritten, _, err := gatewayadapter.PrepareNativeReplay(
 		ctx,
 		p.provider,
@@ -508,4 +518,80 @@ func (p *openAIPassthroughExecutionAdapter) PrepareNativeResponsesReplay(ctx con
 		protocol.ProtocolOpenAIResponses,
 	)
 	return rewritten, err
+}
+
+// useIRConversion reports whether UseIRConversion is enabled on either the
+// text executor or its attached response output options.
+func (p *openAIPassthroughExecutionAdapter) useIRConversion() bool {
+	return p != nil && p.s != nil && (p.s.UseIRConversion || (p.s.Output != nil && p.s.Output.Options.UseIRConversion))
+}
+
+// resolveContext returns ctx when non-nil, falling back to the inbound Gin HTTP
+// request context or context.Background when no request context is attached.
+func (p *openAIPassthroughExecutionAdapter) resolveContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+	if p != nil && p.c != nil && p.c.Request != nil {
+		return p.c.Request.Context()
+	}
+	return context.Background()
+}
+
+// UseIRClientToolAdaptation reports whether passthrough API Key client-tool
+// lowering should run through protocol/convert.
+func (p *openAIPassthroughExecutionAdapter) UseIRClientToolAdaptation() bool {
+	return p.useIRConversion()
+}
+
+// NeedsClientToolAdaptationIR clears any prior attempt's IR ToolMap on request
+// state and reports whether body requires Responses client-tool lowering under
+// the selected provider and model dialect.
+func (p *openAIPassthroughExecutionAdapter) NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool {
+	ClearOpenAIResponsesClientToolMap(p.c)
+	dialect := p.resolveClientToolDialect(ctx, model, body)
+	return convert.NeedsResponsesToolAdaptation(dialect, body, nil)
+}
+
+// AdaptClientToolsIR lowers unsupported client tools via convert.AdaptResponsesTools
+// and publishes the resulting ToolMap on success. Validation or collision errors
+// write a local HTTP 400 invalid_request_error on tools and return a
+// MODEL_CAPABILITY_UNSUPPORTED error so failover and health penalties are skipped.
+func (p *openAIPassthroughExecutionAdapter) AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error) {
+	dialect := p.resolveClientToolDialect(ctx, model, body)
+	updated, toolMap, losses, err := convert.AdaptResponsesTools(body, dialect, nil)
+	if err != nil {
+		SetOpsUpstreamError(p.c, http.StatusBadRequest, err.Error(), "")
+		MarkResponseCommitted(p.c)
+		WriteOpenAIForwardRejection(p.c, http.StatusBadRequest, "invalid_request_error", err.Error(), "tools")
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
+	}
+	if len(losses) > 0 {
+		logging.FromContext(p.resolveContext(ctx)).Debug(
+			"gateway.openai_passthrough_tool_adaptation_losses",
+			zap.Int64("provider_id", p.provider.Record.ID),
+			zap.String("model", model),
+			zap.Int("loss_count", len(losses)),
+		)
+	}
+	// Publish the active ToolMap only after lowering succeeds so response
+	// restoration matches the outgoing request bytes adopted by RunPassthrough.
+	SetOpenAIResponsesClientToolMap(p.c, toolMap)
+	return updated, nil
+}
+
+// resolveClientToolDialect constructs the target convert.Dialect for passthrough
+// client-tool lowering. Catalog lookup failures fall back to zero resolution so
+// subsequent ModelAttributes admission retains ownership of model-lookup errors.
+func (p *openAIPassthroughExecutionAdapter) resolveClientToolDialect(ctx context.Context, model string, body []byte) convert.Dialect {
+	reqCtx := p.resolveContext(ctx)
+	// Fall back to a zero resolution when catalog lookup fails here so downstream
+	// ModelAttributes admission keeps ownership of reporting invalid model errors.
+	res, err := gatewayadapter.ResolveModelAttributes(reqCtx, p.provider, model, p.s.modelAttributes(), "openai_responses")
+	if err != nil {
+		res = modelrules.Resolution{}
+	} else {
+		res = res.ForRequest(gatewayadapter.ModelRequestState(body))
+	}
+	return gatewayadapter.ConversionDialect(reqCtx, p.provider, res, protocol.ProtocolOpenAIResponses)
 }

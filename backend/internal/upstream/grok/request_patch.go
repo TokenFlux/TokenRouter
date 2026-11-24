@@ -13,6 +13,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
@@ -368,6 +370,41 @@ func (m BodyCodec) PatchGrokResponsesBodyWithClientTools(body []byte, upstreamMo
 		return nil, protocolbridge.ResponsesClientToolMapping{}, err
 	}
 	return patched, mapping, nil
+}
+
+// PatchGrokResponsesBodyWithToolMap promotes carried additional_tools items,
+// lowers unsupported client tools via convert.AdaptResponsesTools when needed,
+// and applies base Grok model and wire compatibility patches. Invalid or
+// trailing JSON documents return an error before any state is produced.
+func (m BodyCodec) PatchGrokResponsesBodyWithToolMap(
+	body []byte,
+	upstreamModel string,
+	dialect convert.Dialect,
+) ([]byte, *convert.ToolMap, []ir.Loss, error) {
+	if !json.Valid(body) {
+		return nil, nil, nil, fmt.Errorf("invalid json request body")
+	}
+	promoted, err := m.SanitizeGrokResponsesInput(body)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if dialect.Tools == 0 {
+		dialect.Tools = ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch
+	}
+	adapted := promoted
+	var toolMap *convert.ToolMap
+	var losses []ir.Loss
+	if convert.NeedsResponsesToolAdaptation(dialect, promoted, nil) {
+		adapted, toolMap, losses, err = convert.AdaptResponsesTools(promoted, dialect, nil)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	patched, err := m.PatchGrokResponsesBodyBase(adapted, upstreamModel)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return patched, toolMap, losses, nil
 }
 
 // PatchGrokResponsesBodyBase validates one complete JSON document and applies

@@ -7694,3 +7694,167 @@ func TestOpenAIResponsesForward_PrepareNativeReplayPassthroughAndTransform(t *te
 		})
 	}
 }
+
+// TestOpenAIResponsesForward_DeepSeekPreludeIRClientToolsAndLocalRejection
+// exercises DeepSeek API Key native Responses forwarding through PreparePrelude
+// and openAIForwardHTTPAdapter with UseIRConversion disabled and enabled. It
+// verifies client-tool lowering, prompt_cache_options stripping, buffered and
+// streaming restoration, and local 400 conflict handling without failover.
+func TestOpenAIResponsesForward_DeepSeekPreludeIRClientToolsAndLocalRejection(t *testing.T) {
+	foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeOpenAI,
+		Data:   "gAAAA_foreign_ds",
+	})
+	require.NoError(t, err)
+
+	makeDeepSeek := func() *gatewayprovider.ExecutionProvider {
+		return &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation:   time.LoadLocation,
+				ID:             801,
+				Name:           "deepseek-responses",
+				Platform:       capability.PlatformDeepseek,
+				Type:           capability.ProviderTypeAPIKey,
+				Concurrency:    1,
+				Status:         billingcore.StatusActive,
+				Schedulable:    true,
+				RateMultiplier: new(float64(1)),
+				Credentials: map[string]any{
+					"api_key":      "sk-deepseek",
+					"base_url":     "https://api.deepseek.com/v1",
+					"api_protocol": providercore.APIProtocolResponses,
+				},
+			},
+		}
+	}
+
+	reqBody := func(stream bool) []byte {
+		streamVal := "false"
+		if stream {
+			streamVal = "true"
+		}
+		return []byte(`{
+			"model":"deepseek-chat",
+			"stream":` + streamVal + `,
+			"prompt_cache_options":{"ttl":"5m"},
+			"tools":[
+				{"type":"custom","name":"exec","description":"Run shell"},
+				{"type":"tool_search","execution":"client"},
+				{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+			],
+			"input":[
+				{"type":"reasoning","id":"rs_foreign","summary":[],"encrypted_content":"` + foreignCarrier + `"},
+				{"type":"message","role":"user","content":"hello"}
+			]
+		}`)
+	}
+
+	for _, useIR := range []bool{false, true} {
+		mode := "legacy"
+		if useIR {
+			mode = "ir"
+		}
+		t.Run("buffered_"+mode, func(t *testing.T) {
+			body := reqBody(false)
+			upResp := `{"id":"resp_ds_buf","object":"response","model":"deepseek-chat","status":"completed","output":[` +
+				`{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"echo hi\"}"},` +
+				`{"type":"function_call","id":"fc_2","call_id":"c2","name":"tool_search","arguments":"{\"query\":\"db\"}"},` +
+				`{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__query","arguments":"{\"sql\":\"select 1\"}"}` +
+				`],"usage":{"input_tokens":6,"output_tokens":4}}`
+			up := &auxiliaryHTTPRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(upResp)),
+			}}
+			svc := newResponsesFixture(responsesFixtureInputs{transport: up})
+			svc.Text.UseIRConversion = useIR
+			svc.Output.Options.UseIRConversion = useIR
+
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			res, fErr := svc.Forward(context.Background(), c, makeDeepSeek(), body)
+			require.NoError(t, fErr)
+			require.NotNil(t, res)
+
+			require.False(t, gjson.GetBytes(up.lastBody, "prompt_cache_options").Exists(), "non-OpenAI platform must strip prompt_cache_options")
+			require.Equal(t, "function", gjson.GetBytes(up.lastBody, "tools.0.type").String())
+			require.Equal(t, "exec", gjson.GetBytes(up.lastBody, "tools.0.name").String())
+			require.Equal(t, "tool_search", gjson.GetBytes(up.lastBody, "tools.1.name").String())
+			require.Equal(t, "db__query", gjson.GetBytes(up.lastBody, "tools.2.name").String())
+			if useIR {
+				require.Equal(t, "message", gjson.GetBytes(up.lastBody, "input.0.type").String())
+			}
+			require.Equal(t, "custom_tool_call", gjson.Get(rec.Body.String(), "output.0.type").String())
+			require.Equal(t, "echo hi", gjson.Get(rec.Body.String(), "output.0.input").String())
+			require.Equal(t, "tool_search_call", gjson.Get(rec.Body.String(), "output.1.type").String())
+			require.Equal(t, "db", gjson.Get(rec.Body.String(), "output.2.namespace").String())
+			require.Equal(t, "query", gjson.Get(rec.Body.String(), "output.2.name").String())
+		})
+
+		t.Run("streaming_"+mode, func(t *testing.T) {
+			body := reqBody(true)
+			sse := strings.Join([]string{
+				`: ping`,
+				`data: {"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","status":"in_progress"}}`,
+				``,
+				`data: {"type":"response.function_call_arguments.done","sequence_number":1,"output_index":0,"item_id":"fc_1","name":"exec","arguments":"{\"input\":\"uname\"}"}`,
+				``,
+				`data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"uname\"}","status":"completed"}}`,
+				``,
+				`data: {"type":"response.completed","sequence_number":3,"response":{"id":"resp_ds_sse","model":"deepseek-chat","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"uname\"}"}],"usage":{"input_tokens":5,"output_tokens":3}}}`,
+				``,
+			}, "\n")
+			up := &auxiliaryHTTPRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			}}
+			svc := newResponsesFixture(responsesFixtureInputs{transport: up})
+			svc.Text.UseIRConversion = useIR
+			svc.Output.Options.UseIRConversion = useIR
+
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			res, fErr := svc.Forward(context.Background(), c, makeDeepSeek(), body)
+			require.NoError(t, fErr)
+			require.NotNil(t, res)
+			out := rec.Body.String()
+			require.Contains(t, out, `"type":"custom_tool_call"`)
+			require.Contains(t, out, `"type":"response.custom_tool_call_input.done"`)
+			require.Contains(t, out, `"input":"uname"`)
+		})
+	}
+
+	t.Run("ir_prelude_tool_conflict_returns_local_400_without_failover_or_penalty", func(t *testing.T) {
+		conflictBody := []byte(`{
+			"model":"deepseek-chat",
+			"stream":false,
+			"tools":[
+				{"type":"function","name":"db__query","parameters":{"type":"object"}},
+				{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+			],
+			"input":"hi"
+		}`)
+		up := &auxiliaryHTTPRecorder{}
+		svc := newResponsesFixture(responsesFixtureInputs{transport: up})
+		svc.Text.UseIRConversion = true
+		svc.Output.Options.UseIRConversion = true
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(conflictBody))
+		res, fErr := svc.Forward(context.Background(), c, makeDeepSeek(), conflictBody)
+		require.Error(t, fErr)
+		require.Nil(t, res)
+		require.True(t, routing.IsModelAttributeError(fErr))
+		var failoverErr *forwardcore.UpstreamFailoverError
+		require.False(t, errors.As(fErr, &failoverErr))
+		require.True(t, IsResponseCommitted(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+		require.Equal(t, "tools", gjson.Get(rec.Body.String(), "error.param").String())
+		require.Empty(t, up.bodies)
+	})
+}

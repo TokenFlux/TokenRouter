@@ -138,6 +138,18 @@ func (s *OpenAIResponsesExecutor) nativeForwardHTTPOptions(ctx context.Context, 
 			return err
 		},
 		WrapResponseBody: func(resp *http.Response) {
+			if s.useIRConversion() {
+				if toolMap, ok := OpenAIResponsesClientToolMap(c); ok && openai.IsEventStreamResponse(resp.Header) {
+					limit := OpenAIResponseDefaultMaxLineSize
+					if s.Output.Options.MaxLineSize > 0 {
+						limit = s.Output.Options.MaxLineSize
+					}
+					// Restore lowered client-tool SSE events through convert.NewResponsesToolStream
+					// while preserving underlying response-body cleanup through Close.
+					resp.Body = upstream.NewResponsesToolStreamBody(resp.Body, toolMap, limit)
+				}
+				return
+			}
 			if mapping, ok := OpenAIResponsesClientToolMapping(c); ok && openai.IsEventStreamResponse(resp.Header) {
 				limit := OpenAIResponseDefaultMaxLineSize
 				if s.Output.Options.MaxLineSize > 0 {

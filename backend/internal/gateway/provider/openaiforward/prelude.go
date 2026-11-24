@@ -182,6 +182,22 @@ type PreludePorts interface {
 	MappedModel(string) string
 }
 
+// IRClientToolPreludePorts optionally upgrades a PreludePorts value to lower
+// compatible Responses client tools (such as DeepSeek API Key) through
+// protocol/convert when UseIRConversion is enabled.
+type IRClientToolPreludePorts interface {
+	// UseIRClientToolAdaptation reports whether UseIRConversion is enabled for
+	// this prelude preparation attempt.
+	UseIRClientToolAdaptation() bool
+	// NeedsClientToolAdaptationIR reports whether body carries client tools or
+	// history unsupported by the resolved upstream model Dialect.
+	NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool
+	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools,
+	// stores the resulting ToolMap on request state, and presents local 400
+	// rejections on tool conflicts before returning the error.
+	AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error)
+}
+
 // PreparePrelude applies admission and compatibility preparation before
 // selecting the provider-attempt executor. It clears previous restoration
 // mappings and prepares identity before inspecting client policy, then records
@@ -296,12 +312,27 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// Native DeepSeek API Key Responses lowers client-tool shapes after namespace
 	// preparation, allowing the response adapter to restore those tools for the
 	// caller.
-	if profile.EncodeResponsesClientTools && profile.APIKey && !value.Compact && protocolbridge.NeedsOpenAIResponsesClientToolAdaptation(body) {
-		body, err = p.AdaptClientTools(body)
-		if err != nil {
-			return nil, fmt.Errorf("adapt DeepSeek Responses client tools: %w", err)
+	if profile.EncodeResponsesClientTools && profile.APIKey && !value.Compact {
+		if irPorts, ok := p.(IRClientToolPreludePorts); ok && irPorts.UseIRClientToolAdaptation() {
+			rawModel := requeststate.NewOpenAIRequestView(body).Model
+			adaptModel := p.MappedModel(rawModel)
+			if adaptModel == "" {
+				adaptModel = rawModel
+			}
+			if irPorts.NeedsClientToolAdaptationIR(ctx, adaptModel, body) {
+				body, err = irPorts.AdaptClientToolsIR(ctx, adaptModel, body)
+				if err != nil {
+					return nil, err
+				}
+				value.SanitizedToolSchemasPlatform = ""
+			}
+		} else if protocolbridge.NeedsOpenAIResponsesClientToolAdaptation(body) {
+			body, err = p.AdaptClientTools(body)
+			if err != nil {
+				return nil, fmt.Errorf("adapt DeepSeek Responses client tools: %w", err)
+			}
+			value.SanitizedToolSchemasPlatform = ""
 		}
-		value.SanitizedToolSchemasPlatform = ""
 	}
 	value.Body = body
 	value.OriginalBody = body

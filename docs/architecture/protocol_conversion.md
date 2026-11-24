@@ -2,7 +2,7 @@
 
 本文记录 `protocol/ir`、`protocol/sse`、`protocol/codec/*` 与 `protocol/convert` 的转换架构、中间表示不变量、扩展约束、连续性信封和工具适配规则。分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md)。
 
-生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）以及 Antigravity 平台，连同 Messages、Responses 原生重放链路已在开关后完成合并接入，供协议实验室与客户端实验室验证。
+生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）以及 Antigravity 平台，连同 Messages 与 Responses 原生重放链路、同协议 Responses 客户端工具轻量适配已在开关后完成接入，供协议实验室与客户端实验室验证。
 
 ## 章节导航
 
@@ -184,7 +184,16 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 
 同协议 Responses 发往仅支持普通函数的 Responses 上游时，走 `NeedsResponsesToolAdaptation`、`AdaptResponsesTools`、`RestoreResponsesTools` 和 `NewResponsesToolStream` 轻量入口。
 
-该入口复用 `lowerTools` 与 `raiseTools` 规则，只改写工具声明与调用输出条目，其余请求字段、缓存断点、`compaction` 条目、裸推理令牌和托管工具中间流事件原样透传。
+该入口复用 `lowerTools` 与 `raiseTools` 规则，只改写工具声明与调用输出条目，其余请求字段、缓存断点、`compaction` 条目、裸推理令牌和托管工具中间流事件原样透传。在 `UseIRConversion` 开启时，网关与 WebSocket 的四个同协议接入点统一切换到该入口：
+
+| 同协议接入点（`UseIRConversion` 开启时） | 请求侧降级与状态登记 | 响应侧还原与协同规则 |
+| --- | --- | --- |
+| OpenAI API Key HTTP 透传 | 在兼容归一化之后、`PrepareNativeReplay` 解封之前按映射后模型方言调用 `AdaptResponsesTools`，在请求状态保存 `ToolMap` | 流式经 `NewResponsesToolStream` 管道包装，缓冲经 `RestoreResponsesTools` 还原并在展开命名空间后重跑 `CodexToolNameReverse` |
+| 兼容 Responses API Key 转发（如 DeepSeek） | 在请求前奏按映射后模型方言降级客户端工具并保存 `ToolMap`，随后剥离非 OpenAI 平台的顶层 `prompt_cache_options` | 流式与缓冲响应按当次请求 `ToolMap` 还原，与原生命名空间还原及 `CodexToolNameReverse` 依次组合 |
+| Grok Responses 转发 | 先提升 `additional_tools` 条目再调用 `AdaptResponsesTools`，保留 Grok 模型映射、不支持字段剥离与 `Compact` 摘要回合构造 | 流式在执行器层包装 `NewResponsesToolStream`，缓冲及流事件兜底回调共用幂等的 `RestoreResponsesTools` |
+| Responses WebSocket HTTP 桥 | 每轮（含本地直接返回的 `generate: false` 预热轮）将含 `LoweredTools` 的会话 `ToolMap` 存入连接状态，续聊轮省略 `tools` 或 `model` 时自动继承，显式 `tools: []` 时清空 | 按当轮快照 `ToolMap` 包装上游 SSE 流并过滤非错误心跳帧，还原后再写入重放采集器与下游 WS 帧 |
+
+四个接入点遇到客户端工具名称冲突或非法声明时直接返回本地 HTTP 400（WebSocket 关闭码 `1008`），并标记模型能力类本地拒绝以跳过外层切号与提供商健康扣分。
 
 <a id="gateway_integration"></a>
 ## 网关接线形态
@@ -210,7 +219,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 6. Antigravity 上游返回可恢复失败时，`claude-*` 模型经 `RecoverClaudeIR` 与 `Exchange.ReencodeUpstream` 依次尝试仅剥离思考、剥离思考加工具文本降级及非 `adaptive` 思考预算修正。`gemini-*` 模型沿用 `RecoverGemini` 执行 404 备用模型切换与基于 `jsontext` 的 `thoughtSignature` 占位替换。同模型恢复保持原 `Exchange` 还原工具身份并封装连续性信封，404 备用模型回退成功后切换为备用模型的 `Exchange`。
 7. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
-同协议 Responses 客户端工具轻量适配及 Qoder 尚未接入该开关，无开关包级辅助函数（含 Antigravity 连接探针 `BuildClaudeTestRequestIR`）的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
+Qoder 尚未接入该开关，无开关包级辅助函数（含 Antigravity 连接探针 `BuildClaudeTestRequestIR`）的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
 
 <a id="adding_a_protocol"></a>
 ## 新增协议步骤

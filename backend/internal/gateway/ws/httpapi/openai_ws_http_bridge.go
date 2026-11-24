@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -25,13 +28,18 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -623,7 +631,10 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	grokIntentSourceBody := append([]byte(nil), body...)
 	_, grokExplicitToolsField := openAIWSHTTPBridgeRawField(grokIntentSourceBody, "tools")
 	grokExplicitToolIntent := provider.Record.Platform == capability.PlatformGrok && grok.HasGrokResponsesToolIntent(grokIntentSourceBody)
-	var clientToolMapping bridge.ResponsesClientToolMapping
+	var (
+		clientToolMapping bridge.ResponsesClientToolMapping
+		clientToolMap     *convert.ToolMap
+	)
 	functionToolUpstream := (provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeAPIKey) || provider.Record.Platform == capability.PlatformGrok
 	if functionToolUpstream {
 		if provider.Record.Platform == capability.PlatformGrok {
@@ -632,30 +643,64 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				return nil, fmt.Errorf("sanitize Grok WS HTTP bridge input: %w", err)
 			}
 		}
-		inheritedState, _ := gatewayhttp.OpenAIWSHTTPBridgeToolStateFromContext(c)
-		inheritedLoweredTools := decodeOpenAIWSHTTPBridgeLoweredTools(inheritedState.LoweredTools)
-		body, clientToolMapping, err = bridge.AdaptResponsesClientToolsJSONWithMapping(
-			body,
-			openAIWSHTTPBridgeToolUpstreamName(provider),
-			inheritedState.ClientMapping,
-			inheritedLoweredTools,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("adapt %s client tools: %w", openAIWSHTTPBridgeToolUpstreamName(provider), err)
+		if s.UseIRConversion {
+			inheritedMap, _ := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
+			dialect := s.resolveWSHTTPBridgeDialect(ctx, provider, body, routingModel, originalModel)
+			if convert.NeedsResponsesToolAdaptation(dialect, body, inheritedMap) {
+				var losses []ir.Loss
+				body, clientToolMap, losses, err = convert.AdaptResponsesTools(body, dialect, inheritedMap)
+				if err != nil {
+					wrapped := fmt.Errorf("adapt %s client tools: %w", openAIWSHTTPBridgeToolUpstreamName(provider), err)
+					return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", wrapped.Error()).WithCause(wrapped)
+				}
+				if len(losses) > 0 {
+					logging.FromContext(ctx).Debug(
+						"gateway.ws_http_bridge_tool_adaptation_losses",
+						zap.Int64("provider_id", provider.Record.ID),
+						zap.Int("turn", turn),
+						zap.Int("loss_count", len(losses)),
+					)
+				}
+			}
+			if provider.Record.Platform == capability.PlatformGrok &&
+				!grokExplicitToolsField &&
+				!grokExplicitToolIntent &&
+				inheritedMap != nil &&
+				len(inheritedMap.LoweredTools) > 0 &&
+				grok.HasGrokResponsesToolIntent(body) {
+				// Omitted declarations can inherit session client functions; refresh
+				// grokIntentSourceBody so Grok tool-cache routing observes that intent.
+				grokIntentSourceBody = append(grokIntentSourceBody[:0], body...)
+			}
+			// Persist lowered declarations and reverse identities before local warmup
+			// exit so subsequent turns omitting tools or model inherit session tools.
+			gatewayhttp.SetOpenAIWSHTTPBridgeToolMap(c, buildWSHTTPBridgeSessionToolMap(body, clientToolMap))
+		} else {
+			inheritedState, _ := gatewayhttp.OpenAIWSHTTPBridgeToolStateFromContext(c)
+			inheritedLoweredTools := decodeOpenAIWSHTTPBridgeLoweredTools(inheritedState.LoweredTools)
+			body, clientToolMapping, err = bridge.AdaptResponsesClientToolsJSONWithMapping(
+				body,
+				openAIWSHTTPBridgeToolUpstreamName(provider),
+				inheritedState.ClientMapping,
+				inheritedLoweredTools,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("adapt %s client tools: %w", openAIWSHTTPBridgeToolUpstreamName(provider), err)
+			}
+			if provider.Record.Platform == capability.PlatformGrok && !grokExplicitToolsField && !grokExplicitToolIntent && len(inheritedLoweredTools) > 0 && grok.HasGrokResponsesToolIntent(body) {
+				// Omitted declarations can inherit real client functions; include the adapted
+				// declaration body when deriving Grok tool-cache routing for that continuation.
+				grokIntentSourceBody = append(grokIntentSourceBody[:0], body...)
+			}
+			loweredTools := inheritedState.LoweredTools
+			if currentTools, present := openAIWSHTTPBridgeRawField(body, "tools"); present {
+				loweredTools = currentTools
+			}
+			gatewayhttp.SetOpenAIWSHTTPBridgeToolState(c, requeststate.WSBridgeTools{
+				ClientMapping: clientToolMapping,
+				LoweredTools:  loweredTools,
+			})
 		}
-		if provider.Record.Platform == capability.PlatformGrok && !grokExplicitToolsField && !grokExplicitToolIntent && len(inheritedLoweredTools) > 0 && grok.HasGrokResponsesToolIntent(body) {
-			// Omitted declarations can inherit real client functions; include the adapted
-			// declaration body when deriving Grok tool-cache routing for that continuation.
-			grokIntentSourceBody = append(grokIntentSourceBody[:0], body...)
-		}
-		loweredTools := inheritedState.LoweredTools
-		if currentTools, present := openAIWSHTTPBridgeRawField(body, "tools"); present {
-			loweredTools = currentTools
-		}
-		gatewayhttp.SetOpenAIWSHTTPBridgeToolState(c, requeststate.WSBridgeTools{
-			ClientMapping: clientToolMapping,
-			LoweredTools:  loweredTools,
-		})
 	}
 	// Retain warmup declarations and reverse mapping before returning local events,
 	// so the next anchored turn can omit tools without losing its client functions.
@@ -947,7 +992,13 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	if s.Options != nil && s.Output.Options.MaxLineSize > 0 {
 		maxLineSize = s.Output.Options.MaxLineSize
 	}
-	if gatewayhttp.HasOpenAIResponsesClientToolMapping(clientToolMapping) {
+	if s.UseIRConversion {
+		if clientToolMap.HasRestorations() {
+			// Restore lowered client tool items via convert.NewResponsesToolStream
+			// before replay collection and WebSocket delivery using this turn's ToolMap.
+			resp.Body = upstream.NewResponsesToolStreamBody(resp.Body, clientToolMap, maxLineSize)
+		}
+	} else if gatewayhttp.HasOpenAIResponsesClientToolMapping(clientToolMapping) {
 		// Restore client tool representation before replay and WS delivery, using the
 		// mapping captured for this turn rather than later session tool declarations.
 		resp.Body = upstream.NewResponsesClientToolStreamBody(resp.Body, clientToolMapping, maxLineSize)
@@ -1013,6 +1064,11 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		}
 		if trimmedData == "[DONE]" {
 			sawDone = true
+			continue
+		}
+		// Drop non-error SSE ping or keepalive frames under UseIRConversion so
+		// unwrapped streams without tool restorations never emit liveness frames on WS.
+		if s.UseIRConversion && pendingSSEEventType != "error" && upstream.IsSSEHeartbeatEvent(pendingSSEEventType, trimmedData) {
 			continue
 		}
 
@@ -1461,4 +1517,95 @@ func (s *OpenAIWebSocketExecutor) prepareGrokResponses(ctx context.Context, prov
 		service = s.Requests.Readers.Attributes
 	}
 	return gatewayprovider.PrepareGrokResponses(ctx, provider, model, body, service)
+}
+
+// resolveWSHTTPBridgeDialect resolves the target convert.Dialect for IR
+// client-tool lowering on an HTTP-bridged WebSocket turn. Omitted continuation
+// models or catalog misses fall back to zero resolution so provider tool capabilities still apply.
+func (s *OpenAIWebSocketExecutor) resolveWSHTTPBridgeDialect(
+	ctx context.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	routingModel string,
+	originalModel string,
+) convert.Dialect {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
+		model = resolveGrokWSUpstreamModel(provider, body, originalModel)
+	} else if model == "" {
+		model = strings.TrimSpace(routingModel)
+		if model == "" {
+			model = strings.TrimSpace(originalModel)
+		}
+	}
+	var service *routing.ModelAttributeService
+	if s != nil && s.Requests != nil && s.Requests.Readers != nil {
+		service = s.Requests.Readers.Attributes
+	}
+	var res modelrules.Resolution
+	if model != "" {
+		// Ignore catalog lookup failures on continuation turns with custom or unmapped
+		// models so provider-level tool capability flags still lower client tools.
+		if resolved, err := gatewayprovider.ResolveModelAttributes(ctx, provider, model, service, "openai_responses"); err == nil {
+			res = resolved.ForRequest(gatewayprovider.ModelRequestState(body))
+		}
+	}
+	return gatewayprovider.ConversionDialect(ctx, provider, res, protocolcore.ProtocolOpenAIResponses)
+}
+
+// buildWSHTTPBridgeSessionToolMap derives the session ToolMap stored for
+// subsequent WebSocket bridge turns. Non-nil clientToolMap values carry their
+// own LoweredTools; when all active tools are plain functions, raw tools[]
+// elements are captured losslessly via jsontext, and empty or null tools reset to nil.
+func buildWSHTTPBridgeSessionToolMap(body []byte, clientToolMap *convert.ToolMap) *convert.ToolMap {
+	if clientToolMap != nil {
+		return clientToolMap
+	}
+	elems := extractWSHTTPBridgeToolElements(body)
+	if len(elems) == 0 {
+		return nil
+	}
+	return &convert.ToolMap{LoweredTools: elems}
+}
+
+// extractWSHTTPBridgeToolElements extracts top-level tools[] elements from body
+// via jsontext without float64 re-encoding. Missing, null, empty, or malformed
+// tools fields return nil.
+func extractWSHTTPBridgeToolElements(body []byte) []jsontext.Value {
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return nil
+	}
+	for dec.PeekKind() != '}' {
+		kTok, kErr := dec.ReadToken()
+		if kErr != nil {
+			return nil
+		}
+		if kTok.String() != "tools" {
+			if dec.SkipValue() != nil {
+				return nil
+			}
+			continue
+		}
+		if dec.PeekKind() != '[' {
+			return nil
+		}
+		if _, aErr := dec.ReadToken(); aErr != nil {
+			return nil
+		}
+		var elems []jsontext.Value
+		for dec.PeekKind() != ']' {
+			val, vErr := dec.ReadValue()
+			if vErr != nil {
+				return nil
+			}
+			elems = append(elems, bytes.Clone(val))
+		}
+		return elems
+	}
+	return nil
 }

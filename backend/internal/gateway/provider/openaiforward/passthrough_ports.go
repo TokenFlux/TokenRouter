@@ -189,3 +189,19 @@ type NativeResponsesReplayPreparer interface {
 	// byte-for-byte unchanged.
 	PrepareNativeResponsesReplay(ctx context.Context, model string, body []byte) ([]byte, error)
 }
+
+// IRClientToolPassthroughPorts optionally upgrades a PassthroughPorts value to
+// lower API Key client tools through protocol/convert when UseIRConversion is
+// enabled while preserving the legacy bridge path when disabled.
+type IRClientToolPassthroughPorts interface {
+	// UseIRClientToolAdaptation reports whether UseIRConversion is enabled for
+	// this passthrough execution attempt.
+	UseIRClientToolAdaptation() bool
+	// NeedsClientToolAdaptationIR clears prior attempt IR tool state and reports
+	// whether body carries client tools or history unsupported by model's Dialect.
+	NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool
+	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools,
+	// stores the resulting ToolMap on request state, and presents local 400
+	// rejections on tool conflicts before returning the error.
+	AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error)
+}

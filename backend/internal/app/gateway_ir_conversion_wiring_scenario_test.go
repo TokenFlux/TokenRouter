@@ -94,6 +94,7 @@ func TestProductionGatewayProvidersKeepUseIRConversionDisabled(t *testing.T) {
 	responsesExec := provideOpenAIResponses(textExec, compatChoices, lineage, imagePolicy)
 	require.False(t, responsesExec.Text.UseIRConversion)
 	require.False(t, responsesExec.Output.Options.UseIRConversion)
+	require.False(t, responsesExec.Grok.UseIRConversion)
 
 	auxiliaryExec := provideOpenAIAuxiliary(textExec, nil, activity)
 	require.False(t, auxiliaryExec.Output.Options.UseIRConversion)
@@ -150,6 +151,10 @@ func TestProductionGatewayProvidersKeepUseIRConversionDisabled(t *testing.T) {
 	require.NotNil(t, labRouter.unified.Gemini.Runtime.ToolCalls)
 	require.Same(t, labRouter.unified.Gemini.Runtime.ToolCalls, labRouter.unified.Antigravity.Runtime.ToolCalls)
 	require.False(t, labRouter.unified.Antigravity.UseIRConversion())
+	require.False(t, labRouter.unified.OpenAI.Text.UseIRConversion)
+	require.False(t, labRouter.unified.OpenAI.Output.Options.UseIRConversion)
+	require.False(t, labRouter.unified.OpenAI.Grok.UseIRConversion)
+	require.False(t, labRouter.wsExecutor.UseIRConversion)
 
 	irLabRouter := newProtocolLabRouter(t, labOptions{
 		UseIRConversion: true,
@@ -162,6 +167,10 @@ func TestProductionGatewayProvidersKeepUseIRConversionDisabled(t *testing.T) {
 		}},
 	})
 	require.True(t, irLabRouter.unified.Antigravity.UseIRConversion())
+	require.True(t, irLabRouter.unified.OpenAI.Text.UseIRConversion)
+	require.True(t, irLabRouter.unified.OpenAI.Output.Options.UseIRConversion)
+	require.True(t, irLabRouter.unified.OpenAI.Grok.UseIRConversion)
+	require.True(t, irLabRouter.wsExecutor.UseIRConversion)
 	require.NotNil(t, irLabRouter.unified.Antigravity.Runtime.ToolCalls)
 	require.Same(t, irLabRouter.unified.Gemini.Runtime.ToolCalls, irLabRouter.unified.Antigravity.Runtime.ToolCalls)
 
