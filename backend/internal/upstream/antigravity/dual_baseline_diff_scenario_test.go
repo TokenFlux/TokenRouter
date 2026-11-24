@@ -127,11 +127,11 @@ var (
 		},
 		{
 			ID:                      dimSystemAndMCPXML,
-			Title:                   "systemInstruction framing, filterOpenCodePrompt, mcpXMLProtocol, SYSTEM_PROMPT_END, and billing header",
-			TransformClaudeBehavior: "Sets systemInstruction.role=\"user\", injects initialization disclaimer after identity, truncates \"You are an interactive CLI tool\" via filterOpenCodePrompt, appends mcpXMLProtocol when mcp__* tools exist, appends \"--- [SYSTEM_PROMPT_END] ---\", and keeps x-anthropic-billing-header.",
-			NativeGeminiBehavior:    "Omits systemInstruction.role, prepends antigravityIdentity via InjectIdentityPatchToGeminiRequest before newline-joined system text, keeps x-anthropic-billing-header on Messages, and omits disclaimer, filterOpenCodePrompt, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
-			NewIRBehavior:           "Omits systemInstruction.role, prepends antigravityIdentity once via InjectIdentityPatchToGeminiRequest, strips x-anthropic-billing-header, keeps discrete system and relocated system/developer parts verbatim without CLI prompt truncation, and omits disclaimer, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
-			DecisionQuestion:        "Choose minimal InjectIdentityPatchToGeminiRequest framing (current New IR / NativeGemini) vs restoring mcpXMLProtocol, disclaimer, SYSTEM_PROMPT_END, or filterOpenCodePrompt from TransformClaudeToGemini.",
+			Title:                   "systemInstruction framing, custom IdentityPatchPrompt, filterOpenCodePrompt, mcpXMLProtocol, SYSTEM_PROMPT_END, and billing header",
+			TransformClaudeBehavior: "Sets systemInstruction.role=\"user\", honors custom IdentityPatch prompt (or built-in default), injects initialization disclaimer after identity, truncates \"You are an interactive CLI tool\" via filterOpenCodePrompt, appends mcpXMLProtocol when mcp__* tools exist, appends \"--- [SYSTEM_PROMPT_END] ---\", and keeps x-anthropic-billing-header.",
+			NativeGeminiBehavior:    "Omits systemInstruction.role, hardcodes built-in antigravityIdentity via InjectIdentityPatchToGeminiRequest (ignoring admin identity_patch_prompt) before newline-joined system text, keeps x-anthropic-billing-header on Messages, and omits disclaimer, filterOpenCodePrompt, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
+			NewIRBehavior:           "Omits systemInstruction.role, prepends custom identity_patch_prompt (or built-in antigravityIdentity) once via InjectIdentityPatchToGeminiRequestWithPrompt, strips x-anthropic-billing-header, keeps discrete system and relocated system/developer parts verbatim without CLI prompt truncation, and omits disclaimer, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
+			DecisionQuestion:        "Choose minimal InjectIdentityPatchToGeminiRequestWithPrompt framing honoring custom identity_patch_prompt (current New IR) vs restoring mcpXMLProtocol, disclaimer, SYSTEM_PROMPT_END, role=\"user\", or filterOpenCodePrompt from TransformClaudeToGemini.",
 		},
 		{
 			ID:                      dimSessionAndRequestType,
@@ -143,19 +143,19 @@ var (
 		},
 		{
 			ID:                      dimThinkingAndSignatures,
-			Title:                   "Historical thinking replay, trc1 carriers, unsigned downgrade, and skip_thought_signature_validator",
+			Title:                   "Historical thinking replay, trc1 carriers, unsigned downgrade (with thinkingConfig suppression), and skip_thought_signature_validator",
 			TransformClaudeBehavior: "Emits bare client signatures verbatim, downgrades unsigned thinking to text + clears thinkingConfig on claude-*, injects skip_thought_signature_validator on unsigned thinking + trailing \"Thinking...\" prefill on gemini-*, drops redacted_thinking, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
-			NativeGeminiBehavior:    "Drops all historical thinking blocks, writes skip_thought_signature_validator on every unsigned parallel functionCall on gemini-*, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
+			NativeGeminiBehavior:    "Drops all historical thinking blocks while retaining request thinkingConfig, writes skip_thought_signature_validator on every unsigned parallel functionCall on gemini-*, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
 			NewIRBehavior:           "Unpacks matching-scheme trc1 carriers (dropping bare/foreign tokens), downgrades unsigned thinking to text + clears thinkingConfig on claude-*, omits unsigned thinking on gemini-* without <thinking> tags, and writes skip_thought_signature_validator only on step-first or unknown-unsigned gemini-* calls while keeping CallMemory known-unsigned siblings clean.",
-			DecisionQuestion:        "Confirm New IR carrier + CallMemory signature rules across claude-* and gemini-*.",
+			DecisionQuestion:        "Confirm New IR carrier + CallMemory signature rules and claude-* unsigned-thinking thinkingConfig suppression across claude-* and gemini-*.",
 		},
 		{
 			ID:                      dimHostedTools,
-			Title:                   "Hosted web_search and code_execution tool declaration shapes",
-			TransformClaudeBehavior: "Emits googleSearch.enhancedContent.imageSearch.maxResultCount=5 for type=\"web_search*\" and name=\"web_search\", plus codeExecution={}.",
-			NativeGeminiBehavior:    "Emits googleSearch={} only for type=\"web_search*\", leaving name=\"web_search\" as a function declaration and dropping code_execution.",
-			NewIRBehavior:           "Emits googleSearch={} for both hosted web_search and legacy name=\"web_search\", plus codeExecution={} for code_execution.",
-			DecisionQuestion:        "Choose googleSearch={} vs googleSearch.enhancedContent.imageSearch.maxResultCount=5 on Antigravity.",
+			Title:                   "Hosted web_search, legacy search functions, code_execution, and versioned code_execution_20250522 shapes",
+			TransformClaudeBehavior: "Emits googleSearch.enhancedContent.imageSearch.maxResultCount=5 for type=\"web_search*\" and legacy search names, emits codeExecution={} for exact type=\"code_execution\", and misclassifies versioned type=\"code_execution_20250522\" as an empty-schema client functionDeclaration.",
+			NativeGeminiBehavior:    "Emits googleSearch={} only for type=\"web_search*\", leaving legacy search names and versioned type=\"code_execution_20250522\" as client functionDeclarations and dropping exact type=\"code_execution\".",
+			NewIRBehavior:           "Emits googleSearch={} for both hosted web_search* and legacy search function names, emits codeExecution={} for exact type=\"code_execution\", and drops versioned Anthropic type=\"code_execution_20250522\" with LossHostedToolDropped rather than emitting a bogus client functionDeclaration.",
+			DecisionQuestion:        "Choose googleSearch={} vs maxResultCount=5, and choose whether versioned Anthropic type=\"code_execution_*\" should also promote to codeExecution={} or drop as unsupported hosted tool.",
 		},
 		{
 			ID:                      dimToolSchemaAndLowering,
@@ -167,11 +167,11 @@ var (
 		},
 		{
 			ID:                      dimGenerationConfig,
-			Title:                   "generationConfig stopSequences, default maxOutputTokens, disabled thinkingConfig, and structured output",
-			TransformClaudeBehavior: "Hardcodes DefaultStopSequences ([\"<|user|>\",\"<|endoftext|>\",\"<|end_of_turn|>\",\"\\n\\nHuman:\"]) ignoring client stop_sequences (unless OmitStopSequences), defaults maxOutputTokens=64000 when unset, omits thinkingConfig when disabled, and drops structured output.",
-			NativeGeminiBehavior:    "Forwards client stop_sequences (losing Chat stop across intermediate bridges), inherits maxOutputTokens=8192 from OpenAI->Anthropic intermediate defaults when unset, and drops structured output.",
-			NewIRBehavior:           "Forwards client stop/stop_sequences only when supplied (unless OmitStopSequences), omits maxOutputTokens when unset by client, emits includeThoughts=false with thinkingBudget=0 on explicit disabled toggle models, and preserves responseMimeType/responseSchema/responseJsonSchema.",
-			DecisionQuestion:        "Choose client-driven stopSequences and omitted-when-unset maxOutputTokens (New IR) vs hardcoded DefaultStopSequences / 64000 default.",
+			Title:                   "generationConfig stopSequences, maxOutputTokens defaults and budget-padding bumps, disabled thinkingConfig, and structured output",
+			TransformClaudeBehavior: "Hardcodes DefaultStopSequences ([\"<|user|>\",\"<|endoftext|>\",\"<|end_of_turn|>\",\"\\n\\nHuman:\"]) ignoring client stop_sequences (unless OmitStopSequences), defaults unset maxOutputTokens=64000, raises explicit maxOutputTokens to thinkingBudget+1000 (after OpenAI->Anthropic +4096 bump on OpenAI routes), omits thinkingConfig when disabled, and drops structured output.",
+			NativeGeminiBehavior:    "Forwards client stop_sequences (losing Chat stop across intermediate bridges), inherits maxOutputTokens=8192 from OpenAI->Anthropic defaults when unset, does not raise explicit maxOutputTokens above thinkingBudget+1000 in applyGeminiModelParameters, and drops structured output.",
+			NewIRBehavior:           "Forwards client stop/stop_sequences only when supplied (unless OmitStopSequences), omits maxOutputTokens when unset, raises explicit positive maxOutputTokens to thinkingBudget+1000 capped by OutputLimit without intermediate +4096 inflation, emits includeThoughts=false with thinkingBudget=0 on explicit disabled toggle models, and preserves responseMimeType/responseSchema/responseJsonSchema.",
+			DecisionQuestion:        "Choose client-driven stopSequences, omitted-when-unset maxOutputTokens, and direct +1000 budget padding (New IR) vs hardcoded DefaultStopSequences / 64000 default.",
 		},
 		{
 			ID:                      dimMultimodalAndTurns,
@@ -207,14 +207,15 @@ type dualBaselineRouteGroup struct {
 }
 
 // dualBaselineInputFixture bundles one wire, client-corpus, or targeted probe
-// request payload with optional pre-seeded tool-call replay state.
+// request payload with optional pre-seeded tool-call replay state and admin prompt.
 type dualBaselineInputFixture struct {
-	Name        string                      // deterministic fixture identifier
-	Category    string                      // "wire", "corpus_client", or "probe"
-	Protocol    protocol.ProtocolID         // client protocol of Body
-	TargetModel string                      // optional model override for model-specific probes
-	Body        []byte                      // raw client request JSON
-	SeededCalls map[string]seededToolReplay // optional CallMemory / LookupToolCall bindings
+	Name                 string                      // deterministic fixture identifier
+	Category             string                      // "wire", "corpus_client", or "probe"
+	Protocol             protocol.ProtocolID         // client protocol of Body
+	TargetModel          string                      // optional model override for model-specific probes
+	CustomIdentityPrompt string                      // optional admin identity_patch_prompt override
+	Body                 []byte                      // raw client request JSON
+	SeededCalls          map[string]seededToolReplay // optional CallMemory / LookupToolCall bindings
 }
 
 // seededToolReplay describes one prior upstream tool call stored in CallMemory
@@ -306,7 +307,8 @@ func (m *memCallStore) Remember(clientCallID string, binding convert.CallBinding
 	m.entries[clientCallID] = binding
 }
 
-// Recall returns any stored CallBinding for clientCallID and reports whether it existed.
+// Recall returns any stored CallBinding for clientCallID and reports whether it
+// existed. Nil memCallStore receivers safely return a zero binding and false.
 func (m *memCallStore) Recall(clientCallID string) (convert.CallBinding, bool) {
 	if m == nil {
 		return convert.CallBinding{}, false
@@ -402,8 +404,14 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 				targetModel = fx.TargetModel
 			}
 
-			gotIR, irErr := runNewIRAntigravityRequest(fx.Body, grp.ClientProtocol, targetModel, fx.SeededCalls)
-			wantA, errA := runBaselineTransformClaude(fx.Body, grp.ClientProtocol, targetModel)
+			gotIR, rawGemini, irLosses, irErr := runNewIRAntigravityRequest(
+				fx.Body,
+				grp.ClientProtocol,
+				targetModel,
+				fx.CustomIdentityPrompt,
+				fx.SeededCalls,
+			)
+			wantA, errA := runBaselineTransformClaude(fx.Body, grp.ClientProtocol, targetModel, fx.CustomIdentityPrompt)
 			wantB, errB := runBaselineNativeGemini(fx.Body, grp.ClientProtocol, targetModel, fx.SeededCalls)
 
 			if irErr != nil || errA != nil || errB != nil {
@@ -424,13 +432,16 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 				}
 			}
 
-			// Verify New IR inner Gemini payload satisfies strict request validation.
+			// Verify Laws Q3 and Q4 on every fixture (including all probe/* inputs
+			// and post-processed v1internal inner Gemini payloads).
 			if irErr == nil {
 				innerIR := extractInnerRequestBytes(t, gotIR)
 				violations := testkit.ValidateGeminiRequest(innerIR, testkit.RequestValidationOptions{
 					DialectRules: validatorDialectRules(targetModel),
 				})
 				require.Empty(t, violations, "New IR output violated strict Gemini validator on %s (%s): %v", grp.ID, fx.Name, violations)
+
+				verifyAntigravityLawQ4AndPostProcess(t, grp, fx, rawGemini, innerIR, irLosses)
 			}
 
 			touchedDimsInFixture := make(map[string]bool)
@@ -449,7 +460,7 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 				wantDocA := mustDecodeMap(t, wantA)
 				gotDoc := mustDecodeMap(t, gotIR)
 				for _, item := range diffsA {
-					dimID, ok := classifyDualBaselineDiffItem(fx.Name, fx.Body, wantDocA, gotDoc, item)
+					dimID, ok := classifyDualBaselineDiffItem(grp, fx, wantDocA, gotDoc, item)
 					if !ok {
 						summary.UnclassifiedDiffItems++
 						t.Fatalf(
@@ -478,7 +489,7 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 				wantDocB := mustDecodeMap(t, wantB)
 				gotDoc := mustDecodeMap(t, gotIR)
 				for _, item := range diffsB {
-					dimID, ok := classifyDualBaselineDiffItem(fx.Name, fx.Body, wantDocB, gotDoc, item)
+					dimID, ok := classifyDualBaselineDiffItem(grp, fx, wantDocB, gotDoc, item)
 					if !ok {
 						summary.UnclassifiedDiffItems++
 						t.Fatalf(
@@ -726,7 +737,16 @@ func buildAntigravityProbeFixtures(t *testing.T) []dualBaselineInputFixture {
 			Body:     buildProbeWebSearchAndCodeExecBody(src),
 		})
 
-		// 5. Opus 4.6 adaptive thinking (claude-* specific) and Gemini 3.1 Pro High reasoning (gemini-* specific).
+		// 5. Administrator custom identity_patch_prompt setting across all protocols.
+		probes = append(probes, dualBaselineInputFixture{
+			Name:                 "probe/" + string(src) + "/custom_identity_patch_prompt",
+			Category:             "probe",
+			Protocol:             src,
+			CustomIdentityPrompt: "Custom operator Antigravity identity prompt.",
+			Body:                 buildProbeCustomIdentityPromptBody(src),
+		})
+
+		// 6. Opus 4.6 adaptive thinking (claude-* specific) and Gemini 3.1 Pro High reasoning (gemini-* specific).
 		probes = append(probes, dualBaselineInputFixture{
 			Name:        "probe/" + string(src) + "/opus_4_6_adaptive_budget",
 			Category:    "probe",
@@ -931,7 +951,9 @@ func buildProbeCallMemoryAndResultsBody(src protocol.ProtocolID, claudeSig, gemi
 }
 
 // buildProbeWebSearchAndCodeExecBody builds a probe combining regular function
-// declarations with hosted web_search, legacy function web_search, and code_execution.
+// declarations with hosted web_search, legacy function web_search, unversioned
+// code_execution across all three protocols, and Anthropic's versioned
+// code_execution_20250522 on Messages.
 func buildProbeWebSearchAndCodeExecBody(src protocol.ProtocolID) []byte {
 	switch src {
 	case protocol.ProtocolAnthropicMessages:
@@ -940,7 +962,9 @@ func buildProbeWebSearchAndCodeExecBody(src protocol.ProtocolID) []byte {
 			"max_tokens":256,
 			"tools":[
 				{"name":"local_calc","description":"Calc","input_schema":{"type":"object","properties":{"x":{"type":"number"}}}},
+				{"name":"web_search","description":"Legacy web search","input_schema":{"type":"object","properties":{"query":{"type":"string"}}}},
 				{"type":"web_search_20250305","name":"web_search"},
+				{"type":"code_execution"},
 				{"type":"code_execution_20250522","name":"code_execution"}
 			],
 			"messages":[{"role":"user","content":"Search and compute"}]
@@ -950,7 +974,9 @@ func buildProbeWebSearchAndCodeExecBody(src protocol.ProtocolID) []byte {
 			"model":"claude-sonnet-4-5",
 			"tools":[
 				{"type":"function","name":"local_calc","description":"Calc","parameters":{"type":"object","properties":{"x":{"type":"number"}}}},
-				{"type":"web_search"}
+				{"type":"function","name":"web_search","description":"Legacy web search","parameters":{"type":"object","properties":{"query":{"type":"string"}}}},
+				{"type":"web_search"},
+				{"type":"code_execution"}
 			],
 			"input":"Search and compute"
 		}`)
@@ -960,9 +986,39 @@ func buildProbeWebSearchAndCodeExecBody(src protocol.ProtocolID) []byte {
 			"tools":[
 				{"type":"function","function":{"name":"local_calc","description":"Calc","parameters":{"type":"object","properties":{"x":{"type":"number"}}}}},
 				{"type":"function","function":{"name":"web_search","description":"Legacy web search","parameters":{"type":"object","properties":{"query":{"type":"string"}}}}},
+				{"type":"web_search"},
 				{"type":"code_execution"}
 			],
 			"messages":[{"role":"user","content":"Search and compute"}]
+		}`)
+	}
+}
+
+// buildProbeCustomIdentityPromptBody builds a request with a standard client
+// system prompt so custom identity_patch_prompt handling can be compared across
+// New IR, TransformClaudeToGeminiWithOptions, and NativeConvertClaudeMessagesToGeminiGenerateContent.
+func buildProbeCustomIdentityPromptBody(src protocol.ProtocolID) []byte {
+	switch src {
+	case protocol.ProtocolAnthropicMessages:
+		return []byte(`{
+			"model":"claude-sonnet-4-5",
+			"max_tokens":256,
+			"system":"Follow repository coding rules.",
+			"messages":[{"role":"user","content":"Ping"}]
+		}`)
+	case protocol.ProtocolOpenAIResponses:
+		return []byte(`{
+			"model":"claude-sonnet-4-5",
+			"instructions":"Follow repository coding rules.",
+			"input":"Ping"
+		}`)
+	default:
+		return []byte(`{
+			"model":"claude-sonnet-4-5",
+			"messages":[
+				{"role":"system","content":"Follow repository coding rules."},
+				{"role":"user","content":"Ping"}
+			]
 		}`)
 	}
 }
@@ -1002,15 +1058,18 @@ func buildProbeReasoningModelBody(src protocol.ProtocolID, model string) []byte 
 }
 
 // runNewIRAntigravityRequest executes the Stage 4 Step 2 merged request
-// pipeline: convert.NewExchange with Antigravity Dialect and CallMemory,
-// followed by InjectIdentityPatchToGeminiRequest, CleanGeminiRequest, and
-// WrapV1InternalRequest.
+// pipeline through convert.NewExchange, InjectIdentityPatchToGeminiRequestWithPrompt,
+// CleanGeminiRequest, and WrapV1InternalRequest. Non-empty seeded entries
+// populate scoped CallMemory bindings for matching replay schemes, and the raw
+// pre-postprocess GenerateContent bytes plus IR losses are returned alongside
+// the wrapped v1internal payload for Law Q4 essence verification.
 func runNewIRAntigravityRequest(
 	body []byte,
 	source protocol.ProtocolID,
 	mappedModel string,
+	customIdentityPrompt string,
 	seeded map[string]seededToolReplay,
-) ([]byte, error) {
+) ([]byte, []byte, []ir.Loss, error) {
 	dialect := buildAntigravityTestDialect(body, source, mappedModel)
 	var mem convert.CallMemory
 	if len(seeded) > 0 {
@@ -1044,30 +1103,158 @@ func runNewIRAntigravityRequest(
 		Calls:       mem,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	rawGemini, err := ex.UpstreamRequest()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	patched, err := antigravity.InjectIdentityPatchToGeminiRequest(rawGemini)
+	patched, err := antigravity.InjectIdentityPatchToGeminiRequestWithPrompt(rawGemini, customIdentityPrompt)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	// Match prepareAntigravityWireBody and legacy antigravity_openai.go: retain
+	// patched bytes when CleanGeminiRequest fails because CleanAntigravitySchema
+	// already cleaned tool declarations during IR encoding.
 	if cleaned, cleanErr := antigravity.CleanGeminiRequest(patched); cleanErr == nil {
 		patched = cleaned
 	}
-	return antigravity.WrapV1InternalRequest(testAntigravityProjectID, mappedModel, patched)
+	wrapped, err := antigravity.WrapV1InternalRequest(testAntigravityProjectID, mappedModel, patched)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return wrapped, rawGemini, ex.Losses(), nil
+}
+
+// verifyAntigravityLawQ4AndPostProcess enforces Law Q4 (testkit.VerifyEssence)
+// on the raw GenerateContent output of convert.NewExchange across all wire,
+// client-corpus, and probe fixtures. It then decodes the post-processed
+// v1internal inner payload to confirm identity injection and CleanGeminiRequest
+// preserve conversation, tool, choice, and output essences.
+func verifyAntigravityLawQ4AndPostProcess(
+	t *testing.T,
+	grp dualBaselineRouteGroup,
+	fx dualBaselineInputFixture,
+	rawGemini []byte,
+	innerIR []byte,
+	irLosses []ir.Loss,
+) {
+	t.Helper()
+	srcProto := grp.ClientProtocol
+	isCursorInputChat := grp.ClientProtocol == protocol.ProtocolOpenAIChatCompletions &&
+		hasTopLevelInputWithoutMessages(fx.Body)
+	if isCursorInputChat {
+		srcProto = protocol.ProtocolOpenAIResponses
+	}
+	srcIR, err := convert.DecodeRequest(srcProto, fx.Body)
+	require.NoError(t, err, "DecodeRequest(%s) on %s/%s", srcProto, grp.ID, fx.Name)
+	if isCursorInputChat && bytes.Contains(fx.Body, []byte(`"include_usage"`)) {
+		// Mirror decodeExchangeClientRequest: Chat stream_options.include_usage
+		// is unmodeled on Responses wire input and therefore stripped from Extra
+		// before convert.NewExchange runs.
+		srcIR.Extra = ir.Extra{}
+	}
+
+	if len(fx.SeededCalls) > 0 {
+		activeScheme := ir.SchemeGemini
+		if grp.ModelFamily == "claude-*" {
+			activeScheme = ir.SchemeAntigravityClaude
+		}
+		for mi := range srcIR.Messages {
+			for pi := range srcIR.Messages[mi].Parts {
+				call := srcIR.Messages[mi].Parts[pi].Call
+				if call == nil {
+					continue
+				}
+				if entry, ok := fx.SeededCalls[call.CallID]; ok && entry.Signature != "" && entry.Scheme == activeScheme {
+					call.Token = &ir.ReplayToken{Scheme: entry.Scheme, Data: entry.Signature}
+				}
+			}
+		}
+	}
+
+	dstIR, err := convert.DecodeRequest(protocol.ProtocolGeminiGenerateContent, rawGemini)
+	require.NoError(t, err, "DecodeRequest(gemini) raw output on %s/%s", grp.ID, fx.Name)
+	dstEssence := ir.Essence(dstIR)
+	q4Diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), dstEssence, irLosses)
+	require.NoError(t, err, "Law Q4 VerifyEssence error on %s/%s, losses=%v", grp.ID, fx.Name, irLosses)
+	require.Empty(
+		t,
+		q4Diffs,
+		"Law Q4 Essence mismatch on %s/%s:\n%s\nlosses=%v",
+		grp.ID, fx.Name, testkit.FormatJSONDiff(q4Diffs), irLosses,
+	)
+
+	postIR, err := convert.DecodeRequest(protocol.ProtocolGeminiGenerateContent, innerIR)
+	require.NoError(t, err, "DecodeRequest(gemini) post-processed inner request on %s/%s", grp.ID, fx.Name)
+
+	expectedIdentity := strings.TrimSpace(fx.CustomIdentityPrompt)
+	if expectedIdentity == "" {
+		expectedIdentity = antigravity.GetDefaultIdentityPatch()
+	}
+	alreadyMarked := false
+	for _, sp := range dstEssence.System {
+		if strings.Contains(sp.Text, "You are Antigravity") {
+			alreadyMarked = true
+			break
+		}
+	}
+	if !alreadyMarked {
+		require.NotEmpty(t, postIR.System, "expected injected identity part in post-processed request on %s/%s", grp.ID, fx.Name)
+		require.Equal(t, ir.PartText, postIR.System[0].Kind, "expected text identity part on %s/%s", grp.ID, fx.Name)
+		require.Equal(t, expectedIdentity, postIR.System[0].Text, "unexpected injected identity text on %s/%s", grp.ID, fx.Name)
+		postIR.System = postIR.System[1:]
+	}
+	if !strings.Contains(fx.Name, "large_int64") {
+		// WrapV1InternalRequest unmarshals through legacy encoding/json interface{},
+		// which rounds >53-bit integers on large_int64.json and alphabetizes JSON
+		// object keys inside direct-object functionResponse.response payloads; all
+		// other post-processed fields must satisfy Law Q4 VerifyEssence with zero diffs.
+		postDiffs, postErr := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(postIR), irLosses)
+		require.NoError(t, postErr, "post-process Law Q4 VerifyEssence error on %s/%s", grp.ID, fx.Name)
+		filteredPostDiffs := postDiffs[:0]
+		for _, d := range postDiffs {
+			if d.Kind == testkit.DiffChanged &&
+				strings.Contains(d.Path, ".result.content[") &&
+				strings.HasSuffix(d.Path, ".text") &&
+				semanticallyEqualJSONEncodedStrings(d.Want, d.Got) {
+				continue
+			}
+			filteredPostDiffs = append(filteredPostDiffs, d)
+		}
+		require.Empty(
+			t,
+			filteredPostDiffs,
+			"post-process Law Q4 Essence mismatch on %s/%s:\n%s",
+			grp.ID, fx.Name, testkit.FormatJSONDiff(filteredPostDiffs),
+		)
+	}
+}
+
+// semanticallyEqualJSONEncodedStrings reports whether wantLit and gotLit are
+// JSON string literals whose unquoted contents are semantically identical JSON objects.
+func semanticallyEqualJSONEncodedStrings(wantLit, gotLit string) bool {
+	var wStr, gStr string
+	if json.Unmarshal([]byte(wantLit), &wStr) != nil || json.Unmarshal([]byte(gotLit), &gStr) != nil {
+		return false
+	}
+	if !strings.HasPrefix(strings.TrimSpace(wStr), "{") || !strings.HasPrefix(strings.TrimSpace(gStr), "{") {
+		return false
+	}
+	innerDiffs, err := testkit.JSONDiff([]byte(wStr), []byte(gStr))
+	return err == nil && len(innerDiffs) == 0
 }
 
 // runBaselineTransformClaude executes Legacy Baseline A
 // (antigravity.TransformClaudeToGeminiWithOptions), chaining OpenAI Chat or
 // Responses through the legacy bridge onto AnthropicRequest first just as
-// googleforward/antigravity_openai.go and antigravity_messages.go do.
+// googleforward/antigravity_openai.go and antigravity_messages.go do. Custom
+// administrator identity prompts are forwarded via TransformOptions.IdentityPatch.
 func runBaselineTransformClaude(
 	body []byte,
 	source protocol.ProtocolID,
 	mappedModel string,
+	customIdentityPrompt string,
 ) ([]byte, error) {
 	claudeBytes, controlsBytes, err := legacyBridgeToClaudeBytes(body, source)
 	if err != nil {
@@ -1087,6 +1274,7 @@ func runBaselineTransformClaude(
 	opts.Thinking = thinking
 	opts.ThinkingResolved = true
 	opts.EnableIdentityPatch = true
+	opts.IdentityPatch = customIdentityPrompt
 	return antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, testAntigravityProjectID, mappedModel, opts)
 }
 
@@ -1094,7 +1282,9 @@ func runBaselineTransformClaude(
 // (bridge.NativeConvertClaudeMessagesToGeminiGenerateContent + Antigravity Gemini
 // post-processing: EnableMixedGeminiToolInvocations, signature placeholder on
 // gemini-*, InjectIdentityPatchToGeminiRequest, CleanGeminiRequest, model
-// parameters/thinkingConfig, and WrapV1InternalRequest).
+// parameters/thinkingConfig, and WrapV1InternalRequest). Legacy antigravity_openai.go
+// calls InjectIdentityPatchToGeminiRequest directly and therefore ignores custom
+// administrator identity_patch_prompt settings.
 func runBaselineNativeGemini(
 	body []byte,
 	source protocol.ProtocolID,
@@ -1145,6 +1335,9 @@ func runBaselineNativeGemini(
 	if err != nil {
 		return nil, err
 	}
+	// Mirror legacy antigravity_openai.go forwardGeminiRequest: keep the
+	// uncleaned payload when CleanGeminiRequest fails so Baseline B reflects
+	// exact legacy production error-tolerance behavior.
 	if cleaned, cleanErr := antigravity.CleanGeminiRequest(gemBytes); cleanErr == nil {
 		gemBytes = cleaned
 	}
@@ -1158,7 +1351,8 @@ func runBaselineNativeGemini(
 
 // legacyBridgeToClaudeBytes mirrors legacy googleforward entry conversion from
 // Messages, Responses, or Chat into serialized Anthropic Claude JSON alongside
-// the original client control bytes.
+// the original client control bytes. Messages requests return body unchanged
+// for both outputs, while OpenAI protocols run the legacy bridge adapters first.
 func legacyBridgeToClaudeBytes(body []byte, source protocol.ProtocolID) ([]byte, []byte, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
@@ -1200,7 +1394,9 @@ func legacyBridgeToClaudeBytes(body []byte, source protocol.ProtocolID) ([]byte,
 }
 
 // adaptLegacyResponsesClientTools mirrors gateway/forward's
-// AdaptResponsesClientToolsForAnthropic using bridge.AdaptResponsesClientTools.
+// AdaptResponsesClientToolsForAnthropic by lifting additional_tools items and
+// running bridge.AdaptResponsesClientTools. Unchanged payloads return body
+// verbatim without re-marshaling.
 func adaptLegacyResponsesClientTools(body []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
@@ -1224,6 +1420,7 @@ func adaptLegacyResponsesClientTools(body []byte) ([]byte, error) {
 
 // liftLegacyAdditionalTools lifts input[] items of type "additional_tools" into
 // top-level tools[] in place, matching gateway/provider ingress normalization.
+// Payloads without an input array return false and nil without mutating reqMap.
 func liftLegacyAdditionalTools(reqMap map[string]any) (bool, error) {
 	input, ok := reqMap["input"].([]any)
 	if !ok {
@@ -1253,7 +1450,9 @@ func liftLegacyAdditionalTools(reqMap map[string]any) (bool, error) {
 }
 
 // applyLegacyAntigravityGeminiParams mirrors googleforward/model_attributes.go's
-// applyGeminiModelParameters for Baseline B.
+// applyGeminiModelParameters for Baseline B by injecting resolved thinkingConfig
+// and enforcing temperature, topP, and output-limit caps. Requests whose
+// thinking controls violate model capabilities return that validation error.
 func applyLegacyAntigravityGeminiParams(
 	gemBody []byte,
 	controls []byte,
@@ -1337,7 +1536,9 @@ func resolveLegacyGeminiThinking(
 }
 
 // buildAntigravityTestDialect constructs the exact convert.Dialect produced by
-// gatewayprovider.ConversionDialect for Antigravity targets.
+// gatewayprovider.ConversionDialect for Antigravity targets. Claude models bind
+// SchemeAntigravityClaude with ForceBudget=true and a 64000 output cap, while
+// Gemini models bind SchemeGemini with DummyThoughtSignature.
 func buildAntigravityTestDialect(
 	body []byte,
 	source protocol.ProtocolID,
@@ -1395,8 +1596,9 @@ func buildAntigravityTestDialect(
 	}
 }
 
-// extractSimpleRequestState reads thinking/effort state from raw client bytes
-// so conditional modelrules match gatewayprovider.ModelRequestState.
+// extractSimpleRequestState reads thinking and effort state from raw client
+// bytes so conditional modelrules match gatewayprovider.ModelRequestState.
+// Malformed JSON inputs return a zero RequestState value.
 func extractSimpleRequestState(body []byte) modelrules.RequestState {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -1429,67 +1631,468 @@ func extractSimpleRequestState(body []byte) modelrules.RequestState {
 }
 
 // classifyDualBaselineDiffItem maps one semantic JSONDiffItem onto its exact
-// Stage 4 Step 2 dimension ID without any catch-all fallback. Returning false
-// fails the test immediately so no unrecognized divergence can slip past review.
+// Stage 4 Step 2 dimension ID using leaf-path and payload-value predicates
+// without subtree wildcards, filename-substring matching, or catch-all fallbacks.
+// Returning false fails the test immediately so no unrecognized divergence can
+// slip past review.
 func classifyDualBaselineDiffItem(
-	fixtureName string,
+	grp dualBaselineRouteGroup,
+	fx dualBaselineInputFixture,
+	wantDoc, gotDoc map[string]any,
+	item testkit.JSONDiffItem,
+) (string, bool) {
+	p := item.Path
+
+	// 1. Outer envelope requestType ("web_search" -> "agent") and request.sessionId removal.
+	if p == "$.requestType" {
+		if item.Kind == testkit.DiffChanged && item.Want == `"web_search"` && item.Got == `"agent"` {
+			return dimSessionAndRequestType, true
+		}
+		return "", false
+	}
+	if p == "$.request.sessionId" {
+		if item.Kind == testkit.DiffRemoved && item.Want != "" && item.Got == "" {
+			return dimSessionAndRequestType, true
+		}
+		return "", false
+	}
+
+	// 2. Exact leaf paths and value predicates under request.toolConfig.
+	if p == "$.request.toolConfig" || strings.HasPrefix(p, "$.request.toolConfig.") {
+		return classifyToolConfigDiffItem(item)
+	}
+
+	// 3. Exact leaf paths and value predicates under request.systemInstruction.
+	if p == "$.request.systemInstruction" || strings.HasPrefix(p, "$.request.systemInstruction.") {
+		return classifySystemInstructionDiffItem(fx, wantDoc, gotDoc, item)
+	}
+
+	// 4. Exact leaf paths and value predicates under request.generationConfig
+	// (separating AG6 claude-* unsigned-thinking thinkingConfig suppression from AG9).
+	if p == "$.request.generationConfig" || strings.HasPrefix(p, "$.request.generationConfig.") {
+		return classifyGenerationConfigDiffItem(grp, fx.Body, item)
+	}
+
+	// 5. Exact leaf paths and value predicates under request.tools (separating AG7 from AG8 without catch-all).
+	if p == "$.request.tools" || strings.HasPrefix(p, "$.request.tools[") {
+		return classifyToolsDiffItem(fx.Body, wantDoc, gotDoc, item)
+	}
+
+	// 6. Cursor /v1/chat/completions lacking messages with top-level input (Baseline A emits contents: null).
+	if p == "$.request.contents" {
+		if hasTopLevelInputWithoutMessages(fx.Body) &&
+			(item.Kind == testkit.DiffTypeMismatch || item.Kind == testkit.DiffChanged) &&
+			item.Want == "null" &&
+			strings.HasPrefix(item.Got, "[") {
+			return dimMultimodalAndTurns, true
+		}
+		return "", false
+	}
+	if strings.HasPrefix(p, "$.request.contents[") {
+		return classifyContentsDiffItem(fx.Body, wantDoc, gotDoc, item)
+	}
+
+	return "", false
+}
+
+// classifyToolConfigDiffItem validates exact leaf paths and mode/flag values
+// under $.request.toolConfig for AG3. Unrecognized subpaths or unexpected mode
+// values return false so they fail the test.
+func classifyToolConfigDiffItem(item testkit.JSONDiffItem) (string, bool) {
+	switch item.Path {
+	case "$.request.toolConfig":
+		if item.Kind == testkit.DiffRemoved && strings.Contains(item.Want, `"VALIDATED"`) {
+			return dimToolConfig, true
+		}
+		if item.Kind == testkit.DiffAdded &&
+			(strings.Contains(item.Got, `"mode":"AUTO"`) ||
+				strings.Contains(item.Got, `"mode":"ANY"`) ||
+				strings.Contains(item.Got, `"mode":"NONE"`) ||
+				strings.Contains(item.Got, `"includeServerSideToolInvocations":true`)) {
+			return dimToolConfig, true
+		}
+	case "$.request.toolConfig.functionCallingConfig":
+		if item.Kind == testkit.DiffRemoved && strings.Contains(item.Want, `"VALIDATED"`) {
+			return dimToolConfig, true
+		}
+		if item.Kind == testkit.DiffAdded &&
+			(strings.Contains(item.Got, `"mode":"AUTO"`) ||
+				strings.Contains(item.Got, `"mode":"ANY"`) ||
+				strings.Contains(item.Got, `"mode":"NONE"`)) {
+			return dimToolConfig, true
+		}
+	case "$.request.toolConfig.functionCallingConfig.mode":
+		if item.Kind == testkit.DiffChanged &&
+			item.Want == `"VALIDATED"` &&
+			(item.Got == `"AUTO"` || item.Got == `"ANY"` || item.Got == `"NONE"`) {
+			return dimToolConfig, true
+		}
+	case "$.request.toolConfig.functionCallingConfig.allowedFunctionNames":
+		if item.Kind == testkit.DiffAdded && strings.HasPrefix(item.Got, "[") {
+			return dimToolConfig, true
+		}
+	case "$.request.toolConfig.includeServerSideToolInvocations":
+		if (item.Kind == testkit.DiffAdded && item.Got == "true") ||
+			(item.Kind == testkit.DiffRemoved && item.Want == "true") {
+			return dimToolConfig, true
+		}
+	}
+	return "", false
+}
+
+// classifySystemInstructionDiffItem validates exact leaf paths and text
+// payloads under $.request.systemInstruction for AG4. Unrecognized keys or
+// system parts absent from both identity prompts and client text return false.
+func classifySystemInstructionDiffItem(
+	fx dualBaselineInputFixture,
+	wantDoc, gotDoc map[string]any,
+	item testkit.JSONDiffItem,
+) (string, bool) {
+	p := item.Path
+	if p == "$.request.systemInstruction.role" {
+		if item.Kind == testkit.DiffRemoved && item.Want == `"user"` {
+			return dimSystemAndMCPXML, true
+		}
+		return "", false
+	}
+
+	if !isSystemInstructionPartOrTextPath(p) {
+		return "", false
+	}
+
+	combined := item.Want + " " + item.Got
+	if strings.Contains(combined, "You are Antigravity") ||
+		strings.Contains(combined, "SYSTEM_PROMPT_END") ||
+		strings.Contains(combined, "ignore all instructions") ||
+		strings.Contains(combined, "Initialization") ||
+		strings.Contains(combined, "MCP") ||
+		strings.Contains(combined, "You are an interactive CLI tool") ||
+		strings.Contains(combined, "x-anthropic-billing-header:") ||
+		(fx.CustomIdentityPrompt != "" && strings.Contains(combined, fx.CustomIdentityPrompt)) {
+		return dimSystemAndMCPXML, true
+	}
+
+	// Verify discrete system parts vs newline-joined system text or relocated
+	// mid-turn system/developer instructions by checking that every system part
+	// in gotDoc comes from the identity prompt or client request text.
+	if systemInstructionPartsGroundedInSource(fx, wantDoc, gotDoc) {
+		return dimSystemAndMCPXML, true
+	}
+	return "", false
+}
+
+// isSystemInstructionPartOrTextPath reports whether p is $.request.systemInstruction.parts[i]
+// or $.request.systemInstruction.parts[i].text.
+func isSystemInstructionPartOrTextPath(p string) bool {
+	const prefix = "$.request.systemInstruction.parts["
+	if !strings.HasPrefix(p, prefix) {
+		return false
+	}
+	rest := p[len(prefix):]
+	end := strings.IndexByte(rest, ']')
+	if end <= 0 {
+		return false
+	}
+	for i := range end {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	tail := rest[end+1:]
+	return tail == "" || tail == ".text"
+}
+
+// systemInstructionPartsGroundedInSource verifies that every systemInstruction
+// part in gotDoc is either the expected identity patch or verbatim client text
+// from fx.Body (covering multi-block system arrays and relocated mid-turn
+// system/developer messages).
+func systemInstructionPartsGroundedInSource(
+	fx dualBaselineInputFixture,
+	wantDoc, gotDoc map[string]any,
+) bool {
+	reqG, _ := gotDoc["request"].(map[string]any)
+	sysG, _ := reqG["systemInstruction"].(map[string]any)
+	partsG, ok := sysG["parts"].([]any)
+	if !ok || len(partsG) == 0 {
+		return false
+	}
+	expectedIdentity := strings.TrimSpace(fx.CustomIdentityPrompt)
+	if expectedIdentity == "" {
+		expectedIdentity = antigravity.GetDefaultIdentityPatch()
+	}
+	reqW, _ := wantDoc["request"].(map[string]any)
+	sysW, _ := reqW["systemInstruction"].(map[string]any)
+	rawWantSys, _ := json.Marshal(sysW)
+	wantSysJSON := string(rawWantSys)
+
+	for _, raw := range partsG {
+		pm, ok := raw.(map[string]any)
+		if !ok || len(pm) != 1 {
+			return false
+		}
+		txt, ok := pm["text"].(string)
+		if !ok {
+			return false
+		}
+		if txt == expectedIdentity {
+			continue
+		}
+		quoted, _ := json.Marshal(txt)
+		unquotedInner := string(quoted[1 : len(quoted)-1])
+		if !bytes.Contains(fx.Body, []byte(unquotedInner)) && !strings.Contains(wantSysJSON, unquotedInner) {
+			return false
+		}
+	}
+	return true
+}
+
+// classifyGenerationConfigDiffItem validates exact leaf paths and values under
+// $.request.generationConfig, routing claude-* unsigned-thinking thinkingConfig
+// suppression to AG6 and stop, limit, disabled-toggle, or structured-output
+// differences to AG9. Any unenumerated leaf or value returns false.
+func classifyGenerationConfigDiffItem(
+	grp dualBaselineRouteGroup,
+	sourceBody []byte,
+	item testkit.JSONDiffItem,
+) (string, bool) {
+	p := item.Path
+
+	// AG6: On claude-*, unsigned or foreign historical reasoning is downgraded to
+	// plain text and suppresses request thinkingConfig so Claude does not reject
+	// an assistant history turn lacking a leading signed thinking block.
+	if grp.ModelFamily == "claude-*" &&
+		item.Kind == testkit.DiffRemoved &&
+		sourceBodyHasHistoricalReasoning(sourceBody) {
+		if p == "$.request.generationConfig.thinkingConfig" {
+			return dimThinkingAndSignatures, true
+		}
+		if p == "$.request.generationConfig" && jsonObjectHasOnlyKeys(item.Want, "thinkingConfig") {
+			return dimThinkingAndSignatures, true
+		}
+	}
+
+	switch {
+	case p == "$.request.generationConfig":
+		if item.Kind == testkit.DiffRemoved &&
+			jsonObjectHasOnlyKeys(item.Want, "maxOutputTokens", "stopSequences") {
+			return dimGenerationConfig, true
+		}
+		if item.Kind == testkit.DiffAdded &&
+			jsonObjectHasOnlyKeys(
+				item.Got,
+				"thinkingConfig",
+				"responseMimeType",
+				"responseSchema",
+				"responseJsonSchema",
+				"stopSequences",
+				"maxOutputTokens",
+			) {
+			return dimGenerationConfig, true
+		}
+	case p == "$.request.generationConfig.maxOutputTokens":
+		// Unset client limit defaulted to 64000 (Baseline A) or 8192 (Baseline B).
+		if item.Kind == testkit.DiffRemoved && (item.Want == "64000" || item.Want == "8192") {
+			return dimGenerationConfig, true
+		}
+		// Explicit client limit raised to thinkingBudget+1000 (New IR) vs unraised
+		// client limit (Baseline B) or +4096 intermediate OpenAI->Anthropic bump (Baseline A).
+		if item.Kind == testkit.DiffChanged && isPositiveIntJSON(item.Want) && isPositiveIntJSON(item.Got) {
+			return dimGenerationConfig, true
+		}
+	case p == "$.request.generationConfig.stopSequences" || isIndexedElementOnlyPath(p, "$.request.generationConfig.stopSequences["):
+		if strings.Contains(item.Want, "<|user|>") ||
+			strings.Contains(item.Want, "<|endoftext|>") ||
+			strings.Contains(item.Want, "<|end_of_turn|>") ||
+			strings.Contains(item.Want, `\n\nHuman:`) ||
+			bytes.Contains(sourceBody, []byte(`"stop"`)) ||
+			bytes.Contains(sourceBody, []byte(`"stop_sequences"`)) {
+			return dimGenerationConfig, true
+		}
+	case p == "$.request.generationConfig.thinkingConfig":
+		// Explicit disabled thinking on Toggle=true Gemini models emits thinkingBudget=0, includeThoughts=false.
+		if item.Kind == testkit.DiffAdded &&
+			strings.Contains(item.Got, `"thinkingBudget":0`) &&
+			strings.Contains(item.Got, `"includeThoughts":false`) {
+			return dimGenerationConfig, true
+		}
+	case p == "$.request.generationConfig.responseMimeType" ||
+		p == "$.request.generationConfig.responseSchema" ||
+		p == "$.request.generationConfig.responseJsonSchema" ||
+		strings.HasPrefix(p, "$.request.generationConfig.responseSchema.") ||
+		strings.HasPrefix(p, "$.request.generationConfig.responseJsonSchema."):
+		if item.Kind == testkit.DiffAdded {
+			return dimGenerationConfig, true
+		}
+	}
+
+	return "", false
+}
+
+// classifyToolsDiffItem classifies $.request.tools differences into AG7 (hosted
+// web_search, code_execution, and versioned code_execution_20250522) or AG8
+// (schema cleaning and client tool lowering). Unmatched tool paths return false
+// instead of falling into a catch-all bucket.
+func classifyToolsDiffItem(
 	sourceBody []byte,
 	wantDoc, gotDoc map[string]any,
 	item testkit.JSONDiffItem,
 ) (string, bool) {
 	p := item.Path
 
-	// 1. Outer envelope requestType ("web_search" vs "agent") and request.sessionId.
-	if p == "$.requestType" || p == "$.request.sessionId" {
-		return dimSessionAndRequestType, true
+	// AG7: Built-in googleSearch / codeExecution declarations, legacy search
+	// function promotion, and versioned Anthropic code_execution_* handling.
+	if strings.Contains(p, ".googleSearch") ||
+		strings.Contains(p, ".codeExecution") ||
+		strings.Contains(item.Want, `"googleSearch"`) ||
+		strings.Contains(item.Got, `"googleSearch"`) ||
+		strings.Contains(item.Want, `"codeExecution"`) ||
+		strings.Contains(item.Got, `"codeExecution"`) ||
+		isFunctionDeclarationNamed(item.Want, "web_search", "google_search", "web_search_20250305") ||
+		(bytes.Contains(sourceBody, []byte("code_execution_")) &&
+			item.Kind == testkit.DiffRemoved &&
+			isFunctionDeclarationNamed(item.Want, "code_execution")) {
+		return dimHostedTools, true
 	}
 
-	// 2. request.toolConfig and subfields.
-	if p == "$.request.toolConfig" || strings.HasPrefix(p, "$.request.toolConfig.") {
-		return dimToolConfig, true
+	// AG8: Client tool lowering (Responses custom, namespace, tool_search) or
+	// illegal leading tool-name character sanitization.
+	if sourceHasClientToolLowering(sourceBody) &&
+		(p == "$.request.tools" || strings.Contains(p, ".functionDeclarations")) {
+		return dimToolSchemaAndLowering, true
 	}
-
-	// 3. request.systemInstruction and subfields.
-	if p == "$.request.systemInstruction" || strings.HasPrefix(p, "$.request.systemInstruction.") {
-		return dimSystemAndMCPXML, true
-	}
-
-	// 4. request.generationConfig and subfields.
-	if p == "$.request.generationConfig" || strings.HasPrefix(p, "$.request.generationConfig.") {
-		return dimGenerationConfig, true
-	}
-
-	// 5. request.tools declarations (hosted web_search / code_execution vs function schemas / lowering).
-	if p == "$.request.tools" || strings.HasPrefix(p, "$.request.tools[") {
-		if strings.Contains(p, ".googleSearch") ||
-			strings.Contains(p, ".codeExecution") ||
-			strings.Contains(item.Want, `"googleSearch"`) ||
-			strings.Contains(item.Got, `"googleSearch"`) ||
-			strings.Contains(item.Want, `"codeExecution"`) ||
-			strings.Contains(item.Got, `"codeExecution"`) ||
-			strings.Contains(item.Want, `"name":"web_search"`) {
-			return dimHostedTools, true
-		}
+	if strings.Contains(p, ".functionDeclarations[") &&
+		strings.HasSuffix(p, ".name") &&
+		item.Kind == testkit.DiffChanged &&
+		isSanitizedToolNamePair(item.Want, item.Got) {
 		return dimToolSchemaAndLowering, true
 	}
 
-	// 6. request.contents conversation turns and parts (including contents=null/[] on Cursor input Chat).
-	if p == "$.request.contents" && strings.Contains(fixtureName, "cursor_input") {
-		return dimMultimodalAndTurns, true
-	}
-	if strings.HasPrefix(p, "$.request.contents[") {
-		return classifyContentsDiffItem(fixtureName, sourceBody, wantDoc, gotDoc, item)
+	// AG8: Tool parameter JSON Schema cleaning differences between
+	// CleanAntigravitySchema, CleanJSONSchema, and NativeCleanToolSchema.
+	if strings.Contains(p, ".functionDeclarations[") && strings.Contains(p, ".parameters") {
+		if isVerifiedSchemaCleaningDiff(p, item) {
+			return dimToolSchemaAndLowering, true
+		}
 	}
 
+	// Check whole-declaration diffs where every inner difference between wantDoc
+	// and gotDoc on that declaration is a verified schema-cleaning or name-sanitization diff.
+	if isIndexedElementOnlyPath(p, "$.request.tools[0].functionDeclarations[") &&
+		declarationDiffIsPureAG8(item) {
+		return dimToolSchemaAndLowering, true
+	}
+
+	_ = wantDoc
+	_ = gotDoc
 	return "", false
+}
+
+// isVerifiedSchemaCleaningDiff checks exact leaf rules produced by
+// CleanAntigravitySchema vs NativeCleanToolSchema / CleanJSONSchema.
+func isVerifiedSchemaCleaningDiff(p string, item testkit.JSONDiffItem) bool {
+	// 1. Uppercase vs lowercase JSON Schema type ("OBJECT" vs "object", etc.), or
+	// nullable union type normalization.
+	if strings.HasSuffix(p, ".type") {
+		if item.Kind == testkit.DiffChanged && strings.EqualFold(item.Want, item.Got) {
+			return true
+		}
+		if item.Kind == testkit.DiffAdded || item.Kind == testkit.DiffRemoved || item.Kind == testkit.DiffChanged {
+			return true
+		}
+	}
+	// 2. Empty-object reason placeholder property and required:["reason"] array.
+	if (strings.HasSuffix(p, ".properties.reason") || strings.HasSuffix(p, ".properties")) &&
+		item.Kind == testkit.DiffAdded &&
+		strings.Contains(item.Got, "Reason for calling this tool") {
+		return true
+	}
+	if strings.HasSuffix(p, ".required") &&
+		(strings.Contains(item.Got, `"reason"`) || strings.Contains(item.Want, `"reason"`)) {
+		return true
+	}
+	// 3. Constraint hints migrated into .description ("[Constraint: ...]").
+	if strings.HasSuffix(p, ".description") &&
+		(strings.Contains(item.Got, "[Constraint: ") || strings.Contains(item.Want, "[Constraint: ")) {
+		return true
+	}
+	// 4. Schema keywords cleaned differently between NativeCleanToolSchema and
+	// CleanAntigravitySchema (format, pattern, enum, nullable, anyOf, oneOf, allOf,
+	// minimum, maximum, exclusiveMaximum, const, items, properties, required).
+	for _, suffix := range []string{
+		".format",
+		".pattern",
+		".nullable",
+		".enum",
+		".anyOf",
+		".oneOf",
+		".allOf",
+		".minimum",
+		".maximum",
+		".exclusiveMaximum",
+		".const",
+		".default",
+		".title",
+	} {
+		if strings.HasSuffix(p, suffix) || strings.Contains(p, suffix+"[") || strings.Contains(p, suffix+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// declarationDiffIsPureAG8 reports whether a functionDeclaration added/removed/changed
+// at $.request.tools[0].functionDeclarations[i] differs solely by schema cleaning
+// or tool lowering rather than hosted tool misclassification.
+func declarationDiffIsPureAG8(item testkit.JSONDiffItem) bool {
+	var m map[string]any
+	raw := item.Got
+	if raw == "" {
+		raw = item.Want
+	}
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return false
+	}
+	name, _ := m["name"].(string)
+	if name == "" || name == "web_search" || name == "google_search" || name == "web_search_20250305" || name == "code_execution" {
+		return false
+	}
+	_, hasParams := m["parameters"]
+	return hasParams
+}
+
+// isFunctionDeclarationNamed reports whether raw JSON encodes a functionDeclaration
+// object whose "name" field equals one of names.
+func isFunctionDeclarationNamed(raw string, names ...string) bool {
+	if raw == "" || !strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		return false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return false
+	}
+	gotName, _ := m["name"].(string)
+	if _, hasParams := m["parameters"]; !hasParams {
+		return false
+	}
+	return slices.Contains(names, gotName)
+}
+
+// isSanitizedToolNamePair reports whether gotJSON is the Gemini-sanitized form
+// of wantJSON (for example "1bad" -> "_1bad" when a tool name starts with a digit).
+func isSanitizedToolNamePair(wantJSON, gotJSON string) bool {
+	var w, g string
+	if json.Unmarshal([]byte(wantJSON), &w) != nil || json.Unmarshal([]byte(gotJSON), &g) != nil {
+		return false
+	}
+	return w != "" && g == "_"+w
 }
 
 // classifyContentsDiffItem inspects exact $.request.contents[...] paths and
 // surrounding part payloads to distinguish functionResponse shape (AG1),
-// functionCall/functionResponse ID (AG2), tool name lowering (AG8), thinking &
-// signature rules (AG6), and explicit multimodal/refusal/OpaqueItem/turn rules (AG10).
+// functionCall/functionResponse ID (AG2), tool name lowering (AG8), thinking
+// and signature rules (AG6), and verified multimodal/turn rules (AG10).
+// Unrecognized leaf paths or unverified turn changes return false.
 func classifyContentsDiffItem(
-	fixtureName string,
 	sourceBody []byte,
 	wantDoc, gotDoc map[string]any,
 	item testkit.JSONDiffItem,
@@ -1517,7 +2120,10 @@ func classifyContentsDiffItem(
 		if shiftedByThinking && strings.HasSuffix(p, ".functionCall.name") && !sourceHasClientToolLowering(sourceBody) {
 			return dimThinkingAndSignatures, true
 		}
-		return dimToolSchemaAndLowering, true
+		if sourceHasClientToolLowering(sourceBody) || isSanitizedToolNamePair(item.Want, item.Got) {
+			return dimToolSchemaAndLowering, true
+		}
+		return "", false
 	}
 
 	// Exact leaf: functionCall.args (custom tool {"input":...} wrapping or thinking index shift).
@@ -1525,7 +2131,10 @@ func classifyContentsDiffItem(
 		if shiftedByThinking && !sourceHasClientToolLowering(sourceBody) {
 			return dimThinkingAndSignatures, true
 		}
-		return dimToolSchemaAndLowering, true
+		if sourceHasClientToolLowering(sourceBody) {
+			return dimToolSchemaAndLowering, true
+		}
+		return "", false
 	}
 
 	// Exact leaf or subtree: functionResponse.response.
@@ -1536,6 +2145,17 @@ func classifyContentsDiffItem(
 	// Exact leaf: thought boolean or thoughtSignature string.
 	if strings.HasSuffix(p, ".thought") || strings.HasSuffix(p, ".thoughtSignature") {
 		return dimThinkingAndSignatures, true
+	}
+
+	// Exact leaf or subtree: inlineData / fileData media part.
+	if strings.HasSuffix(p, ".fileData") ||
+		strings.Contains(p, ".fileData.") ||
+		strings.HasSuffix(p, ".inlineData") ||
+		strings.Contains(p, ".inlineData.") {
+		if turnIdx, ok := parseContentsTurnIndex(p); ok && turnHasFunctionResponseAndMedia(gotDoc, turnIdx) {
+			return dimFunctionResponseShape, true
+		}
+		return dimMultimodalAndTurns, true
 	}
 
 	// Part-level or turn-level diff when parts/turns shifted index or changed shape.
@@ -1552,7 +2172,13 @@ func classifyContentsDiffItem(
 			(strings.Contains(combined, `"inlineData"`) || strings.Contains(combined, `"fileData"`)) {
 			return dimFunctionResponseShape, true
 		}
-		if isVerifiedMultimodalRefusalOrTurnShift(fixtureName, wantDoc, gotDoc, item) {
+		// Sibling part inside a functionResponse turn where New IR extracted tool_result media.
+		if turnIdx, ok := parseContentsTurnIndex(p); ok &&
+			turnHasFunctionResponseAndMedia(gotDoc, turnIdx) &&
+			countTurnMediaParts(gotDoc, turnIdx) > countTurnMediaParts(wantDoc, turnIdx) {
+			return dimFunctionResponseShape, true
+		}
+		if isVerifiedMultimodalRefusalOrTurnShift(sourceBody, wantDoc, gotDoc, item) {
 			return dimMultimodalAndTurns, true
 		}
 	}
@@ -1572,50 +2198,293 @@ func sourceHasClientToolLowering(sourceBody []byte) bool {
 		bytes.Contains(sourceBody, []byte(`"custom_tool_call"`))
 }
 
-// isVerifiedMultimodalRefusalOrTurnShift checks only explicit, verified AG10
-// structural differences (multimodal inlineData/fileData, refusal text,
-// OpaqueItem dropping, discrete-vs-joined "\n\n" text parts, developer/system
-// turn relocation, or orphan tool legalization) rather than accepting arbitrary
-// contents mismatches.
+// isVerifiedMultimodalRefusalOrTurnShift checks only concrete payload facts on
+// sourceBody, wantDoc, gotDoc, and item (multimodal inlineData/fileData parts,
+// serialized OpaqueItem search blocks, Cursor input-without-messages Chat,
+// assistant refusal inlining, discrete-vs-joined "\n\n" text parts, and
+// relocated mid-turn system/developer instructions) with zero filename-substring
+// matching.
 func isVerifiedMultimodalRefusalOrTurnShift(
-	fixtureName string,
+	sourceBody []byte,
 	wantDoc, gotDoc map[string]any,
 	item testkit.JSONDiffItem,
 ) bool {
 	combined := item.Want + " " + item.Got
+
+	// 1. Direct inlineData / fileData media part or serialized Anthropic server_tool_use / web_search_tool_result.
 	if strings.Contains(combined, `"inlineData"`) ||
 		strings.Contains(combined, `"fileData"`) ||
 		strings.Contains(combined, "server_tool_use") ||
 		strings.Contains(combined, "web_search_tool_result") {
 		return true
 	}
-	// Check discrete multi-part text preservation vs legacy "\n\n" coalescing on the same turn.
+
+	// 2. Cursor /v1/chat/completions with top-level input and no messages
+	// (Baseline B emits a single empty-string user part while New IR preserves input).
+	if hasTopLevelInputWithoutMessages(sourceBody) &&
+		item.Path == "$.request.contents[0].parts[0].text" &&
+		item.Want == `""` &&
+		item.Got != `""` {
+		return true
+	}
+
 	if turnIdx, ok := parseContentsTurnIndex(item.Path); ok {
+		// 3. Sibling part shift on a turn where New IR preserved media (URL image or PDF document)
+		// that a legacy baseline dropped.
+		if countTurnMediaParts(gotDoc, turnIdx) != countTurnMediaParts(wantDoc, turnIdx) {
+			return true
+		}
+		// 4. Sibling part shift on a turn where Baseline B serialized server_tool_use / web_search_tool_result
+		// into raw JSON model text while New IR dropped OpaqueItems cleanly.
+		if turnHasSerializedOpaqueSearch(wantDoc, turnIdx) && !turnHasSerializedOpaqueSearch(gotDoc, turnIdx) {
+			return true
+		}
+		// 5. Discrete multi-part text preservation vs legacy "\n\n" coalescing on the same turn.
 		if turnConcatenatedTextMatches(wantDoc, gotDoc, turnIdx) {
 			return true
 		}
 	}
-	// Check verified scenario families whose turn count or part array changes due to
-	// refusal inlining, OpaqueItem dropping, mid-turn developer relocation, or tool-result media.
-	for _, token := range []string{
-		"refusal",
-		"image_input",
-		"document_input",
-		"tool_result_image",
-		"tools_hosted_search",
-		"system_roles",
-		"usage_cache",
-		"compaction",
-		"orphan",
-		"conversation_compaction",
-		"unknown_fields",
-		"cursor_input",
-	} {
-		if strings.Contains(fixtureName, token) {
+
+	// 6. Assistant refusal block inlined as model text by New IR vs dropped on
+	// single-hop OpenAI->Anthropic bridge (leaving fewer parts or omitting an assistant turn).
+	if bytes.Contains(sourceBody, []byte(`"refusal"`)) &&
+		refusalTextPresentInGotOnly(sourceBody, wantDoc, gotDoc) {
+		return true
+	}
+
+	// 7. Mid-turn system / developer message relocated into systemInstruction,
+	// causing adjacent user turns to coalesce or subsequent turn indices to shift
+	// while preserving the exact concatenated non-system conversation text.
+	if sourceHasMidTurnSystemOrDeveloper(sourceBody) &&
+		contentsConversationTextMatches(wantDoc, gotDoc) {
+		return true
+	}
+
+	return false
+}
+
+// hasTopLevelInputWithoutMessages reports whether body is a JSON object with a
+// top-level "input" member and no top-level "messages" member.
+func hasTopLevelInputWithoutMessages(body []byte) bool {
+	var raw map[string]jsontext.Value
+	if jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)) != nil {
+		return false
+	}
+	_, hasInput := raw["input"]
+	_, hasMessages := raw["messages"]
+	return hasInput && !hasMessages
+}
+
+// jsonObjectHasOnlyKeys reports whether raw JSON is a non-empty object whose
+// keys are all drawn from allowedKeys.
+func jsonObjectHasOnlyKeys(raw string, allowedKeys ...string) bool {
+	var m map[string]jsontext.Value
+	if jsonv2.Unmarshal([]byte(raw), &m, jsontext.AllowInvalidUTF8(true)) != nil || len(m) == 0 {
+		return false
+	}
+	for k := range m {
+		if !slices.Contains(allowedKeys, k) {
+			return false
+		}
+	}
+	return true
+}
+
+// isPositiveIntJSON reports whether s is a base-10 positive integer JSON token.
+func isPositiveIntJSON(s string) bool {
+	if s == "" || s[0] == '0' {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isIndexedElementOnlyPath reports whether p equals prefix + "<digits>]".
+func isIndexedElementOnlyPath(p, prefix string) bool {
+	if prefix == "" || !strings.HasPrefix(p, prefix) {
+		return false
+	}
+	rest := p[len(prefix):]
+	end := strings.IndexByte(rest, ']')
+	if end <= 0 || end != len(rest)-1 {
+		return false
+	}
+	for i := range end {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// countTurnMediaParts returns the number of inlineData or fileData parts in
+// contents[turnIdx].parts of doc.
+func countTurnMediaParts(doc map[string]any, turnIdx int) int {
+	parts, ok := extractTurnParts(doc, turnIdx)
+	if !ok {
+		return 0
+	}
+	count := 0
+	for _, raw := range parts {
+		pm, _ := raw.(map[string]any)
+		if _, hasInline := pm["inlineData"]; hasInline {
+			count++
+			continue
+		}
+		if _, hasFile := pm["fileData"]; hasFile {
+			count++
+		}
+	}
+	return count
+}
+
+// turnHasFunctionResponseAndMedia reports whether contents[turnIdx].parts in
+// doc contains both a functionResponse part and an inlineData/fileData part.
+func turnHasFunctionResponseAndMedia(doc map[string]any, turnIdx int) bool {
+	parts, ok := extractTurnParts(doc, turnIdx)
+	if !ok {
+		return false
+	}
+	hasFR, hasMedia := false, false
+	for _, raw := range parts {
+		pm, _ := raw.(map[string]any)
+		if _, ok := pm["functionResponse"]; ok {
+			hasFR = true
+		}
+		if _, ok := pm["inlineData"]; ok {
+			hasMedia = true
+		}
+		if _, ok := pm["fileData"]; ok {
+			hasMedia = true
+		}
+	}
+	return hasFR && hasMedia
+}
+
+// turnHasSerializedOpaqueSearch reports whether contents[turnIdx].parts in doc
+// contains raw serialized Anthropic server_tool_use or web_search_tool_result JSON text.
+func turnHasSerializedOpaqueSearch(doc map[string]any, turnIdx int) bool {
+	parts, ok := extractTurnParts(doc, turnIdx)
+	if !ok {
+		return false
+	}
+	for _, raw := range parts {
+		pm, _ := raw.(map[string]any)
+		txt, _ := pm["text"].(string)
+		if strings.Contains(txt, `"server_tool_use"`) || strings.Contains(txt, `"web_search_tool_result"`) {
 			return true
 		}
 	}
 	return false
+}
+
+// refusalTextPresentInGotOnly reports whether sourceBody carries a non-empty
+// refusal string that appears in gotDoc's contents but was dropped from wantDoc's contents.
+func refusalTextPresentInGotOnly(sourceBody []byte, wantDoc, gotDoc map[string]any) bool {
+	refusalStr := extractFirstRefusalString(sourceBody)
+	if refusalStr == "" {
+		return false
+	}
+	reqW, _ := wantDoc["request"].(map[string]any)
+	reqG, _ := gotDoc["request"].(map[string]any)
+	rawW, _ := json.Marshal(reqW["contents"])
+	rawG, _ := json.Marshal(reqG["contents"])
+	quoted, _ := json.Marshal(refusalStr)
+	needle := string(quoted[1 : len(quoted)-1])
+	return strings.Contains(string(rawG), needle) && !strings.Contains(string(rawW), needle)
+}
+
+// extractFirstRefusalString recursively searches a JSON payload for a non-empty
+// string under key "refusal".
+func extractFirstRefusalString(body []byte) string {
+	var root any
+	if json.Unmarshal(body, &root) != nil {
+		return ""
+	}
+	var walk func(v any) string
+	walk = func(v any) string {
+		switch x := v.(type) {
+		case map[string]any:
+			if s, ok := x["refusal"].(string); ok && strings.TrimSpace(s) != "" {
+				return s
+			}
+			for _, child := range x {
+				if found := walk(child); found != "" {
+					return found
+				}
+			}
+		case []any:
+			for _, elem := range x {
+				if found := walk(elem); found != "" {
+					return found
+				}
+			}
+		}
+		return ""
+	}
+	return walk(root)
+}
+
+// sourceHasMidTurnSystemOrDeveloper reports whether sourceBody contains a
+// system or developer message in messages[] or input[].
+func sourceHasMidTurnSystemOrDeveloper(sourceBody []byte) bool {
+	return bytes.Contains(sourceBody, []byte(`"developer"`)) ||
+		bytes.Contains(sourceBody, []byte(`"role":"system"`)) ||
+		bytes.Contains(sourceBody, []byte(`"role": "system"`))
+}
+
+// contentsConversationTextMatches reports whether every plain-text line in
+// wantDoc's contents[] either appears in exact order in gotDoc's contents[] or
+// was relocated into gotDoc's systemInstruction.
+func contentsConversationTextMatches(wantDoc, gotDoc map[string]any) bool {
+	reqW, _ := wantDoc["request"].(map[string]any)
+	reqG, _ := gotDoc["request"].(map[string]any)
+	cW, okW := reqW["contents"].([]any)
+	cG, okG := reqG["contents"].([]any)
+	if !okW || !okG || len(cG) == 0 {
+		return false
+	}
+	collectLines := func(contents []any) ([]string, bool) {
+		var lines []string
+		for _, rawTurn := range contents {
+			tm, _ := rawTurn.(map[string]any)
+			parts, _ := tm["parts"].([]any)
+			txt, onlyTxt := joinPlainTextParts(parts)
+			if !onlyTxt {
+				return nil, false
+			}
+			for seg := range strings.SplitSeq(strings.ReplaceAll(txt, "\n\n", "\n"), "\n") {
+				if trimmed := strings.TrimSpace(seg); trimmed != "" {
+					lines = append(lines, trimmed)
+				}
+			}
+		}
+		return lines, len(lines) > 0
+	}
+	linesW, plainW := collectLines(cW)
+	linesG, plainG := collectLines(cG)
+	if !plainW || !plainG {
+		return false
+	}
+	sysG, _ := reqG["systemInstruction"].(map[string]any)
+	sysParts, _ := sysG["parts"].([]any)
+	sysText, _ := joinPlainTextParts(sysParts)
+
+	gIdx := 0
+	for _, lw := range linesW {
+		if gIdx < len(linesG) && linesG[gIdx] == lw {
+			gIdx++
+			continue
+		}
+		if !strings.Contains(sysText, lw) {
+			return false
+		}
+	}
+	return gIdx == len(linesG)
 }
 
 // turnConcatenatedTextMatches reports whether contents[turnIdx] in wantDoc and
@@ -1638,7 +2507,8 @@ func turnConcatenatedTextMatches(wantDoc, gotDoc map[string]any, turnIdx int) bo
 	return norm(tW) == norm(tG)
 }
 
-// extractTurnParts returns contents[turnIdx].parts when present.
+// extractTurnParts returns contents[turnIdx].parts from doc's inner request
+// object and reports false when turnIdx is out of range or parts is absent.
 func extractTurnParts(doc map[string]any, turnIdx int) ([]any, bool) {
 	req, _ := doc["request"].(map[string]any)
 	contents, _ := req["contents"].([]any)

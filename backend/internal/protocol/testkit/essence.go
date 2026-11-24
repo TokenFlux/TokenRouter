@@ -82,8 +82,9 @@ type trackedMsg struct {
 // trackedTool wraps an ir.EssenceTool with tombstone, lowering, and schema flags.
 type trackedTool struct {
 	tool               ir.EssenceTool // normalized tool declaration
-	dropped            bool           // true when hosted_tool_dropped or opaque_item_dropped hit
+	dropped            bool           // true when hosted_tool_dropped, opaque_item_dropped, or duplicate_web_search hit
 	lowered            bool           // true when tool_lowered targeted this declaration
+	promotedToHosted   bool           // true when tool_lowered(promoted_google_search) promoted a search function to hosted
 	schemaApproximated bool           // true when schema_approximated targeted this declaration
 	strictNormalized   bool           // true when schema_approximated(strict) targeted this declaration
 	strictDropped      bool           // true when schema_approximated(strict_dropped) omitted Strict
@@ -711,7 +712,10 @@ func recordMediaRelocated(doc *trackedDoc, loss ir.Loss) error {
 }
 
 // recordToolLowered flags a tool declaration or historical call/result slot for
-// phase-two surviving-ordinal lowering alignment.
+// phase-two surviving-ordinal lowering alignment. Antigravity legacy search
+// functions report Detail "promoted_google_search" when promoted into a built-in
+// googleSearch declaration or "duplicate_web_search" when deduplicated against
+// an earlier search declaration.
 func recordToolLowered(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -722,7 +726,21 @@ func recordToolLowered(doc *trackedDoc, loss ir.Loss) error {
 		if tIdx >= len(doc.tools) {
 			return fmt.Errorf("tools index %d out of range", tIdx)
 		}
-		doc.tools[tIdx].lowered = true
+		switch loss.Detail {
+		case "duplicate_web_search":
+			if doc.tools[tIdx].tool.Kind != ir.ToolFunction {
+				return fmt.Errorf("tools[%d] kind is %q, want function for duplicate_web_search", tIdx, doc.tools[tIdx].tool.Kind)
+			}
+			doc.tools[tIdx].dropped = true
+		case "promoted_google_search":
+			if doc.tools[tIdx].tool.Kind != ir.ToolFunction {
+				return fmt.Errorf("tools[%d] kind is %q, want function for promoted_google_search", tIdx, doc.tools[tIdx].tool.Kind)
+			}
+			doc.tools[tIdx].lowered = true
+			doc.tools[tIdx].promotedToHosted = true
+		default:
+			doc.tools[tIdx].lowered = true
+		}
 		return nil
 	}
 	tp, err := locateTrackedPart(doc, steps, false)
@@ -1112,7 +1130,10 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 // alignSurvivingTools compacts non-dropped tools, pairs them by surviving
 // ordinal against dst.Tools, and reconciles historical tool_search_output
 // declarations promoted into dst.Tools when client search was lowered. Earlier
-// hosted_tool_dropped entries never shift the target index used by later checks.
+// hosted_tool_dropped or duplicate_web_search entries never shift the target
+// index used by later checks. When promoted_google_search promotes a client
+// search function into a built-in hosted declaration, dst.Tools[sIdx] must
+// carry non-empty hosted metadata so source and target tool essences align.
 func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.EssenceTool, error) {
 	tools := td.tools
 	var out []ir.EssenceTool
@@ -1138,13 +1159,14 @@ func alignSurvivingTools(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) ([]ir.
 					return nil, fmt.Errorf("dst.Tools has %d items, want surviving lowered tool at %d", len(dst.Tools), sIdx)
 				}
 				dKind := dst.Tools[sIdx].Kind
-				if (dKind != ir.ToolFunction && dKind != origKind) || dst.Tools[sIdx].Name == "" {
+				allowedHostedPromotion := st.promotedToHosted && origKind == ir.ToolFunction && dKind == ir.ToolHosted
+				if (dKind != ir.ToolFunction && dKind != origKind && !allowedHostedPromotion) || dst.Tools[sIdx].Name == "" {
 					return nil, fmt.Errorf("dst.Tools[%d] must be a named function or %s tool after tool_lowered", sIdx, origKind)
 				}
 				t.Kind = dKind
 				t.Strict = cloneEssenceBoolPtr(dst.Tools[sIdx].Strict)
 				t.DeferLoading = cloneEssenceBoolPtr(dst.Tools[sIdx].DeferLoading)
-				if origKind == ir.ToolHosted && dKind == ir.ToolHosted {
+				if (origKind == ir.ToolHosted || st.promotedToHosted) && dKind == ir.ToolHosted {
 					if dst.Tools[sIdx].HostedType == "" || dst.Tools[sIdx].HostedConfigHash == "" {
 						return nil, fmt.Errorf("dst.Tools[%d] missing hosted metadata after tool_lowered", sIdx)
 					}
