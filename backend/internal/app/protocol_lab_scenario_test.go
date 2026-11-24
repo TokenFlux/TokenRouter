@@ -411,10 +411,10 @@ type stage4AntigravityRouteSummary struct {
 // stage4AntigravityDefect records one failing UseIRConversion=false Antigravity
 // T5 cell together with its verified legacy root cause and Stage 4 IR fix.
 type stage4AntigravityDefect struct {
-	Route        string              `json:"route"`         // route slug
+	Route        string              `json:"route"`         // stable Antigravity route slug
 	Client       protocol.ProtocolID `json:"client"`        // inbound client wire protocol
 	ModelFamily  string              `json:"model_family"`  // "claude-*" or "gemini-*"
-	Scenario     string              `json:"scenario"`      // scenario slug
+	Scenario     string              `json:"scenario"`      // canonical wire scenario slug
 	Law          string              `json:"law"`           // evaluated T5 law identifier
 	LegacyRules  []string            `json:"legacy_rules"`  // violated rule IDs on UseIRConversion=false
 	LegacyReason string              `json:"legacy_reason"` // verified single-line legacy root cause
@@ -429,7 +429,7 @@ type stage4AntigravityDefect struct {
 // testdata/golden/stage4_antigravity_legacy_vs_ir.json to audit all six
 // {source protocol x model family} Antigravity combinations without altering legacy_baseline.json.
 type stage4AntigravityLegacyVsIRReport struct {
-	Stage   int                             `json:"stage"`   // stage number (4)
+	Stage   int                             `json:"stage"`   // protocol refactor stage number (4)
 	Routes  []stage4AntigravityRouteSummary `json:"routes"`  // per-combination summaries across 6 cells
 	Overall stage4AntigravitySummary        `json:"overall"` // aggregate counters across all 6 combinations
 	Defects []stage4AntigravityDefect       `json:"defects"` // ordered item-by-item legacy defect resolutions
@@ -3861,8 +3861,9 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 	}
 	models := []string{prov.upstreamModel}
 	if prov.platform == capability.PlatformAntigravity && prov.upstreamModel == "claude-sonnet-4-5" {
-		// Include claude-sonnet-4-5-thinking alongside claude-sonnet-4-5 because
-		// FinalAntigravityModel appends -thinking before evaluating model_whitelist.
+		// Whitelist claude-sonnet-4-5-thinking alongside claude-sonnet-4-5 because
+		// FinalAntigravityModel appends the -thinking suffix before checking
+		// model_whitelist, which otherwise rejects thinking requests.
 		models = append(models, "claude-sonnet-4-5-thinking")
 	}
 	return labProvider{
@@ -7996,7 +7997,7 @@ func antigravityLabProviderSpecs() []labProviderKindSpec {
 				DialectRules: []string{"antigravity-schema"},
 			},
 			// AntigravityRetryLoop sleeps across unstructured 429/5xx retries; 401
-			// enters outer provider failover immediately without multi-second sleep.
+			// enters outer provider failover immediately without multi-second sleep during matrix runs.
 			failoverStatus: http.StatusUnauthorized,
 		},
 		{
@@ -8009,7 +8010,7 @@ func antigravityLabProviderSpecs() []labProviderKindSpec {
 				DialectRules: []string{"gemini-signature", "antigravity-schema"},
 			},
 			// AntigravityRetryLoop sleeps across unstructured 429/5xx retries; 401
-			// enters outer provider failover immediately without multi-second sleep.
+			// enters outer provider failover immediately without multi-second sleep during matrix runs.
 			failoverStatus: http.StatusUnauthorized,
 		},
 	}
@@ -8474,7 +8475,8 @@ func runAntigravityTimeoutAndErrorPolicySuite(t *testing.T, clients []labClientS
 					_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_idle_1\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial-before-idle-timeout\"}]}}],\"usageMetadata\":{\"promptTokenCount\":34,\"cachedContentTokenCount\":4,\"candidatesTokenCount\":5,\"totalTokenCount\":39}}}\n\n")
 					flusher.Flush()
 
-					// Hold the stream open past the 1s Google stream idle budget.
+					// Hold the SSE body open past the 1s Google stream idle timeout while
+					// still exiting promptly when r.Context() cancels.
 					select {
 					case <-r.Context().Done():
 					case <-time.After(1300 * time.Millisecond):
@@ -9685,7 +9687,7 @@ func runAntigravityMixedGroupContinuitySuite(t *testing.T, corpus *testkit.Corpu
 
 		// 1. Bidirectional trc1:gemini reuse: Antigravity gemini-* <-> Standard Google Gemini.
 		for _, dir := range []struct {
-			name   string              // direction label
+			name   string              // Gemini carrier reuse direction label
 			first  labProviderKindSpec // Turn 1 Gemini-scheme provider
 			second labProviderKindSpec // Turn 2 Gemini-scheme provider
 		}{
@@ -9733,7 +9735,7 @@ func runAntigravityMixedGroupContinuitySuite(t *testing.T, corpus *testkit.Corpu
 				require.Equal(t, http.StatusOK, st2, string(resp2))
 				require.Empty(t, t2Srv.Violations())
 
-				// Same ReplayScheme ("gemini") unwraps Turn 1's exact CpEBCocB_gem_inv_thought_turn2 onto the thought part!
+				// Same ReplayScheme ("gemini") unwraps Turn 1's exact CpEBCocB_gem_inv_thought_turn2 onto the thought part.
 				sent2 := t2Srv.Requests()[0].Body
 				require.Contains(t, string(sent2), `"CpEBCocB_gem_inv_thought_turn2"`)
 				require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, sent2))
@@ -9788,8 +9790,8 @@ func runAntigravityMixedGroupContinuitySuite(t *testing.T, corpus *testkit.Corpu
 		// 3. Antigravity gemini-* and claude-* carriers stripped on Native Responses HTTP & WebSocket.
 		t.Run("antigravity_carriers_stripped_on_native_responses_http_and_ws", func(t *testing.T) {
 			for _, scheme := range []struct {
-				name    string     // carrier label
-				carrier ir.Carrier // synthetic carrier payload
+				name    string     // continuity carrier scheme label
+				carrier ir.Carrier // synthetic continuity carrier payload
 			}{
 				{name: "antigravity_claude", carrier: ir.Carrier{Scheme: ir.SchemeAntigravityClaude, Data: "sig_cl_ws", Text: "claude thought"}},
 				{name: "antigravity_gemini", carrier: ir.Carrier{Scheme: ir.SchemeGemini, Data: "CpEBCgIIAxgB"}},
@@ -9822,7 +9824,8 @@ func runAntigravityMixedGroupContinuitySuite(t *testing.T, corpus *testkit.Corpu
 						mu.Lock()
 						wsFrames = append(wsFrames, append([]byte(nil), data...))
 						mu.Unlock()
-						// Ignore mock WebSocket write errors after capturing the outbound request frame.
+						// Ignore write and teardown errors on the local mock WebSocket once the
+						// captured request frame is recorded and terminal completion frames flush.
 						_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_ws_ag","object":"response","status":"in_progress","model":"gpt-5.4","output":[]}}`))
 						_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","sequence_number":1,"response":{"id":"resp_ws_ag","object":"response","status":"completed","model":"gpt-5.4","output":[],"usage":{"input_tokens":8,"output_tokens":2,"total_tokens":10}}}`))
 					}))
@@ -9880,7 +9883,8 @@ func runAntigravityMixedGroupContinuitySuite(t *testing.T, corpus *testkit.Corpu
 							break
 						}
 					}
-					// Ignore normal closure errors once response.completed has been observed.
+					// Ignore best-effort normal WebSocket closure errors on clientConn after
+					// the terminal response.completed frame has already been verified on the stream.
 					_ = clientConn.Close(websocket.StatusNormalClosure, "done")
 
 					mu.Lock()
@@ -10095,7 +10099,7 @@ func describeStage4AntigravityLegacyReason(_ string, _ string, leg testkit.Legac
 	case lawT5Stream:
 		switch {
 		case slices.Equal(leg.Rules, []string{"missing_event_type", "unclosed_content_block", "missing_terminal_event"}):
-			return "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop."
+			return "Legacy ResponseAdapter.HandleClaudeStreamingResponse writes event: error with {\"error\":\"<reason>\"} lacking prior content_block_stop and $.type=\"error\", leaving blocks unclosed and skipping terminal state."
 		case slices.Equal(leg.Rules, []string{"missing_sequence_number", "bare_error_after_response_created"}):
 			return "Legacy HandleAntigravityCompatStream emits an unnumbered bare event: error frame after response.created instead of closing open items and emitting numbered response.failed."
 		case slices.Equal(leg.Rules, []string{"gateway_http_200"}):
@@ -10125,11 +10129,11 @@ func describeStage4AntigravityLegacyReason(_ string, _ string, leg testkit.Legac
 	case lawT5MidstreamTruncate:
 		switch {
 		case slices.Equal(leg.Rules, []string{"missing_event_type", "unclosed_content_block", "missing_terminal_event", ruleMissingUsageLog}):
-			return "Legacy ResponseAdapter.ReadStreaming writes a bare data error without event: error or content_block_stop on mid-stream disconnect and discards observed partial usage."
+			return "Legacy HandleClaudeStreamingResponse writes event: error with {\"error\":\"stream_read_error\"} lacking content_block_stop and $.type=\"error\", while googleforward.Antigravity.Forward discards Execute's result.Usage on err != nil."
 		case slices.Equal(leg.Rules, []string{"missing_sequence_number", "bare_error_after_response_created", ruleMissingUsageLog}):
-			return "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect and returns nil result without settling partial usage."
+			return "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect, and googleforward.Antigravity discards Execute's observed result.Usage when err != nil."
 		case slices.Equal(leg.Rules, []string{ruleMissingUsageLog}):
-			return "Legacy HandleAntigravityCompatStream returns nil StreamResult on mid-stream socket disconnect instead of returning observed partial usageMetadata for settlement."
+			return "Legacy googleforward.Antigravity OpenAI-compatible forwarding returns nil MessagesResult when Execute returns a mid-stream read error, discarding the partial result.Usage retained by ObserveRaw."
 		default:
 			return ""
 		}
@@ -10184,7 +10188,7 @@ func describeStage4AntigravityFixedResolution(_ string, modelFamily string, leg 
 		}
 		return ""
 	case lawT5MidstreamTruncate:
-		return "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+		return "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
 	case lawT5SwitchToNative:
 		if modelFamily == "claude-*" {
 			return "sealCarriers wraps Antigravity Claude signatures into trc1:antigravity_claude: envelopes and PrepareNativeReplay safely strips or downgrades them on Turn 2 native paths."

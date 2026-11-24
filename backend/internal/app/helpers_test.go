@@ -6142,8 +6142,9 @@ func (s *protocolLabProviderStore) persistCredentials(id int64, creds map[string
 }
 
 // newProtocolLabSettingsStore constructs a concurrency-safe in-memory settings
-// repository seeded with a cloned copy of initial. Mutating initial after
-// construction does not alter stored runtime settings.
+// repository seeded with a cloned copy of initial. Passing a nil initial map
+// starts with an empty setting table, and mutating initial after construction
+// does not alter stored runtime settings.
 func newProtocolLabSettingsStore(initial map[string]string) *protocolLabSettingsStore {
 	values := make(map[string]string, len(initial))
 	maps.Copy(values, initial)
@@ -6175,7 +6176,8 @@ func (s *protocolLabSettingsStore) GetValue(_ context.Context, key string) (stri
 }
 
 // Set stores or overwrites value under key in s.values while holding s.mu,
-// allocating the backing map when nil. It always returns a nil error in memory.
+// allocating the backing map when nil so live runtime readers observe updated
+// setting strings immediately. It always returns a nil error in memory.
 func (s *protocolLabSettingsStore) Set(_ context.Context, key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -6202,8 +6204,8 @@ func (s *protocolLabSettingsStore) GetMultiple(_ context.Context, keys []string)
 }
 
 // SetMultiple copies all key-value entries from updates into s.values
-// atomically under s.mu, allocating s.values when nil. Existing keys not
-// mentioned in updates remain intact.
+// atomically under s.mu, allocating s.values when nil. Existing keys omitted
+// from updates remain intact, and empty updates succeed with a nil error.
 func (s *protocolLabSettingsStore) SetMultiple(_ context.Context, updates map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -6223,8 +6225,9 @@ func (s *protocolLabSettingsStore) GetAll(_ context.Context) (map[string]string,
 	return maps.Clone(s.values), nil
 }
 
-// Delete removes key from s.values under s.mu so subsequent lookups report
-// ErrSettingNotFound. Deleting an absent key succeeds without error.
+// Delete removes key from s.values while holding s.mu so subsequent Get and
+// GetValue calls return settingscore.ErrSettingNotFound. Deleting an absent key
+// or calling Delete when s.values is nil succeeds with a nil error.
 func (s *protocolLabSettingsStore) Delete(_ context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -6275,7 +6278,8 @@ func (c *protocolLabAccessTokenCache) SetAccessToken(_ context.Context, key, tok
 }
 
 // DeleteAccessToken removes any cached bearer token stored under key while
-// holding c.mu. Absent keys succeed as a no-op and return a nil error.
+// holding c.mu without disturbing active refresh locks. Absent keys succeed as
+// a no-op and return a nil error.
 func (c *protocolLabAccessTokenCache) DeleteAccessToken(_ context.Context, key string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -6311,8 +6315,9 @@ func (c *protocolLabAccessTokenCache) ReleaseRefreshLock(_ context.Context, key 
 	return nil
 }
 
-// Reset clears all cached OAuth bearer tokens and active refresh locks under
-// c.mu. Subsequent lookups miss the cache and re-read current provider credentials.
+// Reset clears all cached OAuth bearer tokens and active refresh locks while
+// holding c.mu. Subsequent token lookups miss the cache, re-read current
+// provider credentials, and can acquire refresh locks immediately.
 func (c *protocolLabAccessTokenCache) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -6330,9 +6335,9 @@ func (r *protocolLabHijackRecorder) Header() http.Header {
 	return r.header
 }
 
-// WriteHeader latches statusCode onto r.status on the first call and sets
-// r.wroteHeader true. Subsequent WriteHeader calls are ignored to match
-// standard http.ResponseWriter single-commit semantics.
+// WriteHeader latches statusCode onto r.status on the first call and marks
+// r.wroteHeader true. Subsequent calls to WriteHeader are ignored so r matches
+// standard http.ResponseWriter single-commit header semantics.
 func (r *protocolLabHijackRecorder) WriteHeader(statusCode int) {
 	if r.wroteHeader {
 		return
@@ -6342,7 +6347,8 @@ func (r *protocolLabHijackRecorder) WriteHeader(statusCode int) {
 }
 
 // Write appends data into r.body and commits HTTP 200 status when WriteHeader
-// has not yet been called. It returns the byte count written to r.body.
+// has not yet been called. It returns the byte count written to r.body
+// alongside a nil error.
 func (r *protocolLabHijackRecorder) Write(data []byte) (int, error) {
 	if !r.wroteHeader {
 		r.WriteHeader(http.StatusOK)
@@ -6350,8 +6356,9 @@ func (r *protocolLabHijackRecorder) Write(data []byte) (int, error) {
 	return r.body.Write(data)
 }
 
-// Flush satisfies http.Flusher on r while buffering mockupstream SSE output in
-// memory. When headers have not yet been committed, Flush latches HTTP 200 status.
+// Flush satisfies http.Flusher on r while keeping mockupstream SSE chunks
+// buffered in r.body until ServeHTTP wraps them. When headers have not yet
+// been committed, Flush latches HTTP 200 status.
 func (r *protocolLabHijackRecorder) Flush() {
 	if !r.wroteHeader {
 		r.WriteHeader(http.StatusOK)
@@ -6487,7 +6494,7 @@ func (u *protocolLabAntigravityUpstream) ServeHTTP(w http.ResponseWriter, r *htt
 	}
 }
 
-// recordEnvelopeError appends msg to u.envelopeErrors while holding u.mu.
+// recordEnvelopeError appends msg to u.envelopeErrors while holding u.mu for later inspection.
 func (u *protocolLabAntigravityUpstream) recordEnvelopeError(msg string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()

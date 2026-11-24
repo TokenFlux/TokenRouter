@@ -134,7 +134,7 @@
         "unclosed_content_block",
         "missing_terminal_event"
       ],
-      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "legacy_reason": "Legacy ResponseAdapter.HandleClaudeStreamingResponse writes event: error with {\"error\":\"<reason>\"} lacking prior content_block_stop and $.type=\"error\", leaving blocks unclosed and skipping terminal state.",
       "stage4_status": "fixed",
       "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
     },
@@ -149,7 +149,7 @@
         "unclosed_content_block",
         "missing_terminal_event"
       ],
-      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "legacy_reason": "Legacy ResponseAdapter.HandleClaudeStreamingResponse writes event: error with {\"error\":\"<reason>\"} lacking prior content_block_stop and $.type=\"error\", leaving blocks unclosed and skipping terminal state.",
       "stage4_status": "fixed",
       "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
     },
@@ -165,9 +165,9 @@
         "missing_terminal_event",
         "missing_usage_log"
       ],
-      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming writes a bare data error without event: error or content_block_stop on mid-stream disconnect and discards observed partial usage.",
+      "legacy_reason": "Legacy HandleClaudeStreamingResponse writes event: error with {\"error\":\"stream_read_error\"} lacking content_block_stop and $.type=\"error\", while googleforward.Antigravity.Forward discards Execute's result.Usage on err != nil.",
       "stage4_status": "fixed",
-      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
     },
     {
       "route": "messages_via_antigravity_claude",
@@ -206,7 +206,7 @@
         "unclosed_content_block",
         "missing_terminal_event"
       ],
-      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "legacy_reason": "Legacy ResponseAdapter.HandleClaudeStreamingResponse writes event: error with {\"error\":\"<reason>\"} lacking prior content_block_stop and $.type=\"error\", leaving blocks unclosed and skipping terminal state.",
       "stage4_status": "fixed",
       "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
     },
@@ -221,7 +221,7 @@
         "unclosed_content_block",
         "missing_terminal_event"
       ],
-      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "legacy_reason": "Legacy ResponseAdapter.HandleClaudeStreamingResponse writes event: error with {\"error\":\"<reason>\"} lacking prior content_block_stop and $.type=\"error\", leaving blocks unclosed and skipping terminal state.",
       "stage4_status": "fixed",
       "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
     },
@@ -237,9 +237,9 @@
         "missing_terminal_event",
         "missing_usage_log"
       ],
-      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming writes a bare data error without event: error or content_block_stop on mid-stream disconnect and discards observed partial usage.",
+      "legacy_reason": "Legacy HandleClaudeStreamingResponse writes event: error with {\"error\":\"stream_read_error\"} lacking content_block_stop and $.type=\"error\", while googleforward.Antigravity.Forward discards Execute's result.Usage on err != nil.",
       "stage4_status": "fixed",
-      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
     },
     {
       "route": "messages_via_antigravity_gemini",
@@ -753,9 +753,9 @@
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "legacy_reason": "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect and returns nil result without settling partial usage.",
+      "legacy_reason": "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect, and googleforward.Antigravity discards Execute's observed result.Usage when err != nil.",
       "stage4_status": "fixed",
-      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
     },
     {
       "route": "responses_via_antigravity_claude",
@@ -1257,9 +1257,9 @@
         "bare_error_after_response_created",
         "missing_usage_log"
       ],
-      "legacy_reason": "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect and returns nil result without settling partial usage.",
+      "legacy_reason": "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect, and googleforward.Antigravity discards Execute's observed result.Usage when err != nil.",
       "stage4_status": "fixed",
-      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
     },
     {
       "route": "responses_via_antigravity_gemini",
@@ -1310,9 +1310,9 @@
       "legacy_rules": [
         "missing_usage_log"
       ],
-      "legacy_reason": "Legacy HandleAntigravityCompatStream returns nil StreamResult on mid-stream socket disconnect instead of returning observed partial usageMetadata for settlement.",
+      "legacy_reason": "Legacy googleforward.Antigravity OpenAI-compatible forwarding returns nil MessagesResult when Execute returns a mid-stream read error, discarding the partial result.Usage retained by ObserveRaw.",
       "stage4_status": "fixed",
-      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
     },
     {
       "route": "chat_via_antigravity_gemini",
@@ -1349,9 +1349,9 @@
       "legacy_rules": [
         "missing_usage_log"
       ],
-      "legacy_reason": "Legacy HandleAntigravityCompatStream returns nil StreamResult on mid-stream socket disconnect instead of returning observed partial usageMetadata for settlement.",
+      "legacy_reason": "Legacy googleforward.Antigravity OpenAI-compatible forwarding returns nil MessagesResult when Execute returns a mid-stream read error, discarding the partial result.Usage retained by ObserveRaw.",
       "stage4_status": "fixed",
-      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE, while googleforward.Antigravity.ForwardConverted retains MessagesResult when result.HasUsage || result.Served."
     }
   ]
 }
