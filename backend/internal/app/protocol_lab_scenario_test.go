@@ -319,6 +319,51 @@ type stage2IRStreamConverter struct {
 	stream *convert.Stream // underlying stateful IR stream converter
 }
 
+// stage3ResolutionSummary aggregates cell and defect resolution counts for one
+// Stage 3 Gemini baseline section or across all three sections combined.
+type stage3ResolutionSummary struct {
+	TotalStage3Cells          int `json:"total_stage3_cells"`          // total Stage 3 Gemini cells evaluated in this section
+	LegacyPassed              int `json:"legacy_passed"`               // cells passing on the legacy baseline
+	LegacySkipped             int `json:"legacy_skipped"`              // cells skipped due to absent scenario fixtures
+	LegacyFailed              int `json:"legacy_failed"`               // cells failing on the legacy baseline
+	Fixed                     int `json:"fixed"`                       // legacy fail cells now passing on Stage 3 IR paths
+	StillPresent              int `json:"still_present"`               // legacy fail cells intentionally unchanged in Stage 3
+	Regressed                 int `json:"regressed"`                   // legacy pass cells that failed on Stage 3 (must be 0)
+	ConversionRoutesRemaining int `json:"conversion_routes_remaining"` // cross-protocol conversion fail cells remaining (must be 0)
+}
+
+// stage3DefectResolution records the item-by-item Stage 3 verification outcome
+// for one legacy Gemini "fail" cell from legacy_baseline.json.
+type stage3DefectResolution struct {
+	Section      string              `json:"section"`               // "entries", "gateway_routes", or "client_lab"
+	Route        string              `json:"route"`                 // route slug from legacy_baseline.json
+	Client       protocol.ProtocolID `json:"client"`                // client wire protocol
+	Upstream     protocol.ProtocolID `json:"upstream"`              // Stage 3 Gemini upstream wire protocol
+	Scenario     string              `json:"scenario"`              // scenario slug
+	Law          string              `json:"law"`                   // evaluated law identifier
+	LegacyRules  []string            `json:"legacy_rules"`          // violated rule IDs recorded in legacy_baseline.json
+	LegacyReason string              `json:"legacy_reason"`         // single-line legacy root cause
+	Stage3Status string              `json:"stage3_status"`         // "fixed" or "still_present"
+	Stage3Rules  []string            `json:"stage3_rules,omitzero"` // remaining rule IDs when stage3_status is "still_present"
+	Resolution   string              `json:"resolution"`            // verified single-line explanation of Stage 3 outcome
+}
+
+// stage3BaselineResolutionReport serializes into testdata/golden/stage3_baseline_resolution.json
+// to audit every Stage 3 Gemini legacy failure across pure conversion, gateway routes, and client lab.
+type stage3BaselineResolutionReport struct {
+	Stage         int                      `json:"stage"`          // stage number (3)
+	PureMatrix    stage3ResolutionSummary  `json:"pure_matrix"`    // pure Gemini conversion matrix section summary
+	GatewayRoutes stage3ResolutionSummary  `json:"gateway_routes"` // T5 Gemini gateway route matrix section summary
+	ClientLab     stage3ResolutionSummary  `json:"client_lab"`     // T6 Gemini client laboratory section summary
+	Overall       stage3ResolutionSummary  `json:"overall"`        // aggregate counts across all Stage 3 sections
+	Defects       []stage3DefectResolution `json:"defects"`        // ordered item-by-item legacy defect resolutions
+}
+
+// stage3IRConverter adapts convert.NewExchange to testkit.Converter so Stage 3
+// baseline reconciliation evaluates Laws Q3, S3, and S7 across all three pure
+// Gemini GenerateContent conversion routes.
+type stage3IRConverter struct{}
+
 // TestProtocolLabRouterEndpointsAndCache exercises newProtocolLabRouter's
 // UseIRConversion wiring propagation, in-memory session and reasoning caches,
 // group protocol_fallbacks gating, and auxiliary endpoint wiring. It protects
@@ -2871,6 +2916,7 @@ func TestProtocolLabIRNativeReplayMatrix(t *testing.T) {
 					require.NoError(t, rErr)
 					require.Equal(t, "session.updated", gjson.GetBytes(updAck, "type").String())
 				}
+				// Ignore best-effort normal WebSocket closure errors after the terminal response.completed frame has already been verified.
 				_ = clientConn.Close(websocket.StatusNormalClosure, "done")
 
 				mu.Lock()
@@ -3623,7 +3669,8 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 }
 
 // makeLabProviderSpec builds a labProvider mapping canonical client fixture
-// model names onto prov.upstreamModel.
+// model names onto prov.upstreamModel and binds explicit payg model protocol
+// overrides on OpenCode targets so models outside the embedded catalog route cleanly.
 func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProviderKindSpec) labProvider {
 	mapping := map[string]string{
 		"claude-sonnet-4-5":          prov.upstreamModel,
@@ -3637,6 +3684,16 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 		"gemini-2.5-flash":           prov.upstreamModel,
 		prov.upstreamModel:           prov.upstreamModel,
 	}
+	var creds map[string]any
+	if prov.platform == capability.PlatformOpenCode && prov.upstreamProtocol != "" {
+		creds = map[string]any{
+			"opencode_model_protocols": map[string]any{
+				"payg": map[string]any{
+					prov.upstreamModel: string(prov.upstreamProtocol),
+				},
+			},
+		}
+	}
 	return labProvider{
 		ID:               id,
 		Platform:         prov.platform,
@@ -3647,6 +3704,7 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 		EnabledProtocols: prov.enabledProtocols,
 		Priority:         priority,
 		Concurrency:      4,
+		Credentials:      creds,
 		Extra:            prov.extra,
 	}
 }
@@ -4241,8 +4299,8 @@ func hasLeakedForeignReplayToken(prov labProviderKindSpec, body []byte) bool {
 			for _, part := range turn.Get("parts").Array() {
 				for _, field := range []string{"thoughtSignature", "thought_signature"} {
 					sig := part.Get(field).String()
-					// Anthropic EqQB signatures or OpenAI gAAAA ciphertext are invalid in Gemini thoughtSignature.
-					if strings.HasPrefix(sig, "EqQB") || strings.HasPrefix(sig, "gAAAA") {
+					// Anthropic EqQB signatures or OpenAI/Grok gAAAA/xai_ ciphertext are invalid in Gemini thoughtSignature.
+					if strings.HasPrefix(sig, "EqQB") || strings.HasPrefix(sig, "gAAAA") || strings.HasPrefix(sig, "xai_") {
 						return true
 					}
 				}
@@ -5676,6 +5734,1991 @@ func sumStage2Summaries(parts ...stage2ResolutionSummary) stage2ResolutionSummar
 	var total stage2ResolutionSummary
 	for _, p := range parts {
 		total.TotalStage2Cells += p.TotalStage2Cells
+		total.LegacyPassed += p.LegacyPassed
+		total.LegacySkipped += p.LegacySkipped
+		total.LegacyFailed += p.LegacyFailed
+		total.Fixed += p.Fixed
+		total.StillPresent += p.StillPresent
+		total.Regressed += p.Regressed
+		total.ConversionRoutesRemaining += p.ConversionRoutesRemaining
+	}
+	return total
+}
+
+// openCodeGeminiLabSpec returns the OpenCode Gemini GenerateContent provider
+// archetype shared across Stage 3 T5 and T6 IR verification suites. Using
+// OpenCode's bundled gemini-3-flash offering resolves canonical author
+// google/gemini-3-flash-preview while keeping protocolLabProviders' 16-route
+// Stage 0 legacy baseline unchanged.
+func openCodeGeminiLabSpec() labProviderKindSpec {
+	return labProviderKindSpec{
+		kind:             "opencode_gemini",
+		platform:         capability.PlatformOpenCode,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolGeminiGenerateContent,
+		upstreamModel:    "gemini-3-flash",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"gemini-signature"},
+		},
+		failoverStatus: 529,
+	}
+}
+
+// vertexGeminiLabSpec returns the Google Vertex service_account Gemini
+// GenerateContent provider archetype shared across Stage 3 T5 and T6 IR suites.
+// Keeping this specification local preserves protocolLabProviders' 16-route baseline.
+func vertexGeminiLabSpec() labProviderKindSpec {
+	return labProviderKindSpec{
+		kind:             "gemini_vertex",
+		platform:         capability.PlatformGemini,
+		providerType:     capability.ProviderTypeServiceAccount,
+		upstreamProtocol: protocol.ProtocolGeminiGenerateContent,
+		upstreamModel:    "gemini-2.5-pro",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"gemini-signature"},
+		},
+		failoverStatus: http.StatusUnauthorized,
+	}
+}
+
+// TestProtocolLabIRGeminiUpstreamMatrix exercises Stage 3's merged Gemini
+// GenerateContent conversion path across Google Gemini (API Key, Vertex
+// service_account, and Code Assist OAuth), OpenCode Gemini, and
+// /v1/messages/count_tokens with UseIRConversion enabled. All 33 canonical
+// scenarios, client-vs-settled usage parity, 5-second sparse usageMetadata
+// tail-frame merging, pre-first-byte and HTTP 200 SSE leading-frame failover,
+// mid-stream disconnect block closure, client 400 validation without scheduler
+// penalties, same-provider signature-400 compatibility retries, CallMemory
+// two-turn bindings, single-hop Cursor input-shaped Chat turns, and mixed-group
+// native/converted carrier isolation must satisfy strict protocol laws.
+func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+
+	var targetCombos []labRouteCombo
+	for _, combo := range activeLabRouteCombos() {
+		if combo.slug == "messages_via_gemini" ||
+			combo.slug == "responses_via_gemini" ||
+			combo.slug == "chat_via_gemini" {
+			targetCombos = append(targetCombos, combo)
+		}
+	}
+	require.Len(t, targetCombos, 3)
+
+	openCodeSpec := openCodeGeminiLabSpec()
+	for _, client := range protocolLabClients[:3] {
+		targetCombos = append(targetCombos, labRouteCombo{
+			slug:     client.slug + "_via_" + openCodeSpec.kind,
+			client:   client,
+			provider: openCodeSpec,
+		})
+	}
+	require.Len(t, targetCombos, 6)
+
+	for _, combo := range targetCombos {
+		t.Run(combo.slug, func(t *testing.T) {
+			for _, scenario := range protocolLabScenarios {
+				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+					"IR Gemini T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
+				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+					"IR Gemini T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
+			}
+
+			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+				"IR Gemini T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
+
+			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+				"IR Gemini T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
+
+			errFmtEntry := runLabErrorFormatCell(t, corpus, combo, true)
+			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+				"IR Gemini T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
+
+			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false, true)
+			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+				"IR Gemini T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
+
+			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
+			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+				"IR Gemini T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
+		})
+	}
+
+	t.Run("opencode_bearer_and_session_header_adaptation", func(t *testing.T) {
+		okSSE := "data: {\"responseId\":\"gem_oc_hdr\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"opencode-gemini-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":5,\"totalTokenCount\":19}}\n\n"
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "opencode_gemini_hdr", Default: testkit.Reply{Raw: okSSE}},
+			Validation: openCodeSpec.validation,
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, openCodeSpec)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			gwSrv.URL+"/v1/responses",
+			strings.NewReader(`{"model":"gpt-5","stream":true,"input":"verify opencode gemini headers"}`),
+		)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer lab-api-key")
+		req.Header.Set("session_id", "sess-opencode-gem-77")
+
+		resp, err := gwSrv.Client().Do(req)
+		require.NoError(t, err)
+		respBytes, err := io.ReadAll(resp.Body)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(respBytes))
+		require.Contains(t, string(respBytes), "opencode-gemini-ok")
+
+		reqs := upH.Requests()
+		require.Len(t, reqs, 1)
+		require.Empty(t, upH.Violations())
+		require.Equal(t, "Bearer lab-fixture-key", reqs[0].Headers.Get("Authorization"))
+		require.Empty(t, reqs[0].Headers.Get("x-goog-api-key"))
+		require.Equal(t, "sess-opencode-gem-77", reqs[0].Headers.Get("X-OpenCode-Session"))
+	})
+
+	t.Run("vertex_service_account_and_code_assist_oauth_streaming_and_buffered", func(t *testing.T) {
+		t.Run("vertex_service_account", func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			var auths []string
+			vtxSSE := "data: {\"responseId\":\"gem_vtx_s\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"vertex-gemini-stream-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":18,\"cachedContentTokenCount\":6,\"candidatesTokenCount\":5,\"totalTokenCount\":23}}\n\n"
+			vtxJSON := `{"responseId":"gem_vtx_b","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"vertex-gemini-buffered-ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"cachedContentTokenCount":4,"candidatesTokenCount":6,"totalTokenCount":26}}`
+
+			vtxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, raw, testkit.RequestValidationOptions{
+					DialectRules: []string{"gemini-signature"},
+				}))
+				mu.Lock()
+				paths = append(paths, r.URL.Path+"?"+r.URL.RawQuery)
+				auths = append(auths, r.Header.Get("Authorization"))
+				mu.Unlock()
+				if strings.Contains(r.URL.Path, ":streamGenerateContent") {
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, vtxSSE)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, vtxJSON)
+			}))
+			defer vtxSrv.Close()
+
+			vtxSpec := vertexGeminiLabSpec()
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, vtxSrv.URL, vtxSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			for _, client := range protocolLabClients[:3] {
+				lab.ResetUsageLogs()
+				var sBody, bBody []byte
+				switch client.protocol {
+				case protocol.ProtocolAnthropicMessages:
+					sBody = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"hello vertex"}]}`)
+					bBody = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"hello vertex buffered"}]}`)
+				case protocol.ProtocolOpenAIResponses:
+					sBody = []byte(`{"model":"gpt-5","stream":true,"input":"hello vertex"}`)
+					bBody = []byte(`{"model":"gpt-5","stream":false,"input":"hello vertex buffered"}`)
+				case protocol.ProtocolOpenAIChatCompletions:
+					sBody = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hello vertex"}]}`)
+					bBody = []byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"hello vertex buffered"}]}`)
+				}
+
+				stS, ctS, respS := sendLabClientRequest(t, gwSrv, client, sBody)
+				require.Equal(t, http.StatusOK, stS, client.slug)
+				require.Contains(t, strings.ToLower(ctS), "text/event-stream")
+				require.Contains(t, string(respS), "vertex-gemini-stream-ok")
+				framesS, fErr := readAllSSEFrames(respS)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(client.protocol, framesS, testkit.GrammarOptions{}))
+				require.Empty(t, compareClientAndSettledUsage(client.protocol, framesS, lab.UsageLogs()))
+
+				lab.ResetUsageLogs()
+				stB, ctB, respB := sendLabClientRequest(t, gwSrv, client, bBody)
+				require.Equal(t, http.StatusOK, stB, client.slug)
+				require.Contains(t, strings.ToLower(ctB), "application/json")
+				require.Contains(t, string(respB), "vertex-gemini-buffered-ok")
+				logsB := lab.UsageLogs()
+				require.Len(t, logsB, 1)
+				require.Equal(t, 16, logsB[0].InputTokens)
+				require.Equal(t, 4, logsB[0].CacheReadTokens)
+				require.Equal(t, 6, logsB[0].OutputTokens)
+			}
+
+			mu.Lock()
+			gotPaths := slices.Clone(paths)
+			gotAuths := slices.Clone(auths)
+			mu.Unlock()
+			require.Len(t, gotPaths, 6)
+			for i, p := range gotPaths {
+				require.Contains(t, p, "/projects/lab-vertex-project/locations/us-east5/publishers/google/models/gemini-2.5-pro:")
+				require.Equal(t, "Bearer lab-vertex-token", gotAuths[i])
+			}
+		})
+
+		t.Run("code_assist_oauth_wrapping_and_buffered_sse_folding", func(t *testing.T) {
+			var mu sync.Mutex
+			var envelopes [][]byte
+			var paths []string
+			caSSE := "data: {\"response\":{\"responseId\":\"gem_ca_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"code-assist-folded-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":22,\"cachedContentTokenCount\":2,\"candidatesTokenCount\":7,\"totalTokenCount\":29}}}\n\n"
+
+			caSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				mu.Lock()
+				envelopes = append(envelopes, raw)
+				paths = append(paths, r.URL.Path+"?"+r.URL.RawQuery)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, caSSE)
+			}))
+			defer caSrv.Close()
+
+			caProv := labProvider{
+				ID:       101,
+				Name:     "gemini-code-assist",
+				Platform: capability.PlatformGemini,
+				Type:     capability.ProviderTypeOAuth,
+				BaseURL:  caSrv.URL,
+				Models:   []string{"gemini-2.5-pro"},
+				ModelMapping: map[string]string{
+					"claude-sonnet-4-5": "gemini-2.5-pro",
+					"gpt-5":             "gemini-2.5-pro",
+					"gpt-4o":            "gemini-2.5-pro",
+				},
+				Credentials: map[string]any{
+					"access_token": "lab-ca-oauth-token",
+					"project_id":   "lab-ca-gcp-project",
+					"oauth_type":   "code_assist",
+				},
+			}
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{caProv},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			// Buffered Chat request over project-bearing Code Assist OAuth streams SSE upstream and folds via Exchange.Buffer.
+			stB, ctB, respB := sendLabClientRequest(
+				t,
+				gwSrv,
+				protocolLabClients[2],
+				[]byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"fold code assist"}]}`),
+			)
+			require.Equal(t, http.StatusOK, stB)
+			require.Contains(t, strings.ToLower(ctB), "application/json")
+			require.Equal(t, "code-assist-folded-ok", gjson.GetBytes(respB, "choices.0.message.content").String())
+			require.Equal(t, int64(22), gjson.GetBytes(respB, "usage.prompt_tokens").Int())
+			require.Equal(t, int64(2), gjson.GetBytes(respB, "usage.prompt_tokens_details.cached_tokens").Int())
+			require.Equal(t, int64(7), gjson.GetBytes(respB, "usage.completion_tokens").Int())
+
+			mu.Lock()
+			require.Len(t, envelopes, 1)
+			require.Len(t, paths, 1)
+			sentEnv := envelopes[0]
+			sentPath := paths[0]
+			mu.Unlock()
+			require.Equal(t, "/v1internal:streamGenerateContent?alt=sse", sentPath)
+			require.Equal(t, "lab-ca-gcp-project", gjson.GetBytes(sentEnv, "project").String())
+			require.Equal(t, "gemini-2.5-pro", gjson.GetBytes(sentEnv, "model").String())
+			require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, []byte(gjson.GetBytes(sentEnv, "request").Raw), testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature"},
+			}))
+		})
+	})
+
+	t.Run("sparse_usage_metadata_tail_window_within_5s", func(t *testing.T) {
+		gemSpec := findLabProviderKind("gemini")
+		for _, client := range protocolLabClients[:3] {
+			t.Run(client.slug, func(t *testing.T) {
+				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, rErr := io.ReadAll(r.Body)
+					require.NoError(t, rErr)
+					require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, raw, gemSpec.validation))
+
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					flusher, ok := w.(http.Flusher)
+					require.True(t, ok)
+
+					// Frame 1 delivers content, finishReason STOP, and initial prompt + cached counts.
+					_, _ = io.WriteString(w, "data: {\"responseId\":\"gem_tail_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"sparse-tail-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":60,\"cachedContentTokenCount\":15,\"candidatesTokenCount\":0,\"totalTokenCount\":60}}\n\n")
+					flusher.Flush()
+
+					// Delay the sparse usageMetadata tail frame inside ReadGeminiStream's 5s tail
+					// collection window after c.Complete() has stopped downstream keepalives.
+					time.Sleep(150 * time.Millisecond)
+					_, _ = io.WriteString(w, "data: {\"responseId\":\"gem_tail_1\",\"modelVersion\":\"gemini-2.5-pro\",\"usageMetadata\":{\"candidatesTokenCount\":18,\"thoughtsTokenCount\":7,\"totalTokenCount\":85}}\n\n")
+					flusher.Flush()
+				}))
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:         []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, gemSpec)},
+					KeepaliveInterval: 45 * time.Millisecond,
+					UseIRConversion:   true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				var reqPayload []byte
+				switch client.protocol {
+				case protocol.ProtocolAnthropicMessages:
+					reqPayload = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"tail usage"}]}`)
+				case protocol.ProtocolOpenAIResponses:
+					reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"tail usage"}`)
+				case protocol.ProtocolOpenAIChatCompletions:
+					reqPayload = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"tail usage"}]}`)
+				}
+
+				status, ct, respBytes := sendLabClientRequest(t, gwSrv, client, reqPayload)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, strings.ToLower(ct), "text/event-stream")
+				require.Contains(t, string(respBytes), "sparse-tail-ok")
+
+				frames, fErr := readAllSSEFrames(respBytes)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(client.protocol, frames, testkit.GrammarOptions{}),
+					"client stream frames: %s", string(respBytes))
+
+				logs := lab.UsageLogs()
+				require.Len(t, logs, 1)
+				require.Equal(t, 45, logs[0].InputTokens)
+				require.Equal(t, 15, logs[0].CacheReadTokens)
+				require.Equal(t, 25, logs[0].OutputTokens)
+				require.Empty(t, compareClientAndSettledUsage(client.protocol, frames, logs))
+			})
+		}
+	})
+
+	t.Run("http200_sse_leading_frame_staging_failover", func(t *testing.T) {
+		primarySSE := "data: {\"responseId\":\"gem_stage_p1\",\"modelVersion\":\"gemini-2.5-pro\",\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":0,\"totalTokenCount\":12}}\n\n" +
+			"data: {\"error\":{\"code\":503,\"message\":\"primary gemini stream overloaded\",\"status\":\"UNAVAILABLE\"}}\n\n"
+		secondarySSE := "data: {\"responseId\":\"gem_stage_p2\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"gemini-fallback-p2-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":5,\"totalTokenCount\":21}}\n\n"
+
+		for _, provSpec := range []labProviderKindSpec{findLabProviderKind("gemini"), openCodeSpec} {
+			for _, client := range protocolLabClients[:3] {
+				t.Run(client.slug+"_via_"+provSpec.kind, func(t *testing.T) {
+					primaryH := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "gem_p1_sse_fail", Default: testkit.Reply{Raw: primarySSE}},
+						Validation: provSpec.validation,
+					})
+					secondaryH := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "gem_p2_sse_ok", Default: testkit.Reply{Raw: secondarySSE}},
+						Validation: provSpec.validation,
+					})
+					p1Srv := httptest.NewServer(primaryH)
+					defer p1Srv.Close()
+					p2Srv := httptest.NewServer(secondaryH)
+					defer p2Srv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{
+							makeLabProviderSpec(1, 0, p1Srv.URL, provSpec),
+							makeLabProviderSpec(2, 1, p2Srv.URL, provSpec),
+						},
+						MaxProviderSwitches: 2,
+						UseIRConversion:     true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					var reqPayload []byte
+					switch client.protocol {
+					case protocol.ProtocolAnthropicMessages:
+						reqPayload = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"ping"}]}`)
+					case protocol.ProtocolOpenAIResponses:
+						reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"ping"}`)
+					case protocol.ProtocolOpenAIChatCompletions:
+						reqPayload = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"ping"}]}`)
+					}
+
+					status, ct, respBytes := sendLabClientRequest(t, gwSrv, client, reqPayload)
+					require.Equal(t, http.StatusOK, status)
+					require.Contains(t, strings.ToLower(ct), "text/event-stream")
+					require.Contains(t, string(respBytes), "gemini-fallback-p2-ok")
+					require.NotContains(t, string(respBytes), "gem_stage_p1")
+					require.Len(t, primaryH.Requests(), 1)
+					require.Len(t, secondaryH.Requests(), 1)
+
+					frames, err := readAllSSEFrames(respBytes)
+					require.NoError(t, err)
+					require.Empty(t, testkit.ValidateStreamGrammar(client.protocol, frames, testkit.GrammarOptions{}))
+					logs := lab.UsageLogs()
+					require.Len(t, logs, 1)
+					require.Equal(t, int64(2), logs[0].ProviderID)
+				})
+			}
+		}
+	})
+
+	t.Run("client_validation_400_without_provider_penalty", func(t *testing.T) {
+		okSSE := "data: {\"responseId\":\"gem_after_400\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"gemini-still-healthy\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":3,\"totalTokenCount\":12}}\n\n"
+
+		for _, provSpec := range []labProviderKindSpec{findLabProviderKind("gemini"), vertexGeminiLabSpec(), openCodeSpec} {
+			t.Run(provSpec.kind, func(t *testing.T) {
+				upH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "gem_health_guard", Default: testkit.Reply{Raw: okSSE}},
+					Validation: provSpec.validation,
+				})
+				upSrv := httptest.NewServer(upH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				badPayloads := []struct {
+					client labClientSpec // inbound client protocol descriptor
+					body   []byte        // invalid client request payload
+				}{
+					{
+						client: protocolLabClients[0],
+						body:   []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`),
+					},
+					{
+						client: protocolLabClients[1],
+						body:   []byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"ultra"},"input":"hi"}`),
+					},
+					{
+						client: protocolLabClients[2],
+						body:   []byte(`{"model":"gpt-4o","stream":false,"reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`),
+					},
+				}
+
+				for _, bp := range badPayloads {
+					st, _, errBytes := sendLabClientRequest(t, gwSrv, bp.client, bp.body)
+					require.Equal(t, http.StatusBadRequest, st, bp.client.slug)
+					require.True(t, hasClientErrorEnvelope(bp.client.protocol, errBytes), "%s: %s", bp.client.slug, string(errBytes))
+				}
+				require.Empty(t, upH.Requests(), "upstream must not be contacted on local 400 validation failure")
+				require.Empty(t, lab.UsageLogs())
+
+				// Confirm Provider 101 remains immediately schedulable with zero cooldown penalty.
+				stOK, _, okBytes := sendLabClientRequest(
+					t,
+					gwSrv,
+					protocolLabClients[1],
+					[]byte(`{"model":"gpt-5","stream":true,"input":"healthy check"}`),
+				)
+				require.Equal(t, http.StatusOK, stOK)
+				require.Contains(t, string(okBytes), "gemini-still-healthy")
+				require.Len(t, upH.Requests(), 1)
+				require.Len(t, lab.UsageLogs(), 1)
+			})
+		}
+	})
+
+	t.Run("signature_400_compatibility_same_provider_retry", func(t *testing.T) {
+		turn1SSE := "data: {\"responseId\":\"gem_sig_t1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Checking order ledger.\",\"thought\":true,\"thoughtSignature\":\"CpEBCgIIAxgB\"},{\"functionCall\":{\"id\":\"call_gem_sig_1\",\"name\":\"lookup\",\"args\":{\"order_id\":9007199254740993}},\"thoughtSignature\":\"CpEBCgQIAxgC\"},{\"functionCall\":{\"id\":\"call_gem_sig_2\",\"name\":\"lookup\",\"args\":{\"order_id\":42}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":24,\"candidatesTokenCount\":10,\"thoughtsTokenCount\":6,\"totalTokenCount\":40}}\n\n"
+		turn2FreshSSE := "data: {\"responseId\":\"gem_sig_t2\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Fresh turn2 thought.\",\"thought\":true,\"thoughtSignature\":\"CpEBCgYIAxgD\"},{\"functionCall\":{\"id\":\"call_gem_fresh_2\",\"name\":\"lookup\",\"args\":{\"order_id\":77}},\"thoughtSignature\":\"CpEBCggIAxgE\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":36,\"candidatesTokenCount\":9,\"thoughtsTokenCount\":5,\"totalTokenCount\":50}}\n\n"
+		turn3DoneSSE := "data: {\"responseId\":\"gem_sig_t3\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"signature-retry-sealed-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":48,\"candidatesTokenCount\":5,\"totalTokenCount\":53}}\n\n"
+
+		for _, provSpec := range []labProviderKindSpec{findLabProviderKind("gemini"), openCodeSpec} {
+			t.Run(provSpec.kind, func(t *testing.T) {
+				var mu sync.Mutex
+				var bodies [][]byte
+				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, rErr := io.ReadAll(r.Body)
+					require.NoError(t, rErr)
+					require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, raw, provSpec.validation),
+						"attempt body violated strict Gemini rules: %s", string(raw))
+
+					mu.Lock()
+					idx := len(bodies)
+					bodies = append(bodies, raw)
+					mu.Unlock()
+
+					switch idx {
+					case 0:
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, turn1SSE)
+					case 1:
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = io.WriteString(w, `{"error":{"code":400,"message":"Unable to submit request because thought_signature is invalid.","status":"INVALID_ARGUMENT"}}`)
+					case 2:
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, turn2FreshSSE)
+					default:
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, turn3DoneSSE)
+					}
+				}))
+				defer upSrv.Close()
+
+				prov := makeLabProviderSpec(101, 0, upSrv.URL, provSpec)
+				delete(prov.ModelMapping, "gpt-5")
+				if prov.Credentials == nil {
+					prov.Credentials = make(map[string]any)
+				}
+				prov.Credentials["effort_model_mapping"] = map[string]any{
+					"gpt-5": map[string]any{"high": provSpec.upstreamModel},
+				}
+				prov.Credentials["effort_model_mapping_strip_effort"] = true
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{prov},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				turn1Req := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high"},"input":[{"type":"message","role":"user","content":"verify order 9007199254740993"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"order_id":{"type":"integer"}}}}]}`)
+				st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], turn1Req)
+				require.Equal(t, http.StatusOK, st1)
+				require.Contains(t, string(resp1), "trc1:gemini:")
+				frames1, err := readAllSSEFrames(resp1)
+				require.NoError(t, err)
+
+				turn2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+					PrevRequest:              turn1Req,
+					ResponseFrames:           frames1,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "continue after tool results",
+				})
+				require.NoError(t, err)
+				turn2Req := prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, turn2Raw)
+
+				st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], turn2Req)
+				require.Equal(t, http.StatusOK, st2, string(resp2))
+				require.Contains(t, string(resp2), "trc1:gemini:")
+				frames2, err := readAllSSEFrames(resp2)
+				require.NoError(t, err)
+
+				// Turn 3 replays Turn 2's response to prove the original Exchange sealed the new response tokens.
+				turn3Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+					PrevRequest:              turn2Req,
+					ResponseFrames:           frames2,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "finalize",
+				})
+				require.NoError(t, err)
+				st3, _, resp3 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, turn3Raw))
+				require.Equal(t, http.StatusOK, st3, string(resp3))
+				require.Contains(t, string(resp3), "signature-retry-sealed-ok")
+
+				mu.Lock()
+				captured := slices.Clone(bodies)
+				mu.Unlock()
+				require.Len(t, captured, 4)
+
+				// Attempt 1 of Turn 2 sent unpacked CpEB signatures and explicit CallMemory IDs.
+				require.Contains(t, string(captured[1]), `"CpEBCgIIAxgB"`)
+				require.Contains(t, string(captured[1]), `"CpEBCgQIAxgC"`)
+				require.Contains(t, string(captured[1]), `"call_gem_sig_1"`)
+				require.False(t, gjson.GetBytes(captured[1], "generationConfig.thinkingConfig").Exists(),
+					"StripEffort must omit residual thinkingConfig on Turn 2 attempt 1: %s", string(captured[1]))
+
+				// Compatibility retry (Attempt 2 of Turn 2) stripped CpEB tokens, omitted CallMemory IDs,
+				// wrote PlaceholderToken on step head, preserved 64-bit integer precision, and kept StripEffort.
+				require.NotContains(t, string(captured[2]), "CpEBCgIIAxgB")
+				require.NotContains(t, string(captured[2]), "CpEBCgQIAxgC")
+				require.NotContains(t, string(captured[2]), "call_gem_sig_1")
+				require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(captured[2], "contents.1.parts.0.thoughtSignature").String())
+				require.Equal(t, "9007199254740993", gjson.GetBytes(captured[2], "contents.1.parts.0.functionCall.args.order_id").Raw)
+				require.False(t, gjson.GetBytes(captured[2], "generationConfig.thinkingConfig").Exists(),
+					"StripEffort must remain active on compatibility retry: %s", string(captured[2]))
+
+				// Turn 3 proves the original Exchange still sealed Turn 2's fresh thoughtSignature and CallMemory binding.
+				require.Contains(t, string(captured[3]), `"CpEBCgYIAxgD"`)
+				require.Contains(t, string(captured[3]), `"CpEBCggIAxgE"`)
+				require.Contains(t, string(captured[3]), `"call_gem_fresh_2"`)
+				require.Len(t, lab.UsageLogs(), 3)
+			})
+		}
+	})
+
+	t.Run("call_memory_explicit_nameless_late_and_parallel_unsigned", func(t *testing.T) {
+		gemSpec := findLabProviderKind("gemini")
+		doneSSE := "data: {\"responseId\":\"gem_cm_done\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"call-memory-verified\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":28,\"candidatesTokenCount\":4,\"totalTokenCount\":32}}\n\n"
+
+		t.Run("explicit_id_and_cross_provider_scope_isolation", func(t *testing.T) {
+			turn1SSE := "data: {\"responseId\":\"gem_cm_exp\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_orig_id_1\",\"name\":\"lookup\",\"args\":{\"city\":\"Paris\"}},\"thoughtSignature\":\"CpEBCgIIAxgB\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":6,\"totalTokenCount\":22}}\n\n"
+
+			p1H := mockupstream.NewWithConfig(mockupstream.Config{
+				Script: testkit.Script{
+					Name: "cm_explicit_p1",
+					Turns: []testkit.Turn{
+						{Reply: testkit.Reply{Raw: turn1SSE}},
+						{Reply: testkit.Reply{Raw: doneSSE}},
+					},
+				},
+				Validation: gemSpec.validation,
+			})
+			p2H := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "cm_explicit_p2", Default: testkit.Reply{Raw: doneSSE}},
+				Validation: gemSpec.validation,
+			})
+			p1Srv := httptest.NewServer(p1H)
+			defer p1Srv.Close()
+			p2Srv := httptest.NewServer(p2H)
+			defer p2Srv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, p1Srv.URL, gemSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Req := []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"weather in Paris"}]}`)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], t1Req)
+			require.Equal(t, http.StatusOK, st1)
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolAnthropicMessages, testkit.TurnInput{
+				PrevRequest:              t1Req,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "summarize",
+			})
+			require.NoError(t, err)
+			t2Req := prepareLabStreamRequestBody(protocol.ProtocolAnthropicMessages, t2Raw)
+
+			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], t2Req)
+			require.Equal(t, http.StatusOK, st2)
+			require.Contains(t, string(resp2), "call-memory-verified")
+			require.Empty(t, p1H.Violations())
+			sentP1 := p1H.Requests()[1].Body
+			require.Equal(t, "gem_orig_id_1", gjson.GetBytes(sentP1, "contents.1.parts.0.functionCall.id").String())
+			require.Equal(t, "CpEBCgIIAxgB", gjson.GetBytes(sentP1, "contents.1.parts.0.thoughtSignature").String())
+			require.Equal(t, "gem_orig_id_1", gjson.GetBytes(sentP1, "contents.2.parts.0.functionResponse.id").String())
+
+			// Switching to Provider 202 misses Provider 101's scoped CallMemory, omitting foreign IDs and writing PlaceholderToken.
+			lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, p2Srv.URL, gemSpec)})
+			st3, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[0], t2Req)
+			require.Equal(t, http.StatusOK, st3)
+			require.Empty(t, p2H.Violations())
+			sentP2 := p2H.Requests()[0].Body
+			require.False(t, gjson.GetBytes(sentP2, "contents.1.parts.0.functionCall.id").Exists())
+			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(sentP2, "contents.1.parts.0.thoughtSignature").String())
+		})
+
+		t.Run("nameless_parallel_same_function_calls", func(t *testing.T) {
+			turn1SSE := "data: {\"responseId\":\"gem_cm_nmls\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":{\"city\":\"Tokyo\"}},\"thoughtSignature\":\"CpEBCgIIAxgB\"},{\"functionCall\":{\"name\":\"lookup\",\"args\":{\"city\":\"Osaka\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":8,\"totalTokenCount\":24}}\n\n"
+
+			upH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script: testkit.Script{
+					Name: "cm_nameless",
+					Turns: []testkit.Turn{
+						{Reply: testkit.Reply{Raw: turn1SSE}},
+						{Reply: testkit.Reply{Raw: doneSSE}},
+					},
+				},
+				Validation: gemSpec.validation,
+			})
+			upSrv := httptest.NewServer(upH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, gemSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Req := []byte(`{"model":"gpt-5","stream":true,"input":"compare Tokyo and Osaka","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Req)
+			require.Equal(t, http.StatusOK, st1)
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+				PrevRequest:              t1Req,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "compare",
+			})
+			require.NoError(t, err)
+			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+			require.Equal(t, http.StatusOK, st2)
+			require.Contains(t, string(resp2), "call-memory-verified")
+			require.Empty(t, upH.Violations())
+
+			sent := upH.Requests()[1].Body
+			require.False(t, gjson.GetBytes(sent, "contents.1.parts.0.functionCall.id").Exists())
+			require.False(t, gjson.GetBytes(sent, "contents.1.parts.1.functionCall.id").Exists())
+			require.Equal(t, "CpEBCgIIAxgB", gjson.GetBytes(sent, "contents.1.parts.0.thoughtSignature").String())
+			require.False(t, gjson.GetBytes(sent, "contents.1.parts.1.thoughtSignature").Exists())
+			require.False(t, gjson.GetBytes(sent, "contents.2.parts.0.functionResponse.id").Exists())
+			require.False(t, gjson.GetBytes(sent, "contents.2.parts.1.functionResponse.id").Exists())
+		})
+
+		t.Run("late_streamed_signature_revision_streaming_and_buffered", func(t *testing.T) {
+			lateTurn1SSE := "data: {\"responseId\":\"gem_cm_late\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_late_id_9\",\"name\":\"lookup\",\"args\":{\"city\":\"Berlin\"}}}]}}]}\n\n" +
+				"data: {\"responseId\":\"gem_cm_late\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_late_id_9\",\"name\":\"lookup\",\"args\":{\"city\":\"Berlin\"}},\"thoughtSignature\":\"CpEBCgQIAxgC\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"totalTokenCount\":20}}\n\n"
+
+			// 1. Streaming Chat Completions client.
+			upH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script: testkit.Script{
+					Name: "cm_late_stream",
+					Turns: []testkit.Turn{
+						{Reply: testkit.Reply{Raw: lateTurn1SSE}},
+						{Reply: testkit.Reply{Raw: doneSSE}},
+					},
+				},
+				Validation: gemSpec.validation,
+			})
+			upSrv := httptest.NewServer(upH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, gemSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Req := []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"messages":[{"role":"user","content":"weather in Berlin"}]}`)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[2], t1Req)
+			require.Equal(t, http.StatusOK, st1)
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIChatCompletions, testkit.TurnInput{
+				PrevRequest:              t1Req,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "done",
+			})
+			require.NoError(t, err)
+			st2, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[2], prepareLabStreamRequestBody(protocol.ProtocolOpenAIChatCompletions, t2Raw))
+			require.Equal(t, http.StatusOK, st2)
+			require.Empty(t, upH.Violations())
+			sent := upH.Requests()[1].Body
+			require.Equal(t, "gem_late_id_9", gjson.GetBytes(sent, "contents.1.parts.0.functionCall.id").String())
+			require.Equal(t, "CpEBCgQIAxgC", gjson.GetBytes(sent, "contents.1.parts.0.thoughtSignature").String())
+
+			// 2. Buffered Responses client over Code Assist OAuth SSE (exercises Buffer.patchResponseLateSignatures).
+			var caBodies [][]byte
+			var caMu sync.Mutex
+			caLateSSE := "data: {\"response\":{\"responseId\":\"gem_ca_late\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_ca_late_1\",\"name\":\"lookup\",\"args\":{\"city\":\"Vienna\"}}}]}}]}}\n\n" +
+				"data: {\"response\":{\"responseId\":\"gem_ca_late\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_ca_late_1\",\"name\":\"lookup\",\"args\":{\"city\":\"Vienna\"}},\"thoughtSignature\":\"CpEBCgYIAxgD\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"totalTokenCount\":20}}}\n\n"
+			caDoneSSE := "data: {\"response\":{\"responseId\":\"gem_ca_done\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ca-late-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":4,\"totalTokenCount\":24}}}\n\n"
+			caSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				caMu.Lock()
+				idx := len(caBodies)
+				caBodies = append(caBodies, raw)
+				caMu.Unlock()
+				w.Header().Set("Content-Type", "text/event-stream")
+				if idx == 0 {
+					_, _ = io.WriteString(w, caLateSSE)
+				} else {
+					_, _ = io.WriteString(w, caDoneSSE)
+				}
+			}))
+			defer caSrv.Close()
+
+			caLab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID:           102,
+					Platform:     capability.PlatformGemini,
+					Type:         capability.ProviderTypeOAuth,
+					BaseURL:      caSrv.URL,
+					Models:       []string{"gemini-2.5-pro"},
+					ModelMapping: map[string]string{"gpt-5": "gemini-2.5-pro"},
+					Credentials: map[string]any{
+						"access_token": "lab-ca-token",
+						"project_id":   "lab-ca-project",
+						"oauth_type":   "code_assist",
+					},
+				}},
+				UseIRConversion: true,
+			})
+			caGW := httptest.NewServer(caLab)
+			defer caGW.Close()
+
+			bufT1 := []byte(`{"model":"gpt-5","stream":false,"input":"weather in Vienna","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`)
+			stB1, _, respB1 := sendLabClientRequest(t, caGW, protocolLabClients[1], bufT1)
+			require.Equal(t, http.StatusOK, stB1)
+			callID := gjson.GetBytes(respB1, "output.0.call_id").String()
+			require.Equal(t, "gem_ca_late_1", callID)
+
+			bufT2 := []byte(fmt.Sprintf(`{"model":"gpt-5","stream":false,"input":[{"type":"message","role":"user","content":"weather in Vienna"},{"type":"function_call","call_id":%q,"name":"lookup","arguments":"{\"city\":\"Vienna\"}"},{"type":"function_call_output","call_id":%q,"output":"sunny"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`, callID, callID))
+			stB2, _, respB2 := sendLabClientRequest(t, caGW, protocolLabClients[1], bufT2)
+			require.Equal(t, http.StatusOK, stB2)
+			require.Contains(t, string(respB2), "ca-late-ok")
+
+			caMu.Lock()
+			require.Len(t, caBodies, 2)
+			sentCA2 := caBodies[1]
+			caMu.Unlock()
+			require.Equal(t, "gem_ca_late_1", gjson.GetBytes(sentCA2, "request.contents.1.parts.0.functionCall.id").String())
+			require.Equal(t, "CpEBCgYIAxgD", gjson.GetBytes(sentCA2, "request.contents.1.parts.0.thoughtSignature").String())
+		})
+
+		t.Run("parallel_unsigned_calls_4b05d79a5", func(t *testing.T) {
+			unsignedTurn1SSE := "data: {\"responseId\":\"gem_cm_u\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_u_1\",\"name\":\"lookup\",\"args\":{\"city\":\"Rome\"}}},{\"functionCall\":{\"id\":\"gem_u_2\",\"name\":\"lookup\",\"args\":{\"city\":\"Madrid\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":8,\"totalTokenCount\":24}}\n\n"
+
+			upH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script: testkit.Script{
+					Name: "cm_parallel_unsigned",
+					Turns: []testkit.Turn{
+						{Reply: testkit.Reply{Raw: unsignedTurn1SSE}},
+						{Reply: testkit.Reply{Raw: doneSSE}},
+					},
+				},
+				Validation: gemSpec.validation,
+			})
+			upSrv := httptest.NewServer(upH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, gemSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Req := []byte(`{"model":"gpt-5","stream":true,"input":"compare Rome and Madrid","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Req)
+			require.Equal(t, http.StatusOK, st1)
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+				PrevRequest:              t1Req,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "summarize",
+			})
+			require.NoError(t, err)
+			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+			require.Equal(t, http.StatusOK, st2)
+			require.Contains(t, string(resp2), "call-memory-verified")
+			require.Empty(t, upH.Violations())
+
+			// Step head gets PlaceholderToken while the second confirmed-unsigned parallel call stays unsigned (4b05d79a5).
+			sent := upH.Requests()[1].Body
+			require.Equal(t, "gem_u_1", gjson.GetBytes(sent, "contents.1.parts.0.functionCall.id").String())
+			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(sent, "contents.1.parts.0.thoughtSignature").String())
+			require.Equal(t, "gem_u_2", gjson.GetBytes(sent, "contents.1.parts.1.functionCall.id").String())
+			require.False(t, gjson.GetBytes(sent, "contents.1.parts.1.thoughtSignature").Exists())
+		})
+	})
+
+	t.Run("cursor_input_shaped_chat_single_hop_to_gemini", func(t *testing.T) {
+		gemCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeGemini,
+			Data:   "CpEBCgIIAxgB",
+		})
+		require.NoError(t, err)
+
+		cursorReplySSE := "data: {\"responseId\":\"gem_cur_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_cur_patch_1\",\"name\":\"apply_patch\",\"args\":{\"input\":\"*** Begin Patch\\n*** End Patch\"}},\"thoughtSignature\":\"CpEBCgQIAxgC\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":25,\"candidatesTokenCount\":8,\"totalTokenCount\":33}}\n\n"
+		cursorReplyJSON := `{"responseId":"gem_cur_2","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"cursor-gemini-buffered-ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":25,"candidatesTokenCount":5,"totalTokenCount":30}}`
+
+		for _, provSpec := range []labProviderKindSpec{findLabProviderKind("gemini"), openCodeSpec} {
+			t.Run(provSpec.kind, func(t *testing.T) {
+				var mu sync.Mutex
+				var bodies [][]byte
+				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, rErr := io.ReadAll(r.Body)
+					require.NoError(t, rErr)
+					require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, raw, provSpec.validation))
+					mu.Lock()
+					bodies = append(bodies, raw)
+					mu.Unlock()
+					if strings.Contains(r.URL.Path, ":streamGenerateContent") {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, cursorReplySSE)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, cursorReplyJSON)
+				}))
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				makeCursorReq := func(stream bool) []byte {
+					return []byte(fmt.Sprintf(`{
+						"model":"gpt-4o",
+						"stream":%v,
+						"stream_options":{"include_usage":true},
+						"reasoning_effort":"high",
+						"input":[
+							{"type":"message","role":"user","content":"patch target.go"},
+							{"type":"reasoning","id":"rs_cur_gem","summary":[{"type":"summary_text","text":"Plan patch."}],"encrypted_content":%q},
+							{"type":"custom_tool_call","call_id":"call_c_prev","name":"apply_patch","input":"*** Prior Patch"},
+							{"type":"custom_tool_call_output","call_id":"call_c_prev","output":"applied"}
+						],
+						"tools":[{"type":"custom","name":"apply_patch","description":"apply unified patch"}]
+					}`, stream, gemCarrier))
+				}
+
+				stS, ctS, respS := sendLabClientRequest(t, gwSrv, protocolLabClients[2], makeCursorReq(true))
+				require.Equal(t, http.StatusOK, stS)
+				require.Contains(t, strings.ToLower(ctS), "text/event-stream")
+				framesS, fErr := readAllSSEFrames(respS)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, framesS, testkit.GrammarOptions{}))
+				require.Contains(t, string(respS), `"apply_patch"`)
+				logsS := lab.UsageLogs()
+				require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, framesS, logsS))
+				require.NotNil(t, logsS[0].ReasoningEffort)
+				require.Equal(t, "high", *logsS[0].ReasoningEffort)
+
+				lab.ResetUsageLogs()
+				stB, ctB, respB := sendLabClientRequest(t, gwSrv, protocolLabClients[2], makeCursorReq(false))
+				require.Equal(t, http.StatusOK, stB)
+				require.Contains(t, strings.ToLower(ctB), "application/json")
+				require.Equal(t, "cursor-gemini-buffered-ok", gjson.GetBytes(respB, "choices.0.message.content").String())
+				require.Len(t, lab.UsageLogs(), 1)
+
+				mu.Lock()
+				captured := slices.Clone(bodies)
+				mu.Unlock()
+				require.Len(t, captured, 2)
+				// Single-hop conversion preserves trc1:gemini: directly onto the Gemini thought part without an extra Chat hop.
+				for _, b := range captured {
+					require.Equal(t, "CpEBCgIIAxgB", gjson.GetBytes(b, "contents.1.parts.0.thoughtSignature").String())
+					require.True(t, gjson.GetBytes(b, "contents.1.parts.0.thought").Bool())
+					require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(b, "contents.1.parts.1.thoughtSignature").String())
+				}
+			})
+		}
+	})
+
+	t.Run("mixed_group_gemini_and_native_carrier_isolation", func(t *testing.T) {
+		gemRsnStreamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+			Source:   testkit.SourceWire,
+			Protocol: protocol.ProtocolGeminiGenerateContent,
+			Kind:     testkit.FixtureStream,
+			Scenario: "reasoning_tool_replay",
+		})
+		require.NoError(t, err)
+		msgTextMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+			Source:   testkit.SourceWire,
+			Protocol: protocol.ProtocolAnthropicMessages,
+			Kind:     testkit.FixtureStream,
+			Scenario: "text_basic",
+		})
+		require.NoError(t, err)
+		respTextMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+			Source:   testkit.SourceWire,
+			Protocol: protocol.ProtocolOpenAIResponses,
+			Kind:     testkit.FixtureStream,
+			Scenario: "text_basic",
+		})
+		require.NoError(t, err)
+		gemTextMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+			Source:   testkit.SourceWire,
+			Protocol: protocol.ProtocolGeminiGenerateContent,
+			Kind:     testkit.FixtureStream,
+			Scenario: "text_basic",
+		})
+		require.NoError(t, err)
+
+		gemSpec := findLabProviderKind("gemini")
+
+		t.Run("messages_gemini_turn1_to_native_anthropic_bedrock_vertex_opencode_and_passback", func(t *testing.T) {
+			msgTurn1Matches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   testkit.SourceWire,
+				Protocol: protocol.ProtocolAnthropicMessages,
+				Kind:     testkit.FixtureRequest,
+				Scenario: "reasoning_tool_replay",
+			})
+			require.NoError(t, qErr)
+
+			for _, tc := range []struct {
+				name         string // subtest target label
+				platform     string // Turn 2 native provider platform
+				providerType string // Turn 2 native provider auth type
+				model        string // Turn 2 native upstream model
+				passback     bool   // whether Turn 2 uses passback dialect
+				bedrock      bool   // whether Turn 2 serves binary AWS EventStream frames
+			}{
+				{name: "anthropic_apikey", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeAPIKey, model: "claude-sonnet-4-5-20250929"},
+				{name: "aws_bedrock", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeBedrock, model: "claude-sonnet-4-6", bedrock: true},
+				{name: "vertex_service_account", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeServiceAccount, model: "claude-sonnet-4-6"},
+				{name: "opencode_claude", platform: capability.PlatformOpenCode, providerType: capability.ProviderTypeAPIKey, model: "claude-sonnet-4-6"},
+				{name: "kimi_passback", platform: capability.PlatformKimi, providerType: capability.ProviderTypeAPIKey, model: "k3", passback: true},
+				{name: "deepseek_passback", platform: capability.PlatformDeepseek, providerType: capability.ProviderTypeAPIKey, model: "deepseek-reasoner", passback: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t1H := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "t1_gem", Default: testkit.Reply{Raw: gemRsnStreamMatches[0].Path}},
+						Validation: gemSpec.validation,
+					})
+					t1Srv := httptest.NewServer(t1H)
+					defer t1Srv.Close()
+
+					var mu sync.Mutex
+					var t2Bodies [][]byte
+					var t2Srv *httptest.Server
+					var t2MockH *mockupstream.Handler
+
+					if tc.bedrock {
+						bedrockStream := buildLabBedrockChunkStream(
+							`{"type":"message_start","message":{"id":"msg_bdrk_gem_t2","type":"message","role":"assistant","model":"us.anthropic.claude-sonnet-4-6","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`,
+							`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+							`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"bedrock-after-gemini-ok"}}`,
+							`{"type":"content_block_stop","index":0}`,
+							`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"amazon-bedrock-invocationMetrics":{"inputTokenCount":25,"outputTokenCount":5}}`,
+							`{"type":"message_stop"}`,
+						)
+						t2Srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							raw, rErr := io.ReadAll(r.Body)
+							require.NoError(t, rErr)
+							mu.Lock()
+							t2Bodies = append(t2Bodies, raw)
+							mu.Unlock()
+							w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+							w.WriteHeader(http.StatusOK)
+							_, _ = w.Write(bedrockStream)
+						}))
+					} else if tc.providerType == capability.ProviderTypeServiceAccount {
+						t2Srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							raw, rErr := io.ReadAll(r.Body)
+							require.NoError(t, rErr)
+							mu.Lock()
+							t2Bodies = append(t2Bodies, raw)
+							mu.Unlock()
+							w.Header().Set("Content-Type", "text/event-stream")
+							w.WriteHeader(http.StatusOK)
+							_, _ = w.Write(msgTextMatches[0].Data)
+						}))
+					} else {
+						valOpts := testkit.RequestValidationOptions{StrictTopLevel: true}
+						if tc.passback {
+							valOpts.DialectRules = []string{"passback"}
+						}
+						t2MockH = mockupstream.NewWithConfig(mockupstream.Config{
+							Script:     testkit.Script{Name: "t2_native_msg", Default: testkit.Reply{Raw: msgTextMatches[0].Path}},
+							Validation: valOpts,
+						})
+						t2Srv = httptest.NewServer(t2MockH)
+					}
+					defer t2Srv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, gemSpec)},
+						UseIRConversion: true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					t1Body := prepareLabStreamRequestBody(protocol.ProtocolAnthropicMessages, msgTurn1Matches[0].Data)
+					st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], t1Body)
+					require.Equal(t, http.StatusOK, st1)
+					require.Empty(t, t1H.Violations())
+					require.Contains(t, string(resp1), "trc1:gemini:")
+
+					frames1, fErr := readAllSSEFrames(resp1)
+					require.NoError(t, fErr)
+					t2Req, sErr := testkit.SimulateNextTurn(protocol.ProtocolAnthropicMessages, testkit.TurnInput{
+						PrevRequest:              t1Body,
+						ResponseFrames:           frames1,
+						SynthesizeMissingOutputs: true,
+						FollowUpUserText:         "Continue on native Messages.",
+					})
+					require.NoError(t, sErr)
+
+					nativeProv := labProvider{
+						ID:               202,
+						Name:             tc.name,
+						Platform:         tc.platform,
+						Type:             tc.providerType,
+						BaseURL:          t2Srv.URL,
+						Models:           []string{tc.model, "us.anthropic." + tc.model},
+						ModelMapping:     map[string]string{"claude-sonnet-4-5": tc.model, "claude-sonnet-4-5-20250929": tc.model},
+						EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+					}
+					lab.SetProviders(t, []labProvider{nativeProv})
+
+					st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], prepareLabStreamRequestBody(protocol.ProtocolAnthropicMessages, t2Req))
+					require.Equal(t, http.StatusOK, st2, string(resp2))
+					frames2, fErr := readAllSSEFrames(resp2)
+					require.NoError(t, fErr)
+					require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolAnthropicMessages, frames2, testkit.GrammarOptions{}))
+					require.Len(t, lab.UsageLogs(), 2)
+
+					var wireBody []byte
+					if t2MockH != nil {
+						require.Empty(t, t2MockH.Violations())
+						require.Len(t, t2MockH.Requests(), 1)
+						wireBody = t2MockH.Requests()[0].Body
+					} else {
+						mu.Lock()
+						require.Len(t, t2Bodies, 1)
+						wireBody = t2Bodies[0]
+						mu.Unlock()
+					}
+					require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, wireBody))
+					require.False(t, hasLeakedForeignReplayToken(findLabProviderKind("anthropic"), wireBody))
+				})
+			}
+		})
+
+		t.Run("responses_gemini_turn1_to_native_openai_grok_opencode_and_websocket", func(t *testing.T) {
+			respTurn1Matches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   testkit.SourceWire,
+				Protocol: protocol.ProtocolOpenAIResponses,
+				Kind:     testkit.FixtureRequest,
+				Scenario: "reasoning_tool_replay",
+			})
+			require.NoError(t, qErr)
+
+			for _, targetSpec := range []labProviderKindSpec{
+				findLabProviderKind("openai"),
+				grokLabProviderSpecs()[0],
+				{
+					kind:             "opencode_responses",
+					platform:         capability.PlatformOpenCode,
+					providerType:     capability.ProviderTypeAPIKey,
+					upstreamProtocol: protocol.ProtocolOpenAIResponses,
+					upstreamModel:    "gpt-5.4",
+					enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				},
+			} {
+				t.Run(targetSpec.kind, func(t *testing.T) {
+					t1H := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "t1_oc_gem", Default: testkit.Reply{Raw: gemRsnStreamMatches[0].Path}},
+						Validation: openCodeSpec.validation,
+					})
+					t1Srv := httptest.NewServer(t1H)
+					defer t1Srv.Close()
+
+					t2H := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "t2_native_resp", Default: testkit.Reply{Raw: respTextMatches[0].Path}},
+						Validation: targetSpec.validation,
+					})
+					t2Srv := httptest.NewServer(t2H)
+					defer t2Srv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, openCodeSpec)},
+						UseIRConversion: true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					t1Body := prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, respTurn1Matches[0].Data)
+					st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Body)
+					require.Equal(t, http.StatusOK, st1)
+					require.Contains(t, string(resp1), "trc1:gemini:")
+
+					frames1, fErr := readAllSSEFrames(resp1)
+					require.NoError(t, fErr)
+					t2Req, sErr := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+						PrevRequest:              t1Body,
+						ResponseFrames:           frames1,
+						SynthesizeMissingOutputs: true,
+						FollowUpUserText:         "Continue on native Responses.",
+					})
+					require.NoError(t, sErr)
+
+					lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, t2Srv.URL, targetSpec)})
+					st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Req))
+					require.Equal(t, http.StatusOK, st2, string(resp2))
+					require.Empty(t, t2H.Violations())
+					require.Len(t, t2H.Requests(), 1)
+					wireBody := t2H.Requests()[0].Body
+					require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, wireBody))
+					require.False(t, hasLeakedForeignReplayToken(targetSpec, wireBody))
+					require.Len(t, lab.UsageLogs(), 2)
+				})
+			}
+
+			t.Run("native_responses_websocket_strips_gemini_carrier", func(t *testing.T) {
+				gemCarrier, cErr := ir.FormatCarrier(ir.Carrier{
+					Scheme: ir.SchemeGemini,
+					Data:   "CpEBCgIIAxgB",
+				})
+				require.NoError(t, cErr)
+
+				var mu sync.Mutex
+				var wsFrames [][]byte
+				upWSSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, acceptErr := websocket.Accept(w, r, nil)
+					if acceptErr != nil {
+						return
+					}
+					defer func() { _ = conn.CloseNow() }()
+					_, data, readErr := conn.Read(r.Context())
+					if readErr != nil {
+						return
+					}
+					mu.Lock()
+					wsFrames = append(wsFrames, append([]byte(nil), data...))
+					mu.Unlock()
+					// Ignore write and teardown errors on the local mock WebSocket once the
+					// captured request frame is recorded and terminal completion frames flush.
+					_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_ws_gem","object":"response","status":"in_progress","model":"gpt-5.4","output":[]}}`))
+					_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","sequence_number":1,"response":{"id":"resp_ws_gem","object":"response","status":"completed","model":"gpt-5.4","output":[],"usage":{"input_tokens":8,"output_tokens":2,"total_tokens":10}}}`))
+				}))
+				defer upWSSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers: []labProvider{{
+						ID:               401,
+						Platform:         capability.PlatformOpenAI,
+						Type:             capability.ProviderTypeAPIKey,
+						BaseURL:          upWSSrv.URL,
+						Models:           []string{"gpt-5.4"},
+						ModelMapping:     map[string]string{"gpt-5": "gpt-5.4"},
+						EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+					}},
+					AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+					UseIRConversion:  true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				wsURL := "ws" + strings.TrimPrefix(gwSrv.URL, "http") + "/v1/responses"
+				dialCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				clientConn, _, dialErr := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+					HTTPHeader: http.Header{"Authorization": []string{"Bearer lab-api-key"}},
+				})
+				require.NoError(t, dialErr)
+				defer func() { _ = clientConn.CloseNow() }()
+
+				turnFrame := []byte(fmt.Sprintf(`{"type":"response.create","model":"gpt-5","store":false,"input":[{"type":"message","role":"user","content":"ws after gemini"},{"type":"reasoning","id":"rs_gem_syn","summary":[{"type":"summary_text","text":"gemini summary"}],"encrypted_content":%q},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`, gemCarrier))
+				require.NoError(t, clientConn.Write(dialCtx, websocket.MessageText, turnFrame))
+				for {
+					_, msg, rErr := clientConn.Read(dialCtx)
+					require.NoError(t, rErr)
+					if gjson.GetBytes(msg, "type").String() == "response.completed" {
+						break
+					}
+				}
+				// Ignore best-effort normal WebSocket closure errors after the terminal response.completed frame has already been verified.
+				_ = clientConn.Close(websocket.StatusNormalClosure, "done")
+
+				mu.Lock()
+				got := slices.Clone(wsFrames)
+				mu.Unlock()
+				require.Len(t, got, 1)
+				require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, got[0]))
+				require.Equal(t, "gemini summary", gjson.GetBytes(got[0], "input.1.summary.0.text").String())
+				require.False(t, gjson.GetBytes(got[0], "input.1.encrypted_content").Exists())
+				require.False(t, gjson.GetBytes(got[0], "input.1.id").Exists())
+			})
+		})
+
+		t.Run("native_messages_and_responses_turn1_to_gemini_and_opencode_gemini", func(t *testing.T) {
+			for _, turn2Prov := range []labProviderKindSpec{gemSpec, vertexGeminiLabSpec(), openCodeSpec} {
+				for _, client := range protocolLabClients[:2] {
+					t.Run(client.slug+"_native_to_"+turn2Prov.kind, func(t *testing.T) {
+						nativeSpec := findLabProviderKind(client.nativeKind)
+						reqMatches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+							Source:   testkit.SourceWire,
+							Protocol: client.protocol,
+							Kind:     testkit.FixtureRequest,
+							Scenario: "reasoning_tool_replay",
+						})
+						require.NoError(t, qErr)
+						t1StreamMatches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+							Source:   testkit.SourceWire,
+							Protocol: nativeSpec.upstreamProtocol,
+							Kind:     testkit.FixtureStream,
+							Scenario: "reasoning_tool_replay",
+						})
+						require.NoError(t, qErr)
+
+						t1H := mockupstream.NewWithConfig(mockupstream.Config{
+							Script:     testkit.Script{Name: "t1_native", Default: testkit.Reply{Raw: t1StreamMatches[0].Path}},
+							Validation: nativeSpec.validation,
+						})
+						t2H := mockupstream.NewWithConfig(mockupstream.Config{
+							Script:     testkit.Script{Name: "t2_gem", Default: testkit.Reply{Raw: gemTextMatches[0].Path}},
+							Validation: turn2Prov.validation,
+						})
+						t1Srv := httptest.NewServer(t1H)
+						defer t1Srv.Close()
+						t2Srv := httptest.NewServer(t2H)
+						defer t2Srv.Close()
+
+						lab := newProtocolLabRouter(t, labOptions{
+							Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, nativeSpec)},
+							UseIRConversion: true,
+						})
+						gwSrv := httptest.NewServer(lab)
+						defer gwSrv.Close()
+
+						t1Body := prepareLabStreamRequestBody(client.protocol, reqMatches[0].Data)
+						st1, _, resp1 := sendLabClientRequest(t, gwSrv, client, t1Body)
+						require.Equal(t, http.StatusOK, st1)
+						frames1, fErr := readAllSSEFrames(resp1)
+						require.NoError(t, fErr)
+
+						t2Raw, sErr := testkit.SimulateNextTurn(client.protocol, testkit.TurnInput{
+							PrevRequest:              t1Body,
+							ResponseFrames:           frames1,
+							SynthesizeMissingOutputs: true,
+							FollowUpUserText:         "Switch to Gemini on Turn 2.",
+						})
+						require.NoError(t, sErr)
+
+						lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, t2Srv.URL, turn2Prov)})
+						st2, _, resp2 := sendLabClientRequest(t, gwSrv, client, prepareLabStreamRequestBody(client.protocol, t2Raw))
+						require.Equal(t, http.StatusOK, st2, string(resp2))
+						require.Empty(t, t2H.Violations())
+						require.Len(t, t2H.Requests(), 1)
+						wireBody := t2H.Requests()[0].Body
+						require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, wireBody))
+						require.False(t, hasLeakedForeignReplayToken(turn2Prov, wireBody))
+						require.Len(t, lab.UsageLogs(), 2)
+					})
+				}
+			}
+		})
+	})
+
+	t.Run("messages_count_tokens_to_gemini", func(t *testing.T) {
+		gemCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeGemini,
+			Data:   "CpEBCgIIAxgB",
+		})
+		require.NoError(t, err)
+
+		countPayload := []byte(fmt.Sprintf(`{
+			"model":"claude-sonnet-4-5",
+			"system":"Count Gemini tokens accurately.",
+			"tools":[{
+				"name":"search_docs",
+				"description":"Search technical docs",
+				"input_schema":{
+					"$schema":"https://json-schema.org/draft/2020-12/schema",
+					"type":"object",
+					"additionalProperties":false,
+					"properties":{"limit":{"type":"integer","exclusiveMinimum":0}}
+				}
+			}],
+			"messages":[
+				{"role":"user","content":"find docs"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"Plan doc lookup.","signature":%q},
+					{"type":"tool_use","id":"toolu_cnt_1","name":"search_docs","input":{"limit":5}}
+				]},
+				{"role":"user","content":[
+					{"type":"tool_result","tool_use_id":"toolu_cnt_1","content":"3 hits"}
+				]}
+			]
+		}`, gemCarrier))
+
+		postCountTokens := func(srv *httptest.Server, body []byte) (int, []byte) {
+			req, rErr := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/messages/count_tokens", bytes.NewReader(body))
+			require.NoError(t, rErr)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer lab-api-key")
+			resp, dErr := srv.Client().Do(req)
+			require.NoError(t, dErr)
+			raw, readErr := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.NoError(t, readErr)
+			return resp.StatusCode, raw
+		}
+
+		for _, provSpec := range []labProviderKindSpec{findLabProviderKind("gemini"), vertexGeminiLabSpec()} {
+			t.Run(provSpec.kind, func(t *testing.T) {
+				var mu sync.Mutex
+				var bodies [][]byte
+				var paths []string
+				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, rErr := io.ReadAll(r.Body)
+					require.NoError(t, rErr)
+					mu.Lock()
+					bodies = append(bodies, raw)
+					paths = append(paths, r.URL.Path)
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"totalTokens":63}`)
+				}))
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				status, respRaw := postCountTokens(gwSrv, countPayload)
+				require.Equal(t, http.StatusOK, status, string(respRaw))
+				require.Equal(t, int64(63), gjson.GetBytes(respRaw, "input_tokens").Int())
+				require.Empty(t, lab.UsageLogs(), "count_tokens must never settle UsageLog rows")
+
+				mu.Lock()
+				require.Len(t, bodies, 1)
+				wireBody := bodies[0]
+				gotPath := paths[0]
+				mu.Unlock()
+
+				require.Contains(t, gotPath, ":countTokens")
+				inner := gjson.GetBytes(wireBody, "generateContentRequest")
+				require.True(t, inner.IsObject(), string(wireBody))
+				require.Equal(t, "models/gemini-2.5-pro", inner.Get("model").String())
+				// ReplayScheme and PlaceholderToken are cleared on count_tokens so no signatures appear.
+				require.NotContains(t, inner.Raw, "thoughtSignature")
+				require.NotContains(t, inner.Raw, "skip_thought_signature_validator")
+				require.NotContains(t, inner.Raw, "CpEBCgIIAxgB")
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, []byte(inner.Raw), testkit.RequestValidationOptions{}))
+			})
+		}
+
+		t.Run("oauth_insufficient_scope_estimates_locally", func(t *testing.T) {
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED"}}`)
+			}))
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID:           101,
+					Platform:     capability.PlatformGemini,
+					Type:         capability.ProviderTypeOAuth,
+					BaseURL:      upSrv.URL,
+					Models:       []string{"gemini-2.5-pro"},
+					ModelMapping: map[string]string{"claude-sonnet-4-5": "gemini-2.5-pro"},
+					Credentials: map[string]any{
+						"access_token": "lab-oauth-narrow-scope",
+					},
+				}},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			status, respRaw := postCountTokens(gwSrv, countPayload)
+			require.Equal(t, http.StatusOK, status, string(respRaw))
+			require.Greater(t, gjson.GetBytes(respRaw, "input_tokens").Int(), int64(0))
+			require.Empty(t, lab.UsageLogs())
+		})
+	})
+}
+
+// ConvertRequest converts clientBody via convert.NewExchange using Stage 3
+// Gemini GenerateContent dialect capabilities. Malformed client JSON or target
+// dialect validation failures return an error without caching Exchange state.
+func (stage3IRConverter) ConvertRequest(route testkit.ConvertRoute, clientBody []byte) (testkit.ConvertedRequest, error) {
+	ex, err := convert.NewExchange(clientBody, convert.Options{
+		Route:       stage3ConvertRoute(route),
+		ClientModel: route.ClientModel,
+		Runtime:     stage2DeterministicConvertRuntime(),
+	})
+	if err != nil {
+		return testkit.ConvertedRequest{}, err
+	}
+	body, err := ex.UpstreamRequest()
+	if err != nil {
+		return testkit.ConvertedRequest{}, err
+	}
+	return testkit.ConvertedRequest{
+		Body:   body,
+		Losses: ex.Losses(),
+		State:  ex,
+	}, nil
+}
+
+// ConvertResponse converts a buffered upstream Gemini response JSON body into
+// the client protocol using the Exchange saved in req.State. Missing Exchange
+// state or malformed upstream response JSON returns an error without mutating req.
+func (stage3IRConverter) ConvertResponse(_ testkit.ConvertRoute, req testkit.ConvertedRequest, upstreamBody []byte) (testkit.ConvertedResponse, error) {
+	ex, ok := req.State.(*convert.Exchange)
+	if !ok || ex == nil {
+		return testkit.ConvertedResponse{}, fmt.Errorf("missing *convert.Exchange state")
+	}
+	out, err := ex.Response(upstreamBody)
+	if err != nil {
+		return testkit.ConvertedResponse{}, err
+	}
+	return testkit.ConvertedResponse{
+		Body:   out,
+		Losses: ex.Losses(),
+	}, nil
+}
+
+// NewStream opens an independent stateful convert.Stream for one Gemini SSE run
+// from the Exchange stored in req.State. Missing Exchange state returns an
+// error before stream processing begins.
+func (stage3IRConverter) NewStream(_ testkit.ConvertRoute, req testkit.ConvertedRequest) (testkit.StreamConverter, error) {
+	ex, ok := req.State.(*convert.Exchange)
+	if !ok || ex == nil {
+		return nil, fmt.Errorf("missing *convert.Exchange state")
+	}
+	return &stage2IRStreamConverter{stream: ex.Stream()}, nil
+}
+
+// TestProtocolLabStage3BaselineResolution reconciles every Stage 3 Gemini cell
+// and every recorded legacy "fail" defect across legacy_baseline.json (pure
+// conversion matrix entries, T5 gateway_routes, and T6 client_lab) against the
+// Stage 3 IR conversion paths while verifying all three pure Gemini conversion
+// routes, writing testdata/golden/stage3_baseline_resolution.json. Stage 3 must
+// introduce zero regressions, resolve 100% of cross-protocol Gemini conversion
+// defects, and explain every remaining native-passthrough limitation.
+func TestProtocolLabStage3BaselineResolution(t *testing.T) {
+	baseline, err := testkit.ReadEmbeddedLegacyBaseline()
+	require.NoError(t, err)
+	require.NotNil(t, baseline.GatewayRoutes)
+	require.NotNil(t, baseline.ClientLab)
+
+	corpus := testkit.DefaultCorpus()
+	report := stage3BaselineResolutionReport{Stage: 3}
+
+	var regressedDetails []string
+
+	// 1. Evaluate all three pure Gemini conversion routes (messages_to_gemini,
+	// responses_to_gemini, chat_to_gemini) and reconcile legacy_baseline.json entries.
+	pureActual := evaluateStage3PureMatrixCells(t, corpus)
+	for key, got := range pureActual {
+		require.NotEqual(t, testkit.BaselineStatusFail, got.Status,
+			"Stage 3 pure Gemini conversion cell %s failed: rules=%v", key, got.Rules)
+	}
+	for _, leg := range baseline.Entries {
+		if !isStage3BaselineUpstream(leg.Upstream) {
+			continue
+		}
+		key := leg.Route + "|" + leg.Scenario + "|" + leg.Law
+		got, ok := pureActual[key]
+		require.True(t, ok, "missing Stage 3 pure matrix cell %s", key)
+		if leg.Status == testkit.BaselineStatusPass && got.Status != testkit.BaselineStatusPass {
+			regressedDetails = append(regressedDetails, fmt.Sprintf("entries/%s: got=%s rules=%v", key, got.Status, got.Rules))
+		}
+		recordStage3Comparison(&report.PureMatrix, &report.Defects, "entries", leg, got, true)
+	}
+
+	// 2. Reconcile T5 gateway_routes across all 4 Stage 3 Gemini routes (3 conversion + 1 native).
+	gwActual := evaluateStage3GatewayMatrixCells(t, corpus)
+	for _, leg := range baseline.GatewayRoutes.Entries {
+		if !isStage3BaselineUpstream(leg.Upstream) {
+			continue
+		}
+		key := leg.Route + "|" + leg.Scenario + "|" + leg.Law
+		got, ok := gwActual[key]
+		require.True(t, ok, "missing Stage 3 gateway cell %s", key)
+		if leg.Status == testkit.BaselineStatusPass && got.Status != testkit.BaselineStatusPass {
+			regressedDetails = append(regressedDetails, fmt.Sprintf("gateway_routes/%s: got=%s rules=%v", key, got.Status, got.Rules))
+		}
+		isConv := leg.Client != leg.Upstream
+		recordStage3Comparison(&report.GatewayRoutes, &report.Defects, "gateway_routes", leg, got, isConv)
+	}
+
+	// 3. Reconcile T6 client_lab across all 7 Stage 3 Gemini cells (6 conversion + 1 native).
+	clActual := evaluateStage3ClientLabCells(t, corpus)
+	for _, leg := range baseline.ClientLab.Entries {
+		if !isStage3BaselineUpstream(leg.Upstream) {
+			continue
+		}
+		key := leg.Route + "|" + leg.Scenario + "|" + leg.Law
+		got, ok := clActual[key]
+		require.True(t, ok, "missing Stage 3 client_lab cell %s", key)
+		if leg.Status == testkit.BaselineStatusPass && got.Status != testkit.BaselineStatusPass {
+			regressedDetails = append(regressedDetails, fmt.Sprintf("client_lab/%s: got=%s rules=%v", key, got.Status, got.Rules))
+		}
+		isConv := leg.Client != leg.Upstream
+		recordStage3Comparison(&report.ClientLab, &report.Defects, "client_lab", leg, got, isConv)
+	}
+
+	report.Overall = sumStage3Summaries(report.PureMatrix, report.GatewayRoutes, report.ClientLab)
+
+	require.Zero(t, report.Overall.Regressed, "Stage 3 regressed %d previously passing Gemini cells:\n  %s", report.Overall.Regressed, strings.Join(regressedDetails, "\n  "))
+	require.Zero(t, report.Overall.ConversionRoutesRemaining, "Stage 3 left %d cross-protocol Gemini conversion failures unresolved", report.Overall.ConversionRoutesRemaining)
+	require.Equal(t, report.Overall.LegacyFailed, len(report.Defects))
+	require.Equal(t, report.Overall.LegacyFailed, report.Overall.Fixed+report.Overall.StillPresent)
+	require.LessOrEqual(t, report.Overall.StillPresent, report.Overall.LegacyFailed)
+
+	for i, d := range report.Defects {
+		require.NotEmpty(t, strings.TrimSpace(d.Resolution), "defect[%d] (%s/%s/%s/%s) missing resolution", i, d.Section, d.Route, d.Scenario, d.Law)
+		require.False(t, strings.ContainsAny(d.Resolution, "\r\n"), "defect[%d] resolution must be single-line", i)
+	}
+
+	raw, err := testkit.MarshalDeterministicIndent(report)
+	require.NoError(t, err)
+	testkit.GoldenInDir(t, "testdata/golden", "stage3_baseline_resolution.json", raw)
+}
+
+// isStage3BaselineUpstream reports whether proto belongs to Stage 3's Google
+// Gemini GenerateContent upstream family.
+func isStage3BaselineUpstream(proto protocol.ProtocolID) bool {
+	return proto == protocol.ProtocolGeminiGenerateContent
+}
+
+// stage3ConvertRoute builds a convert.Route populated with Stage 3 Gemini
+// GenerateContent dialect capability defaults when route.Upstream targets
+// Gemini. Non-Gemini targets leave Dialect zero-valued.
+func stage3ConvertRoute(route testkit.ConvertRoute) convert.Route {
+	out := convert.Route{
+		Client:   route.Client,
+		Upstream: route.Upstream,
+	}
+	if route.Upstream == protocol.ProtocolGeminiGenerateContent {
+		out.Dialect = convert.Dialect{
+			Name:             "gemini",
+			ProviderID:       101,
+			Tools:            convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+			ToolNameMaxBytes: 64,
+			ReplayScheme:     ir.SchemeGemini,
+			ReasoningHistory: convert.HistoryNone,
+			SchemaDialect:    convert.SchemaGemini,
+			PlaceholderToken: "skip_thought_signature_validator",
+		}
+	}
+	return out
+}
+
+// evaluateStage3PureMatrixCells executes Laws Q3, S3, and S7 through
+// stage3IRConverter across all three pure Gemini GenerateContent conversion
+// routes (messages_to_gemini, responses_to_gemini, and chat_to_gemini) and all
+// 33 canonical scenarios. Missing request or stream fixtures record
+// BaselineStatusSkip in the returned route|scenario|law lookup map.
+func evaluateStage3PureMatrixCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
+	t.Helper()
+	routes := []struct {
+		name        string              // baseline route slug
+		client      protocol.ProtocolID // client wire protocol
+		upstream    protocol.ProtocolID // upstream wire protocol
+		clientModel string              // echoed client model name
+	}{
+		{"messages_to_gemini", protocol.ProtocolAnthropicMessages, protocol.ProtocolGeminiGenerateContent, "claude-sonnet-4-5"},
+		{"responses_to_gemini", protocol.ProtocolOpenAIResponses, protocol.ProtocolGeminiGenerateContent, "gpt-5"},
+		{"chat_to_gemini", protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent, "gpt-4o"},
+	}
+
+	conv := stage3IRConverter{}
+	out := make(map[string]testkit.LegacyBaselineEntry, len(routes)*len(protocolLabScenarios)*3)
+
+	for _, rSpec := range routes {
+		convRoute := testkit.ConvertRoute{
+			Client:      rSpec.client,
+			Upstream:    rSpec.upstream,
+			ClientModel: rSpec.clientModel,
+		}
+		for _, scenario := range protocolLabScenarios {
+			reqMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   testkit.SourceWire,
+				Protocol: rSpec.client,
+				Kind:     testkit.FixtureRequest,
+				Scenario: scenario,
+			})
+			require.NoError(t, err)
+			streamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   testkit.SourceWire,
+				Protocol: rSpec.upstream,
+				Kind:     testkit.FixtureStream,
+				Scenario: scenario,
+			})
+			require.NoError(t, err)
+
+			baseEntry := func(law string) testkit.LegacyBaselineEntry {
+				return testkit.LegacyBaselineEntry{
+					Route:    rSpec.name,
+					Client:   rSpec.client,
+					Upstream: rSpec.upstream,
+					Scenario: scenario,
+					Law:      law,
+				}
+			}
+
+			var convertedReq testkit.ConvertedRequest
+			if len(reqMatches) == 0 {
+				q3 := baseEntry("Q3")
+				q3.Status = testkit.BaselineStatusSkip
+				out[q3.Route+"|"+q3.Scenario+"|"+q3.Law] = q3
+			} else {
+				cr, convErr := conv.ConvertRequest(convRoute, reqMatches[0].Data)
+				q3 := baseEntry("Q3")
+				if convErr != nil {
+					q3.Status = testkit.BaselineStatusFail
+					q3.Rules = []string{"convert_request_error"}
+				} else {
+					convertedReq = cr
+					violations := testkit.ValidateRequestRules(rSpec.upstream, cr.Body, testkit.RequestValidationOptions{
+						DialectRules: []string{"gemini-signature"},
+					})
+					if len(violations) > 0 {
+						q3.Status = testkit.BaselineStatusFail
+						for _, v := range violations {
+							q3.Rules = appendUniqueLabRule(q3.Rules, v.RuleID)
+						}
+					} else {
+						q3.Status = testkit.BaselineStatusPass
+					}
+				}
+				out[q3.Route+"|"+q3.Scenario+"|"+q3.Law] = q3
+			}
+
+			if len(reqMatches) == 0 || len(streamMatches) == 0 {
+				for _, law := range []string{"S3", "S7"} {
+					sk := baseEntry(law)
+					sk.Status = testkit.BaselineStatusSkip
+					out[sk.Route+"|"+sk.Scenario+"|"+sk.Law] = sk
+				}
+				continue
+			}
+
+			upstreamFrames, err := streamMatches[0].Frames()
+			require.NoError(t, err)
+
+			s3 := baseEntry("S3")
+			sc, err := conv.NewStream(convRoute, convertedReq)
+			require.NoError(t, err)
+			runRes, runErr := testkit.RunStream(sc, upstreamFrames, nil)
+			if runErr != nil {
+				s3.Status = testkit.BaselineStatusFail
+				s3.Rules = []string{"stream_run_error"}
+			} else {
+				allowAbnormal := scenario == "stream_truncated" || scenario == "stream_error_event"
+				for _, gv := range testkit.ValidateStreamGrammar(rSpec.client, runRes.Frames, testkit.GrammarOptions{AllowAbnormal: allowAbnormal}) {
+					s3.Rules = appendUniqueLabRule(s3.Rules, gv.Rule)
+				}
+				if allowAbnormal && !hasLabAbnormalTerminalErrorFrame(rSpec.client, runRes.Frames) {
+					s3.Rules = appendUniqueLabRule(s3.Rules, ruleMissingFaultErrorTermination)
+				}
+				if len(s3.Rules) > 0 {
+					s3.Status = testkit.BaselineStatusFail
+				} else {
+					s3.Status = testkit.BaselineStatusPass
+				}
+			}
+			out[s3.Route+"|"+s3.Scenario+"|"+s3.Law] = s3
+
+			s7 := baseEntry("S7")
+			steps := testkit.RunTruncatedStreams(conv, convRoute, convertedReq, upstreamFrames, nil)
+			for _, st := range steps {
+				if st.Panicked {
+					s7.Rules = appendUniqueLabRule(s7.Rules, "truncation_panic")
+					s7.FailedCuts = append(s7.FailedCuts, st.CutAt)
+					continue
+				}
+				if st.Err != nil {
+					s7.Rules = appendUniqueLabRule(s7.Rules, "truncation_error")
+					s7.FailedCuts = append(s7.FailedCuts, st.CutAt)
+					continue
+				}
+				if len(st.GrammarViolations) > 0 {
+					for _, gv := range st.GrammarViolations {
+						s7.Rules = appendUniqueLabRule(s7.Rules, gv.Rule)
+					}
+					s7.FailedCuts = append(s7.FailedCuts, st.CutAt)
+				}
+			}
+			if len(s7.Rules) > 0 {
+				s7.Status = testkit.BaselineStatusFail
+			} else {
+				s7.Status = testkit.BaselineStatusPass
+			}
+			out[s7.Route+"|"+s7.Scenario+"|"+s7.Law] = s7
+		}
+	}
+	return out
+}
+
+// evaluateStage3GatewayMatrixCells executes all 4 Stage 3 Gemini T5 gateway
+// routes (messages_via_gemini, responses_via_gemini, chat_via_gemini, and
+// native gemini_via_gemini) with UseIRConversion enabled across stream, usage,
+// failover, disconnect, error, and two-turn switch laws. Results are indexed by
+// route|scenario|law for baseline reconciliation.
+func evaluateStage3GatewayMatrixCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
+	t.Helper()
+	out := make(map[string]testkit.LegacyBaselineEntry, 300)
+	put := func(e testkit.LegacyBaselineEntry) {
+		out[e.Route+"|"+e.Scenario+"|"+e.Law] = e
+	}
+
+	for _, combo := range activeLabRouteCombos() {
+		if !isStage3BaselineUpstream(combo.provider.upstreamProtocol) {
+			continue
+		}
+		for _, scenario := range protocolLabScenarios {
+			streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+			put(streamEntry)
+			put(usageEntry)
+		}
+		put(runLabPreByteFailoverCell(t, corpus, combo, true))
+		put(runLabMidstreamDisconnectCell(t, corpus, combo, true))
+		put(runLabErrorFormatCell(t, corpus, combo, true))
+		if combo.client.protocol != combo.provider.upstreamProtocol {
+			put(runLabSwitchRouteReplayCell(t, corpus, combo, true, true))
+			put(runLabSwitchRouteReplayCell(t, corpus, combo, false, true))
+		}
+	}
+	return out
+}
+
+// evaluateStage3ClientLabCells verifies every Stage 3 Gemini client_lab cell
+// with UseIRConversion enabled by replaying recorded client corpus turns
+// through newProtocolLabRouter. When TOKENROUTER_CLIENTLAB=1 is active in
+// scripted mode, codex_via_gemini also runs its live CLI subprocess end to end.
+func evaluateStage3ClientLabCells(t *testing.T, corpus *testkit.Corpus) map[string]testkit.LegacyBaselineEntry {
+	t.Helper()
+	routes := buildClientLabRoutes()
+	out := make(map[string]testkit.LegacyBaselineEntry, 16)
+
+	runSubprocess := false
+	var labRoot string
+	if os.Getenv(clientLabEnableEnv) == "1" {
+		if mode, mErr := parseClientLabMode(os.Getenv(clientLabModeEnv)); mErr == nil && mode == clientLabModeScripted {
+			labRoot = resolveClientLabDir(t)
+			verifyInstalledClientBinaries(t, labRoot)
+			runSubprocess = true
+		}
+	}
+
+	for _, route := range routes {
+		if !isStage3BaselineUpstream(route.provider.upstreamProtocol) {
+			continue
+		}
+		for _, scenario := range clientLabScenarios {
+			if runSubprocess && route.slug == "codex_via_gemini" {
+				entry, _ := executeClientLabScriptedCell(t, labRoot, route, scenario, clientLabModeScripted, "", true)
+				out[entry.Route+"|"+entry.Scenario+"|"+entry.Law] = entry
+				continue
+			}
+			entry := verifyStage2RecordedClientCorpusCell(t, corpus, route, scenario)
+			out[entry.Route+"|"+entry.Scenario+"|"+entry.Law] = entry
+		}
+	}
+	return out
+}
+
+// recordStage3Comparison updates summary counters and appends an itemized
+// defect resolution record to defects whenever leg.Status was BaselineStatusFail.
+// Legacy pass cells failing on Stage 3 increment Regressed so callers fail immediately.
+func recordStage3Comparison(
+	summary *stage3ResolutionSummary,
+	defects *[]stage3DefectResolution,
+	section string,
+	leg testkit.LegacyBaselineEntry,
+	got testkit.LegacyBaselineEntry,
+	isConversionRoute bool,
+) {
+	summary.TotalStage3Cells++
+	switch leg.Status {
+	case testkit.BaselineStatusPass:
+		summary.LegacyPassed++
+		if got.Status != testkit.BaselineStatusPass {
+			summary.Regressed++
+		}
+	case testkit.BaselineStatusSkip:
+		summary.LegacySkipped++
+	case testkit.BaselineStatusFail:
+		summary.LegacyFailed++
+		rec := stage3DefectResolution{
+			Section:      section,
+			Route:        leg.Route,
+			Client:       leg.Client,
+			Upstream:     leg.Upstream,
+			Scenario:     leg.Scenario,
+			Law:          leg.Law,
+			LegacyRules:  slices.Clone(leg.Rules),
+			LegacyReason: leg.Reason,
+		}
+		if got.Status == testkit.BaselineStatusPass {
+			summary.Fixed++
+			rec.Stage3Status = "fixed"
+			rec.Resolution = describeStage3FixedResolution(leg)
+		} else {
+			summary.StillPresent++
+			if isConversionRoute {
+				summary.ConversionRoutesRemaining++
+			}
+			rec.Stage3Status = "still_present"
+			rec.Stage3Rules = slices.Clone(got.Rules)
+			rec.Resolution = describeStage3StillPresentResolution(leg, got.Rules)
+		}
+		*defects = append(*defects, rec)
+	}
+}
+
+// describeStage3FixedResolution returns a verified single-line explanation of
+// the Stage 3 IR mechanism that resolved leg's legacy Gemini conversion defect.
+// Every returned string avoids line breaks so golden report validation succeeds.
+func describeStage3FixedResolution(leg testkit.LegacyBaselineEntry) string {
+	switch leg.Law {
+	case "S3":
+		return "codec/generatecontent.StreamDecoder and codec/messages.StreamEncoder close open content blocks via content_block_stop before emitting one terminal Anthropic error event."
+	case "S7":
+		return "codec/generatecontent.StreamDecoder.Close(cause) closes open incomplete parts before emitting one protocol-valid terminal error event across every truncation cut."
+	case lawT5Stream:
+		if leg.Route == "messages_via_gemini" {
+			return "upstream/gemini.ReadConvertedStreaming invokes convert.Stream.Close(cause) on stream errors or missing finishReason, closing open blocks before emitting event: error."
+		}
+		switch {
+		case slices.Contains(leg.Rules, "missing_sequence_number") || slices.Contains(leg.Rules, "dangling_item_before_failed"):
+			return "upstream/gemini.ReadConvertedStreaming routes stream failures through convert.Stream.Close(cause), closing open items and emitting numbered response.failed frames."
+		case slices.Contains(leg.Rules, "summary_index_mismatch") && slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
+			return "Direct Gemini-to-Responses IR streaming wraps thought segments in reasoning_summary_part events, omits name on arguments deltas, and populates terminal usage details."
+		case slices.Contains(leg.Rules, "summary_index_mismatch"):
+			return "Direct Gemini-to-Responses IR streaming wraps Gemini thought parts in reasoning_summary_part.added/done frames and populates required terminal usage detail objects."
+		case slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
+			return "Direct Gemini-to-Responses IR streaming omits non-standard name fields from response.function_call_arguments.delta and populates terminal usage detail objects."
+		default:
+			return "Direct Gemini-to-Responses IR streaming eliminates intermediate Anthropic chaining and always populates cached_tokens and reasoning_tokens on response.completed."
+		}
+	case lawT5Failover:
+		return "Merged Gemini pre-first-byte failover switches cleanly to the secondary provider and emits direct Responses SSE with required terminal usage detail objects."
+	case lawT5MidstreamTruncate:
+		return "upstream/gemini.ReadConvertedStreaming invokes convert.Stream.Close(cause) on mid-stream disconnect to close open blocks/items, emit numbered terminal SSE errors, and settle partial usage."
+	case lawT5SwitchToNative:
+		return "sealCarriers wraps Gemini thought signatures into trc1:gemini: envelopes (or trc1:plain: for unsigned thoughts) and Stage 2 PrepareNativeReplay cleans foreign envelopes on Turn 2 native Anthropic."
+	case lawT5SwitchFromNative:
+		return "openCarriers drops foreign native tokens, applies PlaceholderToken on unsigned tool step heads, and streams direct Responses SSE with required terminal usage detail objects."
+	default:
+		return "Resolved by Stage 3 codec/generatecontent IR pipeline and merged upstream/gemini converted stream readers."
+	}
+}
+
+// describeStage3StillPresentResolution returns the verified single-line reason
+// why a same-protocol native Gemini passthrough baseline entry remains
+// unchanged in Stage 3. Cross-protocol or unrecognized entries return an empty
+// string so TestProtocolLabStage3BaselineResolution rejects unclassified failures.
+func describeStage3StillPresentResolution(leg testkit.LegacyBaselineEntry, gotRules []string) string {
+	if leg.Client != leg.Upstream {
+		return ""
+	}
+	if leg.Route == "gemini_via_gemini" &&
+		leg.Law == lawT5MidstreamTruncate &&
+		slices.Equal(gotRules, []string{ruleMissingUsageLog}) {
+		return "Same-protocol Gemini native passthrough stays on ForwardNative outside convert per Section 2.2 and 6.4 Step 4, where CompletePartialFailure remains false on mid-stream disconnects."
+	}
+	return ""
+}
+
+// sumStage3Summaries accumulates cell and defect resolution counters across
+// parts into one aggregate stage3ResolutionSummary value. Empty input slices
+// return a zero-valued summary without allocating additional storage.
+func sumStage3Summaries(parts ...stage3ResolutionSummary) stage3ResolutionSummary {
+	var total stage3ResolutionSummary
+	for _, p := range parts {
+		total.TotalStage3Cells += p.TotalStage3Cells
 		total.LegacyPassed += p.LegacyPassed
 		total.LegacySkipped += p.LegacySkipped
 		total.LegacyFailed += p.LegacyFailed

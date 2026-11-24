@@ -110,7 +110,7 @@ flowchart LR
 3. `stripClientMarkers` 在跨协议且 `!Dialect.AllowBillingHeader` 时移除 `x-anthropic-billing-header:` 系统文本并上报 `client_marker_dropped`。
 4. `lowerTools` 将目标方言不支持的客户端工具声明与历史调用降级为普通函数，生成可跨轮传递的 `ToolMap`。
 5. `selectReplayTokens` 按目标 `ReplayScheme`、`ProviderID` 和 `ReasoningHistory` 筛选重放令牌与明文推理。
-6. 应用 `Dialect` 采样、停止词、`StripEffort` 和跨协议默认参数规则（单协议直编不注入跨协议默认值以保持往返不动点；Messages 显式关闭思考转往 Responses 或 Chat 时先经 `Dialect.Reasoning` 校验目标能力，仅在模型明确支持 `"none"` 时输出 `effort="none"`，否则按模型能力回退至 `"minimal"`、纯推理模型最低档位或直接省略）。
+6. 应用 `Dialect` 采样、停止词、`StripEffort` 和跨协议默认参数规则（单协议直编不注入跨协议默认值以保持往返不动点；显式关闭思考跨协议转往 Responses、Chat 或 GenerateContent 时先经 `Dialect.Reasoning` 校验目标能力，在不支持关闭开关的纯推理模型上回退至最低可用档位、最小正预算 `BudgetMin` 或直接省略思考配置）。
 7. 执行 `ir.Link` 补齐工具结果归属。
 8. 调用上游协议 `EncodeRequest`，开启 `json.Deterministic(true)` 保证键序确定，缺失历史条目 ID 一律由内容 SHA-256 派生，保证相同输入在同版本内逐字节稳定以命中提示缓存。
 

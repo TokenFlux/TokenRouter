@@ -1061,6 +1061,223 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 	})
 }
 
+// TestClientLabIRGeminiUpstreamScenarios runs real Codex CLI, Claude Code
+// (--bare and default), and pi (Chat, Responses, Messages, and native Gemini)
+// CLI subprocesses against Google Gemini and OpenCode Gemini GenerateContent
+// upstreams with UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set.
+// Every base lab_text and lab_tool cell must pass with zero gateway 5xx
+// responses, zero upstream validation violations, and exact usage settlement parity.
+func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Gemini client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted IR Gemini T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	geminiRoutes := stage3ClientLabGeminiRoutes()
+	require.Len(t, geminiRoutes, 7)
+
+	openCodeSpec := openCodeGeminiLabSpec()
+	routes := append(slices.Clone(geminiRoutes),
+		makeCustomClientLabRoute("codex", openCodeSpec),
+		makeCustomClientLabRoute("claude_bare", openCodeSpec),
+		makeCustomClientLabRoute("pi_chat", openCodeSpec),
+	)
+
+	for _, route := range routes {
+		for _, scenario := range clientLabScenarios {
+			cellName := route.slug + "/" + scenario
+			t.Run(cellName, func(t *testing.T) {
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					"IR Gemini T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
+			})
+		}
+	}
+}
+
+// TestClientLabIRStage3GeminiExtendedScenarios exercises all seven Section 5.7
+// extended T6 scenarios (lab_tool_parallel, lab_reasoning_tool with
+// gemini-signature and CallMemory verification, bidirectional
+// lab_switch_provider with Stage 2 providers, lab_failover, lab_truncated,
+// lab_custom_tool Codex apply_patch lowering/raising, and lab_long_stream)
+// across all seven Gemini upstream CLI profiles plus Vertex and OpenCode Gemini
+// when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode. Every applicable
+// Gemini cell runs without skipping claude_bare, claude_default, or pi_responses.
+func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
+	if os.Getenv(clientLabEnableEnv) != "1" {
+		t.Skipf("skipping T6 IR Stage 3 Gemini extended subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		t.Skipf("skipping scripted Stage 3 Gemini extended T6 verification in %s mode", mode)
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	deepseekChatSpec := labProviderKindSpec{
+		kind:             "deepseek_chat",
+		platform:         capability.PlatformDeepseek,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "deepseek-reasoner",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"deepseek-thinking"},
+		},
+		failoverStatus: 529,
+	}
+	kimiPassbackSpec := labProviderKindSpec{
+		kind:             "kimi_passback",
+		platform:         capability.PlatformKimi,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "k3",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation: testkit.RequestValidationOptions{
+			StrictTopLevel: true,
+			DialectRules:   []string{"passback"},
+		},
+		failoverStatus: 529,
+	}
+	grokOAuthSpec := grokLabProviderSpecs()[0]
+	vertexSpec := vertexGeminiLabSpec()
+	openCodeSpec := openCodeGeminiLabSpec()
+
+	stage3Routes := stage3ClientLabGeminiRoutes()
+	require.Len(t, stage3Routes, 7)
+
+	t.Run(clientLabScenarioToolParallel, func(t *testing.T) {
+		for _, route := range stage3Routes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedParallelToolCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioReasoningTool, func(t *testing.T) {
+		reasoningRoutes := append(slices.Clone(stage3Routes),
+			makeCustomClientLabRoute("codex", vertexSpec),
+			makeCustomClientLabRoute("claude_default", vertexSpec),
+			makeCustomClientLabRoute("codex", openCodeSpec),
+			makeCustomClientLabRoute("claude_bare", openCodeSpec),
+			makeCustomClientLabRoute("pi_chat", openCodeSpec),
+		)
+		for _, route := range reasoningRoutes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedReasoningToolCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioSwitchProvider, func(t *testing.T) {
+		for _, route := range stage3Routes {
+			if route.isNative {
+				t.Run("pi_gemini_via_gemini_to_gemini_vertex", func(t *testing.T) {
+					runExtendedSwitchProviderCell(t, labRoot, route.profile, route.provider, vertexSpec)
+				})
+				continue
+			}
+			nativeSpec := findLabProviderKind(route.profile.nativeProviderKind)
+			t.Run(route.slug+"_to_"+nativeSpec.kind, func(t *testing.T) {
+				runExtendedSwitchProviderCell(t, labRoot, route.profile, route.provider, nativeSpec)
+			})
+			t.Run(route.profile.slug+"_via_"+nativeSpec.kind+"_to_"+route.provider.kind, func(t *testing.T) {
+				runExtendedSwitchProviderCell(t, labRoot, route.profile, nativeSpec, route.provider)
+			})
+		}
+
+		extraGeminiSwitches := []struct {
+			name        string              // subtest scenario name
+			profileSlug string              // CLI profile slug
+			turn1Spec   labProviderKindSpec // Turn 1 upstream provider specification
+			turn2Spec   labProviderKindSpec // Turn 2 upstream provider specification
+		}{
+			{
+				name:        "codex_gemini_to_deepseek_chat",
+				profileSlug: "codex",
+				turn1Spec:   findLabProviderKind("gemini"),
+				turn2Spec:   deepseekChatSpec,
+			},
+			{
+				name:        "claude_bare_grok_oauth_to_gemini",
+				profileSlug: "claude_bare",
+				turn1Spec:   grokOAuthSpec,
+				turn2Spec:   findLabProviderKind("gemini"),
+			},
+			{
+				name:        "pi_messages_gemini_to_kimi_passback",
+				profileSlug: "pi_messages",
+				turn1Spec:   findLabProviderKind("gemini"),
+				turn2Spec:   kimiPassbackSpec,
+			},
+			{
+				name:        "pi_responses_opencode_gemini_to_anthropic",
+				profileSlug: "pi_responses",
+				turn1Spec:   openCodeSpec,
+				turn2Spec:   findLabProviderKind("anthropic"),
+			},
+		}
+		for _, sc := range extraGeminiSwitches {
+			t.Run(sc.name, func(t *testing.T) {
+				prof := findClientLabProfile(sc.profileSlug)
+				runExtendedSwitchProviderCell(t, labRoot, prof, sc.turn1Spec, sc.turn2Spec)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioFailover, func(t *testing.T) {
+		failoverRoutes := append(slices.Clone(stage3Routes),
+			makeCustomClientLabRoute("codex", openCodeSpec),
+			makeCustomClientLabRoute("claude_default", vertexSpec),
+		)
+		for _, route := range failoverRoutes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedFailoverCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioTruncated, func(t *testing.T) {
+		for _, route := range stage3Routes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedTruncatedCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioCustomTool, func(t *testing.T) {
+		for _, provSpec := range []labProviderKindSpec{
+			findLabProviderKind("gemini"),
+			vertexSpec,
+			openCodeSpec,
+		} {
+			route := makeCustomClientLabRoute("codex", provSpec)
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedCustomToolCell(t, labRoot, route)
+			})
+		}
+	})
+
+	t.Run(clientLabScenarioLongStream, func(t *testing.T) {
+		for _, route := range stage3Routes {
+			t.Run(route.slug, func(t *testing.T) {
+				runExtendedLongStreamCell(t, labRoot, route)
+			})
+		}
+	})
+}
+
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
 // a supported clientLabMode constant. Empty inputs default to
 // clientLabModeScripted, while unrecognized mode names return a descriptive error.
@@ -2252,6 +2469,19 @@ func stage2ClientLabExtendedRoutes() []clientLabRoute {
 	return out
 }
 
+// stage3ClientLabGeminiRoutes returns all seven Gemini GenerateContent T6
+// cells (six cross-protocol conversion routes plus the pi_gemini_via_gemini
+// native control) from buildClientLabRoutes() in deterministic profile order.
+func stage3ClientLabGeminiRoutes() []clientLabRoute {
+	var out []clientLabRoute
+	for _, r := range buildClientLabRoutes() {
+		if r.provider.upstreamProtocol == protocol.ProtocolGeminiGenerateContent {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // stage2AlternateSwitchProvider picks a distinct Stage 2 labProviderKindSpec
 // whose upstream protocol differs from turn1Proto so native control cells in
 // lab_switch_provider switch from protocol A to protocol B on Turn 2.
@@ -2466,6 +2696,20 @@ func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabR
 	require.NoError(t, err)
 	require.Equal(t, token, strings.TrimSpace(string(gotFile)))
 	require.True(t, hasTurn2ToolResultRequest(mockH.Requests()))
+	if route.provider.upstreamProtocol == protocol.ProtocolGeminiGenerateContent {
+		sawRecalledCallSignature := false
+		for _, rec := range mockH.Requests() {
+			if !rec.UsedDefault && rec.Summary.ToolResults >= 1 && rec.ResponseStatus == http.StatusOK {
+				bodyStr := string(rec.Body)
+				require.NotContains(t, bodyStr, "skip_thought_signature_validator",
+					"Gemini Turn 2 must replay real CallMemory signature instead of placeholder on %s", route.slug)
+				if strings.Contains(bodyStr, "CpEBCgQIAxgC") {
+					sawRecalledCallSignature = true
+				}
+			}
+		}
+		require.True(t, sawRecalledCallSignature, "Gemini Turn 2 did not carry Turn 1 CallMemory signature CpEBCgQIAxgC on %s", route.slug)
+	}
 	require.GreaterOrEqual(t, gen200, 2)
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
@@ -2623,9 +2867,26 @@ func runExtendedFailoverCell(t *testing.T, labRoot string, route clientLabRoute)
 	p2Srv := httptest.NewServer(secondaryH)
 	defer p2Srv.Close()
 
+	p1Spec := makeLabProviderSpec(101, 0, p1Srv.URL, route.provider)
+	if route.provider.platform == capability.PlatformGemini {
+		// Configure a 529 temporary-unschedulable rule on Google Gemini primary so
+		// checkErrorPolicyInLoop exits internal 15s exponential backoff on attempt 1
+		// and hands immediate pre-byte failover to Provider 2.
+		if p1Spec.Credentials == nil {
+			p1Spec.Credentials = make(map[string]any)
+		}
+		p1Spec.Credentials["temp_unschedulable_enabled"] = true
+		p1Spec.Credentials["temp_unschedulable_rules"] = []any{
+			map[string]any{
+				"error_code":       529,
+				"keywords":         []any{"overloaded"},
+				"duration_minutes": 5,
+			},
+		}
+	}
 	lab := newProtocolLabRouter(t, labOptions{
 		Providers: []labProvider{
-			makeLabProviderSpec(101, 0, p1Srv.URL, route.provider),
+			p1Spec,
 			makeLabProviderSpec(102, 1, p2Srv.URL, route.provider),
 		},
 		MaxProviderSwitches: 2,
@@ -2937,6 +3198,19 @@ func clientRequestCarriesToolResult(clientProto protocol.ProtocolID, rawBody []b
 			return true
 		})
 		return found
+	case protocol.ProtocolGeminiGenerateContent:
+		found := false
+		gjson.GetBytes(rawBody, "contents").ForEach(func(_, turn gjson.Result) bool {
+			turn.Get("parts").ForEach(func(_, part gjson.Result) bool {
+				if part.Get("functionResponse").IsObject() {
+					found = true
+					return false
+				}
+				return true
+			})
+			return !found
+		})
+		return found
 	default:
 		return false
 	}
@@ -3040,6 +3314,20 @@ func buildUpstreamParallelToolCallsSSE(
 			"",
 			"",
 		}, "\n")
+
+	case protocol.ProtocolGeminiGenerateContent:
+		// Only the first functionCall in a parallel Gemini step carries a base64
+		// thoughtSignature per commit 4b05d79a5 while the second remains unsigned.
+		return fmt.Sprintf(
+			"data: {\"responseId\":\"gem_par_1\",\"modelVersion\":%s,\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":%q,\"name\":%s,\"args\":%s},\"thoughtSignature\":\"CpEBCgIIAxgB\"},{\"functionCall\":{\"id\":%q,\"name\":%s,\"args\":%s}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":52,\"candidatesTokenCount\":24,\"totalTokenCount\":76}}\n\n",
+			modelJSON,
+			callID1,
+			nameJSON,
+			argsJSON1,
+			callID2,
+			nameJSON,
+			argsJSON2,
+		)
 
 	default:
 		panic("unsupported upstream protocol: " + string(upProto))
@@ -3161,6 +3449,17 @@ func buildUpstreamReasoningToolCallSSE(provSpec labProviderKindSpec, callID, too
 			fmt.Sprintf(`data: {"id":"chatcmpl_rsn_1","object":"chat.completion.chunk","created":1760000000,"model":%s,"choices":[],"usage":{"prompt_tokens":56,"completion_tokens":22,"total_tokens":78,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":8}}}`, modelJSON),
 			"",
 			"data: [DONE]",
+			"",
+			"",
+		}, "\n")
+
+	case protocol.ProtocolGeminiGenerateContent:
+		// Use valid 12-character base64 CpEB prefixes so native pi_gemini retains
+		// thoughtSignature while foreign-token leak detectors catch unstripped leaks.
+		return strings.Join([]string{
+			fmt.Sprintf(`data: {"responseId":"gem_rsn_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":%s,"thought":true,"thoughtSignature":"CpEBCgIIAxgB"}]}}]}`, modelJSON, thoughtQ),
+			"",
+			fmt.Sprintf(`data: {"responseId":"gem_rsn_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":%q,"name":%s,"args":%s},"thoughtSignature":"CpEBCgQIAxgC"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":56,"candidatesTokenCount":14,"thoughtsTokenCount":8,"totalTokenCount":78}}`, modelJSON, callID, nameJSON, argsJSON),
 			"",
 			"",
 		}, "\n")
@@ -3318,6 +3617,24 @@ func buildUpstreamFragmentedToolCallSSE(upProto protocol.ProtocolID, upModel, ca
 		)
 		return strings.Join(lines, "\n")
 
+	case protocol.ProtocolGeminiGenerateContent:
+		// Gemini represents functionCall.args as an atomic JSON object per Part, so
+		// stream multi-chunk preamble text frames ahead of the 2 KiB functionCall frame.
+		var lines []string
+		for i := range min(numFragments, 8) {
+			preQ, _ := json.Marshal(fmt.Sprintf("Preparing large command segment %02d. ", i))
+			lines = append(lines,
+				fmt.Sprintf(`data: {"responseId":"gem_frag_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":%s}]}}]}`, modelJSON, preQ),
+				"",
+			)
+		}
+		lines = append(lines,
+			fmt.Sprintf(`data: {"responseId":"gem_frag_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":%q,"name":%s,"args":%s},"thoughtSignature":"CpEBCggIAxgE"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":64,"candidatesTokenCount":64,"totalTokenCount":128}}`, modelJSON, callID, nameJSON, argsJSON),
+			"",
+			"",
+		)
+		return strings.Join(lines, "\n")
+
 	default:
 		panic("unsupported upstream protocol: " + string(upProto))
 	}
@@ -3432,6 +3749,28 @@ func buildUpstreamFragmentedTextSSE(upProto protocol.ProtocolID, upModel, idSuff
 			"",
 			"",
 		)
+		return strings.Join(lines, "\n")
+
+	case protocol.ProtocolGeminiGenerateContent:
+		respID := "gem_" + idSuffix
+		var lines []string
+		for i, ch := range chunks {
+			chQ, _ := json.Marshal(ch)
+			if i == len(chunks)-1 {
+				// Attach complete usageMetadata to the terminal STOP frame because native
+				// pi google-generative-ai overwrites output.usage from the latest chunk.
+				lines = append(lines,
+					fmt.Sprintf(`data: {"responseId":%q,"modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":%s}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":128,"totalTokenCount":208}}`, respID, modelJSON, chQ),
+					"",
+				)
+				continue
+			}
+			lines = append(lines,
+				fmt.Sprintf(`data: {"responseId":%q,"modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":%s}]}}]}`, respID, modelJSON, chQ),
+				"",
+			)
+		}
+		lines = append(lines, "")
 		return strings.Join(lines, "\n")
 
 	default:

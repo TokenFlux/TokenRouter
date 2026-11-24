@@ -154,10 +154,11 @@ func resolveEffectiveDialect(route Route) Dialect {
 }
 
 // applyDialectRequestAdjustments enforces StripEffort, sampling drops, stop
-// sequence omissions, and cross-protocol transport and tool defaults onto req
-// in place. Rejected reasoning effort tiers such as "ultra" return an error,
-// while dropped sampling, stop, or relocated system parameters return
-// original-coordinate ir.Loss records.
+// sequence omissions, capability-guarded disabled-thinking fallbacks, and
+// cross-protocol transport and tool defaults onto req in place. Rejected
+// reasoning effort tiers such as "ultra" return an error, while dropped
+// sampling, stop, or relocated system parameters return original-coordinate
+// ir.Loss records.
 func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route Route) ([]ir.Loss, error) {
 	var losses []ir.Loss
 	dialect := route.Dialect
@@ -239,6 +240,9 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 				return nil, err
 			}
 		}
+
+	case protocol.ProtocolGeminiGenerateContent:
+		applyCrossProtocolGeminiDefaults(req, dialect)
 	}
 	return losses, nil
 }
@@ -429,8 +433,62 @@ func applyMessagesToResponsesReasoningDefaults(req *ir.Request, dialect Dialect)
 	}
 }
 
+// applyCrossProtocolGeminiDefaults adapts explicitly disabled cross-protocol
+// thinking controls (mode="disabled", budget_tokens=0, or effort="none") to
+// target Gemini model capabilities when ControlsKnown is true and Toggle is false.
+//
+// Toggleable, non-reasoning, and uncatalogued Gemini targets retain disabled
+// controls unchanged so EncodeRequest emits thinkingBudget=0 or omits
+// thinkingConfig. Pure reasoning Gemini models without a disable toggle reject
+// thinkingBudget=0 upstream and locally, so effort-controlled models fall back
+// to their lowest supported tier (unless StripEffort suppresses effort),
+// budget-controlled models fall back to BudgetMin when output headroom allows,
+// and fixed models without adjustable controls omit ReasoningConfig.
+func applyCrossProtocolGeminiDefaults(req *ir.Request, dialect Dialect) {
+	if !isMessagesThinkingDisabled(req.Reasoning) {
+		return
+	}
+	caps := dialect.Reasoning
+	if !caps.ControlsKnown || (caps.Supported != nil && !*caps.Supported) || caps.Toggle {
+		return
+	}
+	if !caps.ForceBudget && len(caps.Efforts) > 0 && !dialect.StripEffort {
+		eff := resolveDisabledThinkingEffort(caps)
+		if eff == "" {
+			req.Reasoning = nil
+			return
+		}
+		req.Reasoning = &ir.ReasoningConfig{Effort: eff}
+		return
+	}
+	if (caps.ForceBudget || caps.Budget) && canUseGeminiMinBudget(caps) {
+		minBudget := int64(caps.BudgetMin)
+		req.Reasoning = &ir.ReasoningConfig{
+			Mode:         "enabled",
+			BudgetTokens: &minBudget,
+		}
+		return
+	}
+	req.Reasoning = nil
+}
+
+// canUseGeminiMinBudget reports whether caps declares a positive minimum
+// thinking budget that fits within BudgetMax and any reserved OutputLimit padding.
+func canUseGeminiMinBudget(caps ReasoningCapabilities) bool {
+	if caps.BudgetMin <= 0 {
+		return false
+	}
+	if caps.BudgetMax > 0 && caps.BudgetMax < caps.BudgetMin {
+		return false
+	}
+	if caps.BudgetPadding > 0 && caps.OutputLimit != nil && *caps.OutputLimit-caps.BudgetPadding < caps.BudgetMin {
+		return false
+	}
+	return true
+}
+
 // isMessagesThinkingDisabled reports whether rc explicitly disables Anthropic
-// Messages thinking via mode="disabled", budget_tokens=0, or effort="none".
+// Messages or OpenAI thinking via mode="disabled", budget_tokens=0, or effort="none".
 func isMessagesThinkingDisabled(rc *ir.ReasoningConfig) bool {
 	if rc == nil {
 		return false

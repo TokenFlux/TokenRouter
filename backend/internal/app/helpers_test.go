@@ -4217,8 +4217,9 @@ func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ i
 }
 
 // localEndpointOverride returns a non-empty base_url credential for Bedrock,
-// Vertex service_account, or Anthropic OAuth providers whose request builders
-// otherwise target fixed cloud hostnames.
+// Vertex service_account, or Anthropic and Gemini OAuth providers whose request
+// builders otherwise target fixed cloud hostnames. Providers without a
+// configured base_url or outside those auth types return an empty string.
 func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 	t.providers.mu.RLock()
 	defer t.providers.mu.RUnlock()
@@ -4229,6 +4230,7 @@ func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 		}
 		if rec.Type == capability.ProviderTypeBedrock ||
 			rec.Type == capability.ProviderTypeServiceAccount ||
+			(rec.Platform == capability.PlatformGemini && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformAnthropic && (rec.Type == capability.ProviderTypeOAuth || rec.Type == capability.ProviderTypeSetupToken)) {
 			return strings.TrimSpace(rec.GetCredential("base_url"))
 		}
@@ -5250,9 +5252,23 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	geminiRuntime := &googleforward.Gemini{
 		Attributes: readers.Attributes,
 		Options:    googleOpts,
-		Health:     health,
-		Transport:  transport,
-		Enter:      activity.Enter,
+		Tokens: &providercore.GeminiTokenSource{
+			Options: providercore.GeminiTokenOptions{
+				Vertex: func(_ context.Context, p *providercore.Record) (string, error) {
+					if p == nil {
+						return "", errors.New("provider record is nil")
+					}
+					tok := strings.TrimSpace(p.GetCredential("access_token"))
+					if tok == "" {
+						return "", errors.New("access_token not found in credentials")
+					}
+					return tok, nil
+				},
+			},
+		},
+		Health:    health,
+		Transport: transport,
+		Enter:     activity.Enter,
 		Errors: &provideradapter.GeminiErrorObserver{
 			Other:          health,
 			SetRateLimited: providerStore.SetRateLimited,
