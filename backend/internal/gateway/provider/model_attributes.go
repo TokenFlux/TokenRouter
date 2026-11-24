@@ -618,24 +618,48 @@ func shortGoogleModel(model string) string {
 	return normalized
 }
 
-// normalizeAntigravityModel reduces Google and Anthropic resource paths,
-// leading models/ prefixes, and single-segment Google or Anthropic author
-// qualifiers to a lowercase Antigravity model name. Unrecognized vendor
-// qualifiers and nested custom relay paths stay intact so unknown families do
-// not match claude-* or gemini-* rules.
+// normalizeAntigravityModel reduces recognized Google and Anthropic resource
+// paths, leading models/ prefixes, and single-segment Google or Anthropic
+// author qualifiers to a lowercase Antigravity model name. Unrecognized vendor
+// qualifiers, stacked prefixes, empty path segments, and nested custom relay
+// paths return normalized unchanged so unknown families do not match claude-*
+// or gemini-* rules.
 func normalizeAntigravityModel(model string) string {
-	trimmed := strings.TrimLeft(strings.TrimSpace(model), "/")
-	normalized := antigravity.NormalizeAntigravityModelName(trimmed)
-	for _, prefix := range []string{
-		"anthropic/",
-		"google/",
-		"gemini/",
-		"google-vertex/",
-		"google-vertex-anthropic/",
-		"antigravity/",
-	} {
-		if after, ok := strings.CutPrefix(normalized, prefix); ok && after != "" && !strings.Contains(after, "/") {
-			return after
+	normalized := strings.ToLower(strings.TrimSpace(model))
+	// Match complete path shapes in a single pass so custom relay paths,
+	// foreign publishers, and stacked qualifiers cannot collapse to a bare family name.
+	parts := strings.Split(normalized, "/")
+	switch len(parts) {
+	case 2:
+		if parts[1] != "" {
+			switch parts[0] {
+			case "models",
+				"anthropic",
+				"google",
+				"gemini",
+				"google-vertex",
+				"google-vertex-anthropic",
+				"antigravity":
+				return parts[1]
+			}
+		}
+	case 4:
+		if parts[0] == "publishers" &&
+			(parts[1] == "google" || parts[1] == "anthropic") &&
+			parts[2] == "models" &&
+			parts[3] != "" {
+			return parts[3]
+		}
+	case 8:
+		if parts[0] == "projects" &&
+			parts[1] != "" &&
+			parts[2] == "locations" &&
+			parts[3] != "" &&
+			parts[4] == "publishers" &&
+			(parts[5] == "google" || parts[5] == "anthropic") &&
+			parts[6] == "models" &&
+			parts[7] != "" {
+			return parts[7]
 		}
 	}
 	return normalized
