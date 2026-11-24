@@ -153,13 +153,13 @@ type toolNameDiffReport struct {
 	Cases         []toolNameDiffCaseEntry `json:"cases"`           // ordered per-case tool-name comparison records
 }
 
-// ledgerAccumulator collects deduplicated DiffLedgerEntry records and observed
-// pending-confirmation identifiers for one scope across differential subtests.
+// ledgerAccumulator collects deduplicated DiffLedgerEntry records for one
+// stage scope across differential subtests and merges distinct summaries on
+// shared ledger keys.
 type ledgerAccumulator struct {
-	scope      string                    // target DiffLedger scope ("stage1_text" or "stage3_gemini")
+	scope      string                    // target DiffLedger scope ("stage1_text", "stage3_gemini", or "stage5_responses_tools")
 	entries    []testkit.DiffLedgerEntry // collected ledger entries
 	indexByKey map[string]int            // entry index keyed by category|route|dir|fixture
-	pending    map[string]bool           // distinct pendingID markers observed during evaluation
 }
 
 // toolDiffInput pairs a fixture identifier with its raw Responses JSON request bytes.
@@ -239,13 +239,12 @@ type stage5StreamCase struct {
 // protocol/bridge and protocol/convert across requests, streams, per-frame
 // Semantic/Terminal flags, billing TokenUsage accumulators, lowered tool names,
 // and native carrier replay. It enforces zero billing usage divergence,
-// per-path residual diff consumption, zero uncategorized or pending exemptions,
-// and programmatic D1-through-D12 acceptance checks in diff_ledger.json.
+// per-path residual diff consumption, zero uncategorized differences, and
+// programmatic D1-through-D12 acceptance checks in diff_ledger.json.
 func TestLegacyDiffScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		scope:      stage1LedgerScope,
 		indexByKey: make(map[string]int),
-		pending:    make(map[string]bool),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -263,8 +262,6 @@ func TestLegacyDiffScenarios(t *testing.T) {
 	t.Run("native_replay", func(t *testing.T) {
 		diffStage1NativeReplay(t, acc)
 	})
-
-	require.Empty(t, acc.pendingIDs(), "Stage 1 must have zero pending-confirmation exemptions")
 
 	// Ensure every category present in Stage 1 entries is valid and persist or
 	// assert the Stage 1 scope inside testkit/testdata/diff_ledger.json.
@@ -395,21 +392,6 @@ func (a *ledgerAccumulator) add(entry testkit.DiffLedgerEntry) bool {
 	a.indexByKey[key] = len(a.entries)
 	a.entries = append(a.entries, entry)
 	return true
-}
-
-// pendingIDs returns a lexically sorted slice of distinct pendingID markers
-// recorded in a across all evaluated subtests. When no pending-confirmation
-// markers were observed, it returns nil without allocating a slice.
-func (a *ledgerAccumulator) pendingIDs() []string {
-	if len(a.pending) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(a.pending))
-	for id := range a.pending {
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // hasD12 reports whether p activates at least one D12 frame-sequence alignment rule.
@@ -682,6 +664,8 @@ func stripLegacyStringifiedOpaqueParts(srcIR, legIR *ir.Request) (*ir.Request, i
 		for _, p := range cloned.Messages[mi].Parts {
 			if p.Kind == ir.PartText && strings.HasPrefix(strings.TrimSpace(p.Text), "{") {
 				matchedOpaque := false
+				// Ignore JSONDiff parse errors when an ordinary assistant text part
+				// happens to start with '{' so non-JSON prose remains in kept.
 				for _, rawOpaque := range opaquePayloads {
 					if diffs, err := testkit.JSONDiff([]byte(p.Text), rawOpaque); err == nil && len(diffs) == 0 {
 						matchedOpaque = true
@@ -6054,7 +6038,6 @@ func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		scope:      stage3LedgerScope,
 		indexByKey: make(map[string]int),
-		pending:    make(map[string]bool),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -6068,9 +6051,6 @@ func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 	t.Run("tool_names", func(t *testing.T) {
 		diffStage3GeminiToolNames(t, acc)
 	})
-
-	require.Empty(t, acc.pendingIDs(),
-		"Stage 3 Gemini routes must have zero pending-confirmation exemptions")
 
 	require.NotEmpty(t, acc.entries, "Stage 3 Gemini diff ledger must contain categorized entries")
 	testkit.AssertDiffLedgerScope(t, diffLedgerTestdataDir, stage3LedgerScope, acc.entries)
@@ -6732,12 +6712,12 @@ func countGroundingSourcesDeltas(clientProto protocol.ProtocolID, frames []sse.F
 // NewResponsesToolStream). Every wire fixture, recorded client corpus request,
 // WS warmup continuation turn, and hosted-tool stream must either match with
 // zero Essence, JSON, and billing TokenUsage divergence or satisfy programmatic
-// D2, D3, and D8 acceptance checks inside diff_ledger.json with zero pending items.
+// D2, D3, D8, and D12 acceptance checks inside diff_ledger.json with zero
+// uncategorized differences.
 func TestLegacyDiffStage5ResponsesToolsScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		scope:      stage5LedgerScope,
 		indexByKey: make(map[string]int),
-		pending:    make(map[string]bool),
 	}
 
 	t.Run("requests", func(t *testing.T) {
@@ -6752,7 +6732,6 @@ func TestLegacyDiffStage5ResponsesToolsScenarios(t *testing.T) {
 		diffStage5ResponsesToolNames(t, acc)
 	})
 
-	require.Empty(t, acc.pendingIDs(), "Stage 5 same-protocol Responses tool adaptation must have zero pending-confirmation exemptions")
 	require.NotEmpty(t, acc.entries, "Stage 5 diff ledger must contain categorized entries")
 	testkit.AssertDiffLedgerScope(t, diffLedgerTestdataDir, stage5LedgerScope, acc.entries)
 }

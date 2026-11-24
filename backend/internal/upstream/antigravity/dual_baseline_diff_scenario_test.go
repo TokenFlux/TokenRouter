@@ -46,13 +46,15 @@ const (
 	// all three pipelines during deterministic dual-baseline request comparison.
 	testAntigravityProjectID = "antigravity-diff-proj"
 
-	// stage4AntigravityLedgerScope and stage4DiffLedgerTestdataDir identify the
-	// Stage 4 Antigravity slice persisted in protocol/testkit/testdata/diff_ledger.json.
+	// stage4AntigravityLedgerScope and stage4DiffLedgerTestdataDir configure the
+	// ledger scope name and relative testdata directory passed to
+	// testkit.AssertDiffLedgerScope when verifying or updating Stage 4 D14 entries.
 	stage4AntigravityLedgerScope = "stage4_antigravity"
 	stage4DiffLedgerTestdataDir  = "../../protocol/testkit/testdata"
 
 	// adjudicationAcceptedOptionA, surfaceUpstreamWire, and surfaceGatewayOpenAICompat
-	// record the finalized user ruling state and comparison surface for AG1..AG11.
+	// govern the finalized ruling state and comparison surface labels checked on
+	// dualBaselineDimensionCatalog entries during Stage 4 dual-baseline validation.
 	adjudicationAcceptedOptionA = "accepted_option_a"
 	surfaceUpstreamWire         = "upstream_wire"
 	surfaceGatewayOpenAICompat  = "gateway_openai_compat"
@@ -1418,7 +1420,7 @@ func verifyAntigravityOptionAAcceptance(
 		if fcc, hasFCC := tc["functionCallingConfig"].(map[string]any); hasFCC {
 			require.NotEqual(t, "VALIDATED", fcc["mode"], "AG3 Option A forbids forcing mode=VALIDATED on %s/%s", grp.ID, fx.Name)
 			require.Contains(t, []any{"AUTO", "NONE", "ANY"}, fcc["mode"], "AG3 unexpected functionCallingConfig.mode on %s/%s", grp.ID, fx.Name)
-			require.True(t, hasClientExplicitToolChoice(fx.Body), "AG3 Option A must omit functionCallingConfig when client tool_choice is unset on %s/%s", grp.ID, fx.Name)
+			require.True(t, hasClientExplicitToolChoice(t, fx.Body), "AG3 Option A must omit functionCallingConfig when client tool_choice is unset on %s/%s", grp.ID, fx.Name)
 		}
 	}
 
@@ -1461,12 +1463,13 @@ func verifyAntigravityOptionAAcceptance(
 	// AG9 & AG6 Option A: generationConfig omits unset maxOutputTokens and DefaultStopSequences; claude-* unsigned thinking clears thinkingConfig.
 	gc, hasGC := innerDoc["generationConfig"].(map[string]any)
 	if hasGC {
-		if !hasClientExplicitTokenLimit(fx.Body) {
+		if !hasClientExplicitTokenLimit(t, fx.Body) {
 			_, hasMax := gc["maxOutputTokens"]
 			require.False(t, hasMax, "AG9 Option A must omit maxOutputTokens when client limit is unset on %s/%s", grp.ID, fx.Name)
 		}
 		if !bytes.Contains(fx.Body, []byte("<|user|>")) {
-			rawStops, _ := json.Marshal(gc["stopSequences"])
+			rawStops, stopErr := json.Marshal(gc["stopSequences"])
+			require.NoError(t, stopErr, "marshal generationConfig.stopSequences on %s/%s", grp.ID, fx.Name)
 			require.NotContains(t, string(rawStops), "<|user|>", "AG9 Option A forbids hardcoded DefaultStopSequences on %s/%s", grp.ID, fx.Name)
 		}
 	}
@@ -1659,26 +1662,26 @@ func hasIRLoss(losses []ir.Loss, kind ir.LossKind) bool {
 	})
 }
 
-// hasClientExplicitToolChoice reports whether body specifies a top-level
-// non-null tool_choice member. Malformed JSON payloads return false without
-// failing the caller.
-func hasClientExplicitToolChoice(body []byte) bool {
+// hasClientExplicitToolChoice reports whether body specifies an active
+// top-level tool_choice member in the client JSON request. Both an omitted
+// tool_choice key and an explicit JSON null literal return false, while
+// malformed JSON fails t immediately.
+func hasClientExplicitToolChoice(t *testing.T, body []byte) bool {
+	t.Helper()
 	var raw map[string]jsontext.Value
-	if jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)) != nil {
-		return false
-	}
+	require.NoError(t, jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)))
 	val, ok := raw["tool_choice"]
 	return ok && strings.TrimSpace(string(val)) != "null"
 }
 
-// hasClientExplicitTokenLimit reports whether body specifies a non-null
-// max_tokens, max_output_tokens, or max_completion_tokens member at the top
-// level. Malformed JSON payloads return false without failing the caller.
-func hasClientExplicitTokenLimit(body []byte) bool {
+// hasClientExplicitTokenLimit reports whether body specifies a top-level
+// max_tokens, max_output_tokens, or max_completion_tokens member in the
+// client JSON request. Omitted keys and explicit JSON null literals return
+// false, while malformed JSON fails t immediately.
+func hasClientExplicitTokenLimit(t *testing.T, body []byte) bool {
+	t.Helper()
 	var raw map[string]jsontext.Value
-	if jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)) != nil {
-		return false
-	}
+	require.NoError(t, jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)))
 	for _, key := range []string{"max_tokens", "max_output_tokens", "max_completion_tokens"} {
 		if val, ok := raw[key]; ok && strings.TrimSpace(string(val)) != "null" {
 			return true
@@ -1689,6 +1692,8 @@ func hasClientExplicitTokenLimit(body []byte) bool {
 
 // isValidGeminiToolIdentifier reports whether name conforms to Gemini's
 // [a-zA-Z_][a-zA-Z0-9_.:-]{0,63} FunctionDeclaration identifier grammar.
+// Empty strings, identifiers exceeding sixty-four bytes, and names starting
+// with digits or punctuation return false.
 func isValidGeminiToolIdentifier(name string) bool {
 	if name == "" || len(name) > 64 {
 		return false

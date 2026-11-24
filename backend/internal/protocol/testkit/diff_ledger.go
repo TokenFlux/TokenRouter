@@ -130,8 +130,9 @@ type diffLedgerUniqueKey struct {
 	fixture   string       // relative fixture path
 }
 
-// AllDiffCategories returns a detached slice of all valid DiffCategory values
-// in D1-through-D14 order.
+// AllDiffCategories returns a detached copy of all fourteen valid DiffCategory
+// values in canonical D1-through-D14 order. Callers may modify the returned
+// slice without affecting internal validation or sorting tables.
 func AllDiffCategories() []DiffCategory {
 	return slices.Clone(allDiffCategories)
 }
@@ -303,7 +304,8 @@ func AssertDiffLedgerScope(t testing.TB, ledgerDir, scope string, entries []Diff
 
 // validateDiffLedgerEntries validates field completeness, single-line text,
 // D3 reference presence, D12/D13/D14 direction constraints, and tuple
-// uniqueness across entries.
+// uniqueness across entries. Any malformed or duplicate entry returns a
+// descriptive indexed error, whereas a valid or empty slice returns nil.
 func validateDiffLedgerEntries(entries []DiffLedgerEntry) error {
 	seen := make(map[diffLedgerUniqueKey]int, len(entries))
 	for i, e := range entries {
@@ -411,7 +413,10 @@ func sortDiffLedgerEntries(entries []DiffLedgerEntry) {
 	})
 }
 
-// diffCategoryRank returns the numeric sort position of cat in D1..D14 order.
+// diffCategoryRank returns the zero-based sort position of cat in canonical
+// D1..D14 order for deterministic ledger sorting. Unregistered category
+// strings return len(allDiffCategories) so unknown values sort after every
+// valid category.
 func diffCategoryRank(cat DiffCategory) int {
 	idx := slices.Index(allDiffCategories, cat)
 	if idx < 0 {
