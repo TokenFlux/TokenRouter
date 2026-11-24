@@ -306,6 +306,58 @@ func remapSingleLossPath(path string, coords *sourceCoords) (string, bool) {
 	return path, true
 }
 
+// remapResponseLosses translates output response part indices inside encLosses
+// back to original upstream response coordinates via outPartToOrig. Internal
+// encoder metadata losses on newly synthesized trailing reasoning blocks
+// (origIdx < 0) are omitted, and duplicate Loss entries are suppressed.
+func remapResponseLosses(prior []ir.Loss, encLosses []ir.Loss, outPartToOrig []int) []ir.Loss {
+	if len(encLosses) == 0 {
+		return prior
+	}
+	seen := make(map[ir.Loss]bool, len(prior)+len(encLosses))
+	out := make([]ir.Loss, 0, len(prior)+len(encLosses))
+	for _, l := range prior {
+		seen[l] = true
+		out = append(out, l)
+	}
+	for _, l := range encLosses {
+		remapped, keep := remapResponsePartLossPath(l.Path, outPartToOrig)
+		if !keep {
+			continue
+		}
+		l.Path = remapped
+		if seen[l] {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+	}
+	return out
+}
+
+// remapResponsePartLossPath translates a leading "parts[i]" coordinate through
+// outPartToOrig back to its source response index. Negative table entries return
+// keep=false so synthetic carrier blocks do not report unmapped losses, while
+// empty tables or non-part paths return path unchanged.
+func remapResponsePartLossPath(path string, outPartToOrig []int) (string, bool) {
+	if len(outPartToOrig) == 0 || path == "" {
+		return path, true
+	}
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(path), "$"), ".")
+	if !strings.HasPrefix(trimmed, "parts[") {
+		return path, true
+	}
+	idx, rest, ok := parseLeadingBracketIndex(trimmed[len("parts"):])
+	if !ok || idx < 0 || idx >= len(outPartToOrig) {
+		return path, true
+	}
+	orig := outPartToOrig[idx]
+	if orig < 0 {
+		return "", false
+	}
+	return fmt.Sprintf("parts[%d]%s", orig, rest), true
+}
+
 // parseLeadingBracketIndex parses a leading "[<nonnegative-int>]" index prefix
 // and returns the parsed integer, remaining suffix, and match status.
 func parseLeadingBracketIndex(s string) (int, string, bool) {

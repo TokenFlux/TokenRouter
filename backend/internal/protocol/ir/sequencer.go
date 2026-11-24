@@ -491,6 +491,9 @@ func (slot *seqSlot) finalize(endPart *Part, incomplete bool) {
 		if len(endPart.Annotations) > 0 {
 			snap.Annotations = endPart.Clone().Annotations
 		}
+		if endPart.Token != nil {
+			snap.Token = cloneReplayToken(endPart.Token)
+		}
 		if endPart.Cache != nil {
 			snap.Cache = cloneCacheMark(endPart.Cache)
 		}

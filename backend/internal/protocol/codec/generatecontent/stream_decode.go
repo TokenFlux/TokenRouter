@@ -399,6 +399,18 @@ func (d *StreamDecoder) processSingleStreamPart(
 			wp.Text = &empty
 			return d.processStreamThought(events, wp)
 		}
+		if wp.ThoughtSignature != "" && len(wp.Unknown) == 0 {
+			// Attach bare trailing signature-only frames onto an open unsigned text
+			// slot when present; otherwise emit a signature-only thought slot so
+			// StreamDecoder matches DecodeResponse under Law S2.
+			empty := ""
+			wp.Text = &empty
+			if d.openKind == openText && d.openSig == "" && len(d.openUnknown) == 0 {
+				return d.processStreamText(events, wp)
+			}
+			wp.Thought = true
+			return d.processStreamThought(events, wp)
+		}
 		if err := d.closeCurrentOpenPart(events); err != nil {
 			return err
 		}
@@ -520,7 +532,7 @@ func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) er
 // processStreamText appends incremental visible text deltas onto an open
 // PartText part or closes the active part before opening a fresh PartText slot.
 // When d.openSig is already populated and wp carries a distinct signature or
-// non-cumulative text, splitting preserves per-block Part.Extra signatures under Law S2.
+// non-cumulative text, splitting preserves per-block Part.Token signatures under Law S2.
 func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error {
 	mustSplit := d.openKind != openText ||
 		len(d.openUnknown) > 0 ||
@@ -971,22 +983,19 @@ func (d *StreamDecoder) reopenAndCloseIncompleteTool(events *[]ir.Event, slot in
 
 // closeTextPartWithAnnotations emits EventPartEnd for d's open PartText slot
 // with accumulated d.seenText, optional grounding anns, and any pending
-// thoughtSignature stored in Part.Extra. After pushing EventPartEnd, it resets
+// thoughtSignature stored in Part.Token. After pushing EventPartEnd, it resets
 // d.openKind, d.seenText, d.openSig, and d.openUnknown.
 func (d *StreamDecoder) closeTextPartWithAnnotations(events *[]ir.Event, anns []ir.Annotation) error {
-	unknown := cloneValueMap(d.openUnknown)
+	var tok *ir.ReplayToken
 	if d.openSig != "" {
-		sigRaw, err := marshalDeterministic(d.openSig)
-		if err != nil {
-			return err
-		}
-		unknown = insertRawMember(unknown, "thoughtSignature", jsontext.Value(sigRaw))
+		tok = &ir.ReplayToken{Data: d.openSig}
 	}
 	endPart := ir.Part{
 		Kind:        ir.PartText,
 		Text:        d.seenText,
 		Annotations: anns,
-		Extra:       toExtra(unknown),
+		Token:       tok,
+		Extra:       toExtra(d.openUnknown),
 	}
 	*events = append(*events, d.seq.Push(ir.Event{
 		Kind:  ir.EventPartEnd,

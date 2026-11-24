@@ -215,24 +215,54 @@ func ReadEmbeddedDiffLedger() (DiffLedger, error) {
 	return ledger, nil
 }
 
-// AssertDiffLedgerScope verifies or updates the entries belonging to scope
-// inside filepath.Join(ledgerDir, DiffLedgerFile).
-//
-// When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertDiffLedgerScope acquires an
-// exclusive directory lockfile, merges entries for scope with any existing
-// entries from other scopes on disk, validates the resulting DiffLedger, and
-// atomically writes diff_ledger.json. In default read-only mode it reads and
-// validates diff_ledger.json from ledgerDir and asserts that the subset of
-// entries for scope matches entries exactly.
+// AssertDiffLedgerScope verifies or updates all entries belonging to scope
+// inside filepath.Join(ledgerDir, DiffLedgerFile) by delegating to
+// AssertDiffLedgerScopeDirections with an unrestricted direction slice. Empty
+// scope strings, schema errors, or read-only diffs fail t immediately.
 func AssertDiffLedgerScope(t testing.TB, ledgerDir, scope string, entries []DiffLedgerEntry) {
+	t.Helper()
+	AssertDiffLedgerScopeDirections(t, ledgerDir, scope, nil, entries)
+}
+
+// AssertDiffLedgerScopeDirections verifies or updates the entries belonging to
+// scope (and restricted to directions when directions is non-empty) inside
+// filepath.Join(ledgerDir, DiffLedgerFile).
+//
+// When TOKENROUTER_UPDATE_GOLDEN=1 is set, AssertDiffLedgerScopeDirections
+// acquires an exclusive directory lockfile, merges entries with any existing
+// entries from other scopes or unowned directions on disk, validates the
+// resulting DiffLedger, and atomically writes diff_ledger.json. In default
+// read-only mode it reads and validates the full diff_ledger.json from
+// ledgerDir and asserts that the owned (scope, directions) subset matches
+// entries byte-for-byte.
+func AssertDiffLedgerScopeDirections(
+	t testing.TB,
+	ledgerDir, scope string,
+	directions []string,
+	entries []DiffLedgerEntry,
+) {
 	t.Helper()
 	trimmedScope := strings.TrimSpace(scope)
 	if trimmedScope == "" {
 		t.Fatalf("diff ledger scope must be non-empty")
 	}
+	ownedDirection := func(dir string) bool {
+		if len(directions) == 0 {
+			return true
+		}
+		return slices.Contains(directions, dir)
+	}
+	for _, dir := range directions {
+		if !isValidDiffDirection(dir) {
+			t.Fatalf("unsupported diff ledger direction filter %q", dir)
+		}
+	}
 	for i, e := range entries {
 		if e.Scope != trimmedScope {
 			t.Fatalf("entries[%d].scope = %q, want %q", i, e.Scope, trimmedScope)
+		}
+		if !ownedDirection(e.Direction) {
+			t.Fatalf("entries[%d].direction = %q is outside owned directions %v for scope %q", i, e.Direction, directions, trimmedScope)
 		}
 	}
 
@@ -250,7 +280,7 @@ func AssertDiffLedgerScope(t testing.TB, ledgerDir, scope string, entries []Diff
 		var merged []DiffLedgerEntry
 		if exists {
 			for _, e := range existing.Entries {
-				if e.Scope != trimmedScope {
+				if e.Scope != trimmedScope || !ownedDirection(e.Direction) {
 					merged = append(merged, e)
 				}
 			}
@@ -278,7 +308,7 @@ func AssertDiffLedgerScope(t testing.TB, ledgerDir, scope string, entries []Diff
 
 	var wantScopeEntries []DiffLedgerEntry
 	for _, e := range diskLedger.Entries {
-		if e.Scope == trimmedScope {
+		if e.Scope == trimmedScope && ownedDirection(e.Direction) {
 			wantScopeEntries = append(wantScopeEntries, e)
 		}
 	}
@@ -297,8 +327,8 @@ func AssertDiffLedgerScope(t testing.TB, ledgerDir, scope string, entries []Diff
 		t.Fatalf("diff scoped ledger %s (%s): %v", targetPath, trimmedScope, err)
 	}
 	if len(diffs) > 0 {
-		t.Fatalf("diff ledger mismatch in %s for scope %q (rerun with %s=1 to update):\n%s",
-			targetPath, trimmedScope, GoldenUpdateEnv, FormatJSONDiff(diffs))
+		t.Fatalf("diff ledger mismatch in %s for scope %q directions %v (rerun with %s=1 to update):\n%s",
+			targetPath, trimmedScope, directions, GoldenUpdateEnv, FormatJSONDiff(diffs))
 	}
 }
 

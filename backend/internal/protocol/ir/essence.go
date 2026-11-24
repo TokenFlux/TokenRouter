@@ -77,6 +77,7 @@ type EssencePart struct {
 	ID          string              `json:"id,omitzero"`          // wire item ID when tracked
 	Text        string              `json:"text,omitzero"`        // text or refusal content
 	Annotations []EssenceAnnotation `json:"annotations,omitzero"` // normalized text citations
+	Token       *EssenceToken       `json:"token,omitzero"`       // unpacked text-attached continuity token
 	Reasoning   *EssenceReasoning   `json:"reasoning,omitzero"`   // normalized reasoning content
 	Call        *EssenceToolCall    `json:"call,omitzero"`        // normalized tool invocation
 	Result      *EssenceToolResult  `json:"result,omitzero"`      // normalized tool result
@@ -303,6 +304,7 @@ func summarizePart(p Part) EssencePart {
 		Kind:     p.Kind,
 		ID:       p.ID,
 		Text:     p.Text,
+		Token:    summarizeToken(p.Token),
 		CacheTTL: summarizeCacheTTL(p.Cache),
 		HasExtra: hasMaterialPartExtra(p),
 	}

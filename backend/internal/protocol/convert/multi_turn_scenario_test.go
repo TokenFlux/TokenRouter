@@ -1097,6 +1097,108 @@ func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *te
 			})
 		}
 	})
+
+	t.Run("non_thought_text_signature_and_inline_image_multi_turn_replay", func(t *testing.T) {
+		const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+		turn1SSE := []byte(
+			"data: {\"responseId\":\"ag_txt_sig_turn1\",\"modelVersion\":\"claude-sonnet-4-5-thinking\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Step one complete.\",\"thoughtSignature\":\"sig_non_thought_replay_77\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"" + pngB64 + "\"}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":15,\"candidatesTokenCount\":12,\"totalTokenCount\":27}}\n\n",
+		)
+		rawFrames, err := (testkit.Fixture{
+			Protocol: protocol.ProtocolGeminiGenerateContent,
+			Kind:     testkit.FixtureStream,
+			Data:     turn1SSE,
+		}).Frames()
+		require.NoError(t, err)
+
+		for _, cl := range []struct {
+			slug  string
+			proto protocol.ProtocolID
+			model string
+		}{
+			{slug: "messages", proto: protocol.ProtocolAnthropicMessages, model: "claude-sonnet-4-5"},
+			{slug: "responses", proto: protocol.ProtocolOpenAIResponses, model: "gpt-5"},
+		} {
+			for _, schemeCase := range []struct {
+				name    string
+				dialect Dialect
+				wantSig string
+				rules   []string
+			}{
+				{
+					name:    "antigravity_claude",
+					dialect: agClaudeDialect,
+					wantSig: "sig_non_thought_replay_77",
+					rules:   []string{"antigravity-schema"},
+				},
+				{
+					name:    "antigravity_gemini",
+					dialect: agGeminiDialect,
+					wantSig: "sig_non_thought_replay_77",
+					rules:   []string{"antigravity-schema", "gemini-signature"},
+				},
+			} {
+				t.Run(cl.slug+"_"+schemeCase.name, func(t *testing.T) {
+					req1 := minimalClientRequest(cl.proto, true)
+					route := Route{
+						Client:   cl.proto,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  schemeCase.dialect,
+					}
+					ex1, err := NewExchange(req1, Options{
+						Route:       route,
+						ClientModel: cl.model,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					st1 := ex1.Stream()
+					var clientFrames []sse.Frame
+					for _, f := range rawFrames {
+						batch, wErr := st1.Write(f)
+						require.NoError(t, wErr)
+						clientFrames = append(clientFrames, batch...)
+					}
+					tail, err := st1.Close(nil)
+					require.NoError(t, err)
+					clientFrames = append(clientFrames, tail...)
+
+					turn2ClientReq, err := testkit.SimulateNextTurn(cl.proto, testkit.TurnInput{
+						PrevRequest:      req1,
+						ResponseFrames:   clientFrames,
+						FollowUpUserText: "Proceed to step two.",
+					})
+					require.NoError(t, err)
+					require.Contains(t, string(turn2ClientReq), "![image](data:image/png;base64,"+pngB64+")")
+					require.Contains(t, string(turn2ClientReq), "trc1:"+schemeCase.dialect.ReplayScheme+":")
+
+					// Same-scheme Turn 2 replay restores the exact thoughtSignature onto model turn.
+					ex2Same, err := NewExchange(turn2ClientReq, Options{
+						Route:       route,
+						ClientModel: cl.model,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					up2Same, err := ex2Same.UpstreamRequest()
+					require.NoError(t, err)
+					require.Empty(t, testkit.ValidateGeminiRequest(up2Same, testkit.RequestValidationOptions{
+						DialectRules: schemeCase.rules,
+					}))
+					require.False(t, containsLossKind(ex2Same.Losses(), ir.LossReplayTokenDropped))
+					require.Contains(t, string(up2Same), `"thoughtSignature":"`+schemeCase.wantSig+`"`)
+					require.Contains(t, string(up2Same), "![image](data:image/png;base64,"+pngB64+")")
+
+					// PrepareNativeReplay on same-protocol native target strips foreign carrier cleanly.
+					nativePrepared, nativeLosses, err := PrepareNativeReplay(Route{
+						Client:   cl.proto,
+						Upstream: cl.proto,
+						Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+					}, turn2ClientReq)
+					require.NoError(t, err)
+					require.NotContains(t, string(nativePrepared), "trc1:")
+					require.True(t, containsLossKind(nativeLosses, ir.LossReplayTokenDropped))
+				})
+			}
+		}
+	})
 }
 
 // containsLossKind reports whether losses contains at least one entry of kind.

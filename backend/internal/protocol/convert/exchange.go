@@ -274,14 +274,15 @@ func (x *Exchange) Response(upstreamBody []byte) ([]byte, error) {
 	raiseResponseTools(resp, x.toolMap)
 
 	var respLosses []ir.Loss
-	if err := sealResponseCarriers(resp, x.route, x.calls, x.runtime, &respLosses); err != nil {
+	outPartToOrig, err := sealResponseCarriers(resp, x.route, x.calls, x.runtime, &respLosses)
+	if err != nil {
 		return nil, err
 	}
 	encoded, encLosses, err := x.clientCodec.EncodeResponse(resp, x.clientView())
 	if err != nil {
 		return nil, err
 	}
-	respLosses = append(respLosses, encLosses...)
+	respLosses = remapResponseLosses(respLosses, encLosses, outPartToOrig)
 	x.appendLosses(respLosses)
 	return encoded, nil
 }

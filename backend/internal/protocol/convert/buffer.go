@@ -93,7 +93,7 @@ func (b *Buffer) Close(cause error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	b.losses = append(b.losses, encLosses...)
+	b.losses = remapResponseLosses(b.losses, encLosses, b.sealer.outPartToOrig)
 	b.exchange.appendLosses(b.losses)
 	return encoded, nil
 }
@@ -113,10 +113,11 @@ func (b *Buffer) foldEvents(events []ir.Event) error {
 	}
 	tagUpstreamEventTokens(events, b.exchange.route.Dialect)
 	raised := b.raiser.Raise(events)
-	if err := b.sealer.sealEvents(raised, &b.losses); err != nil {
+	sealed, err := b.sealer.sealEvents(raised, &b.losses)
+	if err != nil {
 		return err
 	}
-	b.acc.Add(raised...)
+	b.acc.Add(sealed...)
 	return nil
 }
 
@@ -150,10 +151,17 @@ func (b *Buffer) patchResponseLateSignatures(resp *ir.Response) {
 		pid = b.exchange.route.Dialect.ProviderID
 	}
 	for _, rev := range b.lateRevs {
-		if rev.partIndex < 0 || rev.partIndex >= len(resp.Parts) || rev.signature == "" {
+		if rev.signature == "" {
 			continue
 		}
-		p := &resp.Parts[rev.partIndex]
+		targetIdx := rev.partIndex
+		if mapped, ok := b.sealer.origToOutIdx[rev.partIndex]; ok {
+			targetIdx = mapped
+		}
+		if targetIdx < 0 || targetIdx >= len(resp.Parts) {
+			continue
+		}
+		p := &resp.Parts[targetIdx]
 		if p.Kind == ir.PartToolCall && p.Call != nil {
 			p.Call.Token = &ir.ReplayToken{
 				Scheme:     scheme,

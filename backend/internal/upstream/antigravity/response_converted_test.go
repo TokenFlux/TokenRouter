@@ -889,3 +889,80 @@ func TestReadConverted_UpstreamDeadlineExceededAndContextTimeoutInvariants(t *te
 		require.Equal(t, 1, localCalls)
 	})
 }
+
+// TestReadConverted_InlineImageMarkdownAndNonThoughtTextSignature feeds a
+// v1internal SSE stream containing a non-thought signed text part and a
+// base64-encoded inlineData image through ReadConvertedStreaming and
+// ReadConvertedBuffered across all client protocols and model families. Both
+// modes must render the image as a visible Markdown data URL and preserve
+// trc1:antigravity_claude or trc1:gemini carriers on Messages and Responses.
+func TestReadConverted_InlineImageMarkdownAndNonThoughtTextSignature(t *testing.T) {
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	wantMarkdown := "![image](data:image/png;base64," + pngB64 + ")"
+	v1InternalSSE := "data: {\"responseId\":\"ag_img_1\",\"modelVersion\":\"gemini-3-pro-image\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Generated badge:\",\"thoughtSignature\":\"sig_ag_plain_88\"}]}}]}}\n\n" +
+		"data: {\"responseId\":\"ag_img_1\",\"modelVersion\":\"gemini-3-pro-image\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"" + pngB64 + "\"}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":22,\"totalTokenCount\":36}}}\n\n"
+
+	for _, proto := range []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+	} {
+		for _, claudeFamily := range []bool{true, false} {
+			model := "gemini-3-pro-image"
+			wantCarrierPrefix := "trc1:gemini:"
+			if claudeFamily {
+				model = "claude-sonnet-4-5"
+				wantCarrierPrefix = "trc1:antigravity_claude:"
+			}
+
+			// 1. Streaming path.
+			sinkStream := &convertedTestSink{}
+			adapter := &ResponseAdapter{Options: ResponseOptions{Context: t.Context()}}
+			exStream := newTestAntigravityExchange(
+				t,
+				proto,
+				buildTestClientRequest(proto, model, true),
+				model,
+				claudeFamily,
+				nil,
+			)
+			resStream, sErr := adapter.ReadConvertedStreaming(
+				upstream.NewDeferredOutputContext(sinkStream),
+				&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(v1InternalSSE))},
+				ConvertedOptions{Exchange: exStream},
+			)
+			require.NoError(t, sErr)
+			require.NotNil(t, resStream.Usage)
+			require.Equal(t, 14, resStream.Usage.InputTokens)
+			require.Equal(t, 22, resStream.Usage.OutputTokens)
+			require.Contains(t, sinkStream.body.String(), wantMarkdown)
+			if proto != protocol.ProtocolOpenAIChatCompletions {
+				require.Contains(t, sinkStream.body.String(), wantCarrierPrefix)
+			}
+
+			// 2. Buffered path.
+			sinkBuf := &convertedTestSink{}
+			exBuf := newTestAntigravityExchange(
+				t,
+				proto,
+				buildTestClientRequest(proto, model, false),
+				model,
+				claudeFamily,
+				nil,
+			)
+			resBuf, bErr := adapter.ReadConvertedBuffered(
+				upstream.NewDeferredOutputContext(sinkBuf),
+				&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(v1InternalSSE))},
+				ConvertedOptions{Exchange: exBuf},
+			)
+			require.NoError(t, bErr)
+			require.NotNil(t, resBuf.Usage)
+			require.Equal(t, 14, resBuf.Usage.InputTokens)
+			require.Equal(t, 22, resBuf.Usage.OutputTokens)
+			require.Contains(t, sinkBuf.body.String(), wantMarkdown)
+			if proto != protocol.ProtocolOpenAIChatCompletions {
+				require.Contains(t, sinkBuf.body.String(), wantCarrierPrefix)
+			}
+		}
+	}
+}

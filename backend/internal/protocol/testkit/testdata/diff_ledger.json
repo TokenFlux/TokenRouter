@@ -1,20 +1,20 @@
 {
   "version": 1,
   "summary": {
-    "total": 819,
+    "total": 1061,
     "by_category": {
       "D1": 1,
       "D10": 7,
       "D11": 22,
-      "D12": 43,
+      "D12": 53,
       "D13": 6,
       "D14": 245,
-      "D2": 138,
-      "D3": 284,
+      "D2": 160,
+      "D3": 456,
       "D5": 6,
-      "D6": 42,
+      "D6": 74,
       "D7": 13,
-      "D8": 10,
+      "D8": 16,
       "D9": 2
     }
   },
@@ -1050,7 +1050,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
-      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1060,7 +1060,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1070,7 +1070,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
-      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1080,7 +1080,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
-      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1110,7 +1110,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks."
+      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks. Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
     },
     {
       "scope": "stage1_text",
@@ -1232,7 +1232,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
-      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -4183,7 +4183,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "synthetic/gemini/unsigned_thought_summary.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -4193,7 +4193,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -4203,7 +4203,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -4213,7 +4213,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -4223,7 +4223,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -4233,7 +4233,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -4243,7 +4243,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
-      "summary": "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop."
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
     },
     {
       "scope": "stage3_gemini",
@@ -6204,6 +6204,151 @@
     },
     {
       "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Preserves Gemini SAFETY content-filter stop reason as client refusal/content_filter instead of collapsing safety blocks into normal end_turn/stop."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs.",
+      "reference": "https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_error_event.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](chat_error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[3](chat_error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "CHAT-TOOL-ARGS-JSON"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+      "reference": "https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D8",
+      "route": "antigravity_chat_claude",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "tool_names",
+      "fixture": "synthetic/chat/gemini_digit_and_hyphen_prefix_tool_names.json",
+      "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"9_fetch_metrics\" -> \"_9_fetch_metrics\"; declared_tool[1]: \"-flag_status\" -> \"_-flag_status\"; history_call[call_m1]: \"9_fetch_metrics\" -> \"_9_fetch_metrics\")."
+    },
+    {
+      "scope": "stage4_antigravity",
       "category": "D14",
       "route": "antigravity_chat_gemini",
       "client": "openai_chat_completions",
@@ -6551,6 +6696,151 @@
       "direction": "request",
       "fixture": "wire/openai_chat_completions/request/usage_cache.json",
       "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG9_generation_config_defaults_and_controls]."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Preserves Gemini SAFETY content-filter stop reason as client refusal/content_filter instead of collapsing safety blocks into normal end_turn/stop."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs.",
+      "reference": "https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_error_event.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](chat_error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[3](chat_error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/chat"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "CHAT-TOOL-ARGS-JSON"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+      "reference": "https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D8",
+      "route": "antigravity_chat_gemini",
+      "client": "openai_chat_completions",
+      "upstream": "gemini_generate_content",
+      "direction": "tool_names",
+      "fixture": "synthetic/chat/gemini_digit_and_hyphen_prefix_tool_names.json",
+      "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"9_fetch_metrics\" -> \"_9_fetch_metrics\"; declared_tool[1]: \"-flag_status\" -> \"_-flag_status\"; history_call[call_m1]: \"9_fetch_metrics\" -> \"_9_fetch_metrics\")."
     },
     {
       "scope": "stage4_antigravity",
@@ -6941,6 +7231,311 @@
       "direction": "request",
       "fixture": "wire/anthropic_messages/request/usage_cache.json",
       "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG9_generation_config_defaults_and_controls]."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Preserves Gemini SAFETY content-filter stop reason as client refusal/content_filter instead of collapsing safety blocks into normal end_turn/stop."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_fragmented.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_ids_missing.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_parallel.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_single.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_custom.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Coalesces Gemini groundingMetadata footer onto the active assistant text part and populates structured url_citation annotations instead of splitting grounding into an unannotated trailing block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_namespace.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_search.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs. Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://ai.google.dev/api/generate-content, https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Omits empty thinking_delta(\"\") frames before signature_delta on signature-only thinking blocks.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_error_event.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[3](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant anthropic_messages stream lifecycle frames on fault termination whereas legacy stream violated [missing_event_type, unclosed_content_block, missing_terminal_event].",
+      "reference": "https://docs.anthropic.com/en/api/messages, missing_event_type, unclosed_content_block, missing_terminal_event"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant anthropic_messages stream lifecycle frames on fault termination whereas legacy stream violated [missing_event_type, unclosed_content_block, missing_terminal_event].",
+      "reference": "https://docs.anthropic.com/en/api/messages, missing_event_type, unclosed_content_block, missing_terminal_event"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Appends Gemini groundingMetadata footer onto the open assistant text block instead of closing and opening a second text block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+      "reference": "https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D8",
+      "route": "antigravity_messages_claude",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "tool_names",
+      "fixture": "synthetic/messages/gemini_digit_prefix_and_overlong_tool_names.json",
+      "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"0_rank_candidates\" -> \"_0_rank_candidates\"; declared_tool[1]: \"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2\" -> \"enterprise_observability_cluster_diagnostic_latency_hi__19234379\"; history_call[toolu_rank_1]: \"0_rank_candidates\" -> \"_0_rank_candidates\")."
     },
     {
       "scope": "stage4_antigravity",
@@ -7394,6 +7989,311 @@
     },
     {
       "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Preserves Gemini SAFETY content-filter stop reason as client refusal/content_filter instead of collapsing safety blocks into normal end_turn/stop."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_fragmented.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_ids_missing.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_parallel.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_single.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_custom.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Coalesces Gemini groundingMetadata footer onto the active assistant text part and populates structured url_citation annotations instead of splitting grounding into an unannotated trailing block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_namespace.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_search.sse",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs. Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "reference": "https://ai.google.dev/api/generate-content, https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Omits empty thinking_delta(\"\") frames before signature_delta on signature-only thinking blocks.",
+      "reference": "https://docs.anthropic.com/en/api/messages"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_error_event.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[3](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant anthropic_messages stream lifecycle frames on fault termination whereas legacy stream violated [missing_event_type, unclosed_content_block, missing_terminal_event].",
+      "reference": "https://docs.anthropic.com/en/api/messages, missing_event_type, unclosed_content_block, missing_terminal_event"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](error): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits spec-compliant anthropic_messages stream lifecycle frames on fault termination whereas legacy stream violated [missing_event_type, unclosed_content_block, missing_terminal_event].",
+      "reference": "https://docs.anthropic.com/en/api/messages, missing_event_type, unclosed_content_block, missing_terminal_event"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Appends Gemini groundingMetadata footer onto the open assistant text block instead of closing and opening a second text block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+      "reference": "https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D8",
+      "route": "antigravity_messages_gemini",
+      "client": "anthropic_messages",
+      "upstream": "gemini_generate_content",
+      "direction": "tool_names",
+      "fixture": "synthetic/messages/gemini_digit_prefix_and_overlong_tool_names.json",
+      "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"0_rank_candidates\" -> \"_0_rank_candidates\"; declared_tool[1]: \"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2\" -> \"enterprise_observability_cluster_diagnostic_latency_hi__19234379\"; history_call[toolu_rank_1]: \"0_rank_candidates\" -> \"_0_rank_candidates\")."
+    },
+    {
+      "scope": "stage4_antigravity",
       "category": "D14",
       "route": "antigravity_responses_claude",
       "client": "openai_responses",
@@ -7821,6 +8721,852 @@
       "direction": "request",
       "fixture": "wire/openai_responses/request/usage_cache.json",
       "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG9_generation_config_defaults_and_controls]."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/inline_image_generation.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/document_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/empty_response.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/image_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/max_tokens.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch, unexpected_name_on_arguments_delta"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch, unexpected_name_on_arguments_delta"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Maps Gemini finishReason=SAFETY onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/stop_sequence.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/structured_output.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/system_roles.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/text_basic.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/text_unicode_split.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_fragmented.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_ids_missing.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_parallel.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_error.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_image.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_single.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_custom.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Coalesces Gemini groundingMetadata footer onto the active assistant text part and populates structured url_citation annotations instead of splitting grounding into an unannotated trailing block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_namespace.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_search.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "https://ai.google.dev/api/generate-content, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/usage_cache.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_output_tokens_details].",
+      "reference": "missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/inline_image_generation.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Emits summary-less reasoning output_item.added/done frames carrying a trc1 continuity carrier on Responses streams whereas legacy AnthropicEventToResponsesEvents dropped signature-only thinking blocks."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/document_input.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/empty_response.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/image_input.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/max_tokens.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.incomplete): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Emits terminal response.incomplete(Semantic=false,Terminal=true) event on length or content_filter stops instead of response.completed.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stop_sequence.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_error_event.sse",
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames on fault termination whereas legacy stream violated [missing_sequence_number, bare_error_after_response_created].",
+      "reference": "missing_sequence_number, bare_error_after_response_created"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames on fault termination whereas legacy stream violated [missing_sequence_number, bare_error_after_response_created].",
+      "reference": "missing_sequence_number, bare_error_after_response_created"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/structured_output.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/system_roles.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/text_basic.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/text_unicode_split.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, RSP-TOOL-NAME"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_fragmented.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_ids_missing.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_parallel.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_error.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_image.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_single.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_custom.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Appends Gemini groundingMetadata footer onto the open assistant text block instead of closing and opening a second text block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_namespace.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_search.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/usage_cache.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D8",
+      "route": "antigravity_responses_claude",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "tool_names",
+      "fixture": "synthetic/responses/custom_punctuation_and_disappeared_history.json",
+      "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"code.exec\" -> \"code_exec\"; history_call[call_exec_1]: \"code.exec\" -> \"code_exec\")."
     },
     {
       "scope": "stage4_antigravity",
@@ -8301,6 +10047,852 @@
       "direction": "request",
       "fixture": "wire/openai_responses/request/usage_cache.json",
       "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG9_generation_config_defaults_and_controls]."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/inline_image_generation.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/document_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/empty_response.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/image_input.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/max_tokens.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch, unexpected_name_on_arguments_delta"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [summary_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details, summary_index_mismatch, unexpected_name_on_arguments_delta"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D6",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Maps Gemini finishReason=SAFETY onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/stop_sequence.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/structured_output.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/system_roles.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/text_basic.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/text_unicode_split.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_fragmented.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_ids_missing.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_parallel.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_error.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_image.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tool_single.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_custom.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D2",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Coalesces Gemini groundingMetadata footer onto the active assistant text part and populates structured url_citation annotations instead of splitting grounding into an unannotated trailing block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_namespace.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/tools_search.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs. Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details].",
+      "reference": "https://ai.google.dev/api/generate-content, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream",
+      "fixture": "wire/gemini_generate_content/stream/usage_cache.sse",
+      "summary": "Emits spec-compliant openai_responses SSE stream whereas legacy stream violated [missing_output_tokens_details].",
+      "reference": "missing_output_tokens_details"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/inline_image_generation.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/non_thought_text_signature.sse",
+      "summary": "Emits summary-less reasoning output_item.added/done frames carrying a trc1 continuity carrier on Responses streams whereas legacy AnthropicEventToResponsesEvents dropped signature-only thinking blocks."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "synthetic/antigravity/unsigned_thought_summary.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/document_input.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/empty_response.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/image_input.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/legacy_history.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/max_tokens.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.incomplete): got (Semantic=false,Terminal=false), want (Semantic=false,Terminal=true)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_carrier_roundtrip.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_encrypted_only.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_summary.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_token_foreign.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/reasoning_tool_replay.sse",
+      "summary": "Wraps OpenAI Responses reasoning summary deltas inside reasoning_summary_part.added and reasoning_summary_part.done lifecycle frames whereas legacy stream violated [summary_index_mismatch]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "summary_index_mismatch, https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/refusal.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Emits terminal response.incomplete(Semantic=false,Terminal=true) event on length or content_filter stops instead of response.completed.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stop_sequence.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_error_event.sse",
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames on fault termination whereas legacy stream violated [missing_sequence_number, bare_error_after_response_created].",
+      "reference": "missing_sequence_number, bare_error_after_response_created"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/stream_truncated.sse",
+      "summary": "Emits spec-compliant openai_responses stream lifecycle frames on fault termination whereas legacy stream violated [missing_sequence_number, bare_error_after_response_created].",
+      "reference": "missing_sequence_number, bare_error_after_response_created"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/structured_output.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/system_roles.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/text_basic.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/text_unicode_split.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Flushes valid \"{}\" JSON argument delta on completed parameterless function calls instead of leaving streamed arguments as empty non-JSON \"\".",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, RSP-TOOL-NAME"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_args_fragmented.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_ids_missing.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_parallel.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_error.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_result_image.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tool_single.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_custom.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false); frame[2](response.custom_tool_call_input.delta): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D12",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_hosted_search.sse",
+      "summary": "Appends Gemini groundingMetadata footer onto the open assistant text block instead of closing and opening a second text block."
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_namespace.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/tools_search.sse",
+      "summary": "Computes exact client Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[1](response.output_item.added): got (Semantic=false,Terminal=false), want (Semantic=true,Terminal=false)]. Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/upstream_sse_quirks.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress. Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses, https://ai.google.dev/api/generate-content"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D3",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "stream_flags",
+      "fixture": "wire/gemini_generate_content/stream/usage_cache.sse",
+      "summary": "Emits mandatory OpenAI Responses response.in_progress(Semantic=false,Terminal=false) lifecycle frame after response.created whereas legacy stream omitted response.in_progress.",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage4_antigravity",
+      "category": "D8",
+      "route": "antigravity_responses_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "tool_names",
+      "fixture": "synthetic/responses/custom_punctuation_and_disappeared_history.json",
+      "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"code.exec\" -> \"code_exec\"; history_call[call_exec_1]: \"code.exec\" -> \"code_exec\")."
     },
     {
       "scope": "stage5_responses_tools",

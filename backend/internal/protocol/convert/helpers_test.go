@@ -179,6 +179,129 @@ var (
 		},
 	}
 
+	// stage4AntigravityRoutes enumerates all six {Messages, Responses, Chat} x
+	// {claude-*, gemini-*} Stage 4 Antigravity routes matching the route slugs in
+	// upstream/antigravity/dual_baseline_diff_scenario_test.go.
+	stage4AntigravityRoutes = []routeSpec{
+		{
+			slug: "antigravity_messages_claude",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeAntigravityClaude,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+				},
+			},
+			clientMdl: "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema"},
+			},
+		},
+		{
+			slug: "antigravity_messages_gemini",
+			route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeGemini,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+			},
+			clientMdl: "gemini-2.5-flash",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema", "gemini-signature"},
+			},
+		},
+		{
+			slug: "antigravity_responses_claude",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeAntigravityClaude,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+				},
+			},
+			clientMdl: "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema"},
+			},
+		},
+		{
+			slug: "antigravity_responses_gemini",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeGemini,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+			},
+			clientMdl: "gemini-2.5-flash",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema", "gemini-signature"},
+			},
+		},
+		{
+			slug: "antigravity_chat_claude",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeAntigravityClaude,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+				},
+			},
+			clientMdl: "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema"},
+			},
+		},
+		{
+			slug: "antigravity_chat_gemini",
+			route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeGemini,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+			},
+			clientMdl: "gemini-2.5-flash",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema", "gemini-signature"},
+			},
+		},
+	}
+
 	// activeConversionRoutes combines all Stage 1 text routes and Stage 3 Gemini
 	// routes for T3 and T4 conformance and multi-turn replay matrices.
 	activeConversionRoutes = append(append([]routeSpec(nil), stage1Routes...), stage3GeminiRoutes...)

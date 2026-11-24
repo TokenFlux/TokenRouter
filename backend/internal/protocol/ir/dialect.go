@@ -33,8 +33,8 @@ const (
 	// SchemaDialect values select which JSON Schema subset an upstream encoder
 	// enforces on function tool parameters and structured output schemas.
 	SchemaJSONSchema  SchemaDialect = "json_schema" // standard JSON Schema pass-through
-	SchemaGemini      SchemaDialect = "gemini"      // Google Gemini function schema subset
-	SchemaAntigravity SchemaDialect = "antigravity" // Antigravity cleaned uppercase schema subset
+	SchemaGemini      SchemaDialect = "gemini"      // Google Gemini uppercase schema subset
+	SchemaAntigravity SchemaDialect = "antigravity" // Antigravity lowercase seven-key cleaned schema subset with constraint hints
 )
 
 // ToolSupport is a bitmask of tool capabilities supported natively by an upstream endpoint.

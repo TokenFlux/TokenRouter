@@ -198,7 +198,7 @@ func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 			Summary:   "Strips client-only x-anthropic-billing-header telemetry text with client_marker_dropped.",
 		},
 	}
-	stage4Entries := []DiffLedgerEntry{{
+	stage4ReqEntries := []DiffLedgerEntry{{
 		Scope:     "stage4_antigravity",
 		Category:  DiffD14,
 		Route:     "antigravity_messages_claude",
@@ -208,16 +208,41 @@ func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 		Fixture:   "probe/anthropic_messages/call_memory_json_and_empty_results",
 		Summary:   "Adopts Antigravity Option A single-hop v1internal conversion rules.",
 	}}
+	stage4StreamAndToolEntries := []DiffLedgerEntry{
+		{
+			Scope:     "stage4_antigravity",
+			Category:  DiffD6,
+			Route:     "antigravity_messages_claude",
+			Client:    protocol.ProtocolAnthropicMessages,
+			Upstream:  protocol.ProtocolGeminiGenerateContent,
+			Direction: DiffDirStream,
+			Fixture:   "wire/gemini_generate_content/stream/reasoning_summary.sse",
+			Summary:   "Seals Antigravity Claude thoughtSignature inside trc1:antigravity_claude carrier.",
+		},
+		{
+			Scope:     "stage4_antigravity",
+			Category:  DiffD8,
+			Route:     "antigravity_messages_claude",
+			Client:    protocol.ProtocolAnthropicMessages,
+			Upstream:  protocol.ProtocolGeminiGenerateContent,
+			Direction: DiffDirToolNames,
+			Fixture:   "synthetic/messages/gemini_digit_prefix_and_overlong_tool_names.json",
+			Summary:   "Sanitizes digit-prefixed tool name while restoring identical client tool identity.",
+		},
+	}
 
 	t.Setenv(GoldenUpdateEnv, "1")
 	AssertDiffLedgerScope(t, tmpDir, "stage1_text", stage1Entries)
 	AssertDiffLedgerScope(t, tmpDir, "stage3_gemini", stage3Entries)
-	AssertDiffLedgerScope(t, tmpDir, "stage4_antigravity", stage4Entries)
+	AssertDiffLedgerScopeDirections(t, tmpDir, "stage4_antigravity", []string{DiffDirRequest}, stage4ReqEntries)
+	AssertDiffLedgerScopeDirections(t, tmpDir, "stage4_antigravity", []string{DiffDirStream, DiffDirStreamFlags, DiffDirToolNames}, stage4StreamAndToolEntries)
 
 	t.Setenv(GoldenUpdateEnv, "")
 	AssertDiffLedgerScope(t, tmpDir, "stage1_text", stage1Entries)
 	AssertDiffLedgerScope(t, tmpDir, "stage3_gemini", stage3Entries)
-	AssertDiffLedgerScope(t, tmpDir, "stage4_antigravity", stage4Entries)
+	AssertDiffLedgerScopeDirections(t, tmpDir, "stage4_antigravity", []string{DiffDirRequest}, stage4ReqEntries)
+	AssertDiffLedgerScopeDirections(t, tmpDir, "stage4_antigravity", []string{DiffDirStream, DiffDirStreamFlags, DiffDirToolNames}, stage4StreamAndToolEntries)
+	AssertDiffLedgerScope(t, tmpDir, "stage4_antigravity", append(append([]DiffLedgerEntry(nil), stage4ReqEntries...), stage4StreamAndToolEntries...))
 
 	embedded, err := ReadEmbeddedDiffLedger()
 	require.NoError(t, err)

@@ -27,7 +27,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 | --- | --- |
 | `Request` | 承载模型、带外 `System`、有序 `Messages`、工具声明、`Namespaces`、采样与推理配置、结构化输出和会话标识 |
 | `Message` | 取值 `system`、`developer`、`user`、`assistant`、`tool` 五种角色，保留消息内 `Parts` 原始顺序 |
-| `Part` | 按 `Kind` 精确激活一个载荷分支（`text`、`reasoning`、`tool_call`、`tool_result`、`media`、`refusal`、`opaque`），可附 `CacheMark` 与 `Extra` |
+| `Part` | 按 `Kind` 精确激活一个载荷分支（`text`、`reasoning`、`tool_call`、`tool_result`、`media`、`refusal`、`opaque`），assistant 或响应 `text` 可带 `ReplayToken`，各分支可附 `CacheMark` 与 `Extra` |
 | `Response` | 承载响应标识、有序 `Parts`、归一化结束原因 `Finish`、客户端可见 `Usage` 和 `ServiceTier` |
 | `Usage` | 保存互不相交的输入桶（新鲜 `Input`、`CacheRead`、`CacheWrite` 及 TTL 分档）和包含 `Reasoning` 的 `Output`，换算口径见[客户端用量与缓存](../interfaces/protocol_capabilities.md#client_usage_cache) |
 
@@ -83,7 +83,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 | 工具能力 | `Tools`、`ToolNameMaxBytes` | 声明原生支持的 `function`、`custom`、`namespace`、`client_search`、`hosted_web_search` 掩码及函数名字节上限 |
 | 连续性与推理历史 | `ReplayScheme`、`ProviderID`、`ReasoningHistory`、`PlaceholderToken` | 指定端点签发与接受的令牌方案、账号绑定提供商 ID、明文推理回传范围（`none`、`tool_turns`、`all`）及无签名调用占位符 |
 | 推理预算与档位 | `Reasoning`、`StripEffort` | 提供模型支持的思考开关、档位集合、预算上下限与输出余量，并在需要时剥离出站线级 `effort` |
-| Schema 与参数过滤 | `SchemaDialect`、`DropTemperature`、`DropTopP`、`DropTopK`、`OmitStopSequences` | 选择 JSON Schema 清洗方言并按模型属性剔除禁用的采样和停止序列参数 |
+| Schema 与参数过滤 | `SchemaDialect`、`DropTemperature`、`DropTopP`、`DropTopK`、`OmitStopSequences` | 选择 JSON Schema 清洗方言（标准透传、Gemini 大写类型子集、Antigravity 小写七键白名单加描述约束提示）并按模型属性剔除禁用的采样和停止序列参数 |
 | 协议附加开关 | `OmitStoreAndInclude`、`AllowBillingHeader` | 控制跨协议 Responses 默认字段注入与客户端计费头文本保留 |
 
 <a id="conversion_pipeline"></a>
@@ -118,7 +118,7 @@ flowchart LR
 
 1. 上游 `StreamDecoder` 产出顺序化 `ir.Event`，并为解码出的令牌打上 `Dialect.ReplayScheme` 与 `Dialect.ProviderID`。
 2. `raiseTools` 按请求阶段生成的 `ToolMap` 还原客户端工具种类、命名空间与参数解包。
-3. `sealCarriers` 将调用级令牌写入 `CallMemory`，并将跨协议推理令牌或无令牌明文推理封装为 `trc1:` 信封。
+3. `sealCarriers` 在非 Gemini 客户端上将模型生成的 Base64 图片部件渲染为 `![image](data:<mime>;base64,<data>)` 可见文本（记 `media_unsupported`），把普通文本附带的重放签名拆入尾随空推理块，将调用级令牌写入 `CallMemory`，并把跨协议推理令牌或无令牌明文推理封装为 `trc1:` 信封（目标无 `ReplayScheme` 或面向 Chat 客户端时丢弃签名并记 `replay_token_dropped`）。
 4. 客户端 `StreamEncoder` 编码目标协议 SSE 帧，从保留的原始 `ir.Request` 回显客户端模型、工具声明和 `IncludeUsage` 控制项。
 5. `output_meaning.go` 直接依据结构化 `ir.Event` 与编码器状态标注每帧的 `Semantic`（有效内容或调用）和 `Terminal`（正常或异常终态），供外层读取循环控制前导帧暂存窗口与首包计时，无需二次反解析输出 JSON。
 
@@ -142,8 +142,8 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 
 | 场景 | 客户端方向封装行为 |
 | --- | --- |
-| Messages 客户端 | 有令牌推理写入 `thinking.signature` 或 `redacted_thinking.data`，无令牌明文推理封装为 `plain` 信封 |
-| Responses 客户端 | 有令牌推理与无令牌明文推理均封装进 `reasoning.encrypted_content`，支持仅回传密文的续聊轮次恢复文本 |
+| Messages 客户端 | 有令牌推理写入 `thinking.signature` 或 `redacted_thinking.data`（普通文本附带签名时追加空 `thinking` 块承载），无令牌明文推理封装为 `plain` 信封 |
+| Responses 客户端 | 有令牌推理（含普通文本附带签名生成的空 `reasoning` 条目）与无令牌明文推理均封装进 `reasoning.encrypted_content`，支持仅回传密文的续聊轮次恢复文本 |
 | Chat 客户端 | 无不透明线字段，丢弃推理令牌并记录 `replay_token_dropped`，可见推理照常写入 `reasoning_content` |
 | 调用级令牌与上游调用 ID | 三种客户端协议均无逐调用不透明字段，统一经网关注入的 `CallMemory` 按客户端调用 ID 存取 |
 

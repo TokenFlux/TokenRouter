@@ -1221,9 +1221,9 @@ func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontex
 			*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: pPath})
 		}
 		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
-		var sig string
+		sig := rawReplayTokenData(p.Token)
 		if rawSig, ok := unknown["thoughtSignature"]; ok {
-			if decodedSig, isStr := tryDecodeJSONString(rawSig); isStr {
+			if decodedSig, isStr := tryDecodeJSONString(rawSig); isStr && sig == "" {
 				sig = decodedSig
 			}
 			delete(unknown, "thoughtSignature")

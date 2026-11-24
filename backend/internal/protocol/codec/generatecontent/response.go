@@ -210,6 +210,21 @@ func decodeBufferedCandidateParts(rawParts []jsontext.Value) ([]ir.Part, bool, e
 			continue
 		}
 
+		if wp.Text == nil && wp.InlineData == nil && wp.FileData == nil && wp.FunctionCall == nil && wp.FunctionResponse == nil &&
+			!wp.Thought && wp.ThoughtSignature != "" && len(wp.Unknown) == 0 {
+			// Attach bare trailing signature-only parts to an open unsigned text block
+			// when immediately preceded by one; otherwise promote to a signed thought
+			// part so DecodeResponse stays aligned with StreamDecoder under Law S2.
+			if len(parts) > 0 && parts[len(parts)-1].Kind == ir.PartText &&
+				parts[len(parts)-1].Token == nil &&
+				len(parts[len(parts)-1].Annotations) == 0 &&
+				parts[len(parts)-1].Extra.IsZero() {
+				parts[len(parts)-1].Token = &ir.ReplayToken{Data: wp.ThoughtSignature}
+				continue
+			}
+			wp.Thought = true
+		}
+
 		p, err := decodeNonToolResponsePart(trimmed, wp)
 		if err != nil {
 			return nil, false, fmt.Errorf("candidates[0].content.parts[%d]: %w", pIdx, err)
@@ -374,9 +389,10 @@ func appendCoalescedResponsePart(dst []ir.Part, next ir.Part) []ir.Part {
 	prev := &dst[len(dst)-1]
 	if prev.Kind == ir.PartText && next.Kind == ir.PartText &&
 		len(prev.Annotations) == 0 && len(next.Annotations) == 0 &&
-		prev.Extra.IsZero() && hasOnlyThoughtSignatureExtra(next.Extra) {
+		prev.Token == nil &&
+		prev.Extra.IsZero() && next.Extra.IsZero() {
 		prev.Text += next.Text
-		prev.Extra = next.Extra
+		prev.Token = next.Token
 		return dst
 	}
 	if prev.Kind == ir.PartReasoning && next.Kind == ir.PartReasoning &&
@@ -393,25 +409,6 @@ func appendCoalescedResponsePart(dst []ir.Part, next ir.Part) []ir.Part {
 		return dst
 	}
 	return append(dst, next)
-}
-
-// hasOnlyThoughtSignatureExtra reports whether extra is zero or contains solely
-// a string-valued "thoughtSignature" member from a trailing Gemini text part.
-func hasOnlyThoughtSignatureExtra(extra ir.Extra) bool {
-	if extra.IsZero() {
-		return true
-	}
-	if extra.Origin != protocol.ProtocolGeminiGenerateContent || len(extra.Members) != 1 {
-		return false
-	}
-	for k, v := range extra.Members {
-		if k != "thoughtSignature" {
-			return false
-		}
-		_, isStr := tryDecodeJSONString(v)
-		return isStr
-	}
-	return false
 }
 
 // EncodeResponse serializes resp into deterministic Gemini GenerateContentResponse
@@ -507,9 +504,9 @@ func encodeSingleResponsePart(
 			*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
 		}
 		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
-		var sig string
+		sig := rawReplayTokenData(p.Token)
 		if rawSig, ok := unknown["thoughtSignature"]; ok {
-			if decodedSig, isStr := tryDecodeJSONString(rawSig); isStr {
+			if decodedSig, isStr := tryDecodeJSONString(rawSig); isStr && sig == "" {
 				sig = decodedSig
 			}
 			delete(unknown, "thoughtSignature")

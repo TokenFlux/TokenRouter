@@ -133,12 +133,13 @@ func (s *Stream) processEvents(events []ir.Event) ([]sse.Frame, error) {
 	}
 	tagUpstreamEventTokens(events, s.exchange.route.Dialect)
 	raised := s.raiser.Raise(events)
-	if err := s.sealer.sealEvents(raised, &s.losses); err != nil {
+	sealed, err := s.sealer.sealEvents(raised, &s.losses)
+	if err != nil {
 		return nil, err
 	}
 
 	var out []sse.Frame
-	for _, ev := range raised {
+	for _, ev := range sealed {
 		s.recordSummaryEvent(ev)
 		batch, encLosses, err := s.encoder.Encode(ev)
 		if err != nil {
@@ -146,7 +147,7 @@ func (s *Stream) processEvents(events []ir.Event) ([]sse.Frame, error) {
 		}
 		s.observer.observeAndAnnotate(ev, batch)
 		if len(encLosses) > 0 {
-			s.losses = append(s.losses, encLosses...)
+			s.losses = remapResponseLosses(s.losses, encLosses, s.sealer.outPartToOrig)
 		}
 		if len(batch) > 0 {
 			out = append(out, batch...)

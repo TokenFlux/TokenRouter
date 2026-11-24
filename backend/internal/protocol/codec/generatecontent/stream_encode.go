@@ -199,9 +199,10 @@ func (e *StreamEncoder) ensureEnvelopeMeta(meta *ir.ResponseMeta) {
 //
 // When visible text or thought deltas already streamed (hadDeltas==true),
 // encodePartEnd suppresses duplicate text emission and writes a trailing empty-text
-// frame only if Part.Extra or Reasoning.Token supplied a thoughtSignature or
-// vendor extension. Tool calls, media attachments, and same-origin opaque items
-// emit one complete part frame unless an incomplete tool call carries truncated JSON.
+// frame only if Part.Token, Part.Extra, or Reasoning.Token supplied a
+// thoughtSignature or vendor extension. Tool calls, media attachments, and
+// same-origin opaque items emit one complete part frame unless an incomplete
+// tool call carries truncated JSON.
 func (e *StreamEncoder) encodePartEnd(
 	p ir.Part,
 	idx int,

@@ -148,6 +148,7 @@ type Part struct {
 	ID          string       `json:"id,omitzero"`          // wire item identifier when assigned
 	Text        string       `json:"text,omitzero"`        // payload for text and refusal parts
 	Annotations []Annotation `json:"annotations,omitzero"` // structured citations attached to text
+	Token       *ReplayToken `json:"token,omitzero"`       // replay token attached to assistant text parts
 	Reasoning   *Reasoning   `json:"reasoning,omitzero"`   // payload for reasoning parts
 	Call        *ToolCall    `json:"call,omitzero"`        // payload for tool_call parts
 	Result      *ToolResult  `json:"result,omitzero"`      // payload for tool_result parts
@@ -415,6 +416,7 @@ func (p Part) Clone() Part {
 	} else {
 		out.Annotations = nil
 	}
+	out.Token = cloneReplayToken(p.Token)
 	if p.Reasoning != nil {
 		rs := *p.Reasoning
 		rs.Segments = cloneNonEmpty(p.Reasoning.Segments)

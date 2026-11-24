@@ -8202,6 +8202,10 @@ func TestProtocolLabIRAntigravityUpstreamMatrix(t *testing.T) {
 	t.Run("mixed_group_carrier_continuity_and_isolation", func(t *testing.T) {
 		runAntigravityMixedGroupContinuitySuite(t, corpus, agSpecs)
 	})
+
+	t.Run("inline_generated_image_and_non_thought_text_signature_replay", func(t *testing.T) {
+		runAntigravityInlineImageAndTextSignatureSuite(t, allClients, agSpecs)
+	})
 }
 
 // runAntigravitySparseTailWindowSuite verifies that ReadConvertedStreaming
@@ -9423,6 +9427,96 @@ func runAntigravityCallMemoryCursorAndIdentitySuite(t *testing.T, agSpecs []labP
 			})
 		}
 	})
+}
+
+// runAntigravityInlineImageAndTextSignatureSuite verifies end-to-end T5 gateway
+// delivery of model-generated inlineData base64 images as Markdown data URLs
+// across Messages, Responses, and Chat (streaming and buffered) plus Turn 2
+// replay preservation of non-thought text thoughtSignature carriers.
+func runAntigravityInlineImageAndTextSignatureSuite(t *testing.T, clients []labClientSpec, agSpecs []labProviderKindSpec) {
+	t.Helper()
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	wantMarkdown := "![image](data:image/png;base64," + pngB64 + ")"
+
+	for _, provSpec := range agSpecs {
+		t.Run(provSpec.kind, func(t *testing.T) {
+			sigVal := "sig_t5_plain_txt_" + provSpec.kind
+			turn1SSE := fmt.Sprintf(
+				"data: {\"responseId\":\"ag_t5_img_1\",\"modelVersion\":%q,\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Generated diagram: \",\"thoughtSignature\":%q},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":%q}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":16,\"totalTokenCount\":36}}\n\n",
+				provSpec.upstreamModel, sigVal, pngB64,
+			)
+			turn2SSE := fmt.Sprintf(
+				"data: {\"responseId\":\"ag_t5_img_2\",\"modelVersion\":%q,\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Turn two acknowledged.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":40,\"candidatesTokenCount\":6,\"totalTokenCount\":46}}\n\n",
+				provSpec.upstreamModel,
+			)
+
+			for _, cli := range clients {
+				t.Run(cli.slug, func(t *testing.T) {
+					mockH := mockupstream.NewWithConfig(mockupstream.Config{
+						Mode: mockupstream.ModeReplay,
+						Replay: []testkit.Reply{
+							{Raw: turn1SSE},
+							{Raw: turn2SSE},
+							{Raw: turn1SSE},
+						},
+						Validation: provSpec.validation,
+					})
+					upSrv := newLabMockServer(provSpec, mockH)
+					defer upSrv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+						UseIRConversion: true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					// 1. Turn 1 streaming request -> Markdown image + trc1 carrier on Messages/Responses.
+					var req1 []byte
+					switch cli.protocol {
+					case protocol.ProtocolAnthropicMessages:
+						req1 = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"Draw diagram."}]}`)
+					case protocol.ProtocolOpenAIResponses:
+						req1 = []byte(`{"model":"gpt-5","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Draw diagram."}]}]}`)
+					default:
+						req1 = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"Draw diagram."}]}`)
+					}
+					st1, _, raw1 := sendLabClientRequest(t, gwSrv, cli, req1)
+					require.Equal(t, http.StatusOK, st1, string(raw1))
+					require.Contains(t, string(raw1), wantMarkdown)
+
+					frames1, fErr := readAllSSEFrames(raw1)
+					require.NoError(t, fErr)
+					require.Empty(t, testkit.ValidateStreamGrammar(cli.protocol, frames1, testkit.GrammarOptions{}))
+
+					// 2. Turn 2 replay -> verify signature round-trips on Messages and Responses.
+					req2, simErr := testkit.SimulateNextTurn(cli.protocol, testkit.TurnInput{
+						PrevRequest:      req1,
+						ResponseFrames:   frames1,
+						FollowUpUserText: "Refine label.",
+					})
+					require.NoError(t, simErr)
+					st2, _, raw2 := sendLabClientRequest(t, gwSrv, cli, req2)
+					require.Equal(t, http.StatusOK, st2, string(raw2))
+					require.Contains(t, string(raw2), "Turn two acknowledged.")
+
+					// 3. Buffered mode on generic / dedicated endpoint -> Markdown image preserved.
+					reqBuf := bytes.Replace(req1, []byte(`"stream":true`), []byte(`"stream":false`), 1)
+					st3, ct3, raw3 := sendLabClientRequest(t, gwSrv, cli, reqBuf)
+					require.Equal(t, http.StatusOK, st3, string(raw3))
+					require.Contains(t, strings.ToLower(ct3), "application/json")
+					require.Contains(t, string(raw3), wantMarkdown)
+
+					require.Empty(t, upSrv.Violations())
+					reqs := upSrv.Requests()
+					require.Len(t, reqs, 3)
+					if cli.protocol != protocol.ProtocolOpenAIChatCompletions {
+						require.Contains(t, string(reqs[1].Body), `"thoughtSignature":"`+sigVal+`"`)
+					}
+				})
+			}
+		})
+	}
 }
 
 // runAntigravityMixedGroupContinuitySuite verifies Section 3.10 continuity

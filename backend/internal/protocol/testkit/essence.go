@@ -1,6 +1,8 @@
 package testkit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -58,15 +60,16 @@ type irPathStep struct {
 // trackedPart wraps an ir.EssencePart with tombstone and deferred alignment flags
 // so sibling indices stay fixed throughout phase-one loss recording.
 type trackedPart struct {
-	part            ir.EssencePart // current normalized part state
-	nestedContent   []trackedPart  // tracked Result.Content slots for tool_result parts
-	dropped         bool           // true when a loss omitted this part
-	inlined         bool           // true after reasoning_text_inlined converted this part
-	toolLowered     bool           // true when tool_lowered targeted this call or result
-	wasCustom       bool           // true when a lowered call originated as ToolCustom
-	partIDRewritten bool           // true when id_rewritten targeted Part.ID
-	callIDRewritten bool           // true when id_rewritten targeted CallID on call or result
-	relocateMedia   bool           // true when media_relocated targeted this tool_result
+	part            ir.EssencePart   // current normalized part state
+	nestedContent   []trackedPart    // tracked Result.Content slots for tool_result parts
+	inlinedMedia    *ir.EssenceMedia // expected base64 image descriptor after markdown_data_url
+	dropped         bool             // true when a loss omitted this part
+	inlined         bool             // true after reasoning_text_inlined converted this part
+	toolLowered     bool             // true when tool_lowered targeted this call or result
+	wasCustom       bool             // true when a lowered call originated as ToolCustom
+	partIDRewritten bool             // true when id_rewritten targeted Part.ID
+	callIDRewritten bool             // true when id_rewritten targeted CallID on call or result
+	relocateMedia   bool             // true when media_relocated targeted this tool_result
 }
 
 // trackedMsg wraps an ir.EssenceMessage with fixed part slots and turn-level flags.
@@ -124,6 +127,13 @@ type materializedMsg struct {
 	hasExtra       bool          // surviving message extra flag
 	idRewritten    bool          // whether message ID was rewritten
 	partsReordered bool          // whether parts inside this turn may be reordered
+}
+
+// markdownDataURLSpan holds one parsed ![image](data:<mime>;base64,<b64>) span.
+type markdownDataURLSpan struct {
+	raw  string // complete "![image](data:<mime>;base64,<b64>)" substring
+	mime string // extracted MIME string before ";base64,"
+	b64  string // extracted base64 payload before ")"
 }
 
 // SupportedLossKinds returns all ir.LossKind values handled by ApplyLoss and
@@ -519,8 +529,9 @@ func isDirectDroppedReasoningSlot(doc *trackedDoc, steps []irPathStep) bool {
 	return idx >= 0 && idx < len(slots) && slots[idx].dropped && slots[idx].part.Kind == ir.PartReasoning
 }
 
-// recordReplayTokenDropped clears Token on a reasoning or tool_call part.
-// Reasoning parts left with neither visible segments nor inlined text are tombstoned.
+// recordReplayTokenDropped clears Token on a reasoning, tool_call, or text part
+// addressed by loss.Path. Reasoning or empty text parts left with no remaining
+// visible content or metadata are tombstoned, while invalid targets return an error.
 func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -547,11 +558,17 @@ func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
 	case tp.part.Call != nil:
 		tp.part.Call.Token = nil
 		return nil
+	case tp.part.Kind == ir.PartText && tp.part.Token != nil:
+		tp.part.Token = nil
+		if tp.part.Text == "" && len(tp.part.Annotations) == 0 && tp.part.CacheTTL == "" && !tp.part.HasExtra {
+			tp.dropped = true
+		}
+		return nil
 	default:
 		if isDirectDroppedReasoningSlot(doc, steps) {
 			return nil
 		}
-		return fmt.Errorf("part kind %q has neither reasoning nor call token", tp.part.Kind)
+		return fmt.Errorf("part kind %q has no reasoning, call, or text token", tp.part.Kind)
 	}
 }
 
@@ -661,13 +678,39 @@ func recordCacheMarkDropped(doc *trackedDoc, loss ir.Loss) error {
 	return nil
 }
 
-// recordMediaUnsupported tombstones an unsupported media part at loss.Path.
+// recordMediaUnsupported tombstones an unsupported media part at loss.Path, or
+// converts a base64 image part into an inline Markdown data URL placeholder when
+// loss.Detail is "markdown_data_url" so phase two verifies MIME and payload hash.
+// Out-of-range paths, non-media targets, or non-image markdown_data_url targets return an error.
 func recordMediaUnsupported(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
 		return err
 	}
 	steps = trimTrailingFieldSteps(steps, "media")
+	if strings.TrimSpace(loss.Detail) == "markdown_data_url" {
+		tp, err := locateTrackedPart(doc, steps, false)
+		if err != nil {
+			return err
+		}
+		if tp.part.Kind != ir.PartMedia || tp.part.Media == nil ||
+			tp.part.Media.Type != ir.MediaImage ||
+			tp.part.Media.Source != ir.MediaSourceBase64 ||
+			tp.part.Media.MIME == "" || tp.part.Media.ContentHash == "" {
+			return fmt.Errorf("markdown_data_url requires a base64 image media part with MIME and hash at %q", loss.Path)
+		}
+		medCopy := *tp.part.Media
+		tp.inlinedMedia = &medCopy
+		tp.part = ir.EssencePart{
+			Kind:     ir.PartText,
+			ID:       tp.part.ID,
+			Text:     fmt.Sprintf("![image](data:%s;base64,<%s>)", medCopy.MIME, medCopy.ContentHash),
+			CacheTTL: tp.part.CacheTTL,
+			HasExtra: tp.part.HasExtra,
+		}
+		tp.dropped = false
+		return nil
+	}
 	tp, err := locateTrackedPart(doc, steps, true)
 	if err != nil {
 		return err
@@ -965,6 +1008,8 @@ func recordOutputFormatApproximated(doc *trackedDoc, loss ir.Loss) error {
 }
 
 // recordClientMarkerDropped tombstones the client-marker text part at loss.Path.
+// When an empty text part carried an attached replay token whose text body was
+// omitted on the wire, it converts the slot into a token-bearing reasoning shell.
 func recordClientMarkerDropped(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -973,6 +1018,16 @@ func recordClientMarkerDropped(doc *trackedDoc, loss ir.Loss) error {
 	tp, err := locateTrackedPart(doc, steps, true)
 	if err != nil {
 		return err
+	}
+	if tp.part.Kind == ir.PartText && tp.part.Text == "" && tp.part.Token != nil {
+		tok := tp.part.Token
+		tp.part = ir.EssencePart{
+			Kind: ir.PartReasoning,
+			Reasoning: &ir.EssenceReasoning{
+				Token: tok,
+			},
+		}
+		return nil
 	}
 	tp.dropped = true
 	return nil
@@ -1072,6 +1127,13 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 	}
 
 	rootParts := compactTrackedParts(td.parts)
+	if hasDst {
+		var rootErr error
+		rootParts, rootErr = reconcileRootResponseParts(rootParts, dst.Parts)
+		if rootErr != nil {
+			return ir.EssenceDoc{}, rootErr
+		}
+	}
 	nextID := 0
 	if err := alignSurvivingMessagesAndParts(survivingMsgs, rootParts, dst, hasDst, &nextID); err != nil {
 		return ir.EssenceDoc{}, err
@@ -1730,6 +1792,21 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 // Step-initial Gemini placeholder call signatures injected onto unsigned source
 // calls clear on dstPart, while distinct non-empty schemes never align.
 func alignCarrierAndBareTokens(srcPart, dstPart *ir.EssencePart) {
+	if srcPart.Token != nil && dstPart.Token != nil {
+		sTok := srcPart.Token
+		dTok := dstPart.Token
+		if sTok.Data != "" && sTok.Data == dTok.Data {
+			switch {
+			case sTok.Scheme == "" && sTok.ProviderID == 0 && dTok.Scheme != "":
+				sTok.Scheme = dTok.Scheme
+				sTok.ProviderID = dTok.ProviderID
+			case dTok.Scheme == "" && dTok.ProviderID == 0 && sTok.Scheme != "":
+				dTok.Scheme = sTok.Scheme
+				dTok.ProviderID = sTok.ProviderID
+			}
+		}
+	}
+
 	if srcPart.Reasoning != nil && dstPart.Reasoning != nil &&
 		srcPart.Reasoning.Token != nil && dstPart.Reasoning.Token != nil {
 		sTok := srcPart.Reasoning.Token
@@ -1963,6 +2040,175 @@ func removeSyntheticCallIDFromDoc(doc *ir.EssenceDoc, callID string) {
 		}
 		doc.Messages[mIdx].Parts = filtered
 	}
+}
+
+// reconcileRootResponseParts aligns surviving response rootParts against
+// dstParts for cross-protocol inline image Markdown rendering, text-attached
+// replay signatures, and Chat text coalescing. Missing Markdown image spans or
+// mismatched MIME or SHA-256 base64 digests return a precondition error.
+//
+// When dstParts carries no text-attached tokens, signed source text parts split
+// into visible text followed by a token-only reasoning block matching convert's
+// cross-protocol carrier layout. Adjacent metadata-free text parts then coalesce
+// when the target protocol concatenated them into a single content string.
+func reconcileRootResponseParts(rootParts []trackedPart, dstParts []ir.EssencePart) ([]trackedPart, error) {
+	var mediaSlots []int
+	for i := range rootParts {
+		if rootParts[i].inlinedMedia != nil {
+			mediaSlots = append(mediaSlots, i)
+		}
+	}
+	if len(mediaSlots) > 0 {
+		spans := extractMarkdownDataURLSpans(dstParts)
+		if len(spans) < len(mediaSlots) {
+			return nil, fmt.Errorf("expected %d markdown_data_url image span(s) in target response, got %d", len(mediaSlots), len(spans))
+		}
+		for k, slotIdx := range mediaSlots {
+			want := rootParts[slotIdx].inlinedMedia
+			got := spans[k]
+			if strings.ToLower(strings.TrimSpace(got.mime)) != want.MIME {
+				return nil, fmt.Errorf("markdown_data_url[%d] MIME = %q, want %q", k, got.mime, want.MIME)
+			}
+			sum := sha256.Sum256([]byte(got.b64))
+			gotHash := hex.EncodeToString(sum[:])
+			if gotHash != want.ContentHash {
+				return nil, fmt.Errorf("markdown_data_url[%d] payload sha256 = %s, want %s", k, gotHash, want.ContentHash)
+			}
+			rootParts[slotIdx].part.Text = got.raw
+		}
+	}
+
+	dstHasTextToken := false
+	for _, dp := range dstParts {
+		if dp.Kind == ir.PartText && dp.Token != nil {
+			dstHasTextToken = true
+			break
+		}
+	}
+	if !dstHasTextToken {
+		expanded := make([]trackedPart, 0, len(rootParts))
+		reasoningOrd := 0
+		for _, tp := range rootParts {
+			if tp.part.Kind == ir.PartReasoning {
+				reasoningOrd++
+				expanded = append(expanded, tp)
+				continue
+			}
+			if tp.part.Kind == ir.PartText && tp.part.Token != nil {
+				tok := tp.part.Token
+				tp.part.Token = nil
+				if tp.part.Text != "" || len(tp.part.Annotations) > 0 || tp.part.CacheTTL != "" || tp.part.HasExtra {
+					expanded = append(expanded, tp)
+				}
+				dReasoning := findNthPartOfKind(dstParts, ir.PartReasoning, reasoningOrd)
+				synth := trackedPart{
+					part: ir.EssencePart{
+						Kind: ir.PartReasoning,
+						Reasoning: &ir.EssenceReasoning{
+							Token: tok,
+						},
+					},
+					partIDRewritten: dReasoning != nil && dReasoning.ID != "",
+				}
+				reasoningOrd++
+				expanded = append(expanded, synth)
+				continue
+			}
+			expanded = append(expanded, tp)
+		}
+		rootParts = expanded
+	}
+
+	wantTextCount := countPartsOfKind(dstParts, ir.PartText)
+	if countTrackedPartsOfKind(rootParts, ir.PartText) > wantTextCount && wantTextCount > 0 {
+		coalesced := make([]trackedPart, 0, len(rootParts))
+		for i, tp := range rootParts {
+			if tp.part.Kind == ir.PartText &&
+				len(coalesced) > 0 &&
+				coalesced[len(coalesced)-1].part.Kind == ir.PartText &&
+				countTrackedPartsOfKind(coalesced, ir.PartText)+countTrackedPartsOfKind(rootParts[i:], ir.PartText) > wantTextCount {
+				prev := &coalesced[len(coalesced)-1]
+				if (prev.part.ID == "" || prev.partIDRewritten) &&
+					(tp.part.ID == "" || tp.partIDRewritten) &&
+					len(prev.part.Annotations) == 0 && len(tp.part.Annotations) == 0 &&
+					prev.part.Token == nil && tp.part.Token == nil &&
+					prev.part.CacheTTL == "" && tp.part.CacheTTL == "" &&
+					!prev.part.HasExtra && !tp.part.HasExtra {
+					prev.part.Text += tp.part.Text
+					prev.partIDRewritten = prev.partIDRewritten || tp.partIDRewritten
+					continue
+				}
+			}
+			coalesced = append(coalesced, tp)
+		}
+		rootParts = coalesced
+	}
+	return rootParts, nil
+}
+
+// extractMarkdownDataURLSpans scans PartText entries in parts in appearance
+// order and returns every well-formed ![image](data:<mime>;base64,<b64>) span.
+// Non-text parts and incomplete data URL prefixes are skipped without failing.
+func extractMarkdownDataURLSpans(parts []ir.EssencePart) []markdownDataURLSpan {
+	const prefix = "![image](data:"
+	const mid = ";base64,"
+	var out []markdownDataURLSpan
+	for _, p := range parts {
+		if p.Kind != ir.PartText || p.Text == "" {
+			continue
+		}
+		rem := p.Text
+		for {
+			idx := strings.Index(rem, prefix)
+			if idx < 0 {
+				break
+			}
+			afterPrefix := rem[idx+len(prefix):]
+			midIdx := strings.Index(afterPrefix, mid)
+			if midIdx <= 0 {
+				rem = afterPrefix
+				continue
+			}
+			mime := afterPrefix[:midIdx]
+			afterMid := afterPrefix[midIdx+len(mid):]
+			closeIdx := strings.IndexByte(afterMid, ')')
+			if closeIdx <= 0 {
+				rem = afterMid
+				continue
+			}
+			b64 := afterMid[:closeIdx]
+			fullLen := len(prefix) + midIdx + len(mid) + closeIdx + 1
+			out = append(out, markdownDataURLSpan{
+				raw:  rem[idx : idx+fullLen],
+				mime: mime,
+				b64:  b64,
+			})
+			rem = afterMid[closeIdx+1:]
+		}
+	}
+	return out
+}
+
+// countPartsOfKind returns the number of EssencePart elements in parts whose Kind equals wantKind.
+func countPartsOfKind(parts []ir.EssencePart, wantKind ir.PartKind) int {
+	n := 0
+	for _, p := range parts {
+		if p.Kind == wantKind {
+			n++
+		}
+	}
+	return n
+}
+
+// countTrackedPartsOfKind returns the number of trackedPart elements in parts whose Kind equals wantKind.
+func countTrackedPartsOfKind(parts []trackedPart, wantKind ir.PartKind) int {
+	n := 0
+	for _, tp := range parts {
+		if tp.part.Kind == wantKind {
+			n++
+		}
+	}
+	return n
 }
 
 // compactPlainParts extracts surviving non-dropped EssencePart values from slots.

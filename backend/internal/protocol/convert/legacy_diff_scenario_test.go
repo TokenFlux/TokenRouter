@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -31,8 +32,9 @@ import (
 // tools_responses.go, carriers.go, native_replay.go, markers.go, and
 // output_meaning.go against the legacy protocol/bridge conversion pipeline
 // across Stage 1 text routes (stage1_text), Stage 3 Gemini routes
-// (stage3_gemini), and Stage 5 same-protocol Responses client-tool adaptation
-// (stage5_responses_tools) over all wire and recorded corpus fixtures.
+// (stage3_gemini), Stage 4 Antigravity routes (stage4_antigravity), and Stage 5
+// same-protocol Responses client-tool adaptation (stage5_responses_tools) over
+// all wire and recorded corpus fixtures.
 //
 // Request comparisons decode both converted upstream payloads into IR to diff
 // EssenceDoc summaries alongside normalized wire JSON, stream comparisons diff
@@ -46,11 +48,12 @@ import (
 // conditions, zero uncategorized diffs, and zero pending-confirmation items.
 
 const (
-	// stage1LedgerScope, stage3LedgerScope, stage5LedgerScope, and
-	// diffLedgerTestdataDir locate the Stage 1, Stage 3, and Stage 5 slices
-	// inside testkit/testdata/diff_ledger.json without importing filesystem path packages.
+	// stage1LedgerScope, stage3LedgerScope, stage4LedgerScope, stage5LedgerScope,
+	// and diffLedgerTestdataDir locate the Stage 1, Stage 3, Stage 4, and Stage 5
+	// slices inside testkit/testdata/diff_ledger.json without importing filesystem path packages.
 	stage1LedgerScope        = "stage1_text"                   // DiffLedger scope tag for Stage 1 text routes
 	stage3LedgerScope        = "stage3_gemini"                 // DiffLedger scope tag for Stage 3 Gemini routes
+	stage4LedgerScope        = "stage4_antigravity"            // DiffLedger scope tag for Stage 4 Antigravity routes
 	stage5LedgerScope        = "stage5_responses_tools"        // DiffLedger scope tag for Stage 5 same-protocol Responses tool adaptation
 	stage5ResponsesRouteSlug = "responses_same_protocol_tools" // route slug for Stage 5 same-protocol Responses tool adaptation
 	diffLedgerTestdataDir    = "../testkit/testdata"           // relative directory holding diff_ledger.json
@@ -207,6 +210,10 @@ type streamFlagAlignmentPlan struct {
 	d12ScopedCustomRestore       bool // D12: Stage 5 expands restored scoped custom_tool_call input.delta/done frames vs legacy unmapped function_call
 	d12OmittedArgsInputDelta     bool // D12: messages_to_gemini flushes input_json_delta("{}") on omitted-args functionCall
 	d12GeminiSignatureDelta      bool // D12: messages_to_gemini emits trc1:gemini signature_delta frame ahead of stop
+	d12AntigravityReasoningItem  bool // D12: antigravity_responses_* emits reasoning output_item.added/done carrying trc1 carrier vs legacy dropped signature
+	d12AntigravityGroundingMerge bool // D12: Antigravity grounding footer appends onto open text block instead of opening a second text block
+	d3AntigravityEmptyThinkDelta bool // D3: legacy GeminiToAnthropicStreamProcessor emitted empty thinking_delta("") before signature_delta
+	d3AntigravityQuirkDupReplay  bool // D3: legacy GeminiToAnthropicStreamProcessor re-emitted cumulative text and duplicate-ID functionCall batches
 }
 
 // stage5RequestCase describes one single-turn or WS-inherited same-protocol
@@ -407,7 +414,9 @@ func (p streamFlagAlignmentPlan) hasD12() bool {
 		p.d12GroundingSourcesFooter ||
 		p.d12ScopedCustomRestore ||
 		p.d12OmittedArgsInputDelta ||
-		p.d12GeminiSignatureDelta
+		p.d12GeminiSignatureDelta ||
+		p.d12AntigravityReasoningItem ||
+		p.d12AntigravityGroundingMerge
 }
 
 // bridgeRuntime constructs a deterministic bridge.Runtime backed by SHA-256
@@ -2007,6 +2016,18 @@ func evalStreamContentDiffs(
 		case "responses_to_gemini":
 			emit(testkit.DiffD6, "Seals Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content.", "")
 			explainedCarrier = true
+		case "antigravity_messages_claude":
+			emit(testkit.DiffD6, "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures.", "")
+			explainedCarrier = true
+		case "antigravity_messages_gemini":
+			emit(testkit.DiffD6, "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier inside Messages thinking.signature instead of emitting bare signatures.", "")
+			explainedCarrier = true
+		case "antigravity_responses_claude":
+			emit(testkit.DiffD6, "Seals Antigravity Claude thoughtSignature or tokenless thought summary into a trc1:antigravity_claude/trc1:plain carrier on Responses reasoning.encrypted_content.", "")
+			explainedCarrier = true
+		case "antigravity_responses_gemini":
+			emit(testkit.DiffD6, "Seals Antigravity Gemini thoughtSignature or tokenless thought summary into a trc1:gemini/trc1:plain carrier on Responses reasoning.encrypted_content.", "")
+			explainedCarrier = true
 		}
 	}
 
@@ -2031,19 +2052,30 @@ func evalStreamContentDiffs(
 		addD3Cause("Honors client stream_options.include_usage=false on Chat Completions streams instead of emitting an unsolicited trailing usage chunk.", refOpenAIChatSpec)
 		explainedUsage = true
 	}
-	if (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "responses_to_gemini") && !usageEq && legDecErr == nil {
+	if (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "responses_to_gemini" ||
+		ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini") && !usageEq && legDecErr == nil {
 		usageRules := filterUsageGrammarRules(legRules)
 		require.NotEmpty(t, usageRules, "Responses terminal usage detail D3 requires grammar violation rule on %s (%s)", ctx.fixturePath, ctx.spec.slug)
 		addD3Cause("Populates mandatory Responses usage.input_tokens_details and usage.output_tokens_details (including reasoning_tokens) on terminal response envelopes.", strings.Join(usageRules, ", "))
 		explainedUsage = true
 	}
-	if ctx.scenario == "refusal" && (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_gemini") && !finEq && legDecErr == nil {
+	if ctx.scenario == "refusal" && (ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_gemini" ||
+		ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini") && !finEq && legDecErr == nil {
 		refusalSummary := "Maps Anthropic stop_reason=refusal onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed."
-		if ctx.spec.slug == "responses_to_gemini" {
+		if ctx.spec.route.Upstream == protocol.ProtocolGeminiGenerateContent {
 			refusalSummary = "Maps Gemini finishReason=SAFETY onto OpenAI Responses status=incomplete (incomplete_details.reason=content_filter) instead of status=completed."
 		}
 		addD3Cause(refusalSummary, refOpenAIResponsesSpec)
 		explainedFinish = true
+	}
+	if ctx.scenario == "upstream_sse_quirks" && isStage4AntigravityRoute(ctx.spec.slug) {
+		addD3Cause("Deduplicates cumulative repeated candidate text prefixes and replayed explicit-ID functionCall batches instead of duplicating prose and emitting duplicate tool call IDs.", refGeminiSpec)
+		explainedText = true
+		explainedTools = true
+	}
+	if (ctx.spec.slug == "antigravity_messages_claude" || ctx.spec.slug == "antigravity_messages_gemini") &&
+		hasLegacyNonStandardMessagesToolSignature(ctx.legFrames) {
+		addD3Cause("Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.", refAnthropicSpec)
 	}
 	if legDecErr != nil {
 		require.NotEmpty(t, legRules, "unparseable legacy stream must trigger grammar rules on %s (%s)", ctx.fixturePath, ctx.spec.slug)
@@ -2076,7 +2108,9 @@ func evalStreamContentDiffs(
 		emit(testkit.DiffD2, "Direct Chat-to-Messages stream conversion preserves finish_reason=content_filter for Anthropic refusal stops instead of losing it across the intermediate Responses hop.", "")
 		explainedFinish = true
 	}
-	if ctx.scenario == "refusal" && (ctx.spec.slug == "messages_to_gemini" || ctx.spec.slug == "chat_to_gemini") {
+	if ctx.scenario == "refusal" && (ctx.spec.slug == "messages_to_gemini" || ctx.spec.slug == "chat_to_gemini" ||
+		ctx.spec.slug == "antigravity_messages_claude" || ctx.spec.slug == "antigravity_messages_gemini" ||
+		ctx.spec.slug == "antigravity_chat_claude" || ctx.spec.slug == "antigravity_chat_gemini") {
 		emit(testkit.DiffD2, "Preserves Gemini SAFETY content-filter stop reason as client refusal/content_filter instead of collapsing safety blocks into normal end_turn/stop.", "")
 		explainedFinish = true
 	}
@@ -2086,16 +2120,25 @@ func evalStreamContentDiffs(
 		explainedText = true
 		explainedFinish = true
 	}
-	if ctx.spec.slug == "chat_to_gemini" && !usageEq && legDecErr == nil &&
+	if (ctx.spec.slug == "chat_to_gemini" || ctx.spec.slug == "antigravity_chat_claude" || ctx.spec.slug == "antigravity_chat_gemini" ||
+		ctx.spec.slug == "antigravity_messages_claude" || ctx.spec.slug == "antigravity_messages_gemini") && !usageEq && legDecErr == nil &&
 		ctx.legResp != nil && ctx.newResp != nil && ctx.legResp.Usage != nil && ctx.newResp.Usage != nil &&
-		ctx.legResp.Usage.Reasoning == 0 && ctx.newResp.Usage.Reasoning > 0 &&
 		ctx.legResp.Usage.ToTokenUsage() == ctx.newResp.Usage.ToTokenUsage() {
-		emit(testkit.DiffD2, "Direct Chat-to-Gemini stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across the intermediate Messages hop.", "")
-		explainedUsage = true
+		if ctx.spec.route.Client == protocol.ProtocolOpenAIChatCompletions && ctx.legResp.Usage.Reasoning == 0 && ctx.newResp.Usage.Reasoning > 0 {
+			emit(testkit.DiffD2, "Direct Chat stream conversion preserves Gemini thoughtsTokenCount inside completion_tokens_details.reasoning_tokens instead of losing it across intermediate Messages/Responses chaining.", "")
+			explainedUsage = true
+		}
 	}
 	if ctx.scenario == "tools_hosted_search" && ctx.spec.route.Upstream == protocol.ProtocolGeminiGenerateContent {
-		emit(testkit.DiffD2, "Preserves Gemini groundingMetadata web search queries, Markdown Sources footer, and url_citation annotations instead of dropping grounded citations in legacy NativeGemini streams.", "")
-		explainedText = true
+		if isStage4AntigravityRoute(ctx.spec.slug) {
+			if !textEq {
+				emit(testkit.DiffD2, "Coalesces Gemini groundingMetadata footer onto the active assistant text part and populates structured url_citation annotations instead of splitting grounding into an unannotated trailing block.", "")
+				explainedText = true
+			}
+		} else {
+			emit(testkit.DiffD2, "Preserves Gemini groundingMetadata web search queries, Markdown Sources footer, and url_citation annotations instead of dropping grounded citations in legacy NativeGemini streams.", "")
+			explainedText = true
+		}
 	}
 	if (ctx.scenario == "tools_namespace" || ctx.scenario == "tools_search") &&
 		(ctx.spec.slug == "messages_to_responses" || ctx.spec.slug == "chat_to_responses") {
@@ -2206,7 +2249,8 @@ func evalStreamFlagDiffs(
 			!hasWireErrorFrame(ctx.spec.route.Client, ctx.legFrames) &&
 			hasWireErrorFrame(ctx.spec.route.Client, ctx.newFrames),
 		d3SummaryPartLifecycle: !ctx.abnormal &&
-			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_gemini") &&
+			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_gemini" ||
+				ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini") &&
 			slices.Contains(structuralGrammarRules, "summary_index_mismatch"),
 		d3UnannouncedServerToolDelta: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
 			slices.Contains(structuralGrammarRules, "invalid_output_index"),
@@ -2220,16 +2264,24 @@ func evalStreamFlagDiffs(
 		d3IncludeUsage: ctx.spec.slug == "chat_to_responses" && !ctx.abnormal &&
 			!ctx.clientIncludeUsage && hasLegacyChatUsageOnlyFrame(ctx.legFrames),
 		d3MissingInProgress: !ctx.abnormal &&
-			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "responses_to_gemini") &&
+			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "responses_to_gemini" ||
+				ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini") &&
 			!hasWireEvent(ctx.legFrames, "response.in_progress") &&
 			hasWireEvent(ctx.newFrames, "response.in_progress"),
 		d3IncompleteLabel: !ctx.abnormal &&
-			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "responses_to_gemini") &&
+			(ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" || ctx.spec.slug == "responses_to_gemini" ||
+				ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini") &&
 			hasWireEvent(ctx.legFrames, "response.completed") &&
 			hasWireEvent(ctx.newFrames, "response.incomplete"),
 		d3EmptyToolArgs: !ctx.abnormal && ctx.scenario == "tool_args_empty" &&
 			(ctx.spec.slug == "chat_to_messages" || ctx.spec.slug == "chat_to_responses" ||
-				ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat"),
+				ctx.spec.slug == "responses_to_messages" || ctx.spec.slug == "responses_to_chat" ||
+				ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini" ||
+				ctx.spec.slug == "antigravity_chat_claude" || ctx.spec.slug == "antigravity_chat_gemini"),
+		d3AntigravityEmptyThinkDelta: !ctx.abnormal && isStage4AntigravityRoute(ctx.spec.slug) &&
+			hasEmptyMessagesThinkingDeltaFrame(ctx.legFrames),
+		d3AntigravityQuirkDupReplay: !ctx.abnormal && isStage4AntigravityRoute(ctx.spec.slug) &&
+			ctx.scenario == "upstream_sse_quirks",
 		d12RefusalStream: !ctx.abnormal && ctx.scenario == "refusal" &&
 			ctx.spec.route.Upstream != protocol.ProtocolGeminiGenerateContent &&
 			ctx.spec.slug != "chat_to_messages" && ctx.spec.slug != "responses_to_messages",
@@ -2240,10 +2292,11 @@ func evalStreamFlagDiffs(
 		d12ChatResponsesQuirks: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
 			ctx.spec.slug == "chat_to_responses",
 		d12LiveToolInputDeltas: !ctx.abnormal &&
-			ctx.spec.slug == "messages_to_chat" &&
-			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
+			(ctx.spec.slug == "messages_to_chat" ||
+				(isStage4AntigravityRoute(ctx.spec.slug) && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages && hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames))),
 		d12PlainSignatureDelta: !ctx.abnormal &&
-			(ctx.spec.slug == "messages_to_chat" || ctx.spec.slug == "messages_to_gemini") &&
+			(ctx.spec.slug == "messages_to_chat" || ctx.spec.slug == "messages_to_gemini" ||
+				ctx.spec.slug == "antigravity_messages_claude" || ctx.spec.slug == "antigravity_messages_gemini") &&
 			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
 			countCarrierSignatureDeltas(ctx.newFrames, ir.SchemePlain) > 0,
 		d12RedactedCarrierItem: !ctx.abnormal && ctx.spec.slug == "responses_to_messages" &&
@@ -2253,7 +2306,10 @@ func evalStreamFlagDiffs(
 			hasInterleavedResponsesOutputIndices(ctx.legFrames),
 		d12GroundingSourcesFooter: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
 			ctx.spec.route.Upstream == protocol.ProtocolGeminiGenerateContent &&
+			!isStage4AntigravityRoute(ctx.spec.slug) &&
 			countGroundingSourcesDeltas(ctx.spec.route.Client, ctx.newFrames) > 0,
+		d12AntigravityGroundingMerge: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
+			isStage4AntigravityRoute(ctx.spec.slug),
 		d12OmittedArgsInputDelta: !ctx.abnormal &&
 			ctx.spec.slug == "messages_to_gemini" &&
 			ctx.scenario == "tool_args_empty" &&
@@ -2262,12 +2318,17 @@ func evalStreamFlagDiffs(
 			ctx.spec.slug == "messages_to_gemini" &&
 			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
 			countCarrierSignatureDeltas(ctx.newFrames, ir.SchemeGemini) > 0,
+		d12AntigravityReasoningItem: !ctx.abnormal &&
+			(ctx.spec.slug == "antigravity_responses_claude" || ctx.spec.slug == "antigravity_responses_gemini") &&
+			hasCarrierOnlyResponsesReasoningItem(ctx.newFrames) &&
+			!hasCarrierOnlyResponsesReasoningItem(ctx.legFrames),
 	}
 
 	if !ctx.abnormal && len(structuralGrammarRules) > 0 {
 		require.True(t,
 			plan.d3SummaryPartLifecycle || plan.d3UnannouncedServerToolDelta ||
-				plan.d3CustomToolWrap || plan.d3QuirkOneShotItem,
+				plan.d3CustomToolWrap || plan.d3QuirkOneShotItem ||
+				plan.d3AntigravityEmptyThinkDelta || plan.d3AntigravityQuirkDupReplay,
 			"unhandled normal-stream structural grammar rule %v on %s (%s)",
 			structuralGrammarRules, ctx.fixturePath, ctx.spec.slug)
 	}
@@ -2356,6 +2417,18 @@ func evalStreamFlagDiffs(
 			ruleRef,
 		)
 	}
+	if plan.d3AntigravityEmptyThinkDelta {
+		addD3(
+			"Omits empty thinking_delta(\"\") frames before signature_delta on signature-only thinking blocks.",
+			refAnthropicSpec,
+		)
+	}
+	if plan.d3AntigravityQuirkDupReplay {
+		addD3(
+			"Deduplicates cumulative candidate text prefixes and replayed explicit-ID functionCall batches instead of emitting duplicate text and tool-call frames.",
+			refGeminiSpec,
+		)
+	}
 	if len(d3Summaries) > 0 {
 		emitFlagEntry(testkit.DiffD3, strings.Join(d3Summaries, " "), strings.Join(d3Refs, ", "))
 	}
@@ -2398,6 +2471,12 @@ func evalStreamFlagDiffs(
 	}
 	if plan.d12GeminiSignatureDelta {
 		addD12("Emits a trc1:gemini continuity signature_delta(Semantic=true,Terminal=false) frame before closing signed Gemini thinking blocks.")
+	}
+	if plan.d12AntigravityReasoningItem {
+		addD12("Emits summary-less reasoning output_item.added/done frames carrying a trc1 continuity carrier on Responses streams whereas legacy AnthropicEventToResponsesEvents dropped signature-only thinking blocks.")
+	}
+	if plan.d12AntigravityGroundingMerge {
+		addD12("Appends Gemini groundingMetadata footer onto the open assistant text block instead of closing and opening a second text block.")
 	}
 	if len(d12Summaries) > 0 {
 		emitFlagEntry(testkit.DiffD12, strings.Join(d12Summaries, " "), "")
@@ -2521,16 +2600,20 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 			}
 		}
 		if geminiUp && ctx.newResp != nil {
+			wantScheme := ctx.spec.route.Dialect.ReplayScheme
+			if wantScheme == "" {
+				wantScheme = ir.SchemeGemini
+			}
 			sawCarrier := false
 			for _, p := range ctx.newResp.Parts {
 				if p.Kind == ir.PartReasoning && p.Reasoning != nil && p.Reasoning.Token != nil {
 					c, ok := ir.ParseCarrier(p.Reasoning.Token.Data)
-					require.True(t, ok, "D6 Gemini carrier must parse via ir.ParseCarrier")
-					require.Contains(t, []string{ir.SchemeGemini, ir.SchemePlain}, c.Scheme)
+					require.True(t, ok, "D6 Gemini/Antigravity carrier must parse via ir.ParseCarrier")
+					require.Contains(t, []string{wantScheme, ir.SchemePlain}, c.Scheme)
 					sawCarrier = true
 				}
 			}
-			require.True(t, sawCarrier, "D6 Gemini stream must decode at least one sealed reasoning carrier")
+			require.True(t, sawCarrier, "D6 Gemini/Antigravity stream must decode at least one sealed reasoning carrier")
 		}
 
 	case testkit.DiffD12:
@@ -2559,7 +2642,7 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 // shared suite remain isolated for their own stage assertions.
 func diffStage1ToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
-	stage1D8, _, _ := runFullToolNameDiffSuite(t)
+	stage1D8, _, _, _ := runFullToolNameDiffSuite(t)
 	for _, entry := range stage1D8 {
 		acc.add(entry)
 	}
@@ -2567,11 +2650,11 @@ func diffStage1ToolNames(t *testing.T, acc *ledgerAccumulator) {
 
 // runFullToolNameDiffSuite compares declared upstream tool names, historical
 // call names, section 3.11 naming invariants, and round-trip client tool
-// restorations across Stage 1, Stage 3 Gemini, and Stage 5 same-protocol
-// Responses tool routes. It asserts the shared golden report in
+// restorations across Stage 1, Stage 3 Gemini, Stage 4 Antigravity, and Stage 5
+// same-protocol Responses tool routes. It asserts the shared golden report in
 // testdata/golden/diff/tool_names.json and returns disjoint Stage 1, Stage 3,
-// and Stage 5 D8 DiffLedgerEntry slices.
-func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testkit.DiffLedgerEntry, []testkit.DiffLedgerEntry) {
+// Stage 4, and Stage 5 D8 DiffLedgerEntry slices.
+func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testkit.DiffLedgerEntry, []testkit.DiffLedgerEntry, []testkit.DiffLedgerEntry) {
 	t.Helper()
 
 	var respInputs []toolDiffInput
@@ -2694,11 +2777,96 @@ func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testki
 				}`),
 			}},
 		},
+		{slug: "antigravity_responses_claude", spec: &stage4AntigravityRoutes[2], scope: stage4LedgerScope, inputs: respInputs},
+		{slug: "antigravity_responses_gemini", spec: &stage4AntigravityRoutes[3], scope: stage4LedgerScope, inputs: respInputs},
+		{
+			slug:  "antigravity_messages_claude",
+			spec:  &stage4AntigravityRoutes[0],
+			scope: stage4LedgerScope,
+			inputs: []toolDiffInput{{
+				fixture: "synthetic/messages/gemini_digit_prefix_and_overlong_tool_names.json",
+				body: []byte(`{
+					"model":"claude-sonnet-4-5",
+					"max_tokens":256,
+					"tools":[
+						{"name":"0_rank_candidates","description":"Rank items","input_schema":{"type":"object","properties":{"limit":{"type":"integer"}}}},
+						{"name":"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2","description":"Overlong 71-byte Messages tool","input_schema":{"type":"object","properties":{}}}
+					],
+					"messages":[
+						{"role":"user","content":"Rank now."},
+						{"role":"assistant","content":[{"type":"tool_use","id":"toolu_rank_1","name":"0_rank_candidates","input":{"limit":3}}]},
+						{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_rank_1","content":"ok"}]}
+					]
+				}`),
+			}},
+		},
+		{
+			slug:  "antigravity_messages_gemini",
+			spec:  &stage4AntigravityRoutes[1],
+			scope: stage4LedgerScope,
+			inputs: []toolDiffInput{{
+				fixture: "synthetic/messages/gemini_digit_prefix_and_overlong_tool_names.json",
+				body: []byte(`{
+					"model":"claude-sonnet-4-5",
+					"max_tokens":256,
+					"tools":[
+						{"name":"0_rank_candidates","description":"Rank items","input_schema":{"type":"object","properties":{"limit":{"type":"integer"}}}},
+						{"name":"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2","description":"Overlong 71-byte Messages tool","input_schema":{"type":"object","properties":{}}}
+					],
+					"messages":[
+						{"role":"user","content":"Rank now."},
+						{"role":"assistant","content":[{"type":"tool_use","id":"toolu_rank_1","name":"0_rank_candidates","input":{"limit":3}}]},
+						{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_rank_1","content":"ok"}]}
+					]
+				}`),
+			}},
+		},
+		{
+			slug:  "antigravity_chat_claude",
+			spec:  &stage4AntigravityRoutes[4],
+			scope: stage4LedgerScope,
+			inputs: []toolDiffInput{{
+				fixture: "synthetic/chat/gemini_digit_and_hyphen_prefix_tool_names.json",
+				body: []byte(`{
+					"model":"gpt-4o",
+					"tools":[
+						{"type":"function","function":{"name":"9_fetch_metrics","description":"Fetch metrics","parameters":{"type":"object","properties":{}}}},
+						{"type":"function","function":{"name":"-flag_status","description":"Check flag","parameters":{"type":"object","properties":{}}}}
+					],
+					"messages":[
+						{"role":"user","content":"Check metrics."},
+						{"role":"assistant","tool_calls":[{"id":"call_m1","type":"function","function":{"name":"9_fetch_metrics","arguments":"{}"}}]},
+						{"role":"tool","tool_call_id":"call_m1","content":"green"}
+					]
+				}`),
+			}},
+		},
+		{
+			slug:  "antigravity_chat_gemini",
+			spec:  &stage4AntigravityRoutes[5],
+			scope: stage4LedgerScope,
+			inputs: []toolDiffInput{{
+				fixture: "synthetic/chat/gemini_digit_and_hyphen_prefix_tool_names.json",
+				body: []byte(`{
+					"model":"gpt-4o",
+					"tools":[
+						{"type":"function","function":{"name":"9_fetch_metrics","description":"Fetch metrics","parameters":{"type":"object","properties":{}}}},
+						{"type":"function","function":{"name":"-flag_status","description":"Check flag","parameters":{"type":"object","properties":{}}}}
+					],
+					"messages":[
+						{"role":"user","content":"Check metrics."},
+						{"role":"assistant","tool_calls":[{"id":"call_m1","type":"function","function":{"name":"9_fetch_metrics","arguments":"{}"}}]},
+						{"role":"tool","tool_call_id":"call_m1","content":"green"}
+					]
+				}`),
+			}},
+		},
 	}
 
 	var reportCases []toolNameDiffCaseEntry
 	var stage1D8 []testkit.DiffLedgerEntry
 	var stage3D8 []testkit.DiffLedgerEntry
+	var stage4D8 []testkit.DiffLedgerEntry
 	var stage5D8 []testkit.DiffLedgerEntry
 	for _, rt := range routes {
 		for _, in := range rt.inputs {
@@ -2734,6 +2902,8 @@ func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testki
 				switch rt.scope {
 				case stage3LedgerScope:
 					stage3D8 = append(stage3D8, ledgerEntry)
+				case stage4LedgerScope:
+					stage4D8 = append(stage4D8, ledgerEntry)
 				case stage5LedgerScope:
 					stage5D8 = append(stage5D8, ledgerEntry)
 				default:
@@ -2762,7 +2932,7 @@ func runFullToolNameDiffSuite(t *testing.T) ([]testkit.DiffLedgerEntry, []testki
 		Cases:         reportCases,
 	}
 	testkit.GoldenJSON(t, toolNameDiffGolden, report)
-	return stage1D8, stage3D8, stage5D8
+	return stage1D8, stage3D8, stage4D8, stage5D8
 }
 
 // evalOneToolNameCase compares Legacy and New upstream declared tool names,
@@ -3199,6 +3369,11 @@ func legacyConvertRequest(slug string, clientBody []byte) ([]byte, bridge.Respon
 			Thinking:              thinking,
 		}, claudeBody)
 		return b, bridge.ResponsesClientToolMapping{}, inc, err
+
+	case "antigravity_messages_claude", "antigravity_messages_gemini",
+		"antigravity_responses_claude", "antigravity_responses_gemini",
+		"antigravity_chat_claude", "antigravity_chat_gemini":
+		return legacyConvertAntigravityRequest(slug, clientBody)
 	}
 	return nil, bridge.ResponsesClientToolMapping{}, false, fmt.Errorf("unknown route %q", slug)
 }
@@ -3595,6 +3770,11 @@ func legacyRunStream(
 
 	case "messages_to_gemini", "responses_to_gemini", "chat_to_gemini":
 		return legacyRunGeminiStream(slug, clientMdl, mapping, includeUsage, rtSrc, rt, rawFrames, annotate)
+
+	case "antigravity_messages_claude", "antigravity_messages_gemini",
+		"antigravity_responses_claude", "antigravity_responses_gemini",
+		"antigravity_chat_claude", "antigravity_chat_gemini":
+		return legacyRunAntigravityStream(slug, clientMdl, mapping, includeUsage, rt, rawFrames)
 	}
 	return nil, fmt.Errorf("unknown route %q", slug)
 }
@@ -4417,6 +4597,13 @@ func requireValidD3StreamReference(t *testing.T, ref string) {
 		"dangling_block_before_error":        true,
 		"dangling_item_before_failed":        true,
 		"missing_sequence_number":            true,
+		"empty_stream":                       true,
+		"missing_event_type":                 true,
+		"missing_error_object":               true,
+		"unclosed_content_block":             true,
+		"missing_terminal_event":             true,
+		"bare_error_after_response_created":  true,
+		"missing_terminal_or_error":          true,
 	}
 	for part := range strings.SplitSeq(ref, ",") {
 		tok := strings.TrimSpace(part)
@@ -5171,6 +5358,12 @@ func assertAlignedFrameFlagsMatch(
 	omitChatRoleOnQuirk := plan.d12ChatResponsesQuirks &&
 		countWireFrameRole(protocol.ProtocolOpenAIChatCompletions, ctx.legFrames, "chat_role") == 0
 
+	if plan.d3AntigravityQuirkDupReplay {
+		// Legacy GeminiToAnthropicStreamProcessor re-emitted cumulative text and
+		// duplicate-ID functionCall batches; verify new stream flags via invariants.
+		return
+	}
+
 	legCanon := projectAlignedFrameTokens(t, ctx, ctx.legFrames, plan, true, false)
 	newCanon := projectAlignedFrameTokens(t, ctx, ctx.newFrames, plan, false, omitChatRoleOnQuirk)
 
@@ -5228,6 +5421,12 @@ func projectAlignedFrameTokens(
 			continue
 		}
 		if isLegacy && plan.d3IncludeUsage && lbl == "chat_usage" {
+			continue
+		}
+		if isLegacy && plan.d3AntigravityEmptyThinkDelta && isEmptyMessagesThinkingDeltaFrame(f) {
+			continue
+		}
+		if isLegacy && plan.d12AntigravityGroundingMerge && isSecondGroundingTextBlockToken(ctx.spec.route.Client, f, lbl) {
 			continue
 		}
 		if !isLegacy && plan.d12PlainSignatureDelta && isCarrierSignatureDeltaFrame(f, ir.SchemePlain) {
@@ -5399,6 +5598,39 @@ func exciseAuthorizedSegmentFrames(
 					if lbl == "response.output_item.added" {
 						require.False(t, f.Semantic || f.Terminal,
 							"redacted reasoning output_item.added must carry (Semantic=false,Terminal=false)")
+					}
+					continue
+				}
+				out = append(out, f)
+			}
+			frames = out
+		}
+		if plan.d12AntigravityReasoningItem {
+			carrierIdx := make(map[int]bool)
+			for _, f := range frames {
+				if isLegacy {
+					if outIdx, ok := isEmptyLegacyResponsesReasoningDoneFrame(f); ok {
+						carrierIdx[outIdx] = true
+					}
+				} else if outIdx, ok := isCarrierOnlyResponsesReasoningDoneFrame(f); ok {
+					require.True(t, f.Semantic && !f.Terminal,
+						"carrier-only reasoning output_item.done must carry (Semantic=true,Terminal=false)")
+					carrierIdx[outIdx] = true
+				}
+			}
+			var out []sse.Frame
+			for _, f := range frames {
+				var probe struct {
+					OutputIndex *int `json:"output_index"`
+				}
+				if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &probe, jsontext.AllowInvalidUTF8(true)) == nil &&
+					probe.OutputIndex != nil && carrierIdx[*probe.OutputIndex] {
+					if !isLegacy {
+						lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
+						if lbl == "response.output_item.added" {
+							require.False(t, f.Semantic || f.Terminal,
+								"carrier-only reasoning output_item.added must carry (Semantic=false,Terminal=false)")
+						}
 					}
 					continue
 				}
@@ -6366,7 +6598,7 @@ func diffStage3GeminiStreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 // entries returned by the shared suite are ignored here so scope slices stay disjoint.
 func diffStage3GeminiToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
-	_, stage3D8, _ := runFullToolNameDiffSuite(t)
+	_, stage3D8, _, _ := runFullToolNameDiffSuite(t)
 	for _, entry := range stage3D8 {
 		acc.add(entry)
 	}
@@ -7507,7 +7739,7 @@ func diffStage5ResponsesToolStreamsAndBuffered(t *testing.T, acc *ledgerAccumula
 // returned by the shared suite are ignored here so scope slices stay disjoint.
 func diffStage5ResponsesToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
-	_, _, stage5D8 := runFullToolNameDiffSuite(t)
+	_, _, _, stage5D8 := runFullToolNameDiffSuite(t)
 	for _, entry := range stage5D8 {
 		acc.add(entry)
 	}
@@ -7601,4 +7833,988 @@ func parseResponsesStreamBillingUsage(rawSSE []byte) protocol.TokenUsage {
 		frames = append(frames, rd.Frame())
 	}
 	return legacyAccumulateUpstreamUsage(protocol.ProtocolOpenAIResponses, frames)
+}
+
+// TestLegacyDiffStage4AntigravityScenarios executes section 6.2.4 Stage 4
+// Antigravity differential verification across all six {Messages, Responses,
+// Chat} x {claude-*, gemini-*} route combinations against legacy Antigravity
+// stream/buffered response processors (GeminiToAnthropicStreamProcessor,
+// GeminiToAnthropicResponseProcessor, compat Responses/Chat chaining, and
+// observedSink frame classification), legacy billing usage extraction, and
+// lowered tool names. All non-request Stage 4 ledger entries in diff_ledger.json
+// must belong to D1..D13 with zero uncategorized or pending-confirmation items.
+func TestLegacyDiffStage4AntigravityScenarios(t *testing.T) {
+	acc := &ledgerAccumulator{
+		scope:      stage4LedgerScope,
+		indexByKey: make(map[string]int),
+	}
+
+	t.Run("streams_flags_buffered_and_usage", func(t *testing.T) {
+		diffStage4AntigravityStreamsBufferedAndUsage(t, acc)
+	})
+
+	t.Run("tool_names", func(t *testing.T) {
+		diffStage4AntigravityToolNames(t, acc)
+	})
+
+	require.NotEmpty(t, acc.entries, "Stage 4 Antigravity stream/flag/tool diff ledger must contain categorized entries")
+	testkit.AssertDiffLedgerScopeDirections(
+		t,
+		diffLedgerTestdataDir,
+		stage4LedgerScope,
+		[]string{testkit.DiffDirStream, testkit.DiffDirStreamFlags, testkit.DiffDirToolNames},
+		acc.entries,
+	)
+}
+
+// isStage4AntigravityRoute reports whether slug belongs to stage4AntigravityRoutes.
+func isStage4AntigravityRoute(slug string) bool {
+	return strings.HasPrefix(slug, "antigravity_")
+}
+
+// diffStage4AntigravityToolNames evaluates the shared cross-stage tool-name
+// suite and records all Stage 4 Antigravity D8 entries into acc. Stage 1,
+// Stage 3, and Stage 5 D8 entries remain isolated in their own scope slices.
+func diffStage4AntigravityToolNames(t *testing.T, acc *ledgerAccumulator) {
+	t.Helper()
+	_, _, stage4D8, _ := runFullToolNameDiffSuite(t)
+	for _, entry := range stage4D8 {
+		acc.add(entry)
+	}
+}
+
+// diffStage4AntigravityStreamsBufferedAndUsage compares Exchange.Stream,
+// Exchange.Buffer, and Exchange.Response against legacy Antigravity stream and
+// buffered response processors across all six Stage 4 routes over wire, corpus,
+// and synthetic inline-image and non-thought-signature fixtures. It enforces
+// strictly zero billing TokenUsage divergence, per-frame observedSink flag
+// alignment under D3/D12, and zero uncategorized stream/buffered differences.
+func diffStage4AntigravityStreamsBufferedAndUsage(t *testing.T, acc *ledgerAccumulator) {
+	t.Helper()
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+	wireResps, err := testkit.WireFixtures(protocol.ProtocolGeminiGenerateContent, testkit.FixtureResponse)
+	require.NoError(t, err)
+	respByScenario := make(map[string][]byte, len(wireResps)+2)
+	for _, rf := range wireResps {
+		respByScenario[rf.Scenario] = rf.Data
+	}
+	respByScenario["inline_image_generation"] = []byte(`{
+		"responseId":"ag_synth_img",
+		"modelVersion":"gemini-3-pro-image",
+		"candidates":[{
+			"index":0,
+			"content":{"role":"model","parts":[
+				{"inlineData":{"mimeType":"image/png","data":"` + pngB64 + `"}}
+			]},
+			"finishReason":"STOP"
+		}],
+		"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":18,"totalTokenCount":30}
+	}`)
+	respByScenario["non_thought_text_signature"] = []byte(`{
+		"responseId":"ag_synth_txt_sig",
+		"modelVersion":"claude-sonnet-4-5-thinking",
+		"candidates":[{
+			"index":0,
+			"content":{"role":"model","parts":[
+				{"text":"Signed visible reply.","thoughtSignature":"sig_stage4_plain_text_9"}
+			]},
+			"finishReason":"STOP"
+		}],
+		"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":9,"totalTokenCount":24}
+	}`)
+
+	for _, spec := range stage4AntigravityRoutes {
+		wireStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
+		require.NoError(t, err)
+		corpusStreams, err := testkit.CorpusStreams(spec.route.Upstream)
+		require.NoError(t, err)
+		streams := append(slices.Clone(wireStreams), corpusStreams...)
+		streams = append(
+			streams,
+			testkit.Fixture{
+				Protocol: spec.route.Upstream,
+				Kind:     testkit.FixtureStream,
+				Scenario: "unsigned_thought_summary",
+				Path:     "synthetic/antigravity/unsigned_thought_summary.sse",
+				Data: []byte(
+					"data: {\"responseId\":\"ag_unsigned_thought\",\"modelVersion\":\"gemini-2.5-flash\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Drafting answer without signature.\",\"thought\":true}]}}]}}\n\n" +
+						"data: {\"responseId\":\"ag_unsigned_thought\",\"modelVersion\":\"gemini-2.5-flash\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Final answer.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"thoughtsTokenCount\":8,\"totalTokenCount\":28}}}\n\n",
+				),
+			},
+			testkit.Fixture{
+				Protocol: spec.route.Upstream,
+				Kind:     testkit.FixtureStream,
+				Scenario: "inline_image_generation",
+				Path:     "synthetic/antigravity/inline_image_generation.sse",
+				Data: []byte(
+					"data: {\"responseId\":\"ag_synth_img\",\"modelVersion\":\"gemini-3-pro-image\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"" + pngB64 + "\"}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":18,\"totalTokenCount\":30}}}\n\n",
+				),
+			},
+			testkit.Fixture{
+				Protocol: spec.route.Upstream,
+				Kind:     testkit.FixtureStream,
+				Scenario: "non_thought_text_signature",
+				Path:     "synthetic/antigravity/non_thought_text_signature.sse",
+				Data: []byte(
+					"data: {\"responseId\":\"ag_synth_txt_sig\",\"modelVersion\":\"claude-sonnet-4-5-thinking\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Signed visible reply.\",\"thoughtSignature\":\"sig_stage4_plain_text_9\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":15,\"candidatesTokenCount\":9,\"totalTokenCount\":24}}}\n\n",
+				),
+			},
+		)
+
+		clientWireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
+		require.NoError(t, err)
+		reqByScenario := make(map[string][]byte, len(clientWireReqs))
+		for _, cf := range clientWireReqs {
+			reqByScenario[cf.Scenario] = cf.Data
+		}
+
+		for _, sFix := range streams {
+			reqBytes, ok := reqByScenario[sFix.Scenario]
+			if !ok {
+				reqBytes = minimalClientRequest(spec.route.Client, true)
+			}
+
+			_, mapping, incUsage, legReqErr := legacyConvertRequest(spec.slug, reqBytes)
+			require.NoError(t, legReqErr, "legacyConvertRequest(%s) for stream %s", spec.slug, sFix.Path)
+
+			rawFrames, err := sFix.Frames()
+			require.NoError(t, err)
+
+			legFrames, err := legacyRunStream(spec.slug, spec.clientMdl, mapping, incUsage, rawFrames)
+			require.NoError(t, err)
+
+			unwrappedFrames := unwrapOptionalV1InternalFrames(rawFrames)
+
+			ex, err := NewExchange(reqBytes, Options{
+				Route:       spec.route,
+				ClientModel: spec.clientMdl,
+				Runtime:     newDeterministicRuntime(),
+			})
+			require.NoError(t, err)
+			_, err = ex.UpstreamRequest()
+			require.NoError(t, err)
+
+			st := ex.Stream()
+			var newFrames []sse.Frame
+			for _, f := range unwrappedFrames {
+				batch, wErr := st.Write(f)
+				require.NoError(t, wErr)
+				newFrames = append(newFrames, batch...)
+			}
+			tail, cErr := st.Close(nil)
+			require.NoError(t, cErr)
+			newFrames = append(newFrames, tail...)
+
+			// 1. Billing usage parity: strictly zero difference allowed across all Stage 4 Antigravity streams.
+			legUsage := legacyAccumulateUpstreamUsage(spec.route.Upstream, unwrappedFrames)
+			var newStreamUsage protocol.TokenUsage
+			if st.Summary().Usage != nil {
+				newStreamUsage = st.Summary().Usage.ToTokenUsage()
+			}
+			require.Equal(t, legUsage, newStreamUsage,
+				"Stage 4 Antigravity billing TokenUsage mismatch on Exchange.Stream (%s | %s)", spec.slug, sFix.Path)
+
+			decUsage := decodeStandaloneUpstreamUsage(t, spec.route.Upstream, unwrappedFrames)
+			require.Equal(t, legUsage, decUsage,
+				"Stage 4 Antigravity billing TokenUsage mismatch on standalone StreamDecoder (%s | %s)", spec.slug, sFix.Path)
+
+			// 2. Client stream grammar and independent per-frame wire (Semantic, Terminal) check.
+			abnormal := sFix.Scenario == "stream_truncated" || sFix.Scenario == "stream_error_event"
+			newViol := testkit.ValidateStreamGrammar(spec.route.Client, newFrames, testkit.GrammarOptions{AllowAbnormal: abnormal})
+			require.Empty(t, newViol, "new Antigravity client stream failed grammar on %s (%s): %v", sFix.Path, spec.slug, newViol)
+			verifyClientFrameOutputMeaning(t, spec.route.Client, newFrames, sFix.Path, spec.slug)
+
+			legViol := testkit.ValidateStreamGrammar(spec.route.Client, legFrames, testkit.GrammarOptions{AllowAbnormal: abnormal})
+
+			ctx := streamEvalContext{
+				spec:               spec,
+				fixturePath:        sFix.Path,
+				scenario:           sFix.Scenario,
+				abnormal:           abnormal,
+				clientIncludeUsage: ex.Info().IncludeUsage,
+				legFrames:          legFrames,
+				newFrames:          newFrames,
+				newLosses:          ex.Losses(),
+			}
+
+			// 3. Compare accumulated client stream responses and paired buffered responses on normal scenarios.
+			if !abnormal {
+				legResp, legDecErr := tryDecodeClientStream(spec.route.Client, legFrames)
+				_, newResp := decodeRawStreamToResponse(t, spec.route.Client, formatSSEFrames(newFrames))
+				ctx.legResp = legResp
+				ctx.newResp = newResp
+				verifyNewStreamFlagInvariants(t, ctx)
+
+				evalStreamContentDiffs(t, acc, ctx, legViol, legDecErr)
+
+				if pairedBufJSON, hasBuf := respByScenario[sFix.Scenario]; hasBuf {
+					verifyStage4AntigravityBufferedParity(t, spec, reqBytes, mapping, unwrappedFrames, pairedBufJSON, newResp)
+				}
+			} else {
+				verifyNewStreamFlagInvariants(t, ctx)
+			}
+
+			// 4. Strictly compare per-frame (Semantic, Terminal) sequences against legacy observedSink under D3/D12 gating.
+			evalStreamFlagDiffs(t, acc, ctx, legViol)
+		}
+	}
+}
+
+// verifyStage4AntigravityBufferedParity compares Exchange.Buffer and
+// Exchange.Response against legacy GeminiToAnthropicResponseProcessor (+ compat
+// Responses/Chat buffered adapters) on paired non-streaming fixtures. Visible
+// text, visible reasoning, and tool calls must match zero-diff outside D2
+// grounding citations.
+func verifyStage4AntigravityBufferedParity(
+	t *testing.T,
+	spec routeSpec,
+	reqBytes []byte,
+	mapping bridge.ResponsesClientToolMapping,
+	rawFrames []sse.Frame,
+	upstreamJSON []byte,
+	streamDecodedResp *ir.Response,
+) {
+	t.Helper()
+	exBuf, err := NewExchange(reqBytes, Options{
+		Route:       spec.route,
+		ClientModel: spec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	buf := exBuf.Buffer()
+	for _, f := range rawFrames {
+		require.NoError(t, buf.Write(f))
+	}
+	newBufBytes, err := buf.Close(nil)
+	require.NoError(t, err)
+	newBufResp, err := DecodeResponse(spec.route.Client, newBufBytes)
+	require.NoError(t, err)
+
+	exResp, err := NewExchange(reqBytes, Options{
+		Route:       spec.route,
+		ClientModel: spec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	newRespBytes, err := exResp.Response(upstreamJSON)
+	require.NoError(t, err)
+	newDirectResp, err := DecodeResponse(spec.route.Client, newRespBytes)
+	require.NoError(t, err)
+
+	require.Equal(t, ir.ResponseEssence(streamDecodedResp), ir.ResponseEssence(newBufResp))
+	require.Equal(t, ir.ResponseEssence(streamDecodedResp), ir.ResponseEssence(newDirectResp))
+
+	legBufBytes, err := legacyConvertAntigravityBufferedResponse(spec.slug, spec.clientMdl, mapping, upstreamJSON)
+	require.NoError(t, err)
+	legBufResp, legErr := DecodeResponse(spec.route.Client, legBufBytes)
+	if legErr != nil {
+		return
+	}
+	require.Equal(t, extractVisibleText(legBufResp), extractVisibleText(newBufResp),
+		"Stage 4 buffered visible text mismatch on %s", spec.slug)
+	require.Equal(t, extractVisibleReasoningText(legBufResp), extractVisibleReasoningText(newBufResp),
+		"Stage 4 buffered visible reasoning mismatch on %s", spec.slug)
+	require.True(t, equalVisibleToolCalls(
+		extractVisibleToolCallsForRoute(legBufResp, false, true),
+		extractVisibleToolCallsForRoute(newBufResp, false, true),
+	), "Stage 4 buffered tool calls mismatch on %s", spec.slug)
+}
+
+// legacyConvertAntigravityRequest reproduces the legacy production Antigravity
+// request tool-lowering pipeline across all six Stage 4 route slugs without
+// importing internal/upstream/antigravity. Routes selecting NativeGemini reuse
+// legacyConvertRequest's Stage 3 path, whereas routes selecting TransformClaude
+// promote legacy web-search function names to googleSearch and retain all other
+// declared and historical Claude tool names verbatim.
+func legacyConvertAntigravityRequest(
+	slug string,
+	clientBody []byte,
+) ([]byte, bridge.ResponsesClientToolMapping, bool, error) {
+	switch slug {
+	case "antigravity_responses_gemini":
+		return legacyConvertRequest("responses_to_gemini", clientBody)
+	case "antigravity_chat_gemini":
+		return legacyConvertRequest("chat_to_gemini", clientBody)
+	}
+
+	var anthReq *bridge.AnthropicRequest
+	var mapping bridge.ResponsesClientToolMapping
+	incUsage := false
+
+	switch slug {
+	case "antigravity_messages_claude", "antigravity_messages_gemini":
+		var parsed bridge.AnthropicRequest
+		if err := json.Unmarshal(clientBody, &parsed); err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		anthReq = &parsed
+
+	case "antigravity_responses_claude":
+		adapted, m, err := legacyAdaptResponsesBody(clientBody)
+		if err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		mapping = m
+		var rReq bridge.ResponsesRequest
+		if err := json.Unmarshal(adapted, &rReq); err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		conv, err := bridge.ResponsesToAnthropicRequest(&rReq)
+		if err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		anthReq = conv
+
+	case "antigravity_chat_claude":
+		var cReq bridge.ChatCompletionsRequest
+		if err := json.Unmarshal(clientBody, &cReq); err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		incUsage = cReq.StreamOptions != nil && cReq.StreamOptions.IncludeUsage
+		rReq, err := bridge.ChatCompletionsToResponses(&cReq, bridge.RequestOptions{SupportsMaxEffort: true})
+		if err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		conv, err := bridge.ResponsesToAnthropicRequest(rReq)
+		if err != nil {
+			return nil, bridge.ResponsesClientToolMapping{}, false, err
+		}
+		anthReq = conv
+	}
+
+	gemBytes, err := legacyEncodeTransformClaudeToolsAndCalls(anthReq)
+	return gemBytes, mapping, incUsage, err
+}
+
+// legacyEncodeTransformClaudeToolsAndCalls builds the Gemini tools and contents
+// JSON structure emitted by legacy TransformClaudeToGeminiWithOptions for
+// tool-name differential comparison. Legacy search function names promote to
+// googleSearch while empty conversation arrays fall back to a placeholder user turn.
+func legacyEncodeTransformClaudeToolsAndCalls(anthReq *bridge.AnthropicRequest) ([]byte, error) {
+	var funcDecls []map[string]any
+	hasGoogleSearch := false
+	for _, rawTool := range anthReq.Tools {
+		tType := rawTool.Type
+		name := rawTool.Name
+		if strings.HasPrefix(tType, "web_search") ||
+			name == "web_search" || name == "google_search" || name == "web_search_20250305" {
+			hasGoogleSearch = true
+			continue
+		}
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		funcDecls = append(funcDecls, map[string]any{
+			"name":        name,
+			"description": rawTool.Description,
+			"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+		})
+	}
+
+	var toolsOut []any
+	if len(funcDecls) > 0 {
+		toolsOut = append(toolsOut, map[string]any{"functionDeclarations": funcDecls})
+	}
+	if hasGoogleSearch {
+		toolsOut = append(toolsOut, map[string]any{"googleSearch": map[string]any{}})
+	}
+
+	var contents []any
+	for _, msg := range anthReq.Messages {
+		role := "user"
+		if msg.Role == "assistant" {
+			role = "model"
+		}
+		var parts []any
+		trimmed := bytes.TrimSpace(msg.Content)
+		if len(trimmed) > 0 && trimmed[0] == '"' {
+			var s string
+			if json.Unmarshal(trimmed, &s) == nil && s != "" {
+				parts = append(parts, map[string]any{"text": s})
+			}
+		} else if len(trimmed) > 0 && trimmed[0] == '[' {
+			var blocks []bridge.AnthropicContentBlock
+			if json.Unmarshal(trimmed, &blocks) == nil {
+				for _, bm := range blocks {
+					switch bm.Type {
+					case "text":
+						parts = append(parts, map[string]any{"text": bm.Text})
+					case "tool_use":
+						var args any = map[string]any{}
+						if len(bytes.TrimSpace(bm.Input)) > 0 {
+							_ = json.Unmarshal(bm.Input, &args)
+						}
+						parts = append(parts, map[string]any{
+							"functionCall": map[string]any{
+								"id":   bm.ID,
+								"name": bm.Name,
+								"args": args,
+							},
+						})
+					case "tool_result":
+						parts = append(parts, map[string]any{
+							"functionResponse": map[string]any{
+								"id":       bm.ToolUseID,
+								"name":     "tool",
+								"response": map[string]any{"result": string(bm.Content)},
+							},
+						})
+					}
+				}
+			}
+		}
+		if len(parts) > 0 {
+			contents = append(contents, map[string]any{"role": role, "parts": parts})
+		}
+	}
+	if len(contents) == 0 {
+		contents = append(contents, map[string]any{"role": "user", "parts": []any{map[string]any{"text": "prompt"}}})
+	}
+	out := map[string]any{"contents": contents}
+	if len(toolsOut) > 0 {
+		out["tools"] = toolsOut
+	}
+	return json.Marshal(out)
+}
+
+// newDeterministicGeminiConvRuntime returns a repeatable GeminiConversionRuntime
+// for legacy GeminiToAnthropicStreamProcessor and GeminiToAnthropicResponseProcessor.
+func newDeterministicGeminiConvRuntime() bridge.GeminiConversionRuntime {
+	seq := 0
+	return bridge.GeminiConversionRuntime{
+		RandomID: func() string {
+			seq++
+			return fmt.Sprintf("agid_%d", seq)
+		},
+		MessageID: func() string {
+			seq++
+			return fmt.Sprintf("msg_ag_%d", seq)
+		},
+	}
+}
+
+// legacyRunAntigravityStream drives legacy bridge.GeminiToAnthropicStreamProcessor
+// and compatible Responses/Chat stream sessions matching HandleClaudeStreamingResponse,
+// HandleAntigravityCompatStream, and observedSink.Emit across all six Stage 4 routes.
+// Malformed frames or missing completion markers emit legacy post-start error frames,
+// whereas unknown route slugs return an error.
+func legacyRunAntigravityStream(
+	slug string,
+	clientMdl string,
+	mapping bridge.ResponsesClientToolMapping,
+	includeUsage bool,
+	rt bridge.Runtime,
+	rawFrames []sse.Frame,
+) ([]sse.Frame, error) {
+	proc := bridge.NewGeminiToAnthropicStreamProcessor(clientMdl, newDeterministicGeminiConvRuntime())
+	var mergedUsage map[string]json.RawMessage
+	var claudeChunks [][]byte
+	completed := false
+	streamFailed := false
+
+	for _, f := range rawFrames {
+		_, rawData, skip, done, frameCompleted, _, hasErr := legacyGeminiFrameStep(f, &mergedUsage)
+		if hasErr {
+			streamFailed = true
+			break
+		}
+		if done {
+			completed = true
+			break
+		}
+		if skip {
+			continue
+		}
+		if frameCompleted {
+			completed = true
+		}
+		var gemResp bridge.GeminiResponse
+		if err := json.Unmarshal(rawData, &gemResp); err != nil {
+			streamFailed = true
+			break
+		}
+		in := bridge.GeminiResponseInput{
+			Response:     gemResp,
+			ResponseID:   gemResp.ResponseID,
+			ModelVersion: gemResp.ModelVersion,
+		}
+		if chunk := proc.ProcessResponse(&in); len(chunk) > 0 {
+			claudeChunks = append(claudeChunks, chunk)
+		}
+	}
+
+	if !completed {
+		streamFailed = true
+	}
+
+	if len(mergedUsage) > 0 {
+		usageEnvelope, _ := json.Marshal(map[string]any{"usageMetadata": mergedUsage})
+		proc.SetUsageSnapshot(bridge.NativeExtractGeminiUsage(usageEnvelope))
+	}
+
+	switch slug {
+	case "antigravity_messages_claude", "antigravity_messages_gemini":
+		var out []sse.Frame
+		for _, ch := range claudeChunks {
+			out = append(out, parseGeneratedClaudeSSEBatch(ch)...)
+		}
+		if streamFailed {
+			_, _ = proc.Finish()
+			if len(out) > 0 {
+				out = append(out, sse.Frame{
+					Event: "error",
+					Data:  []byte(`{"error":"stream_read_error"}`),
+				})
+			}
+			return annotateLegacyAntigravityObservedSink(out), nil
+		}
+		finalBytes, _ := proc.Finish()
+		out = append(out, parseGeneratedClaudeSSEBatch(finalBytes)...)
+		return annotateLegacyAntigravityObservedSink(out), nil
+
+	case "antigravity_responses_claude", "antigravity_responses_gemini":
+		anthSt := bridge.NewAnthropicEventToResponsesState(rt)
+		anthSt.Model = clientMdl
+		restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
+		var pending []bridge.AnthropicStreamEvent
+		meaningful := false
+		var out []sse.Frame
+
+		emitRespEvents := func(evts []bridge.ResponsesStreamEvent) {
+			for _, evt := range evts {
+				raw, _ := json.Marshal(evt)
+				restored, _, _ := restorer.RestoreEvent(raw)
+				for _, r := range restored {
+					var hdr struct {
+						Type string `json:"type"`
+					}
+					_ = json.Unmarshal(r, &hdr)
+					out = append(out, sse.Frame{Event: hdr.Type, Data: r})
+				}
+			}
+		}
+		feedClaudeBatch := func(batch []byte) {
+			for _, cf := range parseGeneratedClaudeSSEBatch(batch) {
+				var evt bridge.AnthropicStreamEvent
+				if json.Unmarshal(cf.Data, &evt) != nil {
+					continue
+				}
+				if evt.Type == "" {
+					evt.Type = cf.Event
+				}
+				if meaningful {
+					emitRespEvents(bridge.AnthropicEventToResponsesEvents(rt, &evt, anthSt))
+					continue
+				}
+				pending = append(pending, evt)
+				if isLegacyMeaningfulCompatEvent(&evt) {
+					meaningful = true
+					for i := range pending {
+						emitRespEvents(bridge.AnthropicEventToResponsesEvents(rt, &pending[i], anthSt))
+					}
+					pending = nil
+				}
+			}
+		}
+
+		for _, ch := range claudeChunks {
+			feedClaudeBatch(ch)
+		}
+		if streamFailed {
+			_, _ = proc.Finish()
+			if meaningful {
+				out = append(out, sse.Frame{
+					Event: "error",
+					Data:  []byte(`{"type":"error","error":{"type":"upstream_error","message":"stream_read_error"}}`),
+				})
+			}
+			return annotateLegacyAntigravityObservedSink(out), nil
+		}
+		finalBytes, _ := proc.Finish()
+		feedClaudeBatch(finalBytes)
+		emitRespEvents(bridge.FinalizeAnthropicResponsesStream(anthSt))
+		return annotateLegacyAntigravityObservedSink(out), nil
+
+	case "antigravity_chat_claude", "antigravity_chat_gemini":
+		anthSt := bridge.NewAnthropicEventToResponsesState(rt)
+		anthSt.Model = clientMdl
+		chatSt := bridge.NewResponsesEventToChatState(rt)
+		chatSt.Model = clientMdl
+		chatSt.IncludeUsage = includeUsage
+		var pending []bridge.AnthropicStreamEvent
+		meaningful := false
+		var out []sse.Frame
+
+		emitChatFromAnthropic := func(evt *bridge.AnthropicStreamEvent) {
+			for _, re := range bridge.AnthropicEventToResponsesEvents(rt, evt, anthSt) {
+				for _, ch := range bridge.ResponsesEventToChatChunks(&re, chatSt) {
+					raw, _ := json.Marshal(ch)
+					out = append(out, sse.Frame{Data: raw})
+				}
+			}
+		}
+		feedClaudeBatch := func(batch []byte) {
+			for _, cf := range parseGeneratedClaudeSSEBatch(batch) {
+				var evt bridge.AnthropicStreamEvent
+				if json.Unmarshal(cf.Data, &evt) != nil {
+					continue
+				}
+				if evt.Type == "" {
+					evt.Type = cf.Event
+				}
+				if meaningful {
+					emitChatFromAnthropic(&evt)
+					continue
+				}
+				pending = append(pending, evt)
+				if isLegacyMeaningfulCompatEvent(&evt) {
+					meaningful = true
+					for i := range pending {
+						emitChatFromAnthropic(&pending[i])
+					}
+					pending = nil
+				}
+			}
+		}
+
+		for _, ch := range claudeChunks {
+			feedClaudeBatch(ch)
+		}
+		if streamFailed {
+			_, _ = proc.Finish()
+			if meaningful {
+				out = append(out, sse.Frame{
+					Data: []byte(`{"error":{"message":"stream_read_error","type":"upstream_error"}}`),
+				})
+			}
+			return annotateLegacyAntigravityObservedSink(out), nil
+		}
+		finalBytes, _ := proc.Finish()
+		feedClaudeBatch(finalBytes)
+		for _, re := range bridge.FinalizeAnthropicResponsesStream(anthSt) {
+			for _, ch := range bridge.ResponsesEventToChatChunks(&re, chatSt) {
+				raw, _ := json.Marshal(ch)
+				out = append(out, sse.Frame{Data: raw})
+			}
+		}
+		for _, ch := range bridge.FinalizeResponsesChatStream(chatSt) {
+			raw, _ := json.Marshal(ch)
+			out = append(out, sse.Frame{Data: raw})
+		}
+		out = append(out, sse.Frame{Data: []byte("[DONE]")})
+		return annotateLegacyAntigravityObservedSink(out), nil
+	}
+	return nil, fmt.Errorf("unknown Antigravity route %q", slug)
+}
+
+// legacyConvertAntigravityBufferedResponse runs legacy GeminiToAnthropicResponseProcessor
+// plus compatible Responses and Chat buffered converters over rawBody. Malformed
+// JSON inputs, tool-restoration errors, or unknown route slugs return an error.
+func legacyConvertAntigravityBufferedResponse(
+	slug string,
+	clientMdl string,
+	mapping bridge.ResponsesClientToolMapping,
+	rawBody []byte,
+) ([]byte, error) {
+	var gemResp bridge.GeminiResponse
+	if err := json.Unmarshal(rawBody, &gemResp); err != nil {
+		return nil, err
+	}
+	claudeResp := bridge.NewGeminiToAnthropicResponseProcessor(newDeterministicGeminiConvRuntime()).Process(&gemResp, gemResp.ResponseID, clientMdl)
+	claudeBytes, err := json.Marshal(claudeResp)
+	if err != nil {
+		return nil, err
+	}
+	switch slug {
+	case "antigravity_messages_claude", "antigravity_messages_gemini":
+		return claudeBytes, nil
+
+	case "antigravity_responses_claude", "antigravity_responses_gemini":
+		var anthResp bridge.AnthropicResponse
+		if err := json.Unmarshal(claudeBytes, &anthResp); err != nil {
+			return nil, err
+		}
+		rtSrc := &deterministicBridgeRuntime{}
+		respObj := bridge.AnthropicToResponsesResponse(rtSrc.bridgeRuntime(), &anthResp)
+		respBytes, err := json.Marshal(respObj)
+		if err != nil {
+			return nil, err
+		}
+		restored, _, err := bridge.RestoreResponsesClientToolPayload(respBytes, mapping)
+		return restored, err
+
+	case "antigravity_chat_claude", "antigravity_chat_gemini":
+		var anthResp bridge.AnthropicResponse
+		if err := json.Unmarshal(claudeBytes, &anthResp); err != nil {
+			return nil, err
+		}
+		rtSrc := &deterministicBridgeRuntime{}
+		respObj := bridge.AnthropicToResponsesResponse(rtSrc.bridgeRuntime(), &anthResp)
+		chatObj := bridge.ResponsesToChatCompletions(rtSrc.bridgeRuntime(), respObj, clientMdl)
+		return json.Marshal(chatObj)
+	}
+	return nil, fmt.Errorf("unknown Antigravity route %q", slug)
+}
+
+// annotateLegacyAntigravityObservedSink computes per-frame Semantic and Terminal
+// flags using the exact observedSink.Emit combination in upstream/antigravity/execute.go:
+// bridge.CompatOutputMeaning, protocolanthropic.ObserveEvent, and protocolgemini.ObservePayload.
+func annotateLegacyAntigravityObservedSink(frames []sse.Frame) []sse.Frame {
+	for i := range frames {
+		wire := sse.Append(nil, frames[i])
+		var sem, term bool
+		for line := range strings.SplitSeq(string(wire), "\n") {
+			line = strings.TrimSpace(line)
+			if after, ok := strings.CutPrefix(line, "data:"); ok {
+				line = strings.TrimSpace(after)
+			}
+			cSem, cTerm := bridge.CompatOutputMeaning([]byte("data: " + line + "\n\n"))
+			aObs := protocolanthropic.ObserveEvent(line)
+			gObs := protocolgemini.ObservePayload([]byte(line))
+			sem = sem || cSem || aObs.Semantic || gObs.Semantic
+			term = term || cTerm || aObs.Terminal || gObs.Terminal
+		}
+		frames[i].Semantic = sem
+		frames[i].Terminal = term
+	}
+	return frames
+}
+
+// parseGeneratedClaudeSSEBatch parses single-line event/data SSE frames emitted
+// by bridge.GeminiToAnthropicStreamProcessor. Empty byte slices return nil
+// without allocating a reader, while non-empty frames return cloned Data slices.
+func parseGeneratedClaudeSSEBatch(batch []byte) []sse.Frame {
+	if len(batch) == 0 {
+		return nil
+	}
+	rd := sse.NewReader(bytes.NewReader(batch))
+	var out []sse.Frame
+	for rd.Scan() {
+		f := rd.Frame()
+		out = append(out, sse.Frame{
+			Event: f.Event,
+			Data:  bytes.Clone(f.Data),
+		})
+	}
+	return out
+}
+
+// isLegacyMeaningfulCompatEvent mirrors IsMeaningfulAntigravityCompatEvent from
+// upstream/antigravity/response_compat_stream.go to gate compatible stream
+// prelude release. Nil events return false, while message_stop, non-empty
+// blocks, and content or stop-reason deltas return true.
+func isLegacyMeaningfulCompatEvent(event *bridge.AnthropicStreamEvent) bool {
+	if event == nil {
+		return false
+	}
+	if event.Type == "message_stop" {
+		return true
+	}
+	if event.ContentBlock != nil {
+		b := event.ContentBlock
+		return b.Type == "tool_use" ||
+			b.Text != "" ||
+			b.Thinking != "" ||
+			b.Signature != "" ||
+			b.Source != nil
+	}
+	if event.Delta != nil {
+		d := event.Delta
+		return d.Text != "" ||
+			d.PartialJSON != "" ||
+			d.Thinking != "" ||
+			d.Signature != "" ||
+			d.StopReason != ""
+	}
+	return false
+}
+
+// isEmptyMessagesThinkingDeltaFrame reports whether f is a Messages
+// content_block_delta carrying an empty thinking_delta (""). Non-delta events
+// and malformed JSON payloads return false.
+func isEmptyMessagesThinkingDeltaFrame(f sse.Frame) bool {
+	if strings.TrimSpace(f.Event) != "content_block_delta" {
+		return false
+	}
+	var p struct {
+		Delta struct {
+			Type     string  `json:"type"`
+			Thinking *string `json:"thinking"`
+		} `json:"delta"`
+	}
+	return jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) == nil &&
+		p.Delta.Type == "thinking_delta" && p.Delta.Thinking != nil && *p.Delta.Thinking == ""
+}
+
+// hasEmptyMessagesThinkingDeltaFrame reports whether any frame in frames is an
+// empty Messages thinking_delta("").
+func hasEmptyMessagesThinkingDeltaFrame(frames []sse.Frame) bool {
+	return slices.ContainsFunc(frames, isEmptyMessagesThinkingDeltaFrame)
+}
+
+// hasCarrierOnlyResponsesReasoningItem reports whether frames contains a
+// completed summary-less Responses reasoning item carrying a trc1 carrier.
+func hasCarrierOnlyResponsesReasoningItem(frames []sse.Frame) bool {
+	for _, f := range frames {
+		if _, ok := isCarrierOnlyResponsesReasoningDoneFrame(f); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// isCarrierOnlyResponsesReasoningDoneFrame reports whether f is a
+// response.output_item.done frame for a summary-less reasoning item carrying a
+// trc1 carrier in encrypted_content, returning its output_index. Non-matching
+// events or malformed payloads return (0, false).
+func isCarrierOnlyResponsesReasoningDoneFrame(f sse.Frame) (int, bool) {
+	var p struct {
+		Type        string `json:"type"`
+		OutputIndex *int   `json:"output_index"`
+		Item        struct {
+			Type             string           `json:"type"`
+			Summary          []jsontext.Value `json:"summary"`
+			Content          []jsontext.Value `json:"content"`
+			EncryptedContent string           `json:"encrypted_content"`
+		} `json:"item"`
+	}
+	if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) != nil ||
+		p.Type != "response.output_item.done" || p.OutputIndex == nil {
+		return 0, false
+	}
+	if p.Item.Type == "reasoning" && len(p.Item.Summary) == 0 && len(p.Item.Content) == 0 &&
+		strings.HasPrefix(p.Item.EncryptedContent, ir.CarrierPrefix) {
+		return *p.OutputIndex, true
+	}
+	return 0, false
+}
+
+// isEmptyLegacyResponsesReasoningDoneFrame reports whether f is a legacy
+// response.output_item.done frame for an empty unsigned reasoning shell emitted
+// when AnthropicEventToResponsesEvents dropped signature-only thinking blocks.
+// Populated summaries, encrypted content, or malformed JSON return (0, false).
+func isEmptyLegacyResponsesReasoningDoneFrame(f sse.Frame) (int, bool) {
+	var p struct {
+		Type        string `json:"type"`
+		OutputIndex *int   `json:"output_index"`
+		Item        struct {
+			Type             string `json:"type"`
+			EncryptedContent string `json:"encrypted_content"`
+			Summary          []struct {
+				Text string `json:"text"`
+			} `json:"summary"`
+		} `json:"item"`
+	}
+	if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) != nil ||
+		p.Type != "response.output_item.done" || p.OutputIndex == nil {
+		return 0, false
+	}
+	if p.Item.Type != "reasoning" || p.Item.EncryptedContent != "" {
+		return 0, false
+	}
+	for _, s := range p.Item.Summary {
+		if s.Text != "" {
+			return 0, false
+		}
+	}
+	return *p.OutputIndex, true
+}
+
+// isSecondGroundingTextBlockToken reports whether f is one of the block-split
+// boundary frames (closing content index 0 and immediately opening content
+// index 1) emitted by legacy GeminiToAnthropicStreamProcessor when appending a
+// groundingMetadata footer after visible model text.
+func isSecondGroundingTextBlockToken(clientProto protocol.ProtocolID, f sse.Frame, lbl string) bool {
+	trimmed := bytes.TrimSpace(f.Data)
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		var p struct {
+			Index *int `json:"index"`
+		}
+		if jsonv2.Unmarshal(trimmed, &p, jsontext.AllowInvalidUTF8(true)) != nil || p.Index == nil {
+			return false
+		}
+		return (*p.Index == 0 && lbl == "content_block_stop") ||
+			(*p.Index == 1 && lbl == "content_block_start:text")
+
+	case protocol.ProtocolOpenAIResponses:
+		var p struct {
+			ContentIndex *int `json:"content_index"`
+		}
+		if jsonv2.Unmarshal(trimmed, &p, jsontext.AllowInvalidUTF8(true)) != nil || p.ContentIndex == nil {
+			return false
+		}
+		return (*p.ContentIndex == 0 && (lbl == "response.output_text.done" || lbl == "response.content_part.done")) ||
+			(*p.ContentIndex == 1 && lbl == "response.content_part.added")
+	}
+	return false
+}
+
+// hasLegacyNonStandardMessagesToolSignature reports whether frames contains an
+// Anthropic Messages content_block_start tool_use block carrying a non-standard
+// "signature" member emitted by legacy GeminiToAnthropicStreamProcessor.
+func hasLegacyNonStandardMessagesToolSignature(frames []sse.Frame) bool {
+	for _, f := range frames {
+		if strings.TrimSpace(f.Event) != "content_block_start" {
+			continue
+		}
+		var p struct {
+			ContentBlock struct {
+				Type      string `json:"type"`
+				Signature string `json:"signature"`
+			} `json:"content_block"`
+		}
+		if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) == nil &&
+			p.ContentBlock.Type == "tool_use" && p.ContentBlock.Signature != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// unwrapOptionalV1InternalFrames mirrors upstream/antigravity's v1internal
+// {"response": {...}} SSE unwrapping before feeding frames into convert.Stream
+// or convert.Buffer. Outer responseId and modelVersion fields propagate into
+// the inner payload, while non-wrapped or error frames remain unchanged.
+func unwrapOptionalV1InternalFrames(frames []sse.Frame) []sse.Frame {
+	out := make([]sse.Frame, len(frames))
+	for i, f := range frames {
+		out[i] = f
+		trimmed := bytes.TrimSpace(f.Data)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			continue
+		}
+		var outer map[string]jsontext.Value
+		if jsonv2.Unmarshal(trimmed, &outer, jsontext.AllowInvalidUTF8(true)) != nil {
+			continue
+		}
+		if _, hasErr := outer["error"]; hasErr {
+			continue
+		}
+		innerRaw, hasResp := outer["response"]
+		if !hasResp {
+			continue
+		}
+		innerTrimmed := bytes.TrimSpace(innerRaw)
+		if len(innerTrimmed) == 0 || innerTrimmed[0] != '{' {
+			continue
+		}
+		var inner map[string]jsontext.Value
+		if jsonv2.Unmarshal(innerTrimmed, &inner, jsontext.AllowInvalidUTF8(true)) != nil {
+			continue
+		}
+		if respID, ok := outer["responseId"]; ok {
+			inner["responseId"] = respID
+		}
+		if modelVer, ok := outer["modelVersion"]; ok {
+			if _, hasInnerModel := inner["modelVersion"]; !hasInnerModel {
+				inner["modelVersion"] = modelVer
+			}
+		}
+		if rebuilt, err := jsonv2.Marshal(inner, jsonv2.Deterministic(true)); err == nil {
+			out[i].Data = rebuilt
+		}
+	}
+	return out
 }

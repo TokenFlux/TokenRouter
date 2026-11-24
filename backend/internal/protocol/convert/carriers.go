@@ -8,19 +8,20 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
-// carriers.go manages cross-protocol reasoning continuity envelopes ("trc1:")
-// and stateful upstream tool-call bindings across request and response stages.
-// Upstream providers issue scheme-specific cryptographic thinking signatures or
-// account-bound ciphertexts that foreign endpoints reject, while Chat clients
-// expose no opaque field and none of Messages, Responses, or Chat carries a
-// per-tool-call opaque token field for Gemini thoughtSignature values.
+// carriers.go manages cross-protocol reasoning continuity envelopes ("trc1:"),
+// stateful upstream tool-call bindings, and non-Gemini client response part
+// expansions across request and response stages. Upstream providers issue
+// scheme-specific cryptographic thinking signatures, plain-text replay
+// signatures, generated inlineData images, and account-bound ciphertexts that
+// foreign client or upstream protocols cannot carry directly on matching wire fields.
 //
 // Request-side openCarriers unpacks gateway envelopes and recalls CallMemory
 // bindings before selectReplayTokens retains matching tokens, unpacks plain
 // reasoning text under the target HistoryMode, or drops incompatible tokens
-// with LossReplayTokenDropped. Response-side sealCarriers records call tokens
-// into CallMemory and wraps reasoning tokens or tokenless reasoning text into
-// versioned trc1 envelopes for client round-tripping.
+// with LossReplayTokenDropped. Response-side sealResponseCarriers and
+// sealEvents render model-generated base64 images as Markdown data URLs, split
+// text-attached replay signatures into trailing signed reasoning blocks, record
+// call tokens into CallMemory, and wrap reasoning tokens into trc1 envelopes.
 
 // CallMemory stores upstream tool-call identifiers and call-bound replay tokens
 // that client wire protocols cannot carry inside assistant tool_call items.
@@ -42,15 +43,22 @@ type CallBinding struct {
 	Token      *ir.ReplayToken // call-bound replay token, or nil when observed unsigned
 }
 
-// streamCarrierSealer tracks synthesized client call IDs across EventPartStart
-// and EventPartEnd for one streaming response session.
+// streamCarrierSealer tracks synthesized client call IDs, cross-protocol inline
+// media/signature expansions, and part index mappings across EventPartStart and
+// EventPartEnd for one streaming response session.
 type streamCarrierSealer struct {
 	route             Route          // active client-to-upstream conversion route
 	calls             CallMemory     // optional stateful call binding store
 	runtime           Runtime        // response-side identifier generator
-	callIDs           map[int]string // part index -> synthesized client CallID
-	sealedCallIDs     map[int]string // closed part index -> emitted client CallID
-	sealedUpstreamIDs map[int]string // closed part index -> original upstream ID
+	callIDs           map[int]string // source part index -> synthesized client CallID
+	sealedCallIDs     map[int]string // closed source part index -> emitted client CallID
+	sealedUpstreamIDs map[int]string // closed source part index -> original upstream ID
+	origToOutIdx      map[int]int    // source part index -> output part index
+	outPartToOrig     []int          // output part index -> source part index (-1 for synthesized)
+	nextOutIdx        int            // next sequential output part index
+	activeOrigIdx     int            // currently open source part index, or -1
+	activeOutIdx      int            // currently open output part index, or -1
+	activeInlineImg   bool           // true when open PartMedia renders as Markdown data URL text
 	callSeq           int            // monotonic fallback counter for synthesized CallIDs
 }
 
@@ -63,6 +71,9 @@ func newStreamCarrierSealer(route Route, calls CallMemory, runtime Runtime) *str
 		callIDs:           make(map[int]string),
 		sealedCallIDs:     make(map[int]string),
 		sealedUpstreamIDs: make(map[int]string),
+		origToOutIdx:      make(map[int]int),
+		activeOrigIdx:     -1,
+		activeOutIdx:      -1,
 	}
 }
 
@@ -103,6 +114,11 @@ func openCarriers(
 		for p := range req.Messages[m].Parts {
 			part := &req.Messages[m].Parts[p]
 			switch part.Kind {
+			case ir.PartText:
+				if part.Token != nil {
+					unpackTextCarrier(part)
+				}
+
 			case ir.PartReasoning:
 				if part.Reasoning != nil {
 					unpackReasoningCarrier(part.Reasoning)
@@ -276,6 +292,32 @@ func unpackCallCarrier(call *ir.ToolCall) {
 	}
 }
 
+// unpackTextCarrier parses p.Token.Data on an assistant text part through
+// ir.ParseCarrier in place. Plain carriers and blank token strings clear
+// p.Token to nil, whereas non-envelope wire signatures receive ir.SchemeUnknown.
+func unpackTextCarrier(p *ir.Part) {
+	if p.Token == nil || p.Token.Data == "" {
+		p.Token = nil
+		return
+	}
+	if carrier, ok := ir.ParseCarrier(p.Token.Data); ok {
+		if carrier.Scheme == ir.SchemePlain {
+			p.Token = nil
+			return
+		}
+		p.Token = &ir.ReplayToken{
+			Scheme:     carrier.Scheme,
+			ProviderID: carrier.ProviderID,
+			Data:       carrier.Data,
+		}
+		return
+	}
+	p.Token = &ir.ReplayToken{
+		Scheme: ir.SchemeUnknown,
+		Data:   p.Token.Data,
+	}
+}
+
 // rewriteCorrelatedResultCallID updates matching ToolResult.CallID fields
 // following (startMsg, startPart) until another call reuses oldID.
 func rewriteCorrelatedResultCallID(msgs []ir.Message, startMsg, startPart int, oldID, newID string) {
@@ -399,6 +441,31 @@ func selectReplayTokens(
 					pIndices = append(pIndices, coords.partIdx[m][p])
 				}
 
+			case ir.PartText:
+				if part.Token != nil {
+					if part.Token.Data != "" &&
+						route.Upstream == protocol.ProtocolGeminiGenerateContent &&
+						tokenMatchesRoute(*part.Token, route.Dialect, sameProtocol) {
+						part.Token = &ir.ReplayToken{Data: part.Token.Data}
+					} else {
+						hadData := part.Token.Data != ""
+						part.Token = nil
+						if hadData {
+							losses = append(losses, ir.Loss{
+								Kind: ir.LossReplayTokenDropped,
+								Path: origPath,
+							})
+						}
+						if part.Text == "" && len(part.Annotations) == 0 && part.Cache == nil && part.Extra.IsZero() {
+							continue
+						}
+					}
+				}
+				keptParts = append(keptParts, part)
+				if coords != nil && m < len(coords.partIdx) && p < len(coords.partIdx[m]) {
+					pIndices = append(pIndices, coords.partIdx[m][p])
+				}
+
 			default:
 				keptParts = append(keptParts, part)
 				if coords != nil && m < len(coords.partIdx) && p < len(coords.partIdx[m]) {
@@ -482,6 +549,10 @@ func tagPartUpstreamTokens(p *ir.Part, dialect Dialect) {
 	if ir.IsAccountBoundScheme(dialect.ReplayScheme) && dialect.ProviderID > 0 {
 		pid = dialect.ProviderID
 	}
+	if p.Token != nil && p.Token.Data != "" {
+		p.Token.Scheme = dialect.ReplayScheme
+		p.Token.ProviderID = pid
+	}
 	if p.Reasoning != nil && p.Reasoning.Token != nil && p.Reasoning.Token.Data != "" {
 		p.Reasoning.Token.Scheme = dialect.ReplayScheme
 		p.Reasoning.Token.ProviderID = pid
@@ -492,112 +563,352 @@ func tagPartUpstreamTokens(p *ir.Part, dialect Dialect) {
 	}
 }
 
-// sealResponseCarriers records tool-call identities into calls and wraps
-// cross-protocol reasoning tokens or tokenless reasoning text on resp into trc1
-// carrier envelopes before client response encoding. Nil responses return nil
-// immediately without modifying losses or writing to calls.
+// rendersForeignResponseParts reports whether route targets a non-Gemini client
+// protocol that cannot represent assistant PartMedia or text-attached
+// thoughtSignature fields natively.
+func rendersForeignResponseParts(route Route) bool {
+	return route.Client != route.Upstream &&
+		route.Client != protocol.ProtocolGeminiGenerateContent
+}
+
+// isInlineBase64ImageStart reports whether m opens a base64-encoded image part
+// with a non-empty MIME type suitable for Markdown data URL rendering.
+func isInlineBase64ImageStart(m *ir.Media) bool {
+	return m != nil &&
+		m.Type == ir.MediaImage &&
+		m.Source == ir.MediaSourceBase64 &&
+		strings.TrimSpace(m.MIME) != ""
+}
+
+// isInlineBase64ImageComplete reports whether m carries a complete base64 image
+// payload ready to render as a client-visible Markdown data URL.
+func isInlineBase64ImageComplete(m *ir.Media) bool {
+	return isInlineBase64ImageStart(m) && strings.TrimSpace(m.Data) != ""
+}
+
+// formatInlineImageMarkdown formats m as a Markdown image with an inline base64
+// data URL matching legacy Antigravity response rendering.
+func formatInlineImageMarkdown(m ir.Media) string {
+	return fmt.Sprintf("![image](data:%s;base64,%s)", m.MIME, m.Data)
+}
+
+// sealResponseCarriers records tool-call identities into calls, renders
+// cross-protocol inline base64 images as Markdown data URLs, preserves
+// text-attached replay signatures in trailing reasoning blocks, and wraps
+// cross-protocol reasoning tokens into trc1 carrier envelopes. Nil responses
+// return (nil, nil) immediately, while non-nil responses return the
+// output-to-source part index table for remapping downstream encoder losses.
 //
 // Endpoints whose Dialect.ReplayScheme is empty drop bare upstream tokens with
-// LossReplayTokenDropped before sealing, and Chat clients drop sealed reasoning
-// tokens because Chat Completions exposes no opaque reasoning wire field.
+// LossReplayTokenDropped before sealing, and Chat clients drop text-attached and
+// reasoning tokens because Chat Completions exposes no opaque reasoning field.
 func sealResponseCarriers(
 	resp *ir.Response,
 	route Route,
 	calls CallMemory,
 	runtime Runtime,
 	losses *[]ir.Loss,
-) error {
+) ([]int, error) {
 	if resp == nil {
-		return nil
+		return nil, nil
 	}
+	foreignNonGemini := rendersForeignResponseParts(route)
+	outParts := make([]ir.Part, 0, len(resp.Parts))
+	outPartToOrig := make([]int, 0, len(resp.Parts))
 	callSeq := 0
-	for i := range resp.Parts {
-		p := &resp.Parts[i]
-		pPath := fmt.Sprintf("parts[%d]", i)
-		switch p.Kind {
-		case ir.PartToolCall:
-			if p.Call == nil || p.Call.Tool.Kind == ir.ToolHosted {
-				continue
-			}
-			callSeq++
-			rememberResponseCall(p.Call, route, calls, runtime, callSeq, pPath, losses)
 
-		case ir.PartReasoning:
-			if p.Reasoning == nil {
-				continue
-			}
-			if err := sealReasoningPart(p.Reasoning, route, pPath, losses); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// sealEvents synthesizes missing client call_ids at EventPartStart when CallMemory
-// is configured, records upstream CallBindings on EventPartEnd, and seals
-// cross-protocol reasoning tokens into trc1 carrier envelopes. Hosted tool calls
-// and events without Part snapshots are skipped without recording bindings.
-func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) error {
-	for i := range events {
-		ev := &events[i]
-		if ev.Part == nil {
+	for origIdx, p := range resp.Parts {
+		origPath := fmt.Sprintf("parts[%d]", origIdx)
+		if foreignNonGemini && p.Kind == ir.PartMedia && isInlineBase64ImageComplete(p.Media) {
+			// Render model-generated base64 inlineData images as visible Markdown
+			// data URLs for Messages, Responses, and Chat clients lacking assistant
+			// media blocks, recording markdown_data_url for Essence verification.
+			*losses = append(*losses, ir.Loss{
+				Kind:   ir.LossMediaUnsupported,
+				Path:   origPath,
+				Detail: "markdown_data_url",
+			})
+			outParts = append(outParts, ir.Part{
+				Kind:  ir.PartText,
+				ID:    p.ID,
+				Text:  formatInlineImageMarkdown(*p.Media),
+				Cache: p.Cache,
+				Extra: p.Extra,
+			})
+			outPartToOrig = append(outPartToOrig, origIdx)
 			continue
 		}
-		pPath := fmt.Sprintf("parts[%d]", ev.Index)
-		switch ev.Kind {
-		case ir.EventPartStart:
-			if ev.Part.Kind == ir.PartToolCall && ev.Part.Call != nil && ev.Part.Call.Tool.Kind != ir.ToolHosted && s.calls != nil {
-				if ev.Part.Call.CallID == "" {
-					s.callSeq++
-					prefix := clientCallIDPrefix(s.route.Client)
-					synth := s.runtime.NextID(prefix, fmt.Sprintf("%s%d", prefix, s.callSeq))
-					s.callIDs[ev.Index] = synth
-					ev.Part.Call.CallID = synth
+
+		switch p.Kind {
+		case ir.PartToolCall:
+			if p.Call != nil && p.Call.Tool.Kind != ir.ToolHosted {
+				callSeq++
+				rememberResponseCall(p.Call, route, calls, runtime, callSeq, origPath, losses)
+			}
+			outParts = append(outParts, p)
+			outPartToOrig = append(outPartToOrig, origIdx)
+
+		case ir.PartReasoning:
+			if p.Reasoning != nil {
+				if err := sealReasoningPart(p.Reasoning, route, origPath, losses); err != nil {
+					return nil, err
+				}
+			}
+			outParts = append(outParts, p)
+			outPartToOrig = append(outPartToOrig, origIdx)
+
+		case ir.PartText:
+			if foreignNonGemini && p.Token != nil && p.Token.Data != "" {
+				tok := p.Token
+				p.Token = nil
+				outParts = append(outParts, p)
+				outPartToOrig = append(outPartToOrig, origIdx)
+				// Preserve non-thought text thoughtSignatures by emitting a trailing
+				// empty signed reasoning carrier on Messages and Responses while
+				// dropping tokens cleanly on Chat or unschemed endpoints.
+				if !ir.IsCarrierScheme(route.Dialect.ReplayScheme) ||
+					route.Client == protocol.ProtocolOpenAIChatCompletions {
 					*losses = append(*losses, ir.Loss{
-						Kind: ir.LossIDRewritten,
-						Path: pPath + ".call_id",
+						Kind: ir.LossReplayTokenDropped,
+						Path: origPath,
 					})
-				}
-			}
-
-		case ir.EventPartEnd:
-			switch ev.Part.Kind {
-			case ir.PartToolCall:
-				if ev.Part.Call == nil || ev.Part.Call.Tool.Kind == ir.ToolHosted {
 					continue
 				}
-				if s.calls != nil {
-					origUpstreamID := ev.Part.Call.CallID
-					if synth, ok := s.callIDs[ev.Index]; ok {
-						origUpstreamID = ""
-						ev.Part.Call.CallID = synth
-						delete(s.callIDs, ev.Index)
-					} else if ev.Part.Call.CallID == "" {
-						s.callSeq++
-						prefix := clientCallIDPrefix(s.route.Client)
-						ev.Part.Call.CallID = s.runtime.NextID(prefix, fmt.Sprintf("%s%d", prefix, s.callSeq))
-						*losses = append(*losses, ir.Loss{
-							Kind: ir.LossIDRewritten,
-							Path: pPath + ".call_id",
-						})
-					}
-					s.sealedCallIDs[ev.Index] = ev.Part.Call.CallID
-					s.sealedUpstreamIDs[ev.Index] = origUpstreamID
-					recordCallBinding(s.calls, ev.Part.Call, origUpstreamID, s.route.Dialect)
+				synthReasoning := ir.Reasoning{
+					Summary: true,
+					Token:   tok,
 				}
-
-			case ir.PartReasoning:
-				if ev.Part.Reasoning == nil {
-					continue
+				if err := sealReasoningPart(&synthReasoning, route, origPath, losses); err != nil {
+					return nil, err
 				}
-				if err := sealReasoningPart(ev.Part.Reasoning, s.route, pPath, losses); err != nil {
-					return err
-				}
+				outParts = append(outParts, ir.Part{
+					Kind:      ir.PartReasoning,
+					Reasoning: &synthReasoning,
+				})
+				outPartToOrig = append(outPartToOrig, -1)
+				continue
 			}
+			outParts = append(outParts, p)
+			outPartToOrig = append(outPartToOrig, origIdx)
+
+		default:
+			outParts = append(outParts, p)
+			outPartToOrig = append(outPartToOrig, origIdx)
 		}
 	}
-	return nil
+
+	resp.Parts = outParts
+	return outPartToOrig, nil
+}
+
+// sealEvents transforms sequential upstream IR events for s.route, synthesizing
+// missing client CallIDs when CallMemory is configured, recording upstream
+// CallBindings on EventPartEnd, and sealing cross-protocol reasoning tokens
+// into trc1 envelopes. It returns the re-indexed event slice alongside any
+// carrier formatting error while appending incurred losses onto losses.
+//
+// On non-Gemini cross-protocol client targets, base64 image parts convert into
+// streamed Markdown data URL text deltas with LossMediaUnsupported, and plain
+// text parts carrying a non-empty Token append a synthesized signed reasoning
+// lifecycle at the next contiguous output index (or drop with
+// LossReplayTokenDropped on Chat and unschemed routes) while s.outPartToOrig
+// preserves original part coordinates for encoder loss remapping.
+func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) ([]ir.Event, error) {
+	foreignNonGemini := rendersForeignResponseParts(s.route)
+	out := make([]ir.Event, 0, len(events))
+
+	for i := range events {
+		ev := events[i]
+		switch ev.Kind {
+		case ir.EventPartStart:
+			origIdx := ev.Index
+			origPath := fmt.Sprintf("parts[%d]", origIdx)
+			outIdx := s.nextOutIdx
+			s.nextOutIdx++
+			s.activeOrigIdx = origIdx
+			s.activeOutIdx = outIdx
+			s.activeInlineImg = false
+			s.origToOutIdx[origIdx] = outIdx
+			s.outPartToOrig = append(s.outPartToOrig, origIdx)
+
+			if ev.Part != nil {
+				if foreignNonGemini && ev.Part.Kind == ir.PartMedia && isInlineBase64ImageStart(ev.Part.Media) {
+					s.activeInlineImg = true
+					startPart := ir.Part{
+						Kind:  ir.PartText,
+						ID:    ev.Part.ID,
+						Cache: ev.Part.Cache,
+						Extra: ev.Part.Extra,
+					}
+					out = append(out, ir.Event{
+						Kind:  ir.EventPartStart,
+						Index: outIdx,
+						Part:  &startPart,
+					})
+					continue
+				}
+				if foreignNonGemini && ev.Part.Kind == ir.PartText && ev.Part.Token != nil {
+					cp := ev.Part.Clone()
+					cp.Token = nil
+					ev.Part = &cp
+				}
+				if ev.Part.Kind == ir.PartToolCall && ev.Part.Call != nil && ev.Part.Call.Tool.Kind != ir.ToolHosted && s.calls != nil {
+					if ev.Part.Call.CallID == "" {
+						s.callSeq++
+						prefix := clientCallIDPrefix(s.route.Client)
+						synth := s.runtime.NextID(prefix, fmt.Sprintf("%s%d", prefix, s.callSeq))
+						s.callIDs[origIdx] = synth
+						ev.Part.Call.CallID = synth
+						*losses = append(*losses, ir.Loss{
+							Kind: ir.LossIDRewritten,
+							Path: origPath + ".call_id",
+						})
+					}
+				}
+			}
+			ev.Index = outIdx
+			out = append(out, ev)
+
+		case ir.EventPartDelta:
+			if s.activeOutIdx >= 0 {
+				ev.Index = s.activeOutIdx
+			}
+			out = append(out, ev)
+
+		case ir.EventPartEnd:
+			origIdx := ev.Index
+			origPath := fmt.Sprintf("parts[%d]", origIdx)
+			outIdx := s.activeOutIdx
+			if outIdx < 0 {
+				if mapped, ok := s.origToOutIdx[origIdx]; ok {
+					outIdx = mapped
+				} else {
+					outIdx = origIdx
+				}
+			}
+			inlineImg := s.activeInlineImg
+			s.activeOrigIdx = -1
+			s.activeOutIdx = -1
+			s.activeInlineImg = false
+
+			if inlineImg && ev.Part != nil && isInlineBase64ImageComplete(ev.Part.Media) {
+				markdown := formatInlineImageMarkdown(*ev.Part.Media)
+				*losses = append(*losses, ir.Loss{
+					Kind:   ir.LossMediaUnsupported,
+					Path:   origPath,
+					Detail: "markdown_data_url",
+				})
+				endPart := ir.Part{
+					Kind:  ir.PartText,
+					ID:    ev.Part.ID,
+					Text:  markdown,
+					Cache: ev.Part.Cache,
+					Extra: ev.Part.Extra,
+				}
+				out = append(out,
+					ir.Event{
+						Kind:  ir.EventPartDelta,
+						Index: outIdx,
+						Delta: &ir.Delta{Text: markdown},
+					},
+					ir.Event{
+						Kind:  ir.EventPartEnd,
+						Index: outIdx,
+						Part:  &endPart,
+					},
+				)
+				continue
+			}
+
+			if ev.Part != nil {
+				switch ev.Part.Kind {
+				case ir.PartToolCall:
+					if ev.Part.Call != nil && ev.Part.Call.Tool.Kind != ir.ToolHosted && s.calls != nil {
+						origUpstreamID := ev.Part.Call.CallID
+						if synth, ok := s.callIDs[origIdx]; ok {
+							origUpstreamID = ""
+							ev.Part.Call.CallID = synth
+							delete(s.callIDs, origIdx)
+						} else if ev.Part.Call.CallID == "" {
+							s.callSeq++
+							prefix := clientCallIDPrefix(s.route.Client)
+							ev.Part.Call.CallID = s.runtime.NextID(prefix, fmt.Sprintf("%s%d", prefix, s.callSeq))
+							*losses = append(*losses, ir.Loss{
+								Kind: ir.LossIDRewritten,
+								Path: origPath + ".call_id",
+							})
+						}
+						s.sealedCallIDs[origIdx] = ev.Part.Call.CallID
+						s.sealedUpstreamIDs[origIdx] = origUpstreamID
+						recordCallBinding(s.calls, ev.Part.Call, origUpstreamID, s.route.Dialect)
+					}
+
+				case ir.PartReasoning:
+					if ev.Part.Reasoning != nil {
+						if err := sealReasoningPart(ev.Part.Reasoning, s.route, origPath, losses); err != nil {
+							return nil, err
+						}
+					}
+
+				case ir.PartText:
+					if foreignNonGemini && ev.Part.Token != nil && ev.Part.Token.Data != "" {
+						tok := ev.Part.Token
+						cp := ev.Part.Clone()
+						cp.Token = nil
+						ev.Part = &cp
+						ev.Index = outIdx
+						out = append(out, ev)
+						if !ir.IsCarrierScheme(s.route.Dialect.ReplayScheme) ||
+							s.route.Client == protocol.ProtocolOpenAIChatCompletions {
+							*losses = append(*losses, ir.Loss{
+								Kind: ir.LossReplayTokenDropped,
+								Path: origPath,
+							})
+							continue
+						}
+						synthIdx := s.nextOutIdx
+						s.nextOutIdx++
+						s.outPartToOrig = append(s.outPartToOrig, -1)
+						synthReasoning := ir.Reasoning{
+							Summary: true,
+							Token:   tok,
+						}
+						if err := sealReasoningPart(&synthReasoning, s.route, origPath, losses); err != nil {
+							return nil, err
+						}
+						startSynth := ir.Part{
+							Kind:      ir.PartReasoning,
+							Reasoning: &ir.Reasoning{Summary: true},
+						}
+						endSynth := ir.Part{
+							Kind:      ir.PartReasoning,
+							Reasoning: &synthReasoning,
+						}
+						out = append(out,
+							ir.Event{
+								Kind:  ir.EventPartStart,
+								Index: synthIdx,
+								Part:  &startSynth,
+							},
+							ir.Event{
+								Kind:  ir.EventPartEnd,
+								Index: synthIdx,
+								Part:  &endSynth,
+							},
+						)
+						continue
+					}
+				}
+			}
+
+			ev.Index = outIdx
+			out = append(out, ev)
+
+		default:
+			out = append(out, ev)
+		}
+	}
+	return out, nil
 }
 
 // applyLateToolSignatures refreshes previously recorded CallMemory bindings

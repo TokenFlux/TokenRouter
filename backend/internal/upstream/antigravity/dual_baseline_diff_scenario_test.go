@@ -655,7 +655,13 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 	}
 
 	testkit.GoldenJSON(t, "stage4_dual_baseline_diff.json", report)
-	testkit.AssertDiffLedgerScope(t, stage4DiffLedgerTestdataDir, stage4AntigravityLedgerScope, stage4LedgerEntries)
+	testkit.AssertDiffLedgerScopeDirections(
+		t,
+		stage4DiffLedgerTestdataDir,
+		stage4AntigravityLedgerScope,
+		[]string{testkit.DiffDirRequest},
+		stage4LedgerEntries,
+	)
 }
 
 // newGroupDimAccumulator allocates an empty groupDimAccumulator with initialized maps.

@@ -43,8 +43,8 @@ const (
 	// SchemaDialect constants re-export JSON Schema cleaning dialects enforced
 	// by target upstream tool and structured-output encoders.
 	SchemaJSONSchema  = ir.SchemaJSONSchema  // standard JSON Schema pass-through
-	SchemaGemini      = ir.SchemaGemini      // Google Gemini function schema subset
-	SchemaAntigravity = ir.SchemaAntigravity // Antigravity cleaned uppercase schema subset
+	SchemaGemini      = ir.SchemaGemini      // Google Gemini uppercase schema subset
+	SchemaAntigravity = ir.SchemaAntigravity // Antigravity lowercase seven-key cleaned schema subset with constraint hints
 
 	// Default tool name byte caps and cross-protocol Responses output floors
 	// align converted requests with upstream endpoint validation rules.

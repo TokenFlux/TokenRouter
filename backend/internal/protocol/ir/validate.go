@@ -324,11 +324,17 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 	if p.Kind != PartText && len(p.Annotations) > 0 {
 		return fmt.Errorf("%s: annotations are only allowed on text parts, got %q", path, p.Kind)
 	}
+	if p.Kind != PartText && p.Token != nil {
+		return fmt.Errorf("%s: token is only allowed on text parts, got %q", path, p.Kind)
+	}
 
 	switch p.Kind {
 	case PartText:
 		if p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: text part must not populate non-text union branches", path)
+		}
+		if p.Token != nil && (loc == locSystem || loc == locToolResult || (loc == locMessage && msgRole != RoleAssistant)) {
+			return fmt.Errorf("%s: text part token is only allowed in assistant turns or response output", path)
 		}
 		for i, ann := range p.Annotations {
 			aPath := fmt.Sprintf("%s.annotations[%d]", path, i)
@@ -345,7 +351,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 				return err
 			}
 		}
-		return nil
+		return validateReplayToken(p.Token, path+".token", loc == locStreamStart)
 
 	case PartRefusal:
 		if p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {

@@ -207,7 +207,8 @@ func TestExchangeCursorChatInputStripEffortAndCallMemory(t *testing.T) {
 		}
 		tagUpstreamResponseTokens(resp1, ex1.route.Dialect)
 		var sealLosses []ir.Loss
-		require.NoError(t, sealResponseCarriers(resp1, ex1.route, mem, ex1.runtime, &sealLosses))
+		_, err = sealResponseCarriers(resp1, ex1.route, mem, ex1.runtime, &sealLosses)
+		require.NoError(t, err)
 		synthID := resp1.Parts[0].Call.CallID
 		require.True(t, strings.HasPrefix(synthID, "toolu_"))
 
@@ -870,4 +871,147 @@ func TestExchange_ReencodeUpstreamPreservesOriginalExchangeState(t *testing.T) {
 	require.Contains(t, string(clientJSON), `"type":"custom_tool_call"`)
 	require.Contains(t, string(clientJSON), `"input":"*** End Patch"`)
 	require.Contains(t, string(clientJSON), `trc1:antigravity_claude:`)
+}
+
+// TestExchangeInlineBase64ImageAndSignedNonThoughtTextParity exercises Gemini
+// and Antigravity response, buffer, and stream conversions carrying generated
+// inlineData images and non-thought text thoughtSignatures across Messages,
+// Responses, and Chat clients. Every client route must render base64 images as
+// visible Markdown data URLs, preserve replayable signatures on Messages and
+// Responses, and satisfy Laws S3, S4, S6, and S7.
+func TestExchangeInlineBase64ImageAndSignedNonThoughtTextParity(t *testing.T) {
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	wantMarkdown := "![image](data:image/png;base64," + pngB64 + ")"
+
+	yes := true
+	dialects := []struct {
+		name   string
+		scheme string
+		d      Dialect
+	}{
+		{
+			name:   "antigravity_claude",
+			scheme: ir.SchemeAntigravityClaude,
+			d: Dialect{
+				Name:             "antigravity",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     ir.SchemeAntigravityClaude,
+				ReasoningHistory: HistoryNone,
+				SchemaDialect:    SchemaAntigravity,
+				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true, ForceBudget: true},
+			},
+		},
+		{
+			name:   "antigravity_gemini",
+			scheme: ir.SchemeGemini,
+			d: Dialect{
+				Name:             "antigravity",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     ir.SchemeGemini,
+				ReasoningHistory: HistoryNone,
+				SchemaDialect:    SchemaAntigravity,
+				PlaceholderToken: geminiPlaceholderSignature,
+				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true},
+			},
+		},
+	}
+
+	rawSSE := []byte(
+		"data: {\"responseId\":\"ag_img_sig_1\",\"modelVersion\":\"gemini-3-pro-image\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Rendered icon: \"}]}}]}\n\n" +
+			"data: {\"responseId\":\"ag_img_sig_1\",\"modelVersion\":\"gemini-3-pro-image\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\",\"thoughtSignature\":\"sig_plain_text_42\"}]}}]}\n\n" +
+			"data: {\"responseId\":\"ag_img_sig_1\",\"modelVersion\":\"gemini-3-pro-image\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"" + pngB64 + "\"}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":19,\"totalTokenCount\":31}}\n\n",
+	)
+	bufferedUpstream := []byte(`{
+		"responseId":"ag_img_sig_1",
+		"modelVersion":"gemini-3-pro-image",
+		"candidates":[{
+			"index":0,
+			"content":{"role":"model","parts":[
+				{"text":"Rendered icon: ","thoughtSignature":"sig_plain_text_42"},
+				{"inlineData":{"mimeType":"image/png","data":"` + pngB64 + `"}}
+			]},
+			"finishReason":"STOP"
+		}],
+		"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":19,"totalTokenCount":31}
+	}`)
+
+	clients := []struct {
+		proto protocol.ProtocolID
+		model string
+	}{
+		{proto: protocol.ProtocolAnthropicMessages, model: "claude-sonnet-4-5"},
+		{proto: protocol.ProtocolOpenAIResponses, model: "gpt-5"},
+		{proto: protocol.ProtocolOpenAIChatCompletions, model: "gpt-4o"},
+	}
+
+	for _, dl := range dialects {
+		for _, cl := range clients {
+			t.Run(dl.name+"_"+string(cl.proto), func(t *testing.T) {
+				reqBytes := minimalClientRequest(cl.proto, true)
+				route := Route{
+					Client:   cl.proto,
+					Upstream: protocol.ProtocolGeminiGenerateContent,
+					Dialect:  dl.d,
+				}
+				fixStream := testkit.Fixture{
+					Name:     "inline_image_and_signed_text",
+					Scenario: "inline_image_and_signed_text",
+					Protocol: protocol.ProtocolGeminiGenerateContent,
+					Kind:     testkit.FixtureStream,
+					Data:     rawSSE,
+				}
+				rawFrames, err := fixStream.Frames()
+				require.NoError(t, err)
+
+				exStream, err := NewExchange(reqBytes, Options{
+					Route:       route,
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				st := exStream.Stream()
+				var outFrames []sse.Frame
+				for _, f := range rawFrames {
+					batch, wErr := st.Write(f)
+					require.NoError(t, wErr)
+					outFrames = append(outFrames, batch...)
+				}
+				tail, err := st.Close(nil)
+				require.NoError(t, err)
+				outFrames = append(outFrames, tail...)
+
+				// Verify grammar (S3), semantic flags, and summary presence.
+				require.Empty(t, testkit.ValidateStreamGrammar(cl.proto, outFrames, testkit.GrammarOptions{}))
+				require.True(t, st.Summary().HasContent)
+				require.True(t, st.Summary().HasText)
+				rawClientSSE := string(formatSSEFrames(outFrames))
+				require.Contains(t, rawClientSSE, wantMarkdown)
+				if cl.proto != protocol.ProtocolOpenAIChatCompletions {
+					require.Contains(t, rawClientSSE, "trc1:"+dl.scheme+":")
+				}
+
+				// Verify Law S4 Essence loss accounting.
+				_, srcResp := decodeRawStreamToResponse(t, protocol.ProtocolGeminiGenerateContent, rawSSE)
+				tagUpstreamResponseTokens(srcResp, exStream.route.Dialect)
+				_, dstResp := decodeRawStreamToResponse(t, cl.proto, formatSSEFrames(outFrames))
+				essDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), st.Losses())
+				require.NoError(t, err)
+				require.Empty(t, essDiffs, testkit.FormatJSONDiff(essDiffs))
+
+				// Verify Law S6 Stream, Buffer, and buffered Response parity.
+				fixResp := testkit.Fixture{
+					Name:     "inline_image_and_signed_text",
+					Scenario: "inline_image_and_signed_text",
+					Protocol: protocol.ProtocolGeminiGenerateContent,
+					Kind:     testkit.FixtureResponse,
+					Data:     bufferedUpstream,
+				}
+				spec := routeSpec{slug: dl.name + "_" + string(cl.proto), route: route, clientMdl: cl.model}
+				verifyLawS6StreamBufferResponseParity(t, spec, reqBytes, fixStream, fixResp, outFrames, dstResp)
+				verifyLawS7PrefixTruncations(t, spec, reqBytes, rawFrames)
+			})
+		}
+	}
 }

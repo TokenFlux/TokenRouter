@@ -796,3 +796,90 @@ func TestVerifyEssence_NamespaceCacheAndExtraLosses(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, diffs, FormatJSONDiff(diffs))
 }
+
+// TestVerifyEssenceInlineImageMarkdownAndSignedTextCarrier reproduces response
+// conversions that render model-generated base64 images as Markdown data URLs
+// and preserve non-thought text replay signatures inside trailing reasoning
+// blocks. VerifyEssence must accept matching MIME and SHA-256 base64 digests
+// (including Chat coalesced text) while rejecting tampered payloads or dropped
+// text signatures.
+func TestVerifyEssenceInlineImageMarkdownAndSignedTextCarrier(t *testing.T) {
+	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	rawResp := &ir.Response{
+		Parts: []ir.Part{
+			{
+				Kind:  ir.PartText,
+				Text:  "Chart preview:\n",
+				Token: &ir.ReplayToken{Scheme: ir.SchemeAntigravityClaude, Data: "sig_non_thought_1"},
+			},
+			{
+				Kind: ir.PartMedia,
+				Media: &ir.Media{
+					Type:   ir.MediaImage,
+					MIME:   "image/png",
+					Source: ir.MediaSourceBase64,
+					Data:   pngB64,
+				},
+			},
+		},
+	}
+	srcEss := ir.ResponseEssence(rawResp)
+
+	// 1. Messages/Responses shape: separate text, trailing signed reasoning, and Markdown image text.
+	carrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAntigravityClaude,
+		Data:   "sig_non_thought_1",
+	})
+	require.NoError(t, err)
+	dstMultiPart := ir.ResponseEssence(&ir.Response{
+		Parts: []ir.Part{
+			{Kind: ir.PartText, ID: "msg_0", Text: "Chart preview:\n"},
+			{Kind: ir.PartReasoning, ID: "rs_1", Reasoning: &ir.Reasoning{Summary: true, Token: &ir.ReplayToken{Data: carrier}}},
+			{Kind: ir.PartText, ID: "msg_2", Text: "![image](data:image/png;base64," + pngB64 + ")"},
+		},
+	})
+	multiLosses := []ir.Loss{
+		{Kind: ir.LossIDRewritten, Path: "parts[0].id"},
+		{Kind: ir.LossMediaUnsupported, Path: "parts[1]", Detail: "markdown_data_url"},
+		{Kind: ir.LossIDRewritten, Path: "parts[1].id"},
+	}
+	diffs, err := VerifyEssence(srcEss, dstMultiPart, multiLosses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+
+	// Silent signature drop on dst must fail reconciliation.
+	droppedSigDst := ir.ResponseEssence(&ir.Response{
+		Parts: []ir.Part{
+			{Kind: ir.PartText, ID: "msg_0", Text: "Chart preview:\n"},
+			{Kind: ir.PartText, ID: "msg_2", Text: "![image](data:image/png;base64," + pngB64 + ")"},
+		},
+	})
+	diffsMissingSig, err := VerifyEssence(srcEss, droppedSigDst, multiLosses)
+	require.NoError(t, err)
+	require.NotEmpty(t, diffsMissingSig)
+
+	// Tampered base64 payload or MIME inside Markdown data URL must fail precondition check.
+	tamperedImgDst := ir.ResponseEssence(&ir.Response{
+		Parts: []ir.Part{
+			{Kind: ir.PartText, ID: "msg_0", Text: "Chart preview:\n"},
+			{Kind: ir.PartReasoning, ID: "rs_1", Reasoning: &ir.Reasoning{Summary: true, Token: &ir.ReplayToken{Data: carrier}}},
+			{Kind: ir.PartText, ID: "msg_2", Text: "![image](data:image/png;base64,dGFtcGVyZWQ=)"},
+		},
+	})
+	_, err = VerifyEssence(srcEss, tamperedImgDst, multiLosses)
+	require.Error(t, err)
+
+	// 2. Chat shape: replay_token_dropped on parts[0] + coalesced choices[0].message.content string.
+	dstChat := ir.ResponseEssence(&ir.Response{
+		Parts: []ir.Part{
+			{Kind: ir.PartText, Text: "Chart preview:\n![image](data:image/png;base64," + pngB64 + ")"},
+		},
+	})
+	chatLosses := []ir.Loss{
+		{Kind: ir.LossReplayTokenDropped, Path: "parts[0]"},
+		{Kind: ir.LossMediaUnsupported, Path: "parts[1]", Detail: "markdown_data_url"},
+	}
+	chatDiffs, err := VerifyEssence(srcEss, dstChat, chatLosses)
+	require.NoError(t, err)
+	require.Empty(t, chatDiffs, FormatJSONDiff(chatDiffs))
+}

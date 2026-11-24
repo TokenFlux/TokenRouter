@@ -375,8 +375,9 @@ func decodeContentPart(
 
 // decodeTextOrThoughtPart converts a Gemini text or thought-text wirePart into
 // PartReasoning (when Thought is true) or PartText. Thought parts outside model
-// turns return an error, whereas plain text parts carrying a wire
-// thoughtSignature store that signature inside Part.Extra for lossless replay.
+// turns return an error, assistant plain-text parts store wire thoughtSignature
+// values inside Part.Token, and non-model plain-text parts retain unmodeled
+// thoughtSignature fields inside Part.Extra for lossless same-protocol replay.
 func decodeTextOrThoughtPart(wp wirePart, wireRole string) (ir.Part, bool, error) {
 	txt := *wp.Text
 	if wp.Thought {
@@ -402,9 +403,22 @@ func decodeTextOrThoughtPart(wp wirePart, wireRole string) (ir.Part, bool, error
 		}, false, nil
 	}
 
+	if wireRole == geminiRoleModel {
+		var tok *ir.ReplayToken
+		if wp.ThoughtSignature != "" {
+			tok = &ir.ReplayToken{Data: wp.ThoughtSignature}
+		}
+		return ir.Part{
+			Kind:  ir.PartText,
+			Text:  txt,
+			Token: tok,
+			Extra: toExtra(wp.Unknown),
+		}, false, nil
+	}
+
 	unknown := cloneValueMap(wp.Unknown)
-	// Plain text parts occasionally carry a trailing Gemini thoughtSignature;
-	// store it in Part.Extra so same-protocol round trips restore it verbatim.
+	// Non-model text parts cannot carry assistant ReplayTokens; retain any wire
+	// thoughtSignature inside Part.Extra so same-protocol round trips keep it verbatim.
 	if wp.ThoughtSignature != "" {
 		sigRaw, err := marshalDeterministic(wp.ThoughtSignature)
 		if err != nil {
