@@ -1,18 +1,18 @@
 {
   "version": 1,
   "summary": {
-    "total": 533,
+    "total": 550,
     "by_category": {
       "D1": 1,
       "D10": 7,
       "D11": 22,
-      "D12": 35,
-      "D2": 129,
-      "D3": 270,
+      "D12": 36,
+      "D2": 131,
+      "D3": 281,
       "D5": 5,
       "D6": 42,
       "D7": 13,
-      "D8": 7,
+      "D8": 10,
       "D9": 2
     }
   },
@@ -5616,6 +5616,187 @@
       "direction": "tool_names",
       "fixture": "synthetic/responses/custom_punctuation_and_disappeared_history.json",
       "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"code.exec\" -> \"code_exec\"; history_call[1]: \"code.exec\" -> \"code_exec\")."
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/responses/stage5_allowed_tools_choice_lowering.json",
+      "summary": "Lowers custom, tool_search, and namespaced function selectors inside tool_choice.allowed_tools to standard function references whereas legacy bridge left unlowered client tool kinds in tool_choice.tools[].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D2",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/responses/stage5_custom_punctuation_and_namespaced_custom.json",
+      "summary": "Preserves and lowers custom tools declared inside namespace groups (patcher__apply_patch) whereas legacy FlattenResponsesNamespaces silently dropped non-function namespace children."
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/responses/stage5_custom_punctuation_and_namespaced_custom.json",
+      "summary": "Sanitizes lowered custom tool identifier code.exec to code_exec in tools[] and tool_choice to satisfy ^[a-zA-Z0-9_-]{1,64}$ whereas legacy bridge emitted illegal punctuation.",
+      "reference": "RSP-TOOL-NAME"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D8",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/responses/stage5_custom_punctuation_and_namespaced_custom.json",
+      "summary": "Rewrites lowered historical custom tool call name code.exec -> code_exec upstream while restoring original client names."
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/responses/stage5_empty_namespace_declaration.json",
+      "summary": "Strips empty namespace declarations and lowers their namespace group tool_choice to auto whereas legacy FlattenResponsesNamespaces left unlowered namespace declarations in tools[].",
+      "reference": "RSP-DIALECT-FUNCTION-ONLY"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "request",
+      "fixture": "synthetic/responses/stage5_explicit_reset_history_lowering.json",
+      "summary": "Lowers historical custom_tool_call, custom_tool_call_output, tool_search_call, and tool_search_output items when tools is explicitly reset to [] whereas legacy bridge left them unlowered.",
+      "reference": "RSP-DIALECT-FUNCTION-ONLY"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D2",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "synthetic/responses_stream/stage5_lowered_custom_search_namespace_and_hosted.sse",
+      "summary": "Preserves >53-bit integer precision and unknown item extension fields across streaming and buffered tool restoration whereas legacy typed RestoreEvent and float64 RestoreResponsesClientToolPayload dropped or rounded them."
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D8",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream",
+      "fixture": "synthetic/responses_stream/stage5_sanitized_and_namespaced_custom.sse",
+      "summary": "Restores sanitized custom tool code_exec -> code.exec and scoped custom tool patcher__apply_patch -> patcher/apply_patch across streaming and buffered Responses outputs."
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "synthetic/responses_stream/stage5_lowered_custom_search_namespace_and_hosted.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[3](response.image_generation_call.partial_image): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[5](response.output_item.added): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[6](response.custom_tool_call_input.delta): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[9](response.output_item.added): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D12",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "synthetic/responses_stream/stage5_sanitized_and_namespaced_custom.sse",
+      "summary": "Expands restored scoped custom_tool_call arguments.done into custom_tool_call_input.delta and custom_tool_call_input.done frames whereas legacy missed the scoped custom mapping."
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/max_tokens.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[9](response.incomplete): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[4](response.refusal.delta): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[5](response.refusal.delta): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/stream_error_event.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[8](response.failed): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_custom.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](response.output_item.added): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[3](response.custom_tool_call_input.delta): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false); frame[4](response.custom_tool_call_input.delta): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](response.output_item.added): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=true,Terminal=false)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D3",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "stream_flags",
+      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
+      "summary": "Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [frame[2](response.done): legacy=(Semantic=false,Terminal=false) -> new=(Semantic=false,Terminal=true)].",
+      "reference": "https://platform.openai.com/docs/api-reference/responses"
+    },
+    {
+      "scope": "stage5_responses_tools",
+      "category": "D8",
+      "route": "responses_same_protocol_tools",
+      "client": "openai_responses",
+      "upstream": "openai_responses",
+      "direction": "tool_names",
+      "fixture": "synthetic/responses/stage5_custom_punctuation_and_disappeared_ns.json",
+      "summary": "Sanitizes lowered custom tool identifier to target-legal [a-zA-Z0-9_-] characters while restoring identical client tool names (declared_tool[0]: \"shell.exec\" -> \"shell_exec\"; history_call[c_sh]: \"shell.exec\" -> \"shell_exec\")."
     }
   ]
 }

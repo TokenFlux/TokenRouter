@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -451,7 +452,10 @@ func registerStaticIRToolSlot(known map[string]existingToolSlot, t ir.Tool, maxB
 	}
 }
 
-// expandDiscoveredCandidates converts one wireDiscoveredTool into candidate IR tools.
+// expandDiscoveredCandidates converts one wireDiscoveredTool into candidate IR
+// tools and admission keys within maxBytes while cloning unknown JSON extension
+// members onto promoted declarations. Empty names or unrecognized tool types
+// return nil without failing discovery scanning.
 func expandDiscoveredCandidates(dt wireDiscoveredTool, maxBytes int) []discoveredToolCandidate {
 	typ := strings.TrimSpace(dt.Type)
 	name := strings.TrimSpace(dt.Name)
@@ -467,6 +471,7 @@ func expandDiscoveredCandidates(dt wireDiscoveredTool, maxBytes int) []discovere
 			InputSchema:  jsontext.Value(bytes.Clone(dt.Parameters)),
 			Strict:       cloneBoolPtrLocal(dt.Strict),
 			DeferLoading: cloneBoolPtrLocal(dt.DeferLoading),
+			Extra:        cloneDiscoveredUnknownExtra(dt.Unknown),
 		}
 		return []discoveredToolCandidate{{
 			key:     name,
@@ -486,6 +491,7 @@ func expandDiscoveredCandidates(dt wireDiscoveredTool, maxBytes int) []discovere
 			Description:  dt.Description,
 			Format:       jsontext.Value(bytes.Clone(dt.Format)),
 			DeferLoading: cloneBoolPtrLocal(dt.DeferLoading),
+			Extra:        cloneDiscoveredUnknownExtra(dt.Unknown),
 		}
 		return []discoveredToolCandidate{{
 			key:     name,
@@ -505,35 +511,71 @@ func expandDiscoveredCandidates(dt wireDiscoveredTool, maxBytes int) []discovere
 		}
 		var out []discoveredToolCandidate
 		for _, ch := range children {
-			if strings.TrimSpace(ch.Type) != "function" {
-				continue
-			}
+			cType := strings.TrimSpace(ch.Type)
 			cName := strings.TrimSpace(ch.Name)
 			if cName == "" {
 				continue
 			}
 			flat := flattenNamespaceToolName(name, cName, maxBytes)
-			t := ir.Tool{
-				Kind:         ir.ToolFunction,
-				Namespace:    name,
-				Name:         cName,
-				Description:  ch.Description,
-				InputSchema:  jsontext.Value(bytes.Clone(ch.Parameters)),
-				Strict:       cloneBoolPtrLocal(ch.Strict),
-				DeferLoading: cloneBoolPtrLocal(ch.DeferLoading),
+			switch cType {
+			case "function":
+				t := ir.Tool{
+					Kind:         ir.ToolFunction,
+					Namespace:    name,
+					Name:         cName,
+					Description:  ch.Description,
+					InputSchema:  jsontext.Value(bytes.Clone(ch.Parameters)),
+					Strict:       cloneBoolPtrLocal(ch.Strict),
+					DeferLoading: cloneBoolPtrLocal(ch.DeferLoading),
+					Extra:        cloneDiscoveredUnknownExtra(ch.Unknown),
+				}
+				out = append(out, discoveredToolCandidate{
+					key:     flat,
+					kind:    "namespace",
+					ns:      name,
+					name:    cName,
+					encoded: fingerprintIRToolShape(ir.ToolFunction, cName, ch.Description, ch.Parameters, ch.Strict),
+					tool:    t,
+				})
+			case "custom":
+				t := ir.Tool{
+					Kind:         ir.ToolCustom,
+					Namespace:    name,
+					Name:         cName,
+					Description:  ch.Description,
+					Format:       jsontext.Value(bytes.Clone(ch.Format)),
+					DeferLoading: cloneBoolPtrLocal(ch.DeferLoading),
+					Extra:        cloneDiscoveredUnknownExtra(ch.Unknown),
+				}
+				out = append(out, discoveredToolCandidate{
+					key:     flat,
+					kind:    "custom",
+					ns:      name,
+					name:    cName,
+					encoded: fingerprintIRToolShape(ir.ToolFunction, cName, ch.Description, jsontext.Value(customToolInputSchema), nil),
+					tool:    t,
+				})
 			}
-			out = append(out, discoveredToolCandidate{
-				key:     flat,
-				kind:    "namespace",
-				ns:      name,
-				name:    cName,
-				encoded: fingerprintIRToolShape(ir.ToolFunction, cName, ch.Description, ch.Parameters, ch.Strict),
-				tool:    t,
-			})
 		}
 		return out
 	}
 	return nil
+}
+
+// cloneDiscoveredUnknownExtra copies non-empty unknown JSON fields from a
+// discovered Responses tool declaration into a detached ir.Extra value.
+func cloneDiscoveredUnknownExtra(unknown map[string]jsontext.Value) ir.Extra {
+	if len(unknown) == 0 {
+		return ir.Extra{}
+	}
+	copied := make(map[string]jsontext.Value, len(unknown))
+	for k, v := range unknown {
+		copied[k] = jsontext.Value(bytes.Clone(v))
+	}
+	return ir.Extra{
+		Origin:  protocol.ProtocolOpenAIResponses,
+		Members: copied,
+	}
 }
 
 // admitDiscoveredSlot checks cand against known static and previously admitted
@@ -585,9 +627,10 @@ func fingerprintIRToolShape(kind ir.ToolKind, name, desc string, schema jsontext
 //
 // Scoped declarations skip flattening when needNamespace is false, whereas
 // distinct client tools or built-in tool_search proxies that map onto the same
-// upstream identifier return a collision error. Inherited discovered function
-// bindings from inherited carry forward only when the same function remains
-// declared without conflicting with an active namespace tool.
+// upstream identifier return a collision error. Inherited namespace group names,
+// default-scope function entries, and discovered function bindings from
+// inherited carry forward across omitted-tools WS turns unless they conflict
+// with an active namespace declaration.
 func buildIRToolIdentityMap(
 	req *ir.Request,
 	maxBytes int,
@@ -713,9 +756,10 @@ func buildIRToolIdentityMap(
 	}
 
 	if inherited != nil {
+		maps.Copy(tm.DeclaredNamespaces, inherited.DeclaredNamespaces)
 		for upstream, ident := range inherited.NamespaceTools {
 			if inherited.FunctionTools[upstream] && tm.FunctionTools[upstream] &&
-				ident.Namespace == ident.Name && ident.Name == upstream {
+				ident.Name == upstream && (ident.Namespace == ident.Name || ident.Namespace == "") {
 				if cur, exists := tm.CallNames[ident]; exists && cur != upstream {
 					return nil, fmt.Errorf("inherited discovered function %q conflicts with current namespace tool", upstream)
 				}
@@ -1038,6 +1082,12 @@ func allocateIRHistoryNames(
 			}
 			if part.Call.Tool.Kind == ir.ToolCustom && part.Call.Tool.Name != "" {
 				reserved[part.Call.Tool.Name] = true
+				targetName := part.Call.Tool.Name
+				if needNamespace && part.Call.Tool.Namespace != "" {
+					targetName = flattenNamespaceToolName(part.Call.Tool.Namespace, targetName, maxBytes)
+				}
+				sanitized, _ := sanitizeTargetToolName(targetName, maxBytes, alphaStart)
+				reserved[sanitized] = true
 				continue
 			}
 			if part.Call.Tool.Kind != ir.ToolFunction || part.Call.Tool.Namespace == "" {

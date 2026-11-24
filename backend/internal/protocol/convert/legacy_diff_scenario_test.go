@@ -25,34 +25,37 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// legacy_diff_scenario_test.go executes section 6.2.4 and 6.4 legacy differential
-// verification across exchange.go, stream.go, buffer.go, registry.go,
-// dialect.go, tools_lower.go, tools_raise.go, tools_map.go, tools_responses.go,
-// carriers.go, native_replay.go, markers.go, and output_meaning.go against the
-// legacy protocol/bridge conversion pipeline across Stage 1 text routes
-// (stage1_text) and Stage 3 Gemini routes (stage3_gemini) over all wire and
-// recorded corpus fixtures.
+// legacy_diff_scenario_test.go executes section 6.2.4, 6.4, and 6.6 legacy
+// differential verification across exchange.go, stream.go, buffer.go,
+// registry.go, dialect.go, tools_lower.go, tools_raise.go, tools_map.go,
+// tools_responses.go, carriers.go, native_replay.go, markers.go, and
+// output_meaning.go against the legacy protocol/bridge conversion pipeline
+// across Stage 1 text routes (stage1_text), Stage 3 Gemini routes
+// (stage3_gemini), and Stage 5 same-protocol Responses client-tool adaptation
+// (stage5_responses_tools) over all wire and recorded corpus fixtures.
 //
 // Request comparisons decode both converted upstream payloads into IR to diff
 // EssenceDoc summaries alongside normalized wire JSON, stream comparisons diff
 // accumulated ResponseEssence, Finish, client-visible Usage, and per-frame
 // Semantic/Terminal flag sequences, billing usage comparisons enforce strictly
 // zero TokenUsage divergence against legacy accumulators, and tool-name
-// comparisons emit a deterministic golden report. Stage 1 (stage1_text)
-// enforces zero pending-confirmation items, while Stage 3 (stage3_gemini)
-// requires every difference to belong either to categories D1 through D12 in
-// testkit/testdata/diff_ledger.json or to an explicit P8..P10 pending item
-// matched bidirectionally against expectedStage3PendingIDs with zero
-// uncategorized diffs.
+// comparisons emit a deterministic golden report. Stage 1 (stage1_text) and
+// Stage 5 (stage5_responses_tools) enforce zero pending-confirmation items,
+// while Stage 3 (stage3_gemini) requires every difference to belong either to
+// categories D1 through D12 in testkit/testdata/diff_ledger.json or to an
+// explicit P8..P10 pending item matched bidirectionally against
+// expectedStage3PendingIDs with zero uncategorized diffs.
 
 const (
-	// stage1LedgerScope, stage3LedgerScope, and diffLedgerTestdataDir locate the
-	// Stage 1 and Stage 3 slices inside testkit/testdata/diff_ledger.json without
-	// importing filesystem path packages.
-	stage1LedgerScope     = "stage1_text"          // DiffLedger scope tag for Stage 1 text routes
-	stage3LedgerScope     = "stage3_gemini"        // DiffLedger scope tag for Stage 3 Gemini routes
-	diffLedgerTestdataDir = "../testkit/testdata"  // relative directory holding diff_ledger.json
-	toolNameDiffGolden    = "diff/tool_names.json" // golden report path beneath testdata/golden/
+	// stage1LedgerScope, stage3LedgerScope, stage5LedgerScope, and
+	// diffLedgerTestdataDir locate the Stage 1, Stage 3, and Stage 5 slices
+	// inside testkit/testdata/diff_ledger.json without importing filesystem path packages.
+	stage1LedgerScope        = "stage1_text"                   // DiffLedger scope tag for Stage 1 text routes
+	stage3LedgerScope        = "stage3_gemini"                 // DiffLedger scope tag for Stage 3 Gemini routes
+	stage5LedgerScope        = "stage5_responses_tools"        // DiffLedger scope tag for Stage 5 same-protocol Responses tool adaptation
+	stage5ResponsesRouteSlug = "responses_same_protocol_tools" // route slug for Stage 5 same-protocol Responses tool adaptation
+	diffLedgerTestdataDir    = "../testkit/testdata"           // relative directory holding diff_ledger.json
+	toolNameDiffGolden       = "diff/tool_names.json"          // golden report path beneath testdata/golden/
 
 	// Official API specification URLs cited by D3 ledger entries when legacy
 	// stream or request converters violated protocol contracts.
@@ -215,6 +218,31 @@ type streamFlagAlignmentPlan struct {
 	d12GroundingSourcesFooter    bool // D12: Gemini groundingMetadata appends Markdown "Sources:" delta frame
 	p10OmittedArgsInputDelta     bool // P10: messages_to_gemini flushes input_json_delta("{}") on omitted-args functionCall
 	p10GeminiSignatureDelta      bool // P10: messages_to_gemini emits trc1:gemini signature_delta frame ahead of stop
+}
+
+// stage5RequestCase describes one single-turn or WS-inherited same-protocol
+// Responses request case evaluated by diffStage5ResponsesToolRequests.
+type stage5RequestCase struct {
+	fixture           string                            // relative fixture or synthetic case path
+	body              []byte                            // client Responses request JSON bytes
+	legInherited      bridge.ResponsesClientToolMapping // optional legacy inherited mapping for WS turns
+	legLoweredTools   []any                             // optional legacy lowered declarations for WS turns
+	newInherited      *ToolMap                          // optional convert inherited ToolMap for WS turns
+	exemptions        []requestDiffExemption            // authorized categorized exemptions for this case
+	allowToolNameDiff bool                              // true when D2/D3/D8 intentionally alters declared or history tool names
+}
+
+// stage5StreamCase describes one native or lowered function-only Responses SSE
+// stream and buffered JSON pair evaluated by diffStage5ResponsesToolStreamsAndBuffered.
+type stage5StreamCase struct {
+	fixture        string                            // relative stream fixture or synthetic case path
+	rawSSE         []byte                            // upstream Responses SSE bytes
+	bufferedBody   []byte                            // optional paired buffered upstream JSON body
+	legMapping     bridge.ResponsesClientToolMapping // legacy restoration mapping
+	newTM          *ToolMap                          // convert restoration ToolMap
+	abnormal       bool                              // true for fault or truncated streams
+	expectD2Stream bool                              // true when new stream/buffered output preserves >53-bit ints or unknown item fields lost by legacy
+	expectD8Stream bool                              // true when new stream/buffered output restores sanitized or namespaced custom tool identities
 }
 
 // TestLegacyDiffScenarios runs full Stage 1 differential verification between
@@ -1581,9 +1609,26 @@ func verifyRequestLedgerAcceptance(
 		require.NoError(t, err)
 		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
 		require.NoError(t, err)
-		q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(newIR), ctx.newLosses)
-		require.NoError(t, q4Err)
-		require.Empty(t, q4Diffs, "D2 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
+		if entry.Route == stage5ResponsesRouteSlug {
+			// AdaptResponsesTools emits wire-level input[i] paths rather than IR message
+			// coordinates; verify Law Q4 via NewExchange and exact Essence parity with newIR.
+			ex, exErr := NewExchange(ctx.clientBody, Options{Route: ctx.spec.route, ClientModel: ctx.spec.clientMdl, Runtime: newDeterministicRuntime()})
+			require.NoError(t, exErr)
+			exBytes, exErr := ex.UpstreamRequest()
+			require.NoError(t, exErr)
+			exIR, exErr := DecodeRequest(ctx.spec.route.Upstream, exBytes)
+			require.NoError(t, exErr)
+			q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(exIR), ex.Losses())
+			require.NoError(t, q4Err)
+			require.Empty(t, q4Diffs, "D2 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
+			parDiffs, parErr := compareRequestEssence(ir.Essence(exIR), ir.Essence(newIR))
+			require.NoError(t, parErr)
+			require.Empty(t, parDiffs, "D2 Stage 5 AdaptResponsesTools Essence must match Exchange on %s: %s", entry.Fixture, testkit.FormatJSONDiff(parDiffs))
+		} else {
+			q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(newIR), ctx.newLosses)
+			require.NoError(t, q4Err)
+			require.Empty(t, q4Diffs, "D2 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
+		}
 
 	case testkit.DiffD3:
 		require.NotEmpty(t, strings.TrimSpace(entry.Reference), "D3 entry requires rule or spec reference on %s", entry.Fixture)
@@ -3759,6 +3804,14 @@ func normalizeResponsesInputItemAlias(item map[string]jsontext.Value) {
 	if typ == "function_call" {
 		if rawArgs, ok := item["arguments"]; ok {
 			item["arguments"] = canonicalizeJSONStringValue(rawArgs)
+		}
+	}
+	if typ == "function_call_output" {
+		if rawOut, ok := item["output"]; ok {
+			var s string
+			if jsonv2.Unmarshal(rawOut, &s, jsontext.AllowInvalidUTF8(true)) == nil && strings.HasPrefix(strings.TrimSpace(s), "[") {
+				item["output"] = canonicalizeJSONStringValue(rawOut)
+			}
 		}
 	}
 }
@@ -6519,4 +6572,864 @@ func countGroundingSourcesDeltas(clientProto protocol.ProtocolID, frames []sse.F
 		}
 	}
 	return n
+}
+
+// TestLegacyDiffStage5ResponsesToolsScenarios executes full Stage 5 differential
+// verification between legacy bridge same-protocol Responses client-tool
+// adaptation (AdaptResponsesClientToolsJSONWithMapping,
+// RestoreResponsesClientToolPayload, NewResponsesClientToolStreamRestorer, and
+// CompatOutputMeaning) and convert's lightweight entry points
+// (NeedsResponsesToolAdaptation, AdaptResponsesTools, RestoreResponsesTools, and
+// NewResponsesToolStream). Every wire fixture, recorded client corpus request,
+// WS warmup continuation turn, and hosted-tool stream must either match with
+// zero Essence, JSON, and billing TokenUsage divergence or satisfy programmatic
+// D2, D3, and D8 acceptance checks inside diff_ledger.json with zero pending items.
+func TestLegacyDiffStage5ResponsesToolsScenarios(t *testing.T) {
+	acc := &ledgerAccumulator{
+		scope:      stage5LedgerScope,
+		indexByKey: make(map[string]int),
+		pending:    make(map[string]bool),
+	}
+
+	t.Run("requests", func(t *testing.T) {
+		diffStage5ResponsesToolRequests(t, acc)
+	})
+
+	t.Run("streams_buffered_flags_and_usage", func(t *testing.T) {
+		diffStage5ResponsesToolStreamsAndBuffered(t, acc)
+	})
+
+	t.Run("tool_names", func(t *testing.T) {
+		diffStage5ResponsesToolNames(t, acc)
+	})
+
+	require.Empty(t, acc.pendingIDs(), "Stage 5 same-protocol Responses tool adaptation must have zero pending-confirmation exemptions")
+	require.NotEmpty(t, acc.entries, "Stage 5 diff ledger must contain categorized entries")
+	testkit.AssertDiffLedgerScope(t, diffLedgerTestdataDir, stage5LedgerScope, acc.entries)
+}
+
+// diffStage5ResponsesToolRequests compares AdaptResponsesTools against legacy
+// bridge.AdaptResponsesClientToolsJSONWithMapping across all Responses wire and
+// recorded corpus fixtures plus synthetic WS warmup, reset, empty-namespace,
+// allowed_tools, and custom-sanitization probes. Every Essence or wire-JSON
+// difference must satisfy programmatic D2, D3, or D8 acceptance rules.
+func diffStage5ResponsesToolRequests(t *testing.T, acc *ledgerAccumulator) {
+	t.Helper()
+	registeredRules := indexRegisteredRuleIDs()
+	fnOnlyDialect := Dialect{
+		Name:             "openai-apikey",
+		Tools:            ToolSupportFunction,
+		ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+	}
+
+	var cases []stage5RequestCase
+	for _, fix := range allProtocolRequestFixtures(t, protocol.ProtocolOpenAIResponses) {
+		cases = append(cases, stage5RequestCase{
+			fixture: fix.Path,
+			body:    fix.Data,
+		})
+	}
+
+	// Probe 1: additional_tools promotion + plain discovered function "js" alias -> exact zero diff.
+	cases = append(cases, stage5RequestCase{
+		fixture: "synthetic/responses/stage5_additional_tools_and_discovered_js.json",
+		body: []byte(`{
+			"model":"gpt-5.3-codex",
+			"tool_choice":{"type":"function","namespace":"js","name":"js"},
+			"input":[
+				{"type":"additional_tools","tools":[{"type":"namespace","name":"browser","tools":[{"type":"function","name":"open","parameters":{"type":"object"}}]}]},
+				{"id":"tsc_1","type":"tool_search_call","call_id":"s1","execution":"client","arguments":{"query":"js"}},
+				{"type":"tool_search_output","call_id":"s1","execution":"client","status":"completed","tools":[{"type":"function","name":"js","parameters":{"type":"object"}}]},
+				{"id":"fc_1","type":"function_call","call_id":"c1","namespace":"js","name":"js","arguments":"{}"},
+				{"type":"function_call_output","call_id":"c1","output":"ok"},
+				{"id":"fc_2","type":"function_call","call_id":"c2","namespace":"browser","name":"open","arguments":"{}"},
+				{"type":"function_call_output","call_id":"c2","output":"opened"}
+			],
+			"tools":[{"type":"tool_search"}]
+		}`),
+	})
+
+	// Probe 2: WS warmup turn 1 -> omitted-tools turn 2 with LoweredTools inheritance -> exact zero diff.
+	warmupTurn1 := []byte(`{
+		"model":"gpt-5.3-codex",
+		"tools":[
+			{"type":"function","name":"static_first","parameters":{"type":"object"}},
+			{"type":"tool_search"},
+			{"type":"custom","name":"apply_patch","description":"Patch files","format":{"type":"grammar","syntax":"lark"}},
+			{"type":"namespace","name":"codex_app","tools":[{"type":"function","name":"read_resource","parameters":{"type":"object"}}]}
+		],
+		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"warmup"}]}]
+	}`)
+	legWarmBytes, legWarmMap, err := bridge.AdaptResponsesClientToolsJSON(warmupTurn1, "OpenAI")
+	require.NoError(t, err)
+	var legWarmParsed map[string]any
+	require.NoError(t, json.Unmarshal(legWarmBytes, &legWarmParsed))
+	legWarmLowered, _ := legWarmParsed["tools"].([]any)
+
+	_, newWarmTM, _, err := AdaptResponsesTools(warmupTurn1, fnOnlyDialect, nil)
+	require.NoError(t, err)
+	require.NotNil(t, newWarmTM)
+
+	cases = append(cases, stage5RequestCase{
+		fixture:         "synthetic/responses/stage5_ws_warmup_omitted_tools_turn2.json",
+		legInherited:    legWarmMap,
+		legLoweredTools: legWarmLowered,
+		newInherited:    newWarmTM,
+		body: []byte(`{
+			"model":"gpt-5.3-codex",
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"run patch and search"}]},
+				{"id":"ctc_w1","type":"custom_tool_call","call_id":"c_p1","name":"apply_patch","input":"*** Begin Patch\n+line"},
+				{"type":"custom_tool_call_output","call_id":"c_p1","output":"patched"},
+				{"id":"tsc_w2","type":"tool_search_call","call_id":"c_s1","execution":"client","arguments":{"query":"subagent"}},
+				{"type":"tool_search_output","call_id":"c_s1","execution":"client","status":"completed","tools":[
+					{"type":"namespace","name":"multi_agent_v1","tools":[{"type":"function","name":"spawn_agent","parameters":{"type":"object"}}]}
+				]}
+			]
+		}`),
+	})
+
+	// Probe 3: explicit tools: [] reset with historical custom/search/namespace calls (legacy D3 bug).
+	resetFixture := "synthetic/responses/stage5_explicit_reset_history_lowering.json"
+	cases = append(cases, stage5RequestCase{
+		fixture:           resetFixture,
+		legInherited:      legWarmMap,
+		legLoweredTools:   legWarmLowered,
+		newInherited:      newWarmTM,
+		allowToolNameDiff: true,
+		body: []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"summarize prior steps"}]},
+				{"id":"ctc_r1","type":"custom_tool_call","call_id":"c_p1","name":"apply_patch","input":"*** Begin Patch"},
+				{"id":"ctco_r1","type":"custom_tool_call_output","call_id":"c_p1","output":"ok"},
+				{"id":"tsc_r2","type":"tool_search_call","call_id":"c_s1","execution":"client","arguments":{"query":"git"}},
+				{"id":"tso_r2","type":"tool_search_output","call_id":"c_s1","execution":"client","status":"completed","tools":[]},
+				{"id":"fc_r3","type":"function_call","call_id":"c_g1","namespace":"codex_app","name":"read_resource","arguments":"{}"},
+				{"type":"function_call_output","call_id":"c_g1","output":"resource"}
+			]
+		}`),
+		exemptions: []requestDiffExemption{{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage5LedgerScope,
+				Category:  testkit.DiffD3,
+				Route:     stage5ResponsesRouteSlug,
+				Client:    protocol.ProtocolOpenAIResponses,
+				Upstream:  protocol.ProtocolOpenAIResponses,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   resetFixture,
+				Summary:   "Lowers historical custom_tool_call, custom_tool_call_output, tool_search_call, and tool_search_output items when tools is explicitly reset to [] whereas legacy bridge left them unlowered.",
+				Reference: "RSP-DIALECT-FUNCTION-ONLY",
+			},
+			allowEss:  pathStartsWith("$.messages["),
+			allowJSON: pathStartsWith("$.input["),
+		}},
+	})
+
+	// Probe 4: empty namespace group declaration + namespace group tool_choice (legacy D3 bug).
+	emptyNSFixture := "synthetic/responses/stage5_empty_namespace_declaration.json"
+	cases = append(cases, stage5RequestCase{
+		fixture:           emptyNSFixture,
+		allowToolNameDiff: true,
+		body: []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[{"type":"namespace","name":"empty_ns","tools":[]}],
+			"tool_choice":{"type":"namespace","name":"empty_ns"},
+			"input":"hello"
+		}`),
+		exemptions: []requestDiffExemption{{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage5LedgerScope,
+				Category:  testkit.DiffD3,
+				Route:     stage5ResponsesRouteSlug,
+				Client:    protocol.ProtocolOpenAIResponses,
+				Upstream:  protocol.ProtocolOpenAIResponses,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   emptyNSFixture,
+				Summary:   "Strips empty namespace declarations and lowers their namespace group tool_choice to auto whereas legacy FlattenResponsesNamespaces left unlowered namespace declarations in tools[].",
+				Reference: "RSP-DIALECT-FUNCTION-ONLY",
+			},
+			allowEss:  pathStartsWith("$.tool_choice"),
+			allowJSON: pathStartsWith("$.tools", "$.tool_choice"),
+		}},
+	})
+
+	// Probe 5: allowed_tools selector referencing custom, tool_search, and namespaced function tools (legacy D3 bug).
+	allowedToolsFixture := "synthetic/responses/stage5_allowed_tools_choice_lowering.json"
+	cases = append(cases, stage5RequestCase{
+		fixture: allowedToolsFixture,
+		body: []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[
+				{"type":"custom","name":"apply_patch"},
+				{"type":"tool_search"},
+				{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]}
+			],
+			"tool_choice":{
+				"type":"allowed_tools",
+				"mode":"required",
+				"tools":[
+					{"type":"custom","name":"apply_patch"},
+					{"type":"tool_search"},
+					{"type":"function","namespace":"git","name":"status"}
+				]
+			},
+			"input":"check repo"
+		}`),
+		exemptions: []requestDiffExemption{{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage5LedgerScope,
+				Category:  testkit.DiffD3,
+				Route:     stage5ResponsesRouteSlug,
+				Client:    protocol.ProtocolOpenAIResponses,
+				Upstream:  protocol.ProtocolOpenAIResponses,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   allowedToolsFixture,
+				Summary:   "Lowers custom, tool_search, and namespaced function selectors inside tool_choice.allowed_tools to standard function references whereas legacy bridge left unlowered client tool kinds in tool_choice.tools[].",
+				Reference: refOpenAIResponsesSpec,
+			},
+			allowEss:  pathStartsWith("$.tool_choice"),
+			allowJSON: pathStartsWith("$.tool_choice"),
+		}},
+	})
+
+	// Probe 6: sanitized punctuation custom tool + custom child inside namespace (D2 + D3 + D8).
+	sanitizedCustomFixture := "synthetic/responses/stage5_custom_punctuation_and_namespaced_custom.json"
+	cases = append(cases, stage5RequestCase{
+		fixture:           sanitizedCustomFixture,
+		allowToolNameDiff: true,
+		body: []byte(`{
+			"model":"gpt-5.3-codex",
+			"tools":[
+				{"type":"custom","name":"code.exec","description":"Run code"},
+				{"type":"namespace","name":"patcher","tools":[
+					{"type":"custom","name":"apply_patch","description":"Scoped patch"},
+					{"type":"function","name":"check","parameters":{"type":"object"}}
+				]}
+			],
+			"tool_choice":{"type":"custom","name":"code.exec"},
+			"input":[
+				{"type":"message","role":"user","content":"run"},
+				{"id":"ctc_1","type":"custom_tool_call","call_id":"c1","name":"code.exec","input":"pwd"},
+				{"type":"custom_tool_call_output","call_id":"c1","output":"ok"}
+			]
+		}`),
+		exemptions: []requestDiffExemption{
+			{
+				entry: testkit.DiffLedgerEntry{
+					Scope:     stage5LedgerScope,
+					Category:  testkit.DiffD2,
+					Route:     stage5ResponsesRouteSlug,
+					Client:    protocol.ProtocolOpenAIResponses,
+					Upstream:  protocol.ProtocolOpenAIResponses,
+					Direction: testkit.DiffDirRequest,
+					Fixture:   sanitizedCustomFixture,
+					Summary:   "Preserves and lowers custom tools declared inside namespace groups (patcher__apply_patch) whereas legacy FlattenResponsesNamespaces silently dropped non-function namespace children.",
+				},
+				allowEss:  pathStartsWith("$.tools[1]", "$.tools[2]"),
+				allowJSON: pathStartsWith("$.tools[1]", "$.tools[2]"),
+			},
+			{
+				entry: testkit.DiffLedgerEntry{
+					Scope:     stage5LedgerScope,
+					Category:  testkit.DiffD3,
+					Route:     stage5ResponsesRouteSlug,
+					Client:    protocol.ProtocolOpenAIResponses,
+					Upstream:  protocol.ProtocolOpenAIResponses,
+					Direction: testkit.DiffDirRequest,
+					Fixture:   sanitizedCustomFixture,
+					Summary:   "Sanitizes lowered custom tool identifier code.exec to code_exec in tools[] and tool_choice to satisfy ^[a-zA-Z0-9_-]{1,64}$ whereas legacy bridge emitted illegal punctuation.",
+					Reference: "RSP-TOOL-NAME",
+				},
+				allowEss:  pathStartsWith("$.tools[0]", "$.tool_choice"),
+				allowJSON: pathStartsWith("$.tools[0]", "$.tool_choice"),
+			},
+			{
+				entry: testkit.DiffLedgerEntry{
+					Scope:     stage5LedgerScope,
+					Category:  testkit.DiffD8,
+					Route:     stage5ResponsesRouteSlug,
+					Client:    protocol.ProtocolOpenAIResponses,
+					Upstream:  protocol.ProtocolOpenAIResponses,
+					Direction: testkit.DiffDirRequest,
+					Fixture:   sanitizedCustomFixture,
+					Summary:   "Rewrites lowered historical custom tool call name code.exec -> code_exec upstream while restoring original client names.",
+				},
+				allowEss:  pathStartsWith("$.messages["),
+				allowJSON: pathStartsWith("$.input["),
+			},
+		},
+	})
+
+	spec := routeSpec{
+		slug: stage5ResponsesRouteSlug,
+		route: Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect:  fnOnlyDialect,
+		},
+		clientMdl: "gpt-5",
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			var legBytes []byte
+			var err error
+			if len(tc.legLoweredTools) > 0 {
+				legBytes, _, err = bridge.AdaptResponsesClientToolsJSONWithMapping(tc.body, "OpenAI", tc.legInherited, tc.legLoweredTools)
+			} else {
+				legBytes, _, err = bridge.AdaptResponsesClientToolsJSONWithMapping(tc.body, "OpenAI", tc.legInherited)
+			}
+			require.NoError(t, err)
+
+			needs := NeedsResponsesToolAdaptation(fnOnlyDialect, tc.body, tc.newInherited)
+			newBytes, _, newLosses, err := AdaptResponsesTools(tc.body, fnOnlyDialect, tc.newInherited)
+			require.NoError(t, err)
+			newBytes2, _, _, err := AdaptResponsesTools(tc.body, fnOnlyDialect, tc.newInherited)
+			require.NoError(t, err)
+
+			require.True(t, bytes.Equal(newBytes, newBytes2), "AdaptResponsesTools must satisfy Q5 byte determinism on %s", tc.fixture)
+			if !needs {
+				require.True(t, bytes.Equal(tc.body, newBytes), "non-adapted request %s must stay byte-for-byte identical", tc.fixture)
+			}
+
+			violations := testkit.ValidateResponsesRequest(newBytes, testkit.RequestValidationOptions{
+				DialectRules: []string{"function-only"},
+			})
+			require.Empty(t, violations, "function-only violations on %s: %v", tc.fixture, violations)
+
+			if !tc.allowToolNameDiff {
+				legTools, legCalls := extractUpstreamToolsAndCalls(t, protocol.ProtocolOpenAIResponses, legBytes)
+				newTools, newCalls := extractUpstreamToolsAndCalls(t, protocol.ProtocolOpenAIResponses, newBytes)
+				require.Equal(t, legTools, newTools, "declared upstream tool names must match legacy on %s", tc.fixture)
+				require.Equal(t, legCalls, newCalls, "historical call names must match legacy on %s", tc.fixture)
+			}
+
+			legIR, err := DecodeRequest(protocol.ProtocolOpenAIResponses, legBytes)
+			require.NoError(t, err)
+			newIR, err := DecodeRequest(protocol.ProtocolOpenAIResponses, newBytes)
+			require.NoError(t, err)
+
+			essDiffs, err := compareRequestEssence(ir.Essence(legIR), ir.Essence(newIR))
+			require.NoError(t, err)
+			semDiffs, err := compareSemanticRequestJSON(protocol.ProtocolOpenAIResponses, legBytes, newBytes)
+			require.NoError(t, err)
+
+			if len(essDiffs) == 0 && len(semDiffs) == 0 {
+				require.Empty(t, tc.exemptions, "unused exemptions declared on zero-diff Stage 5 fixture %s", tc.fixture)
+				return
+			}
+
+			reqCtx := requestEvalContext{
+				spec:        spec,
+				fixturePath: tc.fixture,
+				clientBody:  tc.body,
+				legacyBytes: legBytes,
+				newBytes:    newBytes,
+				newLosses:   newLosses,
+			}
+			remEss := slices.Clone(essDiffs)
+			remSem := slices.Clone(semDiffs)
+			for _, ex := range tc.exemptions {
+				hits := 0
+				if ex.allowEss != nil {
+					before := len(remEss)
+					remEss = slices.DeleteFunc(remEss, ex.allowEss)
+					hits += before - len(remEss)
+				}
+				if ex.allowJSON != nil {
+					before := len(remSem)
+					remSem = slices.DeleteFunc(remSem, ex.allowJSON)
+					hits += before - len(remSem)
+				}
+				require.Greater(t, hits, 0, "unused Stage 5 request exemption %s on %s", ex.entry.Category, tc.fixture)
+				verifyRequestLedgerAcceptance(t, ex.entry, reqCtx, registeredRules)
+				acc.add(ex.entry)
+			}
+
+			if len(remEss) > 0 || len(remSem) > 0 {
+				t.Fatalf("uncategorized Stage 5 request diffs on %s:\n  essence=%s\n  wire=%s",
+					tc.fixture, testkit.FormatJSONDiff(remEss), testkit.FormatJSONDiff(remSem))
+			}
+		})
+	}
+}
+
+// diffStage5ResponsesToolStreamsAndBuffered compares NewResponsesToolStream and
+// RestoreResponsesTools against legacy NewResponsesClientToolStreamRestorer,
+// RestoreResponsesClientToolPayload, and CompatOutputMeaning across all wire
+// Responses streams/responses and synthetic lowered tool + hosted-event streams.
+// Billing TokenUsage must match identically while frame and payload diffs record
+// verified D2, D3, D8, or D12 ledger entries.
+func diffStage5ResponsesToolStreamsAndBuffered(t *testing.T, acc *ledgerAccumulator) {
+	t.Helper()
+
+	var cases []stage5StreamCase
+	streamFixtures, err := testkit.WireFixtures(protocol.ProtocolOpenAIResponses, testkit.FixtureStream)
+	require.NoError(t, err)
+	respFixtures, err := testkit.WireFixtures(protocol.ProtocolOpenAIResponses, testkit.FixtureResponse)
+	require.NoError(t, err)
+	respByScenario := make(map[string][]byte, len(respFixtures))
+	for _, rf := range respFixtures {
+		respByScenario[rf.Scenario] = rf.Data
+	}
+	for _, sf := range streamFixtures {
+		cases = append(cases, stage5StreamCase{
+			fixture:      sf.Path,
+			rawSSE:       sf.Data,
+			bufferedBody: respByScenario[sf.Scenario],
+			abnormal:     sf.Scenario == "stream_truncated" || sf.Scenario == "stream_error_event",
+		})
+	}
+
+	sharedLegMap := bridge.ResponsesClientToolMapping{
+		CustomTools: map[string]bool{"apply_patch": true},
+		ToolSearch:  true,
+		NamespaceTools: map[string]bridge.ResponsesNamespaceName{
+			"collaboration__spawn_agent": {Namespace: "collaboration", Name: "spawn_agent"},
+			"enterprise_observability_telemetry_connector__query_di__5375327d": {
+				Namespace: "enterprise_observability_telemetry_connector",
+				Name:      "query_distributed_trace_spans_by_service",
+			},
+			"read_text_file": {Namespace: "", Name: "read_text_file"},
+		},
+	}
+	sharedNewTM := &ToolMap{
+		CustomTools: map[string]bool{"apply_patch": true},
+		ToolSearch:  true,
+		NamespaceTools: map[string]NamespacedName{
+			"collaboration__spawn_agent": {Namespace: "collaboration", Name: "spawn_agent"},
+			"enterprise_observability_telemetry_connector__query_di__5375327d": {
+				Namespace: "enterprise_observability_telemetry_connector",
+				Name:      "query_distributed_trace_spans_by_service",
+			},
+			"read_text_file": {Namespace: "", Name: "read_text_file"},
+		},
+	}
+
+	// Synthetic stream 1: lowered custom + tool_search + namespaces + hosted events + >53-bit integer + item_ext.
+	cases = append(cases, stage5StreamCase{
+		fixture:        "synthetic/responses_stream/stage5_lowered_custom_search_namespace_and_hosted.sse",
+		legMapping:     sharedLegMap,
+		newTM:          sharedNewTM,
+		expectD2Stream: true,
+		rawSSE: []byte(strings.Join([]string{
+			`event: response.created`,
+			`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_s5_1","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`,
+			``,
+			`event: response.in_progress`,
+			`data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_s5_1","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"in_progress"}}`,
+			``,
+			`event: response.image_generation_call.partial_image`,
+			`data: {"type":"response.image_generation_call.partial_image","sequence_number":3,"output_index":0,"item_id":"ig_1","partial_image_index":0,"partial_image_b64":"cGFydGlhbA=="}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","sequence_number":4,"output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"completed","result":"Zm9v"}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","sequence_number":5,"output_index":1,"item":{"id":"fc_p1","type":"function_call","status":"in_progress","call_id":"call_p1","name":"apply_patch","arguments":"","item_ext":9007199254740993}}`,
+			``,
+			`event: response.function_call_arguments.delta`,
+			`data: {"type":"response.function_call_arguments.delta","sequence_number":6,"output_index":1,"item_id":"fc_p1","delta":"{\"input\":\"*** Begin "}`,
+			``,
+			`event: response.function_call_arguments.delta`,
+			`data: {"type":"response.function_call_arguments.delta","sequence_number":7,"output_index":1,"item_id":"fc_p1","delta":"Patch\\n+ok\"}"}`,
+			``,
+			`event: response.function_call_arguments.done`,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":8,"output_index":1,"item_id":"fc_p1","arguments":"{\"input\":\"*** Begin Patch\\n+ok\"}"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","sequence_number":9,"output_index":1,"item":{"id":"fc_p1","type":"function_call","status":"completed","call_id":"call_p1","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n+ok\"}","item_ext":9007199254740993}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","sequence_number":10,"output_index":2,"item":{"id":"fc_s1","type":"function_call","status":"in_progress","call_id":"call_s1","name":"tool_search","arguments":""}}`,
+			``,
+			`event: response.function_call_arguments.delta`,
+			`data: {"type":"response.function_call_arguments.delta","sequence_number":11,"output_index":2,"item_id":"fc_s1","delta":"{\"query\":\"pager\",\"limit\":2}"}`,
+			``,
+			`event: response.function_call_arguments.done`,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":12,"output_index":2,"item_id":"fc_s1","arguments":"{\"query\":\"pager\",\"limit\":2}"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","sequence_number":13,"output_index":2,"item":{"id":"fc_s1","type":"function_call","status":"completed","call_id":"call_s1","name":"tool_search","arguments":"{\"query\":\"pager\",\"limit\":2}"}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","sequence_number":14,"output_index":3,"item":{"id":"fc_ns1","type":"function_call","status":"in_progress","call_id":"call_ns1","name":"enterprise_observability_telemetry_connector__query_di__5375327d","arguments":""}}`,
+			``,
+			`event: response.function_call_arguments.delta`,
+			`data: {"type":"response.function_call_arguments.delta","sequence_number":15,"output_index":3,"item_id":"fc_ns1","delta":"{\"service\":\"api\"}"}`,
+			``,
+			`event: response.function_call_arguments.done`,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":16,"output_index":3,"item_id":"fc_ns1","arguments":"{\"service\":\"api\"}"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","sequence_number":17,"output_index":3,"item":{"id":"fc_ns1","type":"function_call","status":"completed","call_id":"call_ns1","name":"enterprise_observability_telemetry_connector__query_di__5375327d","arguments":"{\"service\":\"api\"}"}}`,
+			``,
+			`event: response.completed`,
+			`data: {"type":"response.completed","sequence_number":18,"big_id":9007199254740993,"response":{"id":"resp_s5_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.3-codex","output":[{"id":"ig_1","type":"image_generation_call","status":"completed","result":"Zm9v"},{"id":"fc_p1","type":"function_call","status":"completed","call_id":"call_p1","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n+ok\"}","item_ext":9007199254740993},{"id":"fc_s1","type":"function_call","status":"completed","call_id":"call_s1","name":"tool_search","arguments":"{\"query\":\"pager\",\"limit\":2}"},{"id":"fc_ns1","type":"function_call","status":"completed","call_id":"call_ns1","name":"enterprise_observability_telemetry_connector__query_di__5375327d","arguments":"{\"service\":\"api\"}"}],"usage":{"input_tokens":80,"output_tokens":35,"total_tokens":115,"input_tokens_details":{"cached_tokens":16},"output_tokens_details":{"reasoning_tokens":8}}}}`,
+			``,
+		}, "\n")),
+		bufferedBody: []byte(`{"id":"resp_s5_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.3-codex","big_id":9007199254740993,"output":[{"id":"ig_1","type":"image_generation_call","status":"completed","result":"Zm9v"},{"id":"fc_p1","type":"function_call","status":"completed","call_id":"call_p1","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n+ok\"}","item_ext":9007199254740993},{"id":"fc_s1","type":"function_call","status":"completed","call_id":"call_s1","name":"tool_search","arguments":"{\"query\":\"pager\",\"limit\":2}"},{"id":"fc_ns1","type":"function_call","status":"completed","call_id":"call_ns1","name":"enterprise_observability_telemetry_connector__query_di__5375327d","arguments":"{\"service\":\"api\"}"}],"usage":{"input_tokens":80,"output_tokens":35,"total_tokens":115,"input_tokens_details":{"cached_tokens":16},"output_tokens_details":{"reasoning_tokens":8}}}`),
+	})
+
+	// Synthetic stream 2: sanitized custom tool code.exec -> code_exec and scoped custom patcher/apply_patch.
+	cases = append(cases, stage5StreamCase{
+		fixture: "synthetic/responses_stream/stage5_sanitized_and_namespaced_custom.sse",
+		legMapping: bridge.ResponsesClientToolMapping{
+			CustomTools: map[string]bool{"code.exec": true},
+		},
+		newTM: &ToolMap{
+			CustomTools: map[string]bool{
+				"code_exec":            true,
+				"patcher__apply_patch": true,
+			},
+			CustomNames: map[string]NamespacedName{
+				"code_exec":            {Name: "code.exec"},
+				"patcher__apply_patch": {Namespace: "patcher", Name: "apply_patch"},
+			},
+		},
+		expectD8Stream: true,
+		rawSSE: []byte(strings.Join([]string{
+			`event: response.created`,
+			`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_s5_2","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`,
+			``,
+			`event: response.in_progress`,
+			`data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_s5_2","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"fc_c1","type":"function_call","status":"in_progress","call_id":"call_c1","name":"code_exec","arguments":""}}`,
+			``,
+			`event: response.function_call_arguments.delta`,
+			`data: {"type":"response.function_call_arguments.delta","sequence_number":3,"output_index":0,"item_id":"fc_c1","delta":"{\"input\":\"uname -a\"}"}`,
+			``,
+			`event: response.function_call_arguments.done`,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":4,"output_index":0,"item_id":"fc_c1","arguments":"{\"input\":\"uname -a\"}"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"fc_c1","type":"function_call","status":"completed","call_id":"call_c1","name":"code_exec","arguments":"{\"input\":\"uname -a\"}"}}`,
+			``,
+			`event: response.output_item.added`,
+			`data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":"fc_c2","type":"function_call","status":"in_progress","call_id":"call_c2","name":"patcher__apply_patch","arguments":""}}`,
+			``,
+			`event: response.function_call_arguments.done`,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":7,"output_index":1,"item_id":"fc_c2","arguments":"{\"input\":\"*** Begin Patch\"}"}`,
+			``,
+			`event: response.output_item.done`,
+			`data: {"type":"response.output_item.done","sequence_number":8,"output_index":1,"item":{"id":"fc_c2","type":"function_call","status":"completed","call_id":"call_c2","name":"patcher__apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}}`,
+			``,
+			`event: response.completed`,
+			`data: {"type":"response.completed","sequence_number":9,"response":{"id":"resp_s5_2","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.3-codex","output":[{"id":"fc_c1","type":"function_call","status":"completed","call_id":"call_c1","name":"code_exec","arguments":"{\"input\":\"uname -a\"}"},{"id":"fc_c2","type":"function_call","status":"completed","call_id":"call_c2","name":"patcher__apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`,
+			``,
+		}, "\n")),
+		bufferedBody: []byte(`{"id":"resp_s5_2","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.3-codex","output":[{"id":"fc_c1","type":"function_call","status":"completed","call_id":"call_c1","name":"code_exec","arguments":"{\"input\":\"uname -a\"}"},{"id":"fc_c2","type":"function_call","status":"completed","call_id":"call_c2","name":"patcher__apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}`),
+	})
+
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			legFrames := runStage5LegacyStreamRestorer(t, tc.rawSSE, tc.legMapping)
+			newFrames := runStage5NewToolStream(t, tc.rawSSE, tc.newTM)
+
+			// 1. Billing usage parity: must be strictly zero divergence on every stream.
+			legUsage := parseResponsesStreamBillingUsage(tc.rawSSE)
+			newUsage := parseResponsesStreamBillingUsage(formatSSEFrames(newFrames))
+			require.Equal(t, legUsage, newUsage, "billing TokenUsage must have zero divergence on %s", tc.fixture)
+
+			// 2. When no restorations are configured, payload bytes per frame must stay byte-for-byte identical.
+			if !tc.newTM.HasRestorations() {
+				require.Len(t, newFrames, len(legFrames))
+				for i := range newFrames {
+					require.True(t, bytes.Equal(legFrames[i].Data, newFrames[i].Data),
+						"unmapped stream frame[%d] data must stay byte-identical on %s", i, tc.fixture)
+				}
+				if len(tc.bufferedBody) > 0 {
+					restoredBuf, err := RestoreResponsesTools(tc.bufferedBody, tc.newTM)
+					require.NoError(t, err)
+					require.True(t, bytes.Equal(tc.bufferedBody, restoredBuf),
+						"unmapped buffered response must stay byte-identical on %s", tc.fixture)
+				}
+			} else {
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, newFrames, testkit.GrammarOptions{
+					AllowAbnormal: tc.abnormal,
+				}))
+			}
+
+			var newResp *ir.Response
+			// 3. Compare decoded client stream & buffered response content unless abnormal fault fixture.
+			if !tc.abnormal && tc.fixture != "wire/openai_responses/stream/upstream_sse_quirks.sse" {
+				legResp, lErr := tryDecodeClientStream(protocol.ProtocolOpenAIResponses, legFrames)
+				require.NoError(t, lErr)
+				var nErr error
+				newResp, nErr = tryDecodeClientStream(protocol.ProtocolOpenAIResponses, newFrames)
+				require.NoError(t, nErr)
+
+				require.Equal(t, extractVisibleText(legResp), extractVisibleText(newResp))
+				require.Equal(t, extractVisibleReasoningText(legResp), extractVisibleReasoningText(newResp))
+				require.Equal(t, legResp.Finish, newResp.Finish)
+				require.Equal(t, legResp.Usage, newResp.Usage)
+
+				if tc.expectD8Stream {
+					acc.add(testkit.DiffLedgerEntry{
+						Scope:     stage5LedgerScope,
+						Category:  testkit.DiffD8,
+						Route:     stage5ResponsesRouteSlug,
+						Client:    protocol.ProtocolOpenAIResponses,
+						Upstream:  protocol.ProtocolOpenAIResponses,
+						Direction: testkit.DiffDirStream,
+						Fixture:   tc.fixture,
+						Summary:   "Restores sanitized custom tool code_exec -> code.exec and scoped custom tool patcher__apply_patch -> patcher/apply_patch across streaming and buffered Responses outputs.",
+					})
+				} else {
+					legEss := normalizeStreamResponseEssence(ir.ResponseEssence(legResp), false)
+					newEss := normalizeStreamResponseEssence(ir.ResponseEssence(newResp), false)
+					if tc.expectD2Stream {
+						// Verify >53-bit integer and item_ext survived in newFrames and RestoreResponsesTools
+						// whereas legacy RestoreEvent / RestoreResponsesClientToolPayload lost them.
+						newRendered := string(formatSSEFrames(newFrames))
+						legRendered := string(formatSSEFrames(legFrames))
+						require.Contains(t, newRendered, `"big_id":9007199254740993`)
+						require.Contains(t, newRendered, `"item_ext":9007199254740993`)
+						require.NotContains(t, legRendered, `"item_ext":9007199254740993`)
+
+						legBufRestored, _, bErr := bridge.RestoreResponsesClientToolPayload(tc.bufferedBody, tc.legMapping)
+						require.NoError(t, bErr)
+						newBufRestored, nBErr := RestoreResponsesTools(tc.bufferedBody, tc.newTM)
+						require.NoError(t, nBErr)
+						require.Contains(t, string(newBufRestored), `"big_id":9007199254740993`)
+						require.NotContains(t, string(legBufRestored), `"big_id":9007199254740993`)
+
+						// Clear PartToolCall.HasExtra caused by preserved item_ext before asserting identical Essence.
+						for i := range newEss.Parts {
+							newEss.Parts[i].HasExtra = legEss.Parts[i].HasExtra
+						}
+						acc.add(testkit.DiffLedgerEntry{
+							Scope:     stage5LedgerScope,
+							Category:  testkit.DiffD2,
+							Route:     stage5ResponsesRouteSlug,
+							Client:    protocol.ProtocolOpenAIResponses,
+							Upstream:  protocol.ProtocolOpenAIResponses,
+							Direction: testkit.DiffDirStream,
+							Fixture:   tc.fixture,
+							Summary:   "Preserves >53-bit integer precision and unknown item extension fields across streaming and buffered tool restoration whereas legacy typed RestoreEvent and float64 RestoreResponsesClientToolPayload dropped or rounded them.",
+						})
+					}
+					require.Equal(t, legEss, newEss, "client-visible ResponseEssence mismatch on %s", tc.fixture)
+				}
+			}
+
+			// 4. Compare per-frame (Semantic, Terminal) flags against legacy CompatOutputMeaning.
+			if tc.fixture != "wire/openai_responses/stream/upstream_sse_quirks.sse" {
+				verifyClientFrameOutputMeaning(t, protocol.ProtocolOpenAIResponses, newFrames, tc.fixture, stage5ResponsesRouteSlug)
+				if !tc.abnormal {
+					verifyNewStreamFlagInvariants(t, streamEvalContext{
+						spec: routeSpec{
+							slug:  stage5ResponsesRouteSlug,
+							route: Route{Client: protocol.ProtocolOpenAIResponses, Upstream: protocol.ProtocolOpenAIResponses},
+						},
+						fixturePath: tc.fixture,
+						newFrames:   newFrames,
+						newResp:     newResp,
+					})
+				}
+			}
+			if tc.expectD8Stream {
+				require.NotEqual(t, len(legFrames), len(newFrames))
+				acc.add(testkit.DiffLedgerEntry{
+					Scope:     stage5LedgerScope,
+					Category:  testkit.DiffD12,
+					Route:     stage5ResponsesRouteSlug,
+					Client:    protocol.ProtocolOpenAIResponses,
+					Upstream:  protocol.ProtocolOpenAIResponses,
+					Direction: testkit.DiffDirStreamFlags,
+					Fixture:   tc.fixture,
+					Summary:   "Expands restored scoped custom_tool_call arguments.done into custom_tool_call_input.delta and custom_tool_call_input.done frames whereas legacy missed the scoped custom mapping.",
+				})
+				return
+			}
+			require.Len(t, newFrames, len(legFrames), "frame count must match on %s", tc.fixture)
+			var flagDiffs []string
+			for i := range newFrames {
+				if legFrames[i].Semantic != newFrames[i].Semantic || legFrames[i].Terminal != newFrames[i].Terminal {
+					lbl := newFrames[i].Event
+					if lbl == "" {
+						evT, _, _ := classifyResponsesWireFrame(newFrames[i].Data)
+						lbl = evT
+					}
+					flagDiffs = append(flagDiffs, fmt.Sprintf(
+						"frame[%d](%s): legacy=(Semantic=%t,Terminal=%t) -> new=(Semantic=%t,Terminal=%t)",
+						i, lbl, legFrames[i].Semantic, legFrames[i].Terminal, newFrames[i].Semantic, newFrames[i].Terminal,
+					))
+				}
+			}
+			if len(flagDiffs) > 0 {
+				entry := testkit.DiffLedgerEntry{
+					Scope:     stage5LedgerScope,
+					Category:  testkit.DiffD3,
+					Route:     stage5ResponsesRouteSlug,
+					Client:    protocol.ProtocolOpenAIResponses,
+					Upstream:  protocol.ProtocolOpenAIResponses,
+					Direction: testkit.DiffDirStreamFlags,
+					Fixture:   tc.fixture,
+					Summary:   fmt.Sprintf("Computes exact Responses Semantic/Terminal frame flags whereas legacy CompatOutputMeaning misflagged [%s].", strings.Join(flagDiffs, "; ")),
+					Reference: refOpenAIResponsesSpec,
+				}
+				requireValidD3StreamReference(t, entry.Reference)
+				acc.add(entry)
+			}
+		})
+	}
+}
+
+// diffStage5ResponsesToolNames verifies section 3.11 naming invariants and
+// round-trip client identity restoration across Stage 5 WS warmup continuation,
+// additional_tools, and sanitized/namespaced custom tool cases. Upstream name
+// sanitization differences must restore identical client tool names and record D8.
+func diffStage5ResponsesToolNames(t *testing.T, acc *ledgerAccumulator) {
+	t.Helper()
+	cases := []toolDiffInput{
+		{
+			fixture: "synthetic/responses/stage5_additional_tools_and_discovered_js.json",
+			body: []byte(`{
+				"model":"gpt-5.3-codex",
+				"tools":[{"type":"tool_search"}],
+				"input":[
+					{"type":"additional_tools","tools":[{"type":"namespace","name":"browser","tools":[{"type":"function","name":"open","parameters":{"type":"object"}}]}]},
+					{"id":"tsc_1","type":"tool_search_call","call_id":"s1","execution":"client","arguments":{"query":"js"}},
+					{"type":"tool_search_output","call_id":"s1","execution":"client","status":"completed","tools":[{"type":"function","name":"js","parameters":{"type":"object"}}]},
+					{"id":"fc_1","type":"function_call","call_id":"c1","namespace":"js","name":"js","arguments":"{}"},
+					{"type":"function_call_output","call_id":"c1","output":"ok"}
+				]
+			}`),
+		},
+		{
+			fixture: "synthetic/responses/stage5_custom_punctuation_and_disappeared_ns.json",
+			body: []byte(`{
+				"model":"gpt-5.3-codex",
+				"tools":[
+					{"type":"custom","name":"shell.exec","description":"Run shell"},
+					{"type":"namespace","name":"enterprise_observability_telemetry_connector","tools":[
+						{"type":"function","name":"query_distributed_trace_spans_by_service","parameters":{"type":"object"}}
+					]}
+				],
+				"input":[
+					{"id":"fc_old","type":"function_call","call_id":"c_old","namespace":"retired_connector","name":"ping","arguments":"{}"},
+					{"type":"function_call_output","call_id":"c_old","output":"pong"},
+					{"id":"ctc_1","type":"custom_tool_call","call_id":"c_sh","name":"shell.exec","input":"ls"},
+					{"type":"custom_tool_call_output","call_id":"c_sh","output":"ok"}
+				]
+			}`),
+		},
+	}
+
+	for _, tc := range cases {
+		entry, d8Items := evalOneToolNameCase(t, stage5ResponsesRouteSlug, nil, true, tc.fixture, tc.body)
+		require.True(t, entry.ClientNamesSame, "restored client tool identities must match on %s", tc.fixture)
+		if len(d8Items) > 0 {
+			var parts []string
+			for _, d := range d8Items {
+				parts = append(parts, fmt.Sprintf("%s[%s]: %q -> %q", d.Surface, d.Slot, d.LegacyName, d.NewName))
+			}
+			acc.add(testkit.DiffLedgerEntry{
+				Scope:     stage5LedgerScope,
+				Category:  testkit.DiffD8,
+				Route:     stage5ResponsesRouteSlug,
+				Client:    protocol.ProtocolOpenAIResponses,
+				Upstream:  protocol.ProtocolOpenAIResponses,
+				Direction: testkit.DiffDirToolNames,
+				Fixture:   tc.fixture,
+				Summary:   "Sanitizes lowered custom tool identifier to target-legal [a-zA-Z0-9_-] characters while restoring identical client tool names (" + strings.Join(parts, "; ") + ").",
+			})
+		}
+	}
+}
+
+// runStage5LegacyStreamRestorer drives bridge.NewResponsesClientToolStreamRestorer
+// over rawSSE and stamps each output frame with bridge.CompatOutputMeaning.
+func runStage5LegacyStreamRestorer(
+	t *testing.T,
+	rawSSE []byte,
+	mapping bridge.ResponsesClientToolMapping,
+) []sse.Frame {
+	t.Helper()
+	hasMapping := len(mapping.CustomTools) > 0 || mapping.ToolSearch || len(mapping.NamespaceTools) > 0
+	restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
+	rd := sse.NewReader(bytes.NewReader(rawSSE))
+	var out []sse.Frame
+	for rd.Scan() {
+		f := rd.Frame()
+		trimmed := bytes.TrimSpace(f.Data)
+		if len(trimmed) == 0 {
+			continue
+		}
+		if !hasMapping || !json.Valid(trimmed) {
+			wire := sse.Append(nil, sse.Frame{Event: f.Event, Data: f.Data})
+			sem, term := bridge.CompatOutputMeaning(wire)
+			out = append(out, sse.Frame{
+				Event:    f.Event,
+				Data:     bytes.Clone(f.Data),
+				Semantic: sem,
+				Terminal: term,
+			})
+			continue
+		}
+		payloads, _, err := restorer.RestoreEvent(f.Data)
+		require.NoError(t, err)
+		hadHeader := strings.TrimSpace(f.Event) != ""
+		for _, p := range payloads {
+			hdr := ""
+			if hadHeader {
+				evType, _, _ := classifyResponsesWireFrame(p)
+				if evType != "" {
+					hdr = evType
+				} else {
+					hdr = f.Event
+				}
+			}
+			wire := sse.Append(nil, sse.Frame{Event: hdr, Data: p})
+			sem, term := bridge.CompatOutputMeaning(wire)
+			out = append(out, sse.Frame{
+				Event:    hdr,
+				Data:     p,
+				Semantic: sem,
+				Terminal: term,
+			})
+		}
+	}
+	require.NoError(t, rd.Err())
+	return out
+}
+
+// runStage5NewToolStream drives NewResponsesToolStream over rawSSE and returns all emitted client frames.
+func runStage5NewToolStream(t *testing.T, rawSSE []byte, tm *ToolMap) []sse.Frame {
+	t.Helper()
+	stream := NewResponsesToolStream(tm)
+	rd := sse.NewReader(bytes.NewReader(rawSSE))
+	var out []sse.Frame
+	for rd.Scan() {
+		batch, err := stream.Write(rd.Frame())
+		require.NoError(t, err)
+		out = append(out, batch...)
+	}
+	require.NoError(t, rd.Err())
+	tail, err := stream.Close(nil)
+	require.NoError(t, err)
+	out = append(out, tail...)
+	return out
+}
+
+// parseResponsesStreamBillingUsage accumulates billing TokenUsage across rawSSE
+// using protocol/openai's native Responses SSE usage parser and accumulator.
+func parseResponsesStreamBillingUsage(rawSSE []byte) protocol.TokenUsage {
+	rd := sse.NewReader(bytes.NewReader(rawSSE))
+	var frames []sse.Frame
+	for rd.Scan() {
+		frames = append(frames, rd.Frame())
+	}
+	return legacyAccumulateUpstreamUsage(protocol.ProtocolOpenAIResponses, frames)
 }

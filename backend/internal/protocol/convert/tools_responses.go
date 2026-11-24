@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,13 +21,14 @@ import (
 // Responses endpoints (OpenAI API Key, DeepSeek, Grok, and WS HTTP bridges)
 // reject custom grammar tools, scoped namespaces, and built-in tool_search
 // items while still requiring unrelated request fields, item-level
-// prompt_cache_breakpoint markers, compaction items, and hosted-tool streaming
-// events to pass through untouched.
+// prompt_cache_breakpoint markers, compaction items, raw reasoning tokens, and
+// hosted-tool streaming events to pass through untouched.
 //
-// Ordered raw JSON member manipulation rewrites only tools[], tool_choice, and
-// tool call/output items while preserving exact numeric tokens and unknown
-// fields, carries LoweredTools across WS warmup turns that omit tools[], and
-// resequences native SSE streams when proxy argument deltas are buffered.
+// Ordered raw JSON member manipulation rewrites only tools[], additional_tools,
+// tool_choice, and lowered tool call or output items while preserving exact
+// numeric tokens and unknown fields, carries LoweredTools across WebSocket
+// warmup and continuation turns that omit tools[] or model, and resequences
+// native SSE streams when proxy argument deltas are buffered or expanded.
 
 // ResponsesToolStream restores lowered custom, search, and namespaced tool
 // calls across native OpenAI Responses SSE frames while maintaining contiguous
@@ -38,17 +40,31 @@ type ResponsesToolStream struct {
 	hasSeq   bool                                 // whether incoming events carry sequence_number
 	calls    map[string]*responsesActiveProxyCall // item_id or call_id -> active proxy call
 	byOutput map[int]*responsesActiveProxyCall    // output_index -> active proxy call
+	active   []*responsesActiveProxyCall          // open proxy calls in registration order
 }
 
-// responsesActiveProxyCall tracks buffered arguments for one open custom or tool_search proxy item.
+// responsesActiveProxyCall tracks buffered arguments and client identity for
+// one open custom or tool_search proxy output item.
 type responsesActiveProxyCall struct {
-	kind         string          // "custom" or "tool_search"
-	name         string          // upstream proxy function name
-	callID       string          // correlation call identifier string
-	itemID       string          // upstream output item ID
-	clientItemID string          // retyped ctc_ or tsc_ client item ID
-	outputIdx    int             // output_index inside response.output
-	argBuf       strings.Builder // accumulated function argument fragments
+	kind             string          // "custom" or "tool_search"
+	upstreamName     string          // upstream proxy function name
+	clientName       string          // restored client custom tool name
+	clientNamespace  string          // restored client namespace when scoped
+	callID           string          // correlation call identifier string
+	itemID           string          // upstream output item ID
+	clientItemID     string          // retyped ctc_ or tsc_ client item ID
+	outputIdx        int             // output_index inside response.output
+	hasOutputIdx     bool            // whether output_index was explicitly present
+	sawAdded         bool            // whether response.output_item.added was emitted
+	emittedInputDone bool            // whether custom_tool_call_input.done was emitted
+	argBuf           strings.Builder // accumulated function argument fragments
+}
+
+// rawToolOrigin pairs an IR tool slot's source raw JSON bytes with whether it
+// originated inside a namespace wrapper rather than directly in tools[].
+type rawToolOrigin struct {
+	raw           jsontext.Value // original tool or namespace-child JSON object
+	fromNamespace bool           // true when extracted from a namespace tools/children array
 }
 
 // NewResponsesToolStream allocates a stateful native Responses SSE restorer
@@ -73,9 +89,9 @@ func (s *ResponsesToolStream) Write(frame sse.Frame) ([]sse.Frame, error) {
 		return nil, nil
 	}
 	if bytes.Equal(trimmed, []byte("[DONE]")) || s == nil || !s.tools.HasRestorations() {
-		evType, sem, term := classifyResponsesWireFrame(frame.Data)
+		evType, sem, term := classifyResponsesWireFrameWithEvent(frame.Data, frame.Event)
 		outEvent := frame.Event
-		if outEvent != "" && evType != "" {
+		if strings.TrimSpace(outEvent) != "" && evType != "" {
 			outEvent = evType
 		}
 		return []sse.Frame{{
@@ -86,7 +102,7 @@ func (s *ResponsesToolStream) Write(frame sse.Frame) ([]sse.Frame, error) {
 		}}, nil
 	}
 
-	payloads, _, err := s.RestorePayload(frame.Data)
+	payloads, _, err := s.restorePayloadWithEvent(frame.Data, frame.Event)
 	if err != nil {
 		return nil, err
 	}
@@ -97,13 +113,13 @@ func (s *ResponsesToolStream) Write(frame sse.Frame) ([]sse.Frame, error) {
 	hadEventHeader := strings.TrimSpace(frame.Event) != ""
 	out := make([]sse.Frame, 0, len(payloads))
 	for _, p := range payloads {
-		evType, sem, term := classifyResponsesWireFrame(p)
+		evType, sem, term := classifyResponsesWireFrameWithEvent(p, frame.Event)
 		hdr := ""
 		if hadEventHeader {
 			if evType != "" {
 				hdr = evType
 			} else {
-				hdr = frame.Event
+				hdr = strings.TrimSpace(frame.Event)
 			}
 		}
 		out = append(out, sse.Frame{
@@ -123,6 +139,7 @@ func (s *ResponsesToolStream) Close(_ error) ([]sse.Frame, error) {
 	if s != nil {
 		clear(s.calls)
 		clear(s.byOutput)
+		s.active = s.active[:0]
 	}
 	return nil, nil
 }
@@ -132,6 +149,20 @@ func (s *ResponsesToolStream) Close(_ error) ([]sse.Frame, error) {
 // Empty payloads return nil, and streams with no active restorations return an
 // independent clone of payload without re-encoding untouched members.
 func (s *ResponsesToolStream) RestorePayload(payload []byte) ([][]byte, bool, error) {
+	return s.restorePayloadWithEvent(payload, "")
+}
+
+// restorePayloadWithEvent restores one raw JSON Responses stream event payload,
+// falling back to fallbackEvent when the JSON object omits a top-level type
+// discriminator. Empty payloads return nil, and streams with no active
+// restorations return a detached clone without re-encoding untouched members.
+//
+// Initial sequence_number state anchors on the first parsed event so downstream
+// frames stay contiguous after proxy argument deltas are buffered or expanded.
+func (s *ResponsesToolStream) restorePayloadWithEvent(
+	payload []byte,
+	fallbackEvent string,
+) ([][]byte, bool, error) {
 	if len(bytes.TrimSpace(payload)) == 0 {
 		return nil, false, nil
 	}
@@ -146,6 +177,9 @@ func (s *ResponsesToolStream) RestorePayload(payload []byte) ([][]byte, bool, er
 
 	evType, _ := readMemberString(members, "type")
 	evType = strings.TrimSpace(evType)
+	if evType == "" && strings.TrimSpace(fallbackEvent) != "" {
+		evType = strings.TrimSpace(fallbackEvent)
+	}
 	inSeq, hasInSeq := readMemberInt64(members, "sequence_number")
 	if !s.seenSeq {
 		s.seenSeq = true
@@ -153,7 +187,10 @@ func (s *ResponsesToolStream) RestorePayload(payload []byte) ([][]byte, bool, er
 		s.nextSeq = inSeq
 	}
 
-	if isResponsesTerminalStreamType(evType) {
+	objTag, _ := readMemberString(members, "object")
+	// Compatible upstreams occasionally emit a bare response envelope on SSE
+	// without a top-level event type; restore its embedded output[] items too.
+	if isResponsesTerminalStreamType(evType) || (evType == "" && strings.TrimSpace(objTag) == "response") {
 		restored, changed, err := restoreResponsesEnvelopeMembers(members, s.tools)
 		if err != nil {
 			return nil, false, err
@@ -208,13 +245,14 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 	name, _ := readMemberString(iMembers, "name")
 	itemID, _ := readMemberString(iMembers, "id")
 	callID, _ := readMemberString(iMembers, "call_id")
-	outIdx64, _ := readMemberInt64(members, "output_index")
+	outIdx64, hasOutIdx := readMemberInt64(members, "output_index")
 	outIdx := int(outIdx64)
 
 	switch {
 	case s.tools.IsCustomTool(name):
 		orig, _ := s.tools.LookupCustomTool(name)
-		call := s.registerProxyCall("custom", name, itemID, callID, outIdx, iMembers)
+		call := s.registerProxyCall("custom", name, orig.Name, orig.Namespace, itemID, callID, outIdx, hasOutIdx, iMembers)
+		call.sawAdded = true
 		iMembers = setStringMember(iMembers, "type", "custom_tool_call")
 		if call.clientItemID != "" {
 			iMembers = setStringMember(iMembers, "id", call.clientItemID)
@@ -235,7 +273,8 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 		return s.emitModifiedEvent(members, hasInSeq)
 
 	case s.tools.IsToolSearchProxy(name):
-		call := s.registerProxyCall("tool_search", name, itemID, callID, outIdx, iMembers)
+		call := s.registerProxyCall("tool_search", name, "", "", itemID, callID, outIdx, hasOutIdx, iMembers)
+		call.sawAdded = true
 		iMembers = setStringMember(iMembers, "type", "tool_search_call")
 		if call.clientItemID != "" {
 			iMembers = setStringMember(iMembers, "id", call.clientItemID)
@@ -253,18 +292,15 @@ func (s *ResponsesToolStream) handleOutputItemAdded(
 
 	default:
 		if pair, ok := s.tools.LookupNamespaceTool(name); ok {
-			iMembers = setStringMember(iMembers, "name", pair.Name)
-			if pair.Namespace == "" {
-				iMembers = deleteRawMember(iMembers, "namespace")
-			} else {
-				iMembers = setStringMember(iMembers, "namespace", pair.Namespace)
+			updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
+			if itemChanged {
+				encItem, err := encodeOrderedObject(updatedItem)
+				if err != nil {
+					return nil, false, err
+				}
+				members = setRawMember(members, "item", encItem)
+				return s.emitModifiedEvent(members, hasInSeq)
 			}
-			encItem, err := encodeOrderedObject(iMembers)
-			if err != nil {
-				return nil, false, err
-			}
-			members = setRawMember(members, "item", encItem)
-			return s.emitModifiedEvent(members, hasInSeq)
 		}
 		return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 	}
@@ -282,11 +318,12 @@ func (s *ResponsesToolStream) handleFunctionArgsDelta(
 	if call := s.lookupActiveProxyCall(members); call != nil {
 		delta, _ := readMemberString(members, "delta")
 		_, _ = call.argBuf.WriteString(delta)
-		// Suppress proxy function argument deltas without advancing nextSeq.
+		// Suppress proxy function argument deltas without advancing nextSeq so
+		// custom JSON wrappers can be unwrapped atomically once complete.
 		return nil, true, nil
 	}
 	if name, ok := readMemberString(members, "name"); ok {
-		if pair, found := s.tools.LookupNamespaceTool(name); found {
+		if pair, found := s.tools.LookupNamespaceTool(name); found && name != pair.Name {
 			members = setStringMember(members, "name", pair.Name)
 			return s.emitModifiedEvent(members, hasInSeq)
 		}
@@ -309,29 +346,18 @@ func (s *ResponsesToolStream) handleFunctionArgsDone(
 			call.argBuf.Reset()
 			_, _ = call.argBuf.WriteString(args)
 		}
+		call.emittedInputDone = true
 		if call.kind != "custom" {
 			return nil, true, nil
 		}
-		unwrapped := unwrapCustomToolInput(call.argBuf.String())
-		var batch [][]byte
-		if unwrapped != "" {
-			deltaMembers := buildCustomInputDeltaMembers(call, unwrapped, s.claimSeq(hasInSeq))
-			rawDelta, err := encodeOrderedObject(deltaMembers)
-			if err != nil {
-				return nil, false, err
-			}
-			batch = append(batch, rawDelta)
-		}
-		doneMembers := buildCustomInputDoneMembers(call, unwrapped, s.claimSeq(hasInSeq))
-		rawDone, err := encodeOrderedObject(doneMembers)
+		batch, err := s.emitCustomInputEvents(call, unwrapCustomToolInput(call.argBuf.String()), hasInSeq)
 		if err != nil {
 			return nil, false, err
 		}
-		batch = append(batch, rawDone)
 		return batch, true, nil
 	}
 	if name, ok := readMemberString(members, "name"); ok {
-		if pair, found := s.tools.LookupNamespaceTool(name); found {
+		if pair, found := s.tools.LookupNamespaceTool(name); found && name != pair.Name {
 			members = setStringMember(members, "name", pair.Name)
 			return s.emitModifiedEvent(members, hasInSeq)
 		}
@@ -341,8 +367,13 @@ func (s *ResponsesToolStream) handleFunctionArgsDone(
 
 // handleOutputItemDone rewrites completed function_call items on
 // response.output_item.done back into custom_tool_call, tool_search_call, or
-// namespaced function_call items, synthesizing input deltas when args.done was
-// omitted. Non-function or unmapped items pass through with sequence continuity.
+// namespaced function_call items and removes completed proxy calls from active
+// lookup indices. Unmapped function calls and non-function items pass through
+// unchanged aside from sequence_number alignment.
+//
+// When a compatible upstream opened a custom proxy item via output_item.added
+// without sending function_call_arguments.done, handleOutputItemDone flushes
+// synthesized custom_tool_call_input.delta and done frames ahead of item.done.
 func (s *ResponsesToolStream) handleOutputItemDone(
 	origPayload []byte,
 	members []rawMember,
@@ -365,34 +396,44 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 	name, _ := readMemberString(iMembers, "name")
 	itemID, _ := readMemberString(iMembers, "id")
 	callID, _ := readMemberString(iMembers, "call_id")
-	outIdx64, _ := readMemberInt64(members, "output_index")
+	outIdx64, hasOutIdx := readMemberInt64(members, "output_index")
 	outIdx := int(outIdx64)
 
 	var kind string
-	if s.tools.IsCustomTool(name) {
+	var origCustom NamespacedName
+	if orig, ok := s.tools.LookupCustomTool(name); ok {
 		kind = "custom"
+		origCustom = orig
 	} else if s.tools.IsToolSearchProxy(name) {
 		kind = "tool_search"
 	}
 	if kind != "" {
-		call := s.registerProxyCall(kind, name, itemID, callID, outIdx, iMembers)
-		delete(s.calls, call.itemID)
-		delete(s.calls, call.callID)
-		delete(s.byOutput, call.outputIdx)
+		call := s.registerProxyCall(kind, name, origCustom.Name, origCustom.Namespace, itemID, callID, outIdx, hasOutIdx, iMembers)
+		s.removeProxyCall(call)
 
+		var outBatch [][]byte
 		if kind == "custom" {
-			orig, _ := s.tools.LookupCustomTool(name)
+			unwrapped := unwrapCustomToolInput(call.argBuf.String())
+			if call.sawAdded && !call.emittedInputDone {
+				// Compatible upstreams may close a function_call item without sending
+				// function_call_arguments.done; flush custom input events before item.done.
+				synth, synthErr := s.emitCustomInputEvents(call, unwrapped, hasInSeq)
+				if synthErr != nil {
+					return nil, false, synthErr
+				}
+				outBatch = append(outBatch, synth...)
+			}
 			iMembers = setStringMember(iMembers, "type", "custom_tool_call")
 			if call.clientItemID != "" {
 				iMembers = setStringMember(iMembers, "id", call.clientItemID)
 			}
-			iMembers = setStringMember(iMembers, "name", orig.Name)
-			iMembers = setStringMember(iMembers, "input", unwrapCustomToolInput(call.argBuf.String()))
+			iMembers = setStringMember(iMembers, "name", call.clientName)
+			iMembers = setStringMember(iMembers, "input", unwrapped)
 			iMembers = deleteRawMember(iMembers, "arguments")
-			if orig.Namespace == "" {
+			if call.clientNamespace == "" {
 				iMembers = deleteRawMember(iMembers, "namespace")
 			} else {
-				iMembers = setStringMember(iMembers, "namespace", orig.Namespace)
+				iMembers = setStringMember(iMembers, "namespace", call.clientNamespace)
 			}
 		} else {
 			iMembers = setStringMember(iMembers, "type", "tool_search_call")
@@ -409,57 +450,102 @@ func (s *ResponsesToolStream) handleOutputItemDone(
 			return nil, false, err
 		}
 		members = setRawMember(members, "item", encItem)
-		return s.emitModifiedEvent(members, hasInSeq)
-	}
-
-	if pair, found := s.tools.LookupNamespaceTool(name); found {
-		iMembers = setStringMember(iMembers, "name", pair.Name)
-		if pair.Namespace == "" {
-			iMembers = deleteRawMember(iMembers, "namespace")
-		} else {
-			iMembers = setStringMember(iMembers, "namespace", pair.Namespace)
-		}
-		encItem, err := encodeOrderedObject(iMembers)
+		donePayloads, _, err := s.emitModifiedEvent(members, hasInSeq)
 		if err != nil {
 			return nil, false, err
 		}
-		members = setRawMember(members, "item", encItem)
-		return s.emitModifiedEvent(members, hasInSeq)
+		outBatch = append(outBatch, donePayloads...)
+		return outBatch, true, nil
+	}
+
+	if pair, found := s.tools.LookupNamespaceTool(name); found {
+		updatedItem, itemChanged := applyRestoredNamespaceMembers(iMembers, name, pair)
+		if itemChanged {
+			encItem, err := encodeOrderedObject(updatedItem)
+			if err != nil {
+				return nil, false, err
+			}
+			members = setRawMember(members, "item", encItem)
+			return s.emitModifiedEvent(members, hasInSeq)
+		}
 	}
 	return s.emitRawOrResequence(origPayload, members, inSeq, hasInSeq, false)
 }
 
-// registerProxyCall finds or creates a responsesActiveProxyCall record and updates buffered arguments.
+// emitCustomInputEvents builds and encodes response.custom_tool_call_input.delta
+// (when unwrapped is non-empty) followed by response.custom_tool_call_input.done.
+func (s *ResponsesToolStream) emitCustomInputEvents(
+	call *responsesActiveProxyCall,
+	unwrapped string,
+	hasInSeq bool,
+) ([][]byte, error) {
+	var batch [][]byte
+	if unwrapped != "" {
+		deltaMembers := buildCustomInputDeltaMembers(call, unwrapped, s.claimSeq(hasInSeq))
+		rawDelta, err := encodeOrderedObject(deltaMembers)
+		if err != nil {
+			return nil, err
+		}
+		batch = append(batch, rawDelta)
+	}
+	doneMembers := buildCustomInputDoneMembers(call, unwrapped, s.claimSeq(hasInSeq))
+	rawDone, err := encodeOrderedObject(doneMembers)
+	if err != nil {
+		return nil, err
+	}
+	batch = append(batch, rawDone)
+	return batch, nil
+}
+
+// registerProxyCall finds an open responsesActiveProxyCall by item_id, call_id,
+// or explicit output_index, or allocates and indexes a new record for
+// downstream delta correlation. Non-empty arguments on iMembers overwrite the
+// accumulated buffer so one-shot output_item.done events unwrap final text.
 func (s *ResponsesToolStream) registerProxyCall(
-	kind, name, itemID, callID string,
+	kind, upstreamName, clientName, clientNamespace, itemID, callID string,
 	outIdx int,
+	hasOutIdx bool,
 	iMembers []rawMember,
 ) *responsesActiveProxyCall {
-	key := itemID
-	if key == "" {
-		key = callID
+	var call *responsesActiveProxyCall
+	if itemID != "" {
+		call = s.calls[itemID]
 	}
-	call := s.calls[key]
+	if call == nil && callID != "" {
+		call = s.calls[callID]
+	}
+	if call == nil && hasOutIdx {
+		call = s.byOutput[outIdx]
+	}
 	if call == nil {
 		targetType := "tool_search_call"
 		if kind == "custom" {
 			targetType = "custom_tool_call"
+			if clientName == "" {
+				clientName = upstreamName
+			}
 		}
 		call = &responsesActiveProxyCall{
-			kind:         kind,
-			name:         name,
-			callID:       callID,
-			itemID:       itemID,
-			clientItemID: retypeToolCallItemID(itemID, targetType),
-			outputIdx:    outIdx,
+			kind:            kind,
+			upstreamName:    upstreamName,
+			clientName:      clientName,
+			clientNamespace: clientNamespace,
+			callID:          callID,
+			itemID:          itemID,
+			clientItemID:    retypeToolCallItemID(itemID, targetType),
+			outputIdx:       outIdx,
+			hasOutputIdx:    hasOutIdx,
 		}
-		if key != "" {
-			s.calls[key] = call
+		if itemID != "" {
+			s.calls[itemID] = call
 		}
 		if callID != "" {
 			s.calls[callID] = call
 		}
-		s.byOutput[outIdx] = call
+		if hasOutIdx {
+			s.byOutput[outIdx] = call
+		}
+		s.active = append(s.active, call)
 	}
 	if args, ok := readMemberString(iMembers, "arguments"); ok && args != "" {
 		call.argBuf.Reset()
@@ -468,7 +554,29 @@ func (s *ResponsesToolStream) registerProxyCall(
 	return call
 }
 
-// lookupActiveProxyCall locates an active proxy call from event item_id, output_index, or call_id.
+// removeProxyCall deletes call from all active lookup indices once output_item.done arrives.
+func (s *ResponsesToolStream) removeProxyCall(call *responsesActiveProxyCall) {
+	if call == nil {
+		return
+	}
+	if call.itemID != "" {
+		delete(s.calls, call.itemID)
+	}
+	if call.callID != "" {
+		delete(s.calls, call.callID)
+	}
+	if call.hasOutputIdx {
+		delete(s.byOutput, call.outputIdx)
+	}
+	s.active = slices.DeleteFunc(s.active, func(c *responsesActiveProxyCall) bool {
+		return c == call
+	})
+}
+
+// lookupActiveProxyCall locates an active proxy call from event item_id,
+// output_index, or call_id, returning nil when no open custom or tool_search
+// call matches. When item_id is omitted, it falls back to scanning open proxy
+// calls in deterministic registration order by upstream function name.
 func (s *ResponsesToolStream) lookupActiveProxyCall(members []rawMember) *responsesActiveProxyCall {
 	itemID, _ := readMemberString(members, "item_id")
 	if itemID != "" {
@@ -485,6 +593,17 @@ func (s *ResponsesToolStream) lookupActiveProxyCall(members []rawMember) *respon
 	if callID != "" {
 		if call := s.calls[callID]; call != nil {
 			return call
+		}
+	}
+	if itemID == "" {
+		// Compatible upstreams may omit item_id, output_index, and call_id on
+		// argument deltas; match the earliest open proxy call sharing name.
+		if name, _ := readMemberString(members, "name"); name != "" {
+			for _, call := range s.active {
+				if call.upstreamName == name {
+					return call
+				}
+			}
 		}
 	}
 	return nil
@@ -539,6 +658,33 @@ func (s *ResponsesToolStream) emitRawOrResequence(
 	return [][]byte{encoded}, true, nil
 }
 
+// applyRestoredNamespaceMembers updates name and namespace on an item member
+// slice when they differ from pair and reports whether any member changed.
+func applyRestoredNamespaceMembers(
+	iMembers []rawMember,
+	curName string,
+	pair NamespacedName,
+) ([]rawMember, bool) {
+	changed := false
+	if curName != pair.Name {
+		iMembers = setStringMember(iMembers, "name", pair.Name)
+		changed = true
+	}
+	if pair.Namespace == "" {
+		if _, hasNS := findRawMember(iMembers, "namespace"); hasNS {
+			iMembers = deleteRawMember(iMembers, "namespace")
+			changed = true
+		}
+	} else {
+		curNS, hasNS := readMemberString(iMembers, "namespace")
+		if !hasNS || curNS != pair.Namespace {
+			iMembers = setStringMember(iMembers, "namespace", pair.Namespace)
+			changed = true
+		}
+	}
+	return iMembers, changed
+}
+
 // buildCustomInputDeltaMembers constructs ordered JSON members for a response.custom_tool_call_input.delta event.
 func buildCustomInputDeltaMembers(call *responsesActiveProxyCall, delta string, seq *int64) []rawMember {
 	out := []rawMember{
@@ -555,7 +701,8 @@ func buildCustomInputDeltaMembers(call *responsesActiveProxyCall, delta string, 
 	return out
 }
 
-// buildCustomInputDoneMembers constructs ordered JSON members for a response.custom_tool_call_input.done event.
+// buildCustomInputDoneMembers constructs ordered JSON members for a
+// response.custom_tool_call_input.done event carrying the restored client tool name.
 func buildCustomInputDoneMembers(call *responsesActiveProxyCall, input string, seq *int64) []rawMember {
 	out := []rawMember{
 		{name: "type", value: mustMarshalString("response.custom_tool_call_input.done")},
@@ -570,8 +717,8 @@ func buildCustomInputDoneMembers(call *responsesActiveProxyCall, input string, s
 	if call.callID != "" {
 		out = append(out, rawMember{name: "call_id", value: mustMarshalString(call.callID)})
 	}
-	if call.name != "" {
-		out = append(out, rawMember{name: "name", value: mustMarshalString(call.name)})
+	if call.clientName != "" {
+		out = append(out, rawMember{name: "name", value: mustMarshalString(call.clientName)})
 	}
 	out = append(out, rawMember{name: "input", value: mustMarshalString(input)})
 	return out
@@ -579,9 +726,13 @@ func buildCustomInputDoneMembers(call *responsesActiveProxyCall, input string, s
 
 // NeedsResponsesToolAdaptation reports whether a same-protocol OpenAI Responses
 // HTTP or WebSocket request requires client-tool lowering under dialect.
+// Dialects that natively support custom, namespace, and client_search tools, as
+// well as malformed JSON bodies or WS frames other than response.create, return
+// false without allocating an IR tree.
+//
 // Requests carrying non-empty inherited mappings always return true so WS
 // continuation, explicit tools: [] reset, and tool-replacement turns update
-// session state cleanly, whereas WS frames other than response.create return false.
+// session state cleanly.
 func NeedsResponsesToolAdaptation(dialect Dialect, clientBody []byte, inherited *ToolMap) bool {
 	eff := resolveEffectiveDialect(Route{
 		Client:   protocol.ProtocolOpenAIResponses,
@@ -599,82 +750,177 @@ func NeedsResponsesToolAdaptation(dialect Dialect, clientBody []byte, inherited 
 	if err != nil {
 		return false
 	}
-	scope, ok := selectResponsesAdaptationScope(root)
-	if !ok {
+	scope, _, skip, err := selectResponsesAdaptationScope(root)
+	if err != nil || skip {
 		return false
 	}
 
-	if inherited != nil && (!inherited.IsEmpty() || len(inherited.LoweredTools) > 0) {
+	if !inherited.IsEmpty() {
 		return true
 	}
 
 	if rawTools, ok := findRawMember(scope, "tools"); ok && rawTools.Kind() == '[' {
 		if elems, err := parseRawArray(rawTools); err == nil {
 			for _, el := range elems {
-				if el.Kind() != '{' {
-					continue
-				}
-				m, err := parseOrderedObject(el)
-				if err != nil {
-					continue
-				}
-				typ, _ := readMemberString(m, "type")
-				typ = strings.TrimSpace(typ)
-				if (needCustom && typ == "custom") ||
-					(needSearch && (typ == "tool_search" || readMemberBoolPtr(m, "defer_loading") != nil)) ||
-					(needNamespace && typ == "namespace") {
+				if rawToolDeclNeedsAdaptation(el, needCustom, needNamespace, needSearch) {
 					return true
 				}
 			}
 		}
 	}
 
-	if rawInput, ok := findRawMember(scope, "input"); ok && rawInput.Kind() == '[' {
-		if items, err := parseRawArray(rawInput); err == nil {
-			for _, item := range items {
-				if item.Kind() != '{' {
-					continue
-				}
-				m, err := parseOrderedObject(item)
-				if err != nil {
-					continue
-				}
-				typ, _ := readMemberString(m, "type")
-				typ = strings.TrimSpace(typ)
-				switch typ {
-				case "custom_tool_call", "custom_tool_call_output":
-					if needCustom {
+	if rawInput, ok := findRawMember(scope, "input"); ok {
+		switch rawInput.Kind() {
+		case '[':
+			if items, err := parseRawArray(rawInput); err == nil {
+				for _, item := range items {
+					if rawInputItemNeedsAdaptation(item, needCustom, needNamespace, needSearch) {
 						return true
 					}
-				case "tool_search_call", "tool_search_output":
-					if needSearch {
-						return true
-					}
-				case "additional_tools":
-					if needNamespace || needCustom || needSearch {
-						return true
-					}
-				case "function_call":
-					if needNamespace {
-						if ns, _ := readMemberString(m, "namespace"); strings.TrimSpace(ns) != "" {
-							return true
-						}
-					}
 				}
+			}
+		case '{':
+			if rawInputItemNeedsAdaptation(rawInput, needCustom, needNamespace, needSearch) {
+				return true
 			}
 		}
 	}
 
 	if rawTC, ok := findRawMember(scope, "tool_choice"); ok && rawTC.Kind() == '{' {
-		if m, err := parseOrderedObject(rawTC); err == nil {
-			typ, _ := readMemberString(m, "type")
-			typ = strings.TrimSpace(typ)
-			ns, _ := readMemberString(m, "namespace")
-			if (needCustom && typ == "custom") ||
-				(needSearch && typ == "tool_search") ||
-				(needNamespace && (typ == "namespace" || strings.TrimSpace(ns) != "")) {
+		if rawToolChoiceNeedsAdaptation(rawTC, needCustom, needNamespace, needSearch) {
+			return true
+		}
+	}
+	return false
+}
+
+// rawToolDeclNeedsAdaptation reports whether one tools[] JSON element requires
+// lowering under needCustom, needNamespace, or needSearch.
+func rawToolDeclNeedsAdaptation(el jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
+	if el.Kind() != '{' {
+		return false
+	}
+	m, err := parseOrderedObject(el)
+	if err != nil {
+		return false
+	}
+	typ, _ := readMemberString(m, "type")
+	typ = strings.TrimSpace(typ)
+	if (needCustom && typ == "custom") ||
+		(needSearch && (typ == "tool_search" || readMemberBoolPtr(m, "defer_loading") != nil)) ||
+		(needNamespace && typ == "namespace") {
+		return true
+	}
+	if typ == "namespace" && (needCustom || needSearch) {
+		childrenRaw, hasTools := findRawMember(m, "tools")
+		if !hasTools || childrenRaw.Kind() != '[' {
+			childrenRaw, _ = findRawMember(m, "children")
+		}
+		if len(childrenRaw) > 0 && childrenRaw.Kind() == '[' {
+			if chElems, err := parseRawArray(childrenRaw); err == nil {
+				for _, ch := range chElems {
+					if rawToolDeclNeedsAdaptation(ch, needCustom, false, needSearch) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// rawInputItemNeedsAdaptation reports whether one input item object requires
+// lowering under needCustom, needNamespace, or needSearch.
+func rawInputItemNeedsAdaptation(item jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
+	if item.Kind() != '{' {
+		return false
+	}
+	m, err := parseOrderedObject(item)
+	if err != nil {
+		return false
+	}
+	typ, _ := readMemberString(m, "type")
+	switch strings.TrimSpace(typ) {
+	case "custom_tool_call":
+		if needCustom {
+			return true
+		}
+		if needNamespace {
+			if _, hasNS := findRawMember(m, "namespace"); hasNS {
 				return true
 			}
+		}
+	case "custom_tool_call_output":
+		return needCustom
+	case "tool_search_call", "tool_search_output":
+		return needSearch
+	case "additional_tools":
+		return needNamespace || needCustom || needSearch
+	case "function_call":
+		if needNamespace {
+			if _, hasNS := findRawMember(m, "namespace"); hasNS {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rawToolChoiceNeedsAdaptation reports whether an object-shaped tool_choice
+// value or its allowed_tools entries require lowering.
+func rawToolChoiceNeedsAdaptation(rawTC jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
+	m, err := parseOrderedObject(rawTC)
+	if err != nil {
+		return false
+	}
+	typ, _ := readMemberString(m, "type")
+	typ = strings.TrimSpace(typ)
+	_, hasNS := findRawMember(m, "namespace")
+	if (needCustom && typ == "custom") ||
+		(needSearch && typ == "tool_search") ||
+		(needNamespace && (typ == "namespace" || hasNS)) {
+		return true
+	}
+	if typ == "allowed_tools" {
+		if rawList, ok := findRawMember(m, "tools"); ok && rawList.Kind() == '[' {
+			if allowedListNeedsAdaptation(rawList, needCustom, needNamespace, needSearch) {
+				return true
+			}
+		}
+		if rawWrap, ok := findRawMember(m, "allowed_tools"); ok && rawWrap.Kind() == '{' {
+			if wm, err := parseOrderedObject(rawWrap); err == nil {
+				if rawList, ok := findRawMember(wm, "tools"); ok && rawList.Kind() == '[' {
+					if allowedListNeedsAdaptation(rawList, needCustom, needNamespace, needSearch) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// allowedListNeedsAdaptation reports whether any allowed_tools entry requires lowering.
+func allowedListNeedsAdaptation(rawList jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
+	elems, err := parseRawArray(rawList)
+	if err != nil {
+		return false
+	}
+	for _, el := range elems {
+		if el.Kind() != '{' {
+			continue
+		}
+		em, err := parseOrderedObject(el)
+		if err != nil {
+			continue
+		}
+		eType, _ := readMemberString(em, "type")
+		eType = strings.TrimSpace(eType)
+		_, hasNS := findRawMember(em, "namespace")
+		if (needCustom && eType == "custom") ||
+			(needSearch && eType == "tool_search") ||
+			(needNamespace && (eType == "namespace" || hasNS)) {
+			return true
 		}
 	}
 	return false
@@ -683,12 +929,13 @@ func NeedsResponsesToolAdaptation(dialect Dialect, clientBody []byte, inherited 
 // AdaptResponsesTools lowers unsupported custom, namespace, and tool_search
 // declarations and history items inside a same-protocol Responses HTTP or WS
 // request body in place while preserving unrelated fields, item-level cache
-// breakpoints, compaction items, and large integers.
+// breakpoints, compaction items, raw reasoning tokens, and large integers.
 //
 // Payloads that require no changes return clientBody unchanged alongside a
-// detached clone of inherited. When tools are lowered, the returned ToolMap
-// retains serialized LoweredTools declarations so subsequent WS continuation
-// turns omitting tools[] still supply the lowered list upstream.
+// detached clone of inherited (or nil when explicit replacement cleared tools).
+// When tools are lowered, the returned ToolMap retains serialized LoweredTools
+// declarations so subsequent WS continuation turns omitting tools[] or model
+// still supply the lowered list upstream.
 func AdaptResponsesTools(
 	clientBody []byte,
 	dialect Dialect,
@@ -711,29 +958,12 @@ func AdaptResponsesTools(
 		return nil, nil, nil, fmt.Errorf("adapt responses tools: %w", err)
 	}
 
-	if rawType, hasType := findRawMember(root, "type"); hasType {
-		var frameType string
-		if err := unmarshalPermissive(rawType, &frameType); err == nil {
-			trimmed := strings.TrimSpace(frameType)
-			if trimmed != "" && trimmed != "response.create" {
-				return clientBody, inherited.Clone(), nil, nil
-			}
-		}
+	scope, nestedScope, skip, err := selectResponsesAdaptationScope(root)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("adapt responses tools nested response: %w", err)
 	}
-
-	nestedScope := false
-	scope := root
-	if _, hasRootTools := findRawMember(root, "tools"); !hasRootTools {
-		if _, hasRootInput := findRawMember(root, "input"); !hasRootInput {
-			if rawResp, hasResp := findRawMember(root, "response"); hasResp && rawResp.Kind() == '{' {
-				parsedResp, err := parseOrderedObject(rawResp)
-				if err != nil {
-					return nil, nil, nil, fmt.Errorf("adapt responses tools nested response: %w", err)
-				}
-				scope = parsedResp
-				nestedScope = true
-			}
-		}
+	if skip {
+		return clientBody, inherited.Clone(), nil, nil
 	}
 
 	rebuiltScope, tm, losses, changed, err := adaptResponsesScopeMembers(
@@ -793,30 +1023,46 @@ func RestoreResponsesTools(upstreamBody []byte, tools *ToolMap) ([]byte, error) 
 	return out, nil
 }
 
-// selectResponsesAdaptationScope returns the target member slice for HTTP or WS frames.
-func selectResponsesAdaptationScope(root []rawMember) ([]rawMember, bool) {
+// selectResponsesAdaptationScope resolves whether root is a non-create WS frame
+// (skip=true), a nested WS response.create envelope (nested=true), or a
+// top-level Responses request object. Top-level tools, input, or tool_choice
+// fields take precedence so unrelated root response fields never shadow HTTP payloads.
+func selectResponsesAdaptationScope(root []rawMember) ([]rawMember, bool, bool, error) {
 	if rawType, hasType := findRawMember(root, "type"); hasType {
 		var frameType string
 		if err := unmarshalPermissive(rawType, &frameType); err == nil {
 			trimmed := strings.TrimSpace(frameType)
 			if trimmed != "" && trimmed != "response.create" {
-				return nil, false
+				return nil, false, true, nil
 			}
 		}
 	}
-	if _, hasTools := findRawMember(root, "tools"); !hasTools {
-		if _, hasInput := findRawMember(root, "input"); !hasInput {
-			if rawResp, hasResp := findRawMember(root, "response"); hasResp && rawResp.Kind() == '{' {
-				if nested, err := parseOrderedObject(rawResp); err == nil {
-					return nested, true
-				}
+	_, hasTools := findRawMember(root, "tools")
+	_, hasInput := findRawMember(root, "input")
+	_, hasToolChoice := findRawMember(root, "tool_choice")
+	// Enter a nested response object only when root omits all request tool and
+	// input fields, matching nested WebSocket response.create envelopes safely.
+	if !hasTools && !hasInput && !hasToolChoice {
+		if rawResp, hasResp := findRawMember(root, "response"); hasResp && rawResp.Kind() == '{' {
+			nested, err := parseOrderedObject(rawResp)
+			if err != nil {
+				return nil, false, false, err
 			}
+			return nested, true, false, nil
 		}
 	}
-	return root, true
+	return root, false, false, nil
 }
 
-// adaptResponsesScopeMembers adapts tools, input, and tool_choice on scope.
+// adaptResponsesScopeMembers lowers tools, input, and tool_choice on scope
+// according to dialect and inherited session state, returning the updated
+// ordered members, next-turn ToolMap, original-coordinate ir.Loss slice, and
+// whether any wire member changed.
+//
+// Omitted tools[] turns reconstruct declarations from inherited.LoweredTools,
+// whereas explicit tools: [] or ordinary function replacements clear returned
+// session restorations while still consulting non-conflicting inherited
+// mappings to lower historical calls in input[].
 func adaptResponsesScopeMembers(
 	scope []rawMember,
 	dialect Dialect,
@@ -856,23 +1102,42 @@ func adaptResponsesScopeMembers(
 	}
 
 	var inputElems []jsontext.Value
-	hasInputArray := false
-	if rawInputVal, ok := findRawMember(scope, "input"); ok && rawInputVal.Kind() == '[' {
-		parsed, err := parseRawArray(rawInputVal)
-		if err != nil {
-			return nil, nil, nil, false, err
+	var origInputIndices []int
+	hasInputItems := false
+	singleObjectInput := false
+	if rawInputVal, ok := findRawMember(scope, "input"); ok {
+		switch rawInputVal.Kind() {
+		case '[':
+			parsed, err := parseRawArray(rawInputVal)
+			if err != nil {
+				return nil, nil, nil, false, err
+			}
+			inputElems = parsed
+			origInputIndices = make([]int, len(parsed))
+			for i := range parsed {
+				origInputIndices[i] = i
+			}
+			hasInputItems = true
+		case '{':
+			inputElems = []jsontext.Value{rawInputVal}
+			origInputIndices = []int{0}
+			hasInputItems = true
+			singleObjectInput = true
 		}
-		inputElems = parsed
-		hasInputArray = true
 	}
 
+	origInputElems := inputElems
 	changed := injectedFromInherited
+	liftedAdditionalTools := false
 	var losses []ir.Loss
 
-	// Lift additional_tools entries from input[] into toolElems unless tools was explicitly reset.
-	if !toolsReset && hasInputArray && (needNamespace || needCustom || needSearch) {
+	// Lift additional_tools carrier items out of input[] into toolElems unless
+	// tools[] was explicitly reset, because function-only Responses endpoints
+	// reject additional_tools inside input[].
+	if !toolsReset && hasInputItems && (needNamespace || needCustom || needSearch) {
 		filteredInput := make([]jsontext.Value, 0, len(inputElems))
-		for _, item := range inputElems {
+		filteredIndices := make([]int, 0, len(inputElems))
+		for i, item := range inputElems {
 			if item.Kind() == '{' {
 				if m, err := parseOrderedObject(item); err == nil {
 					if typ, _ := readMemberString(m, "type"); strings.TrimSpace(typ) == "additional_tools" {
@@ -885,28 +1150,43 @@ func adaptResponsesScopeMembers(
 							return nil, nil, nil, false, err
 						}
 						toolElems = append(toolElems, addElems...)
+						liftedAdditionalTools = true
 						changed = true
 						continue
 					}
 				}
 			}
 			filteredInput = append(filteredInput, item)
+			filteredIndices = append(filteredIndices, origInputIndices[i])
 		}
 		inputElems = filteredInput
+		origInputIndices = filteredIndices
+		if liftedAdditionalTools && singleObjectInput {
+			singleObjectInput = false
+		}
 	}
 
 	if toolsReset || len(toolElems) == 0 {
 		var effInherited *ToolMap
-		if inherited != nil {
+		if inherited != nil && !toolsReset {
 			effInherited = inherited.Clone()
 		}
-		histTM, err := collectResponsesInputHistoryMap(inputElems, effInherited, maxBytes)
+		var inheritedForHistory *ToolMap
+		if inherited != nil {
+			inheritedForHistory = inherited.Clone()
+		}
+		histTM, err := collectResponsesInputHistoryMap(inputElems, inheritedForHistory, maxBytes)
 		if err != nil {
 			return nil, nil, nil, false, err
 		}
-		if hasInputArray {
+		if liftedAdditionalTools && !toolsReset {
+			scope = setRawMember(scope, "tools", jsontext.Value("[]"))
+			changed = true
+		}
+		if hasInputItems {
 			rebuiltIn, inChanged, inLosses, err := rewriteResponsesRawInputItems(
 				inputElems,
+				origInputIndices,
 				histTM,
 				maxBytes,
 				needCustom,
@@ -916,12 +1196,12 @@ func adaptResponsesScopeMembers(
 			if err != nil {
 				return nil, nil, nil, false, err
 			}
-			if inChanged {
-				encIn, err := encodeRawArray(rebuiltIn)
-				if err != nil {
-					return nil, nil, nil, false, err
+			if inChanged || liftedAdditionalTools {
+				updatedScope, encErr := writeRebuiltInputOnScope(scope, rebuiltIn, singleObjectInput)
+				if encErr != nil {
+					return nil, nil, nil, false, encErr
 				}
-				scope = setRawMember(scope, "input", encIn)
+				scope = updatedScope
 				changed = true
 				losses = append(losses, inLosses...)
 			}
@@ -942,7 +1222,7 @@ func adaptResponsesScopeMembers(
 		return scope, effInherited, losses, changed, nil
 	}
 
-	irTools, irNamespaces, passthroughIdx, err := parseRawResponsesToolsForLowering(toolElems)
+	irTools, irNamespaces, origins, err := parseRawResponsesToolsForLowering(toolElems)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -980,16 +1260,17 @@ func adaptResponsesScopeMembers(
 		losses = append(losses, toolLosses...)
 	}
 
-	// Merge historical tool_search_output / additional_tools evidence from input[] into tm.
-	if err := mergeRawHistoryIdentityEvidence(tm, inputElems, maxBytes); err != nil {
+	// Merge historical tool_search_output and additional_tools evidence from
+	// pre-lift input into tm while enforcing name-collision checks against active tools.
+	if err := mergeRawHistoryIdentityEvidence(tm, origInputElems, maxBytes); err != nil {
 		return nil, nil, nil, false, err
 	}
 
 	rebuiltTools, toolsRewritten, err := serializeAdaptedResponsesTools(
-		toolElems,
-		passthroughIdx,
+		len(toolElems),
+		origins,
+		coords,
 		syntheticReq.Tools,
-		tm,
 		maxBytes,
 		needCustom,
 		needNamespace,
@@ -998,7 +1279,7 @@ func adaptResponsesScopeMembers(
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	if toolsRewritten || injectedFromInherited {
+	if toolsRewritten || injectedFromInherited || liftedAdditionalTools {
 		encTools, err := encodeRawArray(rebuiltTools)
 		if err != nil {
 			return nil, nil, nil, false, err
@@ -1015,9 +1296,10 @@ func adaptResponsesScopeMembers(
 		inputTM = mergeInheritedForHistoryRewrite(tm, inherited)
 	}
 
-	if hasInputArray {
+	if hasInputItems {
 		rebuiltIn, inChanged, inLosses, err := rewriteResponsesRawInputItems(
 			inputElems,
+			origInputIndices,
 			inputTM,
 			maxBytes,
 			needCustom,
@@ -1027,15 +1309,13 @@ func adaptResponsesScopeMembers(
 		if err != nil {
 			return nil, nil, nil, false, err
 		}
-		if inChanged || changed {
-			encIn, err := encodeRawArray(rebuiltIn)
-			if err != nil {
-				return nil, nil, nil, false, err
+		if inChanged || liftedAdditionalTools {
+			updatedScope, encErr := writeRebuiltInputOnScope(scope, rebuiltIn, singleObjectInput)
+			if encErr != nil {
+				return nil, nil, nil, false, encErr
 			}
-			if inChanged || !bytes.Equal(encIn, mustFindMember(scope, "input")) {
-				scope = setRawMember(scope, "input", encIn)
-				changed = true
-			}
+			scope = updatedScope
+			changed = true
 			losses = append(losses, inLosses...)
 		}
 	}
@@ -1056,6 +1336,23 @@ func adaptResponsesScopeMembers(
 	return scope, tm, losses, changed, nil
 }
 
+// writeRebuiltInputOnScope writes rebuiltIn back to scope["input"] as either a
+// single JSON object (when singleObject is true) or a compact JSON array.
+func writeRebuiltInputOnScope(
+	scope []rawMember,
+	rebuiltIn []jsontext.Value,
+	singleObject bool,
+) ([]rawMember, error) {
+	if singleObject && len(rebuiltIn) == 1 {
+		return setRawMember(scope, "input", rebuiltIn[0]), nil
+	}
+	encIn, err := encodeRawArray(rebuiltIn)
+	if err != nil {
+		return nil, err
+	}
+	return setRawMember(scope, "input", encIn), nil
+}
+
 // mergeInheritedForHistoryRewrite returns a detached ToolMap combining active
 // declarations with non-conflicting inherited namespace and custom call mappings.
 func mergeInheritedForHistoryRewrite(active, inherited *ToolMap) *ToolMap {
@@ -1072,6 +1369,14 @@ func mergeInheritedForHistoryRewrite(active, inherited *ToolMap) *ToolMap {
 	for k, v := range inherited.CustomTools {
 		if !merged.FunctionTools[k] {
 			merged.CustomTools[k] = v
+		}
+	}
+	if merged.CustomNames == nil && len(inherited.CustomNames) > 0 {
+		merged.CustomNames = make(map[string]NamespacedName, len(inherited.CustomNames))
+	}
+	for k, ident := range inherited.CustomNames {
+		if _, exists := merged.CustomNames[k]; !exists && !merged.FunctionTools[k] {
+			merged.CustomNames[k] = ident
 		}
 	}
 	if merged.CallNames == nil && len(inherited.CallNames) > 0 {
@@ -1094,7 +1399,13 @@ func mergeInheritedForHistoryRewrite(active, inherited *ToolMap) *ToolMap {
 }
 
 // rebuildClientToolsFromInherited reconstructs client-shaped tool JSON items
-// from inherited.LoweredTools and inherited identity maps for WS continuation turns.
+// from inherited.LoweredTools and inherited identity maps for WebSocket
+// continuation turns that omit tools[].
+//
+// Proxy tool_search functions revert to tool_search declarations, custom
+// functions restore their original unsanitized client names and optional
+// namespace wrappers, and flattened namespace functions re-wrap inside
+// single-child namespace objects so lowerTools reproduces identical mappings.
 func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMap) ([]jsontext.Value, error) {
 	out := make([]jsontext.Value, 0, len(lowered))
 	for _, raw := range lowered {
@@ -1119,14 +1430,36 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 				return nil, err
 			}
 			out = append(out, ts)
+
 		case inherited.IsCustomTool(name):
+			orig, _ := inherited.LookupCustomTool(name)
 			m = setStringMember(m, "type", "custom")
+			if orig.Name != "" {
+				m = setStringMember(m, "name", orig.Name)
+			}
 			m = deleteRawMember(m, "parameters")
-			enc, err := encodeOrderedObject(m)
+			childEnc, err := encodeOrderedObject(m)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, enc)
+			if orig.Namespace == "" {
+				out = append(out, childEnc)
+				continue
+			}
+			childArr, err := encodeRawArray([]jsontext.Value{childEnc})
+			if err != nil {
+				return nil, err
+			}
+			nsObj, err := encodeOrderedObject([]rawMember{
+				{name: "type", value: mustMarshalString("namespace")},
+				{name: "name", value: mustMarshalString(orig.Namespace)},
+				{name: "tools", value: childArr},
+			})
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, nsObj)
+
 		case inherited.NamespaceTools[name].Namespace != "" && !inherited.FunctionTools[name]:
 			ident := inherited.NamespaceTools[name]
 			m = setStringMember(m, "type", "function")
@@ -1148,6 +1481,7 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 				return nil, err
 			}
 			out = append(out, nsObj)
+
 		default:
 			out = append(out, jsontext.Value(bytes.Clone(raw)))
 		}
@@ -1155,19 +1489,24 @@ func rebuildClientToolsFromInherited(lowered []jsontext.Value, inherited *ToolMa
 	return out, nil
 }
 
-// parseRawResponsesToolsForLowering extracts IR Tool and Namespace slices from raw tools[].
+// parseRawResponsesToolsForLowering extracts IR Tool and Namespace slices from
+// rawTools alongside per-IR-slot rawToolOrigin records so untouched tools and
+// lowered child objects retain all original JSON members and numeric tokens.
+// Unrecognized tool types stay wrapped as ToolHosted opaque items.
 func parseRawResponsesToolsForLowering(
 	rawTools []jsontext.Value,
-) ([]ir.Tool, []ir.Namespace, map[int]jsontext.Value, error) {
+) ([]ir.Tool, []ir.Namespace, []rawToolOrigin, error) {
 	var tools []ir.Tool
 	var namespaces []ir.Namespace
-	passthrough := make(map[int]jsontext.Value)
+	var origins []rawToolOrigin
 
 	for _, raw := range rawTools {
 		if raw.Kind() != '{' {
-			idx := len(tools)
-			passthrough[idx] = raw
-			tools = append(tools, ir.Tool{Kind: ir.ToolHosted, Hosted: &ir.OpaqueItem{Origin: protocol.ProtocolOpenAIResponses, Raw: raw}})
+			origins = append(origins, rawToolOrigin{raw: raw})
+			tools = append(tools, ir.Tool{
+				Kind:   ir.ToolHosted,
+				Hosted: &ir.OpaqueItem{Origin: protocol.ProtocolOpenAIResponses, Raw: raw},
+			})
 			continue
 		}
 		m, err := parseOrderedObject(raw)
@@ -1185,6 +1524,7 @@ func parseRawResponsesToolsForLowering(
 		switch typ {
 		case "function":
 			params, _ := findRawMember(m, "parameters")
+			origins = append(origins, rawToolOrigin{raw: raw})
 			tools = append(tools, ir.Tool{
 				Kind:         ir.ToolFunction,
 				Name:         name,
@@ -1195,6 +1535,7 @@ func parseRawResponsesToolsForLowering(
 			})
 		case "custom":
 			format, _ := findRawMember(m, "format")
+			origins = append(origins, rawToolOrigin{raw: raw})
 			tools = append(tools, ir.Tool{
 				Kind:         ir.ToolCustom,
 				Name:         name,
@@ -1203,6 +1544,7 @@ func parseRawResponsesToolsForLowering(
 				DeferLoading: deferPtr,
 			})
 		case "tool_search":
+			origins = append(origins, rawToolOrigin{raw: raw})
 			tools = append(tools, ir.Tool{
 				Kind:         ir.ToolClientSearch,
 				Name:         name,
@@ -1244,6 +1586,7 @@ func parseRawResponsesToolsForLowering(
 					switch strings.TrimSpace(cType) {
 					case "function":
 						cParams, _ := findRawMember(cm, "parameters")
+						origins = append(origins, rawToolOrigin{raw: ch, fromNamespace: true})
 						tools = append(tools, ir.Tool{
 							Kind:         ir.ToolFunction,
 							Namespace:    name,
@@ -1255,6 +1598,7 @@ func parseRawResponsesToolsForLowering(
 						})
 					case "custom":
 						cFmt, _ := findRawMember(cm, "format")
+						origins = append(origins, rawToolOrigin{raw: ch, fromNamespace: true})
 						tools = append(tools, ir.Tool{
 							Kind:         ir.ToolCustom,
 							Namespace:    name,
@@ -1267,8 +1611,7 @@ func parseRawResponsesToolsForLowering(
 				}
 			}
 		default:
-			idx := len(tools)
-			passthrough[idx] = raw
+			origins = append(origins, rawToolOrigin{raw: raw})
 			tools = append(tools, ir.Tool{
 				Kind:         ir.ToolHosted,
 				Name:         name,
@@ -1277,7 +1620,7 @@ func parseRawResponsesToolsForLowering(
 			})
 		}
 	}
-	return tools, namespaces, passthrough, nil
+	return tools, namespaces, origins, nil
 }
 
 // extractToolSearchMessagesFromRawInput extracts completed tool_search_output
@@ -1296,10 +1639,9 @@ func extractToolSearchMessagesFromRawInput(inputElems []jsontext.Value) []ir.Mes
 		if strings.TrimSpace(typ) != "tool_search_output" {
 			continue
 		}
-		if rawStatus, hasStatus := findRawMember(m, "status"); hasStatus {
+		if _, hasStatus := findRawMember(m, "status"); hasStatus {
 			statusStr, ok := readMemberString(m, "status")
 			if !ok || strings.TrimSpace(statusStr) != "completed" {
-				_ = rawStatus
 				continue
 			}
 		}
@@ -1323,28 +1665,77 @@ func extractToolSearchMessagesFromRawInput(inputElems []jsontext.Value) []ir.Mes
 	return msgs
 }
 
-// serializeAdaptedResponsesTools serializes lowered tools while keeping
-// untouched function and hosted tool JSON bytes verbatim when unmodified.
+// serializeAdaptedResponsesTools serializes loweredIR using coords and origins
+// so untouched top-level function and hosted tools stay byte-for-byte identical
+// even when sibling namespaces expand or tool_search discoveries append entries.
+//
+// Lowered custom tools and flattened namespace children update only their
+// changed JSON members on the source raw object, orphaned defer_loading flags
+// strip when client_search was lowered away, and newly promoted discovery tools
+// marshal via marshalIRToolAsResponsesWire.
 func serializeAdaptedResponsesTools(
-	origTools []jsontext.Value,
-	passthrough map[int]jsontext.Value,
+	origToolCount int,
+	origins []rawToolOrigin,
+	coords *sourceCoords,
 	loweredIR []ir.Tool,
-	_ *ToolMap,
 	maxBytes int,
-	needCustom, _, needSearch bool,
+	needCustom, needNamespace, needSearch bool,
 ) ([]jsontext.Value, bool, error) {
 	needStripDefer := needSearch && !hasClientSearchTool(loweredIR)
-	changed := len(loweredIR) != len(origTools)
+	changed := len(loweredIR) != origToolCount
 	out := make([]jsontext.Value, 0, len(loweredIR))
 
-	// Fast path when original tools align 1-to-1 and no namespace expansion occurred.
-	sameLen := len(loweredIR) == len(origTools)
 	for i, lt := range loweredIR {
-		if rawHosted, ok := passthrough[i]; ok && lt.Kind == ir.ToolHosted {
-			if needStripDefer && rawHosted.Kind() == '{' {
-				if m, err := parseOrderedObject(rawHosted); err == nil {
-					if _, hasD := findRawMember(m, "defer_loading"); hasD {
-						m = deleteRawMember(m, "defer_loading")
+		srcIdx := coords.origToolIndex(i)
+		if srcIdx >= 0 && srcIdx < len(origins) {
+			orig := origins[srcIdx]
+			if orig.fromNamespace && needNamespace {
+				changed = true
+			}
+			if lt.Kind == ir.ToolHosted {
+				if needStripDefer && orig.raw.Kind() == '{' {
+					if m, err := parseOrderedObject(orig.raw); err == nil {
+						if _, hasD := findRawMember(m, "defer_loading"); hasD {
+							m = deleteRawMember(m, "defer_loading")
+							enc, err := encodeOrderedObject(m)
+							if err != nil {
+								return nil, false, err
+							}
+							out = append(out, enc)
+							changed = true
+							continue
+						}
+					}
+				}
+				out = append(out, orig.raw)
+				continue
+			}
+
+			if orig.raw.Kind() == '{' {
+				m, err := parseOrderedObject(orig.raw)
+				if err == nil {
+					origType, _ := readMemberString(m, "type")
+					origType = strings.TrimSpace(origType)
+					origName, _ := readMemberString(m, "name")
+					origName = strings.TrimSpace(origName)
+
+					switch {
+					case origType == "function" && lt.Kind == ir.ToolFunction:
+						itemChanged := false
+						if lt.Name != origName {
+							m = setStringMember(m, "name", lt.Name)
+							itemChanged = true
+						}
+						if needStripDefer {
+							if _, hasD := findRawMember(m, "defer_loading"); hasD {
+								m = deleteRawMember(m, "defer_loading")
+								itemChanged = true
+							}
+						}
+						if !itemChanged {
+							out = append(out, orig.raw)
+							continue
+						}
 						enc, err := encodeOrderedObject(m)
 						if err != nil {
 							return nil, false, err
@@ -1352,73 +1743,51 @@ func serializeAdaptedResponsesTools(
 						out = append(out, enc)
 						changed = true
 						continue
-					}
-				}
-			}
-			out = append(out, rawHosted)
-			continue
-		}
 
-		if sameLen && i < len(origTools) && origTools[i].Kind() == '{' {
-			m, err := parseOrderedObject(origTools[i])
-			if err == nil {
-				origType, _ := readMemberString(m, "type")
-				origType = strings.TrimSpace(origType)
-				origName, _ := readMemberString(m, "name")
-				origName = strings.TrimSpace(origName)
-
-				switch {
-				case origType == "function" && lt.Kind == ir.ToolFunction && lt.Name == origName:
-					if needStripDefer {
-						if _, hasD := findRawMember(m, "defer_loading"); hasD {
+					case origType == "custom" && needCustom && lt.Kind == ir.ToolFunction:
+						m = setStringMember(m, "type", "function")
+						m = setStringMember(m, "name", lt.Name)
+						m = setRawMember(m, "parameters", jsontext.Value(customToolInputSchema))
+						m = deleteRawMember(m, "format")
+						if needStripDefer {
 							m = deleteRawMember(m, "defer_loading")
-							enc, err := encodeOrderedObject(m)
-							if err != nil {
-								return nil, false, err
+						}
+						enc, err := encodeOrderedObject(m)
+						if err != nil {
+							return nil, false, err
+						}
+						out = append(out, enc)
+						changed = true
+						continue
+
+					case origType == "custom" && !needCustom && lt.Kind == ir.ToolCustom:
+						itemChanged := false
+						if lt.Name != origName {
+							m = setStringMember(m, "name", lt.Name)
+							itemChanged = true
+						}
+						if needStripDefer {
+							if _, hasD := findRawMember(m, "defer_loading"); hasD {
+								m = deleteRawMember(m, "defer_loading")
+								itemChanged = true
 							}
-							out = append(out, enc)
-							changed = true
+						}
+						if !itemChanged {
+							out = append(out, orig.raw)
 							continue
 						}
-					}
-					out = append(out, origTools[i])
-					continue
-
-				case origType == "custom" && needCustom && lt.Kind == ir.ToolFunction:
-					m = setStringMember(m, "type", "function")
-					m = setStringMember(m, "name", lt.Name)
-					m = setRawMember(m, "parameters", jsontext.Value(customToolInputSchema))
-					m = deleteRawMember(m, "format")
-					if needStripDefer {
-						m = deleteRawMember(m, "defer_loading")
-					}
-					enc, err := encodeOrderedObject(m)
-					if err != nil {
-						return nil, false, err
-					}
-					out = append(out, enc)
-					changed = true
-					continue
-
-				case origType == "custom" && !needCustom:
-					if needStripDefer {
-						if _, hasD := findRawMember(m, "defer_loading"); hasD {
-							m = deleteRawMember(m, "defer_loading")
-							enc, err := encodeOrderedObject(m)
-							if err != nil {
-								return nil, false, err
-							}
-							out = append(out, enc)
-							changed = true
-							continue
+						enc, err := encodeOrderedObject(m)
+						if err != nil {
+							return nil, false, err
 						}
-					}
-					out = append(out, origTools[i])
-					continue
+						out = append(out, enc)
+						changed = true
+						continue
 
-				case origType == "tool_search" && !needSearch:
-					out = append(out, origTools[i])
-					continue
+					case origType == "tool_search" && !needSearch:
+						out = append(out, orig.raw)
+						continue
+					}
 				}
 			}
 		}
@@ -1433,7 +1802,9 @@ func serializeAdaptedResponsesTools(
 	return out, changed, nil
 }
 
-// marshalIRToolAsResponsesWire serializes one lowered ir.Tool into a Responses tools[] object.
+// marshalIRToolAsResponsesWire serializes one lowered or promoted ir.Tool into
+// a Responses tools[] JSON object within maxBytes while preserving carried
+// extension fields. Hosted tools with raw wire bytes return a detached clone.
 func marshalIRToolAsResponsesWire(t ir.Tool, maxBytes int) (jsontext.Value, error) {
 	if t.Kind == ir.ToolHosted && t.Hosted != nil && len(t.Hosted.Raw) > 0 {
 		return jsontext.Value(bytes.Clone(t.Hosted.Raw)), nil
@@ -1457,12 +1828,18 @@ func marshalIRToolAsResponsesWire(t ir.Tool, maxBytes int) (jsontext.Value, erro
 		if t.DeferLoading != nil {
 			members = append(members, rawMember{name: "defer_loading", value: marshalBoolRaw(*t.DeferLoading)})
 		}
+		members = appendSortedExtraMembers(members, t.Extra)
 		return encodeOrderedObject(members)
 
 	case ir.ToolClientSearch:
-		return encodeOrderedObject([]rawMember{
+		members := []rawMember{
 			{name: "type", value: mustMarshalString("tool_search")},
-		})
+		}
+		if t.Description != "" {
+			members = append(members, rawMember{name: "description", value: mustMarshalString(t.Description)})
+		}
+		members = appendSortedExtraMembers(members, t.Extra)
+		return encodeOrderedObject(members)
 
 	default:
 		members := []rawMember{
@@ -1481,12 +1858,34 @@ func marshalIRToolAsResponsesWire(t ir.Tool, maxBytes int) (jsontext.Value, erro
 		if t.DeferLoading != nil {
 			members = append(members, rawMember{name: "defer_loading", value: marshalBoolRaw(*t.DeferLoading)})
 		}
+		members = appendSortedExtraMembers(members, t.Extra)
 		return encodeOrderedObject(members)
 	}
 }
 
+// appendSortedExtraMembers appends non-colliding extension entries from extra
+// onto members in deterministic lexical key order without direct map indexing.
+// Zero Extra values or keys already present on members are skipped.
+func appendSortedExtraMembers(members []rawMember, extra ir.Extra) []rawMember {
+	if extra.IsZero() {
+		return members
+	}
+	var pairs []rawMember
+	for k, v := range extra.Members {
+		if _, exists := findRawMember(members, k); !exists {
+			pairs = append(pairs, rawMember{name: k, value: v})
+		}
+	}
+	slices.SortFunc(pairs, func(a, b rawMember) int {
+		return strings.Compare(a.name, b.name)
+	})
+	return append(members, pairs...)
+}
+
 // collectResponsesInputHistoryMap extracts declaration evidence from
-// additional_tools and tool_search_output items when tools[] is absent or reset.
+// additional_tools and tool_search_output items when tools[] is absent or
+// explicitly reset. Non-nil inherited mappings merge afterward and return an
+// error if historical declarations conflict with inherited session identities.
 func collectResponsesInputHistoryMap(
 	inputElems []jsontext.Value,
 	inherited *ToolMap,
@@ -1494,6 +1893,7 @@ func collectResponsesInputHistoryMap(
 ) (*ToolMap, error) {
 	tm := &ToolMap{
 		CustomTools:        make(map[string]bool),
+		CustomNames:        make(map[string]NamespacedName),
 		NamespaceTools:     make(map[string]NamespacedName),
 		CallNames:          make(map[NamespacedName]string),
 		FunctionTools:      make(map[string]bool),
@@ -1504,6 +1904,7 @@ func collectResponsesInputHistoryMap(
 	}
 	if inherited != nil {
 		maps.Copy(tm.CustomTools, inherited.CustomTools)
+		maps.Copy(tm.CustomNames, inherited.CustomNames)
 		if inherited.ToolSearch {
 			tm.ToolSearch = true
 		}
@@ -1525,8 +1926,52 @@ func collectResponsesInputHistoryMap(
 }
 
 // mergeRawHistoryIdentityEvidence registers tool declarations embedded in
-// historical tool_search_output and additional_tools items into tm.
+// completed tool_search_output and additional_tools items into tm while
+// rejecting executable name collisions against active tools.
+//
+// Plain functions discovered through tool_search_output or additional_tools
+// also register {Namespace: fnName, Name: fnName} aliases so Codex calls that
+// repeat the function's own name in namespace resolve and restore cleanly.
 func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, maxBytes int) error {
+	if tm.CustomTools == nil {
+		tm.CustomTools = make(map[string]bool)
+	}
+	if tm.CustomNames == nil {
+		tm.CustomNames = make(map[string]NamespacedName)
+	}
+	if tm.NamespaceTools == nil {
+		tm.NamespaceTools = make(map[string]NamespacedName)
+	}
+	if tm.CallNames == nil {
+		tm.CallNames = make(map[NamespacedName]string)
+	}
+	if tm.FunctionTools == nil {
+		tm.FunctionTools = make(map[string]bool)
+	}
+	if tm.DeclaredNamespaces == nil {
+		tm.DeclaredNamespaces = make(map[string]bool)
+	}
+
+	owners := make(map[string]string)
+	for up := range tm.FunctionTools {
+		owners[up] = fmt.Sprintf("function:%q:%q", "", up)
+	}
+	for up := range tm.CustomTools {
+		canon := NamespacedName{Name: up}
+		if orig, ok := tm.CustomNames[up]; ok {
+			canon = orig
+		}
+		owners[up] = fmt.Sprintf("custom:%q:%q", canon.Namespace, canon.Name)
+	}
+	for up, canon := range tm.NamespaceTools {
+		if tm.FunctionTools[up] && canon.Namespace == canon.Name && canon.Name == up {
+			owners[up] = fmt.Sprintf("function:%q:%q", "", up)
+		} else {
+			owners[up] = fmt.Sprintf("function:%q:%q", canon.Namespace, canon.Name)
+		}
+	}
+
+	discoveredFunctions := make(map[string]bool)
 	for _, item := range inputElems {
 		if item.Kind() != '{' {
 			continue
@@ -1573,49 +2018,102 @@ func mergeRawHistoryIdentityEvidence(tm *ToolMap, inputElems []jsontext.Value, m
 					children = ht.Children
 				}
 				for _, ch := range children {
-					if strings.TrimSpace(ch.Type) != "function" {
-						continue
-					}
+					cType := strings.TrimSpace(ch.Type)
 					cName := strings.TrimSpace(ch.Name)
 					if cName == "" {
 						continue
 					}
-					up := flattenNamespaceToolName(htName, cName, maxBytes)
-					canon := NamespacedName{Namespace: htName, Name: cName}
-					if canon.Namespace == defaultFunctionsNamespace {
-						canon.Namespace = ""
+					switch cType {
+					case "function":
+						up := flattenNamespaceToolName(htName, cName, maxBytes)
+						canon := NamespacedName{Namespace: htName, Name: cName}
+						if canon.Namespace == defaultFunctionsNamespace {
+							canon.Namespace = ""
+						}
+						owner := fmt.Sprintf("function:%q:%q", canon.Namespace, canon.Name)
+						if prev, exists := owners[up]; exists && prev != owner {
+							return fmt.Errorf("namespace tool %q/%q conflicts with upstream function name %q", htName, cName, up)
+						}
+						owners[up] = owner
+						tm.CallNames[NamespacedName{Namespace: htName, Name: cName}] = up
+						tm.NamespaceTools[up] = canon
+						if canon.Namespace == "" {
+							tm.CallNames[canon] = up
+							tm.FunctionTools[up] = true
+						}
+					case "custom":
+						up, _ := sanitizeExecutableToolName(flattenNamespaceToolName(htName, cName, maxBytes), maxBytes)
+						canon := NamespacedName{Namespace: htName, Name: cName}
+						if canon.Namespace == defaultFunctionsNamespace {
+							canon.Namespace = ""
+						}
+						owner := fmt.Sprintf("custom:%q:%q", canon.Namespace, canon.Name)
+						if prev, exists := owners[up]; exists && prev != owner {
+							return fmt.Errorf("namespace custom tool %q/%q conflicts with upstream function name %q", htName, cName, up)
+						}
+						owners[up] = owner
+						tm.CallNames[NamespacedName{Namespace: htName, Name: cName}] = up
 					}
-					tm.CallNames[NamespacedName{Namespace: htName, Name: cName}] = up
-					tm.NamespaceTools[up] = canon
 				}
 			case "function":
-				if htName != "" {
-					tm.CallNames[NamespacedName{Name: htName}] = htName
-					tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: htName}] = htName
-					if tm.FunctionTools[htName] && htName != defaultFunctionsNamespace {
-						ident := NamespacedName{Namespace: htName, Name: htName}
-						tm.CallNames[ident] = htName
-						tm.NamespaceTools[htName] = ident
-					}
+				if htName == "" {
+					continue
 				}
+				owner := fmt.Sprintf("function:%q:%q", "", htName)
+				if prev, exists := owners[htName]; exists && prev != owner {
+					return fmt.Errorf("tool %q conflicts with an existing converted tool identity", htName)
+				}
+				owners[htName] = owner
+				tm.CallNames[NamespacedName{Name: htName}] = htName
+				tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: htName}] = htName
+				tm.FunctionTools[htName] = true
+				discoveredFunctions[htName] = true
+
 			case "custom":
-				if htName != "" {
-					tm.CallNames[NamespacedName{Name: htName}] = htName
+				if htName == "" {
+					continue
 				}
+				sanitized, _ := sanitizeExecutableToolName(htName, maxBytes)
+				owner := fmt.Sprintf("custom:%q:%q", "", htName)
+				if prev, exists := owners[sanitized]; exists && prev != owner {
+					return fmt.Errorf("tool %q conflicts with an existing converted tool identity", htName)
+				}
+				owners[sanitized] = owner
+				tm.CallNames[NamespacedName{Name: htName}] = sanitized
+				tm.CallNames[NamespacedName{Namespace: defaultFunctionsNamespace, Name: htName}] = sanitized
 			}
 		}
+	}
+
+	// Codex calls to plain functions discovered via tool_search_output or
+	// additional_tools place the function's bare name in namespace; register that
+	// self-qualified alias unless it collides with a declared namespace tool.
+	for fnName := range discoveredFunctions {
+		if !tm.FunctionTools[fnName] || fnName == defaultFunctionsNamespace {
+			continue
+		}
+		ident := NamespacedName{Namespace: fnName, Name: fnName}
+		if prev, exists := tm.CallNames[ident]; exists && prev != fnName {
+			return fmt.Errorf("discovered function %q conflicts with a namespace tool of the same identity", fnName)
+		}
+		tm.CallNames[ident] = fnName
+		tm.NamespaceTools[fnName] = ident
 	}
 	return nil
 }
 
 // rewriteResponsesRawInputItems lowers custom, search, and namespaced call and
-// output items in inputElems while keeping all other items (such as compaction
-// and prompt_cache_breakpoint) byte-for-byte unchanged. It reports whether any
-// element changed alongside input[i] LossToolLowered entries, and returns an
-// error when historical replay names collide or tool_search_output omits a
-// non-empty string call_id.
+// output items in inputElems while keeping all other items (such as compaction,
+// raw reasoning tokens, and prompt_cache_breakpoint) byte-for-byte unchanged.
+// Disappeared namespace calls receive deterministic collision-free replay names
+// from allocateIRHistoryNames without mutating active restoration state in tm.
+//
+// It reports whether any element changed alongside original-coordinate input[i]
+// LossToolLowered entries, and returns an error when historical replay names
+// collide or tool_search_output omits a non-empty string call_id.
 func rewriteResponsesRawInputItems(
 	inputElems []jsontext.Value,
+	origIndices []int,
 	tm *ToolMap,
 	maxBytes int,
 	needCustom, needNamespace, needSearch bool,
@@ -1642,12 +2140,13 @@ func rewriteResponsesRawInputItems(
 				}},
 			})
 		case "custom_tool_call":
+			ns, _ := readMemberString(m, "namespace")
 			name, _ := readMemberString(m, "name")
 			syntheticMsgs = append(syntheticMsgs, ir.Message{
 				Role: ir.RoleAssistant,
 				Parts: []ir.Part{{
 					Kind: ir.PartToolCall,
-					Call: &ir.ToolCall{Tool: ir.ToolRef{Kind: ir.ToolCustom, Name: name}},
+					Call: &ir.ToolCall{Tool: ir.ToolRef{Kind: ir.ToolCustom, Namespace: ns, Name: name}},
 				}},
 			})
 		}
@@ -1672,7 +2171,11 @@ func rewriteResponsesRawInputItems(
 		}
 		typ, _ := readMemberString(m, "type")
 		typ = strings.TrimSpace(typ)
-		iPath := fmt.Sprintf("input[%d]", idx)
+		origIdx := idx
+		if idx < len(origIndices) {
+			origIdx = origIndices[idx]
+		}
+		iPath := fmt.Sprintf("input[%d]", origIdx)
 
 		switch typ {
 		case "custom_tool_call":
@@ -1682,8 +2185,10 @@ func rewriteResponsesRawInputItems(
 				ns, _ := readMemberString(m, "namespace")
 				trimmedNS := strings.TrimSpace(ns)
 				targetName := trimmedName
-				if needNamespace && trimmedNS != "" {
-					targetName = flattenNamespaceToolName(trimmedNS, targetName, maxBytes)
+				if needNamespace {
+					if trimmedNS != "" {
+						targetName = flattenNamespaceToolName(trimmedNS, targetName, maxBytes)
+					}
 					m = deleteRawMember(m, "namespace")
 				}
 				sanitized, _ := sanitizeExecutableToolName(targetName, maxBytes)
@@ -1701,6 +2206,31 @@ func rewriteResponsesRawInputItems(
 				changed = true
 				losses = append(losses, ir.Loss{Kind: ir.LossToolLowered, Path: iPath})
 				continue
+			}
+			if needNamespace {
+				if _, hasNS := findRawMember(m, "namespace"); hasNS {
+					ns, _ := readMemberString(m, "namespace")
+					trimmedNS := strings.TrimSpace(ns)
+					name, _ := readMemberString(m, "name")
+					trimmedName := strings.TrimSpace(name)
+					if trimmedNS != "" {
+						flat := flattenNamespaceToolName(trimmedNS, trimmedName, maxBytes)
+						if flat != name {
+							m = setStringMember(m, "name", flat)
+						}
+					}
+					m = deleteRawMember(m, "namespace")
+					enc, err := encodeOrderedObject(m)
+					if err != nil {
+						return nil, false, nil, err
+					}
+					out[idx] = enc
+					changed = true
+					if trimmedNS != "" && trimmedNS != defaultFunctionsNamespace {
+						losses = append(losses, ir.Loss{Kind: ir.LossToolLowered, Path: iPath})
+					}
+					continue
+				}
 			}
 			out[idx] = item
 
@@ -1747,15 +2277,18 @@ func rewriteResponsesRawInputItems(
 				}
 				m = setStringMember(m, "type", "function_call_output")
 				m = normalizeRawItemIDMember(m)
-				if _, hasOut := findRawMember(m, "output"); !hasOut {
-					if rawDisc, hasDisc := findRawMember(m, "tools"); hasDisc {
-						m = setRawMember(m, "output", rawDisc)
-					}
+				_, hasOut := findRawMember(m, "output")
+				rawDisc, hasDisc := findRawMember(m, "tools")
+				if !hasOut && hasDisc {
+					m = setRawMember(m, "output", rawDisc)
+					hasOut = true
 				}
-				m = normalizeRawToolOutputMember(m)
-				m = deleteRawMember(m, "tools")
-				m = deleteRawMember(m, "status")
-				m = deleteRawMember(m, "execution")
+				if hasOut {
+					m = normalizeRawToolOutputMember(m)
+					m = deleteRawMember(m, "tools")
+					m = deleteRawMember(m, "status")
+					m = deleteRawMember(m, "execution")
+				}
 				enc, err := encodeOrderedObject(m)
 				if err != nil {
 					return nil, false, nil, err
@@ -1769,9 +2302,12 @@ func rewriteResponsesRawInputItems(
 
 		case "function_call":
 			if needNamespace {
-				ns, hasNS := readMemberString(m, "namespace")
+				_, hasNSField := findRawMember(m, "namespace")
+				ns, _ := readMemberString(m, "namespace")
 				name, _ := readMemberString(m, "name")
-				if hasNS || ns != "" {
+				if hasNSField || ns != "" {
+					// Codex treats "functions" as the implicit bare-function scope; strip
+					// that default namespace without renaming or recording LossToolLowered.
 					resolved := name
 					if ns != "" && ns != defaultFunctionsNamespace {
 						var ok bool
@@ -1785,7 +2321,7 @@ func rewriteResponsesRawInputItems(
 						m = setStringMember(m, "name", resolved)
 						itemChanged = true
 					}
-					if _, present := findRawMember(m, "namespace"); present {
+					if hasNSField {
 						m = deleteRawMember(m, "namespace")
 						itemChanged = true
 					}
@@ -1812,11 +2348,14 @@ func rewriteResponsesRawInputItems(
 	return out, changed, losses, nil
 }
 
-// rewriteResponsesRawToolChoice lowers custom, search, and namespace tool_choice objects on scope.
+// rewriteResponsesRawToolChoice lowers custom, search, namespace, and
+// allowed_tools tool_choice objects on scope while appending a "tool_choice"
+// LossToolChoiceApproximated entry when any selector changes. Undeclared
+// namespace groups or unresolved qualified selectors return an error.
 func rewriteResponsesRawToolChoice(
 	scope []rawMember,
 	tm *ToolMap,
-	_ int,
+	maxBytes int,
 	needCustom, needNamespace, needSearch bool,
 	losses *[]ir.Loss,
 ) ([]rawMember, bool, error) {
@@ -1832,10 +2371,11 @@ func rewriteResponsesRawToolChoice(
 	typ = strings.TrimSpace(typ)
 	name, _ := readMemberString(m, "name")
 	name = strings.TrimSpace(name)
-	ns, _ := readMemberString(m, "namespace")
 
 	if needNamespace && typ == "namespace" {
 		if tm != nil && (tm.DeclaredNamespaces[name] || hasNamespaceInToolMap(tm, name)) {
+			// Function-only Responses endpoints cannot restrict selection to a
+			// flattened multi-tool namespace group; approximate group choice to "auto".
 			scope = setRawMember(scope, "tool_choice", jsontext.Value(`"auto"`))
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
 			return scope, true, nil
@@ -1843,8 +2383,148 @@ func rewriteResponsesRawToolChoice(
 		return nil, false, fmt.Errorf("cannot convert namespace choice %q without a declared group", name)
 	}
 
+	if typ == "allowed_tools" {
+		updatedM, atChanged, err := rewriteRawAllowedToolsChoice(m, tm, maxBytes, needCustom, needNamespace, needSearch)
+		if err != nil {
+			return nil, false, err
+		}
+		if !atChanged {
+			return scope, false, nil
+		}
+		encTC, err := encodeOrderedObject(updatedM)
+		if err != nil {
+			return nil, false, err
+		}
+		scope = setRawMember(scope, "tool_choice", encTC)
+		*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
+		return scope, true, nil
+	}
+
+	updatedM, tcChanged, err := rewriteSingleRawToolSelector(m, tm, maxBytes, needCustom, needNamespace, needSearch)
+	if err != nil {
+		return nil, false, err
+	}
+	if !tcChanged {
+		return scope, false, nil
+	}
+	encTC, err := encodeOrderedObject(updatedM)
+	if err != nil {
+		return nil, false, err
+	}
+	scope = setRawMember(scope, "tool_choice", encTC)
+	*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
+	return scope, true, nil
+}
+
+// rewriteRawAllowedToolsChoice lowers custom, search, and namespaced entries
+// inside flat tools[] or nested allowed_tools.tools[] on an allowed_tools
+// selector. Untouched entries keep their original JSON member bytes.
+func rewriteRawAllowedToolsChoice(
+	m []rawMember,
+	tm *ToolMap,
+	maxBytes int,
+	needCustom, needNamespace, needSearch bool,
+) ([]rawMember, bool, error) {
+	changed := false
+	if rawList, ok := findRawMember(m, "tools"); ok && rawList.Kind() == '[' {
+		rebuilt, listChanged, err := rewriteRawAllowedToolArray(rawList, tm, maxBytes, needCustom, needNamespace, needSearch)
+		if err != nil {
+			return nil, false, err
+		}
+		if listChanged {
+			m = setRawMember(m, "tools", rebuilt)
+			changed = true
+		}
+	}
+	if rawWrap, ok := findRawMember(m, "allowed_tools"); ok && rawWrap.Kind() == '{' {
+		wm, err := parseOrderedObject(rawWrap)
+		if err != nil {
+			return nil, false, err
+		}
+		if rawList, ok := findRawMember(wm, "tools"); ok && rawList.Kind() == '[' {
+			rebuilt, listChanged, err := rewriteRawAllowedToolArray(rawList, tm, maxBytes, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return nil, false, err
+			}
+			if listChanged {
+				wm = setRawMember(wm, "tools", rebuilt)
+				encWrap, err := encodeOrderedObject(wm)
+				if err != nil {
+					return nil, false, err
+				}
+				m = setRawMember(m, "allowed_tools", encWrap)
+				changed = true
+			}
+		}
+	}
+	return m, changed, nil
+}
+
+// rewriteRawAllowedToolArray lowers individual entries inside an allowed_tools array.
+func rewriteRawAllowedToolArray(
+	rawList jsontext.Value,
+	tm *ToolMap,
+	maxBytes int,
+	needCustom, needNamespace, needSearch bool,
+) (jsontext.Value, bool, error) {
+	elems, err := parseRawArray(rawList)
+	if err != nil {
+		return nil, false, err
+	}
+	changed := false
+	out := make([]jsontext.Value, len(elems))
+	for i, el := range elems {
+		if el.Kind() != '{' {
+			out[i] = el
+			continue
+		}
+		em, err := parseOrderedObject(el)
+		if err != nil {
+			return nil, false, err
+		}
+		updated, itemChanged, err := rewriteSingleRawToolSelector(em, tm, maxBytes, needCustom, needNamespace, needSearch)
+		if err != nil {
+			return nil, false, err
+		}
+		if !itemChanged {
+			out[i] = el
+			continue
+		}
+		enc, err := encodeOrderedObject(updated)
+		if err != nil {
+			return nil, false, err
+		}
+		out[i] = enc
+		changed = true
+	}
+	if !changed {
+		return rawList, false, nil
+	}
+	encArr, err := encodeRawArray(out)
+	if err != nil {
+		return nil, false, err
+	}
+	return encArr, true, nil
+}
+
+// rewriteSingleRawToolSelector lowers one specific function, custom, or
+// tool_search selector object in place across flat name and nested function.name
+// shapes. Unresolved namespace qualifications propagate an error from tm.ResolveCallName.
+func rewriteSingleRawToolSelector(
+	m []rawMember,
+	tm *ToolMap,
+	maxBytes int,
+	needCustom, needNamespace, needSearch bool,
+) ([]rawMember, bool, error) {
+	typ, _ := readMemberString(m, "type")
+	typ = strings.TrimSpace(typ)
+	name, _ := readMemberString(m, "name")
+	name = strings.TrimSpace(name)
+	_, hasNSField := findRawMember(m, "namespace")
+	ns, _ := readMemberString(m, "namespace")
+
 	tcChanged := false
-	if needNamespace && ns != "" {
+	if needNamespace && (hasNSField || ns != "") {
 		targetName := name
 		useNestedFn := false
 		if targetName == "" {
@@ -1855,20 +2535,26 @@ func rewriteResponsesRawToolChoice(
 				}
 			}
 		}
-		resolved, err := tm.ResolveCallName(ns, targetName)
-		if err != nil {
-			return nil, false, err
-		}
-		if useNestedFn {
-			rawFn, _ := findRawMember(m, "function")
-			fnMembers, _ := parseOrderedObject(rawFn)
-			fnMembers = setStringMember(fnMembers, "name", resolved)
-			encFn, err := encodeOrderedObject(fnMembers)
+		resolved := targetName
+		if ns != "" {
+			var err error
+			resolved, err = tm.ResolveCallName(ns, targetName)
 			if err != nil {
 				return nil, false, err
 			}
-			m = setRawMember(m, "function", encFn)
-		} else {
+		}
+		if useNestedFn {
+			if resolved != targetName {
+				rawFn, _ := findRawMember(m, "function")
+				fnMembers, _ := parseOrderedObject(rawFn)
+				fnMembers = setStringMember(fnMembers, "name", resolved)
+				encFn, err := encodeOrderedObject(fnMembers)
+				if err != nil {
+					return nil, false, err
+				}
+				m = setRawMember(m, "function", encFn)
+			}
+		} else if resolved != name {
 			m = setStringMember(m, "name", resolved)
 		}
 		m = deleteRawMember(m, "namespace")
@@ -1876,9 +2562,15 @@ func rewriteResponsesRawToolChoice(
 		tcChanged = true
 	}
 
-	if needCustom && typ == "custom" && tm.IsCustomTool(name) {
-		m = setStringMember(m, "type", "function")
-		tcChanged = true
+	if needCustom && typ == "custom" {
+		sanitized, _ := sanitizeExecutableToolName(name, maxBytes)
+		if tm.IsCustomTool(sanitized) {
+			m = setStringMember(m, "type", "function")
+			if sanitized != name {
+				m = setStringMember(m, "name", sanitized)
+			}
+			tcChanged = true
+		}
 	} else if needSearch && typ == "tool_search" && tm != nil && tm.ToolSearch {
 		m = []rawMember{
 			{name: "type", value: mustMarshalString("function")},
@@ -1886,21 +2578,12 @@ func rewriteResponsesRawToolChoice(
 		}
 		tcChanged = true
 	}
-
-	if !tcChanged {
-		return scope, false, nil
-	}
-	encTC, err := encodeOrderedObject(m)
-	if err != nil {
-		return nil, false, err
-	}
-	scope = setRawMember(scope, "tool_choice", encTC)
-	*losses = append(*losses, ir.Loss{Kind: ir.LossToolChoiceApproximated, Path: "tool_choice"})
-	return scope, true, nil
+	return m, tcChanged, nil
 }
 
-// restoreResponsesEnvelopeMembers restores output[] items on a buffered response
-// or terminal SSE event envelope.
+// restoreResponsesEnvelopeMembers restores output[] items across top-level
+// output, response.output, data.output, and data.response.output envelopes.
+// Unchanged arrays and unrelated envelope fields keep their original raw bytes.
 func restoreResponsesEnvelopeMembers(members []rawMember, tools *ToolMap) ([]rawMember, bool, error) {
 	changed := false
 	if rawOut, ok := findRawMember(members, "output"); ok && rawOut.Kind() == '[' {
@@ -1934,10 +2617,31 @@ func restoreResponsesEnvelopeMembers(members []rawMember, tools *ToolMap) ([]raw
 			}
 		}
 	}
+	if rawData, ok := findRawMember(members, "data"); ok && rawData.Kind() == '{' {
+		dMembers, err := parseOrderedObject(rawData)
+		if err != nil {
+			return nil, false, err
+		}
+		dRestored, dChanged, err := restoreResponsesEnvelopeMembers(dMembers, tools)
+		if err != nil {
+			return nil, false, err
+		}
+		if dChanged {
+			encData, err := encodeOrderedObject(dRestored)
+			if err != nil {
+				return nil, false, err
+			}
+			members = setRawMember(members, "data", encData)
+			changed = true
+		}
+	}
 	return members, changed, nil
 }
 
-// restoreResponsesOutputArray restores function_call items inside output[] matching tools.
+// restoreResponsesOutputArray restores lowered function_call items inside
+// rawOutput back into custom_tool_call, tool_search_call, or namespaced
+// function_call items using tools. Unmapped function calls, hosted tool items,
+// and message or reasoning items remain byte-for-byte untouched.
 func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (jsontext.Value, bool, error) {
 	items, err := parseRawArray(rawOutput)
 	if err != nil {
@@ -2005,25 +2709,9 @@ func restoreResponsesOutputArray(rawOutput jsontext.Value, tools *ToolMap) (json
 
 		default:
 			if pair, found := tools.LookupNamespaceTool(trimmedName); found {
-				itemChanged := false
-				if name != pair.Name {
-					m = setStringMember(m, "name", pair.Name)
-					itemChanged = true
-				}
-				if pair.Namespace == "" {
-					if _, hasNS := findRawMember(m, "namespace"); hasNS {
-						m = deleteRawMember(m, "namespace")
-						itemChanged = true
-					}
-				} else {
-					curNS, _ := readMemberString(m, "namespace")
-					if curNS != pair.Namespace {
-						m = setStringMember(m, "namespace", pair.Namespace)
-						itemChanged = true
-					}
-				}
+				updatedItem, itemChanged := applyRestoredNamespaceMembers(m, name, pair)
 				if itemChanged {
-					enc, err := encodeOrderedObject(m)
+					enc, err := encodeOrderedObject(updatedItem)
 					if err != nil {
 						return nil, false, err
 					}
@@ -2072,7 +2760,8 @@ func normalizeRawItemIDMember(members []rawMember) []rawMember {
 	return setStringMember(members, "id", norm)
 }
 
-// normalizeRawToolOutputMember keeps string or supported content-array outputs and stringifies others.
+// normalizeRawToolOutputMember keeps string or supported content-array outputs
+// and compacts other JSON values into a single-line JSON string.
 func normalizeRawToolOutputMember(members []rawMember) []rawMember {
 	rawOut, ok := findRawMember(members, "output")
 	if !ok || rawOut.Kind() == '"' {
@@ -2084,7 +2773,7 @@ func normalizeRawToolOutputMember(members []rawMember) []rawMember {
 	if rawOut.Kind() == '[' && isSupportedResponsesOutputPartArray(rawOut) {
 		return members
 	}
-	return setStringMember(members, "output", string(bytes.TrimSpace(rawOut)))
+	return setStringMember(members, "output", compactRawJSONString(rawOut))
 }
 
 // isSupportedResponsesOutputPartArray reports whether rawArr is a non-empty array of input_text/input_image/input_file blocks.
@@ -2111,7 +2800,7 @@ func isSupportedResponsesOutputPartArray(rawArr jsontext.Value) bool {
 	return true
 }
 
-// extractRawArgumentsAsString extracts string or raw JSON "arguments" from members.
+// extractRawArgumentsAsString extracts string or compacted JSON "arguments" from members.
 func extractRawArgumentsAsString(members []rawMember) string {
 	rawArgs, ok := findRawMember(members, "arguments")
 	if !ok || len(rawArgs) == 0 {
@@ -2123,7 +2812,17 @@ func extractRawArgumentsAsString(members []rawMember) string {
 			return s
 		}
 	}
-	return string(bytes.TrimSpace(rawArgs))
+	return compactRawJSONString(rawArgs)
+}
+
+// compactRawJSONString compacts insignificant JSON whitespace inside raw while
+// preserving exact member order and arbitrary-precision numeric literals.
+func compactRawJSONString(raw jsontext.Value) string {
+	cloned := jsontext.Value(bytes.Clone(bytes.TrimSpace(raw)))
+	if err := cloned.Compact(); err == nil {
+		return string(cloned)
+	}
+	return string(bytes.TrimSpace(raw))
 }
 
 // normalizeSearchArgumentsRaw converts arguments text into a valid JSON value for tool_search_call.arguments.
@@ -2142,7 +2841,7 @@ func normalizeSearchArgumentsRaw(args string) jsontext.Value {
 			return jsontext.Value(cloned)
 		}
 	}
-	return mustMarshalString(trimmed)
+	return mustMarshalString(args)
 }
 
 // hasNamespaceInToolMap reports whether tm has any registered tool belonging to ns.
@@ -2197,12 +2896,6 @@ func marshalBoolRaw(v bool) jsontext.Value {
 		return jsontext.Value("true")
 	}
 	return jsontext.Value("false")
-}
-
-// mustFindMember returns key's raw value or nil when absent.
-func mustFindMember(members []rawMember, key string) jsontext.Value {
-	v, _ := findRawMember(members, key)
-	return v
 }
 
 // cloneRawValueSlice returns an independent deep copy of each jsontext.Value element in in.

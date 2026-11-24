@@ -26,10 +26,12 @@ import (
 // wireResponsesStreamProbe decodes minimal top-level fields from a native
 // OpenAI Responses SSE JSON payload for same-protocol tool stream classification.
 type wireResponsesStreamProbe struct {
-	Type  string                `json:"type"`           // Responses SSE event discriminator
-	Delta string                `json:"delta,omitzero"` // incremental text or argument delta
-	Item  *wireResponsesItemTag `json:"item,omitzero"`  // added or completed output item header
-	Error jsontext.Value        `json:"error,omitzero"` // top-level error object on bare error frames
+	Type            string                `json:"type"`                       // Responses SSE event discriminator
+	Object          string                `json:"object,omitzero"`            // top-level object tag on bare response envelopes
+	Delta           string                `json:"delta,omitzero"`             // incremental text or argument delta
+	PartialImageB64 string                `json:"partial_image_b64,omitzero"` // incremental base64 image preview on partial_image events
+	Item            *wireResponsesItemTag `json:"item,omitzero"`              // added or completed output item header
+	Error           jsontext.Value        `json:"error,omitzero"`             // top-level error object on bare error frames
 }
 
 // wireResponsesItemTag captures the discriminator and summary-less reasoning
@@ -153,6 +155,17 @@ func ResponseHasSemanticContent(resp *ir.Response) bool {
 // and Terminal flags for NewResponsesToolStream. Non-JSON sentinels such as
 // [DONE] mark Terminal=true without failing.
 func classifyResponsesWireFrame(payload []byte) (string, bool, bool) {
+	return classifyResponsesWireFrameWithEvent(payload, "")
+}
+
+// classifyResponsesWireFrameWithEvent inspects a single native Responses SSE
+// payload and optional SSE event header, falling back to fallbackEvent when the
+// JSON payload omits a top-level type discriminator. Non-empty text, reasoning,
+// callable tool, and hosted-tool preview or argument deltas mark Semantic=true
+// so gateway streaming loops flush live progress immediately. Lifecycle
+// completion, cancellation, error events, and [DONE] sentinels mark
+// Terminal=true so keepalive timers terminate cleanly.
+func classifyResponsesWireFrameWithEvent(payload []byte, fallbackEvent string) (string, bool, bool) {
 	trimmed := bytes.TrimSpace(payload)
 	if len(trimmed) == 0 {
 		return "", false, false
@@ -163,9 +176,14 @@ func classifyResponsesWireFrame(payload []byte) (string, bool, bool) {
 
 	var probe wireResponsesStreamProbe
 	if err := json.Unmarshal(trimmed, &probe, jsontext.AllowInvalidUTF8(true)); err != nil {
+		// Treat non-JSON or malformed upstream lines as passive frames rather than
+		// aborting stream classification on vendor keepalive or comment payloads.
 		return "", false, false
 	}
 	evType := strings.TrimSpace(probe.Type)
+	if evType == "" && strings.TrimSpace(fallbackEvent) != "" {
+		evType = strings.TrimSpace(fallbackEvent)
+	}
 	switch evType {
 	case "response.completed", "response.done", "response.incomplete",
 		"response.failed", "response.cancelled", "response.canceled", "error":
@@ -173,8 +191,13 @@ func classifyResponsesWireFrame(payload []byte) (string, bool, bool) {
 
 	case "response.output_text.delta", "response.refusal.delta",
 		"response.reasoning_summary_text.delta", "response.reasoning_text.delta",
-		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta",
+		"response.mcp_call_arguments.delta", "response.code_interpreter_call_code.delta",
+		"response.audio.delta", "response.audio_transcript.delta":
 		return evType, probe.Delta != "", false
+
+	case "response.image_generation_call.partial_image":
+		return evType, probe.PartialImageB64 != "", false
 
 	case "response.output_item.added":
 		if probe.Item != nil {

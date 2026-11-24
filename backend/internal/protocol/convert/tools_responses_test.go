@@ -2,12 +2,17 @@ package convert
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
@@ -52,24 +57,26 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 			var unmarshaledMap ToolMap
 			require.NoError(t, json.Unmarshal(marshaledMap, &unmarshaledMap))
 			require.Equal(t, tm.CustomTools, unmarshaledMap.CustomTools)
+			require.Equal(t, tm.CustomNames, unmarshaledMap.CustomNames)
 			require.Equal(t, tm.ToolSearch, unmarshaledMap.ToolSearch)
 			require.Equal(t, tm.NamespaceTools, unmarshaledMap.NamespaceTools)
 			require.Equal(t, tm.CallNames, unmarshaledMap.CallNames)
 		})
 	}
 
-	t.Run("preserves compaction, prompt_cache_breakpoint, and >53-bit integers", func(t *testing.T) {
+	t.Run("preserves compaction, prompt_cache_breakpoint, bare reasoning encrypted_content, and >53-bit integers", func(t *testing.T) {
 		clientBody := []byte(`{
 			"model":"gpt-5.3-codex",
 			"prompt_cache_key":"pck_9007199254740993",
 			"seed_big":9007199254740993,
 			"tools":[
 				{"type":"custom","name":"apply_patch","description":"Patch files","format":{"type":"grammar","syntax":"lark"}},
-				{"type":"web_search"}
+				{"type":"web_search","search_context_size":"high"}
 			],
 			"input":[
 				{"type":"compaction","encrypted_content":"cmp_opaque_blob"},
 				{"type":"message","role":"user","prompt_cache_breakpoint":true,"content":[{"type":"input_text","text":"patch main.go"}]},
+				{"id":"rs_bare_1","type":"reasoning","summary":[{"type":"summary_text","text":"plan patch"}],"encrypted_content":"gAAAAABn_bare_cipher"},
 				{"id":"ctc_patch_1","type":"custom_tool_call","call_id":"call_p1","name":"apply_patch","input":"*** Begin Patch\n+ok"},
 				{"id":"ctco_patch_1","type":"custom_tool_call_output","call_id":"call_p1","output":"applied"}
 			]
@@ -85,6 +92,8 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		require.Contains(t, adaptedStr, `"seed_big":9007199254740993`)
 		require.Contains(t, adaptedStr, `"type":"compaction"`)
 		require.Contains(t, adaptedStr, `"prompt_cache_breakpoint":true`)
+		require.Contains(t, adaptedStr, `"encrypted_content":"gAAAAABn_bare_cipher"`)
+		require.NotContains(t, adaptedStr, "trc1:")
 		require.Contains(t, adaptedStr, `"type":"web_search"`)
 		require.Contains(t, adaptedStr, `"id":"fc_patch_1"`)
 		require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
@@ -92,14 +101,16 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		}))
 	})
 
-	t.Run("WS warmup turn 1 LoweredTools carries into omitted-tools turn 2 and restores stream with hosted events", func(t *testing.T) {
+	t.Run("WS warmup turn 1 LoweredTools carries into omitted-tools and omitted-model turns 2 and 3", func(t *testing.T) {
 		turn1Warmup := []byte(`{
 			"type":"response.create",
 			"model":"gpt-5.3-codex",
 			"generate":false,
 			"tools":[
 				{"type":"tool_search","description":"Custom workspace connector search."},
+				{"type":"custom","name":"code.exec","description":"Execute snippet"},
 				{"type":"custom","name":"apply_patch","description":"Apply patch"},
+				{"type":"namespace","name":"functions","tools":[{"type":"function","name":"wait","parameters":{"type":"object"}}]},
 				{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object"}}]}
 			],
 			"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"warmup"}]}]
@@ -111,48 +122,61 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		require.NotEmpty(t, tm1.LoweredTools)
 		require.Contains(t, string(adapted1), `"generate":false`)
 
-		// Turn 2 omits "tools" completely and replays custom + namespaced calls.
+		// Round-trip ToolMap through JSON v2 to exercise persisted WS session state.
+		serializedTM1, err := json.Marshal(tm1, json.Deterministic(true))
+		require.NoError(t, err)
+		var persistedTM1 ToolMap
+		require.NoError(t, json.Unmarshal(serializedTM1, &persistedTM1))
+
+		// Turn 2 omits both "tools" and "model", replaying custom + namespaced calls.
 		turn2Omitted := []byte(`{
 			"type":"response.create",
-			"model":"gpt-5.3-codex",
+			"previous_response_id":"resp_warm_1",
 			"input":[
 				{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]},
 				{"id":"ctc_1","type":"custom_tool_call","call_id":"c_patch","name":"apply_patch","input":"*** Begin Patch"},
 				{"type":"custom_tool_call_output","call_id":"c_patch","output":"done"},
-				{"id":"fc_2","type":"function_call","call_id":"c_git","namespace":"git","name":"status","arguments":"{}"},
+				{"id":"ctc_2","type":"custom_tool_call","call_id":"c_exec","name":"code.exec","input":"ls -la"},
+				{"type":"custom_tool_call_output","call_id":"c_exec","output":"ok"},
+				{"id":"fc_3","type":"function_call","call_id":"c_git","namespace":"git","name":"status","arguments":"{}"},
 				{"type":"function_call_output","call_id":"c_git","output":"clean"}
 			]
 		}`)
-		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, turn2Omitted, tm1))
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, turn2Omitted, &persistedTM1))
 
-		adapted2, tm2, _, err := AdaptResponsesTools(turn2Omitted, fnOnlyDialect, tm1)
+		adapted2, tm2, _, err := AdaptResponsesTools(turn2Omitted, fnOnlyDialect, &persistedTM1)
 		require.NoError(t, err)
 		require.NotNil(t, tm2)
+		require.NotContains(t, string(adapted2), `"model"`)
 		require.Contains(t, string(adapted2), `"git__status"`)
+		require.Contains(t, string(adapted2), `"code_exec"`)
 		require.Contains(t, string(adapted2), toolSearchProxyDescription)
-		require.Empty(t, testkit.ValidateResponsesRequest(adapted2, testkit.RequestValidationOptions{
+
+		// Adding model validates full function-only request invariants.
+		withModel2 := append([]byte(`{"model":"gpt-5.3-codex",`), adapted2[1:]...)
+		require.Empty(t, testkit.ValidateResponsesRequest(withModel2, testkit.RequestValidationOptions{
 			DialectRules: []string{"function-only"},
 		}))
 
-		// Stream restoration: hosted web_search events pass through, custom wrapper deltas
-		// buffer until arguments.done, search call restores execution:"client", namespace restores,
-		// and sequence_number stays contiguous.
+		// Stream restoration on Turn 2: hosted web_search events pass through,
+		// sanitized custom tool restores original "code.exec" name on added/done/input.done,
+		// default "functions" tool omits namespace, and sequence_number stays contiguous.
 		upstreamFrames := []sse.Frame{
-			{Event: "response.created", Data: []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_1","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`)},
-			{Event: "response.in_progress", Data: []byte(`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`)},
+			{Event: "response.created", Data: []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_2","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`)},
+			{Event: "response.in_progress", Data: []byte(`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_2","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.3-codex","output":[]}}`)},
 			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"ws_1","type":"web_search_call","status":"in_progress"}}`)},
 			{Event: "response.web_search_call.searching", Data: []byte(`{"type":"response.web_search_call.searching","sequence_number":3,"output_index":0,"item_id":"ws_1"}`)},
 			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":4,"output_index":0,"item":{"id":"ws_1","type":"web_search_call","status":"completed"}}`)},
-			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":5,"output_index":1,"item":{"id":"fc_custom_1","type":"function_call","status":"in_progress","call_id":"call_p2","name":"apply_patch","arguments":""}}`)},
-			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":6,"output_index":1,"item_id":"fc_custom_1","delta":"{\"input\":\"*** Begin "}`)},
-			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":7,"output_index":1,"item_id":"fc_custom_1","delta":"Patch\\n+hello\"}"}`)},
-			{Event: "response.function_call_arguments.done", Data: []byte(`{"type":"response.function_call_arguments.done","sequence_number":8,"output_index":1,"item_id":"fc_custom_1","arguments":"{\"input\":\"*** Begin Patch\\n+hello\"}"}`)},
-			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":9,"output_index":1,"item":{"id":"fc_custom_1","type":"function_call","status":"completed","call_id":"call_p2","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n+hello\"}"}}`)},
+			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":5,"output_index":1,"item":{"id":"fc_custom_1","type":"function_call","status":"in_progress","call_id":"call_p2","name":"code_exec","arguments":""}}`)},
+			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":6,"output_index":1,"item_id":"fc_custom_1","delta":"{\"input\":\"echo "}`)},
+			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":7,"output_index":1,"item_id":"fc_custom_1","delta":"hello\\n\"}"}`)},
+			{Event: "response.function_call_arguments.done", Data: []byte(`{"type":"response.function_call_arguments.done","sequence_number":8,"output_index":1,"item_id":"fc_custom_1","arguments":"{\"input\":\"echo hello\\n\"}"}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":9,"output_index":1,"item":{"id":"fc_custom_1","type":"function_call","status":"completed","call_id":"call_p2","name":"code_exec","arguments":"{\"input\":\"echo hello\\n\"}"}}`)},
 			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":10,"output_index":2,"item":{"id":"fc_git_2","type":"function_call","status":"in_progress","call_id":"call_g2","name":"git__status","arguments":""}}`)},
 			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":11,"output_index":2,"item_id":"fc_git_2","delta":"{}"}`)},
 			{Event: "response.function_call_arguments.done", Data: []byte(`{"type":"response.function_call_arguments.done","sequence_number":12,"output_index":2,"item_id":"fc_git_2","arguments":"{}"}`)},
 			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":13,"output_index":2,"item":{"id":"fc_git_2","type":"function_call","status":"completed","call_id":"call_g2","name":"git__status","arguments":"{}"}}`)},
-			{Event: "response.completed", Data: []byte(`{"type":"response.completed","sequence_number":14,"response":{"id":"resp_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.3-codex","output":[{"id":"ws_1","type":"web_search_call","status":"completed"},{"id":"fc_custom_1","type":"function_call","status":"completed","call_id":"call_p2","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n+hello\"}"},{"id":"fc_git_2","type":"function_call","status":"completed","call_id":"call_g2","name":"git__status","arguments":"{}"}],"usage":{"input_tokens":50,"output_tokens":20,"total_tokens":70,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`)},
+			{Event: "response.completed", Data: []byte(`{"type":"response.completed","sequence_number":14,"response":{"id":"resp_2","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.3-codex","output":[{"id":"ws_1","type":"web_search_call","status":"completed"},{"id":"fc_custom_1","type":"function_call","status":"completed","call_id":"call_p2","name":"code_exec","arguments":"{\"input\":\"echo hello\\n\"}"},{"id":"fc_git_2","type":"function_call","status":"completed","call_id":"call_g2","name":"git__status","arguments":"{}"}],"usage":{"input_tokens":50,"output_tokens":20,"total_tokens":70,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`)},
 		}
 
 		stream := NewResponsesToolStream(tm2)
@@ -170,21 +194,48 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 		rendered := string(formatSSEFrames(clientFrames))
 		require.Contains(t, rendered, "response.web_search_call.searching")
 		require.Contains(t, rendered, "response.custom_tool_call_input.delta")
+		require.Contains(t, rendered, `"type":"response.custom_tool_call_input.done"`)
+		require.Contains(t, rendered, `"name":"code.exec"`)
+		require.NotContains(t, rendered, `"name":"code_exec"`)
 		require.Contains(t, rendered, `"id":"ctc_custom_1"`)
 		require.Contains(t, rendered, `"namespace":"git"`)
 		require.Contains(t, rendered, `"name":"status"`)
 		require.True(t, clientFrames[len(clientFrames)-1].Terminal)
 
-		// Also verify buffered RestoreResponsesTools on the completed response payload.
-		bufferedUpstream := []byte(`{"id":"resp_1","object":"response","status":"completed","big_num":9007199254740993,"output":[{"id":"fc_custom_1","type":"function_call","call_id":"call_p2","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"},{"id":"fc_search_1","type":"function_call","call_id":"call_s1","name":"tool_search","arguments":"{\"query\":\"git\"}"},{"id":"fc_git_2","type":"function_call","call_id":"call_g2","name":"git__status","arguments":"{}"}]}`)
-		restoredBuf, err := RestoreResponsesTools(bufferedUpstream, tm2)
+		// Turn 3 also omits "tools" and "model", promotes tool_search_output discoveries,
+		// and uses default-scope namespace tool_choice.
+		turn3Omitted := []byte(`{
+			"type":"response.create",
+			"previous_response_id":"resp_2",
+			"tool_choice":{"type":"namespace","name":"functions"},
+			"input":[
+				{"id":"tsc_3","type":"tool_search_call","call_id":"c_s3","execution":"client","arguments":{"query":"js"}},
+				{"type":"tool_search_output","call_id":"c_s3","execution":"client","status":"completed","tools":[
+					{"type":"function","name":"js","parameters":{"type":"object"}},
+					{"type":"namespace","name":"pager","tools":[{"type":"function","name":"ack","parameters":{"type":"object"}}]}
+				]},
+				{"id":"fc_js_1","type":"function_call","call_id":"c_js_1","namespace":"js","name":"js","arguments":"{}"}
+			]
+		}`)
+		adapted3, tm3, _, err := AdaptResponsesTools(turn3Omitted, fnOnlyDialect, tm2)
+		require.NoError(t, err)
+		require.NotNil(t, tm3)
+		require.Contains(t, string(adapted3), `"tool_choice":"auto"`)
+		require.Contains(t, string(adapted3), `"pager__ack"`)
+
+		// Buffered RestoreResponsesTools on Turn 3 restores discovered plain function namespace "js",
+		// strips default "functions" namespace from "wait", and preserves >53-bit integer precision.
+		bufferedUpstream := []byte(`{"id":"resp_3","object":"response","status":"completed","big_num":9007199254740993,"output":[{"id":"fc_custom_1","type":"function_call","call_id":"call_p3","name":"code_exec","arguments":"{\"input\":\"pwd\"}"},{"id":"fc_search_1","type":"function_call","call_id":"call_s3","name":"tool_search","arguments":"{\"query\":\"git\"}"},{"id":"fc_js_2","type":"function_call","call_id":"call_js_2","name":"js","arguments":"{}"},{"id":"fc_wait_1","type":"function_call","call_id":"call_w1","namespace":"functions","name":"wait","arguments":"{}"}]}`)
+		restoredBuf, err := RestoreResponsesTools(bufferedUpstream, tm3)
 		require.NoError(t, err)
 		restoredStr := string(restoredBuf)
 		require.Contains(t, restoredStr, `"big_num":9007199254740993`)
 		require.Contains(t, restoredStr, `"type":"custom_tool_call"`)
+		require.Contains(t, restoredStr, `"name":"code.exec"`)
 		require.Contains(t, restoredStr, `"type":"tool_search_call"`)
 		require.Contains(t, restoredStr, `"execution":"client"`)
-		require.Contains(t, restoredStr, `"namespace":"git"`)
+		require.Contains(t, restoredStr, `"namespace":"js"`)
+		require.NotContains(t, restoredStr, `"namespace":"functions"`)
 
 		// Explicit empty tools: [] with historical calls lowers history via inherited and resets ToolMap.
 		resetWithHistory := []byte(`{
@@ -200,8 +251,8 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 				{"type":"function_call_output","call_id":"c_g1","output":"clean"}
 			]
 		}`)
-		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, resetWithHistory, tm2))
-		adaptedReset, tmReset, _, err := AdaptResponsesTools(resetWithHistory, fnOnlyDialect, tm2)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, resetWithHistory, tm3))
+		adaptedReset, tmReset, _, err := AdaptResponsesTools(resetWithHistory, fnOnlyDialect, tm3)
 		require.NoError(t, err)
 		require.Nil(t, tmReset)
 		require.Contains(t, string(adaptedReset), `"git__status"`)
@@ -219,14 +270,41 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 				{"type":"function_call_output","call_id":"c_g2","output":"clean"}
 			]
 		}`)
-		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, replaceToolsBody, tm2))
-		adaptedReplace, tmReplace, _, err := AdaptResponsesTools(replaceToolsBody, fnOnlyDialect, tm2)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnlyDialect, replaceToolsBody, tm3))
+		adaptedReplace, tmReplace, _, err := AdaptResponsesTools(replaceToolsBody, fnOnlyDialect, tm3)
 		require.NoError(t, err)
 		require.Nil(t, tmReplace)
 		require.Contains(t, string(adaptedReplace), `"git__status"`)
 		require.Empty(t, testkit.ValidateResponsesRequest(adaptedReplace, testkit.RequestValidationOptions{
 			DialectRules: []string{"function-only"},
 		}))
+	})
+
+	t.Run("default functions-only WS warmup retains LoweredTools across three turns", func(t *testing.T) {
+		warm := []byte(`{
+			"type":"response.create",
+			"model":"gpt-5.3-codex",
+			"generate":false,
+			"tools":[{"type":"namespace","name":"functions","tools":[{"type":"function","name":"wait","parameters":{"type":"object"}}]}],
+			"input":"warmup"
+		}`)
+		_, tm1, _, err := AdaptResponsesTools(warm, fnOnlyDialect, nil)
+		require.NoError(t, err)
+		require.NotNil(t, tm1)
+		require.Len(t, tm1.LoweredTools, 1)
+
+		turn2 := []byte(`{"type":"response.create","tool_choice":{"type":"namespace","name":"functions"},"input":"step 2"}`)
+		adapted2, tm2, _, err := AdaptResponsesTools(turn2, fnOnlyDialect, tm1)
+		require.NoError(t, err)
+		require.NotNil(t, tm2)
+		require.Contains(t, string(adapted2), `"name":"wait"`)
+		require.Contains(t, string(adapted2), `"tool_choice":"auto"`)
+
+		turn3 := []byte(`{"type":"response.create","input":"step 3"}`)
+		adapted3, tm3, _, err := AdaptResponsesTools(turn3, fnOnlyDialect, tm2)
+		require.NoError(t, err)
+		require.NotNil(t, tm3)
+		require.Contains(t, string(adapted3), `"name":"wait"`)
 	})
 
 	t.Run("toolless continuation without inherited and standalone defer_loading lower cleanly", func(t *testing.T) {
@@ -268,41 +346,597 @@ func TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup(t *testi
 			DialectRules: []string{"function-only"},
 		}))
 	})
+}
 
-	t.Run("recorded Codex and pi Responses corpus requests preserve or adapt cleanly", func(t *testing.T) {
-		corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolOpenAIResponses)
+// TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix verifies
+// per-capability screening across custom, namespace, and client_search dialects,
+// WS session.update versus nested response.create frames, single-object inputs,
+// and allowed_tools selectors. Requests needing no lowering must return false
+// and remain byte-identical under AdaptResponsesTools.
+func TestNeedsResponsesToolAdaptation_CapabilityAndEnvelopeMatrix(t *testing.T) {
+	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	keepNS := Dialect{Tools: ToolSupportFunction | ToolSupportNamespace | ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepCustom := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepSearch := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportNamespace, ToolNameMaxBytes: 64}
+
+	cases := []struct {
+		name    string
+		dialect Dialect
+		body    string
+		inh     *ToolMap
+		want    bool
+	}{
+		{
+			name:    "ordinary function and web_search need no adaptation",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}},{"type":"web_search"}],"input":"hi"}`,
+			want:    false,
+		},
+		{
+			name:    "namespace-only request skipped when dialect supports namespace",
+			dialect: keepNS,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status"}]}],"input":"hi"}`,
+			want:    false,
+		},
+		{
+			name:    "custom child inside namespace detected even when dialect supports namespace",
+			dialect: keepNS,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"patch","tools":[{"type":"custom","name":"apply"}]}],"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:    "defer_loading child inside namespace detected when dialect lacks search",
+			dialect: keepSearch,
+			body:    `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","defer_loading":true}]}],"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:    "function_call with empty string namespace detected under namespace lowering",
+			dialect: keepCustom,
+			body:    `{"model":"gpt-5","input":[{"id":"fc_1","type":"function_call","call_id":"c1","namespace":"","name":"ping","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":"ok"}]}`,
+			want:    true,
+		},
+		{
+			name:    "custom_tool_call with namespace detected when custom kept and namespace lowered",
+			dialect: keepCustom,
+			body:    `{"model":"gpt-5","input":[{"id":"ctc_1","type":"custom_tool_call","call_id":"c1","namespace":"dev","name":"patch","input":"x"},{"type":"custom_tool_call_output","call_id":"c1","output":"ok"}]}`,
+			want:    true,
+		},
+		{
+			name:    "WS session.update frame ignored even with inherited ToolMap",
+			dialect: fnOnly,
+			body:    `{"type":"session.update","session":{"tools":[{"type":"custom","name":"exec"}]}}`,
+			inh:     &ToolMap{CustomTools: map[string]bool{"exec": true}},
+			want:    false,
+		},
+		{
+			name:    "nested WS response.create envelope inspected",
+			dialect: fnOnly,
+			body:    `{"type":"response.create","response":{"model":"gpt-5","tools":[{"type":"custom","name":"exec"}],"input":"hi"}}`,
+			want:    true,
+		},
+		{
+			name:    "single-object input custom_tool_call detected",
+			dialect: fnOnly,
+			body:    `{"model":"grok-4.5","input":{"id":"ctc_1","type":"custom_tool_call","call_id":"c1","name":"exec","input":"pwd"}}`,
+			want:    true,
+		},
+		{
+			name:    "flat allowed_tools selector with custom entry detected",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","tools":[{"type":"function","name":"ping"}],"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"custom","name":"exec"}]},"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:    "nested allowed_tools selector with namespaced entry detected",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","tools":[{"type":"function","name":"ping"}],"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","namespace":"git","name":"status"}]}},"input":"hi"}`,
+			want:    true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			got := NeedsResponsesToolAdaptation(tc.dialect, raw, tc.inh)
+			require.Equal(t, tc.want, got)
+			if !tc.want {
+				adapted, _, _, err := AdaptResponsesTools(raw, tc.dialect, tc.inh)
+				require.NoError(t, err)
+				require.True(t, bytes.Equal(raw, adapted), "non-adapted request must remain byte-for-byte identical")
+			}
+		})
+	}
+}
+
+// TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions
+// exercises invalid UTF-8 byte sequences, duplicate JSON keys, trailing data,
+// additional_tools lifting, allowed_tools selectors, Compact single-object
+// inputs, and disappeared namespace replay names. Malformed or colliding
+// declarations must return errors while valid inputs preserve unrelated bytes.
+func TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions(t *testing.T) {
+	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+
+	t.Run("tolerates invalid UTF-8 bytes in untouched and adapted payloads", func(t *testing.T) {
+		untouched := append([]byte(`{"model":"gpt-5","input":"prefix `), 0xff, 0xfe)
+		untouched = append(untouched, []byte(` suffix"}`)...)
+		require.False(t, NeedsResponsesToolAdaptation(fnOnly, untouched, nil))
+		adaptedUntouched, tm, losses, err := AdaptResponsesTools(untouched, fnOnly, nil)
 		require.NoError(t, err)
-		require.NotEmpty(t, corpusReqs)
+		require.Nil(t, tm)
+		require.Empty(t, losses)
+		require.True(t, bytes.Equal(untouched, adaptedUntouched))
 
-		for _, fix := range corpusReqs {
-			t.Run(fix.Path, func(t *testing.T) {
-				needs := NeedsResponsesToolAdaptation(fnOnlyDialect, fix.Data, nil)
-				adapted, _, _, err := AdaptResponsesTools(fix.Data, fnOnlyDialect, nil)
-				require.NoError(t, err)
-				if !needs {
-					require.True(t, bytes.Equal(fix.Data, adapted), "non-adapted corpus fixture %s must remain byte-identical", fix.Path)
-				}
-				require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
-					DialectRules: []string{"function-only"},
-				}))
+		withCustom := append([]byte(`{"model":"gpt-5","tools":[{"type":"custom","name":"exec"}],"input":"bad `), 0xff)
+		withCustom = append(withCustom, []byte(` utf8"}`)...)
+		require.True(t, NeedsResponsesToolAdaptation(fnOnly, withCustom, nil))
+		adaptedCustom, tmCustom, _, err := AdaptResponsesTools(withCustom, fnOnly, nil)
+		require.NoError(t, err)
+		require.NotNil(t, tmCustom)
+		require.Contains(t, string(adaptedCustom), `"type":"function"`)
+	})
 
-				// Also verify IR lowerTools via Exchange does not leak tool_search execution:"client" Extra onto function tools.
-				ex, err := NewExchange(fix.Data, Options{
-					Route: Route{
-						Client:   protocol.ProtocolOpenAIResponses,
-						Upstream: protocol.ProtocolOpenAIResponses,
-						Dialect:  fnOnlyDialect,
-					},
-					Runtime: newDeterministicRuntime(),
-				})
-				require.NoError(t, err)
-				upIRBytes, err := ex.UpstreamRequest()
-				require.NoError(t, err)
-				require.NotContains(t, string(upIRBytes), `"execution":"client"`)
-				require.Empty(t, testkit.ValidateResponsesRequest(upIRBytes, testkit.RequestValidationOptions{
-					DialectRules: []string{"function-only"},
-				}))
+	t.Run("rejects duplicate keys and trailing JSON garbage", func(t *testing.T) {
+		badPayloads := map[string][]byte{
+			"top-level duplicate key":  []byte(`{"model":"gpt-5","model":"gpt-5","tools":[{"type":"custom","name":"exec"}],"input":"hi"}`),
+			"nested tool duplicate":    []byte(`{"model":"gpt-5","tools":[{"type":"custom","name":"exec","name":"dup"}],"input":"hi"}`),
+			"nested WS response dup":   []byte(`{"type":"response.create","response":{"model":"a","model":"b","tools":[{"type":"custom","name":"exec"}]}}`),
+			"trailing garbage":         []byte(`{"model":"gpt-5","tools":[{"type":"custom","name":"exec"}],"input":"hi"} trailing`),
+			"second JSON document":     []byte(`{"model":"gpt-5","tools":[{"type":"custom","name":"exec"}],"input":"hi"} {"model":"other"}`),
+			"non-object root JSON":     []byte(`[{"type":"custom","name":"exec"}]`),
+			"missing search call_id":   []byte(`{"model":"gpt-5","tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[]}]}`),
+			"invalid additional_tools": []byte(`{"model":"gpt-5","input":[{"type":"additional_tools","tools":"not_array"}]}`),
+		}
+		for label, raw := range badPayloads {
+			t.Run(label, func(t *testing.T) {
+				_, _, _, err := AdaptResponsesTools(raw, fnOnly, nil)
+				require.Error(t, err)
 			})
 		}
 	})
+
+	t.Run("lifts additional_tools for plain functions, namespaces, and empty lists with exact Loss coordinates", func(t *testing.T) {
+		// Plain function inside additional_tools when top-level tools is omitted must not vanish.
+		plainAdd := []byte(`{
+			"model":"gpt-5.3-codex",
+			"tool_choice":{"type":"function","namespace":"inspect","name":"inspect"},
+			"input":[
+				{"type":"additional_tools","tools":[{"type":"function","name":"inspect","parameters":{"type":"object"},"vendor_tag":9007199254740993}]},
+				{"type":"message","role":"user","content":"run"},
+				{"id":"ctc_after_add","type":"custom_tool_call","call_id":"c1","name":"apply_patch","input":"***"}
+			]
+		}`)
+		adaptedPlain, _, lossesPlain, err := AdaptResponsesTools(plainAdd, fnOnly, nil)
+		require.NoError(t, err)
+		require.Contains(t, string(adaptedPlain), `"tools":[{"type":"function","name":"inspect","parameters":{"type":"object"},"vendor_tag":9007199254740993}]`)
+		require.Contains(t, string(adaptedPlain), `"tool_choice":{"type":"function","name":"inspect"}`)
+		require.NotContains(t, string(adaptedPlain), `"additional_tools"`)
+		// custom_tool_call was originally at input[2] before input[0] (additional_tools) was lifted.
+		require.Contains(t, lossesPlain, ir.Loss{Kind: ir.LossToolLowered, Path: "input[2]"})
+
+		// Empty additional_tools sets tools: [] and removes the carrier item from input[].
+		emptyAdd := []byte(`{"model":"gpt-5","input":[{"type":"additional_tools","tools":[]},{"type":"message","role":"user","content":"hi"}]}`)
+		adaptedEmpty, tmEmpty, _, err := AdaptResponsesTools(emptyAdd, fnOnly, nil)
+		require.NoError(t, err)
+		require.Nil(t, tmEmpty)
+		require.Contains(t, string(adaptedEmpty), `"tools":[]`)
+		require.NotContains(t, string(adaptedEmpty), `"additional_tools"`)
+	})
+
+	t.Run("preserves untouched tool raw bytes when sibling namespace expands and discoveries promote", func(t *testing.T) {
+		rawFnTool := `{"type":"function","name":"keep_exact","description":"Untouched","parameters":{"type":"object","properties":{"id":{"type":"integer"}}},"vendor_big":9007199254740993}`
+		rawHosted := `{"type":"mcp","server_label":"corp_mcp","require_approval":"never","vendor_ext":true}`
+		body := []byte(`{
+			"model":"gpt-5",
+			"tools":[
+				` + rawFnTool + `,
+				` + rawHosted + `,
+				{"type":"tool_search"},
+				{"type":"namespace","name":"git","tools":[
+					{"type":"function","name":"status","parameters":{"type":"object"},"child_ext":42},
+					{"type":"function","name":"diff","parameters":{"type":"object"}}
+				]}
+			],
+			"tool_choice":{
+				"type":"allowed_tools",
+				"mode":"required",
+				"tools":[
+					{"type":"custom","name":"code.exec"},
+					{"type":"function","namespace":"git","name":"status"},
+					{"type":"tool_search"}
+				]
+			},
+			"input":[
+				{"type":"additional_tools","tools":[{"type":"custom","name":"code.exec","custom_ext":"keep"}]},
+				{"id":"tsc_1","type":"tool_search_call","call_id":"s1","arguments":{"query":"db"}},
+				{"type":"tool_search_output","call_id":"s1","status":"completed","tools":[
+					{"type":"function","name":"db_ping","parameters":{"type":"object"},"disc_ext":7}
+				]}
+			]
+		}`)
+
+		adapted, tm, _, err := AdaptResponsesTools(body, fnOnly, nil)
+		require.NoError(t, err)
+		require.NotNil(t, tm)
+		adaptedStr := string(adapted)
+		require.Contains(t, adaptedStr, rawFnTool)
+		require.Contains(t, adaptedStr, rawHosted)
+		require.Contains(t, adaptedStr, `"child_ext":42`)
+		require.Contains(t, adaptedStr, `"custom_ext":"keep"`)
+		require.Contains(t, adaptedStr, `"disc_ext":7`)
+		require.Contains(t, adaptedStr, `{"type":"function","name":"code_exec"}`)
+		require.Contains(t, adaptedStr, `{"type":"function","name":"git__status"}`)
+		require.Contains(t, adaptedStr, `{"type":"function","name":"tool_search"}`)
+	})
+
+	t.Run("single-object Compact input and incomplete tool_search_output preserve shape", func(t *testing.T) {
+		compactSingleObj := []byte(`{"model":"grok-4.5","tools":[{"type":"custom","name":"exec"}],"input":{"id":"ctc_1","type":"custom_tool_call","call_id":"c1","name":"exec","input":"pwd"}}`)
+		adaptedSingle, tmSingle, _, err := AdaptResponsesTools(compactSingleObj, fnOnly, nil)
+		require.NoError(t, err)
+		require.NotNil(t, tmSingle)
+		require.Contains(t, string(adaptedSingle), `"input":{"id":"fc_1","type":"function_call","call_id":"c1","name":"exec","arguments":"{\"input\":\"pwd\"}"}`)
+
+		incompleteSearchOut := []byte(`{"model":"gpt-5","tools":[{"type":"tool_search"}],"input":[{"id":"tsc_1","type":"tool_search_call","call_id":"s1","arguments":{}},{"type":"tool_search_output","call_id":"s1","status":"incomplete","execution":"client"}]}`)
+		adaptedInc, _, _, err := AdaptResponsesTools(incompleteSearchOut, fnOnly, nil)
+		require.NoError(t, err)
+		require.Contains(t, string(adaptedInc), `"status":"incomplete"`)
+		require.Contains(t, string(adaptedInc), `"execution":"client"`)
+		require.NotContains(t, string(adaptedInc), `"output"`)
+	})
+
+	t.Run("disappeared historical namespaces allocate deterministic collision-free names", func(t *testing.T) {
+		makeBody := func(reverse bool) []byte {
+			calls := []string{
+				`{"type":"function_call","call_id":"c1","namespace":"a","name":"b__c","arguments":"{}"}`,
+				`{"type":"function_call_output","call_id":"c1","output":"1"}`,
+				`{"type":"function_call","call_id":"c2","namespace":"a__b","name":"c","arguments":"{}"}`,
+				`{"type":"function_call_output","call_id":"c2","output":"2"}`,
+				`{"type":"function_call","call_id":"c3","namespace":"` + strings.Repeat("long", 20) + `","name":"run","arguments":"{}"}`,
+				`{"type":"function_call_output","call_id":"c3","output":"3"}`,
+				`{"type":"function_call","call_id":"c4","namespace":"` + strings.Repeat("long", 20) + `","name":"stop","arguments":"{}"}`,
+				`{"type":"function_call_output","call_id":"c4","output":"4"}`,
+				`{"type":"function_call","call_id":"c5","namespace":"空间.dots","name":"exec","arguments":"{}"}`,
+				`{"type":"function_call_output","call_id":"c5","output":"5"}`,
+				`{"type":"custom_tool_call","call_id":"c6","name":"code.exec","input":"ls"}`,
+				`{"type":"custom_tool_call_output","call_id":"c6","output":"6"}`,
+				`{"type":"function_call","call_id":"c7","namespace":"code_exec","name":" collide ","arguments":"{}"}`,
+				`{"type":"function_call_output","call_id":"c7","output":"7"}`,
+			}
+			if reverse {
+				var rev []string
+				for i := len(calls) - 2; i >= 0; i -= 2 {
+					rev = append(rev, calls[i], calls[i+1])
+				}
+				calls = rev
+			}
+			return []byte(`{"model":"gpt-5","tools":[{"type":"function","name":"a__b__c","parameters":{"type":"object"}}],"input":[` + strings.Join(calls, ",") + `]}`)
+		}
+
+		fwd, tmFwd, _, err := AdaptResponsesTools(makeBody(false), fnOnly, nil)
+		require.NoError(t, err)
+		require.Nil(t, tmFwd, "disappeared historical calls must not enter active ToolMap")
+		rev, _, _, err := AdaptResponsesTools(makeBody(true), fnOnly, nil)
+		require.NoError(t, err)
+
+		require.Empty(t, testkit.ValidateResponsesRequest(fwd, testkit.RequestValidationOptions{DialectRules: []string{"function-only"}}))
+		require.Empty(t, testkit.ValidateResponsesRequest(rev, testkit.RequestValidationOptions{DialectRules: []string{"function-only"}}))
+
+		_, fwdCalls := extractUpstreamToolsAndCalls(t, protocol.ProtocolOpenAIResponses, fwd)
+		_, revCalls := extractUpstreamToolsAndCalls(t, protocol.ProtocolOpenAIResponses, rev)
+		fwdByID := make(map[string]string, len(fwdCalls))
+		seen := map[string]bool{"a__b__c": true}
+		validRe := regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+		for _, c := range fwdCalls {
+			require.Regexp(t, validRe, c.Name)
+			if c.CallID != "c6" {
+				require.False(t, seen[c.Name], "duplicate replay name %q", c.Name)
+			}
+			seen[c.Name] = true
+			fwdByID[c.CallID] = c.Name
+		}
+		for _, c := range revCalls {
+			require.Equal(t, fwdByID[c.CallID], c.Name, "replay name for %s must not depend on input order", c.CallID)
+		}
+	})
+
+	t.Run("rejects declaration, discovery, and undeclared selector conflicts", func(t *testing.T) {
+		conflictBodies := map[string]string{
+			"custom vs function collision":                      `{"model":"gpt-5","tools":[{"type":"custom","name":"same"},{"type":"function","name":"same"}],"input":"hi"}`,
+			"tool_search vs function collision":                 `{"model":"gpt-5","tools":[{"type":"tool_search"},{"type":"function","name":"tool_search"}],"input":"hi"}`,
+			"flattened namespace vs top-level function":         `{"model":"gpt-5","tools":[{"type":"function","name":"team__send"},{"type":"namespace","name":"team","tools":[{"type":"function","name":"send"}]}],"input":"hi"}`,
+			"two namespaces flatten to same name":               `{"model":"gpt-5","tools":[{"type":"namespace","name":"a","tools":[{"type":"function","name":"b__c"}]},{"type":"namespace","name":"a__b","tools":[{"type":"function","name":"c"}]}],"input":"hi"}`,
+			"historical discovery collides with top-level":      `{"model":"gpt-5","tools":[{"type":"function","name":"browser__js"}],"input":[{"type":"tool_search_output","status":"completed","tools":[{"type":"namespace","name":"browser","tools":[{"type":"function","name":"js"}]}]}]}`,
+			"discovered plain function collides with namespace": `{"model":"gpt-5","tools":[{"type":"namespace","name":"inspect","tools":[{"type":"function","name":"inspect"}]}],"input":[{"type":"tool_search_output","status":"completed","tools":[{"type":"function","name":"inspect"}]}]}`,
+			"undeclared namespace tool_choice":                  `{"model":"gpt-5","tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status"}]}],"tool_choice":{"type":"namespace","name":"unknown"},"input":"hi"}`,
+			"undeclared qualified function tool_choice":         `{"model":"gpt-5","tools":[{"type":"function","name":"js"}],"tool_choice":{"type":"function","namespace":"unknown","name":"js"},"input":"hi"}`,
+		}
+		for name, raw := range conflictBodies {
+			t.Run(name, func(t *testing.T) {
+				_, _, _, err := AdaptResponsesTools([]byte(raw), fnOnly, nil)
+				require.Error(t, err)
+			})
+		}
+	})
+}
+
+// TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks exercises
+// native hosted-tool intermediate streaming events (partial_image,
+// web_search_call.searching, mcp_*, code_interpreter_*), omitted arguments.done
+// synthesis, type-less SSE payloads with Event headers, and buffered JSON
+// envelope variants. Hosted progress frames must retain exact wire bytes and
+// Semantic flags while lowered calls restore client tool identities.
+func TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks(t *testing.T) {
+	tm := &ToolMap{
+		CustomTools: map[string]bool{
+			"apply_patch":       true,
+			"patcher__edit_raw": true,
+		},
+		CustomNames: map[string]NamespacedName{
+			"patcher__edit_raw": {Namespace: "patcher", Name: "edit.raw"},
+		},
+		ToolSearch: true,
+		NamespaceTools: map[string]NamespacedName{
+			"git__status": {Namespace: "git", Name: "status"},
+			"wait":        {Namespace: "", Name: "wait"},
+		},
+	}
+
+	t.Run("preserves partial_image, mcp, code_interpreter, and web_search intermediate events with Semantic flags", func(t *testing.T) {
+		frames := []sse.Frame{
+			{Event: "response.created", Data: []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_h","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5","output":[]}}`)},
+			{Event: "response.in_progress", Data: []byte(`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_h","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5","output":[]}}`)},
+			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"in_progress"}}`)},
+			{Event: "response.image_generation_call.partial_image", Data: []byte(`{"type":"response.image_generation_call.partial_image","sequence_number":3,"output_index":0,"item_id":"ig_1","partial_image_index":0,"partial_image_b64":"cGFydGlhbA==","vendor_big":9007199254740993}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":4,"output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"completed","result":"Zm9v"}}`)},
+			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":5,"output_index":1,"item":{"id":"mcp_1","type":"mcp_call","status":"in_progress","server_label":"github","name":"list_prs"}}`)},
+			{Event: "response.mcp_call_arguments.delta", Data: []byte(`{"type":"response.mcp_call_arguments.delta","sequence_number":6,"output_index":1,"item_id":"mcp_1","delta":"{\"state\":\"open\"}"}`)},
+			{Event: "response.mcp_call_arguments.done", Data: []byte(`{"type":"response.mcp_call_arguments.done","sequence_number":7,"output_index":1,"item_id":"mcp_1","arguments":"{\"state\":\"open\"}"}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":8,"output_index":1,"item":{"id":"mcp_1","type":"mcp_call","status":"completed","server_label":"github","name":"list_prs","arguments":"{\"state\":\"open\"}","output":"[]"}}`)},
+			// Custom tool omitting function_call_arguments.done before output_item.done:
+			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":9,"output_index":2,"item":{"id":"fc_p1","type":"function_call","status":"in_progress","call_id":"c_p1","name":"patcher__edit_raw","arguments":""}}`)},
+			{Event: "response.function_call_arguments.delta", Data: []byte(`{"type":"response.function_call_arguments.delta","sequence_number":10,"output_index":2,"item_id":"fc_p1","delta":"{\"input\":\"raw patch\"}"}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":11,"output_index":2,"item":{"id":"fc_p1","type":"function_call","status":"completed","call_id":"c_p1","name":"patcher__edit_raw"}}`)},
+			// Default "functions" scope bare call passes through byte-identical once resequenced:
+			{Event: "response.output_item.added", Data: []byte(`{"type":"response.output_item.added","sequence_number":12,"output_index":3,"item":{"id":"fc_w1","type":"function_call","status":"in_progress","call_id":"c_w1","name":"wait","arguments":""}}`)},
+			{Event: "response.function_call_arguments.done", Data: []byte(`{"type":"response.function_call_arguments.done","sequence_number":13,"output_index":3,"item_id":"fc_w1","arguments":"{}"}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"type":"response.output_item.done","sequence_number":14,"output_index":3,"item":{"id":"fc_w1","type":"function_call","status":"completed","call_id":"c_w1","name":"wait","arguments":"{}"}}`)},
+			{Event: "response.completed", Data: []byte(`{"type":"response.completed","sequence_number":15,"big_seq_ext":9007199254740993,"response":{"id":"resp_h","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[{"id":"ig_1","type":"image_generation_call","status":"completed","result":"Zm9v"},{"id":"mcp_1","type":"mcp_call","status":"completed","server_label":"github","name":"list_prs","arguments":"{\"state\":\"open\"}","output":"[]"},{"id":"fc_p1","type":"function_call","status":"completed","call_id":"c_p1","name":"patcher__edit_raw","arguments":"{\"input\":\"raw patch\"}"},{"id":"fc_w1","type":"function_call","status":"completed","call_id":"c_w1","name":"wait","arguments":"{}"}],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}`)},
+		}
+
+		stream := NewResponsesToolStream(tm)
+		var out []sse.Frame
+		for _, f := range frames {
+			batch, err := stream.Write(f)
+			require.NoError(t, err)
+			out = append(out, batch...)
+		}
+		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, out, testkit.GrammarOptions{}))
+
+		// Verify partial_image and mcp_call_arguments.delta preserved exact bytes and marked Semantic=true.
+		require.Equal(t, frames[3].Data, out[3].Data)
+		require.True(t, out[3].Semantic, "partial_image frame must be marked Semantic=true")
+		require.Equal(t, frames[6].Data, out[6].Data)
+		require.True(t, out[6].Semantic, "mcp_call_arguments.delta frame must be marked Semantic=true")
+
+		rendered := string(formatSSEFrames(out))
+		require.Contains(t, rendered, `"type":"response.custom_tool_call_input.delta"`)
+		require.Contains(t, rendered, `"type":"response.custom_tool_call_input.done"`)
+		require.Contains(t, rendered, `"name":"edit.raw"`)
+		require.Contains(t, rendered, `"namespace":"patcher"`)
+		require.Contains(t, rendered, `"big_seq_ext":9007199254740993`)
+	})
+
+	t.Run("type-less SSE data with Event header and all terminal/buffered envelopes restore cleanly", func(t *testing.T) {
+		stream := NewResponsesToolStream(tm)
+		typelessFrames := []sse.Frame{
+			{Event: "response.output_item.added", Data: []byte(`{"output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"c1","name":"apply_patch","arguments":""}}`)},
+			{Event: "response.function_call_arguments.delta", Data: []byte(`{"output_index":0,"delta":"{\"input\":\"hi\"}"}`)},
+			{Event: "response.function_call_arguments.done", Data: []byte(`{"output_index":0}`)},
+			{Event: "response.output_item.done", Data: []byte(`{"output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"c1","name":"apply_patch"}}`)},
+			{Event: "response.incomplete", Data: []byte(`{"response":{"id":"r1","status":"incomplete","output":[{"id":"fc_1","type":"function_call","call_id":"c1","name":"apply_patch","arguments":"{\"input\":\"hi\"}"}]}}`)},
+		}
+		var got []sse.Frame
+		for _, f := range typelessFrames {
+			batch, err := stream.Write(f)
+			require.NoError(t, err)
+			got = append(got, batch...)
+		}
+		require.Len(t, got, 5)
+		require.Equal(t, "response.custom_tool_call_input.delta", got[1].Event)
+		require.Equal(t, "response.custom_tool_call_input.done", got[2].Event)
+		require.True(t, got[4].Terminal)
+		require.Contains(t, string(got[4].Data), `"type":"custom_tool_call"`)
+
+		for _, termType := range []string{
+			"response.completed", "response.done", "response.incomplete",
+			"response.failed", "response.cancelled", "response.canceled",
+		} {
+			s := NewResponsesToolStream(tm)
+			res, changed, err := s.RestorePayload([]byte(`{"type":"` + termType + `","sequence_number":3,"response":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"apply_patch","arguments":"{\"input\":\"ok\"}"}]}}`))
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.Len(t, res, 1)
+			require.Contains(t, string(res[0]), `"type":"custom_tool_call"`)
+		}
+
+		for _, env := range []string{
+			`{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"git__status","arguments":"{}"}]}`,
+			`{"response":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"git__status","arguments":"{}"}]}}`,
+			`{"data":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"git__status","arguments":"{}"}]}}`,
+			`{"data":{"response":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"git__status","arguments":"{}"}]}}}`,
+		} {
+			restored, err := RestoreResponsesTools([]byte(env), tm)
+			require.NoError(t, err)
+			require.Contains(t, string(restored), `"namespace":"git"`)
+			require.Contains(t, string(restored), `"name":"status"`)
+		}
+
+		unchanged := []byte(`{"id":"r_plain","output":[{"type":"function_call","id":"fc_plain","call_id":"c_plain","name":"unmapped_fn","arguments":"{}"}]}`)
+		gotUnchanged, err := RestoreResponsesTools(unchanged, tm)
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(unchanged, gotUnchanged))
+	})
+}
+
+// TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation scans every
+// recorded Codex and pi Responses request in testkit/testdata/corpus/clients/.
+// Requests without lowerable tools (and Codex requests after stripping custom
+// and tool_search declarations) must remain byte-for-byte identical, while
+// adapted Codex requests must preserve every unrelated top-level member and
+// every non-lowered tool declaration byte-for-byte without loss.
+func TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation(t *testing.T) {
+	fnOnlyDialect := Dialect{
+		Name:             "openai-apikey",
+		Tools:            ToolSupportFunction,
+		ToolNameMaxBytes: 64,
+	}
+
+	corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolOpenAIResponses)
+	require.NoError(t, err)
+	require.NotEmpty(t, corpusReqs)
+
+	sawCodex := false
+	sawPi := false
+
+	for _, fix := range corpusReqs {
+		if strings.Contains(fix.Path, "/codex/") {
+			sawCodex = true
+		}
+		if strings.Contains(fix.Path, "/pi/") {
+			sawPi = true
+		}
+
+		t.Run(fix.Path, func(t *testing.T) {
+			needs := NeedsResponsesToolAdaptation(fnOnlyDialect, fix.Data, nil)
+			adapted, tm, _, err := AdaptResponsesTools(fix.Data, fnOnlyDialect, nil)
+			require.NoError(t, err)
+
+			if !needs {
+				require.Nil(t, tm)
+				require.True(t, bytes.Equal(fix.Data, adapted), "non-adapted corpus fixture %s must remain byte-identical", fix.Path)
+			} else {
+				require.NotNil(t, tm)
+				assertOnlyToolsAdaptedInCorpusRequest(t, fix.Data, adapted)
+
+				// Strip custom/namespace/tool_search tools from the Codex fixture and verify
+				// the resulting function+hosted-only Codex payload stays 100% byte-for-byte unchanged.
+				strippedCodex := stripLowerableToolsFromRawRequest(t, fix.Data)
+				require.False(t, NeedsResponsesToolAdaptation(fnOnlyDialect, strippedCodex, nil))
+				adaptedStripped, tmStripped, lossesStripped, err := AdaptResponsesTools(strippedCodex, fnOnlyDialect, nil)
+				require.NoError(t, err)
+				require.Nil(t, tmStripped)
+				require.Empty(t, lossesStripped)
+				require.True(t, bytes.Equal(strippedCodex, adaptedStripped),
+					"Codex fixture %s without lowerable tools must pass through byte-for-byte unchanged", fix.Path)
+			}
+
+			require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
+				DialectRules: []string{"function-only"},
+			}))
+
+			// Verify IR lowerTools via Exchange does not leak tool_search execution:"client" Extra onto function tools.
+			ex, err := NewExchange(fix.Data, Options{
+				Route: Route{
+					Client:   protocol.ProtocolOpenAIResponses,
+					Upstream: protocol.ProtocolOpenAIResponses,
+					Dialect:  fnOnlyDialect,
+				},
+				Runtime: newDeterministicRuntime(),
+			})
+			require.NoError(t, err)
+			upIRBytes, err := ex.UpstreamRequest()
+			require.NoError(t, err)
+			require.NotContains(t, string(upIRBytes), `"execution":"client"`)
+			require.Empty(t, testkit.ValidateResponsesRequest(upIRBytes, testkit.RequestValidationOptions{
+				DialectRules: []string{"function-only"},
+			}))
+		})
+	}
+
+	require.True(t, sawCodex, "corpus scan must cover recorded Codex CLI fixtures")
+	require.True(t, sawPi, "corpus scan must cover recorded pi Responses fixtures")
+}
+
+// assertOnlyToolsAdaptedInCorpusRequest verifies that adapted preserves all
+// non-tools top-level members and all non-lowered tool elements byte-for-byte
+// compared with orig on a recorded Codex request without lowerable input history.
+func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
+	t.Helper()
+	origMembers, err := parseOrderedObject(orig)
+	require.NoError(t, err)
+	adaptedMembers, err := parseOrderedObject(adapted)
+	require.NoError(t, err)
+	require.Equal(t, len(origMembers), len(adaptedMembers))
+
+	for i := range origMembers {
+		require.Equal(t, origMembers[i].name, adaptedMembers[i].name)
+		if origMembers[i].name != "tools" {
+			// Corpus fixtures on disk are pretty-printed with 2-space indentation while
+			// jsontext.Encoder emits compact JSON; compacting insignificant whitespace
+			// verifies exact member order, string values, and numeric token literals.
+			require.Equal(t,
+				compactRawJSONString(origMembers[i].value),
+				compactRawJSONString(adaptedMembers[i].value),
+				"unrelated top-level member %q changed content or key order", origMembers[i].name,
+			)
+			diffs, diffErr := testkit.JSONDiff(origMembers[i].value, adaptedMembers[i].value)
+			require.NoError(t, diffErr)
+			require.Empty(t, diffs)
+			continue
+		}
+		origTools, err := parseRawArray(origMembers[i].value)
+		require.NoError(t, err)
+		adaptedTools, err := parseRawArray(adaptedMembers[i].value)
+		require.NoError(t, err)
+		require.Equal(t, len(origTools), len(adaptedTools))
+		for j := range origTools {
+			tm, err := parseOrderedObject(origTools[j])
+			require.NoError(t, err)
+			typ, _ := readMemberString(tm, "type")
+			if typ != "custom" && typ != "tool_search" && typ != "namespace" {
+				require.Equal(t,
+					compactRawJSONString(origTools[j]),
+					compactRawJSONString(adaptedTools[j]),
+					"non-lowered tool[%d] (type=%s) must preserve exact members and key order", j, typ,
+				)
+				diffs, diffErr := testkit.JSONDiff(origTools[j], adaptedTools[j])
+				require.NoError(t, diffErr)
+				require.Empty(t, diffs)
+			}
+		}
+	}
+}
+
+// stripLowerableToolsFromRawRequest removes custom, namespace, and tool_search
+// declarations from tools[] to construct a control Codex request needing no lowering.
+func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
+	t.Helper()
+	members, err := parseOrderedObject(orig)
+	require.NoError(t, err)
+	rawTools, ok := findRawMember(members, "tools")
+	if !ok || rawTools.Kind() != '[' {
+		return orig
+	}
+	elems, err := parseRawArray(rawTools)
+	require.NoError(t, err)
+	kept := slices.DeleteFunc(elems, func(el jsontext.Value) bool {
+		if el.Kind() != '{' {
+			return false
+		}
+		m, err := parseOrderedObject(el)
+		if err != nil {
+			return false
+		}
+		typ, _ := readMemberString(m, "type")
+		if typ == "custom" || typ == "tool_search" || typ == "namespace" {
+			return true
+		}
+		return readMemberBoolPtr(m, "defer_loading") != nil
+	})
+	encTools, err := encodeRawArray(kept)
+	require.NoError(t, err)
+	members = setRawMember(members, "tools", encTools)
+	out, err := encodeOrderedObject(members)
+	require.NoError(t, err)
+	return out
 }
