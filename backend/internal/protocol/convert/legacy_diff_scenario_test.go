@@ -39,12 +39,11 @@ import (
 // accumulated ResponseEssence, Finish, client-visible Usage, and per-frame
 // Semantic/Terminal flag sequences, billing usage comparisons enforce strictly
 // zero TokenUsage divergence against legacy accumulators, and tool-name
-// comparisons emit a deterministic golden report. Stage 1 (stage1_text) and
-// Stage 5 (stage5_responses_tools) enforce zero pending-confirmation items,
-// while Stage 3 (stage3_gemini) requires every difference to belong either to
-// categories D1 through D12 in testkit/testdata/diff_ledger.json or to an
-// explicit P8..P10 pending item matched bidirectionally against
-// expectedStage3PendingIDs with zero uncategorized diffs.
+// comparisons emit a deterministic golden report. Across Stage 1 (stage1_text),
+// Stage 3 (stage3_gemini), and Stage 5 (stage5_responses_tools), every observed
+// difference must belong to categories D1 through D13 in
+// testkit/testdata/diff_ledger.json with verified programmatic acceptance
+// conditions, zero uncategorized diffs, and zero pending-confirmation items.
 
 const (
 	// stage1LedgerScope, stage3LedgerScope, stage5LedgerScope, and
@@ -64,16 +63,6 @@ const (
 	refAnthropicSpec       = "https://docs.anthropic.com/en/api/messages"               // Anthropic Messages API specification
 	refGeminiSpec          = "https://ai.google.dev/api/generate-content"               // Google Gemini GenerateContent API specification
 )
-
-// expectedStage3PendingIDs lists the lexically sorted pendingID markers that
-// must match observed Stage 3 Gemini exemptions and the P8..P10 catalog in
-// protocol-conversion-ir-refactor.md.
-var expectedStage3PendingIDs = []string{
-	"P10_messages_gemini_carrier_signature_delta",
-	"P10_messages_gemini_omitted_args_input_delta",
-	"P8_messages_gemini_hosted_search_opaque",
-	"P9_messages_gemini_billing_header_strip",
-}
 
 // deterministicBridgeRuntime supplies repeatable timestamps and pseudo-random
 // bytes to legacy bridge stream converters during differential runs.
@@ -108,12 +97,11 @@ type streamEvalContext struct {
 	flagPlan           streamFlagAlignmentPlan // authorized D3 and D12 frame-alignment plan for stream_flags checks
 }
 
-// requestDiffExemption pairs either a categorized D1..D12 DiffLedgerEntry or an
-// explicit P8..P9 pendingID with JSONPath predicates consuming only the Essence
-// and wire-JSON paths explained by that cause.
+// requestDiffExemption pairs a categorized D1..D13 DiffLedgerEntry with exact
+// JSONPath predicates consuming only the Essence and wire-JSON paths explained
+// by that cause.
 type requestDiffExemption struct {
-	entry     testkit.DiffLedgerEntry         // categorized D1..D12 ledger entry when pendingID is empty
-	pendingID string                          // P8..P9 pending-confirmation marker awaiting user classification
+	entry     testkit.DiffLedgerEntry         // categorized D1..D13 ledger entry
 	allowEss  func(testkit.JSONDiffItem) bool // predicate matching explained Essence diff paths
 	allowJSON func(testkit.JSONDiffItem) bool // predicate matching explained wire-JSON diff paths
 }
@@ -193,7 +181,7 @@ type nativeReplaySpec struct {
 	dialects []nativeDialectCheck // dialect variants exercised by PrepareNativeReplay
 }
 
-// streamFlagAlignmentPlan records the exact verified D3, D12, and P10 causes
+// streamFlagAlignmentPlan records the exact verified D3 and D12 causes
 // authorized to align frame sequences on one stream evaluation.
 type streamFlagAlignmentPlan struct {
 	d3FlagBug                    bool // D3: legacy CompatOutputMeaning misflagged frames or emitted trailing [DONE]
@@ -217,8 +205,8 @@ type streamFlagAlignmentPlan struct {
 	d12SequentialItemClosure     bool // D12: responses_to_chat closes active output_index before opening next item
 	d12GroundingSourcesFooter    bool // D12: Gemini groundingMetadata appends Markdown "Sources:" delta frame
 	d12ScopedCustomRestore       bool // D12: Stage 5 expands restored scoped custom_tool_call input.delta/done frames vs legacy unmapped function_call
-	p10OmittedArgsInputDelta     bool // P10: messages_to_gemini flushes input_json_delta("{}") on omitted-args functionCall
-	p10GeminiSignatureDelta      bool // P10: messages_to_gemini emits trc1:gemini signature_delta frame ahead of stop
+	d12OmittedArgsInputDelta     bool // D12: messages_to_gemini flushes input_json_delta("{}") on omitted-args functionCall
+	d12GeminiSignatureDelta      bool // D12: messages_to_gemini emits trc1:gemini signature_delta frame ahead of stop
 }
 
 // stage5RequestCase describes one single-turn or WS-inherited same-protocol
@@ -409,19 +397,6 @@ func (a *ledgerAccumulator) add(entry testkit.DiffLedgerEntry) bool {
 	return true
 }
 
-// addPending records id into a.pending when id is non-empty, lazily
-// initializing a.pending if needed. Empty pendingID strings are ignored so
-// categorized ledger entries do not pollute pending-confirmation tracking.
-func (a *ledgerAccumulator) addPending(id string) {
-	if id == "" {
-		return
-	}
-	if a.pending == nil {
-		a.pending = make(map[string]bool)
-	}
-	a.pending[id] = true
-}
-
 // pendingIDs returns a lexically sorted slice of distinct pendingID markers
 // recorded in a across all evaluated subtests. When no pending-confirmation
 // markers were observed, it returns nil without allocating a slice.
@@ -448,7 +423,9 @@ func (p streamFlagAlignmentPlan) hasD12() bool {
 		p.d12RedactedCarrierItem ||
 		p.d12SequentialItemClosure ||
 		p.d12GroundingSourcesFooter ||
-		p.d12ScopedCustomRestore
+		p.d12ScopedCustomRestore ||
+		p.d12OmittedArgsInputDelta ||
+		p.d12GeminiSignatureDelta
 }
 
 // bridgeRuntime constructs a deterministic bridge.Runtime backed by SHA-256
@@ -500,8 +477,8 @@ func diffStage1Requests(t *testing.T, acc *ledgerAccumulator) {
 // evalOneRequestFixture runs legacy and new request conversion on one fixture,
 // verifying Laws Q3, Q4, and Q5 on the new output alongside D5 opaque-item
 // losses on semantically identical wire outputs. When Essence or semantic JSON
-// differs, every returned non-D5 exemption must match at least one diff path,
-// every diff path must be consumed, and all ledger and pending invariants must pass.
+// differs, every returned exemption must match at least one diff path, every
+// diff path must be consumed, and all ledger acceptance checks must pass.
 func evalOneRequestFixture(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -604,15 +581,8 @@ func evalOneRequestFixture(
 		exemptions = matchRequestDiffs(spec, fixturePath, scenario, legViol, legDecErr)
 	}
 	var ledgerEntries []testkit.DiffLedgerEntry
-	var pendingIDs []string
 	entryIdxByCat := make(map[testkit.DiffCategory]int, len(exemptions))
 	for _, ex := range exemptions {
-		if ex.pendingID != "" {
-			if !slices.Contains(pendingIDs, ex.pendingID) {
-				pendingIDs = append(pendingIDs, ex.pendingID)
-			}
-			continue
-		}
 		if idx, exists := entryIdxByCat[ex.entry.Category]; exists {
 			if ex.entry.Summary != "" && !strings.Contains(ledgerEntries[idx].Summary, ex.entry.Summary) {
 				ledgerEntries[idx].Summary = strings.TrimSpace(ledgerEntries[idx].Summary + " " + ex.entry.Summary)
@@ -623,14 +593,11 @@ func evalOneRequestFixture(
 		ledgerEntries = append(ledgerEntries, ex.entry)
 	}
 
-	require.True(t, len(ledgerEntries) > 0 || len(pendingIDs) > 0,
+	require.NotEmpty(t, ledgerEntries,
 		"uncategorized request diff on %s | %s:\nessDiffs=%s\njsonDiffs=%s",
 		spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
 
 	for i, ex := range exemptions {
-		if ex.pendingID == "" && ex.entry.Category == testkit.DiffD5 {
-			continue
-		}
 		hits := 0
 		for _, item := range essDiffs {
 			if ex.allowEss != nil && ex.allowEss(item) {
@@ -642,13 +609,9 @@ func evalOneRequestFixture(
 				hits++
 			}
 		}
-		label := string(ex.entry.Category)
-		if ex.pendingID != "" {
-			label = ex.pendingID
-		}
 		require.Greater(t, hits, 0,
 			"unused requestDiffExemption[%d] (%s) matched zero Essence or JSON diff paths on %s | %s:\nessDiffs=%s\njsonDiffs=%s",
-			i, label, spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
+			i, ex.entry.Category, spec.slug, fixturePath, testkit.FormatJSONDiff(essDiffs), testkit.FormatJSONDiff(semJSONDiffs))
 	}
 
 	var unexplainedEss []testkit.JSONDiffItem
@@ -665,8 +628,8 @@ func evalOneRequestFixture(
 		}
 	}
 	require.Empty(t, unexplainedEss,
-		"unexplained residual request Essence diff on %s | %s (matched ledger=%d, pending=%v):\n%s",
-		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedEss))
+		"unexplained residual request Essence diff on %s | %s (matched ledger=%d):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), testkit.FormatJSONDiff(unexplainedEss))
 
 	var unexplainedJSON []testkit.JSONDiffItem
 	for _, item := range semJSONDiffs {
@@ -682,46 +645,59 @@ func evalOneRequestFixture(
 		}
 	}
 	require.Empty(t, unexplainedJSON,
-		"unexplained residual request JSON diff on %s | %s (matched ledger=%d, pending=%v):\n%s",
-		spec.slug, fixturePath, len(ledgerEntries), pendingIDs, testkit.FormatJSONDiff(unexplainedJSON))
+		"unexplained residual request JSON diff on %s | %s (matched ledger=%d):\n%s",
+		spec.slug, fixturePath, len(ledgerEntries), testkit.FormatJSONDiff(unexplainedJSON))
 
 	for _, entry := range ledgerEntries {
 		verifyRequestLedgerAcceptance(t, entry, ctx, registeredRules)
 		acc.add(entry)
 	}
-	for _, pid := range pendingIDs {
-		verifyPendingRequestInvariants(t, pid, ctx)
-		acc.addPending(pid)
-	}
 }
 
-// verifyPendingRequestInvariants enforces loss-reporting and wire-payload
-// invariants on Stage 3 pending-confirmation request items P8 and P9. Unknown
-// pendingID strings fail immediately so every exemption stays explicitly audited.
-func verifyPendingRequestInvariants(t *testing.T, pendingID string, ctx requestEvalContext) {
-	t.Helper()
-	switch pendingID {
-	case "P8_messages_gemini_hosted_search_opaque":
-		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
-			"P8 requires opaque_item_dropped in Losses on %s (%s)", ctx.fixturePath, ctx.spec.slug)
-		require.Contains(t, string(ctx.legacyBytes), "srvtoolu_search_go126_1",
-			"P8 expects legacy Gemini conversion to have stringified server_tool_use JSON on %s", ctx.fixturePath)
-		require.NotContains(t, string(ctx.newBytes), "srvtoolu_search_go126_1",
-			"P8 forbids leaking raw Anthropic server_tool_use JSON into Gemini model text on %s", ctx.fixturePath)
-		require.Contains(t, string(ctx.newBytes), "Go 1.26 was released in February 2026.",
-			"P8 must preserve surviving assistant text alongside dropped opaque blocks on %s", ctx.fixturePath)
-
-	case "P9_messages_gemini_billing_header_strip":
-		require.True(t, hasLossKind(ctx.newLosses, ir.LossClientMarkerDropped),
-			"P9 requires client_marker_dropped in Losses on %s (%s)", ctx.fixturePath, ctx.spec.slug)
-		require.Contains(t, string(ctx.legacyBytes), "x-anthropic-billing-header:",
-			"P9 expects legacy NativeExtractClaudeSystemText to have leaked billing header on %s", ctx.fixturePath)
-		require.NotContains(t, string(ctx.newBytes), "x-anthropic-billing-header:",
-			"P9 forbids leaking x-anthropic-billing-header into Gemini systemInstruction on %s", ctx.fixturePath)
-
-	default:
-		t.Fatalf("unhandled pending request diff ID %q on %s (%s)", pendingID, ctx.fixturePath, ctx.spec.slug)
+// stripLegacyStringifiedOpaqueParts removes model text parts in legIR whose
+// text payload is a JSON-stringified copy of an origin-only PartOpaque block in
+// srcIR (such as legacy gemini_native.go marshaling Anthropic server_tool_use
+// and web_search_tool_result blocks into Gemini model text). It returns the
+// cloned request and the count of removed stringified opaque parts so D5
+// acceptance checks can verify that all surviving non-opaque content matches.
+func stripLegacyStringifiedOpaqueParts(srcIR, legIR *ir.Request) (*ir.Request, int) {
+	var opaquePayloads [][]byte
+	for _, m := range srcIR.Messages {
+		for _, p := range m.Parts {
+			if p.Kind == ir.PartOpaque && p.Opaque != nil && len(p.Opaque.Raw) > 0 {
+				opaquePayloads = append(opaquePayloads, []byte(p.Opaque.Raw))
+			}
+		}
 	}
+	cloned := legIR.Clone()
+	if len(opaquePayloads) == 0 {
+		return cloned, 0
+	}
+	removed := 0
+	for mi := range cloned.Messages {
+		if cloned.Messages[mi].Role != ir.RoleAssistant {
+			continue
+		}
+		kept := make([]ir.Part, 0, len(cloned.Messages[mi].Parts))
+		for _, p := range cloned.Messages[mi].Parts {
+			if p.Kind == ir.PartText && strings.HasPrefix(strings.TrimSpace(p.Text), "{") {
+				matchedOpaque := false
+				for _, rawOpaque := range opaquePayloads {
+					if diffs, err := testkit.JSONDiff([]byte(p.Text), rawOpaque); err == nil && len(diffs) == 0 {
+						matchedOpaque = true
+						break
+					}
+				}
+				if matchedOpaque {
+					removed++
+					continue
+				}
+			}
+			kept = append(kept, p)
+		}
+		cloned.Messages[mi].Parts = kept
+	}
+	return cloned, removed
 }
 
 // matchRequestDiffs returns exact per-path exemptions for every categorized
@@ -1591,8 +1567,8 @@ func verifyCategoryD11DisabledThinkingCapabilities(
 
 // verifyRequestLedgerAcceptance executes the programmatic section 6.2.4
 // acceptance check for a request-direction DiffLedgerEntry across categories
-// D1, D2, D3, D4, D5, D7, and D11. Unsupported request categories fail the test
-// immediately so no unverified category enters diff_ledger.json.
+// D1, D2, D3, D4, D5, D7, D8, D9, D11, and D13. Unsupported request categories
+// fail the test immediately so no unverified category enters diff_ledger.json.
 func verifyRequestLedgerAcceptance(
 	t *testing.T,
 	entry testkit.DiffLedgerEntry,
@@ -1651,18 +1627,39 @@ func verifyRequestLedgerAcceptance(
 		require.True(t, bytes.Equal(bA, bB), "D4 acceptance failed Law Q5 determinism on %s (%s)", entry.Fixture, entry.Route)
 
 	case testkit.DiffD5:
+		v := testkit.ValidateRequestRules(ctx.spec.route.Upstream, ctx.newBytes, ctx.spec.validation)
+		require.Empty(t, v, "D5 acceptance failed strict request validation on %s (%s): %v", entry.Fixture, entry.Route, v)
+		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
+			"D5 acceptance requires opaque_item_dropped in Losses on %s", entry.Fixture)
+		srcIR, err := DecodeRequest(ctx.spec.route.Client, ctx.clientBody)
+		require.NoError(t, err)
 		legIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.legacyBytes)
 		require.NoError(t, err)
 		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
 		require.NoError(t, err)
+		q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(newIR), ctx.newLosses)
+		require.NoError(t, q4Err)
+		require.Empty(t, q4Diffs, "D5 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
+
+		if ctx.spec.route.Upstream == protocol.ProtocolGeminiGenerateContent {
+			strippedLegIR, removedOpaque := stripLegacyStringifiedOpaqueParts(srcIR, legIR)
+			if removedOpaque > 0 {
+				require.NotContains(t, string(ctx.newBytes), `"server_tool_use"`,
+					"D5 forbids leaking raw Anthropic server_tool_use JSON into Gemini model text on %s", entry.Fixture)
+				require.NotContains(t, string(ctx.newBytes), `"web_search_tool_result"`,
+					"D5 forbids leaking raw Anthropic web_search_tool_result JSON into Gemini model text on %s", entry.Fixture)
+				essDiffs, cmpErr := compareRequestEssence(ir.Essence(strippedLegIR), ir.Essence(newIR))
+				require.NoError(t, cmpErr)
+				require.Empty(t, essDiffs, "D5 acceptance requires identical non-OpaqueItem upstream Essence on %s: %s", entry.Fixture, testkit.FormatJSONDiff(essDiffs))
+				break
+			}
+		}
 		essDiffs, err := compareRequestEssence(ir.Essence(legIR), ir.Essence(newIR))
 		require.NoError(t, err)
 		require.Empty(t, essDiffs, "D5 acceptance requires identical upstream Essence on %s: %s", entry.Fixture, testkit.FormatJSONDiff(essDiffs))
 		jsonDiffs, err := compareSemanticRequestJSON(ctx.spec.route.Upstream, ctx.legacyBytes, ctx.newBytes)
 		require.NoError(t, err)
 		require.Empty(t, jsonDiffs, "D5 acceptance requires identical semantic upstream JSON on %s: %s", entry.Fixture, testkit.FormatJSONDiff(jsonDiffs))
-		require.True(t, hasLossKind(ctx.newLosses, ir.LossOpaqueItemDropped),
-			"D5 acceptance requires opaque_item_dropped in Losses on %s", entry.Fixture)
 
 	case testkit.DiffD7:
 		isPassbackUnsignedReplay := ctx.spec.route.Upstream == protocol.ProtocolAnthropicMessages &&
@@ -1777,6 +1774,40 @@ func verifyRequestLedgerAcceptance(
 		default:
 			t.Fatalf("unexpected D11 route combination %s -> %s on %s", ctx.spec.route.Client, ctx.spec.route.Upstream, entry.Fixture)
 		}
+
+	case testkit.DiffD13:
+		require.Equal(t, testkit.DiffDirRequest, entry.Direction,
+			"D13 applies exclusively to request entries (%s | %s)", entry.Route, entry.Fixture)
+		v := testkit.ValidateRequestRules(ctx.spec.route.Upstream, ctx.newBytes, ctx.spec.validation)
+		require.Empty(t, v, "D13 acceptance failed strict request validation on %s (%s): %v", entry.Fixture, entry.Route, v)
+		require.True(t, hasLossKind(ctx.newLosses, ir.LossClientMarkerDropped),
+			"D13 acceptance requires client_marker_dropped in Losses on %s (%s)", entry.Fixture, entry.Route)
+		require.Contains(t, string(ctx.legacyBytes), "x-anthropic-billing-header:",
+			"D13 expects legacy conversion to have leaked x-anthropic-billing-header on %s (%s)", entry.Fixture, entry.Route)
+		require.NotContains(t, string(ctx.newBytes), "x-anthropic-billing-header:",
+			"D13 forbids x-anthropic-billing-header in outbound request on %s (%s)", entry.Fixture, entry.Route)
+		srcIR, err := DecodeRequest(ctx.spec.route.Client, ctx.clientBody)
+		require.NoError(t, err)
+		newIR, err := DecodeRequest(ctx.spec.route.Upstream, ctx.newBytes)
+		require.NoError(t, err)
+		q4Diffs, q4Err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(newIR), ctx.newLosses)
+		require.NoError(t, q4Err)
+		require.Empty(t, q4Diffs, "D13 acceptance failed Law Q4 on %s (%s): %s", entry.Fixture, entry.Route, testkit.FormatJSONDiff(q4Diffs))
+
+		var wantSysTexts []string
+		for _, p := range srcIR.System {
+			if p.Kind == ir.PartText && !strings.HasPrefix(strings.TrimSpace(p.Text), "x-anthropic-billing-header:") {
+				wantSysTexts = append(wantSysTexts, p.Text)
+			}
+		}
+		var gotSysTexts []string
+		for _, p := range newIR.System {
+			if p.Kind == ir.PartText {
+				gotSysTexts = append(gotSysTexts, p.Text)
+			}
+		}
+		require.Equal(t, wantSysTexts, gotSysTexts,
+			"D13 acceptance must preserve all non-marker system prompt blocks verbatim on %s (%s)", entry.Fixture, entry.Route)
 
 	default:
 		t.Fatalf("unsupported request diff category %q on %s (%s)", entry.Category, entry.Fixture, entry.Route)
@@ -2148,9 +2179,8 @@ func evalStreamContentDiffs(
 
 // evalStreamFlagDiffs compares per-frame role and (Semantic, Terminal) flag
 // sequences between legacy CompatOutputMeaning and convert/output_meaning.go.
-// Per section 6.2.4, stream_flags ledger entries must belong to D3 or D12 (with
-// Stage 3 P10 items tracked in acc.pending), and shared frame flags must match
-// 1-to-1 after authorized alignment.
+// Per section 6.2.4, stream_flags ledger entries must belong exclusively to D3
+// or D12, and shared frame flags must match 1-to-1 after authorized alignment.
 func evalStreamFlagDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -2240,11 +2270,11 @@ func evalStreamFlagDiffs(
 		d12GroundingSourcesFooter: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
 			ctx.spec.route.Upstream == protocol.ProtocolGeminiGenerateContent &&
 			countGroundingSourcesDeltas(ctx.spec.route.Client, ctx.newFrames) > 0,
-		p10OmittedArgsInputDelta: !ctx.abnormal &&
+		d12OmittedArgsInputDelta: !ctx.abnormal &&
 			ctx.spec.slug == "messages_to_gemini" &&
 			ctx.scenario == "tool_args_empty" &&
 			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
-		p10GeminiSignatureDelta: !ctx.abnormal &&
+		d12GeminiSignatureDelta: !ctx.abnormal &&
 			ctx.spec.slug == "messages_to_gemini" &&
 			countWireFrameRole(ctx.spec.route.Client, ctx.legFrames, "content_block_delta:signature_delta") == 0 &&
 			countCarrierSignatureDeltas(ctx.newFrames, ir.SchemeGemini) > 0,
@@ -2379,34 +2409,29 @@ func evalStreamFlagDiffs(
 	if plan.d12GroundingSourcesFooter {
 		addD12("Appends a semantic text delta frame carrying the Markdown Sources footer rendered from Gemini groundingMetadata.")
 	}
+	if plan.d12OmittedArgsInputDelta {
+		addD12("Flushes a canonical input_json_delta(\"{}\")(Semantic=true,Terminal=false) frame before closing Gemini functionCall blocks that omitted args.")
+	}
+	if plan.d12GeminiSignatureDelta {
+		addD12("Emits a trc1:gemini continuity signature_delta(Semantic=true,Terminal=false) frame before closing signed Gemini thinking blocks.")
+	}
 	if len(d12Summaries) > 0 {
 		emitFlagEntry(testkit.DiffD12, strings.Join(d12Summaries, " "), "")
 	}
 
-	var pendingFlagIDs []string
-	if plan.p10OmittedArgsInputDelta {
-		pendingFlagIDs = append(pendingFlagIDs, "P10_messages_gemini_omitted_args_input_delta")
-	}
-	if plan.p10GeminiSignatureDelta {
-		pendingFlagIDs = append(pendingFlagIDs, "P10_messages_gemini_carrier_signature_delta")
-	}
-
-	require.True(t, len(matched) > 0 || len(pendingFlagIDs) > 0,
+	require.NotEmpty(t, matched,
 		"unaccounted stream_flags divergence on %s | %s:\nleg=%s\nnew=%s",
 		ctx.spec.slug, ctx.fixturePath, legDetailed, newDetailed)
 
 	ctx.flagPlan = plan
 	verifyNewStreamFlagInvariants(t, ctx)
-	// Align corresponding frames using ONLY the exact D3, D12, and P10 flags
-	// above, verifying zero residual mismatch!
+	// Align corresponding frames using ONLY the exact D3 and D12 flags above,
+	// verifying zero residual mismatch across all remaining shared frames!
 	assertAlignedFrameFlagsMatch(t, ctx, plan)
 
 	for _, entry := range matched {
 		verifyStreamLedgerAcceptance(t, entry, ctx)
 		acc.add(entry)
-	}
-	for _, pid := range pendingFlagIDs {
-		acc.addPending(pid)
 	}
 }
 
@@ -2529,6 +2554,14 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 			"D12 applies exclusively to stream_flags entries (%s | %s)", entry.Route, entry.Fixture)
 		require.True(t, ctx.flagPlan.hasD12(),
 			"D12 entry requires an active D12 alignment cause on %s (%s)", entry.Fixture, entry.Route)
+		if ctx.flagPlan.d12OmittedArgsInputDelta {
+			require.True(t, hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
+				"D12 omitted-args input_json_delta requires a tool_use delta count difference on %s (%s)", entry.Fixture, entry.Route)
+		}
+		if ctx.flagPlan.d12GeminiSignatureDelta {
+			require.Greater(t, countCarrierSignatureDeltas(ctx.newFrames, ir.SchemeGemini), 0,
+				"D12 trc1:gemini signature_delta requires at least one sealed Gemini signature_delta frame on %s (%s)", entry.Fixture, entry.Route)
+		}
 		assertAlignedFrameFlagsMatch(t, ctx, ctx.flagPlan)
 
 	default:
@@ -5009,9 +5042,9 @@ func hasInterleavedResponsesOutputIndices(frames []sse.Frame) bool {
 }
 
 // extractCanonicalMessagesToolInputs reconstructs the canonicalized JSON object
-// for every tool_use block in frames so D12 and P10 streaming-granularity
-// alignment proves identical accumulated tool arguments per block. Blocks that
-// emit zero input_json_delta chunks fall back to content_block_start.input.
+// for every tool_use block in frames so D12 streaming-granularity alignment
+// proves identical accumulated tool arguments per block. Blocks that emit zero
+// input_json_delta chunks fall back to content_block_start.input.
 func extractCanonicalMessagesToolInputs(t *testing.T, frames []sse.Frame, fixturePath string) []string {
 	t.Helper()
 	var results []string
@@ -5127,7 +5160,7 @@ func stripOpaqueStreamParts(resp *ir.Response) *ir.Response {
 
 // assertAlignedFrameFlagsMatch verifies that every frame-sequence divergence
 // between ctx.legFrames and ctx.newFrames on normal streams is accounted for by
-// an explicit D3, D12, or P10 cause in plan. Intentional fault scenarios return
+// an explicit D3 or D12 cause in plan. Intentional fault scenarios return
 // after verifyNewStreamFlagInvariants, while all remaining shared frames on
 // normal streams must carry zero (Semantic, Terminal) mismatch.
 func assertAlignedFrameFlagsMatch(
@@ -5144,7 +5177,7 @@ func assertAlignedFrameFlagsMatch(
 		return
 	}
 
-	if plan.d12LiveToolInputDeltas || plan.p10OmittedArgsInputDelta {
+	if plan.d12LiveToolInputDeltas || plan.d12OmittedArgsInputDelta {
 		legInputs := extractCanonicalMessagesToolInputs(t, ctx.legFrames, ctx.fixturePath)
 		newInputs := extractCanonicalMessagesToolInputs(t, ctx.newFrames, ctx.fixturePath)
 		require.Equal(t, legInputs, newInputs,
@@ -5217,7 +5250,7 @@ func projectAlignedFrameTokens(
 			require.True(t, sem && !term, "trc1:plain continuity signature_delta must carry (Semantic=true,Terminal=false)")
 			continue
 		}
-		if !isLegacy && plan.p10GeminiSignatureDelta && isCarrierSignatureDeltaFrame(f, ir.SchemeGemini) {
+		if !isLegacy && plan.d12GeminiSignatureDelta && isCarrierSignatureDeltaFrame(f, ir.SchemeGemini) {
 			require.True(t, sem && !term, "trc1:gemini continuity signature_delta must carry (Semantic=true,Terminal=false)")
 			continue
 		}
@@ -5234,7 +5267,7 @@ func projectAlignedFrameTokens(
 			}
 		}
 
-		if (plan.d12LiveToolInputDeltas || plan.p10OmittedArgsInputDelta) && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
+		if (plan.d12LiveToolInputDeltas || plan.d12OmittedArgsInputDelta) && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages {
 			switch lbl {
 			case "content_block_start:tool_use":
 				inD12MessagesToolBlock = true
@@ -6014,9 +6047,9 @@ func legacyRunGeminiStream(
 // verification (scope "stage3_gemini") across {Messages, Responses, Chat} -> Gemini
 // requests, streams, per-frame Semantic/Terminal flags, billing TokenUsage
 // accumulators, and lowered Gemini tool names against legacy bridge converters.
-// Every observed difference must resolve either to categories D1 through D12
-// with programmatic acceptance checks or to expectedStage3PendingIDs (P8..P10),
-// with zero billing usage divergence and zero unaccounted frame normalization.
+// Every observed difference must belong to categories D1 through D13 in
+// diff_ledger.json with programmatic acceptance checks, zero billing usage
+// divergence, zero unaccounted frame normalization, and zero pending items.
 func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 	acc := &ledgerAccumulator{
 		scope:      stage3LedgerScope,
@@ -6036,8 +6069,8 @@ func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 		diffStage3GeminiToolNames(t, acc)
 	})
 
-	require.Equal(t, expectedStage3PendingIDs, acc.pendingIDs(),
-		"observed Stage 3 pendingIDs must match documented P8..P10 catalog in protocol-conversion-ir-refactor.md")
+	require.Empty(t, acc.pendingIDs(),
+		"Stage 3 Gemini routes must have zero pending-confirmation exemptions")
 
 	require.NotEmpty(t, acc.entries, "Stage 3 Gemini diff ledger must contain categorized entries")
 	testkit.AssertDiffLedgerScope(t, diffLedgerTestdataDir, stage3LedgerScope, acc.entries)
@@ -6047,8 +6080,8 @@ func TestLegacyDiffStage3GeminiScenarios(t *testing.T) {
 // messages_to_gemini, responses_to_gemini, and chat_to_gemini over all wire and
 // recorded client corpus fixtures plus synthetic Gemini identifier-sanitization
 // cases. It enforces strict Q3, Q4, and Q5 laws, upstream tool and historical
-// call name parity, programmatic D2, D3, D5, D7, D8, and D11 acceptance checks,
-// and stateful LookupToolCall versus CallMemory parity.
+// call name parity, programmatic D2, D3, D5, D7, D8, D11, and D13 acceptance
+// checks, and stateful LookupToolCall versus CallMemory parity.
 func diffStage3GeminiRequests(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	registeredRules := indexRegisteredRuleIDs()
@@ -6359,10 +6392,10 @@ func diffStage3GeminiToolNames(t *testing.T, acc *ledgerAccumulator) {
 	}
 }
 
-// matchStage3GeminiRequestDiffs returns exact JSONPath-scoped D2, D3, D7, D8,
-// and D11 ledger exemptions plus P8 and P9 pending-confirmation exemptions for
-// one Stage 3 Gemini request evaluation. Every returned exemption must consume
-// at least one observed Essence or semantic wire-JSON diff path in evalOneRequestFixture.
+// matchStage3GeminiRequestDiffs returns exact JSONPath-scoped D2, D3, D5, D7,
+// D8, D11, and D13 ledger exemptions for one Stage 3 Gemini request evaluation.
+// Every returned exemption must consume at least one observed Essence or
+// semantic wire-JSON diff path in evalOneRequestFixture.
 func matchStage3GeminiRequestDiffs(
 	spec routeSpec,
 	fixturePath string,
@@ -6393,17 +6426,6 @@ func matchStage3GeminiRequestDiffs(
 			allowJSON: allowJSON,
 		})
 	}
-	addPending := func(
-		pendingID string,
-		allowEss func(testkit.JSONDiffItem) bool,
-		allowJSON func(testkit.JSONDiffItem) bool,
-	) {
-		out = append(out, requestDiffExemption{
-			pendingID: pendingID,
-			allowEss:  allowEss,
-			allowJSON: allowJSON,
-		})
-	}
 
 	legRules := collectViolationRuleIDs(legViol)
 
@@ -6425,10 +6447,11 @@ func matchStage3GeminiRequestDiffs(
 		}
 	}
 
-	// 2. P8: Foreign Anthropic server_tool_use / web_search_tool_result blocks dropped as OpaqueItem
+	// 2. D5: Foreign Anthropic server_tool_use and web_search_tool_result blocks dropped as OpaqueItems
 	// whereas legacy gemini_native.go stringified raw block JSON into Gemini model text parts.
 	if spec.slug == "messages_to_gemini" && scenario == "tools_hosted_search" {
-		addPending("P8_messages_gemini_hosted_search_opaque",
+		addLedger(testkit.DiffD5,
+			"Drops foreign Anthropic server_tool_use and web_search_tool_result history blocks as OpaqueItems with opaque_item_dropped while preserving surviving assistant text instead of stringifying raw block JSON into Gemini model text.", "",
 			pathStartsWith("$.messages[1].parts"),
 			pathStartsWith("$.contents[1].parts"))
 	}
@@ -6588,7 +6611,8 @@ func matchStage3GeminiRequestDiffs(
 	}
 
 	if spec.slug == "messages_to_gemini" && strings.HasPrefix(fixturePath, "corpus/clients/claude-code/") {
-		addPending("P9_messages_gemini_billing_header_strip",
+		addLedger(testkit.DiffD13,
+			"Strips client-only x-anthropic-billing-header telemetry text from Gemini systemInstruction with client_marker_dropped while preserving all remaining system prompt blocks.", "",
 			pathEquals("$.system[0].text"),
 			pathEquals("$.systemInstruction.parts[0].text"))
 		addLedger(testkit.DiffD2,

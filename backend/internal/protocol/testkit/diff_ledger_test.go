@@ -8,27 +8,29 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// diff_ledger_test.go verifies DiffLedger schema validation, D1-through-D12
+// diff_ledger_test.go verifies DiffLedger schema validation, D1-through-D14
 // category enforcement, mandatory D3 rule or protocol specification citations,
-// D12 and stream_flags surface constraints, duplicate detection, deterministic
-// sorting, and multi-scope atomic golden merging in diff_ledger.go.
+// D12, D13, D14, and stream_flags surface constraints, duplicate detection,
+// deterministic sorting, and multi-scope atomic golden merging in diff_ledger.go.
 //
 // Exercising both positive multi-scope round-trips and negative schema edge
 // cases ensures uncategorized or malformed diff entries cannot land in
 // testkit/testdata/diff_ledger.json across Stages 1 through 7.
 
 // TestDiffLedgerValidationAndScopedPersistence reproduces multi-scope golden
-// updates alongside malformed categories, missing D3 citations, invalid D12 or
-// stream_flags surfaces, multiline summaries, and duplicate tuples.
+// updates alongside malformed categories, missing D3 citations, invalid D12,
+// D13, D14, or stream_flags surfaces, multiline summaries, and duplicate tuples.
 // BuildDiffLedger, ValidateDiffLedger, and AssertDiffLedgerScope must reject
 // invalid entries while preserving sibling stage scopes across atomic writes.
 func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
-	require.Len(t, AllDiffCategories(), 12)
+	require.Len(t, AllDiffCategories(), 14)
 	require.True(t, DiffD1.IsValid())
 	require.True(t, DiffD10.IsValid())
 	require.True(t, DiffD11.IsValid())
 	require.True(t, DiffD12.IsValid())
-	require.False(t, DiffCategory("D13").IsValid())
+	require.True(t, DiffD13.IsValid())
+	require.True(t, DiffD14.IsValid())
+	require.False(t, DiffCategory("D15").IsValid())
 
 	stage1Entries := []DiffLedgerEntry{
 		{
@@ -148,26 +150,74 @@ func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 	}})
 	require.ErrorContains(t, ValidateDiffLedger(d2OnFlags), "want D3 or D12")
 
-	// Verify multi-scope persistence and read-only verification.
-	tmpDir := t.TempDir()
-	stage3Entries := []DiffLedgerEntry{{
+	d13OnStream := BuildDiffLedger([]DiffLedgerEntry{{
 		Scope:     "stage3_gemini",
-		Category:  DiffD6,
+		Category:  DiffD13,
 		Route:     "messages_to_gemini",
 		Client:    protocol.ProtocolAnthropicMessages,
 		Upstream:  protocol.ProtocolGeminiGenerateContent,
 		Direction: DiffDirStream,
-		Fixture:   "wire/gemini_generate_content/stream/reasoning_summary.sse",
-		Summary:   "Seals Gemini thoughtSignature inside trc1:gemini carrier envelope.",
+		Fixture:   "wire/gemini_generate_content/stream/text_basic.sse",
+		Summary:   "D13 must only apply to request.",
+	}})
+	require.ErrorContains(t, ValidateDiffLedger(d13OnStream), "want \"request\"")
+
+	d14OnStream := BuildDiffLedger([]DiffLedgerEntry{{
+		Scope:     "stage4_antigravity",
+		Category:  DiffD14,
+		Route:     "antigravity_messages_claude",
+		Client:    protocol.ProtocolAnthropicMessages,
+		Upstream:  protocol.ProtocolGeminiGenerateContent,
+		Direction: DiffDirStream,
+		Fixture:   "wire/gemini_generate_content/stream/text_basic.sse",
+		Summary:   "D14 must only apply to request.",
+	}})
+	require.ErrorContains(t, ValidateDiffLedger(d14OnStream), "want \"request\"")
+
+	// Verify multi-scope persistence and read-only verification across Stages 1, 3, and 4.
+	tmpDir := t.TempDir()
+	stage3Entries := []DiffLedgerEntry{
+		{
+			Scope:     "stage3_gemini",
+			Category:  DiffD6,
+			Route:     "messages_to_gemini",
+			Client:    protocol.ProtocolAnthropicMessages,
+			Upstream:  protocol.ProtocolGeminiGenerateContent,
+			Direction: DiffDirStream,
+			Fixture:   "wire/gemini_generate_content/stream/reasoning_summary.sse",
+			Summary:   "Seals Gemini thoughtSignature inside trc1:gemini carrier envelope.",
+		},
+		{
+			Scope:     "stage3_gemini",
+			Category:  DiffD13,
+			Route:     "messages_to_gemini",
+			Client:    protocol.ProtocolAnthropicMessages,
+			Upstream:  protocol.ProtocolGeminiGenerateContent,
+			Direction: DiffDirRequest,
+			Fixture:   "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+			Summary:   "Strips client-only x-anthropic-billing-header telemetry text with client_marker_dropped.",
+		},
+	}
+	stage4Entries := []DiffLedgerEntry{{
+		Scope:     "stage4_antigravity",
+		Category:  DiffD14,
+		Route:     "antigravity_messages_claude",
+		Client:    protocol.ProtocolAnthropicMessages,
+		Upstream:  protocol.ProtocolGeminiGenerateContent,
+		Direction: DiffDirRequest,
+		Fixture:   "probe/anthropic_messages/call_memory_json_and_empty_results",
+		Summary:   "Adopts Antigravity Option A single-hop v1internal conversion rules.",
 	}}
 
 	t.Setenv(GoldenUpdateEnv, "1")
 	AssertDiffLedgerScope(t, tmpDir, "stage1_text", stage1Entries)
 	AssertDiffLedgerScope(t, tmpDir, "stage3_gemini", stage3Entries)
+	AssertDiffLedgerScope(t, tmpDir, "stage4_antigravity", stage4Entries)
 
 	t.Setenv(GoldenUpdateEnv, "")
 	AssertDiffLedgerScope(t, tmpDir, "stage1_text", stage1Entries)
 	AssertDiffLedgerScope(t, tmpDir, "stage3_gemini", stage3Entries)
+	AssertDiffLedgerScope(t, tmpDir, "stage4_antigravity", stage4Entries)
 
 	embedded, err := ReadEmbeddedDiffLedger()
 	require.NoError(t, err)
