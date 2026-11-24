@@ -1,0 +1,2066 @@
+{
+  "stage": "stage4_step2_antigravity_dual_baseline_request_diff",
+  "summary": {
+    "total_group_evaluations": 242,
+    "total_diff_items_vs_transform": 2032,
+    "total_diff_items_vs_native": 968,
+    "unclassified_diff_items": 0
+  },
+  "dimensions": [
+    {
+      "id": "AG1_function_response_shape",
+      "title": "functionResponse payload key (result vs content vs error/object) and media",
+      "transform_claude_behavior": "Always wraps tool output under {\"result\": string}, substituting \"Command executed successfully.\" or \"Tool execution failed with no output.\" on empty text regardless of is_error, and extracts image blocks into sibling inlineData parts.",
+      "native_gemini_behavior": "Always wraps tool output under {\"content\": string} (stringifying JSON objects and errors) and drops tool_result media blocks.",
+      "new_ir_behavior": "Under SchemaAntigravity, wraps plain text as {\"result\": string} (keeping empty string as {\"result\":\"\"}), wraps is_error=true as {\"error\": string}, passes non-conflicting JSON objects directly as response, and relocates media to sibling inlineData/fileData parts.",
+      "decision_question": "Confirm keeping SchemaAntigravity {\"result\":...} / {\"error\":...} / direct JSON object passthrough (or align empty-output placeholder / {\"content\":...}).",
+      "hits_vs_transform": 237,
+      "hits_vs_native_gemini": 296,
+      "fixtures_affected": 70
+    },
+    {
+      "id": "AG2_function_call_and_response_id",
+      "title": "functionCall.id and functionResponse.id retention vs CallMemory rewriting",
+      "transform_claude_behavior": "Unconditionally copies client tool_use.id onto functionCall.id and functionResponse.id without consulting CallMemory.",
+      "native_gemini_behavior": "Strips client IDs unless LookupToolCall finds a non-empty recorded upstream ID (and Antigravity OpenAI forwarding did not wire LookupToolCall).",
+      "new_ir_behavior": "Under SchemaAntigravity, preserves client IDs when CallMemory misses or stores an empty UpstreamID, rewrites both IDs when CallMemory hits a distinct UpstreamID under the matching ReplayScheme, and ignores foreign-scheme bindings.",
+      "decision_question": "Confirm preserving client IDs on CallMemory miss while rewriting matching-scheme UpstreamID hits on Antigravity.",
+      "hits_vs_transform": 24,
+      "hits_vs_native_gemini": 170,
+      "fixtures_affected": 69
+    },
+    {
+      "id": "AG3_tool_config_mode_and_choice",
+      "title": "request.toolConfig VALIDATED injection vs explicit client tool_choice mapping",
+      "transform_claude_behavior": "Always injects functionCallingConfig.mode=\"VALIDATED\" whenever !OmitEmptyToolConfig || len(tools) > 0, ignoring client tool_choice (auto, any/required, none, specific tool, allowed_tools).",
+      "native_gemini_behavior": "Omits functionCallingConfig completely regardless of client tool_choice, emitting toolConfig only for includeServerSideToolInvocations=true on mixed search+function tools.",
+      "new_ir_behavior": "Maps explicit client tool_choice onto AUTO, NONE, or ANY (+ allowedFunctionNames), omits functionCallingConfig when client tool_choice is absent, and sets includeServerSideToolInvocations=true when googleSearch coexists with functions.",
+      "decision_question": "Choose whether Antigravity should map explicit client tool_choice (omitting default toolConfig when unset) or force mode=\"VALIDATED\" when client tool_choice is unset/auto.",
+      "hits_vs_transform": 238,
+      "hits_vs_native_gemini": 63,
+      "fixtures_affected": 230
+    },
+    {
+      "id": "AG4_system_instruction_and_mcp_xml",
+      "title": "systemInstruction framing, filterOpenCodePrompt, mcpXMLProtocol, SYSTEM_PROMPT_END, and billing header",
+      "transform_claude_behavior": "Sets systemInstruction.role=\"user\", injects initialization disclaimer after identity, truncates \"You are an interactive CLI tool\" via filterOpenCodePrompt, appends mcpXMLProtocol when mcp__* tools exist, appends \"--- [SYSTEM_PROMPT_END] ---\", and keeps x-anthropic-billing-header.",
+      "native_gemini_behavior": "Omits systemInstruction.role, prepends antigravityIdentity via InjectIdentityPatchToGeminiRequest before newline-joined system text, keeps x-anthropic-billing-header on Messages, and omits disclaimer, filterOpenCodePrompt, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
+      "new_ir_behavior": "Omits systemInstruction.role, prepends antigravityIdentity once via InjectIdentityPatchToGeminiRequest, strips x-anthropic-billing-header, keeps discrete system and relocated system/developer parts verbatim without CLI prompt truncation, and omits disclaimer, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
+      "decision_question": "Choose minimal InjectIdentityPatchToGeminiRequest framing (current New IR / NativeGemini) vs restoring mcpXMLProtocol, disclaimer, SYSTEM_PROMPT_END, or filterOpenCodePrompt from TransformClaudeToGemini.",
+      "hits_vs_transform": 761,
+      "hits_vs_native_gemini": 44,
+      "fixtures_affected": 233
+    },
+    {
+      "id": "AG5_session_id_and_envelope_request_type",
+      "title": "request.sessionId derivation and outer v1internal requestType",
+      "transform_claude_behavior": "Populates request.sessionId from metadata.user_id verbatim or -<sha256_int63> of the first user turn's first text part (random fallback when empty), and sets outer requestType=\"web_search\" when web search tools exist.",
+      "native_gemini_behavior": "Omits request.sessionId and always sets outer requestType=\"agent\" via WrapV1InternalRequest.",
+      "new_ir_behavior": "Omits request.sessionId and always sets outer requestType=\"agent\" via WrapV1InternalRequest.",
+      "decision_question": "Choose omitting request.sessionId with fixed requestType=\"agent\" (WrapV1InternalRequest) vs populating sessionId and/or requestType=\"web_search\" in Antigravity wire post-processing.",
+      "hits_vs_transform": 246,
+      "hits_vs_native_gemini": 0,
+      "fixtures_affected": 233
+    },
+    {
+      "id": "AG6_thinking_history_and_thought_signatures",
+      "title": "Historical thinking replay, trc1 carriers, unsigned downgrade, and skip_thought_signature_validator",
+      "transform_claude_behavior": "Emits bare client signatures verbatim, downgrades unsigned thinking to text + clears thinkingConfig on claude-*, injects skip_thought_signature_validator on unsigned thinking + trailing \"Thinking...\" prefill on gemini-*, drops redacted_thinking, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
+      "native_gemini_behavior": "Drops all historical thinking blocks, writes skip_thought_signature_validator on every unsigned parallel functionCall on gemini-*, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
+      "new_ir_behavior": "Unpacks matching-scheme trc1 carriers (dropping bare/foreign tokens), downgrades unsigned thinking to text + clears thinkingConfig on claude-*, omits unsigned thinking on gemini-* without <thinking> tags, and writes skip_thought_signature_validator only on step-first or unknown-unsigned gemini-* calls while keeping CallMemory known-unsigned siblings clean.",
+      "decision_question": "Confirm New IR carrier + CallMemory signature rules across claude-* and gemini-*.",
+      "hits_vs_transform": 144,
+      "hits_vs_native_gemini": 159,
+      "fixtures_affected": 45
+    },
+    {
+      "id": "AG7_hosted_tools_web_search_and_code_execution",
+      "title": "Hosted web_search and code_execution tool declaration shapes",
+      "transform_claude_behavior": "Emits googleSearch.enhancedContent.imageSearch.maxResultCount=5 for type=\"web_search*\" and name=\"web_search\", plus codeExecution={}.",
+      "native_gemini_behavior": "Emits googleSearch={} only for type=\"web_search*\", leaving name=\"web_search\" as a function declaration and dropping code_execution.",
+      "new_ir_behavior": "Emits googleSearch={} for both hosted web_search and legacy name=\"web_search\", plus codeExecution={} for code_execution.",
+      "decision_question": "Choose googleSearch={} vs googleSearch.enhancedContent.imageSearch.maxResultCount=5 on Antigravity.",
+      "hits_vs_transform": 13,
+      "hits_vs_native_gemini": 6,
+      "fixtures_affected": 13
+    },
+    {
+      "id": "AG8_tool_schema_cleaning_and_lowering",
+      "title": "Tool JSON Schema cleaning order, constraint hints, empty-object reason, and client tool lowering",
+      "transform_claude_behavior": "Cleans schemas once with CleanJSONSchema (lowercase types, [Constraint: ...] hints, empty-object reason placeholder) and lowers Responses custom/namespace/tool_search via legacy bridge.",
+      "native_gemini_behavior": "Runs NativeCleanToolSchema first (uppercasing type=\"OBJECT\" and dropping minLength/pattern/format without hints), causing subsequent CleanGeminiRequest to miss empty-object reason injection.",
+      "new_ir_behavior": "Runs lossless CleanAntigravitySchema directly on raw schema JSON (preserving [Constraint: ...] hints, lowercase types, and empty-object reason across both model families) and lowers custom/namespace/tool_search + sanitizes tool names in convert.",
+      "decision_question": "Confirm unified CleanAntigravitySchema + convert tool lowering for both claude-* and gemini-*.",
+      "hits_vs_transform": 26,
+      "hits_vs_native_gemini": 101,
+      "fixtures_affected": 23
+    },
+    {
+      "id": "AG9_generation_config_defaults_and_controls",
+      "title": "generationConfig stopSequences, default maxOutputTokens, disabled thinkingConfig, and structured output",
+      "transform_claude_behavior": "Hardcodes DefaultStopSequences ([\"<|user|>\",\"<|endoftext|>\",\"<|end_of_turn|>\",\"\\n\\nHuman:\"]) ignoring client stop_sequences (unless OmitStopSequences), defaults maxOutputTokens=64000 when unset, omits thinkingConfig when disabled, and drops structured output.",
+      "native_gemini_behavior": "Forwards client stop_sequences (losing Chat stop across intermediate bridges), inherits maxOutputTokens=8192 from OpenAI->Anthropic intermediate defaults when unset, and drops structured output.",
+      "new_ir_behavior": "Forwards client stop/stop_sequences only when supplied (unless OmitStopSequences), omits maxOutputTokens when unset by client, emits includeThoughts=false with thinkingBudget=0 on explicit disabled toggle models, and preserves responseMimeType/responseSchema/responseJsonSchema.",
+      "decision_question": "Choose client-driven stopSequences and omitted-when-unset maxOutputTokens (New IR) vs hardcoded DefaultStopSequences / 64000 default.",
+      "hits_vs_transform": 281,
+      "hits_vs_native_gemini": 63,
+      "fixtures_affected": 231
+    },
+    {
+      "id": "AG10_multimodal_refusal_and_turn_structure",
+      "title": "Multimodal URL/PDF preservation, refusal inlining, OpaqueItem dropping, Cursor input Chat, and turn coalescing",
+      "transform_claude_behavior": "Drops remote image URLs, PDF documents (on OpenAI bridges), single-hop OpenAI refusals, unknown blocks, and Cursor Chat top-level input (emitting contents=null); merges text blocks with \"\\n\\n\" on OpenAI bridges.",
+      "native_gemini_behavior": "Drops remote image URLs, PDF documents, and Cursor Chat top-level input (emitting an empty user text part); serializes unknown Anthropic blocks (server_tool_use, web_search_tool_result) as raw JSON model text; merges text blocks with \"\\n\\n\" on OpenAI bridges.",
+      "new_ir_behavior": "Preserves HTTPS image URLs as fileData, base64 PDFs as inlineData, inlined refusal text, Cursor Chat top-level input turns, and discrete text parts; drops cross-protocol OpaqueItems cleanly; legalizes orphan tool calls/results and alternating user/model turns.",
+      "decision_question": "Confirm New IR lossless multimodal, refusal, Cursor input Chat, OpaqueItem, and turn legalization semantics.",
+      "hits_vs_transform": 62,
+      "hits_vs_native_gemini": 66,
+      "fixtures_affected": 26
+    }
+  ],
+  "groups": [
+    {
+      "group_id": "messages_claude",
+      "client_protocol": "anthropic_messages",
+      "model_family": "claude-*",
+      "target_model": "claude-sonnet-4-5",
+      "legacy_production_selected": "TransformClaudeToGeminiWithOptions",
+      "fixtures_evaluated": 44,
+      "exact_match_transform": 0,
+      "exact_match_native_gemini": 15,
+      "error_divergences": [
+        {
+          "fixture": "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        }
+      ],
+      "vs_transform_claude": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 45,
+          "fixture_count": 9,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
+            "wire/anthropic_messages/request/reasoning_token_foreign.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.lag_ms"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 4,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id",
+            "$.request.contents[2].parts[2].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 39,
+          "fixture_count": 38,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig",
+            "$.request.toolConfig.functionCallingConfig.allowedFunctionNames",
+            "$.request.toolConfig.functionCallingConfig.mode"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 123,
+          "fixture_count": 38,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1]",
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[2].text",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG5_session_id_and_envelope_request_type",
+          "diff_item_count": 40,
+          "fixture_count": 38,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools"
+          ],
+          "sample_paths": [
+            "$.request.sessionId",
+            "$.requestType"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 24,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1].functionCall",
+            "$.request.contents[1].parts[1].text"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 2,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/anthropic_messages/web_search_and_code_execution",
+            "wire/anthropic_messages/request/tools_hosted_search.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].googleSearch.enhancedContent",
+            "$.request.tools[1].googleSearch.enhancedContent"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 1,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/anthropic_messages/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 50,
+          "fixture_count": 38,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences",
+            "$.request.generationConfig.stopSequences[0]",
+            "$.request.generationConfig.stopSequences[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 7,
+          "fixture_count": 3,
+          "sample_fixtures": [
+            "wire/anthropic_messages/request/document_input.json",
+            "wire/anthropic_messages/request/image_input.json",
+            "wire/anthropic_messages/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ],
+      "vs_native_gemini": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 51,
+          "fixture_count": 11,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.content",
+            "$.request.contents[2].parts[0].functionResponse.response.error"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 24,
+          "fixture_count": 11,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall.id",
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 10,
+          "fixture_count": 10,
+          "sample_fixtures": [
+            "probe/anthropic_messages/premarked_identity_and_tool_choice_any",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
+            "wire/anthropic_messages/request/reasoning_token_foreign.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 5,
+          "fixture_count": 3,
+          "sample_fixtures": [
+            "probe/anthropic_messages/claude_code_billing_header_and_tools",
+            "wire/anthropic_messages/request/system_roles.json",
+            "wire/anthropic_messages/request/usage_cache.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 57,
+          "fixture_count": 12,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 8,
+          "fixture_count": 3,
+          "sample_fixtures": [
+            "probe/anthropic_messages/mcp_opencode_metadata_schema",
+            "probe/anthropic_messages/web_search_and_code_execution",
+            "wire/anthropic_messages/request/tool_args_empty.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[0].parameters.required",
+            "$.request.tools[0].functionDeclarations[1]",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.path.description",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.reason"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 8,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "probe/anthropic_messages/opus_4_6_adaptive_budget",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
+            "wire/anthropic_messages/request/reasoning_token_foreign.json"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.thinkingConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 9,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "wire/anthropic_messages/request/document_input.json",
+            "wire/anthropic_messages/request/image_input.json",
+            "wire/anthropic_messages/request/tool_result_image.json",
+            "wire/anthropic_messages/request/tools_hosted_search.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text",
+            "$.request.contents[0].parts[2]"
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "messages_gemini",
+      "client_protocol": "anthropic_messages",
+      "model_family": "gemini-*",
+      "target_model": "gemini-2.5-flash",
+      "legacy_production_selected": "TransformClaudeToGeminiWithOptions",
+      "fixtures_evaluated": 44,
+      "exact_match_transform": 0,
+      "exact_match_native_gemini": 15,
+      "vs_transform_claude": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 42,
+          "fixture_count": 8,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
+            "wire/anthropic_messages/request/reasoning_token_foreign.json",
+            "wire/anthropic_messages/request/reasoning_tool_replay.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.lag_ms"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 4,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[2].parts[1].functionResponse.id",
+            "$.request.contents[2].parts[2].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 44,
+          "fixture_count": 43,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig",
+            "$.request.toolConfig.functionCallingConfig.allowedFunctionNames",
+            "$.request.toolConfig.functionCallingConfig.mode"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 159,
+          "fixture_count": 44,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1]",
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[2].text",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG5_session_id_and_envelope_request_type",
+          "diff_item_count": 46,
+          "fixture_count": 44,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.sessionId",
+            "$.requestType"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 54,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 2,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/anthropic_messages/web_search_and_code_execution",
+            "wire/anthropic_messages/request/tools_hosted_search.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].googleSearch.enhancedContent",
+            "$.request.tools[1].googleSearch.enhancedContent"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 25,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[1]",
+            "$.request.tools[0].functionDeclarations[2].parameters.properties.limit.description",
+            "$.request.tools[0].functionDeclarations[2].parameters.properties.offset.description",
+            "$.request.tools[0].functionDeclarations[4].parameters.properties.limit.description",
+            "$.request.tools[0].functionDeclarations[4].parameters.properties.offset.description"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 48,
+          "fixture_count": 43,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences",
+            "$.request.generationConfig.stopSequences[0]",
+            "$.request.generationConfig.stopSequences[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 7,
+          "fixture_count": 3,
+          "sample_fixtures": [
+            "wire/anthropic_messages/request/document_input.json",
+            "wire/anthropic_messages/request/image_input.json",
+            "wire/anthropic_messages/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ],
+      "vs_native_gemini": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 55,
+          "fixture_count": 13,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.content",
+            "$.request.contents[2].parts[0].functionResponse.response.error"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 34,
+          "fixture_count": 13,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_messages/2.request.json",
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "probe/anthropic_messages/claude_code_billing_header_and_tools"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall.id",
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id",
+            "$.request.contents[2].parts[1].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 10,
+          "fixture_count": 10,
+          "sample_fixtures": [
+            "probe/anthropic_messages/premarked_identity_and_tool_choice_any",
+            "wire/anthropic_messages/request/legacy_history.json",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json",
+            "wire/anthropic_messages/request/reasoning_carrier_roundtrip.json",
+            "wire/anthropic_messages/request/reasoning_token_foreign.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 17,
+          "fixture_count": 9,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 11,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/anthropic_messages/call_memory_json_and_empty_results",
+            "wire/anthropic_messages/request/reasoning_carrier_native.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[2].thoughtSignature"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 59,
+          "fixture_count": 9,
+          "sample_fixtures": [
+            "corpus/clients/claude-code/2.1.330/lab_text/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_text_bare/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/1.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool/2.request.json",
+            "corpus/clients/claude-code/2.1.330/lab_tool_bare/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[0].parameters.required",
+            "$.request.tools[0].functionDeclarations[10].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[10].parameters.required",
+            "$.request.tools[0].functionDeclarations[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 3,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/anthropic_messages/gemini_3_1_pro_high_controls",
+            "wire/anthropic_messages/request/structured_output.json"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 9,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "wire/anthropic_messages/request/document_input.json",
+            "wire/anthropic_messages/request/image_input.json",
+            "wire/anthropic_messages/request/tool_result_image.json",
+            "wire/anthropic_messages/request/tools_hosted_search.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text",
+            "$.request.contents[0].parts[2]"
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "responses_claude",
+      "client_protocol": "openai_responses",
+      "model_family": "claude-*",
+      "target_model": "claude-sonnet-4-5",
+      "legacy_production_selected": "TransformClaudeToGeminiWithOptions",
+      "fixtures_evaluated": 44,
+      "exact_match_transform": 0,
+      "exact_match_native_gemini": 14,
+      "error_divergences": [
+        {
+          "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        }
+      ],
+      "vs_transform_claude": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 52,
+          "fixture_count": 12,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
+            "wire/openai_responses/request/reasoning_encrypted_only.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.exit_code"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 4,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id",
+            "$.request.contents[2].parts[2].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 43,
+          "fixture_count": 41,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "probe/openai_responses/mcp_opencode_metadata_schema"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig",
+            "$.request.toolConfig.functionCallingConfig.allowedFunctionNames",
+            "$.request.toolConfig.functionCallingConfig.mode"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 128,
+          "fixture_count": 41,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "probe/openai_responses/mcp_opencode_metadata_schema"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1]",
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[2].text",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG5_session_id_and_envelope_request_type",
+          "diff_item_count": 43,
+          "fixture_count": 41,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "probe/openai_responses/mcp_opencode_metadata_schema"
+          ],
+          "sample_paths": [
+            "$.request.sessionId",
+            "$.requestType"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 33,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
+            "wire/openai_responses/request/reasoning_encrypted_only.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 2,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_responses/web_search_and_code_execution",
+            "wire/openai_responses/request/tools_hosted_search.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].googleSearch.enhancedContent",
+            "$.request.tools[1].googleSearch.enhancedContent"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 55,
+          "fixture_count": 41,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "probe/openai_responses/mcp_opencode_metadata_schema"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 10,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "wire/openai_responses/request/document_input.json",
+            "wire/openai_responses/request/image_input.json",
+            "wire/openai_responses/request/refusal.json",
+            "wire/openai_responses/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ],
+      "vs_native_gemini": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 64,
+          "fixture_count": 15,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.content",
+            "$.request.contents[2].parts[0].functionResponse.response.error"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 34,
+          "fixture_count": 15,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall.id",
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 14,
+          "fixture_count": 14,
+          "sample_fixtures": [
+            "probe/openai_responses/premarked_identity_and_tool_choice_any",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
+            "wire/openai_responses/request/reasoning_encrypted_only.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 3,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "wire/openai_responses/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 51,
+          "fixture_count": 15,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1]"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 7,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_responses/mcp_opencode_metadata_schema",
+            "wire/openai_responses/request/tool_args_empty.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[0].parameters.required",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.path.description",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[1].parameters.required"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 14,
+          "fixture_count": 13,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "probe/openai_responses/mcp_opencode_metadata_schema",
+            "probe/openai_responses/opus_4_6_adaptive_budget",
+            "probe/openai_responses/premarked_identity_and_tool_choice_any",
+            "probe/openai_responses/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.thinkingConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 10,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "wire/openai_responses/request/document_input.json",
+            "wire/openai_responses/request/image_input.json",
+            "wire/openai_responses/request/refusal.json",
+            "wire/openai_responses/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "responses_gemini",
+      "client_protocol": "openai_responses",
+      "model_family": "gemini-*",
+      "target_model": "gemini-2.5-flash",
+      "legacy_production_selected": "NativeConvertClaudeMessagesToGeminiGenerateContent",
+      "fixtures_evaluated": 44,
+      "exact_match_transform": 0,
+      "exact_match_native_gemini": 15,
+      "vs_transform_claude": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 52,
+          "fixture_count": 12,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
+            "wire/openai_responses/request/reasoning_encrypted_only.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.exit_code"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 4,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[1].functionResponse.id",
+            "$.request.contents[2].parts[2].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 45,
+          "fixture_count": 43,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig",
+            "$.request.toolConfig.functionCallingConfig.allowedFunctionNames",
+            "$.request.toolConfig.functionCallingConfig.mode"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 143,
+          "fixture_count": 44,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1]",
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[2].text",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG5_session_id_and_envelope_request_type",
+          "diff_item_count": 49,
+          "fixture_count": 44,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.sessionId",
+            "$.requestType"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 16,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1].functionCall.args.cmd"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 5,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "probe/openai_responses/web_search_and_code_execution",
+            "wire/openai_responses/request/tools_hosted_search.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].googleSearch.enhancedContent",
+            "$.request.tools[1].googleSearch.enhancedContent"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 48,
+          "fixture_count": 43,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 10,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "wire/openai_responses/request/document_input.json",
+            "wire/openai_responses/request/image_input.json",
+            "wire/openai_responses/request/refusal.json",
+            "wire/openai_responses/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ],
+      "vs_native_gemini": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 66,
+          "fixture_count": 16,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.cluster",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.content",
+            "$.request.contents[2].parts[0].functionResponse.response.error"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 42,
+          "fixture_count": 16,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/legacy_history.json",
+            "wire/openai_responses/request/reasoning_carrier_native.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall.id",
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 17,
+          "fixture_count": 17,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "probe/openai_responses/premarked_identity_and_tool_choice_any",
+            "wire/openai_responses/request/legacy_history.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 15,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "wire/openai_responses/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[3]",
+            "$.request.systemInstruction.parts[4]"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 16,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "wire/openai_responses/request/reasoning_carrier_roundtrip.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thought",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1].functionCall.args.cmd"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 13,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "probe/openai_responses/mcp_opencode_metadata_schema",
+            "wire/openai_responses/request/tool_args_empty.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[0].parameters.required",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.path.description",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[1].parameters.required"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 16,
+          "fixture_count": 15,
+          "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
+            "probe/openai_responses/mcp_opencode_metadata_schema"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 10,
+          "fixture_count": 4,
+          "sample_fixtures": [
+            "wire/openai_responses/request/document_input.json",
+            "wire/openai_responses/request/image_input.json",
+            "wire/openai_responses/request/refusal.json",
+            "wire/openai_responses/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "chat_claude",
+      "client_protocol": "openai_chat_completions",
+      "model_family": "claude-*",
+      "target_model": "claude-sonnet-4-5",
+      "legacy_production_selected": "TransformClaudeToGeminiWithOptions",
+      "fixtures_evaluated": 33,
+      "exact_match_transform": 0,
+      "exact_match_native_gemini": 13,
+      "vs_transform_claude": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 23,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json",
+            "wire/openai_chat_completions/request/tool_single.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.on_hand",
+            "$.request.contents[2].parts[0].functionResponse.response.reorder_point"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 4,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id",
+            "$.request.contents[2].parts[2].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 34,
+          "fixture_count": 33,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig",
+            "$.request.toolConfig.functionCallingConfig.allowedFunctionNames",
+            "$.request.toolConfig.functionCallingConfig.mode"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 104,
+          "fixture_count": 33,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1]",
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[2].text",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG5_session_id_and_envelope_request_type",
+          "diff_item_count": 34,
+          "fixture_count": 33,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.sessionId",
+            "$.requestType"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 3,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[1].thoughtSignature"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 1,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.tools[1].googleSearch.enhancedContent"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 43,
+          "fixture_count": 33,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 14,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/cursor_input_without_messages",
+            "wire/openai_chat_completions/request/document_input.json",
+            "wire/openai_chat_completions/request/image_input.json",
+            "wire/openai_chat_completions/request/refusal.json",
+            "wire/openai_chat_completions/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.contents",
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData"
+          ]
+        }
+      ],
+      "vs_native_gemini": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 30,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.content",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.on_hand"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 18,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall.id",
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[1].parts[4].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 6,
+          "fixture_count": 6,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/premarked_identity_and_tool_choice_any",
+            "probe/openai_chat_completions/web_search_and_code_execution",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_result_error.json",
+            "wire/openai_chat_completions/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 2,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "wire/openai_chat_completions/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 11,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1].thoughtSignature",
+            "$.request.contents[1].parts[2].thoughtSignature",
+            "$.request.contents[1].parts[4].thoughtSignature"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 3,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[1]",
+            "$.request.tools[1]",
+            "$.request.tools[2]"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 7,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/mcp_opencode_metadata_schema",
+            "wire/openai_chat_completions/request/tool_args_empty.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[0].parameters.required",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.path.description",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[1].parameters.required"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 12,
+          "fixture_count": 10,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages",
+            "probe/openai_chat_completions/mcp_opencode_metadata_schema",
+            "probe/openai_chat_completions/opus_4_6_adaptive_budget",
+            "probe/openai_chat_completions/premarked_identity_and_tool_choice_any"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 14,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/cursor_input_without_messages",
+            "wire/openai_chat_completions/request/document_input.json",
+            "wire/openai_chat_completions/request/image_input.json",
+            "wire/openai_chat_completions/request/refusal.json",
+            "wire/openai_chat_completions/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "chat_gemini",
+      "client_protocol": "openai_chat_completions",
+      "model_family": "gemini-*",
+      "target_model": "gemini-2.5-flash",
+      "legacy_production_selected": "NativeConvertClaudeMessagesToGeminiGenerateContent",
+      "fixtures_evaluated": 33,
+      "exact_match_transform": 0,
+      "exact_match_native_gemini": 14,
+      "vs_transform_claude": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 23,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json",
+            "wire/openai_chat_completions/request/tool_single.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.on_hand",
+            "$.request.contents[2].parts[0].functionResponse.response.reorder_point"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 4,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[2].parts[1].functionResponse.id",
+            "$.request.contents[2].parts[2].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 33,
+          "fixture_count": 32,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig",
+            "$.request.toolConfig.functionCallingConfig",
+            "$.request.toolConfig.functionCallingConfig.allowedFunctionNames",
+            "$.request.toolConfig.functionCallingConfig.mode"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 104,
+          "fixture_count": 33,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[1]",
+            "$.request.systemInstruction.parts[1].text",
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[2].text",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG5_session_id_and_envelope_request_type",
+          "diff_item_count": 34,
+          "fixture_count": 33,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.sessionId",
+            "$.requestType"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 14,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1]",
+            "$.request.contents[1].parts[1].functionCall.args.cmd"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 1,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.tools[1].googleSearch.enhancedContent"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 37,
+          "fixture_count": 32,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences",
+            "$.request.generationConfig.stopSequences[0]"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 14,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/cursor_input_without_messages",
+            "wire/openai_chat_completions/request/document_input.json",
+            "wire/openai_chat_completions/request/image_input.json",
+            "wire/openai_chat_completions/request/refusal.json",
+            "wire/openai_chat_completions/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.contents",
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData"
+          ]
+        }
+      ],
+      "vs_native_gemini": [
+        {
+          "dimension_id": "AG1_function_response_shape",
+          "diff_item_count": 30,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[2].parts[0].functionResponse.response.city",
+            "$.request.contents[2].parts[0].functionResponse.response.condition",
+            "$.request.contents[2].parts[0].functionResponse.response.content",
+            "$.request.contents[2].parts[0].functionResponse.response.error",
+            "$.request.contents[2].parts[0].functionResponse.response.on_hand"
+          ]
+        },
+        {
+          "dimension_id": "AG2_function_call_and_response_id",
+          "diff_item_count": 18,
+          "fixture_count": 7,
+          "sample_fixtures": [
+            "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_parallel.json",
+            "wire/openai_chat_completions/request/tool_result_error.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall.id",
+            "$.request.contents[1].parts[1].functionCall.id",
+            "$.request.contents[1].parts[2].functionCall.id",
+            "$.request.contents[1].parts[3].functionCall.id",
+            "$.request.contents[2].parts[0].functionResponse.id"
+          ]
+        },
+        {
+          "dimension_id": "AG3_tool_config_mode_and_choice",
+          "diff_item_count": 6,
+          "fixture_count": 6,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/premarked_identity_and_tool_choice_any",
+            "probe/openai_chat_completions/web_search_and_code_execution",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+            "wire/openai_chat_completions/request/tool_result_error.json",
+            "wire/openai_chat_completions/request/tool_result_image.json"
+          ],
+          "sample_paths": [
+            "$.request.toolConfig"
+          ]
+        },
+        {
+          "dimension_id": "AG4_system_instruction_and_mcp_xml",
+          "diff_item_count": 2,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "wire/openai_chat_completions/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.systemInstruction.parts[2]",
+            "$.request.systemInstruction.parts[3]"
+          ]
+        },
+        {
+          "dimension_id": "AG6_thinking_history_and_thought_signatures",
+          "diff_item_count": 13,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "wire/openai_chat_completions/request/reasoning_tool_replay.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[1].parts[0].functionCall",
+            "$.request.contents[1].parts[0].text",
+            "$.request.contents[1].parts[0].thoughtSignature",
+            "$.request.contents[1].parts[1]",
+            "$.request.contents[1].parts[1].functionCall.args.cmd"
+          ]
+        },
+        {
+          "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
+          "diff_item_count": 3,
+          "fixture_count": 1,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[1]",
+            "$.request.tools[1]",
+            "$.request.tools[2]"
+          ]
+        },
+        {
+          "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
+          "diff_item_count": 7,
+          "fixture_count": 2,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/mcp_opencode_metadata_schema",
+            "wire/openai_chat_completions/request/tool_args_empty.json"
+          ],
+          "sample_paths": [
+            "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[0].parameters.required",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.path.description",
+            "$.request.tools[0].functionDeclarations[1].parameters.properties.reason",
+            "$.request.tools[0].functionDeclarations[1].parameters.required"
+          ]
+        },
+        {
+          "dimension_id": "AG9_generation_config_defaults_and_controls",
+          "diff_item_count": 10,
+          "fixture_count": 9,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages",
+            "probe/openai_chat_completions/mcp_opencode_metadata_schema",
+            "probe/openai_chat_completions/premarked_identity_and_tool_choice_any",
+            "probe/openai_chat_completions/web_search_and_code_execution"
+          ],
+          "sample_paths": [
+            "$.request.generationConfig",
+            "$.request.generationConfig.maxOutputTokens",
+            "$.request.generationConfig.responseMimeType",
+            "$.request.generationConfig.responseSchema",
+            "$.request.generationConfig.stopSequences"
+          ]
+        },
+        {
+          "dimension_id": "AG10_multimodal_refusal_and_turn_structure",
+          "diff_item_count": 14,
+          "fixture_count": 5,
+          "sample_fixtures": [
+            "probe/openai_chat_completions/cursor_input_without_messages",
+            "wire/openai_chat_completions/request/document_input.json",
+            "wire/openai_chat_completions/request/image_input.json",
+            "wire/openai_chat_completions/request/refusal.json",
+            "wire/openai_chat_completions/request/system_roles.json"
+          ],
+          "sample_paths": [
+            "$.request.contents[0].parts[0].inlineData",
+            "$.request.contents[0].parts[0].text",
+            "$.request.contents[0].parts[1]",
+            "$.request.contents[0].parts[1].fileData",
+            "$.request.contents[0].parts[1].text"
+          ]
+        }
+      ]
+    }
+  ]
+}
