@@ -25,26 +25,37 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
-// dual_baseline_diff_scenario_test.go exercises Stage 4 Step 2's full-corpus
-// dual-baseline request differential across request_transformer.go and
-// payload.go, comparing the unified convert.NewExchange + Antigravity wire
-// post-processing pipeline simultaneously against both
-// antigravity.TransformClaudeToGeminiWithOptions and
+// dual_baseline_diff_scenario_test.go verifies Stage 4 Antigravity single-hop
+// IR request conversion across request_transformer.go and payload.go, comparing
+// the unified convert.NewExchange + Antigravity wire post-processing pipeline
+// simultaneously against antigravity.TransformClaudeToGeminiWithOptions and
 // bridge.NativeConvertClaudeMessagesToGeminiGenerateContent across all six
 // {Messages, Responses, Chat} x {claude-*, gemini-*} route groups.
 //
-// Unlike Stage 1 and Stage 3 single-baseline ledgers, Stage 4 Step 2 holds all
-// dual-baseline divergences out of testdata/diff_ledger.json until user
-// adjudication. Every semantic JSON difference reported by testkit.JSONDiff
-// must match a registered dimension predicate without any catch-all fallback,
-// every registered dimension must observe positive corpus or probe hits, and
-// the aggregated deterministic report is locked in
-// testdata/golden/stage4_dual_baseline_diff.json.
+// Per the Stage 4 user adjudication adopting Option A across dimensions AG1
+// through AG11 under section 6.2.4 category D14, every semantic JSON difference
+// reported by testkit.JSONDiff must match an exact leaf-path and payload-value
+// predicate with zero unclassified items and zero pending adjudications, every
+// converted payload must satisfy Laws Q3, Q4, Q5, and D14 Option A invariants,
+// and both testdata/golden/stage4_dual_baseline_diff.json and the
+// stage4_antigravity scope inside protocol/testkit/testdata/diff_ledger.json
+// are verified deterministically.
 
 const (
 	// testAntigravityProjectID is the fixed GCP project identifier passed to
 	// all three pipelines during deterministic dual-baseline request comparison.
 	testAntigravityProjectID = "antigravity-diff-proj"
+
+	// stage4AntigravityLedgerScope and stage4DiffLedgerTestdataDir identify the
+	// Stage 4 Antigravity slice persisted in protocol/testkit/testdata/diff_ledger.json.
+	stage4AntigravityLedgerScope = "stage4_antigravity"
+	stage4DiffLedgerTestdataDir  = "../../protocol/testkit/testdata"
+
+	// adjudicationAcceptedOptionA, surfaceUpstreamWire, and surfaceGatewayOpenAICompat
+	// record the finalized user ruling state and comparison surface for AG1..AG11.
+	adjudicationAcceptedOptionA = "accepted_option_a"
+	surfaceUpstreamWire         = "upstream_wire"
+	surfaceGatewayOpenAICompat  = "gateway_openai_compat"
 
 	// legacySelectedTransformClaude and legacySelectedNativeGemini identify
 	// which legacy implementation the pre-IR production gateway actually executed
@@ -52,18 +63,20 @@ const (
 	legacySelectedTransformClaude = "TransformClaudeToGeminiWithOptions"
 	legacySelectedNativeGemini    = "NativeConvertClaudeMessagesToGeminiGenerateContent"
 
-	// Dimension identifiers partition every semantic JSON difference observed
-	// between the new IR Antigravity request pipeline and the two legacy baselines.
-	dimFunctionResponseShape = "AG1_function_response_shape"
-	dimFunctionCallID        = "AG2_function_call_and_response_id"
-	dimToolConfig            = "AG3_tool_config_mode_and_choice"
-	dimSystemAndMCPXML       = "AG4_system_instruction_and_mcp_xml"
-	dimSessionAndRequestType = "AG5_session_id_and_envelope_request_type"
-	dimThinkingAndSignatures = "AG6_thinking_history_and_thought_signatures"
-	dimHostedTools           = "AG7_hosted_tools_web_search_and_code_execution"
-	dimToolSchemaAndLowering = "AG8_tool_schema_cleaning_and_lowering"
-	dimGenerationConfig      = "AG9_generation_config_defaults_and_controls"
-	dimMultimodalAndTurns    = "AG10_multimodal_refusal_and_turn_structure"
+	// Dimension identifiers partition every semantic JSON and gateway tool-rewrite
+	// difference observed between the new IR Antigravity request pipeline and the
+	// two legacy baselines across AG1 through AG11.
+	dimFunctionResponseShape        = "AG1_function_response_shape"
+	dimFunctionCallID               = "AG2_function_call_and_response_id"
+	dimToolConfig                   = "AG3_tool_config_mode_and_choice"
+	dimSystemAndMCPXML              = "AG4_system_instruction_and_mcp_xml"
+	dimSessionAndRequestType        = "AG5_session_id_and_envelope_request_type"
+	dimThinkingAndSignatures        = "AG6_thinking_history_and_thought_signatures"
+	dimHostedTools                  = "AG7_hosted_tools_web_search_and_code_execution"
+	dimToolSchemaAndLowering        = "AG8_tool_schema_cleaning_and_lowering"
+	dimGenerationConfig             = "AG9_generation_config_defaults_and_controls"
+	dimMultimodalAndTurns           = "AG10_multimodal_refusal_and_turn_structure"
+	dimGatewayOpenAIToolPassthrough = "AG11_gateway_openai_tool_name_passthrough"
 )
 
 var (
@@ -98,102 +111,158 @@ var (
 		return modelrules.NewView(cat.Publication())
 	})
 
-	// dualBaselineDimensionCatalog defines the complete ordered set of request
-	// difference dimensions awaiting user adjudication in Stage 4 Step 2.
+	// dualBaselineDimensionCatalog defines the complete ordered set of Stage 4
+	// Antigravity dimensions (AG1 through AG11), all adjudicated under Option A
+	// and bound to section 6.2.4 acceptance category D14.
 	dualBaselineDimensionCatalog = []dualBaselineDimensionSpec{
 		{
 			ID:                      dimFunctionResponseShape,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "functionResponse payload key (result vs content vs error/object) and media",
 			TransformClaudeBehavior: "Always wraps tool output under {\"result\": string}, substituting \"Command executed successfully.\" or \"Tool execution failed with no output.\" on empty text regardless of is_error, and extracts image blocks into sibling inlineData parts.",
 			NativeGeminiBehavior:    "Always wraps tool output under {\"content\": string} (stringifying JSON objects and errors) and drops tool_result media blocks.",
 			NewIRBehavior:           "Under SchemaAntigravity, wraps plain text as {\"result\": string} (keeping empty string as {\"result\":\"\"}), wraps is_error=true as {\"error\": string}, passes non-conflicting JSON objects directly as response, and relocates media to sibling inlineData/fileData parts.",
-			DecisionQuestion:        "Confirm keeping SchemaAntigravity {\"result\":...} / {\"error\":...} / direct JSON object passthrough (or align empty-output placeholder / {\"content\":...}).",
+			AcceptanceRule:          "Plain-text outputs wrap under {\"result\": string} without synthetic empty-output sentences, error outputs wrap under {\"error\": string}, non-reserved JSON objects pass directly as response, and tool_result media relocates to sibling inlineData/fileData parts under Law Q4.",
 		},
 		{
 			ID:                      dimFunctionCallID,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "functionCall.id and functionResponse.id retention vs CallMemory rewriting",
 			TransformClaudeBehavior: "Unconditionally copies client tool_use.id onto functionCall.id and functionResponse.id without consulting CallMemory.",
 			NativeGeminiBehavior:    "Strips client IDs unless LookupToolCall finds a non-empty recorded upstream ID (and Antigravity OpenAI forwarding did not wire LookupToolCall).",
 			NewIRBehavior:           "Under SchemaAntigravity, preserves client IDs when CallMemory misses or stores an empty UpstreamID, rewrites both IDs when CallMemory hits a distinct UpstreamID under the matching ReplayScheme, and ignores foreign-scheme bindings.",
-			DecisionQuestion:        "Confirm preserving client IDs on CallMemory miss while rewriting matching-scheme UpstreamID hits on Antigravity.",
+			AcceptanceRule:          "Every functionCall and functionResponse retains a non-empty id; matching-scheme CallMemory UpstreamID hits rewrite both call and response IDs with id_rewritten, while misses and foreign-scheme entries keep client IDs.",
 		},
 		{
 			ID:                      dimToolConfig,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "request.toolConfig VALIDATED injection vs explicit client tool_choice mapping",
 			TransformClaudeBehavior: "Always injects functionCallingConfig.mode=\"VALIDATED\" whenever !OmitEmptyToolConfig || len(tools) > 0, ignoring client tool_choice (auto, any/required, none, specific tool, allowed_tools).",
 			NativeGeminiBehavior:    "Omits functionCallingConfig completely regardless of client tool_choice, emitting toolConfig only for includeServerSideToolInvocations=true on mixed search+function tools.",
 			NewIRBehavior:           "Maps explicit client tool_choice onto AUTO, NONE, or ANY (+ allowedFunctionNames), omits functionCallingConfig when client tool_choice is absent, and sets includeServerSideToolInvocations=true when googleSearch coexists with functions.",
-			DecisionQuestion:        "Choose whether Antigravity should map explicit client tool_choice (omitting default toolConfig when unset) or force mode=\"VALIDATED\" when client tool_choice is unset/auto.",
+			AcceptanceRule:          "Never injects mode=\"VALIDATED\"; omits functionCallingConfig when client tool_choice is unset, maps explicit tool_choice to AUTO/NONE/ANY, and sets includeServerSideToolInvocations=true when googleSearch coexists with functionDeclarations.",
 		},
 		{
 			ID:                      dimSystemAndMCPXML,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "systemInstruction framing, custom IdentityPatchPrompt, filterOpenCodePrompt, mcpXMLProtocol, SYSTEM_PROMPT_END, and billing header",
 			TransformClaudeBehavior: "Sets systemInstruction.role=\"user\", honors custom IdentityPatch prompt (or built-in default), injects initialization disclaimer after identity, truncates \"You are an interactive CLI tool\" via filterOpenCodePrompt, appends mcpXMLProtocol when mcp__* tools exist, appends \"--- [SYSTEM_PROMPT_END] ---\", and keeps x-anthropic-billing-header.",
 			NativeGeminiBehavior:    "Omits systemInstruction.role, hardcodes built-in antigravityIdentity via InjectIdentityPatchToGeminiRequest (ignoring admin identity_patch_prompt) before newline-joined system text, keeps x-anthropic-billing-header on Messages, and omits disclaimer, filterOpenCodePrompt, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
 			NewIRBehavior:           "Omits systemInstruction.role, prepends custom identity_patch_prompt (or built-in antigravityIdentity) once via InjectIdentityPatchToGeminiRequestWithPrompt, strips x-anthropic-billing-header, keeps discrete system and relocated system/developer parts verbatim without CLI prompt truncation, and omits disclaimer, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
-			DecisionQuestion:        "Choose minimal InjectIdentityPatchToGeminiRequestWithPrompt framing honoring custom identity_patch_prompt (current New IR) vs restoring mcpXMLProtocol, disclaimer, SYSTEM_PROMPT_END, role=\"user\", or filterOpenCodePrompt from TransformClaudeToGemini.",
+			AcceptanceRule:          "Omits systemInstruction.role, prepends custom or default identity prompt idempotently, strips x-anthropic-billing-header with client_marker_dropped, preserves discrete system parts verbatim, and omits disclaimer, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
 		},
 		{
 			ID:                      dimSessionAndRequestType,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "request.sessionId derivation and outer v1internal requestType",
 			TransformClaudeBehavior: "Populates request.sessionId from metadata.user_id verbatim or -<sha256_int63> of the first user turn's first text part (random fallback when empty), and sets outer requestType=\"web_search\" when web search tools exist.",
 			NativeGeminiBehavior:    "Omits request.sessionId and always sets outer requestType=\"agent\" via WrapV1InternalRequest.",
 			NewIRBehavior:           "Omits request.sessionId and always sets outer requestType=\"agent\" via WrapV1InternalRequest.",
-			DecisionQuestion:        "Choose omitting request.sessionId with fixed requestType=\"agent\" (WrapV1InternalRequest) vs populating sessionId and/or requestType=\"web_search\" in Antigravity wire post-processing.",
+			AcceptanceRule:          "Outer v1internal envelope sets project, model, userAgent=\"antigravity\", agent-prefixed requestId, and fixed requestType=\"agent\", while inner request omits sessionId.",
 		},
 		{
 			ID:                      dimThinkingAndSignatures,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "Historical thinking replay, trc1 carriers, unsigned downgrade (with thinkingConfig suppression), and skip_thought_signature_validator",
 			TransformClaudeBehavior: "Emits bare client signatures verbatim, downgrades unsigned thinking to text + clears thinkingConfig on claude-*, injects skip_thought_signature_validator on unsigned thinking + trailing \"Thinking...\" prefill on gemini-*, drops redacted_thinking, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
 			NativeGeminiBehavior:    "Drops all historical thinking blocks while retaining request thinkingConfig, writes skip_thought_signature_validator on every unsigned parallel functionCall on gemini-*, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
 			NewIRBehavior:           "Unpacks matching-scheme trc1 carriers (dropping bare/foreign tokens), downgrades unsigned thinking to text + clears thinkingConfig on claude-*, omits unsigned thinking on gemini-* without <thinking> tags, and writes skip_thought_signature_validator only on step-first or unknown-unsigned gemini-* calls while keeping CallMemory known-unsigned siblings clean.",
-			DecisionQuestion:        "Confirm New IR carrier + CallMemory signature rules and claude-* unsigned-thinking thinkingConfig suppression across claude-* and gemini-*.",
+			AcceptanceRule:          "Never leaks trc1 envelopes or <thinking> tags; unpacks matching antigravity_claude or gemini carriers, downgrades unsigned claude-* thinking to text while clearing thinkingConfig, and restricts skip_thought_signature_validator to step-first or unknown-unsigned gemini-* calls.",
 		},
 		{
 			ID:                      dimHostedTools,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "Hosted web_search, legacy search functions, code_execution, and versioned code_execution_20250522 shapes",
 			TransformClaudeBehavior: "Emits googleSearch.enhancedContent.imageSearch.maxResultCount=5 for type=\"web_search*\" and legacy search names, emits codeExecution={} for exact type=\"code_execution\", and misclassifies versioned type=\"code_execution_20250522\" as an empty-schema client functionDeclaration.",
 			NativeGeminiBehavior:    "Emits googleSearch={} only for type=\"web_search*\", leaving legacy search names and versioned type=\"code_execution_20250522\" as client functionDeclarations and dropping exact type=\"code_execution\".",
 			NewIRBehavior:           "Emits googleSearch={} for both hosted web_search* and legacy search function names, emits codeExecution={} for exact type=\"code_execution\", and drops versioned Anthropic type=\"code_execution_20250522\" with LossHostedToolDropped rather than emitting a bogus client functionDeclaration.",
-			DecisionQuestion:        "Choose googleSearch={} vs maxResultCount=5, and choose whether versioned Anthropic type=\"code_execution_*\" should also promote to codeExecution={} or drop as unsupported hosted tool.",
+			AcceptanceRule:          "Emits googleSearch={} without enhancedContent, promotes exact type=\"code_execution\" to codeExecution={}, and drops versioned code_execution_* tools with hosted_tool_dropped.",
 		},
 		{
 			ID:                      dimToolSchemaAndLowering,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "Tool JSON Schema cleaning order, constraint hints, empty-object reason, and client tool lowering",
 			TransformClaudeBehavior: "Cleans schemas once with CleanJSONSchema (lowercase types, [Constraint: ...] hints, empty-object reason placeholder) and lowers Responses custom/namespace/tool_search via legacy bridge.",
 			NativeGeminiBehavior:    "Runs NativeCleanToolSchema first (uppercasing type=\"OBJECT\" and dropping minLength/pattern/format without hints), causing subsequent CleanGeminiRequest to miss empty-object reason injection.",
 			NewIRBehavior:           "Runs lossless CleanAntigravitySchema directly on raw schema JSON (preserving [Constraint: ...] hints, lowercase types, and empty-object reason across both model families) and lowers custom/namespace/tool_search + sanitizes tool names in convert.",
-			DecisionQuestion:        "Confirm unified CleanAntigravitySchema + convert tool lowering for both claude-* and gemini-*.",
+			AcceptanceRule:          "Passes strict antigravity-schema and GEM-TOOL-NAME checks across both model families with lowercase schema types, [Constraint: ...] hints, empty-object reason placeholders, and round-trip ToolMap lowering.",
 		},
 		{
 			ID:                      dimGenerationConfig,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "generationConfig stopSequences, maxOutputTokens defaults and budget-padding bumps, disabled thinkingConfig, and structured output",
 			TransformClaudeBehavior: "Hardcodes DefaultStopSequences ([\"<|user|>\",\"<|endoftext|>\",\"<|end_of_turn|>\",\"\\n\\nHuman:\"]) ignoring client stop_sequences (unless OmitStopSequences), defaults unset maxOutputTokens=64000, raises explicit maxOutputTokens to thinkingBudget+1000 (after OpenAI->Anthropic +4096 bump on OpenAI routes), omits thinkingConfig when disabled, and drops structured output.",
 			NativeGeminiBehavior:    "Forwards client stop_sequences (losing Chat stop across intermediate bridges), inherits maxOutputTokens=8192 from OpenAI->Anthropic defaults when unset, does not raise explicit maxOutputTokens above thinkingBudget+1000 in applyGeminiModelParameters, and drops structured output.",
 			NewIRBehavior:           "Forwards client stop/stop_sequences only when supplied (unless OmitStopSequences), omits maxOutputTokens when unset, raises explicit positive maxOutputTokens to thinkingBudget+1000 capped by OutputLimit without intermediate +4096 inflation, emits includeThoughts=false with thinkingBudget=0 on explicit disabled toggle models, and preserves responseMimeType/responseSchema/responseJsonSchema.",
-			DecisionQuestion:        "Choose client-driven stopSequences, omitted-when-unset maxOutputTokens, and direct +1000 budget padding (New IR) vs hardcoded DefaultStopSequences / 64000 default.",
+			AcceptanceRule:          "Forwards only client-supplied stopSequences, omits maxOutputTokens when unset, applies direct +1000 thinking budget padding capped by OutputLimit, emits disabled thinkingConfig on toggle models, and preserves structured output schemas.",
 		},
 		{
 			ID:                      dimMultimodalAndTurns,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceUpstreamWire,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
 			Title:                   "Multimodal URL/PDF preservation, refusal inlining, OpaqueItem dropping, Cursor input Chat, and turn coalescing",
 			TransformClaudeBehavior: "Drops remote image URLs, PDF documents (on OpenAI bridges), single-hop OpenAI refusals, unknown blocks, and Cursor Chat top-level input (emitting contents=null); merges text blocks with \"\\n\\n\" on OpenAI bridges.",
 			NativeGeminiBehavior:    "Drops remote image URLs, PDF documents, and Cursor Chat top-level input (emitting an empty user text part); serializes unknown Anthropic blocks (server_tool_use, web_search_tool_result) as raw JSON model text; merges text blocks with \"\\n\\n\" on OpenAI bridges.",
 			NewIRBehavior:           "Preserves HTTPS image URLs as fileData, base64 PDFs as inlineData, inlined refusal text, Cursor Chat top-level input turns, and discrete text parts; drops cross-protocol OpaqueItems cleanly; legalizes orphan tool calls/results and alternating user/model turns.",
-			DecisionQuestion:        "Confirm New IR lossless multimodal, refusal, Cursor input Chat, OpaqueItem, and turn legalization semantics.",
+			AcceptanceRule:          "Preserves remote image URLs, base64 PDFs, inlined refusals, single-hop Cursor input Chat turns, and discrete text parts, while dropping cross-protocol OpaqueItems cleanly with opaque_item_dropped without stringifying raw JSON.",
+		},
+		{
+			ID:                      dimGatewayOpenAIToolPassthrough,
+			Category:                testkit.DiffD14,
+			Surface:                 surfaceGatewayOpenAICompat,
+			AdjudicationStatus:      adjudicationAcceptedOptionA,
+			AdoptedOption:           "Option A",
+			Title:                   "Gateway OpenAI-compatible prepareAntigravityCompatTools tool-name obfuscation removal",
+			TransformClaudeBehavior: "googleforward/antigravity_openai.go rewrites sessions_* to cc_sess_* and adds hash-prefixed aliases when >5 tools are declared via BuildToolNameRewriteFromBody ahead of TransformClaudeToGeminiWithOptions.",
+			NativeGeminiBehavior:    "googleforward/antigravity_openai.go applies the same BuildToolNameRewriteFromBody obfuscation ahead of NativeConvertClaudeMessagesToGeminiGenerateContent.",
+			NewIRBehavior:           "Unified Antigravity.ForwardConverted omits Anthropic OAuth-only BuildToolNameRewriteFromBody obfuscation on Gemini v1internal upstream targets, sending raw tool names directly and restoring client tool identities via convert.ToolMap.",
+			AcceptanceRule:          "OpenAI Responses and Chat routes targeting Antigravity claude-* and gemini-* forward sessions_* and multi-tool sets (>5 tools) without cc_sess_* or hash-prefix obfuscation, verified here and in googleforward/antigravity_converted_external_test.go.",
 		},
 	}
 )
 
-// dualBaselineDimensionSpec documents one cataloged request difference dimension
-// across TransformClaudeToGeminiWithOptions, NativeConvertClaudeMessagesToGeminiGenerateContent,
-// and the unified IR pipeline.
+// dualBaselineDimensionSpec documents one adjudicated Stage 4 Antigravity
+// difference dimension (AG1 through AG11) bound to section 6.2.4 category D14.
 type dualBaselineDimensionSpec struct {
-	ID                      string `json:"id"`                        // stable dimension identifier (AG1..AG10)
-	Title                   string `json:"title"`                     // concise dimension summary
-	TransformClaudeBehavior string `json:"transform_claude_behavior"` // Baseline A behavior
-	NativeGeminiBehavior    string `json:"native_gemini_behavior"`    // Baseline B behavior
-	NewIRBehavior           string `json:"new_ir_behavior"`           // unified convert + wire post-process behavior
-	DecisionQuestion        string `json:"decision_question"`         // exact user decision prompt
+	ID                      string               `json:"id"`                        // stable dimension identifier (AG1..AG11)
+	Category                testkit.DiffCategory `json:"category"`                  // section 6.2.4 acceptance category ("D14")
+	Surface                 string               `json:"surface"`                   // "upstream_wire" or "gateway_openai_compat"
+	AdjudicationStatus      string               `json:"adjudication_status"`       // finalized ruling state ("accepted_option_a")
+	AdoptedOption           string               `json:"adopted_option"`            // adopted ruling option ("Option A")
+	Title                   string               `json:"title"`                     // concise dimension summary
+	TransformClaudeBehavior string               `json:"transform_claude_behavior"` // Baseline A behavior
+	NativeGeminiBehavior    string               `json:"native_gemini_behavior"`    // Baseline B behavior
+	NewIRBehavior           string               `json:"new_ir_behavior"`           // unified convert + wire post-process behavior
+	AcceptanceRule          string               `json:"acceptance_rule"`           // verified Option A acceptance condition
 }
 
 // dualBaselineRouteGroup defines one of the six {Messages, Responses, Chat} x
@@ -235,12 +304,16 @@ type dualBaselineReport struct {
 	Groups     []dualBaselineGroupReport   `json:"groups"`     // 6 route-group reports
 }
 
-// dualBaselineSummary records global fixture and diff totals across all groups.
+// dualBaselineSummary records global adjudication state, fixture counts, and
+// diff totals across all six Antigravity route groups.
 type dualBaselineSummary struct {
-	TotalGroupEvaluations        int `json:"total_group_evaluations"`       // sum of fixtures evaluated across 6 groups
-	TotalDiffItemsVsTransform    int `json:"total_diff_items_vs_transform"` // classified JSONDiff items vs Baseline A
-	TotalDiffItemsVsNativeGemini int `json:"total_diff_items_vs_native"`    // classified JSONDiff items vs Baseline B
-	UnclassifiedDiffItems        int `json:"unclassified_diff_items"`       // must always be 0
+	AcceptanceCategory           testkit.DiffCategory `json:"acceptance_category"`           // section 6.2.4 category ("D14")
+	AdjudicationStatus           string               `json:"adjudication_status"`           // finalized ruling state ("accepted_option_a")
+	PendingAdjudicationCount     int                  `json:"pending_adjudication_count"`    // must always be 0
+	TotalGroupEvaluations        int                  `json:"total_group_evaluations"`       // sum of fixtures evaluated across 6 groups
+	TotalDiffItemsVsTransform    int                  `json:"total_diff_items_vs_transform"` // classified JSONDiff items vs Baseline A
+	TotalDiffItemsVsNativeGemini int                  `json:"total_diff_items_vs_native"`    // classified JSONDiff items vs Baseline B
+	UnclassifiedDiffItems        int                  `json:"unclassified_diff_items"`       // must always be 0
 }
 
 // dualBaselineDimensionStat pairs a dimension specification with observed hit counts.
@@ -323,9 +396,11 @@ func (m *memCallStore) Recall(clientCallID string) (convert.CallBinding, bool) {
 // Antigravity probes across all six {Messages, Responses, Chat} x
 // {claude-*, gemini-*} groups, comparing the new IR pipeline simultaneously
 // against TransformClaudeToGeminiWithOptions and
-// NativeConvertClaudeMessagesToGeminiGenerateContent. Any unclassified diff
-// item or unexercised catalog dimension fails the test immediately, and the
-// full structured report must match testdata/golden/stage4_dual_baseline_diff.json.
+// NativeConvertClaudeMessagesToGeminiGenerateContent under adopted Option A
+// (section 6.2.4 category D14 across AG1 through AG11). Any unclassified diff
+// item, pending adjudication, or Option A invariant violation fails the test
+// immediately, and both testdata/golden/stage4_dual_baseline_diff.json and the
+// stage4_antigravity scope inside diff_ledger.json must match exactly.
 func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 	groups := []dualBaselineRouteGroup{
 		{
@@ -379,8 +454,12 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 	globalHitsNative := make(map[string]int, len(dualBaselineDimensionCatalog))
 	globalFixturesAffected := make(map[string]int, len(dualBaselineDimensionCatalog))
 
-	var summary dualBaselineSummary
+	summary := dualBaselineSummary{
+		AcceptanceCategory: testkit.DiffD14,
+		AdjudicationStatus: adjudicationAcceptedOptionA,
+	}
 	groupReports := make([]dualBaselineGroupReport, 0, len(groups))
+	var stage4LedgerEntries []testkit.DiffLedgerEntry
 
 	for _, grp := range groups {
 		fixtures := collectGroupInputFixtures(t, corpus, probes, grp)
@@ -433,8 +512,9 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 				}
 			}
 
-			// Verify Laws Q3 and Q4 on every fixture (including all probe/* inputs
-			// and post-processed v1internal inner Gemini payloads).
+			// Verify Laws Q3, Q4, Q5, and all section 6.2.4 D14 Option A acceptance
+			// conditions on every fixture (including all probe/* inputs and
+			// post-processed v1internal inner Gemini payloads).
 			if irErr == nil {
 				innerIR := extractInnerRequestBytes(t, gotIR)
 				violations := testkit.ValidateGeminiRequest(innerIR, testkit.RequestValidationOptions{
@@ -443,6 +523,7 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 				require.Empty(t, violations, "New IR output violated strict Gemini validator on %s (%s): %v", grp.ID, fx.Name, violations)
 
 				verifyAntigravityLawQ4AndPostProcess(t, grp, fx, rawGemini, innerIR, irLosses)
+				verifyAntigravityOptionAAcceptance(t, grp, fx, targetModel, gotIR, rawGemini, innerIR, irLosses)
 			}
 
 			touchedDimsInFixture := make(map[string]bool)
@@ -508,6 +589,19 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 			for dimID := range touchedDimsInFixture {
 				globalFixturesAffected[dimID]++
 			}
+
+			if irErr == nil && (len(touchedDimsInFixture) > 0 || errA != nil || errB != nil) {
+				stage4LedgerEntries = append(stage4LedgerEntries, testkit.DiffLedgerEntry{
+					Scope:     stage4AntigravityLedgerScope,
+					Category:  testkit.DiffD14,
+					Route:     "antigravity_" + grp.ID,
+					Client:    grp.ClientProtocol,
+					Upstream:  protocol.ProtocolGeminiGenerateContent,
+					Direction: testkit.DiffDirRequest,
+					Fixture:   fx.Name,
+					Summary:   buildStage4LedgerSummary(touchedDimsInFixture, errA, errB),
+				})
+			}
 		}
 
 		grpRep.VsTransformClaude = accTransform.buildSorted()
@@ -515,16 +609,30 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 		groupReports = append(groupReports, grpRep)
 	}
 
+	ag11Entries := verifyAntigravityAG11ToolPassthroughAcceptance(t, groups)
+	stage4LedgerEntries = append(stage4LedgerEntries, ag11Entries...)
+	globalFixturesAffected[dimGatewayOpenAIToolPassthrough] = len(ag11Entries)
+
 	dimStats := make([]dualBaselineDimensionStat, 0, len(dualBaselineDimensionCatalog))
 	for _, spec := range dualBaselineDimensionCatalog {
+		require.Equal(t, testkit.DiffD14, spec.Category, "dimension %s must bind to DiffD14", spec.ID)
+		require.NotEmpty(t, strings.TrimSpace(spec.AcceptanceRule), "dimension %s must specify an Option A acceptance rule", spec.ID)
+		if spec.AdjudicationStatus != adjudicationAcceptedOptionA || spec.AdoptedOption != "Option A" {
+			summary.PendingAdjudicationCount++
+		}
 		hitsA := globalHitsTransform[spec.ID]
 		hitsB := globalHitsNative[spec.ID]
-		require.Positive(
-			t,
-			hitsA+hitsB,
-			"cataloged dual-baseline dimension %s observed zero hits across all corpus and probe fixtures",
-			spec.ID,
-		)
+		if spec.Surface == surfaceUpstreamWire {
+			require.Positive(
+				t,
+				hitsA+hitsB,
+				"cataloged dual-baseline dimension %s observed zero hits across all corpus and probe fixtures",
+				spec.ID,
+			)
+		} else {
+			require.Equal(t, surfaceGatewayOpenAICompat, spec.Surface, "unexpected dimension surface on %s", spec.ID)
+			require.Positive(t, globalFixturesAffected[spec.ID], "gateway dimension %s must exercise positive route evaluations", spec.ID)
+		}
 		dimStats = append(dimStats, dualBaselineDimensionStat{
 			dualBaselineDimensionSpec: spec,
 			HitsVsTransform:           hitsA,
@@ -533,14 +641,19 @@ func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 		})
 	}
 
+	require.GreaterOrEqual(t, summary.TotalGroupEvaluations, 248, "Stage 4 corpus evaluation count must not shrink")
+	require.Zero(t, summary.UnclassifiedDiffItems, "Stage 4 dual-baseline diff must have zero unclassified items")
+	require.Zero(t, summary.PendingAdjudicationCount, "Stage 4 AG1..AG11 must have zero pending adjudications")
+
 	report := dualBaselineReport{
-		Stage:      "stage4_step2_antigravity_dual_baseline_request_diff",
+		Stage:      "stage4_antigravity_dual_baseline_acceptance_d14",
 		Summary:    summary,
 		Dimensions: dimStats,
 		Groups:     groupReports,
 	}
 
 	testkit.GoldenJSON(t, "stage4_dual_baseline_diff.json", report)
+	testkit.AssertDiffLedgerScope(t, stage4DiffLedgerTestdataDir, stage4AntigravityLedgerScope, stage4LedgerEntries)
 }
 
 // newGroupDimAccumulator allocates an empty groupDimAccumulator with initialized maps.
@@ -1242,6 +1355,359 @@ func semanticallyEqualJSONEncodedStrings(wantLit, gotLit string) bool {
 	}
 	innerDiffs, err := testkit.JSONDiff([]byte(wStr), []byte(gStr))
 	return err == nil && len(innerDiffs) == 0
+}
+
+// verifyAntigravityOptionAAcceptance enforces the programmatic section 6.2.4
+// D14 acceptance invariants for adopted Option A across AG1 through AG10 on
+// one wrapped v1internal Antigravity request evaluation. It verifies Law Q5
+// byte-level determinism, outer v1internal envelope fields, functionResponse
+// keys, CallMemory IDs, toolConfig modes, system framing, sessionId omission,
+// carrier unsealing, hosted tools, schema identifiers, generationConfig
+// defaults, and OpaqueItem cleanup, failing t immediately on any violation.
+func verifyAntigravityOptionAAcceptance(
+	t *testing.T,
+	grp dualBaselineRouteGroup,
+	fx dualBaselineInputFixture,
+	targetModel string,
+	gotIR []byte,
+	rawGemini []byte,
+	innerIR []byte,
+	irLosses []ir.Loss,
+) {
+	t.Helper()
+
+	// Law Q5: repeated conversion of identical inputs must produce byte-identical
+	// raw GenerateContent bytes and semantically identical wrapped v1internal JSON.
+	gotIR2, rawGemini2, _, irErr2 := runNewIRAntigravityRequest(
+		fx.Body,
+		grp.ClientProtocol,
+		targetModel,
+		fx.CustomIdentityPrompt,
+		fx.SeededCalls,
+	)
+	require.NoError(t, irErr2, "Law Q5 repeat conversion failed on %s/%s", grp.ID, fx.Name)
+	require.True(t, bytes.Equal(rawGemini, rawGemini2), "Law Q5 raw GenerateContent determinism failed on %s/%s", grp.ID, fx.Name)
+	q5Diffs, q5Err := testkit.JSONDiff(gotIR, gotIR2, testkit.WithIgnorePaths("$.requestId"), testkit.WithAllowInvalidUTF8(true))
+	require.NoError(t, q5Err)
+	require.Empty(t, q5Diffs, "Law Q5 wrapped v1internal determinism failed on %s/%s: %s", grp.ID, fx.Name, testkit.FormatJSONDiff(q5Diffs))
+
+	// outerV1InternalCheck decodes the outer v1internal envelope fields for AG5 Option A validation.
+	type outerV1InternalCheck struct {
+		Project     string         `json:"project"`     // GCP project identifier
+		Model       string         `json:"model"`       // mapped upstream model
+		UserAgent   string         `json:"userAgent"`   // fixed protocol userAgent
+		RequestType string         `json:"requestType"` // fixed outer requestType
+		RequestID   string         `json:"requestId"`   // generated agent request ID
+		Request     jsontext.Value `json:"request"`     // inner GenerateContent payload
+	}
+	var env outerV1InternalCheck
+	dec := jsontext.NewDecoder(bytes.NewReader(gotIR), jsontext.AllowInvalidUTF8(true))
+	require.NoError(t, jsonv2.UnmarshalDecode(dec, &env), "unmarshal v1internal envelope on %s/%s", grp.ID, fx.Name)
+	require.Equal(t, testAntigravityProjectID, env.Project, "AG5 envelope project mismatch on %s/%s", grp.ID, fx.Name)
+	require.Equal(t, targetModel, env.Model, "AG5 envelope model mismatch on %s/%s", grp.ID, fx.Name)
+	require.Equal(t, "antigravity", env.UserAgent, "AG5 envelope userAgent mismatch on %s/%s", grp.ID, fx.Name)
+	require.Equal(t, "agent", env.RequestType, "AG5 Option A requires fixed requestType=\"agent\" on %s/%s", grp.ID, fx.Name)
+	require.True(t, strings.HasPrefix(env.RequestID, "agent-"), "AG5 envelope requestId must start with agent- on %s/%s", grp.ID, fx.Name)
+
+	innerDoc := mustDecodeMap(t, innerIR)
+	_, hasSessionID := innerDoc["sessionId"]
+	require.False(t, hasSessionID, "AG5 Option A forbids request.sessionId on %s/%s", grp.ID, fx.Name)
+
+	// AG3 Option A: never inject mode="VALIDATED", omit functionCallingConfig when client tool_choice is unset.
+	if tc, ok := innerDoc["toolConfig"].(map[string]any); ok {
+		if fcc, hasFCC := tc["functionCallingConfig"].(map[string]any); hasFCC {
+			require.NotEqual(t, "VALIDATED", fcc["mode"], "AG3 Option A forbids forcing mode=VALIDATED on %s/%s", grp.ID, fx.Name)
+			require.Contains(t, []any{"AUTO", "NONE", "ANY"}, fcc["mode"], "AG3 unexpected functionCallingConfig.mode on %s/%s", grp.ID, fx.Name)
+			require.True(t, hasClientExplicitToolChoice(fx.Body), "AG3 Option A must omit functionCallingConfig when client tool_choice is unset on %s/%s", grp.ID, fx.Name)
+		}
+	}
+
+	// AG4 Option A: omit systemInstruction.role, strip billing header with Loss, omit MCP XML and SYSTEM_PROMPT_END.
+	if sys, ok := innerDoc["systemInstruction"].(map[string]any); ok {
+		_, hasRole := sys["role"]
+		require.False(t, hasRole, "AG4 Option A forbids systemInstruction.role on %s/%s", grp.ID, fx.Name)
+	}
+	innerStr := string(innerIR)
+	require.NotContains(t, innerStr, "x-anthropic-billing-header:", "AG4 Option A forbids x-anthropic-billing-header in outbound request on %s/%s", grp.ID, fx.Name)
+	require.NotContains(t, innerStr, "SYSTEM_PROMPT_END", "AG4 Option A forbids SYSTEM_PROMPT_END trailer on %s/%s", grp.ID, fx.Name)
+	require.NotContains(t, innerStr, "<mcp_xml_protocol>", "AG4 Option A forbids mcpXMLProtocol injection on %s/%s", grp.ID, fx.Name)
+	if bytes.Contains(fx.Body, []byte("x-anthropic-billing-header:")) {
+		require.True(t, hasIRLoss(irLosses, ir.LossClientMarkerDropped), "AG4 Option A requires client_marker_dropped when stripping billing header on %s/%s", grp.ID, fx.Name)
+	}
+
+	// AG7 & AG8 Option A: googleSearch={}, drop versioned code_execution_20250522 with LossHostedToolDropped, valid Gemini tool identifiers.
+	if toolsSlice, ok := innerDoc["tools"].([]any); ok {
+		for _, rawEntry := range toolsSlice {
+			entryMap, _ := rawEntry.(map[string]any)
+			if gsMap, hasGS := entryMap["googleSearch"].(map[string]any); hasGS {
+				require.Empty(t, gsMap, "AG7 Option A requires empty googleSearch={} without enhancedContent on %s/%s", grp.ID, fx.Name)
+			}
+			if decls, hasDecls := entryMap["functionDeclarations"].([]any); hasDecls {
+				for _, rawDecl := range decls {
+					declMap, _ := rawDecl.(map[string]any)
+					name, _ := declMap["name"].(string)
+					require.True(t, isValidGeminiToolIdentifier(name), "AG8 Option A invalid Gemini tool name %q on %s/%s", name, grp.ID, fx.Name)
+					if bytes.Contains(fx.Body, []byte("code_execution_20250522")) {
+						require.NotEqual(t, "code_execution", name, "AG7 Option A must drop versioned code_execution_20250522 rather than emit a client functionDeclaration on %s/%s", grp.ID, fx.Name)
+					}
+				}
+			}
+		}
+	}
+	if bytes.Contains(fx.Body, []byte("code_execution_20250522")) {
+		require.True(t, hasIRLoss(irLosses, ir.LossHostedToolDropped), "AG7 Option A requires hosted_tool_dropped on versioned code_execution_20250522 on %s/%s", grp.ID, fx.Name)
+	}
+
+	// AG9 & AG6 Option A: generationConfig omits unset maxOutputTokens and DefaultStopSequences; claude-* unsigned thinking clears thinkingConfig.
+	gc, hasGC := innerDoc["generationConfig"].(map[string]any)
+	if hasGC {
+		if !hasClientExplicitTokenLimit(fx.Body) {
+			_, hasMax := gc["maxOutputTokens"]
+			require.False(t, hasMax, "AG9 Option A must omit maxOutputTokens when client limit is unset on %s/%s", grp.ID, fx.Name)
+		}
+		if !bytes.Contains(fx.Body, []byte("<|user|>")) {
+			rawStops, _ := json.Marshal(gc["stopSequences"])
+			require.NotContains(t, string(rawStops), "<|user|>", "AG9 Option A forbids hardcoded DefaultStopSequences on %s/%s", grp.ID, fx.Name)
+		}
+	}
+	if grp.ModelFamily == "claude-*" && hasIRLoss(irLosses, ir.LossReasoningTextInlined) && hasGC {
+		_, hasThinkingCfg := gc["thinkingConfig"]
+		require.False(t, hasThinkingCfg, "AG6 Option A must suppress thinkingConfig when claude-* downgrades unsigned thinking on %s/%s", grp.ID, fx.Name)
+	}
+
+	// AG1, AG2, AG6, AG10 Option A across contents turns.
+	activeScheme := ir.SchemeGemini
+	if grp.ModelFamily == "claude-*" {
+		activeScheme = ir.SchemeAntigravityClaude
+	}
+	if contentsSlice, ok := innerDoc["contents"].([]any); ok {
+		for _, rawTurn := range contentsSlice {
+			tm, _ := rawTurn.(map[string]any)
+			role, _ := tm["role"].(string)
+			parts, _ := tm["parts"].([]any)
+			for _, rawPart := range parts {
+				pm, _ := rawPart.(map[string]any)
+				if sig, hasSig := pm["thoughtSignature"].(string); hasSig {
+					require.False(t, strings.HasPrefix(sig, ir.CarrierPrefix), "AG6 Option A must never leak sealed trc1 carrier into thoughtSignature on %s/%s", grp.ID, fx.Name)
+				}
+				if fc, hasFC := pm["functionCall"].(map[string]any); hasFC {
+					callID, _ := fc["id"].(string)
+					require.NotEmpty(t, strings.TrimSpace(callID), "AG2 Option A requires non-empty functionCall.id under SchemaAntigravity on %s/%s", grp.ID, fx.Name)
+					if grp.ModelFamily == "claude-*" {
+						require.NotEqual(t, bridge.DummyThoughtSignature, pm["thoughtSignature"], "AG6 Option A forbids skip_thought_signature_validator on claude-* functionCall on %s/%s", grp.ID, fx.Name)
+					}
+					if grp.ModelFamily == "gemini-*" && callID == "srv_unsigned_2" {
+						_, hasSig := pm["thoughtSignature"]
+						require.False(t, hasSig, "AG6 Option A must keep CallMemory known-unsigned parallel sibling call unsigned on %s/%s", grp.ID, fx.Name)
+					}
+				}
+				if fr, hasFR := pm["functionResponse"].(map[string]any); hasFR {
+					respID, _ := fr["id"].(string)
+					require.NotEmpty(t, strings.TrimSpace(respID), "AG2 Option A requires non-empty functionResponse.id under SchemaAntigravity on %s/%s", grp.ID, fx.Name)
+					respObj, okObj := fr["response"].(map[string]any)
+					require.True(t, okObj && len(respObj) > 0, "AG1 Option A requires non-empty functionResponse.response object on %s/%s", grp.ID, fx.Name)
+					if len(respObj) == 1 {
+						_, hasContentStr := respObj["content"].(string)
+						require.False(t, hasContentStr, "AG1 Option A wraps plain-text tool outputs under result rather than content on %s/%s", grp.ID, fx.Name)
+					}
+					if !bytes.Contains(fx.Body, []byte("Command executed successfully.")) {
+						require.NotEqual(t, "Command executed successfully.", respObj["result"], "AG1 Option A forbids synthetic empty-output placeholder on %s/%s", grp.ID, fx.Name)
+					}
+					if !bytes.Contains(fx.Body, []byte("Tool execution failed with no output.")) {
+						require.NotEqual(t, "Tool execution failed with no output.", respObj["result"], "AG1 Option A forbids synthetic empty-error placeholder on %s/%s", grp.ID, fx.Name)
+					}
+				}
+				if role == "model" {
+					if txt, hasTxt := pm["text"].(string); hasTxt {
+						require.NotContains(t, txt, `"server_tool_use"`, "AG10 Option A forbids stringifying foreign server_tool_use JSON into model text on %s/%s", grp.ID, fx.Name)
+						require.NotContains(t, txt, `"web_search_tool_result"`, "AG10 Option A forbids stringifying foreign web_search_tool_result JSON into model text on %s/%s", grp.ID, fx.Name)
+					}
+				}
+			}
+		}
+	}
+	if len(fx.SeededCalls) > 0 {
+		for clientID, seeded := range fx.SeededCalls {
+			if seeded.UpstreamID != "" && seeded.UpstreamID != clientID && (seeded.Signature == "" || seeded.Scheme == activeScheme) {
+				require.Contains(t, innerStr, `"id":`+strconvQuote(seeded.UpstreamID), "AG2 Option A must rewrite matching CallMemory UpstreamID on %s/%s", grp.ID, fx.Name)
+				require.True(t, hasIRLoss(irLosses, ir.LossIDRewritten), "AG2 Option A requires id_rewritten Loss when CallMemory rewrites call ID on %s/%s", grp.ID, fx.Name)
+			}
+		}
+	}
+	if bytes.Contains(fx.Body, []byte(`"server_tool_use"`)) {
+		require.True(t, hasIRLoss(irLosses, ir.LossOpaqueItemDropped), "AG10 Option A requires opaque_item_dropped on foreign server_tool_use blocks on %s/%s", grp.ID, fx.Name)
+	}
+}
+
+// verifyAntigravityAG11ToolPassthroughAcceptance verifies section 6.2.4 D14
+// Option A for dimension AG11 across all four OpenAI-compatible Antigravity
+// route groups (Responses and Chat targeting claude-* and gemini-*). Requests
+// declaring sessions_lookup alongside more than five client functions must keep
+// every original tool name verbatim without Anthropic OAuth cc_sess_* or
+// hash-prefix obfuscation, returning the corresponding stage4_antigravity
+// DiffLedgerEntry records.
+func verifyAntigravityAG11ToolPassthroughAcceptance(
+	t *testing.T,
+	groups []dualBaselineRouteGroup,
+) []testkit.DiffLedgerEntry {
+	t.Helper()
+	const ag11Fixture = "probe/gateway_openai_compat/sessions_lookup_and_multi_tool_passthrough"
+	wantToolNames := []string{
+		"sessions_lookup",
+		"sessions_list",
+		"read_file",
+		"write_file",
+		"search_code",
+		"run_tests",
+	}
+
+	var entries []testkit.DiffLedgerEntry
+	for _, grp := range groups {
+		if grp.ClientProtocol == protocol.ProtocolAnthropicMessages {
+			continue
+		}
+		body := buildAG11OpenAIToolPassthroughBody(grp.ClientProtocol, grp.TargetModel, wantToolNames)
+		fx := dualBaselineInputFixture{
+			Name:     ag11Fixture,
+			Category: "probe",
+			Protocol: grp.ClientProtocol,
+			Body:     body,
+		}
+		gotIR, rawGemini, irLosses, err := runNewIRAntigravityRequest(body, grp.ClientProtocol, grp.TargetModel, "", nil)
+		require.NoError(t, err, "AG11 conversion failed on %s", grp.ID)
+
+		innerIR := extractInnerRequestBytes(t, gotIR)
+		violations := testkit.ValidateGeminiRequest(innerIR, testkit.RequestValidationOptions{
+			DialectRules: validatorDialectRules(grp.TargetModel),
+		})
+		require.Empty(t, violations, "AG11 strict Gemini validation failed on %s: %v", grp.ID, violations)
+		verifyAntigravityLawQ4AndPostProcess(t, grp, fx, rawGemini, innerIR, irLosses)
+		verifyAntigravityOptionAAcceptance(t, grp, fx, grp.TargetModel, gotIR, rawGemini, innerIR, irLosses)
+
+		innerStr := string(innerIR)
+		require.NotContains(t, innerStr, "cc_sess_", "AG11 Option A forbids Anthropic OAuth cc_sess_* obfuscation on %s", grp.ID)
+		innerDoc := mustDecodeMap(t, innerIR)
+		var gotNames []string
+		if toolsSlice, ok := innerDoc["tools"].([]any); ok {
+			for _, rawEntry := range toolsSlice {
+				entryMap, _ := rawEntry.(map[string]any)
+				if decls, hasDecls := entryMap["functionDeclarations"].([]any); hasDecls {
+					for _, rawDecl := range decls {
+						declMap, _ := rawDecl.(map[string]any)
+						if name, okName := declMap["name"].(string); okName {
+							gotNames = append(gotNames, name)
+						}
+					}
+				}
+			}
+		}
+		require.Equal(t, wantToolNames, gotNames, "AG11 Option A must preserve all declared OpenAI tool names verbatim on %s", grp.ID)
+
+		entries = append(entries, testkit.DiffLedgerEntry{
+			Scope:     stage4AntigravityLedgerScope,
+			Category:  testkit.DiffD14,
+			Route:     "antigravity_" + grp.ID,
+			Client:    grp.ClientProtocol,
+			Upstream:  protocol.ProtocolGeminiGenerateContent,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   ag11Fixture,
+			Summary:   "Adopts Antigravity Option A single-hop v1internal conversion across [AG11_gateway_openai_tool_name_passthrough], forwarding sessions_* and >5 OpenAI tools verbatim without cc_sess_* obfuscation.",
+		})
+	}
+	return entries
+}
+
+// buildAG11OpenAIToolPassthroughBody constructs a deterministic OpenAI
+// Responses or Chat Completions request declaring toolNames for AG11
+// passthrough checks. Responses inputs emit flat function declarations with an
+// input string, whereas other protocols emit nested Chat function declarations.
+func buildAG11OpenAIToolPassthroughBody(src protocol.ProtocolID, model string, toolNames []string) []byte {
+	var decls []string
+	for _, name := range toolNames {
+		if src == protocol.ProtocolOpenAIResponses {
+			decls = append(decls, fmt.Sprintf(`{"type":"function","name":%s,"description":"Tool %s","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}`, strconvQuote(name), name))
+		} else {
+			decls = append(decls, fmt.Sprintf(`{"type":"function","function":{"name":%s,"description":"Tool %s","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}`, strconvQuote(name), name))
+		}
+	}
+	if src == protocol.ProtocolOpenAIResponses {
+		return []byte(fmt.Sprintf(`{"model":%s,"tools":[%s],"input":"Inspect active session"}`, strconvQuote(model), strings.Join(decls, ",")))
+	}
+	return []byte(fmt.Sprintf(`{"model":%s,"tools":[%s],"messages":[{"role":"user","content":"Inspect active session"}]}`, strconvQuote(model), strings.Join(decls, ",")))
+}
+
+// buildStage4LedgerSummary formats a deterministic single-line DiffLedgerEntry
+// summary naming the exact sorted AG1..AG10 dimensions observed on a fixture.
+// When touchedDims is empty because a legacy baseline returned an error while
+// the IR pipeline succeeded, it returns the baseline-error acceptance summary.
+func buildStage4LedgerSummary(touchedDims map[string]bool, errA, errB error) string {
+	dims := make([]string, 0, len(touchedDims))
+	for dimID := range touchedDims {
+		dims = append(dims, dimID)
+	}
+	slices.Sort(dims)
+	if len(dims) == 0 && (errA != nil || errB != nil) {
+		return "Adopts Antigravity Option A single-hop v1internal conversion where legacy baseline errored."
+	}
+	return fmt.Sprintf("Adopts Antigravity Option A single-hop v1internal conversion across [%s].", strings.Join(dims, ", "))
+}
+
+// hasIRLoss reports whether losses contains at least one entry with Kind == kind.
+func hasIRLoss(losses []ir.Loss, kind ir.LossKind) bool {
+	return slices.ContainsFunc(losses, func(l ir.Loss) bool {
+		return l.Kind == kind
+	})
+}
+
+// hasClientExplicitToolChoice reports whether body specifies a top-level
+// non-null tool_choice member. Malformed JSON payloads return false without
+// failing the caller.
+func hasClientExplicitToolChoice(body []byte) bool {
+	var raw map[string]jsontext.Value
+	if jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)) != nil {
+		return false
+	}
+	val, ok := raw["tool_choice"]
+	return ok && strings.TrimSpace(string(val)) != "null"
+}
+
+// hasClientExplicitTokenLimit reports whether body specifies a non-null
+// max_tokens, max_output_tokens, or max_completion_tokens member at the top
+// level. Malformed JSON payloads return false without failing the caller.
+func hasClientExplicitTokenLimit(body []byte) bool {
+	var raw map[string]jsontext.Value
+	if jsonv2.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)) != nil {
+		return false
+	}
+	for _, key := range []string{"max_tokens", "max_output_tokens", "max_completion_tokens"} {
+		if val, ok := raw[key]; ok && strings.TrimSpace(string(val)) != "null" {
+			return true
+		}
+	}
+	return false
+}
+
+// isValidGeminiToolIdentifier reports whether name conforms to Gemini's
+// [a-zA-Z_][a-zA-Z0-9_.:-]{0,63} FunctionDeclaration identifier grammar.
+func isValidGeminiToolIdentifier(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	c0 := name[0]
+	if (c0 < 'a' || c0 > 'z') && (c0 < 'A' || c0 > 'Z') && c0 != '_' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		valid := (c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') ||
+			c == '_' || c == '.' || c == ':' || c == '-'
+		if !valid {
+			return false
+		}
+	}
+	return true
 }
 
 // runBaselineTransformClaude executes Legacy Baseline A
