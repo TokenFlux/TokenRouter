@@ -2,6 +2,7 @@ package googleforward_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
@@ -13,11 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -26,6 +30,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
@@ -100,6 +105,13 @@ type capturedGeminiFuncDecl struct {
 	Name        string         `json:"name"`        // function name
 	Description string         `json:"description"` // function description
 	Parameters  jsontext.Value `json:"parameters"`  // cleaned schema JSON
+}
+
+// antigravityCustomPromptSettingStub overrides SettingKeyIdentityPatchPrompt
+// while delegating all other keys to antigravitySettingRepoStub.
+type antigravityCustomPromptSettingStub struct {
+	antigravitySettingRepoStub        // fallback missing-setting repository
+	prompt                     string // configured identity_patch_prompt value
 }
 
 // TestAntigravityForwardConverted_AllProtocolsAndModelFamilies exercises
@@ -274,9 +286,10 @@ func TestAntigravityForwardConverted_AllProtocolsAndModelFamilies(t *testing.T) 
 }
 
 // TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress
-// verifies that Cursor /v1/chat/completions requests carrying top-level input
-// without messages convert in a single hop while legacy Responses messages
-// payloads normalize losslessly before reaching Antigravity.
+// submits a Cursor /v1/chat/completions payload lacking messages with top-level
+// input, a legacy /v1/responses payload carrying messages, and a Chat tool named
+// sessions_lookup. Single-hop conversion must preserve Cursor stream usage and
+// reasoning effort, normalize legacy Responses messages, and retain raw tool names.
 func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t *testing.T) {
 	t.Run("cursor_input_chat_single_hop", func(t *testing.T) {
 		upstreamStub := &queuedHTTPUpstreamStub{
@@ -380,10 +393,10 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 }
 
 // TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPenalty
-// verifies that malformed JSON, missing models, "ultra" reasoning effort,
-// non-OAuth providers, and model-whitelist denials emit client-protocol 400/403
-// errors (or terminal SSE frames when CommittedSSE is true) and return
-// MODEL_CAPABILITY_UNSUPPORTED only when UseIRConversion is enabled.
+// submits malformed JSON, blank models, "ultra" reasoning effort, non-OAuth
+// providers, and base-only model whitelists across uncommitted JSON and
+// pre-committed SSE modes. Every local rejection must emit a protocol-formatted
+// 400 or 403 error and return MODEL_CAPABILITY_UNSUPPORTED only when UseIRConversion is enabled.
 func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPenalty(t *testing.T) {
 	cases := []struct {
 		name           string              // subtest name
@@ -528,7 +541,9 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 // TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort
 // exercises Messages PromptTooLongError, Google project-config retryable 400
 // failover, OpenAI 401 credential rejection, sticky rate-limit failover,
-// pre-committed SSE HTTP 400 framing, and StripEffort attribution under UseIRConversion.
+// pre-committed SSE passthrough rules, custom identity_patch_prompt settings,
+// and StripEffort under UseIRConversion. Upstream error classification,
+// runtime settings, and billing attribution must match Antigravity platform rules.
 func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(t *testing.T) {
 	t.Run("messages_prompt_too_long", func(t *testing.T) {
 		upstreamStub := &queuedHTTPUpstreamStub{
@@ -683,6 +698,109 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		require.Equal(t, "gemini-3-flash", sent.Model)
 		require.NotContains(t, string(sent.Request.GenerationConfig), "thinkingLevel")
 	})
+
+	t.Run("custom_identity_patch_prompt_honored_across_families", func(t *testing.T) {
+		for _, model := range []string{"claude-sonnet-4-5", "gemini-2.5-flash"} {
+			upstreamStub := &queuedHTTPUpstreamStub{
+				responses: []*http.Response{antigravityCompatSuccessResponse()},
+			}
+			tokenProvider := newAntigravityTokenSourceForTest(&antigravityCompatTokenCache{token: "fresh-oauth-token"})
+			svc := newAntigravityFixture(antigravityDependencies{
+				tokenProvider: tokenProvider,
+				httpUpstream:  upstreamStub,
+				settingService: newExecutionReadersFixture(&antigravityCustomPromptSettingStub{
+					prompt: "Custom operator Antigravity identity prompt.",
+				}),
+				options: fixtureOptions(&googleforward.Options{
+					MaxLineSize:     500 * 1024 * 1024,
+					UseIRConversion: true,
+				}),
+			})
+			prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
+			body := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hello"}]}`)
+			c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+
+			res, err := svc.ForwardAsChatCompletions(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), prov, body, nil)
+			require.NoError(t, err)
+			require.NotNil(t, res)
+			require.Len(t, upstreamStub.requestBodies, 1)
+			sent := decodeCapturedAntigravityEnvelope(t, upstreamStub.requestBodies[0])
+			require.NotEmpty(t, sent.Request.SystemInstruction.Parts)
+			require.Equal(t, "Custom operator Antigravity identity prompt.", sent.Request.SystemInstruction.Parts[0].Text)
+		}
+	})
+
+	t.Run("committed_sse_messages_applies_passthrough_rule_and_error_detail", func(t *testing.T) {
+		upstreamStub := &queuedHTTPUpstreamStub{
+			responses: []*http.Response{{
+				StatusCode: http.StatusBadRequest,
+				Header:     http.Header{"X-Request-Id": {"req-pt-rule"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"vendor_specific_quota_gate: blocked"}}`)),
+			}},
+		}
+		svc := newAntigravityCompatibilityFixture(
+			googleforward.Options{
+				UseIRConversion:      true,
+				LogErrorBody:         true,
+				LogErrorBodyMaxBytes: 512,
+			},
+			upstreamStub,
+		)
+		body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
+		respCode := http.StatusTooManyRequests
+		customMsg := "Mapped by administrator passthrough rule"
+		gatewayhttp.BindErrorPassthroughService(c, gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{{
+			ID:             11,
+			Name:           "antigravity-gate-rule",
+			Enabled:        true,
+			Platforms:      []string{capability.PlatformAntigravity},
+			MatchMode:      errorpolicy.MatchModeAll,
+			ErrorCodes:     []int{http.StatusBadRequest},
+			Keywords:       []string{"vendor_specific_quota_gate"},
+			ResponseCode:   &respCode,
+			CustomMessage:  &customMsg,
+			SkipMonitoring: true,
+		}}))
+		c.Header("Content-Type", "text/event-stream")
+		c.Status(http.StatusOK)
+		c.Writer.WriteHeaderNow()
+
+		_, err := svc.ForwardConverted(
+			t.Context(),
+			gatewayhttp.NewGoogleBoundary(c, svc.Options, true),
+			newAntigravityCompatProvider(capability.ProviderTypeOAuth),
+			protocol.ProtocolAnthropicMessages,
+			body,
+			false,
+		)
+		require.Error(t, err)
+		out := rec.Body.String()
+		require.Contains(t, out, "event: error")
+		require.Contains(t, out, `"type":"upstream_error"`)
+		require.Contains(t, out, `"message":"Mapped by administrator passthrough rule"`)
+
+		streamErr, hasStreamErr := gatewayhttp.GetOpsStreamError(c)
+		require.True(t, hasStreamErr)
+		require.Equal(t, http.StatusTooManyRequests, streamErr.IntendedStatus)
+		require.True(t, streamErr.SkipMonitoring)
+
+		rawEvents, exists := c.Get(gatewayhttp.OpsUpstreamErrorsKey)
+		require.True(t, exists)
+		events, ok := rawEvents.([]*ops.OpsUpstreamErrorEvent)
+		require.True(t, ok)
+		require.Len(t, events, 1)
+		require.Equal(t, "http_error", events[0].Kind)
+		require.Contains(t, events[0].Detail, "vendor_specific_quota_gate")
+	})
+}
+
+// GetValue returns s.prompt for SettingKeyIdentityPatchPrompt and ErrSettingNotFound otherwise.
+func (s *antigravityCustomPromptSettingStub) GetValue(_ context.Context, key string) (string, error) {
+	if key == gateway.SettingKeyIdentityPatchPrompt {
+		return s.prompt, nil
+	}
+	return "", settingscore.ErrSettingNotFound
 }
 
 // decodeCapturedAntigravityEnvelope parses raw v1internal JSON bytes into a
@@ -709,8 +827,9 @@ func antigravityPathForProtocol(source protocol.ProtocolID) string {
 
 // buildAntigravityMultiTurnFixtureBody constructs a multi-turn client request
 // containing system text, empty-object and constrained-string tool schemas,
-// prior reasoning carrier, three parallel tool calls (signed, known-unsigned,
-// and foreign-bound), and three corresponding tool results for source.
+// prior reasoning carrier, three parallel tool calls, and three corresponding
+// tool results for source. Claude models select claudeCarrier while Gemini
+// models select geminiCarrier so matching-scheme replay unpacking is exercised.
 func buildAntigravityMultiTurnFixtureBody(
 	source protocol.ProtocolID,
 	model string,

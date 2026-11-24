@@ -194,6 +194,11 @@ type ConvertedOutput interface {
 	// output. Custom-code misses record http_error diagnostics and resolve to a
 	// safe generic 500 api_error message.
 	MapGeminiStreamFailure(provider *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, upstreamStatus int, upstreamRequestID string, body []byte, customSkipped bool) (status int, errType, code, message string, err error)
+	// MapAntigravityFailure records Antigravity upstream diagnostics and optional
+	// error-body logs once, then resolves client status, type, code, message, and
+	// diagnostic error without writing HTTP output. Messages routes evaluate
+	// administrator passthrough rules before falling back to Antigravity status defaults.
+	MapAntigravityFailure(provider *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, upstreamStatus int, upstreamRequestID string, body []byte) (status int, errType, code, message string, err error)
 	// WriteConvertedError writes an uncommitted client-protocol HTTP JSON error
 	// or promotes to an untimed terminal SSE error when CommittedSSE is true.
 	// Implementations deduplicate final error delivery across retry and outer handlers.

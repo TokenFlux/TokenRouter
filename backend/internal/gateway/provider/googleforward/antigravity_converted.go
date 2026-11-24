@@ -87,8 +87,10 @@ func (s *Antigravity) ForwardConverted(
 	}
 
 	if source == protocol.ProtocolOpenAIResponses {
-		// Normalize legacy Responses messages payloads losslessly via jsontext so
-		// mixed client inputs preserve 64-bit integers and unknown extensions.
+		// Normalize legacy Responses messages payloads via jsontext so mixed client
+		// inputs keep 64-bit integer literals and unknown extensions intact through
+		// ingress normalization and convert.NewExchange IR decoding (downstream
+		// CleanGeminiRequest and WrapV1InternalRequest still re-encode via encoding/json).
 		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
 		if err != nil {
 			const msg = "Failed to parse request body"
@@ -197,7 +199,11 @@ func (s *Antigravity) ForwardConverted(
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted antigravity request: %w", err))
 	}
 
-	geminiBody, wrappedBody, err := prepareAntigravityWireBody(projectID, mappedModel, rawGeminiBody)
+	customIdentityPrompt := ""
+	if s.Gateway != nil {
+		customIdentityPrompt = s.Gateway.GetIdentityPatchPrompt(modelCtx)
+	}
+	geminiBody, wrappedBody, err := prepareAntigravityWireBody(projectID, mappedModel, customIdentityPrompt, rawGeminiBody)
 	if err != nil {
 		s.writeAntigravityConvertedClientError(c, source, originalModel, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		if errors.Is(err, antigravity.ErrProjectIDRequired) {
@@ -310,12 +316,13 @@ func (s *Antigravity) ForwardConverted(
 	}, executeErr
 }
 
-// prepareAntigravityWireBody runs Antigravity's wire-level identity injection,
+// prepareAntigravityWireBody runs Antigravity's wire-level identity injection
+// (using customIdentityPrompt when non-blank or the built-in default prompt),
 // best-effort schema cleanup, and v1internal project/model wrapping on
 // codec/generatecontent output bytes. Returning both the unwrapped Gemini body
 // and wrapped envelope preserves image-input size inspection before transport.
-func prepareAntigravityWireBody(projectID, mappedModel string, rawGeminiBody []byte) ([]byte, []byte, error) {
-	geminiBody, err := antigravity.InjectIdentityPatchToGeminiRequest(rawGeminiBody)
+func prepareAntigravityWireBody(projectID, mappedModel, customIdentityPrompt string, rawGeminiBody []byte) ([]byte, []byte, error) {
+	geminiBody, err := antigravity.InjectIdentityPatchToGeminiRequestWithPrompt(rawGeminiBody, customIdentityPrompt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("inject antigravity identity patch: %w", err)
 	}
@@ -345,8 +352,9 @@ func antigravityResponseModeForSource(source protocol.ProtocolID) antigravity.Re
 }
 
 // antigravityConvertedResponseOptions builds ResponseOptions for c while routing
-// stream and collection presentation errors through writeAntigravityConvertedClientError
-// so pre-committed SSE streams receive protocol-specific terminal events.
+// stream and collection presentation errors through writeAntigravityConvertedClientError.
+// Pre-committed SSE streams receive protocol-specific terminal events, and callers
+// still receive a non-nil presentation error for attempt failure tracking.
 func (s *Antigravity) antigravityConvertedResponseOptions(
 	c *attempt,
 	source protocol.ProtocolID,
@@ -365,8 +373,9 @@ func (s *Antigravity) antigravityConvertedResponseOptions(
 }
 
 // handleAntigravityConvertedTransportError translates retry-loop provider-switch
-// signals into UpstreamFailoverError with sticky cache-billing propagation and
-// renders client-disconnected or exhausted-upstream errors in source's format.
+// signals into UpstreamFailoverError with sticky cache-billing propagation.
+// Non-switch failures inspect c.RequestContext() for inbound cancellation,
+// commit a client-protocol 502 error response, and return the terminal error.
 func (s *Antigravity) handleAntigravityConvertedTransportError(
 	c *attempt,
 	source protocol.ProtocolID,
@@ -501,35 +510,13 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 	}
 
 	// Deliver untimed protocol-specific terminal SSE frames (including Messages
-	// event: error and Responses response.failed) when keepalive already committed SSE.
+	// event: error and Responses response.failed) when keepalive already committed
+	// SSE, evaluating MapAntigravityFailure first so logBody diagnostics and
+	// Messages ApplyErrorPassthroughRule overrides match uncommitted responses.
 	if convOut, ok := c.Output.(ConvertedOutput); ok && convOut.CommittedSSE() {
-		c.SetError(resp.StatusCode, upstreamMsg, upstreamDetail)
-		c.Observe(ops.OpsUpstreamErrorEvent{
-			Platform:           targetProvider.Record.Platform,
-			ProviderID:         targetProvider.Record.ID,
-			ProviderName:       targetProvider.Record.Name,
-			UpstreamStatusCode: resp.StatusCode,
-			UpstreamRequestID:  requestID,
-			Kind:               "http_error",
-			Message:            upstreamMsg,
-			Detail:             upstreamDetail,
-		})
-		mappedStatus := forwardcore.MapStatus(resp.StatusCode)
-		errType := "upstream_error"
-		defaultMsg := "Upstream request failed"
-		if resp.StatusCode == http.StatusBadRequest {
-			mappedStatus = http.StatusBadRequest
-			errType = "invalid_request_error"
-			if source == protocol.ProtocolAnthropicMessages {
-				defaultMsg = "Invalid request"
-			}
-		}
-		clientMsg := antigravity.GetPassthroughOrDefault(upstreamMsg, defaultMsg)
-		convOut.WriteLocalTerminalError(source, originalModel, mappedStatus, errType, "", clientMsg)
-		if upstreamMsg == "" {
-			return fmt.Errorf("upstream error: %d", resp.StatusCode)
-		}
-		return fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
+		st, tp, cd, clientMsg, mErr := convOut.MapAntigravityFailure(targetProvider, source, resp.StatusCode, requestID, respBody)
+		convOut.WriteLocalTerminalError(source, originalModel, st, tp, cd, clientMsg)
+		return mErr
 	}
 
 	if source == protocol.ProtocolAnthropicMessages {
@@ -540,8 +527,8 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 
 // writeAntigravityConvertedClientError presents a client-protocol error via
 // ConvertedOutput when available, promoting to an untimed terminal SSE error
-// when CommittedSSE is true, and falls back to c's legacy error methods on
-// custom test Output mocks.
+// when CommittedSSE is true. Custom test Output doubles lacking ConvertedOutput
+// fall back to c's legacy error methods while discarding their companion errors.
 func (s *Antigravity) writeAntigravityConvertedClientError(
 	c *attempt,
 	source protocol.ProtocolID,

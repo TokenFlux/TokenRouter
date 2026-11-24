@@ -1,9 +1,13 @@
 package antigravity
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/google/uuid"
@@ -119,6 +123,179 @@ func InjectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
 	}
 
 	return json.Marshal(request)
+}
+
+// InjectIdentityPatchToGeminiRequestWithPrompt prepends customPrompt (or
+// GetDefaultIdentityPatch when customPrompt trims to empty) before existing
+// camelCase systemInstruction parts via lossless jsontext token rewriting.
+// Requests whose existing systemInstruction.parts already contain the
+// "You are Antigravity" marker return body unchanged, while non-object inputs
+// or malformed JSON return a parse error.
+func InjectIdentityPatchToGeminiRequestWithPrompt(body []byte, customPrompt string) ([]byte, error) {
+	// rawObjectMember preserves exact JSON member order and raw value bytes during patching.
+	type rawObjectMember struct {
+		name  string         // decoded object member key
+		value jsontext.Value // raw JSON member value
+	}
+	// textPartPayload encodes a single Gemini text part inside systemInstruction.parts.
+	type textPartPayload struct {
+		Text string `json:"text"` // injected identity instruction text
+	}
+
+	readObjectMembers := func(raw []byte) ([]rawObjectMember, bool) {
+		dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+		tok, err := dec.ReadToken()
+		if err != nil || tok.Kind() != '{' {
+			return nil, false
+		}
+		var members []rawObjectMember
+		for dec.PeekKind() != '}' {
+			kTok, kErr := dec.ReadToken()
+			if kErr != nil {
+				return nil, false
+			}
+			keyName := kTok.String()
+			val, vErr := dec.ReadValue()
+			if vErr != nil {
+				return nil, false
+			}
+			members = append(members, rawObjectMember{name: keyName, value: val.Clone()})
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, false
+		}
+		if _, err := dec.ReadToken(); err != io.EOF {
+			return nil, false
+		}
+		return members, true
+	}
+
+	topMembers, ok := readObjectMembers(body)
+	if !ok {
+		return nil, fmt.Errorf("parse Gemini request: invalid JSON object")
+	}
+
+	sysIdx := -1
+	for i, m := range topMembers {
+		if m.name == "systemInstruction" {
+			sysIdx = i
+		}
+	}
+
+	var sysMembers []rawObjectMember
+	var existingParts []jsontext.Value
+	hasSysObject := false
+	partsIdx := -1
+	if sysIdx >= 0 {
+		if parsedSys, sysOK := readObjectMembers(topMembers[sysIdx].value); sysOK {
+			hasSysObject = true
+			sysMembers = parsedSys
+			for i, sm := range sysMembers {
+				if sm.name == "parts" {
+					partsIdx = i
+				}
+			}
+			if partsIdx >= 0 {
+				pDec := jsontext.NewDecoder(bytes.NewReader(sysMembers[partsIdx].value), jsontext.AllowInvalidUTF8(true))
+				if pTok, pErr := pDec.ReadToken(); pErr == nil && pTok.Kind() == '[' {
+					var elems []jsontext.Value
+					validArr := true
+					for pDec.PeekKind() != ']' {
+						elem, eErr := pDec.ReadValue()
+						if eErr != nil {
+							validArr = false
+							break
+						}
+						clonedElem := elem.Clone()
+						if partMembers, pOK := readObjectMembers(clonedElem); pOK {
+							for _, pm := range partMembers {
+								if pm.name == "text" {
+									var txt string
+									tDec := jsontext.NewDecoder(bytes.NewReader(pm.value), jsontext.AllowInvalidUTF8(true))
+									if jsonv2.UnmarshalDecode(tDec, &txt) == nil && strings.Contains(txt, "You are Antigravity") {
+										return body, nil
+									}
+								}
+							}
+						}
+						elems = append(elems, clonedElem)
+					}
+					if validArr {
+						if _, endErr := pDec.ReadToken(); endErr == nil {
+							existingParts = elems
+						}
+					}
+				}
+			}
+		}
+	}
+
+	identityPatch := strings.TrimSpace(customPrompt)
+	if identityPatch == "" {
+		identityPatch = GetDefaultIdentityPatch()
+	}
+	newPartBytes, err := jsonv2.Marshal(textPartPayload{Text: identityPatch})
+	if err != nil {
+		return nil, fmt.Errorf("marshal identity patch part: %w", err)
+	}
+
+	var partsBuf bytes.Buffer
+	partsEnc := jsontext.NewEncoder(&partsBuf, jsontext.AllowInvalidUTF8(true))
+	if err := partsEnc.WriteToken(jsontext.BeginArray); err != nil {
+		return nil, err
+	}
+	if err := partsEnc.WriteValue(jsontext.Value(newPartBytes)); err != nil {
+		return nil, err
+	}
+	for _, ep := range existingParts {
+		if err := partsEnc.WriteValue(ep); err != nil {
+			return nil, err
+		}
+	}
+	if err := partsEnc.WriteToken(jsontext.EndArray); err != nil {
+		return nil, err
+	}
+	newPartsValue := jsontext.Value(bytes.TrimRight(partsBuf.Bytes(), "\n"))
+
+	encodeObject := func(members []rawObjectMember) ([]byte, error) {
+		var buf bytes.Buffer
+		enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
+		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+			return nil, err
+		}
+		for _, m := range members {
+			if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
+				return nil, err
+			}
+			if err := enc.WriteValue(m.value); err != nil {
+				return nil, err
+			}
+		}
+		if err := enc.WriteToken(jsontext.EndObject); err != nil {
+			return nil, err
+		}
+		return bytes.TrimRight(buf.Bytes(), "\n"), nil
+	}
+
+	if hasSysObject {
+		if partsIdx >= 0 {
+			sysMembers[partsIdx].value = newPartsValue
+		} else {
+			sysMembers = append(sysMembers, rawObjectMember{name: "parts", value: newPartsValue})
+		}
+	} else {
+		sysMembers = []rawObjectMember{{name: "parts", value: newPartsValue}}
+	}
+	sysBytes, err := encodeObject(sysMembers)
+	if err != nil {
+		return nil, err
+	}
+	if sysIdx >= 0 {
+		topMembers[sysIdx].value = jsontext.Value(sysBytes)
+	} else {
+		topMembers = append(topMembers, rawObjectMember{name: "systemInstruction", value: jsontext.Value(sysBytes)})
+	}
+	return encodeObject(topMembers)
 }
 
 // WrapV1InternalRequest adds project/model routing and a fresh agent ID around

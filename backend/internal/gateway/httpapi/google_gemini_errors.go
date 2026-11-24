@@ -652,6 +652,21 @@ func (s *GeminiOutput) MapGeminiStreamFailure(
 	return st, tp, code, msg, fmt.Errorf("%s", msg)
 }
 
+// MapAntigravityFailure delegates single-pass Antigravity diagnostic recording,
+// optional body logging, and Messages passthrough-rule resolution to an
+// AntigravityOutput sharing s.GoogleOutput and s.Options. Callers invoke this
+// before writing terminal SSE errors so CommittedSSE branches match uncommitted rules.
+func (s *GeminiOutput) MapAntigravityFailure(
+	provider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	upstreamStatus int,
+	upstreamRequestID string,
+	body []byte,
+) (int, string, string, string, error) {
+	ag := AntigravityOutput{GoogleOutput: s.GoogleOutput, Options: s.Options}
+	return ag.MapAntigravityFailure(provider, source, upstreamStatus, upstreamRequestID, body)
+}
+
 // WriteConvertedError writes an uncommitted client-protocol HTTP JSON error on
 // s.Context or promotes to an untimed terminal SSE error when CommittedSSE is
 // true. Deduplication through beginGoogleError prevents duplicate error writes.
