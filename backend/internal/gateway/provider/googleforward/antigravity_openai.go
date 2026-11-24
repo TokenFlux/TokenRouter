@@ -111,7 +111,9 @@ type antigravityCompatUpstreamCall struct {
 }
 
 // ForwardAsChatCompletions converts one Chat body into a selected Antigravity
-// OAuth attempt. It validates provider kind and input model before creating
+// OAuth attempt. When UseIRConversion is enabled on s, execution delegates to
+// ForwardConverted (including single-hop Cursor input-shaped Chat payloads);
+// otherwise it validates provider kind and input model before creating
 // intermediate Responses and Anthropic forms.
 //
 // The positive client token limit is reapplied after bridge conversion, and
@@ -126,6 +128,9 @@ func (s *Antigravity) ForwardAsChatCompletions(
 	body []byte,
 	_ *requeststate.ParsedRequest,
 ) (*protocolforward.MessagesResult, error) {
+	if s.UseIRConversion() {
+		return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIChatCompletions, body, false)
+	}
 	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolOpenAIChatCompletions)
 	c := &attempt{Output: output}
 
@@ -173,8 +178,9 @@ func (s *Antigravity) ForwardAsChatCompletions(
 }
 
 // ForwardAsResponses converts one Responses body into a selected Antigravity
-// OAuth attempt. It adapts client tools before typed conversion and retains
-// that mapping for namespace restoration.
+// OAuth attempt. When UseIRConversion is enabled on s, execution delegates to
+// ForwardConverted; otherwise it adapts client tools before typed conversion
+// and retains that mapping for namespace restoration.
 //
 // Original client bytes remain alongside the Anthropic body for final-model
 // control resolution. Model and stream choice remain logical client metadata as
@@ -188,6 +194,9 @@ func (s *Antigravity) ForwardAsResponses(
 	body []byte,
 	_ *requeststate.ParsedRequest,
 ) (*protocolforward.MessagesResult, error) {
+	if s.UseIRConversion() {
+		return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIResponses, body, false)
+	}
 	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolOpenAIResponses)
 	c := &attempt{Output: output}
 

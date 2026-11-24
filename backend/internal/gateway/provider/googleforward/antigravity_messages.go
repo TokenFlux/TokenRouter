@@ -38,8 +38,10 @@ import (
 // selected successful response after synchronous adaptation.
 
 // Forward executes one Claude request through a selected Antigravity OAuth
-// provider and returns Messages completion metadata. Final model selection
-// includes thinking state before whitelist and capability checks.
+// provider and returns Messages completion metadata. When UseIRConversion is
+// enabled on s, execution delegates directly to ForwardConverted; otherwise
+// final model selection includes thinking state before whitelist and
+// capability checks on the legacy Claude transformer.
 //
 // Both client modes consume the streaming upstream action, with output
 // adaptation collecting a buffered reply when requested. The shared provider
@@ -49,6 +51,9 @@ import (
 // completion data is returned.
 // @project-doc docs/interfaces/antigravity_upstream.md#antigravity_native_execution
 func (s *Antigravity) Forward(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, body []byte, isStickySession bool) (*forwardcore.MessagesResult, error) {
+	if s.UseIRConversion() {
+		return s.ForwardConverted(ctx, output, provider, protocol.ProtocolAnthropicMessages, body, isStickySession)
+	}
 	c := &attempt{Output: output}
 
 	startTime := time.Now()

@@ -275,16 +275,7 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 	case provider.PlatformGemini:
 		result, err = e.forwardGemini(ctx, c, target, body, source)
 	case provider.PlatformAntigravity:
-		SetActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
-		switch source {
-		case protocol.ProtocolAnthropicMessages:
-			sticky, ok := requeststate.PrefetchedStickyProviderIDFromContext(ctx)
-			result, err = e.Antigravity.Forward(ctx, c, target, body, ok && sticky == target.Record.ID)
-		case protocol.ProtocolOpenAIResponses:
-			result, err = e.Antigravity.ForwardAsResponses(ctx, c, target, body, nil)
-		default:
-			result, err = e.Antigravity.ForwardAsChatCompletions(ctx, c, target, body, nil)
-		}
+		result, err = e.forwardAntigravity(ctx, c, target, body, source)
 	case provider.PlatformQoder:
 		before := HeartbeatAdjustedWrittenSize(c)
 		result, err = ForwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source)
@@ -336,6 +327,29 @@ func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context,
 		return e.Gemini.ForwardAsResponses(ctx, c, target, body, nil)
 	default:
 		return e.Gemini.ForwardAsChatCompletions(ctx, c, target, body)
+	}
+}
+
+// forwardAntigravity runs one Antigravity OAuth exchange for source and records
+// the Antigravity GenerateContent endpoint before dispatch. When UseIRConversion
+// is enabled on both UnifiedTextExecutor and the Antigravity runtime, Messages,
+// Responses, and Chat (including Cursor input-shaped Chat payloads) enter the
+// merged ForwardConverted request entry point with sticky-session state;
+// otherwise the legacy protocol-specific forwarders execute unchanged.
+func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
+	SetActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
+	sticky, ok := requeststate.PrefetchedStickyProviderIDFromContext(ctx)
+	isSticky := ok && sticky == target.Record.ID
+	if e.UseIRConversion && e.Antigravity.UseIRConversion() {
+		return e.Antigravity.ForwardConverted(ctx, c, target, source, body, isSticky)
+	}
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
+		return e.Antigravity.Forward(ctx, c, target, body, isSticky)
+	case protocol.ProtocolOpenAIResponses:
+		return e.Antigravity.ForwardAsResponses(ctx, c, target, body, nil)
+	default:
+		return e.Antigravity.ForwardAsChatCompletions(ctx, c, target, body, nil)
 	}
 }
 

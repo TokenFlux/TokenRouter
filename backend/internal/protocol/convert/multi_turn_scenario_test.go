@@ -123,6 +123,34 @@ var (
 				DialectRules: []string{"gemini-signature"},
 			},
 		},
+		{
+			name:     "antigravity_claude",
+			upstream: protocol.ProtocolGeminiGenerateContent,
+			dialect: Dialect{
+				Name:             "antigravity",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ReplayScheme:     ir.SchemeAntigravityClaude,
+				SchemaDialect:    SchemaAntigravity,
+				PlaceholderToken: "",
+			},
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema"},
+			},
+		},
+		{
+			name:     "antigravity_gemini",
+			upstream: protocol.ProtocolGeminiGenerateContent,
+			dialect: Dialect{
+				Name:             "antigravity",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ReplayScheme:     ir.SchemeGemini,
+				SchemaDialect:    SchemaAntigravity,
+				PlaceholderToken: geminiPlaceholderSignature,
+			},
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema", "gemini-signature"},
+			},
+		},
 	}
 )
 
@@ -770,6 +798,302 @@ func TestLawM1_GeminiContinuityCallMemoryLateSignatureAndUnsignedStep(t *testing
 					require.NotContains(t, string(upBytes), `"thought":true`)
 				}
 				require.True(t, found)
+			})
+		}
+	})
+}
+
+// TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation
+// exercises Stage 4 Antigravity two-turn continuity across Messages, Responses,
+// and Chat clients on both claude-* (SchemaAntigravity + antigravity_claude)
+// and gemini-* (SchemaAntigravity + gemini + DummyThoughtSignature) dialects.
+// Same-family Turn 2 replays restore exact signed thinking text and CallMemory
+// bindings while preserving client call IDs on nameless turns, whereas
+// cross-family switches isolate signatures, downgrade unsigned Claude thinking
+// to visible text without thinkingConfig, and pass strict Antigravity rules.
+func TestLawM1_AntigravityClaudeAndGeminiContinuityAndCrossFamilyIsolation(t *testing.T) {
+	yes := true
+	agClaudeOutLimit := 64000
+	agGeminiOutLimit := 65000
+	agClaudeDialect := Dialect{
+		Name:             "antigravity",
+		Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+		ReplayScheme:     ir.SchemeAntigravityClaude,
+		SchemaDialect:    SchemaAntigravity,
+		PlaceholderToken: "",
+		Reasoning: ReasoningCapabilities{
+			ControlsKnown:  true,
+			Supported:      &yes,
+			Toggle:         true,
+			Efforts:        []string{"low", "medium", "high", "max"},
+			Budget:         true,
+			BudgetMin:      1024,
+			BudgetMax:      63000,
+			ForceBudget:    true,
+			AdaptiveBudget: 24576,
+			OutputLimit:    &agClaudeOutLimit,
+			BudgetPadding:  1000,
+		},
+	}
+	agGeminiDialect := Dialect{
+		Name:             "antigravity",
+		Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+		ReplayScheme:     ir.SchemeGemini,
+		SchemaDialect:    SchemaAntigravity,
+		PlaceholderToken: geminiPlaceholderSignature,
+		Reasoning: ReasoningCapabilities{
+			ControlsKnown: true,
+			Supported:     &yes,
+			Toggle:        true,
+			Efforts:       []string{"minimal", "low", "medium", "high"},
+			Budget:        true,
+			BudgetMin:     128,
+			BudgetMax:     32768,
+			OutputLimit:   &agGeminiOutLimit,
+			BudgetPadding: 1000,
+		},
+	}
+
+	clients := []struct {
+		slug  string              // diagnostic client route label
+		proto protocol.ProtocolID // client wire protocol
+		model string              // client-visible model echoed in responses
+	}{
+		{slug: "messages", proto: protocol.ProtocolAnthropicMessages, model: "claude-sonnet-4-5"},
+		{slug: "responses", proto: protocol.ProtocolOpenAIResponses, model: "gpt-5"},
+		{slug: "chat", proto: protocol.ProtocolOpenAIChatCompletions, model: "gpt-4o"},
+	}
+
+	t.Run("antigravity_claude carrier roundtrip, cross-family gemini switch, and native PrepareNativeReplay", func(t *testing.T) {
+		for _, cl := range clients {
+			t.Run(cl.slug, func(t *testing.T) {
+				mem := newMemCallMemory()
+				var req1 []byte
+				switch cl.proto {
+				case protocol.ProtocolAnthropicMessages:
+					req1 = []byte(`{"model":"claude-sonnet-4-5","max_tokens":2048,"stream":true,"thinking":{"type":"enabled","budget_tokens":1024},"tools":[{"name":"get_weather","description":"Weather lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"messages":[{"role":"user","content":"Weather?"}]}`)
+				case protocol.ProtocolOpenAIResponses:
+					req1 = []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high","summary":"auto"},"tools":[{"type":"function","name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Weather?"}]}]}`)
+				default:
+					req1 = minimalToolClientRequest(cl.proto)
+				}
+
+				route1 := Route{
+					Client:   cl.proto,
+					Upstream: protocol.ProtocolGeminiGenerateContent,
+					Dialect:  agClaudeDialect,
+				}
+				ex1, err := NewExchange(req1, Options{
+					Route:       route1,
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up1, err := ex1.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateGeminiRequest(up1, testkit.RequestValidationOptions{
+					DialectRules: []string{"antigravity-schema"},
+				}))
+
+				st1 := ex1.Stream()
+				upstreamFrames := []sse.Frame{
+					{Data: []byte(`{"responseId":"ag_claude_1","modelVersion":"claude-sonnet-4-5","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Exact signed Claude thinking text.","thought":true,"thoughtSignature":"sig_ag_claude_thought_1"},{"functionCall":{"name":"get_weather","args":{"city":"Kyoto"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":18,"candidatesTokenCount":12,"thoughtsTokenCount":9,"totalTokenCount":39}}`)},
+				}
+				var clientFrames []sse.Frame
+				for _, f := range upstreamFrames {
+					batch, wErr := st1.Write(f)
+					require.NoError(t, wErr)
+					clientFrames = append(clientFrames, batch...)
+				}
+				tail, err := st1.Close(nil)
+				require.NoError(t, err)
+				clientFrames = append(clientFrames, tail...)
+
+				rawClientSSE := string(formatSSEFrames(clientFrames))
+				if cl.proto != protocol.ProtocolOpenAIChatCompletions {
+					require.Contains(t, rawClientSSE, `"trc1:antigravity_claude:`, "client SSE must seal Antigravity Claude signature into trc1:antigravity_claude carrier")
+				}
+
+				turn2Req, err := testkit.SimulateNextTurn(cl.proto, testkit.TurnInput{
+					PrevRequest:              req1,
+					ResponseFrames:           clientFrames,
+					ToolOutputs:              []testkit.SimulatedToolOutput{{Name: "get_weather", Output: "Kyoto 18C"}},
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Summarize Kyoto weather.",
+				})
+				require.NoError(t, err)
+
+				// Same-family Turn 2 back to antigravity_claude unpacks signature on Messages/Responses,
+				// or downgrades unsigned Chat reasoning_content to plain text and clears thinkingConfig.
+				ex2Same, err := NewExchange(turn2Req, Options{
+					Route:       route1,
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up2Same, err := ex2Same.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateGeminiRequest(up2Same, testkit.RequestValidationOptions{
+					DialectRules: []string{"antigravity-schema"},
+				}))
+				require.NotContains(t, string(up2Same), "trc1:")
+				require.NotContains(t, string(up2Same), geminiPlaceholderSignature)
+				parts1Same, parts2Same := extractGeminiTurn1And2Parts(t, up2Same)
+				if cl.proto != protocol.ProtocolOpenAIChatCompletions {
+					require.Contains(t, string(up2Same), `"thought":true`)
+					require.Contains(t, string(up2Same), `"thoughtSignature":"sig_ag_claude_thought_1"`)
+					require.Contains(t, string(up2Same), `"Exact signed Claude thinking text."`)
+					require.NotEmpty(t, parts1Same[len(parts1Same)-1].FunctionCall.ID, "SchemaAntigravity must retain synthesized client call ID when upstream omitted ID")
+					require.Equal(t, parts1Same[len(parts1Same)-1].FunctionCall.ID, parts2Same[0].FunctionResponse.ID)
+				} else {
+					require.True(t, containsLossKind(ex2Same.Losses(), ir.LossReasoningTextInlined))
+					require.NotContains(t, string(up2Same), `"thinkingConfig"`)
+				}
+				require.Contains(t, string(parts2Same[0].FunctionResponse.Response), `"result":`)
+
+				// Cross-family switch inside Antigravity group (claude-* -> gemini-*):
+				// drops trc1:antigravity_claude, omits unsigned historical thinking, and injects placeholder on step-first call.
+				ex2Gem, err := NewExchange(turn2Req, Options{
+					Route: Route{
+						Client:   cl.proto,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  agGeminiDialect,
+					},
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up2Gem, err := ex2Gem.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateGeminiRequest(up2Gem, testkit.RequestValidationOptions{
+					DialectRules: []string{"antigravity-schema", "gemini-signature"},
+				}))
+				require.NotContains(t, string(up2Gem), "trc1:")
+				require.NotContains(t, string(up2Gem), `"thought":true`)
+				parts1Gem, _ := extractGeminiTurn1And2Parts(t, up2Gem)
+				require.Len(t, parts1Gem, 1)
+				require.Equal(t, geminiPlaceholderSignature, parts1Gem[0].ThoughtSignature)
+				if cl.proto != protocol.ProtocolOpenAIChatCompletions {
+					require.True(t, containsLossKind(ex2Gem.Losses(), ir.LossReplayTokenDropped))
+				}
+
+				// Native passthrough Turn 2 (PrepareNativeReplay) onto Messages or Responses cleans trc1:antigravity_claude.
+				if cl.proto == protocol.ProtocolAnthropicMessages || cl.proto == protocol.ProtocolOpenAIResponses {
+					for _, target := range turn2Targets {
+						if target.upstream != cl.proto {
+							continue
+						}
+						nativeOut, nLosses, nErr := PrepareNativeReplay(Route{
+							Client:   cl.proto,
+							Upstream: target.upstream,
+							Dialect:  target.dialect,
+						}, turn2Req)
+						require.NoError(t, nErr)
+						require.Empty(t, testkit.ValidateRequestRules(target.upstream, nativeOut, target.validation))
+						require.NotContains(t, string(nativeOut), "trc1:")
+						require.True(t, containsLossKind(nLosses, ir.LossReplayTokenDropped))
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("antigravity_gemini Turn 1 to antigravity_claude Turn 2 downgrades unsigned thinking and suppresses thinkingConfig", func(t *testing.T) {
+		for _, cl := range clients[:2] { // Messages and Responses carry trc1:gemini envelopes
+			t.Run(cl.slug, func(t *testing.T) {
+				mem := newMemCallMemory()
+				var req1 []byte
+				if cl.proto == protocol.ProtocolAnthropicMessages {
+					req1 = []byte(`{"model":"gemini-2.5-pro","max_tokens":2048,"stream":true,"thinking":{"type":"enabled","budget_tokens":1024},"tools":[{"name":"get_weather","description":"Weather lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"messages":[{"role":"user","content":"Weather?"}]}`)
+				} else {
+					req1 = []byte(`{"model":"gemini-2.5-pro","stream":true,"reasoning":{"effort":"high","summary":"auto"},"tools":[{"type":"function","name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Weather?"}]}]}`)
+				}
+
+				ex1, err := NewExchange(req1, Options{
+					Route: Route{
+						Client:   cl.proto,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  agGeminiDialect,
+					},
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				st1 := ex1.Stream()
+				upstreamFrames := []sse.Frame{
+					{Data: []byte(`{"responseId":"ag_gem_1","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Gemini thought summary.","thought":true,"thoughtSignature":"sig_ag_gem_thought_1"},{"functionCall":{"id":"ag_gem_call_1","name":"get_weather","args":{"city":"Sapporo"}},"thoughtSignature":"sig_ag_gem_fc_1"},{"functionCall":{"id":"ag_gem_call_2","name":"get_weather","args":{"city":"Naha"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":18,"candidatesTokenCount":14,"thoughtsTokenCount":7,"totalTokenCount":39}}`)},
+				}
+				var clientFrames []sse.Frame
+				for _, f := range upstreamFrames {
+					batch, wErr := st1.Write(f)
+					require.NoError(t, wErr)
+					clientFrames = append(clientFrames, batch...)
+				}
+				tail, err := st1.Close(nil)
+				require.NoError(t, err)
+				clientFrames = append(clientFrames, tail...)
+
+				turn2Req, err := testkit.SimulateNextTurn(cl.proto, testkit.TurnInput{
+					PrevRequest:              req1,
+					ResponseFrames:           clientFrames,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Compare Sapporo and Naha.",
+				})
+				require.NoError(t, err)
+
+				// Same-family Turn 2 back to antigravity_gemini recalls step-first signature and keeps known-unsigned sibling clean.
+				ex2Same, err := NewExchange(turn2Req, Options{
+					Route: Route{
+						Client:   cl.proto,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  agGeminiDialect,
+					},
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up2Same, err := ex2Same.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateGeminiRequest(up2Same, testkit.RequestValidationOptions{
+					DialectRules: []string{"antigravity-schema", "gemini-signature"},
+				}))
+				p1Same, _ := extractGeminiTurn1And2Parts(t, up2Same)
+				require.Len(t, p1Same, 3)
+				require.Equal(t, "sig_ag_gem_thought_1", p1Same[0].ThoughtSignature)
+				require.Equal(t, "ag_gem_call_1", p1Same[1].FunctionCall.ID)
+				require.Equal(t, "sig_ag_gem_fc_1", p1Same[1].ThoughtSignature)
+				require.Equal(t, "ag_gem_call_2", p1Same[2].FunctionCall.ID)
+				require.Empty(t, p1Same[2].ThoughtSignature, "known-unsigned parallel call on Antigravity Gemini must stay unsigned")
+
+				// Cross-family switch to antigravity_claude: drops trc1:gemini, downgrades visible summary to text,
+				// suppresses thinkingConfig, and omits foreign CallMemory signatures.
+				ex2Claude, err := NewExchange(turn2Req, Options{
+					Route: Route{
+						Client:   cl.proto,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  agClaudeDialect,
+					},
+					ClientModel: cl.model,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up2Claude, err := ex2Claude.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateGeminiRequest(up2Claude, testkit.RequestValidationOptions{
+					DialectRules: []string{"antigravity-schema"},
+				}))
+				require.NotContains(t, string(up2Claude), "trc1:")
+				require.NotContains(t, string(up2Claude), `"thought":true`)
+				require.NotContains(t, string(up2Claude), `"thinkingConfig"`)
+				require.Contains(t, string(up2Claude), `"Gemini thought summary."`)
+				require.True(t, containsLossKind(ex2Claude.Losses(), ir.LossReplayTokenDropped))
+				require.True(t, containsLossKind(ex2Claude.Losses(), ir.LossReasoningTextInlined))
 			})
 		}
 	})

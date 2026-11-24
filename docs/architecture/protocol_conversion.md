@@ -2,7 +2,7 @@
 
 本文记录 `protocol/ir`、`protocol/sse`、`protocol/codec/*` 与 `protocol/convert` 的转换架构、中间表示不变量、扩展约束、连续性信封和工具适配规则。分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md)。
 
-生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）以及 Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）的五类上游转换路径，连同 Messages、Responses 原生重放链路已在开关后完成合并接入，供协议实验室与客户端实验室验证。
+生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）以及 Antigravity 请求侧入口，连同 Messages、Responses 原生重放链路已在开关后完成合并接入，供协议实验室与客户端实验室验证。
 
 ## 章节导航
 
@@ -196,6 +196,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 | Messages（Anthropic、Vertex、Bedrock 与兼容平台端点） | `forward.AsConverted` 与 `openaiforward.ForwardConvertedAnthropic`，保持 `Mimic -> EnforceCacheControlLimit -> InjectAnthropicCacheControlTTL1h` 顺序并接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥 | `openaiforward` 的 `ReadConvertedAnthropicStreaming`、`ReadConvertedAnthropicBuffered` |
 | Grok Chat 转 Responses | `httpapi` 的 `GrokExecutor.ChatResponses`（`Dialect.OmitStoreAndInclude = true`），按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 | 同第一行 |
 | GenerateContent（Gemini 与 OpenCode Gemini） | `googleforward.Gemini.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按 `(APIKeyID, ProviderID, mappedModel)` 注入 `CallMemory`，保留 AI Studio 归一化、Code Assist 包装、Vertex 与 OpenCode 头适配。`/v1/messages/count_tokens` 清空 `ReplayScheme` 与 `PlaceholderToken` 后包装为 `countTokens` 请求体 | `upstream/gemini` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
+| Antigravity（`v1internal` GenerateContent） | `googleforward.Antigravity.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory`，编码后依次执行身份补丁、`CleanGeminiRequest` 与 `WrapV1InternalRequest` | `upstream/antigravity` 的 `Executor` 按客户端协议分派响应适配 |
 
 开关开启后的网关流控与原生重放遵循六条跨模块约束：
 
@@ -206,7 +207,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 5. Gemini 上游返回签名相关 HTTP 400 时，`ExchangeConverted` 以清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的选项重建兼容请求同号重试一次，原 `Exchange` 保持用于封装新响应令牌与 `CallMemory`。
 6. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
-Antigravity、同协议 Responses 客户端工具轻量适配与 Qoder 尚未接入该开关，无开关包级辅助函数的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
+Antigravity 响应读取与恢复、同协议 Responses 客户端工具轻量适配及 Qoder 尚未接入该开关，无开关包级辅助函数的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
 
 <a id="adding_a_protocol"></a>
 ## 新增协议步骤

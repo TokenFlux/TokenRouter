@@ -324,7 +324,8 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 }
 
 // verifyDialectVariantsQ3Q4 checks function-only Responses, passback Messages,
-// and budget/level-governed Gemini dialect variants under Laws Q3 and Q4.
+// budget/level-governed Gemini, and Antigravity claude-* and gemini-* dialect
+// variants under Laws Q3, Q4, and Q5.
 func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture) {
 	t.Helper()
 	switch spec.route.Upstream {
@@ -412,6 +413,116 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 		diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), exGem.Losses())
 		require.NoError(t, err)
 		require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+		// Verify both Stage 4 Antigravity model-family dialects (claude-* and gemini-*)
+		// across Laws Q3, Q4, and Q5 over every wire and client corpus request fixture.
+		agClaudeOutLimit := 64000
+		agGeminiOutLimit := 65000
+		if spec.route.Client == protocol.ProtocolOpenAIChatCompletions {
+			agGeminiOutLimit = 64000
+		}
+		// agDialectCase pairs an Antigravity model-family dialect with its strict request validator rules.
+		type agDialectCase struct {
+			name         string   // diagnostic variant label
+			dialect      Dialect  // target Antigravity model-family dialect
+			dialectRules []string // strict Gemini validator dialect rules
+		}
+		agCases := []agDialectCase{
+			{
+				name: "antigravity-claude",
+				dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeAntigravityClaude,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: "",
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown:  true,
+						Supported:      &yes,
+						Toggle:         true,
+						Efforts:        []string{"low", "medium", "high", "max"},
+						Budget:         true,
+						BudgetMin:      1024,
+						BudgetMax:      63000,
+						ForceBudget:    true,
+						AdaptiveBudget: 24576,
+						OutputLimit:    &agClaudeOutLimit,
+						BudgetPadding:  1000,
+					},
+				},
+				dialectRules: []string{"antigravity-schema"},
+			},
+			{
+				name: "antigravity-gemini",
+				dialect: Dialect{
+					Name:             "antigravity",
+					Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeGemini,
+					ReasoningHistory: HistoryNone,
+					SchemaDialect:    SchemaAntigravity,
+					PlaceholderToken: geminiPlaceholderSignature,
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Toggle:        true,
+						Efforts:       []string{"minimal", "low", "medium", "high"},
+						Budget:        true,
+						BudgetMin:     128,
+						BudgetMax:     32768,
+						OutputLimit:   &agGeminiOutLimit,
+						BudgetPadding: 1000,
+					},
+				},
+				dialectRules: []string{"antigravity-schema", "gemini-signature"},
+			},
+		}
+		for _, ag := range agCases {
+			agRoute := Route{
+				Client:   spec.route.Client,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  ag.dialect,
+			}
+			exAG1, agErr := NewExchange(fix.Data, Options{
+				Route:       agRoute,
+				ClientModel: spec.clientMdl,
+				Runtime:     newDeterministicRuntime(),
+			})
+			require.NoError(t, agErr)
+			upAG1, agErr := exAG1.UpstreamRequest()
+			require.NoError(t, agErr)
+			agLosses1 := exAG1.Losses()
+			for _, l := range agLosses1 {
+				require.True(t, l.Kind.IsValid(), "invalid LossKind %q on %s", l.Kind, ag.name)
+			}
+
+			// Law Q3: Antigravity-encoded request passes strict Gemini and antigravity-schema rules.
+			vAG := testkit.ValidateGeminiRequest(upAG1, testkit.RequestValidationOptions{
+				DialectRules: ag.dialectRules,
+			})
+			require.Empty(t, vAG, "%s Q3 violations on %s (%s): %v\nup=%s", ag.name, fix.Path, spec.slug, vAG, string(upAG1))
+
+			// Law Q4: Reported losses reconcile source and target Essence completely.
+			agDstIR, agErr := DecodeRequest(agRoute.Upstream, upAG1)
+			require.NoError(t, agErr)
+			agDiffs, agErr := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(agDstIR), agLosses1)
+			require.NoError(t, agErr, "%s Q4 VerifyEssence error on %s (%s), losses=%v", ag.name, fix.Path, spec.slug, agLosses1)
+			require.Empty(t, agDiffs, "%s Q4 Essence diff on %s (%s):\n%s\nlosses=%v", ag.name, fix.Path, spec.slug, testkit.FormatJSONDiff(agDiffs), agLosses1)
+
+			// Law Q5: Repeated Antigravity conversions produce byte-identical output and losses.
+			exAG2, agErr := NewExchange(fix.Data, Options{
+				Route:       agRoute,
+				ClientModel: spec.clientMdl,
+				Runtime:     newDeterministicRuntime(),
+			})
+			require.NoError(t, agErr)
+			upAG2, agErr := exAG2.UpstreamRequest()
+			require.NoError(t, agErr)
+			require.True(t, bytes.Equal(upAG1, upAG2), "%s Q5 byte non-determinism on %s (%s)", ag.name, fix.Path, spec.slug)
+			require.Equal(t, agLosses1, exAG2.Losses())
+		}
 	}
 }
 

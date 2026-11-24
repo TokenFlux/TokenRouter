@@ -86,6 +86,21 @@ func (s *AntigravityExecutor) UseIRConversion() bool {
 	return s != nil && s.Runtime.UseIRConversion()
 }
 
+// ForwardConverted delegates protocol-agnostic IR conversion for source onto
+// the bound Antigravity runtime with a fresh request-local GoogleBoundary and
+// sticky-session flag. The caller retains provider selection, failover, and
+// completion ownership, including any partial usage result returned with an error.
+func (s *AntigravityExecutor) ForwardConverted(
+	ctx context.Context,
+	c *gin.Context,
+	a *gatewayadapter.ExecutionProvider,
+	source protocol.ProtocolID,
+	body []byte,
+	sticky bool,
+) (*forward.MessagesResult, error) {
+	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body, sticky)
+}
+
 // Forward delegates Messages execution to the bound Antigravity runtime and
 // its HTTP output. The caller retains provider selection and completion
 // ownership, including any partial result returned with an error.
