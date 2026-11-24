@@ -1,9 +1,9 @@
 {
   "stage": "stage4_step2_antigravity_dual_baseline_request_diff",
   "summary": {
-    "total_group_evaluations": 248,
-    "total_diff_items_vs_transform": 2074,
-    "total_diff_items_vs_native": 982,
+    "total_group_evaluations": 252,
+    "total_diff_items_vs_transform": 2096,
+    "total_diff_items_vs_native": 1002,
     "unclassified_diff_items": 0
   },
   "dimensions": [
@@ -15,8 +15,8 @@
       "new_ir_behavior": "Under SchemaAntigravity, wraps plain text as {\"result\": string} (keeping empty string as {\"result\":\"\"}), wraps is_error=true as {\"error\": string}, passes non-conflicting JSON objects directly as response, and relocates media to sibling inlineData/fileData parts.",
       "decision_question": "Confirm keeping SchemaAntigravity {\"result\":...} / {\"error\":...} / direct JSON object passthrough (or align empty-output placeholder / {\"content\":...}).",
       "hits_vs_transform": 241,
-      "hits_vs_native_gemini": 300,
-      "fixtures_affected": 70
+      "hits_vs_native_gemini": 302,
+      "fixtures_affected": 71
     },
     {
       "id": "AG2_function_call_and_response_id",
@@ -26,8 +26,8 @@
       "new_ir_behavior": "Under SchemaAntigravity, preserves client IDs when CallMemory misses or stores an empty UpstreamID, rewrites both IDs when CallMemory hits a distinct UpstreamID under the matching ReplayScheme, and ignores foreign-scheme bindings.",
       "decision_question": "Confirm preserving client IDs on CallMemory miss while rewriting matching-scheme UpstreamID hits on Antigravity.",
       "hits_vs_transform": 24,
-      "hits_vs_native_gemini": 170,
-      "fixtures_affected": 69
+      "hits_vs_native_gemini": 172,
+      "fixtures_affected": 70
     },
     {
       "id": "AG3_tool_config_mode_and_choice",
@@ -36,9 +36,9 @@
       "native_gemini_behavior": "Omits functionCallingConfig completely regardless of client tool_choice, emitting toolConfig only for includeServerSideToolInvocations=true on mixed search+function tools.",
       "new_ir_behavior": "Maps explicit client tool_choice onto AUTO, NONE, or ANY (+ allowedFunctionNames), omits functionCallingConfig when client tool_choice is absent, and sets includeServerSideToolInvocations=true when googleSearch coexists with functions.",
       "decision_question": "Choose whether Antigravity should map explicit client tool_choice (omitting default toolConfig when unset) or force mode=\"VALIDATED\" when client tool_choice is unset/auto.",
-      "hits_vs_transform": 244,
-      "hits_vs_native_gemini": 61,
-      "fixtures_affected": 236
+      "hits_vs_transform": 246,
+      "hits_vs_native_gemini": 63,
+      "fixtures_affected": 238
     },
     {
       "id": "AG4_system_instruction_and_mcp_xml",
@@ -47,9 +47,9 @@
       "native_gemini_behavior": "Omits systemInstruction.role, hardcodes built-in antigravityIdentity via InjectIdentityPatchToGeminiRequest (ignoring admin identity_patch_prompt) before newline-joined system text, keeps x-anthropic-billing-header on Messages, and omits disclaimer, filterOpenCodePrompt, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
       "new_ir_behavior": "Omits systemInstruction.role, prepends custom identity_patch_prompt (or built-in antigravityIdentity) once via InjectIdentityPatchToGeminiRequestWithPrompt, strips x-anthropic-billing-header, keeps discrete system and relocated system/developer parts verbatim without CLI prompt truncation, and omits disclaimer, mcpXMLProtocol, and SYSTEM_PROMPT_END.",
       "decision_question": "Choose minimal InjectIdentityPatchToGeminiRequestWithPrompt framing honoring custom identity_patch_prompt (current New IR) vs restoring mcpXMLProtocol, disclaimer, SYSTEM_PROMPT_END, role=\"user\", or filterOpenCodePrompt from TransformClaudeToGemini.",
-      "hits_vs_transform": 785,
-      "hits_vs_native_gemini": 50,
-      "fixtures_affected": 239
+      "hits_vs_transform": 795,
+      "hits_vs_native_gemini": 58,
+      "fixtures_affected": 241
     },
     {
       "id": "AG5_session_id_and_envelope_request_type",
@@ -58,9 +58,9 @@
       "native_gemini_behavior": "Omits request.sessionId and always sets outer requestType=\"agent\" via WrapV1InternalRequest.",
       "new_ir_behavior": "Omits request.sessionId and always sets outer requestType=\"agent\" via WrapV1InternalRequest.",
       "decision_question": "Choose omitting request.sessionId with fixed requestType=\"agent\" (WrapV1InternalRequest) vs populating sessionId and/or requestType=\"web_search\" in Antigravity wire post-processing.",
-      "hits_vs_transform": 252,
+      "hits_vs_transform": 256,
       "hits_vs_native_gemini": 0,
-      "fixtures_affected": 239
+      "fixtures_affected": 241
     },
     {
       "id": "AG6_thinking_history_and_thought_signatures",
@@ -80,9 +80,9 @@
       "native_gemini_behavior": "Emits googleSearch={} only for type=\"web_search*\", leaving legacy search names and versioned type=\"code_execution_20250522\" as client functionDeclarations and dropping exact type=\"code_execution\".",
       "new_ir_behavior": "Emits googleSearch={} for both hosted web_search* and legacy search function names, emits codeExecution={} for exact type=\"code_execution\", and drops versioned Anthropic type=\"code_execution_20250522\" with LossHostedToolDropped rather than emitting a bogus client functionDeclaration.",
       "decision_question": "Choose googleSearch={} vs maxResultCount=5, and choose whether versioned Anthropic type=\"code_execution_*\" should also promote to codeExecution={} or drop as unsupported hosted tool.",
-      "hits_vs_transform": 15,
+      "hits_vs_transform": 17,
       "hits_vs_native_gemini": 14,
-      "fixtures_affected": 13
+      "fixtures_affected": 15
     },
     {
       "id": "AG8_tool_schema_cleaning_and_lowering",
@@ -92,8 +92,8 @@
       "new_ir_behavior": "Runs lossless CleanAntigravitySchema directly on raw schema JSON (preserving [Constraint: ...] hints, lowercase types, and empty-object reason across both model families) and lowers custom/namespace/tool_search + sanitizes tool names in convert.",
       "decision_question": "Confirm unified CleanAntigravitySchema + convert tool lowering for both claude-* and gemini-*.",
       "hits_vs_transform": 24,
-      "hits_vs_native_gemini": 99,
-      "fixtures_affected": 21
+      "hits_vs_native_gemini": 103,
+      "fixtures_affected": 23
     },
     {
       "id": "AG9_generation_config_defaults_and_controls",
@@ -102,9 +102,9 @@
       "native_gemini_behavior": "Forwards client stop_sequences (losing Chat stop across intermediate bridges), inherits maxOutputTokens=8192 from OpenAI->Anthropic defaults when unset, does not raise explicit maxOutputTokens above thinkingBudget+1000 in applyGeminiModelParameters, and drops structured output.",
       "new_ir_behavior": "Forwards client stop/stop_sequences only when supplied (unless OmitStopSequences), omits maxOutputTokens when unset, raises explicit positive maxOutputTokens to thinkingBudget+1000 capped by OutputLimit without intermediate +4096 inflation, emits includeThoughts=false with thinkingBudget=0 on explicit disabled toggle models, and preserves responseMimeType/responseSchema/responseJsonSchema.",
       "decision_question": "Choose client-driven stopSequences, omitted-when-unset maxOutputTokens, and direct +1000 budget padding (New IR) vs hardcoded DefaultStopSequences / 64000 default.",
-      "hits_vs_transform": 276,
-      "hits_vs_native_gemini": 55,
-      "fixtures_affected": 237
+      "hits_vs_transform": 280,
+      "hits_vs_native_gemini": 57,
+      "fixtures_affected": 239
     },
     {
       "id": "AG10_multimodal_refusal_and_turn_structure",
@@ -815,10 +815,22 @@
       "model_family": "claude-*",
       "target_model": "claude-sonnet-4-5",
       "legacy_production_selected": "TransformClaudeToGeminiWithOptions",
-      "fixtures_evaluated": 45,
+      "fixtures_evaluated": 47,
       "exact_match_transform": 0,
       "exact_match_native_gemini": 14,
       "error_divergences": [
+        {
+          "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
+        {
+          "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+          "new_ir_error": "selected model does not support disabling thinking",
+          "transform_error": "selected model does not support disabling thinking",
+          "native_gemini_error": "selected model does not support disabling thinking"
+        },
         {
           "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
           "new_ir_error": "selected model does not support disabling thinking",
@@ -1153,7 +1165,7 @@
       "model_family": "gemini-*",
       "target_model": "gemini-2.5-flash",
       "legacy_production_selected": "NativeConvertClaudeMessagesToGeminiGenerateContent",
-      "fixtures_evaluated": 45,
+      "fixtures_evaluated": 47,
       "exact_match_transform": 0,
       "exact_match_native_gemini": 15,
       "vs_transform_claude": [
@@ -1192,14 +1204,14 @@
         },
         {
           "dimension_id": "AG3_tool_config_mode_and_choice",
-          "diff_item_count": 46,
-          "fixture_count": 44,
+          "diff_item_count": 48,
+          "fixture_count": 46,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
-            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.toolConfig",
@@ -1210,14 +1222,14 @@
         },
         {
           "dimension_id": "AG4_system_instruction_and_mcp_xml",
-          "diff_item_count": 147,
-          "fixture_count": 45,
+          "diff_item_count": 157,
+          "fixture_count": 47,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
-            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.systemInstruction.parts[1]",
@@ -1229,14 +1241,14 @@
         },
         {
           "dimension_id": "AG5_session_id_and_envelope_request_type",
-          "diff_item_count": 50,
-          "fixture_count": 45,
+          "diff_item_count": 54,
+          "fixture_count": 47,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
-            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.sessionId",
@@ -1261,14 +1273,14 @@
         },
         {
           "dimension_id": "AG7_hosted_tools_web_search_and_code_execution",
-          "diff_item_count": 5,
-          "fixture_count": 5,
+          "diff_item_count": 7,
+          "fixture_count": 7,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "probe/openai_responses/web_search_and_code_execution",
-            "wire/openai_responses/request/tools_hosted_search.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.tools[0].googleSearch.enhancedContent",
@@ -1277,14 +1289,14 @@
         },
         {
           "dimension_id": "AG9_generation_config_defaults_and_controls",
-          "diff_item_count": 49,
-          "fixture_count": 44,
+          "diff_item_count": 53,
+          "fixture_count": 46,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
-            "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.generationConfig",
@@ -1315,14 +1327,14 @@
       "vs_native_gemini": [
         {
           "dimension_id": "AG1_function_response_shape",
-          "diff_item_count": 67,
-          "fixture_count": 16,
+          "diff_item_count": 69,
+          "fixture_count": 17,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
             "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
             "probe/openai_responses/call_memory_json_and_empty_results",
-            "wire/openai_responses/request/legacy_history.json",
-            "wire/openai_responses/request/reasoning_carrier_native.json"
+            "wire/openai_responses/request/legacy_history.json"
           ],
           "sample_paths": [
             "$.request.contents[2].parts[0].functionResponse.response.city",
@@ -1334,14 +1346,14 @@
         },
         {
           "dimension_id": "AG2_function_call_and_response_id",
-          "diff_item_count": 42,
-          "fixture_count": 16,
+          "diff_item_count": 44,
+          "fixture_count": 17,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
             "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
             "probe/openai_responses/call_memory_json_and_empty_results",
-            "wire/openai_responses/request/legacy_history.json",
-            "wire/openai_responses/request/reasoning_carrier_native.json"
+            "wire/openai_responses/request/legacy_history.json"
           ],
           "sample_paths": [
             "$.request.contents[1].parts[0].functionCall.id",
@@ -1353,14 +1365,14 @@
         },
         {
           "dimension_id": "AG3_tool_config_mode_and_choice",
-          "diff_item_count": 17,
-          "fixture_count": 17,
+          "diff_item_count": 19,
+          "fixture_count": 19,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "probe/openai_responses/premarked_identity_and_tool_choice_any",
-            "wire/openai_responses/request/legacy_history.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.toolConfig",
@@ -1369,14 +1381,14 @@
         },
         {
           "dimension_id": "AG4_system_instruction_and_mcp_xml",
-          "diff_item_count": 16,
-          "fixture_count": 5,
+          "diff_item_count": 24,
+          "fixture_count": 7,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "probe/openai_responses/custom_identity_patch_prompt",
-            "wire/openai_responses/request/system_roles.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.systemInstruction.parts[0].text",
@@ -1416,14 +1428,14 @@
         },
         {
           "dimension_id": "AG8_tool_schema_cleaning_and_lowering",
-          "diff_item_count": 13,
-          "fixture_count": 5,
+          "diff_item_count": 17,
+          "fixture_count": 7,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "probe/openai_responses/mcp_opencode_metadata_schema",
-            "wire/openai_responses/request/tool_args_empty.json"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.tools[0].functionDeclarations[0].parameters.properties.reason",
@@ -1435,14 +1447,14 @@
         },
         {
           "dimension_id": "AG9_generation_config_defaults_and_controls",
-          "diff_item_count": 17,
-          "fixture_count": 16,
+          "diff_item_count": 19,
+          "fixture_count": 18,
           "sample_fixtures": [
+            "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+            "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
             "corpus/clients/codex/0.171.0/lab_text/1.request.json",
             "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
-            "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
-            "probe/openai_responses/call_memory_json_and_empty_results",
-            "probe/openai_responses/custom_identity_patch_prompt"
+            "corpus/clients/codex/0.171.0/lab_tool/2.request.json"
           ],
           "sample_paths": [
             "$.request.generationConfig",

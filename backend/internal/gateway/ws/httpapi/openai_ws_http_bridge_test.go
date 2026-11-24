@@ -3359,4 +3359,98 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 		require.True(t, presentAfterCommit)
 		require.Nil(t, savedAfterCommit)
 	})
+
+	t.Run("ir_grok_warmup_with_additional_tools_preserves_inherited_tools_on_omitted_turn2", func(t *testing.T) {
+		grokStream := strings.Join([]string{
+			`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_g2","status":"in_progress","model":"grok-4.5","output":[]}}`,
+			``,
+			`data: {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"fc_gp","type":"function_call","status":"in_progress","call_id":"call_gp","name":"apply_patch","arguments":""}}`,
+			``,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":2,"item_id":"fc_gp","output_index":0,"arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":{"id":"fc_gp","type":"function_call","status":"completed","call_id":"call_gp","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"}}`,
+			``,
+			`data: {"type":"response.output_item.added","sequence_number":4,"output_index":1,"item":{"id":"fc_gdb","type":"function_call","status":"in_progress","call_id":"call_gdb","name":"db__query","arguments":""}}`,
+			``,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":5,"item_id":"fc_gdb","output_index":1,"arguments":"{\"sql\":\"select 1\"}"}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":6,"output_index":1,"item":{"id":"fc_gdb","type":"function_call","status":"completed","call_id":"call_gdb","name":"db__query","arguments":"{\"sql\":\"select 1\"}"}}`,
+			``,
+			`data: {"type":"response.completed","sequence_number":7,"response":{"id":"resp_g2","status":"completed","model":"grok-4.5","output":[{"id":"fc_gp","type":"function_call","status":"completed","call_id":"call_gp","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"},{"id":"fc_gdb","type":"function_call","status":"completed","call_id":"call_gdb","name":"db__query","arguments":"{\"sql\":\"select 1\"}"}],"usage":{"input_tokens":10,"output_tokens":4,"total_tokens":14}}}`,
+			``,
+			``,
+		}, "\n")
+		up := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(grokStream)),
+		}}
+		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
+		svc.UseIRConversion = true
+
+		grokProv := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 9105, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+			},
+		}
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+
+		// Turn 1 local warmup carries both top-level tools and input additional_tools.
+		warmPayload := []byte(`{
+			"type":"response.create",
+			"model":"grok-4.5",
+			"generate":false,
+			"tools":[
+				{"type":"custom","name":"apply_patch","description":"Patch"},
+				{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+			],
+			"input":[
+				{"type":"additional_tools","tools":[
+					{"type":"namespace","name":"collab","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}]}
+				]},
+				{"type":"message","role":"developer","content":"warmup"}
+			]
+		}`)
+		warmRes, warmErr := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: grokProv, Token: "xai-key", Payload: warmPayload, PayloadBytes: len(warmPayload),
+			OriginalModel: "grok-4.5", RoutingModel: "grok-4.5", Turn: 1,
+			WriteClient: func([]byte) error { return nil },
+		})
+		require.NoError(t, warmErr)
+		require.True(t, warmRes.LocalWarmup)
+
+		// Turn 2 omits top-level tools while ingress replays Turn 1's input (including additional_tools).
+		var delivered []string
+		turn2Payload := []byte(`{
+			"type":"response.create",
+			"previous_response_id":` + fmt.Sprintf("%q", warmRes.ResponseID) + `,
+			"input":[
+				{"type":"additional_tools","tools":[
+					{"type":"namespace","name":"collab","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}]}
+				]},
+				{"type":"message","role":"developer","content":"warmup"},
+				{"type":"message","role":"user","content":"run patch and db"}
+			]
+		}`)
+		_, err2 := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: grokProv, Token: "xai-key", Payload: turn2Payload, PayloadBytes: len(turn2Payload),
+			OriginalModel: "grok-4.5", RoutingModel: "grok-4.5", Turn: 2,
+			WriteClient: func(frame []byte) error {
+				delivered = append(delivered, string(frame))
+				return nil
+			},
+		})
+		require.NoError(t, err2)
+		require.Len(t, up.bodies, 1)
+		wireStr := string(up.bodies[0])
+		require.Equal(t, 1, strings.Count(wireStr, `"name":"apply_patch"`))
+		require.Equal(t, 1, strings.Count(wireStr, `"name":"db__query"`))
+		require.Equal(t, 1, strings.Count(wireStr, `"name":"collab__ping"`))
+
+		joined := strings.Join(delivered, "\n")
+		require.Contains(t, joined, `"type":"custom_tool_call"`)
+		require.Contains(t, joined, `"namespace":"db"`)
+		require.Contains(t, joined, `"name":"query"`)
+	})
 }

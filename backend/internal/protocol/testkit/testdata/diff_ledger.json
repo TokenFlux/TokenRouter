@@ -1,14 +1,14 @@
 {
   "version": 1,
   "summary": {
-    "total": 551,
+    "total": 560,
     "by_category": {
       "D1": 1,
       "D10": 7,
       "D11": 22,
       "D12": 36,
-      "D2": 132,
-      "D3": 281,
+      "D2": 138,
+      "D3": 284,
       "D5": 5,
       "D6": 42,
       "D7": 13,
@@ -1843,6 +1843,37 @@
       "client": "openai_responses",
       "upstream": "openai_chat_completions",
       "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "summary": "New request satisfies strict openai_chat_completions validation whereas legacy output violated [CHAT-DEEPSEEK-THINKING].",
+      "reference": "CHAT-DEEPSEEK-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_chat",
+      "client": "openai_responses",
+      "upstream": "openai_chat_completions",
+      "direction": "request",
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
       "summary": "Preserves developer role, discrete multi-block text arrays, store, and prompt_cache_key on recorded Codex and pi Responses-to-Chat requests."
     },
@@ -2979,6 +3010,48 @@
       "direction": "tool_names",
       "fixture": "synthetic/responses/custom_punctuation_and_disappeared_history.json",
       "summary": "Sanitizes lowered custom tool identifier to target-legal [a-zA-Z0-9_-] characters while restoring identical client tool names (declared_tool[0]: \"code.exec\" -> \"code_exec\"; history_call[call_exec_1]: \"code.exec\" -> \"code_exec\")."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "summary": "Preserves discrete multi-block developer and user text arrays on recorded Codex Responses-to-Messages requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
+      "reference": "MSG-MAX-TOKENS, MSG-THINKING"
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D2",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "summary": "Preserves discrete multi-block developer and user text arrays on recorded Codex Responses-to-Messages requests instead of joining blocks with double newlines."
+    },
+    {
+      "scope": "stage1_text",
+      "category": "D3",
+      "route": "responses_to_messages",
+      "client": "openai_responses",
+      "upstream": "anthropic_messages",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "summary": "New request encodes valid anthropic_messages wire fields whereas legacy output violated [MSG-MAX-TOKENS, MSG-THINKING] (decode output_config.effort: unsupported value \"none\").",
+      "reference": "MSG-MAX-TOKENS, MSG-THINKING"
     },
     {
       "scope": "stage1_text",
@@ -4604,6 +4677,26 @@
       "direction": "tool_names",
       "fixture": "synthetic/messages/gemini_digit_prefix_and_overlong_tool_names.json",
       "summary": "Sanitizes lowered tool identifier to target-legal characters and length while restoring identical client tool names (declared_tool[0]: \"0_rank_candidates\" -> \"_0_rank_candidates\"; declared_tool[1]: \"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2\" -> \"enterprise_observability_cluster_diagnostic_latency_hi__19234379\"; history_call[0]: \"0_rank_candidates\" -> \"_0_rank_candidates\")."
+    },
+    {
+      "scope": "stage3_gemini",
+      "category": "D2",
+      "route": "responses_to_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "summary": "Direct Codex Responses-to-Gemini conversion preserves discrete systemInstruction.parts, maps tool_choice and mixed-tool includeServerSideToolInvocations onto toolConfig, and omits synthetic intermediate 8192 maxOutputTokens."
+    },
+    {
+      "scope": "stage3_gemini",
+      "category": "D2",
+      "route": "responses_to_gemini",
+      "client": "openai_responses",
+      "upstream": "gemini_generate_content",
+      "direction": "request",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "summary": "Direct Codex Responses-to-Gemini conversion preserves discrete systemInstruction.parts, maps tool_choice and mixed-tool includeServerSideToolInvocations onto toolConfig, and omits synthetic intermediate 8192 maxOutputTokens."
     },
     {
       "scope": "stage3_gemini",

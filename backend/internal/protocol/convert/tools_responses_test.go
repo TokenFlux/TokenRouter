@@ -664,6 +664,60 @@ func TestAdaptResponsesTools_UTF8DuplicatesAdditionalToolsChoiceAndCollisions(t 
 		require.NotContains(t, string(adaptedInc), `"output"`)
 	})
 
+	t.Run("omitted tools continuation deduplicates replayed warmup additional_tools while keeping new and conflicting entries", func(t *testing.T) {
+		warmup := []byte(`{
+			"type":"response.create",
+			"model":"gpt-5",
+			"tools":[
+				{"type":"custom","name":"apply_patch","description":"Patch"},
+				{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+			],
+			"input":[
+				{"type":"additional_tools","tools":[
+					{"type":"namespace","name":"collab","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}]}
+				]},
+				{"type":"message","role":"developer","content":"warmup"}
+			]
+		}`)
+		_, warmMap, _, err := AdaptResponsesTools(warmup, fnOnly, nil)
+		require.NoError(t, err)
+		require.NotNil(t, warmMap)
+		require.Len(t, warmMap.LoweredTools, 3)
+
+		// Continuation omits tools[] while replaying Turn 1's additional_tools plus a new child in collab.
+		turn2 := []byte(`{
+			"type":"response.create",
+			"input":[
+				{"type":"additional_tools","tools":[
+					{"type":"namespace","name":"collab","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}]}
+				]},
+				{"type":"additional_tools","tools":[
+					{"type":"namespace","name":"collab","tools":[{"type":"function","name":"pong","parameters":{"type":"object"}}]}
+				]},
+				{"type":"message","role":"user","content":"continue"}
+			]
+		}`)
+		adaptedT2, t2Map, _, err := AdaptResponsesTools(turn2, fnOnly, warmMap)
+		require.NoError(t, err)
+		require.NotNil(t, t2Map)
+		require.Len(t, t2Map.LoweredTools, 4)
+		require.Equal(t, 1, strings.Count(string(adaptedT2), `"name":"collab__ping"`))
+		require.Equal(t, 1, strings.Count(string(adaptedT2), `"name":"collab__pong"`))
+		require.Equal(t, 1, strings.Count(string(adaptedT2), `"name":"apply_patch"`))
+		require.Equal(t, 1, strings.Count(string(adaptedT2), `"name":"db__query"`))
+
+		// Conflicting replayed/new additional_tools (custom tool colliding with inherited function) still fails.
+		conflictT2 := []byte(`{
+			"type":"response.create",
+			"input":[
+				{"type":"additional_tools","tools":[{"type":"custom","name":"db__query"}]},
+				{"type":"message","role":"user","content":"collide"}
+			]
+		}`)
+		_, _, _, err = AdaptResponsesTools(conflictT2, fnOnly, warmMap)
+		require.Error(t, err)
+	})
+
 	t.Run("disappeared historical namespaces allocate deterministic collision-free names", func(t *testing.T) {
 		makeBody := func(reverse bool) []byte {
 			calls := []string{
@@ -886,89 +940,146 @@ func TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks(t *testin
 }
 
 // TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation scans every
-// recorded Codex and pi Responses request in testkit/testdata/corpus/clients/.
-// Requests without lowerable tools (and Codex requests after stripping custom
-// and tool_search declarations) must remain byte-for-byte identical, while
-// adapted Codex requests must preserve every unrelated top-level member and
-// every non-lowered tool declaration byte-for-byte without loss.
+// recorded Codex and pi Responses request in testkit/testdata/corpus/clients/
+// across both full-capability and function-only target dialects. Payloads that
+// require no lowering must remain 100% byte-for-byte identical, while adapted
+// Codex requests (including Turn 2 custom_tool_call history and enriched cache
+// breakpoint, compaction, bare reasoning token, and 64-bit unknown fields) must
+// preserve every non-tool field and untouched item without loss.
 func TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation(t *testing.T) {
-	fnOnlyDialect := Dialect{
-		Name:             "openai-apikey",
-		Tools:            ToolSupportFunction,
+	allToolsDialect := Dialect{
+		Name:             "openai-oauth",
+		Tools:            ToolSupportAllResponses,
 		ToolNameMaxBytes: 64,
+	}
+	fnOnlyDialects := []Dialect{
+		{
+			Name:             "openai-apikey",
+			Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+			ToolNameMaxBytes: 64,
+		},
+		{
+			Name:             "deepseek-apikey",
+			Tools:            ToolSupportFunction,
+			ToolNameMaxBytes: 64,
+		},
 	}
 
 	corpusReqs, err := testkit.CorpusRequests(protocol.ProtocolOpenAIResponses)
 	require.NoError(t, err)
 	require.NotEmpty(t, corpusReqs)
 
-	sawCodex := false
+	sawCodexText := false
+	sawCodexTool := false
+	sawCodexCustomTurn1 := false
+	sawCodexCustomTurn2 := false
 	sawPi := false
 
 	for _, fix := range corpusReqs {
-		if strings.Contains(fix.Path, "/codex/") {
-			sawCodex = true
-		}
-		if strings.Contains(fix.Path, "/pi/") {
+		switch {
+		case strings.Contains(fix.Path, "/codex/") && strings.Contains(fix.Path, "/lab_text/"):
+			sawCodexText = true
+		case strings.Contains(fix.Path, "/codex/") && strings.Contains(fix.Path, "/lab_tool/"):
+			sawCodexTool = true
+		case strings.HasSuffix(fix.Path, "/lab_custom_tool/1.request.json"):
+			sawCodexCustomTurn1 = true
+		case strings.HasSuffix(fix.Path, "/lab_custom_tool/2.request.json"):
+			sawCodexCustomTurn2 = true
+		case strings.Contains(fix.Path, "/pi/"):
 			sawPi = true
 		}
 
 		t.Run(fix.Path, func(t *testing.T) {
-			needs := NeedsResponsesToolAdaptation(fnOnlyDialect, fix.Data, nil)
-			adapted, tm, _, err := AdaptResponsesTools(fix.Data, fnOnlyDialect, nil)
+			// 1. When target dialect natively supports all Responses client tools,
+			// every recorded request must pass through 100% byte-for-byte unchanged.
+			require.False(t, NeedsResponsesToolAdaptation(allToolsDialect, fix.Data, nil))
+			adaptedAll, tmAll, lossesAll, err := AdaptResponsesTools(fix.Data, allToolsDialect, nil)
 			require.NoError(t, err)
+			require.Nil(t, tmAll)
+			require.Empty(t, lossesAll)
+			require.True(t, bytes.Equal(fix.Data, adaptedAll),
+				"full-capability dialect must preserve %s byte-for-byte", fix.Path)
 
-			if !needs {
-				require.Nil(t, tm)
-				require.True(t, bytes.Equal(fix.Data, adapted), "non-adapted corpus fixture %s must remain byte-identical", fix.Path)
-			} else {
-				require.NotNil(t, tm)
-				assertOnlyToolsAdaptedInCorpusRequest(t, fix.Data, adapted)
-
-				// Strip custom/namespace/tool_search tools from the Codex fixture and verify
-				// the resulting function+hosted-only Codex payload stays 100% byte-for-byte unchanged.
-				strippedCodex := stripLowerableToolsFromRawRequest(t, fix.Data)
-				require.False(t, NeedsResponsesToolAdaptation(fnOnlyDialect, strippedCodex, nil))
-				adaptedStripped, tmStripped, lossesStripped, err := AdaptResponsesTools(strippedCodex, fnOnlyDialect, nil)
+			// 2. Evaluate function-only target dialects (OpenAI API Key / Grok and DeepSeek).
+			for _, fnOnlyDialect := range fnOnlyDialects {
+				needs := NeedsResponsesToolAdaptation(fnOnlyDialect, fix.Data, nil)
+				adapted, tm, _, err := AdaptResponsesTools(fix.Data, fnOnlyDialect, nil)
 				require.NoError(t, err)
-				require.Nil(t, tmStripped)
-				require.Empty(t, lossesStripped)
-				require.True(t, bytes.Equal(strippedCodex, adaptedStripped),
-					"Codex fixture %s without lowerable tools must pass through byte-for-byte unchanged", fix.Path)
+
+				if !needs {
+					require.Nil(t, tm)
+					require.True(t, bytes.Equal(fix.Data, adapted),
+						"non-adapted corpus fixture %s must remain byte-identical", fix.Path)
+				} else {
+					require.NotNil(t, tm)
+					assertOnlyToolsAdaptedInCorpusRequest(t, fix.Data, adapted)
+
+					// Strip lowerable tool declarations and lowered tool call/output items
+					// from the Codex fixture and verify the control payload stays 100% byte-identical.
+					strippedCodex := stripLowerableToolsFromRawRequest(t, fix.Data)
+					require.False(t, NeedsResponsesToolAdaptation(fnOnlyDialect, strippedCodex, nil))
+					adaptedStripped, tmStripped, lossesStripped, err := AdaptResponsesTools(strippedCodex, fnOnlyDialect, nil)
+					require.NoError(t, err)
+					require.Nil(t, tmStripped)
+					require.Empty(t, lossesStripped)
+					require.True(t, bytes.Equal(strippedCodex, adaptedStripped),
+						"Codex fixture %s without lowerable tools/items must pass through byte-for-byte unchanged", fix.Path)
+
+					// Enrich the recorded Codex payload with unknown top-level 64-bit integer
+					// fields, item-level prompt_cache_breakpoint, compaction, bare reasoning
+					// encrypted_content, additional_tools, and custom tool_choice, then verify
+					// full lossless preservation of all non-tool fields and untouched items.
+					enriched := enrichRecordedCodexWithNativeExtensions(t, fix.Data)
+					require.False(t, NeedsResponsesToolAdaptation(allToolsDialect, enriched, nil))
+					enrichedAll, _, _, err := AdaptResponsesTools(enriched, allToolsDialect, nil)
+					require.NoError(t, err)
+					require.True(t, bytes.Equal(enriched, enrichedAll))
+
+					enrichedAdapted, enrichedTM, _, err := AdaptResponsesTools(enriched, fnOnlyDialect, nil)
+					require.NoError(t, err)
+					require.NotNil(t, enrichedTM)
+					assertOnlyToolsAdaptedInCorpusRequest(t, enriched, enrichedAdapted)
+					require.Empty(t, testkit.ValidateResponsesRequest(enrichedAdapted, testkit.RequestValidationOptions{
+						DialectRules: []string{"function-only"},
+					}))
+				}
+
+				require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
+					DialectRules: []string{"function-only"},
+				}))
+
+				// Verify IR lowerTools via Exchange does not leak tool_search execution:"client" Extra onto function tools.
+				ex, err := NewExchange(fix.Data, Options{
+					Route: Route{
+						Client:   protocol.ProtocolOpenAIResponses,
+						Upstream: protocol.ProtocolOpenAIResponses,
+						Dialect:  fnOnlyDialect,
+					},
+					Runtime: newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				upIRBytes, err := ex.UpstreamRequest()
+				require.NoError(t, err)
+				require.NotContains(t, string(upIRBytes), `"execution":"client"`)
+				require.Empty(t, testkit.ValidateResponsesRequest(upIRBytes, testkit.RequestValidationOptions{
+					DialectRules: []string{"function-only"},
+				}))
 			}
-
-			require.Empty(t, testkit.ValidateResponsesRequest(adapted, testkit.RequestValidationOptions{
-				DialectRules: []string{"function-only"},
-			}))
-
-			// Verify IR lowerTools via Exchange does not leak tool_search execution:"client" Extra onto function tools.
-			ex, err := NewExchange(fix.Data, Options{
-				Route: Route{
-					Client:   protocol.ProtocolOpenAIResponses,
-					Upstream: protocol.ProtocolOpenAIResponses,
-					Dialect:  fnOnlyDialect,
-				},
-				Runtime: newDeterministicRuntime(),
-			})
-			require.NoError(t, err)
-			upIRBytes, err := ex.UpstreamRequest()
-			require.NoError(t, err)
-			require.NotContains(t, string(upIRBytes), `"execution":"client"`)
-			require.Empty(t, testkit.ValidateResponsesRequest(upIRBytes, testkit.RequestValidationOptions{
-				DialectRules: []string{"function-only"},
-			}))
 		})
 	}
 
-	require.True(t, sawCodex, "corpus scan must cover recorded Codex CLI fixtures")
+	require.True(t, sawCodexText, "corpus scan must cover recorded Codex lab_text fixture")
+	require.True(t, sawCodexTool, "corpus scan must cover recorded Codex lab_tool fixtures")
+	require.True(t, sawCodexCustomTurn1, "corpus scan must cover recorded Codex lab_custom_tool Turn 1 fixture")
+	require.True(t, sawCodexCustomTurn2, "corpus scan must cover recorded Codex lab_custom_tool Turn 2 fixture")
 	require.True(t, sawPi, "corpus scan must cover recorded pi Responses fixtures")
 }
 
-// assertOnlyToolsAdaptedInCorpusRequest verifies that adapted preserves all
-// non-tools top-level members and all non-lowered tool elements byte-for-byte
-// compared with orig on a recorded Codex request without lowerable input history.
-// Any unexpected member reorder, numeric token change, or semantic JSON diff
-// fails t immediately.
+// assertOnlyToolsAdaptedInCorpusRequest verifies that adapted preserves every
+// top-level member outside tools, tool_choice, and input, every non-lowered
+// tool declaration, and every non-lowered input[] item (including unknown
+// fields, cache breakpoints, compaction items, and bare reasoning tokens)
+// byte-for-byte and semantically compared with orig.
 func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	t.Helper()
 	origMembers, err := parseOrderedObject(orig)
@@ -978,42 +1089,198 @@ func assertOnlyToolsAdaptedInCorpusRequest(t *testing.T, orig, adapted []byte) {
 	require.Equal(t, len(origMembers), len(adaptedMembers))
 
 	for i := range origMembers {
-		require.Equal(t, origMembers[i].name, adaptedMembers[i].name)
-		if origMembers[i].name != "tools" {
+		name := origMembers[i].name
+		require.Equal(t, name, adaptedMembers[i].name)
+		switch name {
+		case "tools":
+			assertNonLoweredToolElementsUnchanged(t, origMembers[i].value, adaptedMembers[i].value)
+		case "tool_choice":
+			// Scalar tool_choice values (such as "auto") and function choices targeting
+			// non-lowered tools must remain byte-for-byte identical.
+			if origMembers[i].value.Kind() != '{' {
+				require.Equal(t,
+					compactRawJSONString(origMembers[i].value),
+					compactRawJSONString(adaptedMembers[i].value),
+				)
+			} else {
+				tcObj, tcErr := parseOrderedObject(origMembers[i].value)
+				require.NoError(t, tcErr)
+				tcType, _ := readMemberString(tcObj, "type")
+				if tcType != "custom" && tcType != "namespace" && tcType != "allowed_tools" {
+					require.Equal(t,
+						compactRawJSONString(origMembers[i].value),
+						compactRawJSONString(adaptedMembers[i].value),
+					)
+				}
+			}
+		case "input":
+			assertNonLoweredInputItemsUnchanged(t, origMembers[i].value, adaptedMembers[i].value)
+		default:
 			// Corpus fixtures on disk are pretty-printed with 2-space indentation while
 			// jsontext.Encoder emits compact JSON; compacting insignificant whitespace
 			// verifies exact member order, string values, and numeric token literals.
 			require.Equal(t,
 				compactRawJSONString(origMembers[i].value),
 				compactRawJSONString(adaptedMembers[i].value),
-				"unrelated top-level member %q changed content or key order", origMembers[i].name,
+				"unrelated top-level member %q changed content or key order", name,
 			)
 			diffs, diffErr := testkit.JSONDiff(origMembers[i].value, adaptedMembers[i].value)
 			require.NoError(t, diffErr)
 			require.Empty(t, diffs)
+		}
+	}
+}
+
+// assertNonLoweredToolElementsUnchanged verifies that every non-lowered tool
+// declaration present at the prefix of origTools retains exact member order,
+// numeric tokens, and JSON semantics inside adaptedTools.
+func assertNonLoweredToolElementsUnchanged(t *testing.T, origRaw, adaptedRaw jsontext.Value) {
+	t.Helper()
+	origTools, err := parseRawArray(origRaw)
+	require.NoError(t, err)
+	adaptedTools, err := parseRawArray(adaptedRaw)
+	require.NoError(t, err)
+	// Promoted additional_tools or tool_search discoveries append after top-level tools.
+	require.GreaterOrEqual(t, len(adaptedTools), len(origTools))
+
+	adaptedIdx := 0
+	for j := range origTools {
+		tm, err := parseOrderedObject(origTools[j])
+		require.NoError(t, err)
+		typ, _ := readMemberString(tm, "type")
+		if typ == "namespace" {
+			children, hasCh := findRawMember(tm, "tools")
+			if !hasCh {
+				children, _ = findRawMember(tm, "children")
+			}
+			childElems, chErr := parseRawArray(children)
+			if chErr == nil {
+				adaptedIdx += len(childElems)
+			}
 			continue
 		}
-		origTools, err := parseRawArray(origMembers[i].value)
+		if typ != "custom" && typ != "tool_search" && readMemberBoolPtr(tm, "defer_loading") == nil {
+			require.Equal(t,
+				compactRawJSONString(origTools[j]),
+				compactRawJSONString(adaptedTools[adaptedIdx]),
+				"non-lowered tool[%d] (type=%s) must preserve exact members and key order", j, typ,
+			)
+			diffs, diffErr := testkit.JSONDiff(origTools[j], adaptedTools[adaptedIdx])
+			require.NoError(t, diffErr)
+			require.Empty(t, diffs)
+		}
+		adaptedIdx++
+	}
+}
+
+// assertNonLoweredInputItemsUnchanged verifies that every input[] item other
+// than additional_tools and lowered tool call/output items remains byte-for-byte
+// and semantically identical, while lowered tool call/output items preserve
+// their call_id, payload values, and unrelated extension fields.
+func assertNonLoweredInputItemsUnchanged(t *testing.T, origRaw, adaptedRaw jsontext.Value) {
+	t.Helper()
+	if origRaw.Kind() != '[' {
+		require.Equal(t, compactRawJSONString(origRaw), compactRawJSONString(adaptedRaw))
+		return
+	}
+	origItems, err := parseRawArray(origRaw)
+	require.NoError(t, err)
+	adaptedItems, err := parseRawArray(adaptedRaw)
+	require.NoError(t, err)
+
+	adaptedIdx := 0
+	for idx, origItem := range origItems {
+		m, err := parseOrderedObject(origItem)
 		require.NoError(t, err)
-		adaptedTools, err := parseRawArray(adaptedMembers[i].value)
+		typ, _ := readMemberString(m, "type")
+		if typ == "additional_tools" {
+			// additional_tools declarations are lifted into top-level tools[] and removed from input[].
+			continue
+		}
+		require.Less(t, adaptedIdx, len(adaptedItems), "missing adapted input item for orig input[%d]", idx)
+		adaptedItem := adaptedItems[adaptedIdx]
+		adaptedIdx++
+
+		ns, hasNS := readMemberString(m, "namespace")
+		isLoweredItem := typ == "custom_tool_call" ||
+			typ == "custom_tool_call_output" ||
+			typ == "tool_search_call" ||
+			typ == "tool_search_output" ||
+			(typ == "function_call" && hasNS && ns != "")
+
+		if !isLoweredItem {
+			require.Equal(t,
+				compactRawJSONString(origItem),
+				compactRawJSONString(adaptedItem),
+				"non-lowered input[%d] (type=%s) changed content or key order", idx, typ,
+			)
+			diffs, diffErr := testkit.JSONDiff(origItem, adaptedItem)
+			require.NoError(t, diffErr)
+			require.Empty(t, diffs)
+			continue
+		}
+
+		adaptedObj, err := parseOrderedObject(adaptedItem)
 		require.NoError(t, err)
-		require.Equal(t, len(origTools), len(adaptedTools))
-		for j := range origTools {
-			tm, err := parseOrderedObject(origTools[j])
-			require.NoError(t, err)
-			typ, _ := readMemberString(tm, "type")
-			if typ != "custom" && typ != "tool_search" && typ != "namespace" {
-				require.Equal(t,
-					compactRawJSONString(origTools[j]),
-					compactRawJSONString(adaptedTools[j]),
-					"non-lowered tool[%d] (type=%s) must preserve exact members and key order", j, typ,
-				)
-				diffs, diffErr := testkit.JSONDiff(origTools[j], adaptedTools[j])
-				require.NoError(t, diffErr)
-				require.Empty(t, diffs)
+		origCallID, _ := readMemberString(m, "call_id")
+		gotCallID, _ := readMemberString(adaptedObj, "call_id")
+		require.Equal(t, origCallID, gotCallID, "lowered input[%d] must preserve call_id", idx)
+
+		for _, member := range m {
+			switch member.name {
+			case "type", "id", "name", "namespace", "input", "arguments", "tools", "execution", "output":
+				continue
+			default:
+				gotVal, ok := findRawMember(adaptedObj, member.name)
+				require.True(t, ok, "lowered input[%d] lost unrelated member %q", idx, member.name)
+				require.Equal(t, compactRawJSONString(member.value), compactRawJSONString(gotVal))
 			}
 		}
 	}
+	require.Equal(t, len(adaptedItems), adaptedIdx, "adapted input[] length mismatch")
+}
+
+// enrichRecordedCodexWithNativeExtensions returns a copy of a recorded Codex
+// request augmented with an unknown top-level 64-bit integer field,
+// prompt_cache_options, custom tool_choice, additional_tools, item-level
+// prompt_cache_breakpoint, a compaction item, and a bare reasoning token item.
+func enrichRecordedCodexWithNativeExtensions(t *testing.T, orig []byte) []byte {
+	t.Helper()
+	members, err := parseOrderedObject(orig)
+	require.NoError(t, err)
+
+	members = setRawMember(members, "x_vendor_trace_int64", jsontext.Value(`9007199254740993`))
+	members = setRawMember(members, "prompt_cache_options", jsontext.Value(`{"ttl":"5m","slot":9007199254740995}`))
+	members = setRawMember(members, "tool_choice", jsontext.Value(`{"type":"custom","name":"apply_patch"}`))
+
+	rawInput, ok := findRawMember(members, "input")
+	require.True(t, ok)
+	items, err := parseRawArray(rawInput)
+	require.NoError(t, err)
+	require.NotEmpty(t, items)
+
+	// Attach prompt_cache_breakpoint and an unknown 64-bit token onto input[0].
+	firstObj, err := parseOrderedObject(items[0])
+	require.NoError(t, err)
+	firstObj = setRawMember(firstObj, "prompt_cache_breakpoint", jsontext.Value(`true`))
+	firstObj = setRawMember(firstObj, "x_item_seq", jsontext.Value(`9007199254740997`))
+	items[0], err = encodeOrderedObject(firstObj)
+	require.NoError(t, err)
+
+	extraItems := []jsontext.Value{
+		jsontext.Value(`{"type":"additional_tools","tools":[{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}]}`),
+		jsontext.Value(`{"type":"compaction","id":"cmp_recorded_1","encrypted_content":"cmp_opaque_state_blob","x_cmp_ver":2}`),
+		jsontext.Value(`{"type":"reasoning","id":"rs_bare_recorded","summary":[{"type":"summary_text","text":"bare thought"}],"encrypted_content":"gAAAA_bare_recorded_token"}`),
+		jsontext.Value(`{"type":"message","id":"msg_after_bare","role":"assistant","content":[{"type":"output_text","text":"checked"}],"prompt_cache_breakpoint":true}`),
+	}
+	items = slices.Insert(items, 1, extraItems...)
+	encInput, err := encodeRawArray(items)
+	require.NoError(t, err)
+	members = setRawMember(members, "input", encInput)
+
+	out, err := encodeOrderedObject(members)
+	require.NoError(t, err)
+	return out
 }
 
 // TestRestoreResponsesTools_IdempotentAfterStreamRestoration runs terminal SSE
@@ -1063,35 +1330,61 @@ func TestRestoreResponsesTools_IdempotentAfterStreamRestoration(t *testing.T) {
 }
 
 // stripLowerableToolsFromRawRequest removes custom, namespace, tool_search, and
-// defer_loading declarations from tools[] to construct a control Codex request
-// requiring zero lowering. Payloads without a tools[] array return orig unchanged.
+// defer_loading declarations from tools[] together with lowerable tool call or
+// output items from input[] to construct a control Codex request requiring zero
+// lowering. Payloads without tools[] or input[] arrays leave absent members unchanged.
 func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
 	t.Helper()
 	members, err := parseOrderedObject(orig)
 	require.NoError(t, err)
-	rawTools, ok := findRawMember(members, "tools")
-	if !ok || rawTools.Kind() != '[' {
-		return orig
+	if rawTools, ok := findRawMember(members, "tools"); ok && rawTools.Kind() == '[' {
+		elems, parseErr := parseRawArray(rawTools)
+		require.NoError(t, parseErr)
+		kept := slices.DeleteFunc(elems, func(el jsontext.Value) bool {
+			if el.Kind() != '{' {
+				return false
+			}
+			m, objErr := parseOrderedObject(el)
+			if objErr != nil {
+				return false
+			}
+			typ, _ := readMemberString(m, "type")
+			if typ == "custom" || typ == "tool_search" || typ == "namespace" {
+				return true
+			}
+			return readMemberBoolPtr(m, "defer_loading") != nil
+		})
+		encTools, encErr := encodeRawArray(kept)
+		require.NoError(t, encErr)
+		members = setRawMember(members, "tools", encTools)
 	}
-	elems, err := parseRawArray(rawTools)
-	require.NoError(t, err)
-	kept := slices.DeleteFunc(elems, func(el jsontext.Value) bool {
-		if el.Kind() != '{' {
-			return false
-		}
-		m, err := parseOrderedObject(el)
-		if err != nil {
-			return false
-		}
-		typ, _ := readMemberString(m, "type")
-		if typ == "custom" || typ == "tool_search" || typ == "namespace" {
-			return true
-		}
-		return readMemberBoolPtr(m, "defer_loading") != nil
-	})
-	encTools, err := encodeRawArray(kept)
-	require.NoError(t, err)
-	members = setRawMember(members, "tools", encTools)
+	if rawInput, ok := findRawMember(members, "input"); ok && rawInput.Kind() == '[' {
+		items, parseErr := parseRawArray(rawInput)
+		require.NoError(t, parseErr)
+		keptItems := slices.DeleteFunc(items, func(el jsontext.Value) bool {
+			if el.Kind() != '{' {
+				return false
+			}
+			m, objErr := parseOrderedObject(el)
+			if objErr != nil {
+				return false
+			}
+			typ, _ := readMemberString(m, "type")
+			switch typ {
+			case "additional_tools", "custom_tool_call", "custom_tool_call_output",
+				"tool_search_call", "tool_search_output":
+				return true
+			case "function_call":
+				ns, hasNS := readMemberString(m, "namespace")
+				return hasNS && ns != ""
+			default:
+				return false
+			}
+		})
+		encInput, encErr := encodeRawArray(keptItems)
+		require.NoError(t, encErr)
+		members = setRawMember(members, "input", encInput)
+	}
 	out, err := encodeOrderedObject(members)
 	require.NoError(t, err)
 	return out

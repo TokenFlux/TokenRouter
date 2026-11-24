@@ -1,5 +1,5 @@
 {
-  "total_cases": 39,
+  "total_cases": 49,
   "diff_case_count": 8,
   "cases": [
     {
@@ -112,6 +112,164 @@
           "slot": "0",
           "legacy_name": "0_rank_candidates",
           "new_name": "_0_rank_candidates"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_function_only_adapt",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_function_only_adapt",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
         }
       ],
       "client_names_same": true
@@ -539,6 +697,164 @@
           "client_kind": "function",
           "namespace": "pager",
           "client_name": "list_incidents"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_same_protocol_tools",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_same_protocol_tools",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
         }
       ],
       "client_names_same": true
@@ -1085,6 +1401,164 @@
     },
     {
       "route": "responses_to_chat",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_chat",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_chat",
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
       "legacy_tools": [
         "exec_command",
@@ -1512,6 +1986,164 @@
     },
     {
       "route": "responses_to_gemini",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_gemini",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "",
+          "name": "apply_patch"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "",
+          "name": "apply_patch"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_gemini",
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
       "legacy_tools": [
         "exec_command",
@@ -1933,6 +2565,164 @@
           "client_kind": "function",
           "namespace": "pager",
           "client_name": "list_incidents"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_messages",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_messages",
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "legacy_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "new_tools": [
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "apply_patch",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "tool_search"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_name": "exec_command",
+          "client_kind": "function",
+          "client_name": "exec_command"
+        },
+        {
+          "upstream_name": "write_stdin",
+          "client_kind": "function",
+          "client_name": "write_stdin"
+        },
+        {
+          "upstream_name": "request_user_input",
+          "client_kind": "function",
+          "client_name": "request_user_input"
+        },
+        {
+          "upstream_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        },
+        {
+          "upstream_name": "view_image",
+          "client_kind": "function",
+          "client_name": "view_image"
+        },
+        {
+          "upstream_name": "get_goal",
+          "client_kind": "function",
+          "client_name": "get_goal"
+        },
+        {
+          "upstream_name": "create_goal",
+          "client_kind": "function",
+          "client_name": "create_goal"
+        },
+        {
+          "upstream_name": "update_goal",
+          "client_kind": "function",
+          "client_name": "update_goal"
+        },
+        {
+          "upstream_name": "tool_search",
+          "client_kind": "client_search"
         }
       ],
       "client_names_same": true

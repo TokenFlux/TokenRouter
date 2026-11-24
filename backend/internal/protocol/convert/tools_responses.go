@@ -1244,7 +1244,14 @@ func adaptResponsesScopeMembers(
 						if err != nil {
 							return nil, nil, nil, false, err
 						}
-						toolElems = append(toolElems, addElems...)
+						// Deduplicate identical replayed additional_tools declarations against
+						// inherited session tools on omitted-tools continuation turns while
+						// keeping new or conflicting definitions for lowering and collision checks.
+						if injectedFromInherited {
+							toolElems = appendInheritedAdditionalTools(toolElems, addElems)
+						} else {
+							toolElems = append(toolElems, addElems...)
+						}
 						liftedAdditionalTools = true
 						changed = true
 						continue
@@ -1429,6 +1436,124 @@ func adaptResponsesScopeMembers(
 	}
 	tm.LoweredTools = cloneRawValueSlice(rebuiltTools)
 	return scope, tm, losses, changed, nil
+}
+
+// appendInheritedAdditionalTools appends lifted additional_tools elements onto
+// inherited session toolElems while skipping exact duplicate declarations from
+// replayed WebSocket warmup or prior-turn input history. New declarations and
+// conflicting shapes with the same name remain in the returned slice so
+// downstream lowering and collision detection still enforce uniqueness.
+func appendInheritedAdditionalTools(base, added []jsontext.Value) []jsontext.Value {
+	baseTools, baseNS, _, _, err := parseRawResponsesToolsForLowering(base)
+	if err != nil {
+		return append(base, added...)
+	}
+	seen := make(map[string]bool, len(baseTools))
+	for _, t := range baseTools {
+		if fp := inheritedToolFingerprint(t); fp != "" {
+			seen[fp] = true
+		}
+	}
+	seenNS := make(map[string]bool, len(baseNS))
+	for _, ns := range baseNS {
+		if ns.Name != "" {
+			seenNS[ns.Name] = true
+		}
+	}
+
+	out := base
+	for _, el := range added {
+		elTools, _, topEntries, origins, pErr := parseRawResponsesToolsForLowering([]jsontext.Value{el})
+		if pErr != nil || len(topEntries) == 0 {
+			out = append(out, el)
+			continue
+		}
+		if !topEntries[0].isNamespace {
+			if len(elTools) == 1 {
+				if fp := inheritedToolFingerprint(elTools[0]); fp != "" {
+					if seen[fp] {
+						continue
+					}
+					seen[fp] = true
+				}
+			}
+			out = append(out, el)
+			continue
+		}
+
+		nsName := topEntries[0].nsName
+		if len(elTools) == 0 {
+			if nsName != "" && seenNS[nsName] {
+				continue
+			}
+			if nsName != "" {
+				seenNS[nsName] = true
+			}
+			out = append(out, el)
+			continue
+		}
+
+		var keptChildren []jsontext.Value
+		for idx, ct := range elTools {
+			fp := inheritedToolFingerprint(ct)
+			if fp != "" && seen[fp] {
+				continue
+			}
+			if fp != "" {
+				seen[fp] = true
+			}
+			if idx < len(origins) && origins[idx].childIndex >= 0 && origins[idx].childIndex < len(topEntries[0].rawChildren) {
+				keptChildren = append(keptChildren, topEntries[0].rawChildren[origins[idx].childIndex])
+			}
+		}
+		if len(keptChildren) == 0 {
+			continue
+		}
+		if len(keptChildren) == len(topEntries[0].rawChildren) {
+			out = append(out, el)
+			continue
+		}
+		if m, mErr := parseOrderedObject(el); mErr == nil {
+			if encArr, aErr := encodeRawArray(keptChildren); aErr == nil {
+				m = setRawMember(m, topEntries[0].childKey, encArr)
+				if rebuiltEl, rErr := encodeOrderedObject(m); rErr == nil {
+					out = append(out, rebuiltEl)
+					continue
+				}
+			}
+		}
+		out = append(out, el)
+	}
+	return out
+}
+
+// inheritedToolFingerprint returns a canonical identity key combining tool kind,
+// namespace, bare name, and normalized schema or grammar shape for deduplicating
+// replayed WebSocket additional_tools items against inherited session tools.
+func inheritedToolFingerprint(t ir.Tool) string {
+	switch t.Kind {
+	case ir.ToolClientSearch:
+		return "search"
+	case ir.ToolFunction:
+		if t.Name == "" {
+			return ""
+		}
+		return "fn\x00" + t.Namespace + "\x00" + t.Name + "\x00" +
+			fingerprintIRToolShape(ir.ToolFunction, t.Name, t.Description, t.InputSchema, t.Strict)
+	case ir.ToolCustom:
+		if t.Name == "" {
+			return ""
+		}
+		return "custom\x00" + t.Namespace + "\x00" + t.Name + "\x00" +
+			fingerprintIRToolShape(ir.ToolCustom, t.Name, t.Description, t.Format, nil)
+	case ir.ToolHosted:
+		if t.Hosted == nil {
+			return ""
+		}
+		return "hosted\x00" + string(bytes.TrimSpace(t.Hosted.Raw))
+	default:
+		return ""
+	}
 }
 
 // writeRebuiltInputOnScope writes rebuiltIn back to scope["input"] as either a

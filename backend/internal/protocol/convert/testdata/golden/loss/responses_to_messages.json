@@ -587,6 +587,208 @@
       "kind": "request"
     },
     {
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[1]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "hosted_web_search"
+        },
+        {
+          "kind": "output_format_approximated",
+          "path": "output.verbosity",
+          "detail": "verbosity"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[5].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[1]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[4].parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[5].parts[0].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "hosted_web_search"
+        },
+        {
+          "kind": "output_format_approximated",
+          "path": "output.verbosity",
+          "detail": "verbosity"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
       "kind": "request",
       "losses": [

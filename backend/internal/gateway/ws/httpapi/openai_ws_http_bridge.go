@@ -646,7 +646,10 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	}
 	functionToolUpstream := (provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeAPIKey) || provider.Record.Platform == capability.PlatformGrok
 	if functionToolUpstream {
-		if provider.Record.Platform == capability.PlatformGrok {
+		// Legacy bridge adaptation expects pre-lifted additional_tools on Grok; IR
+		// adaptation lifts additional_tools after checking whether top-level tools[]
+		// was omitted so replayed warmup carriers cannot shadow inherited session tools.
+		if provider.Record.Platform == capability.PlatformGrok && !s.UseIRConversion {
 			body, err = gatewayprovider.GrokBodyCodec().SanitizeGrokResponsesInput(body)
 			if err != nil {
 				return nil, fmt.Errorf("sanitize Grok WS HTTP bridge input: %w", err)
