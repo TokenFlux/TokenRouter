@@ -24,6 +24,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -31,6 +33,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -246,10 +250,23 @@ type labProviderKindSpec struct {
 
 // labClientSpec describes one inbound client protocol entry point in the T5 matrix.
 type labClientSpec struct {
-	slug         string              // short route prefix ("messages", "responses", "chat", "gemini")
-	protocol     protocol.ProtocolID // canonical client protocol identifier
-	defaultModel string              // client model appearing in wire fixtures
-	nativeKind   string              // provider kind serving native passthrough for this client
+	slug     string              // short route prefix ("messages", "responses", "chat", "gemini")
+	protocol protocol.ProtocolID // canonical client protocol identifier
+	// path overrides the default per-protocol gateway endpoint in
+	// sendLabClientRequest when non-empty, such as /antigravity/v1/messages.
+	path         string // optional explicit gateway HTTP path override
+	defaultModel string // client model appearing in wire fixtures
+	nativeKind   string // provider kind serving native passthrough for this client
+}
+
+// labMockServer pairs a local httptest.Server with its underlying
+// mockupstream.Handler and optional Antigravity v1internal envelope adapter.
+type labMockServer struct {
+	*httptest.Server                       // embedded local HTTP test server
+	mock             *mockupstream.Handler // inner strict protocol validator and scripted responder
+	// ag wraps mock inside the Antigravity v1internal envelope handler when
+	// non-nil; nil serves standard upstream requests directly from mock.
+	ag *protocolLabAntigravityUpstream // optional v1internal request/response envelope adapter
 }
 
 // labRouteCombo pairs one client protocol with one eligible upstream provider kind.
@@ -365,6 +382,58 @@ type stage3BaselineResolutionReport struct {
 // baseline reconciliation evaluates Laws Q3, S3, and S7 across all three pure
 // Gemini GenerateContent conversion routes.
 type stage3IRConverter struct{}
+
+// stage4AntigravitySummary aggregates cell counts and legacy-vs-IR defect
+// reconciliation outcomes across all six Stage 4 Antigravity route cells.
+type stage4AntigravitySummary struct {
+	TotalCells    int `json:"total_cells"`    // total T5 gateway cells evaluated
+	LegacyPassed  int `json:"legacy_passed"`  // cells passing under UseIRConversion=false
+	LegacySkipped int `json:"legacy_skipped"` // cells skipped due to absent scenario fixtures
+	LegacyFailed  int `json:"legacy_failed"`  // cells failing under UseIRConversion=false
+	IRPassed      int `json:"ir_passed"`      // cells passing under UseIRConversion=true
+	IRSkipped     int `json:"ir_skipped"`     // cells skipped under UseIRConversion=true
+	IRFailed      int `json:"ir_failed"`      // cells failing under UseIRConversion=true (must be 0)
+	Fixed         int `json:"fixed"`          // legacy fail cells resolved on Stage 4 IR paths
+	StillPresent  int `json:"still_present"`  // legacy fail cells remaining on Stage 4 IR paths (must be 0)
+	Regressed     int `json:"regressed"`      // legacy pass cells failing on Stage 4 IR paths (must be 0)
+}
+
+// stage4AntigravityRouteSummary records legacy-vs-IR cell counts for one
+// {source client protocol x target model family} Antigravity combination.
+type stage4AntigravityRouteSummary struct {
+	Route       string                   `json:"route"`        // stable route slug "<client>_via_antigravity_<family>"
+	Client      protocol.ProtocolID      `json:"client"`       // inbound client wire protocol
+	ModelFamily string                   `json:"model_family"` // "claude-*" or "gemini-*"
+	Model       string                   `json:"model"`        // representative upstream model name
+	Summary     stage4AntigravitySummary `json:"summary"`      // per-route cell and resolution counters
+}
+
+// stage4AntigravityDefect records one failing UseIRConversion=false Antigravity
+// T5 cell together with its verified legacy root cause and Stage 4 IR fix.
+type stage4AntigravityDefect struct {
+	Route        string              `json:"route"`         // route slug
+	Client       protocol.ProtocolID `json:"client"`        // inbound client wire protocol
+	ModelFamily  string              `json:"model_family"`  // "claude-*" or "gemini-*"
+	Scenario     string              `json:"scenario"`      // scenario slug
+	Law          string              `json:"law"`           // evaluated T5 law identifier
+	LegacyRules  []string            `json:"legacy_rules"`  // violated rule IDs on UseIRConversion=false
+	LegacyReason string              `json:"legacy_reason"` // verified single-line legacy root cause
+	Stage4Status string              `json:"stage4_status"` // "fixed" or "still_present"
+	// Stage4Rules records remaining rule IDs only when Stage4Status is
+	// "still_present" and omits the field when "fixed".
+	Stage4Rules []string `json:"stage4_rules,omitzero"` // remaining rules when stage4_status is "still_present"
+	Resolution  string   `json:"resolution"`            // verified single-line explanation of Stage 4 IR fix
+}
+
+// stage4AntigravityLegacyVsIRReport serializes into
+// testdata/golden/stage4_antigravity_legacy_vs_ir.json to audit all six
+// {source protocol x model family} Antigravity combinations without altering legacy_baseline.json.
+type stage4AntigravityLegacyVsIRReport struct {
+	Stage   int                             `json:"stage"`   // stage number (4)
+	Routes  []stage4AntigravityRouteSummary `json:"routes"`  // per-combination summaries across 6 cells
+	Overall stage4AntigravitySummary        `json:"overall"` // aggregate counters across all 6 combinations
+	Defects []stage4AntigravityDefect       `json:"defects"` // ordered item-by-item legacy defect resolutions
+}
 
 // TestProtocolLabRouterEndpointsAndCache exercises newProtocolLabRouter's
 // UseIRConversion wiring propagation, in-memory session and reasoning caches,
@@ -690,6 +759,83 @@ func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
 		require.True(t, hasLeakedForeignReplayToken(gemSpec, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"EqQBCgIIAxgB"}]}]}`)))
 		require.True(t, hasLeakedForeignReplayToken(gemSpec, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"gAAAAABn1234"}]}]}`)))
 		require.False(t, hasLeakedForeignReplayToken(gemSpec, []byte(`{"contents":[{"role":"model","parts":[{"thoughtSignature":"CpEBCgIIAxgB"}]}]}`)))
+	})
+
+	t.Run("Antigravity OAuth in-memory token cache, project backfill, and v1internal local redirect", func(t *testing.T) {
+		okSSE := "data: {\"responseId\":\"ag_smoke_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"antigravity-fixture-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":11,\"candidatesTokenCount\":4,\"totalTokenCount\":15}}\n\n"
+		mockH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script: testkit.Script{Name: "ag_smoke", Default: testkit.Reply{Raw: okSSE}},
+			Validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature", "antigravity-schema"},
+			},
+		})
+		agUp := newProtocolLabAntigravityUpstream(mockH)
+		upSrv := httptest.NewServer(agUp)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{{
+				ID:           101,
+				Name:         "ag-backfill-oauth",
+				Platform:     capability.PlatformAntigravity,
+				Type:         capability.ProviderTypeOAuth,
+				BaseURL:      upSrv.URL,
+				Models:       []string{"gemini-2.5-pro"},
+				ModelMapping: map[string]string{"gpt-5": "gemini-2.5-pro"},
+				Credentials: map[string]any{
+					"access_token": "lab-ag-fresh-token",
+					"project_id":   "",
+				},
+				Extra: map[string]any{
+					"lab_backfill_project_id": "lab-ag-backfilled-project",
+				},
+			}},
+			UseIRConversion: true,
+		})
+		require.NotNil(t, lab.antigravityTokens)
+		require.NotNil(t, lab.tokenCache)
+
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		status, _, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[1],
+			[]byte(`{"model":"gpt-5","stream":true,"input":"verify antigravity fixture"}`),
+		)
+		require.Equal(t, http.StatusOK, status, string(respBytes))
+		require.Contains(t, string(respBytes), "antigravity-fixture-ok")
+		agUp.AssertNoViolations(t)
+
+		envs := agUp.Envelopes()
+		require.Len(t, envs, 1)
+		require.Equal(t, "lab-ag-backfilled-project", envs[0].Project)
+		require.Equal(t, "gemini-2.5-pro", envs[0].Model)
+		require.Equal(t, "Bearer lab-ag-fresh-token", envs[0].Headers.Get("Authorization"))
+
+		// Request 1 cached the bearer token under the pre-repair row key (ag:provider:101)
+		// and persisted project_id into protocolLabProviderStore; Request 2 reads the
+		// persisted project_id and caches under ag:lab-ag-backfilled-project.
+		preRepairTok, err := lab.tokenCache.GetAccessToken(t.Context(), "ag:provider:101")
+		require.NoError(t, err)
+		require.Equal(t, "lab-ag-fresh-token", preRepairTok)
+
+		storedRec, err := fixtureRetryStore{lab.providers}.GetByID(t.Context(), 101)
+		require.NoError(t, err)
+		require.NotNil(t, storedRec)
+		require.Equal(t, "lab-ag-backfilled-project", storedRec.GetCredential("project_id"))
+
+		status2, _, respBytes2 := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[1],
+			[]byte(`{"model":"gpt-5","stream":true,"input":"second antigravity request"}`),
+		)
+		require.Equal(t, http.StatusOK, status2, string(respBytes2))
+		cachedTok, err := lab.tokenCache.GetAccessToken(t.Context(), provider.AntigravityTokenCacheKey(storedRec))
+		require.NoError(t, err)
+		require.Equal(t, "lab-ag-fresh-token", cachedTok)
 	})
 }
 
@@ -3135,7 +3281,7 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 		},
 		Validation: valOpts,
 	})
-	upSrv := httptest.NewServer(mockH)
+	upSrv := newLabMockServer(combo.provider, mockH)
 	defer upSrv.Close()
 
 	providerID := int64(101)
@@ -3150,7 +3296,7 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 	status, contentType, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
 
 	var streamRules []string
-	for _, v := range mockH.Violations() {
+	for _, v := range upSrv.Violations() {
 		for _, rv := range v.RuleViolations {
 			streamRules = appendUniqueLabRule(streamRules, rv.RuleID)
 		}
@@ -3160,7 +3306,7 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 	}
 
 	if scenario == "reasoning_carrier_native" && combo.client.protocol == combo.provider.upstreamProtocol {
-		for _, rec := range mockH.Requests() {
+		for _, rec := range upSrv.Requests() {
 			if hasUnstrippedCarrierInTokenPaths(combo.provider.upstreamProtocol, rec.Body) {
 				streamRules = appendUniqueLabRule(streamRules, ruleUnstrippedTRC1Carrier)
 			}
@@ -3273,9 +3419,9 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 		},
 		Validation: combo.provider.validation,
 	})
-	primarySrv := httptest.NewServer(primaryH)
+	primarySrv := newLabMockServer(combo.provider, primaryH)
 	defer primarySrv.Close()
-	fallbackSrv := httptest.NewServer(fallbackH)
+	fallbackSrv := newLabMockServer(combo.provider, fallbackH)
 	defer fallbackSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
@@ -3293,17 +3439,20 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 	status, contentType, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
 
 	var rules []string
-	for _, h := range []*mockupstream.Handler{primaryH, fallbackH} {
-		for _, v := range h.Violations() {
+	for _, s := range []*labMockServer{primarySrv, fallbackSrv} {
+		for _, v := range s.Violations() {
 			for _, rv := range v.RuleViolations {
 				rules = appendUniqueLabRule(rules, rv.RuleID)
 			}
+			for range v.CheckErrors {
+				rules = appendUniqueLabRule(rules, "mockupstream_check_error")
+			}
 		}
 	}
-	if len(primaryH.Requests()) == 0 {
+	if len(primarySrv.Requests()) == 0 {
 		rules = appendUniqueLabRule(rules, "primary_not_contacted")
 	}
-	if len(fallbackH.Requests()) != 1 {
+	if len(fallbackSrv.Requests()) != 1 {
 		rules = appendUniqueLabRule(rules, "fallback_not_selected")
 	}
 	if bytes.Contains(respBody, []byte(sentinel)) {
@@ -3374,9 +3523,9 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 		},
 		Validation: combo.provider.validation,
 	})
-	primarySrv := httptest.NewServer(primaryH)
+	primarySrv := newLabMockServer(combo.provider, primaryH)
 	defer primarySrv.Close()
-	fallbackSrv := httptest.NewServer(fallbackH)
+	fallbackSrv := newLabMockServer(combo.provider, fallbackH)
 	defer fallbackSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
@@ -3394,12 +3543,15 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 	status, contentType, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
 
 	var rules []string
-	for _, v := range primaryH.Violations() {
+	for _, v := range primarySrv.Violations() {
 		for _, rv := range v.RuleViolations {
 			rules = appendUniqueLabRule(rules, rv.RuleID)
 		}
+		for range v.CheckErrors {
+			rules = appendUniqueLabRule(rules, "mockupstream_check_error")
+		}
 	}
-	if len(fallbackH.Requests()) > 0 {
+	if len(fallbackSrv.Requests()) > 0 {
 		rules = appendUniqueLabRule(rules, ruleFallbackContactedAfterOutput)
 	}
 	if status != http.StatusOK || !strings.Contains(strings.ToLower(contentType), "text/event-stream") {
@@ -3471,7 +3623,7 @@ func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteC
 		},
 		Validation: combo.provider.validation,
 	})
-	upSrv := httptest.NewServer(mockH)
+	upSrv := newLabMockServer(combo.provider, mockH)
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
@@ -3485,9 +3637,12 @@ func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteC
 	status, _, respBody := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
 
 	var rules []string
-	for _, v := range mockH.Violations() {
+	for _, v := range upSrv.Violations() {
 		for _, rv := range v.RuleViolations {
 			rules = appendUniqueLabRule(rules, rv.RuleID)
+		}
+		for range v.CheckErrors {
+			rules = appendUniqueLabRule(rules, "mockupstream_check_error")
 		}
 	}
 	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
@@ -3580,9 +3735,9 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 		},
 		Validation: turn2ValOpts,
 	})
-	firstSrv := httptest.NewServer(firstH)
+	firstSrv := newLabMockServer(firstProvSpec, firstH)
 	defer firstSrv.Close()
-	secondSrv := httptest.NewServer(secondH)
+	secondSrv := newLabMockServer(secondProvSpec, secondH)
 	defer secondSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
@@ -3596,9 +3751,12 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 	status1, ct1, resp1 := sendLabClientRequest(t, gwSrv, combo.client, turn1Body)
 
 	var rules []string
-	for _, v := range firstH.Violations() {
+	for _, v := range firstSrv.Violations() {
 		for _, rv := range v.RuleViolations {
 			rules = appendUniqueLabRule(rules, "turn1_"+rv.RuleID)
+		}
+		for range v.CheckErrors {
+			rules = appendUniqueLabRule(rules, "turn1_mockupstream_check_error")
 		}
 	}
 	if status1 != http.StatusOK || !strings.Contains(strings.ToLower(ct1), "text/event-stream") {
@@ -3631,12 +3789,15 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 	turn2Body := prepareLabStreamRequestBody(combo.client.protocol, turn2Raw)
 	status2, ct2, resp2 := sendLabClientRequest(t, gwSrv, combo.client, turn2Body)
 
-	for _, v := range secondH.Violations() {
+	for _, v := range secondSrv.Violations() {
 		for _, rv := range v.RuleViolations {
 			rules = appendUniqueLabRule(rules, rv.RuleID)
 		}
+		for range v.CheckErrors {
+			rules = appendUniqueLabRule(rules, "mockupstream_check_error")
+		}
 	}
-	for _, rec := range secondH.Requests() {
+	for _, rec := range secondSrv.Requests() {
 		if hasUnstrippedCarrierInTokenPaths(secondProvSpec.upstreamProtocol, rec.Body) {
 			rules = appendUniqueLabRule(rules, ruleUnstrippedTRC1Carrier)
 		}
@@ -3645,7 +3806,7 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 		}
 	}
 	if status2 != http.StatusOK || !strings.Contains(strings.ToLower(ct2), "text/event-stream") {
-		if len(secondH.Violations()) == 0 {
+		if len(secondSrv.Violations()) == 0 {
 			rules = appendUniqueLabRule(rules, fmt.Sprintf("gateway_http_%d", status2))
 		}
 	} else {
@@ -3672,7 +3833,9 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 
 // makeLabProviderSpec builds a labProvider mapping canonical client fixture
 // model names onto prov.upstreamModel and binds explicit payg model protocol
-// overrides on OpenCode targets so models outside the embedded catalog route cleanly.
+// overrides on OpenCode targets so models outside the embedded catalog route
+// cleanly. Antigravity claude-sonnet-4-5 specs also whitelist the -thinking
+// suffix variant added before whitelist checks.
 func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProviderKindSpec) labProvider {
 	mapping := map[string]string{
 		"claude-sonnet-4-5":          prov.upstreamModel,
@@ -3696,12 +3859,18 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 			},
 		}
 	}
+	models := []string{prov.upstreamModel}
+	if prov.platform == capability.PlatformAntigravity && prov.upstreamModel == "claude-sonnet-4-5" {
+		// Include claude-sonnet-4-5-thinking alongside claude-sonnet-4-5 because
+		// FinalAntigravityModel appends -thinking before evaluating model_whitelist.
+		models = append(models, "claude-sonnet-4-5-thinking")
+	}
 	return labProvider{
 		ID:               id,
 		Platform:         prov.platform,
 		Type:             prov.providerType,
 		BaseURL:          baseURL,
-		Models:           []string{prov.upstreamModel},
+		Models:           models,
 		ModelMapping:     mapping,
 		EnabledProtocols: prov.enabledProtocols,
 		Priority:         priority,
@@ -3709,6 +3878,40 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 		Credentials:      creds,
 		Extra:            prov.extra,
 	}
+}
+
+// newLabMockServer starts an httptest.Server over mockH directly for standard
+// providers, or wraps mockH inside protocolLabAntigravityUpstream when prov
+// targets Antigravity so v1internal request and response envelopes are adapted.
+// Callers must close the returned server when the subtest completes.
+func newLabMockServer(prov labProviderKindSpec, mockH *mockupstream.Handler) *labMockServer {
+	if prov.platform == capability.PlatformAntigravity {
+		ag := newProtocolLabAntigravityUpstream(mockH)
+		return &labMockServer{
+			Server: httptest.NewServer(ag),
+			mock:   mockH,
+			ag:     ag,
+		}
+	}
+	return &labMockServer{
+		Server: httptest.NewServer(mockH),
+		mock:   mockH,
+	}
+}
+
+// Requests returns deep-cloned inner request snapshots captured by s.mock.
+func (s *labMockServer) Requests() []mockupstream.RecordedRequest {
+	return s.mock.Requests()
+}
+
+// Violations returns strict request violations recorded on s.mock. When s wraps
+// an Antigravity v1internal server, outer envelope validation errors from s.ag
+// are prepended ahead of inner Gemini rule violations.
+func (s *labMockServer) Violations() []mockupstream.ViolationEntry {
+	if s.ag != nil {
+		return s.ag.Violations()
+	}
+	return s.mock.Violations()
 }
 
 // validationOptionsForLabCombo builds strict request validation options for combo
@@ -3788,22 +3991,25 @@ func appendTopLevelJSONMember(obj []byte, memberJSON string) []byte {
 }
 
 // sendLabClientRequest dispatches a single HTTP POST to gwSrv using
-// clientSpec's public gateway route and protocol-appropriate API key header. It
-// returns the HTTP status code, Content-Type header, and complete response body.
+// clientSpec.path when non-empty or clientSpec's default public gateway route
+// and protocol-appropriate API key header. It returns the HTTP status code,
+// Content-Type header, and complete response body.
 func sendLabClientRequest(t *testing.T, gwSrv *httptest.Server, clientSpec labClientSpec, body []byte) (int, string, []byte) {
 	t.Helper()
-	var reqPath string
-	switch clientSpec.protocol {
-	case protocol.ProtocolAnthropicMessages:
-		reqPath = "/v1/messages"
-	case protocol.ProtocolOpenAIResponses:
-		reqPath = "/v1/responses"
-	case protocol.ProtocolOpenAIChatCompletions:
-		reqPath = "/v1/chat/completions"
-	case protocol.ProtocolGeminiGenerateContent:
-		reqPath = "/v1beta/models/" + clientSpec.defaultModel + ":streamGenerateContent?alt=sse"
-	default:
-		t.Fatalf("unsupported client protocol %q", clientSpec.protocol)
+	reqPath := clientSpec.path
+	if reqPath == "" {
+		switch clientSpec.protocol {
+		case protocol.ProtocolAnthropicMessages:
+			reqPath = "/v1/messages"
+		case protocol.ProtocolOpenAIResponses:
+			reqPath = "/v1/responses"
+		case protocol.ProtocolOpenAIChatCompletions:
+			reqPath = "/v1/chat/completions"
+		case protocol.ProtocolGeminiGenerateContent:
+			reqPath = "/v1beta/models/" + clientSpec.defaultModel + ":streamGenerateContent?alt=sse"
+		default:
+			t.Fatalf("unsupported client protocol %q", clientSpec.protocol)
+		}
 	}
 
 	client := gwSrv.Client()
@@ -7773,4 +7979,2223 @@ func sumStage3Summaries(parts ...stage3ResolutionSummary) stage3ResolutionSummar
 		total.ConversionRoutesRemaining += p.ConversionRoutesRemaining
 	}
 	return total
+}
+
+// antigravityLabProviderSpecs returns the Claude and Gemini Antigravity OAuth
+// provider archetypes used by Stage 4 T5 IR and legacy-vs-IR verification suites.
+// Keeping these archetypes local preserves protocolLabProviders' 16-route Stage 0 baseline.
+func antigravityLabProviderSpecs() []labProviderKindSpec {
+	return []labProviderKindSpec{
+		{
+			kind:             "antigravity_claude",
+			platform:         capability.PlatformAntigravity,
+			providerType:     capability.ProviderTypeOAuth,
+			upstreamProtocol: protocol.ProtocolGeminiGenerateContent,
+			upstreamModel:    "claude-sonnet-4-5",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"antigravity-schema"},
+			},
+			// AntigravityRetryLoop sleeps across unstructured 429/5xx retries; 401
+			// enters outer provider failover immediately without multi-second sleep.
+			failoverStatus: http.StatusUnauthorized,
+		},
+		{
+			kind:             "antigravity_gemini",
+			platform:         capability.PlatformAntigravity,
+			providerType:     capability.ProviderTypeOAuth,
+			upstreamProtocol: protocol.ProtocolGeminiGenerateContent,
+			upstreamModel:    "gemini-2.5-pro",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"gemini-signature", "antigravity-schema"},
+			},
+			// AntigravityRetryLoop sleeps across unstructured 429/5xx retries; 401
+			// enters outer provider failover immediately without multi-second sleep.
+			failoverStatus: http.StatusUnauthorized,
+		},
+	}
+}
+
+// antigravityDedicatedMessagesClient returns the inbound client descriptor for
+// the forced-platform /antigravity/v1/messages entry point.
+func antigravityDedicatedMessagesClient() labClientSpec {
+	return labClientSpec{
+		slug:         "antigravity_messages",
+		protocol:     protocol.ProtocolAnthropicMessages,
+		path:         "/antigravity/v1/messages",
+		defaultModel: "claude-sonnet-4-5",
+		nativeKind:   "anthropic",
+	}
+}
+
+// TestProtocolLabIRAntigravityUpstreamMatrix exercises Stage 4's merged
+// Antigravity v1internal conversion, response reading, and recovery pipeline
+// across Anthropic Messages (/v1/messages and /antigravity/v1/messages), OpenAI
+// Responses (/v1/responses), and OpenAI Chat Completions (/v1/chat/completions)
+// for both claude-* and gemini-* model families with UseIRConversion enabled.
+// It verifies all 33 canonical scenarios, usage parity, 5-second sparse
+// usageMetadata tail-frame merging, pre-byte and HTTP 200 SSE leading-frame
+// failover, post-output midstream disconnects, upstream timeouts, CommittedSSE
+// terminal errors, ApplyErrorPassthroughRule overrides, client 400 validation
+// without scheduler penalties, RecoverClaudeIR and RecoverGemini, CallMemory,
+// single-hop Cursor input-shaped Chat turns, live identity_patch_prompt updates,
+// and mixed-group native/converted carrier continuity and isolation.
+func TestProtocolLabIRAntigravityUpstreamMatrix(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	agSpecs := antigravityLabProviderSpecs()
+	agDedicatedClient := antigravityDedicatedMessagesClient()
+	allClients := []labClientSpec{
+		protocolLabClients[0],
+		agDedicatedClient,
+		protocolLabClients[1],
+		protocolLabClients[2],
+	}
+
+	t.Run("canonical_scenarios_and_dedicated_antigravity_entry", func(t *testing.T) {
+		for _, client := range allClients {
+			for _, prov := range agSpecs {
+				combo := labRouteCombo{
+					slug:     client.slug + "_via_" + prov.kind,
+					client:   client,
+					provider: prov,
+				}
+				t.Run(combo.slug, func(t *testing.T) {
+					for _, scenario := range protocolLabScenarios {
+						streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, true)
+						require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+							"IR Antigravity T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
+						require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+							"IR Antigravity T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
+					}
+
+					failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+					require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+						"IR Antigravity T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
+
+					disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo, true)
+					require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+						"IR Antigravity T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
+
+					errFmtEntry := runLabErrorFormatCell(t, corpus, combo, true)
+					require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+						"IR Antigravity T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
+
+					// Generic entry points also run two-turn mixed-group native switch laws;
+					// /antigravity/v1/messages enforces ForcePlatform=antigravity (tested below).
+					if client.path == "" {
+						fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false, true)
+						require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+							"IR Antigravity T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
+
+						toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true, true)
+						require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+							"IR Antigravity T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
+					}
+				})
+			}
+		}
+
+		t.Run("buffered_folding_and_forced_antigravity_platform_routing", func(t *testing.T) {
+			anthSpec := findLabProviderKind("anthropic")
+			anthMock := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "unused_anth", Default: testkit.Reply{Raw: "wire/anthropic_messages/stream/text_basic.sse"}},
+				Validation: anthSpec.validation,
+			})
+			anthSrv := httptest.NewServer(anthMock)
+			defer anthSrv.Close()
+
+			for _, prov := range agSpecs {
+				t.Run(prov.kind, func(t *testing.T) {
+					bufSSE := fmt.Sprintf("data: {\"response\":{\"responseId\":\"ag_buf_1\",\"modelVersion\":%q,\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"antigravity-buffered-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":24,\"cachedContentTokenCount\":6,\"candidatesTokenCount\":5,\"totalTokenCount\":29}}}\n\n", prov.upstreamModel+"-v2")
+					agMock := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "ag_buf", Default: testkit.Reply{Raw: bufSSE}},
+						Validation: prov.validation,
+					})
+					agSrv := newLabMockServer(prov, agMock)
+					defer agSrv.Close()
+
+					// Give native Anthropic higher priority (0) than Antigravity (1) to prove
+					// /antigravity/v1/messages enforces ForcePlatform=antigravity.
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{
+							makeLabProviderSpec(1, 0, anthSrv.URL, anthSpec),
+							makeLabProviderSpec(2, 1, agSrv.URL, prov),
+						},
+						UseIRConversion: true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					stDedicated, ctDedicated, respDedicated := sendLabClientRequest(
+						t,
+						gwSrv,
+						agDedicatedClient,
+						[]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"dedicated antigravity buffered"}]}`),
+					)
+					require.Equal(t, http.StatusOK, stDedicated, string(respDedicated))
+					require.Contains(t, strings.ToLower(ctDedicated), "application/json")
+					require.Contains(t, string(respDedicated), "antigravity-buffered-ok")
+					require.Empty(t, anthMock.Requests(), "/antigravity/v1/messages must bypass non-Antigravity providers")
+					require.Len(t, agSrv.Requests(), 1)
+					agSrv.ag.AssertNoViolations(t)
+
+					logs := lab.UsageLogs()
+					require.Len(t, logs, 1)
+					require.Equal(t, int64(2), logs[0].ProviderID)
+					require.Equal(t, 18, logs[0].InputTokens)
+					require.Equal(t, 6, logs[0].CacheReadTokens)
+					require.Equal(t, 5, logs[0].OutputTokens)
+					require.NotNil(t, logs[0].UpstreamResponseModel)
+					require.Equal(t, prov.upstreamModel+"-v2", *logs[0].UpstreamResponseModel)
+
+					// Also verify buffered folding on generic /v1/responses and /v1/chat/completions when Antigravity is primary.
+					lab.SetProviders(t, []labProvider{makeLabProviderSpec(2, 0, agSrv.URL, prov)})
+					for _, cli := range []labClientSpec{protocolLabClients[0], protocolLabClients[1], protocolLabClients[2]} {
+						lab.ResetUsageLogs()
+						var bBody []byte
+						switch cli.protocol {
+						case protocol.ProtocolAnthropicMessages:
+							bBody = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":false,"messages":[{"role":"user","content":"generic buffered"}]}`)
+						case protocol.ProtocolOpenAIResponses:
+							bBody = []byte(`{"model":"gpt-5","stream":false,"input":"generic buffered"}`)
+						case protocol.ProtocolOpenAIChatCompletions:
+							bBody = []byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"generic buffered"}]}`)
+						}
+						stB, ctB, respB := sendLabClientRequest(t, gwSrv, cli, bBody)
+						require.Equal(t, http.StatusOK, stB, cli.slug)
+						require.Contains(t, strings.ToLower(ctB), "application/json")
+						require.Contains(t, string(respB), "antigravity-buffered-ok")
+						require.Len(t, lab.UsageLogs(), 1)
+						require.Equal(t, 18, lab.UsageLogs()[0].InputTokens)
+						require.Equal(t, 6, lab.UsageLogs()[0].CacheReadTokens)
+						require.Equal(t, 5, lab.UsageLogs()[0].OutputTokens)
+					}
+				})
+			}
+		})
+	})
+
+	t.Run("sparse_usage_metadata_tail_window_within_5s", func(t *testing.T) {
+		runAntigravitySparseTailWindowSuite(t, allClients, agSpecs)
+	})
+
+	t.Run("pre_byte_and_http200_leading_frame_staging_failover", func(t *testing.T) {
+		runAntigravityFailoverSuite(t, allClients, agSpecs)
+	})
+
+	t.Run("post_output_disconnect_timeout_committed_sse_and_passthrough_rules", func(t *testing.T) {
+		runAntigravityTimeoutAndErrorPolicySuite(t, allClients, agSpecs)
+	})
+
+	t.Run("client_validation_400_without_provider_penalty", func(t *testing.T) {
+		runAntigravityClientValidationSuite(t, allClients, agSpecs)
+	})
+
+	t.Run("claude_ir_and_gemini_recovery_pipelines", func(t *testing.T) {
+		runAntigravityRecoveryPipelinesSuite(t, agSpecs)
+	})
+
+	t.Run("call_memory_cursor_input_chat_and_live_identity_patch", func(t *testing.T) {
+		runAntigravityCallMemoryCursorAndIdentitySuite(t, agSpecs)
+	})
+
+	t.Run("mixed_group_carrier_continuity_and_isolation", func(t *testing.T) {
+		runAntigravityMixedGroupContinuitySuite(t, corpus, agSpecs)
+	})
+}
+
+// runAntigravitySparseTailWindowSuite verifies that ReadConvertedStreaming
+// stops downstream keepalive heartbeats upon finishReason while continuing to
+// collect sparse usageMetadata tail frames within 5 seconds. Each client
+// protocol and model family must settle merged token buckets matching client SSE.
+func runAntigravitySparseTailWindowSuite(t *testing.T, clients []labClientSpec, agSpecs []labProviderKindSpec) {
+	t.Helper()
+	for _, prov := range agSpecs {
+		for _, client := range clients {
+			t.Run(client.slug+"_via_"+prov.kind, func(t *testing.T) {
+				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, rErr := io.ReadAll(r.Body)
+					require.NoError(t, rErr)
+					captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+					require.NoError(t, envErr)
+					require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, prov.validation))
+
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					flusher, ok := w.(http.Flusher)
+					require.True(t, ok)
+
+					_, _ = fmt.Fprintf(w, "data: {\"responseId\":\"ag_tail_1\",\"modelVersion\":%q,\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ag-sparse-tail-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":60,\"cachedContentTokenCount\":15,\"candidatesTokenCount\":0,\"totalTokenCount\":60}}}\n\n", prov.upstreamModel)
+					flusher.Flush()
+
+					// Delay the sparse usageMetadata tail frame inside ReadGeminiStream's 5s tail
+					// collection window after c.Complete() has stopped downstream keepalives.
+					time.Sleep(120 * time.Millisecond)
+					_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_tail_1\",\"response\":{\"usageMetadata\":{\"candidatesTokenCount\":18,\"thoughtsTokenCount\":7,\"totalTokenCount\":85}}}\n\n")
+					flusher.Flush()
+				}))
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:         []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, prov)},
+					KeepaliveInterval: 40 * time.Millisecond,
+					UseIRConversion:   true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				var reqPayload []byte
+				switch client.protocol {
+				case protocol.ProtocolAnthropicMessages:
+					reqPayload = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"tail usage"}]}`)
+				case protocol.ProtocolOpenAIResponses:
+					reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"tail usage"}`)
+				case protocol.ProtocolOpenAIChatCompletions:
+					reqPayload = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"tail usage"}]}`)
+				}
+
+				status, ct, respBytes := sendLabClientRequest(t, gwSrv, client, reqPayload)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, strings.ToLower(ct), "text/event-stream")
+				require.Contains(t, string(respBytes), "ag-sparse-tail-ok")
+
+				frames, fErr := readAllSSEFrames(respBytes)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(client.protocol, frames, testkit.GrammarOptions{}),
+					"client stream frames: %s", string(respBytes))
+
+				logs := lab.UsageLogs()
+				require.Len(t, logs, 1)
+				require.Equal(t, 45, logs[0].InputTokens)
+				require.Equal(t, 15, logs[0].CacheReadTokens)
+				require.Equal(t, 25, logs[0].OutputTokens)
+				require.Empty(t, compareClientAndSettledUsage(client.protocol, frames, logs))
+			})
+		}
+	}
+}
+
+// runAntigravityFailoverSuite exercises Antigravity structured 429 RetryInfo
+// model-limit switching, Google project configuration 400 failover, and HTTP 200
+// SSE leading non-semantic frame staging failover. Primary non-semantic bytes
+// must remain hidden from clients while UsageLog attributes Provider 2.
+func runAntigravityFailoverSuite(t *testing.T, clients []labClientSpec, agSpecs []labProviderKindSpec) {
+	t.Helper()
+	secondarySSE := "data: {\"responseId\":\"ag_stage_p2\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"antigravity-fallback-p2-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":5,\"totalTokenCount\":21}}\n\n"
+
+	t.Run("http200_sse_leading_frame_staging_failover", func(t *testing.T) {
+		primarySSE := "data: {\"response\":{\"responseId\":\"ag_stage_p1\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[]}}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":0,\"totalTokenCount\":12}}}\n\n" +
+			"data: {\"error\":{\"code\":503,\"message\":\"Model capacity exhausted\",\"status\":\"UNAVAILABLE\"}}\n\n"
+
+		for _, provSpec := range agSpecs {
+			for _, client := range clients {
+				t.Run(client.slug+"_via_"+provSpec.kind, func(t *testing.T) {
+					p1Mock := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "ag_p1_sse_fail", Default: testkit.Reply{Raw: primarySSE}},
+						Validation: provSpec.validation,
+					})
+					p2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "ag_p2_sse_ok", Default: testkit.Reply{Raw: secondarySSE}},
+						Validation: provSpec.validation,
+					})
+					p1Srv := newLabMockServer(provSpec, p1Mock)
+					defer p1Srv.Close()
+					p2Srv := newLabMockServer(provSpec, p2Mock)
+					defer p2Srv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{
+							makeLabProviderSpec(1, 0, p1Srv.URL, provSpec),
+							makeLabProviderSpec(2, 1, p2Srv.URL, provSpec),
+						},
+						MaxProviderSwitches: 2,
+						UseIRConversion:     true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					var reqPayload []byte
+					switch client.protocol {
+					case protocol.ProtocolAnthropicMessages:
+						reqPayload = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"ping"}]}`)
+					case protocol.ProtocolOpenAIResponses:
+						reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"ping"}`)
+					case protocol.ProtocolOpenAIChatCompletions:
+						reqPayload = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"ping"}]}`)
+					}
+
+					status, ct, respBytes := sendLabClientRequest(t, gwSrv, client, reqPayload)
+					require.Equal(t, http.StatusOK, status)
+					require.Contains(t, strings.ToLower(ct), "text/event-stream")
+					require.Contains(t, string(respBytes), "antigravity-fallback-p2-ok")
+					require.NotContains(t, string(respBytes), "ag_stage_p1")
+					require.Len(t, p1Srv.Requests(), 1)
+					require.Len(t, p2Srv.Requests(), 1)
+
+					frames, err := readAllSSEFrames(respBytes)
+					require.NoError(t, err)
+					require.Empty(t, testkit.ValidateStreamGrammar(client.protocol, frames, testkit.GrammarOptions{}))
+					logs := lab.UsageLogs()
+					require.Len(t, logs, 1)
+					require.Equal(t, int64(2), logs[0].ProviderID)
+				})
+			}
+		}
+	})
+
+	t.Run("structured_429_model_limit_and_project_config_400_failover", func(t *testing.T) {
+		for _, provSpec := range agSpecs {
+			for _, errCase := range []struct {
+				name   string // failover trigger label
+				status int    // upstream HTTP error status
+				body   string // upstream Google RPC error payload
+			}{
+				{
+					name:   "smart_retry_429_long_model_limit",
+					status: http.StatusTooManyRequests,
+					body:   fmt.Sprintf(`{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"model":%q}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s"}]}}`, provSpec.upstreamModel),
+				},
+				{
+					name:   "google_project_config_400",
+					status: http.StatusBadRequest,
+					body:   `{"error":{"code":400,"message":"Invalid project resource name projects/bad-proj","status":"INVALID_ARGUMENT"}}`,
+				},
+			} {
+				t.Run(provSpec.kind+"_"+errCase.name, func(t *testing.T) {
+					p1Mock := mockupstream.NewWithConfig(mockupstream.Config{
+						Script: testkit.Script{
+							Name: "ag_p1_" + errCase.name,
+							Turns: []testkit.Turn{{
+								Fault: &testkit.Fault{Status: errCase.status, ErrorBody: errCase.body},
+							}},
+						},
+						Validation: provSpec.validation,
+					})
+					p2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "ag_p2_ok", Default: testkit.Reply{Raw: secondarySSE}},
+						Validation: provSpec.validation,
+					})
+					p1Srv := newLabMockServer(provSpec, p1Mock)
+					defer p1Srv.Close()
+					p2Srv := newLabMockServer(provSpec, p2Mock)
+					defer p2Srv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{
+							makeLabProviderSpec(1, 0, p1Srv.URL, provSpec),
+							makeLabProviderSpec(2, 1, p2Srv.URL, provSpec),
+						},
+						MaxProviderSwitches: 2,
+						UseIRConversion:     true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					status, _, respBytes := sendLabClientRequest(
+						t,
+						gwSrv,
+						protocolLabClients[1],
+						[]byte(`{"model":"gpt-5","stream":true,"input":"switch provider"}`),
+					)
+					require.Equal(t, http.StatusOK, status, string(respBytes))
+					require.Contains(t, string(respBytes), "antigravity-fallback-p2-ok")
+					require.NotEmpty(t, p1Srv.Requests())
+					require.Len(t, p2Srv.Requests(), 1)
+					require.Len(t, lab.UsageLogs(), 1)
+					require.Equal(t, int64(2), lab.UsageLogs()[0].ProviderID)
+				})
+			}
+		}
+	})
+}
+
+// runAntigravityTimeoutAndErrorPolicySuite verifies upstream header and stream
+// idle DeadlineExceeded timeouts, CommittedSSE untimed terminal SSE errors, and
+// ApplyErrorPassthroughRule status and message overrides across Antigravity
+// routes. Mid-stream idle timeouts must close open blocks without contacting
+// secondary providers.
+func runAntigravityTimeoutAndErrorPolicySuite(t *testing.T, clients []labClientSpec, agSpecs []labProviderKindSpec) {
+	t.Helper()
+
+	t.Run("header_timeout_after_keepalive_commits_sse_writes_terminal_error", func(t *testing.T) {
+		slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Hold response headers past the 25ms keepalive ping and 90ms HeaderTimeout
+			// so the downstream SSE stream is already committed when timeout fires.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}))
+		defer slowSrv.Close()
+
+		for _, client := range clients {
+			t.Run(client.slug, func(t *testing.T) {
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:           []labProvider{makeLabProviderSpec(101, 0, slowSrv.URL, agSpecs[0])},
+					MaxProviderSwitches: 1,
+					KeepaliveInterval:   25 * time.Millisecond,
+					HeaderTimeout:       90 * time.Millisecond,
+					StallTimeout:        time.Second,
+					UseIRConversion:     true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				var reqPayload []byte
+				switch client.protocol {
+				case protocol.ProtocolAnthropicMessages:
+					reqPayload = []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"timeout after ping"}]}`)
+				case protocol.ProtocolOpenAIResponses:
+					reqPayload = []byte(`{"model":"gpt-5","stream":true,"input":"timeout after ping"}`)
+				case protocol.ProtocolOpenAIChatCompletions:
+					reqPayload = []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"timeout after ping"}]}`)
+				}
+
+				status, ct, respBytes := sendLabClientRequest(t, gwSrv, client, reqPayload)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, strings.ToLower(ct), "text/event-stream")
+				frames, err := readAllSSEFrames(respBytes)
+				require.NoError(t, err)
+				require.True(t, hasLabAbnormalTerminalErrorFrame(client.protocol, frames),
+					"expected terminal SSE error frame after CommittedSSE timeout, got: %s", string(respBytes))
+			})
+		}
+	})
+
+	t.Run("midstream_idle_deadline_exceeded_closes_blocks_and_settles_partial_usage", func(t *testing.T) {
+		for _, provSpec := range agSpecs {
+			t.Run(provSpec.kind, func(t *testing.T) {
+				stallSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					flusher, ok := w.(http.Flusher)
+					require.True(t, ok)
+
+					_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_idle_1\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial-before-idle-timeout\"}]}}],\"usageMetadata\":{\"promptTokenCount\":34,\"cachedContentTokenCount\":4,\"candidatesTokenCount\":5,\"totalTokenCount\":39}}}\n\n")
+					flusher.Flush()
+
+					// Hold the stream open past the 1s Google stream idle budget.
+					select {
+					case <-r.Context().Done():
+					case <-time.After(1300 * time.Millisecond):
+					}
+				}))
+				defer stallSrv.Close()
+
+				unusedMock := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "unused_p2", Default: testkit.Reply{Raw: "wire/gemini_generate_content/stream/text_basic.sse"}},
+					Validation: provSpec.validation,
+				})
+				unusedSrv := newLabMockServer(provSpec, unusedMock)
+				defer unusedSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers: []labProvider{
+						makeLabProviderSpec(1, 0, stallSrv.URL, provSpec),
+						makeLabProviderSpec(2, 1, unusedSrv.URL, provSpec),
+					},
+					MaxProviderSwitches: 2,
+					StallTimeout:        time.Second,
+					UseIRConversion:     true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				status, ct, respBytes := sendLabClientRequest(
+					t,
+					gwSrv,
+					protocolLabClients[1],
+					[]byte(`{"model":"gpt-5","stream":true,"input":"stall midstream"}`),
+				)
+				require.Equal(t, http.StatusOK, status)
+				require.Contains(t, strings.ToLower(ct), "text/event-stream")
+				require.Contains(t, string(respBytes), "partial-before-idle-timeout")
+				require.Empty(t, unusedSrv.Requests(), "secondary provider must not be contacted after partial output")
+
+				frames, fErr := readAllSSEFrames(respBytes)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, frames, testkit.GrammarOptions{AllowAbnormal: true}),
+					"stream frames: %s", string(respBytes))
+				require.True(t, hasLabAbnormalTerminalErrorFrame(protocol.ProtocolOpenAIResponses, frames))
+
+				logs := lab.UsageLogs()
+				require.Len(t, logs, 1)
+				require.Equal(t, 30, logs[0].InputTokens)
+				require.Equal(t, 4, logs[0].CacheReadTokens)
+				require.Equal(t, 5, logs[0].OutputTokens)
+			})
+		}
+	})
+
+	t.Run("error_passthrough_rule_uncommitted_json_and_committed_sse", func(t *testing.T) {
+		mappedCode := http.StatusTooManyRequests
+		mappedMsg := "Mapped by administrator Antigravity passthrough rule"
+		rule := &errorpolicy.ErrorPassthroughRule{
+			ID:             44,
+			Name:           "antigravity-quota-gate",
+			Enabled:        true,
+			Platforms:      []string{capability.PlatformAntigravity},
+			MatchMode:      errorpolicy.MatchModeAll,
+			ErrorCodes:     []int{http.StatusBadRequest},
+			Keywords:       []string{"vendor_specific_quota_gate"},
+			ResponseCode:   &mappedCode,
+			CustomMessage:  &mappedMsg,
+			SkipMonitoring: true,
+		}
+
+		t.Run("uncommitted_http_error", func(t *testing.T) {
+			errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":400,"message":"vendor_specific_quota_gate: account blocked","status":"INVALID_ARGUMENT"}}`)
+			}))
+			defer errSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, errSrv.URL, agSpecs[0])},
+				ErrorRules:      []*errorpolicy.ErrorPassthroughRule{rule},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			for _, client := range []labClientSpec{protocolLabClients[0], antigravityDedicatedMessagesClient()} {
+				body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"stream":false,"messages":[{"role":"user","content":"gate"}]}`)
+				st, _, respBytes := sendLabClientRequest(t, gwSrv, client, body)
+				require.Equal(t, http.StatusTooManyRequests, st, "%s: %s", client.slug, string(respBytes))
+				require.True(t, hasClientErrorEnvelope(client.protocol, respBytes), "%s: %s", client.slug, string(respBytes))
+				require.Contains(t, string(respBytes), mappedMsg, client.slug)
+			}
+			for _, client := range []labClientSpec{protocolLabClients[1], protocolLabClients[2]} {
+				var body []byte
+				if client.protocol == protocol.ProtocolOpenAIResponses {
+					body = []byte(`{"model":"gpt-5","stream":false,"input":"gate"}`)
+				} else {
+					body = []byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"gate"}]}`)
+				}
+				st, _, respBytes := sendLabClientRequest(t, gwSrv, client, body)
+				require.Equal(t, http.StatusBadRequest, st, "%s: %s", client.slug, string(respBytes))
+				require.True(t, hasClientErrorEnvelope(client.protocol, respBytes), "%s: %s", client.slug, string(respBytes))
+				require.Contains(t, string(respBytes), "Upstream request failed", client.slug)
+			}
+		})
+
+		t.Run("committed_sse_after_keepalive_heartbeat", func(t *testing.T) {
+			delayedErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(75 * time.Millisecond):
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":400,"message":"vendor_specific_quota_gate: delayed block","status":"INVALID_ARGUMENT"}}`)
+			}))
+			defer delayedErrSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:         []labProvider{makeLabProviderSpec(101, 0, delayedErrSrv.URL, agSpecs[0])},
+				KeepaliveInterval: 20 * time.Millisecond,
+				ErrorRules:        []*errorpolicy.ErrorPassthroughRule{rule},
+				UseIRConversion:   true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			for _, client := range []labClientSpec{protocolLabClients[0], antigravityDedicatedMessagesClient()} {
+				st, ct, respBytes := sendLabClientRequest(
+					t,
+					gwSrv,
+					client,
+					[]byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"stream":true,"messages":[{"role":"user","content":"delayed gate"}]}`),
+				)
+				require.Equal(t, http.StatusOK, st, client.slug)
+				require.Contains(t, strings.ToLower(ct), "text/event-stream")
+				require.Contains(t, string(respBytes), mappedMsg, client.slug)
+				frames, err := readAllSSEFrames(respBytes)
+				require.NoError(t, err)
+				require.True(t, hasLabAbnormalTerminalErrorFrame(client.protocol, frames), string(respBytes))
+			}
+		})
+	})
+}
+
+// runAntigravityClientValidationSuite verifies that client-side HTTP 400
+// rejections (including "ultra" effort, explicit disabled thinking on
+// non-toggle claude-* and gemini-* models, zero budget_tokens, malformed JSON,
+// and missing model) format in the client protocol envelope. Rejected inputs
+// must never contact the upstream server or penalize provider scheduler health.
+func runAntigravityClientValidationSuite(t *testing.T, clients []labClientSpec, agSpecs []labProviderKindSpec) {
+	t.Helper()
+	okSSE := "data: {\"responseId\":\"ag_after_400\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"antigravity-still-healthy\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":3,\"totalTokenCount\":12}}\n\n"
+
+	for _, provSpec := range agSpecs {
+		t.Run(provSpec.kind, func(t *testing.T) {
+			mockH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "ag_health_guard", Default: testkit.Reply{Raw: okSSE}},
+				Validation: provSpec.validation,
+			})
+			upSrv := newLabMockServer(provSpec, mockH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			badPayloads := []struct {
+				name    string        // rejection case label
+				client  labClientSpec // inbound client protocol descriptor
+				body    []byte        // invalid client request payload
+				wantMsg string        // expected substring inside HTTP 400 error body
+			}{
+				{
+					name:   "messages_ultra_effort",
+					client: clients[0],
+					body:   []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`),
+				},
+				{
+					name:   "dedicated_messages_ultra_effort",
+					client: clients[1],
+					body:   []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`),
+				},
+				{
+					name:   "responses_ultra_effort",
+					client: clients[2],
+					body:   []byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"ultra"},"input":"hi"}`),
+				},
+				{
+					name:   "chat_ultra_effort",
+					client: clients[3],
+					body:   []byte(`{"model":"gpt-4o","stream":false,"reasoning_effort":"ultra","messages":[{"role":"user","content":"hi"}]}`),
+				},
+				{
+					name:    "messages_disabled_thinking_on_non_toggle_model",
+					client:  clients[0],
+					body:    []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`),
+					wantMsg: "selected model does not support disabling thinking",
+				},
+				{
+					name:    "dedicated_messages_disabled_thinking_on_non_toggle_model",
+					client:  clients[1],
+					body:    []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":false,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`),
+					wantMsg: "selected model does not support disabling thinking",
+				},
+				{
+					name:    "messages_zero_budget_enabled_thinking",
+					client:  clients[0],
+					body:    []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":false,"thinking":{"type":"enabled","budget_tokens":0},"messages":[{"role":"user","content":"hi"}]}`),
+					wantMsg: "enabled mode requires positive budget_tokens",
+				},
+				{
+					name:    "responses_effort_none_on_non_toggle_model",
+					client:  clients[2],
+					body:    []byte(`{"model":"gpt-5","stream":false,"reasoning":{"effort":"none"},"input":"hi"}`),
+					wantMsg: "selected model does not support disabling thinking",
+				},
+				{
+					name:    "chat_effort_none_on_non_toggle_model",
+					client:  clients[3],
+					body:    []byte(`{"model":"gpt-4o","stream":false,"reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`),
+					wantMsg: "selected model does not support disabling thinking",
+				},
+				{
+					name:   "responses_missing_model",
+					client: clients[2],
+					body:   []byte(`{"stream":false,"input":"hi"}`),
+				},
+				{
+					name:   "chat_malformed_json",
+					client: clients[3],
+					body:   []byte(`{"model":"gpt-4o","messages":[`),
+				},
+			}
+
+			for _, bp := range badPayloads {
+				st, _, errBytes := sendLabClientRequest(t, gwSrv, bp.client, bp.body)
+				require.Equal(t, http.StatusBadRequest, st, "%s: %s", bp.name, string(errBytes))
+				require.True(t, hasClientErrorEnvelope(bp.client.protocol, errBytes), "%s: %s", bp.name, string(errBytes))
+				if bp.wantMsg != "" {
+					require.Contains(t, string(errBytes), bp.wantMsg, bp.name)
+				}
+			}
+			require.Empty(t, upSrv.Requests(), "upstream must not be contacted on local 400 validation failure")
+			require.Empty(t, lab.UsageLogs())
+
+			// Confirm Provider 101 has zero error/cooldown penalty and immediately serves a valid request.
+			rec, err := fixtureRetryStore{lab.providers}.GetByID(t.Context(), 101)
+			require.NoError(t, err)
+			require.Nil(t, rec.TempUnschedulableUntil)
+			require.Nil(t, rec.RateLimitResetAt)
+			require.True(t, rec.Schedulable)
+
+			stOK, _, okBytes := sendLabClientRequest(
+				t,
+				gwSrv,
+				clients[2],
+				[]byte(`{"model":"gpt-5","stream":true,"input":"healthy check"}`),
+			)
+			require.Equal(t, http.StatusOK, stOK, string(okBytes))
+			require.Contains(t, string(okBytes), "antigravity-still-healthy")
+			require.Len(t, upSrv.Requests(), 1)
+			require.Len(t, lab.UsageLogs(), 1)
+		})
+	}
+
+	t.Run("toggle_capable_gemini_2_5_flash_accepts_disabled_thinking", func(t *testing.T) {
+		flashSpec := agSpecs[1]
+		flashSpec.upstreamModel = "gemini-2.5-flash"
+		mockH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "ag_flash_toggle", Default: testkit.Reply{Raw: okSSE}},
+			Validation: flashSpec.validation,
+		})
+		upSrv := newLabMockServer(flashSpec, mockH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, flashSpec)},
+			UseIRConversion: true,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		st, _, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			protocolLabClients[1],
+			[]byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"none"},"input":"flash toggle disabled"}`),
+		)
+		require.Equal(t, http.StatusOK, st, string(respBytes))
+		require.Contains(t, string(respBytes), "antigravity-still-healthy")
+		require.Len(t, upSrv.Requests(), 1)
+		sent := upSrv.Requests()[0].Body
+		require.False(t, gjson.GetBytes(sent, "generationConfig.thinkingConfig.includeThoughts").Bool())
+		require.Equal(t, int64(0), gjson.GetBytes(sent, "generationConfig.thinkingConfig.thinkingBudget").Int())
+	})
+}
+
+// runAntigravityRecoveryPipelinesSuite exercises RecoverClaudeIR (thinking-only,
+// thinking+tools, and non-adaptive budget rectification) and RecoverGemini
+// (same-model signature cleanup, 404 fallback model switch with two-turn
+// CallMemory persistence, and cross-family 404 fallback carrier sealing). All
+// recovery retries run end to end through the assembled gateway router.
+func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKindSpec) {
+	t.Helper()
+
+	t.Run("claude_ir_thinking_only_thinking_plus_tools_and_budget_rectification", func(t *testing.T) {
+		staleClaudeCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAntigravityClaude,
+			Data:   "stale_claude_sig_turn1",
+			Text:   "prior claude reasoning",
+		})
+		require.NoError(t, err)
+
+		reqWithCustomTool := []byte(fmt.Sprintf(`{
+			"model":"claude-opus-4-6-thinking",
+			"stream":false,
+			"reasoning":{"effort":"high"},
+			"tools":[{"type":"custom","name":"apply_patch","description":"Apply unified patch"}],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix handler"}]},
+				{"type":"reasoning","id":"rs_cl_1","summary":[],"encrypted_content":%q},
+				{"type":"custom_tool_call","call_id":"call_cl_1","name":"apply_patch","input":"*** Begin Patch"},
+				{"type":"custom_tool_call_output","call_id":"call_cl_1","output":"patched"}
+			]
+		}`, staleClaudeCarrier))
+
+		recoveredClaudeSSE := "data: {\"responseId\":\"ag_cl_rec\",\"modelVersion\":\"claude-opus-4-6-thinking\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"fresh opus thought\",\"thought\":true,\"thoughtSignature\":\"sig_opus_fresh\"},{\"functionCall\":{\"id\":\"call_cl_2\",\"name\":\"apply_patch\",\"args\":{\"input\":\"*** End Patch\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":30,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":4,\"totalTokenCount\":41}}}\n\n"
+
+		t.Run("stage1_thinking_only_preserves_custom_tool_map_and_seals_carrier", func(t *testing.T) {
+			var mu sync.Mutex
+			var attempts [][]byte
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+				require.NoError(t, envErr)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, agSpecs[0].validation))
+
+				mu.Lock()
+				idx := len(attempts)
+				attempts = append(attempts, captured.InnerBody)
+				mu.Unlock()
+
+				if idx == 0 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"error":{"code":400,"message":"Invalid signature in thinking block","status":"INVALID_ARGUMENT"}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, recoveredClaudeSSE)
+			}))
+			defer upSrv.Close()
+
+			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[0])
+			prov.Models = append(prov.Models, "claude-opus-4-6-thinking")
+			prov.ModelMapping["claude-opus-4-6-thinking"] = "claude-opus-4-6-thinking"
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{prov},
+				Settings:        map[string]string{gateway.SettingKeyIdentityPatchPrompt: "Operator recovery identity."},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			st, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], reqWithCustomTool)
+			require.Equal(t, http.StatusOK, st, string(respBytes))
+			require.Contains(t, string(respBytes), `"type":"custom_tool_call"`)
+			require.Contains(t, string(respBytes), `"input":"*** End Patch"`)
+			require.Contains(t, string(respBytes), "trc1:antigravity_claude:")
+
+			mu.Lock()
+			gotAttempts := slices.Clone(attempts)
+			mu.Unlock()
+			require.Len(t, gotAttempts, 2)
+			// Attempt 1 carried unpacked thought + functionCall + thinkingConfig; Stage 1 retry downgraded thought to plain text, cleared thinkingConfig, and kept functionCall at parts[1].
+			require.True(t, gjson.GetBytes(gotAttempts[0], "contents.1.parts.0.thought").Bool())
+			require.Equal(t, "Operator recovery identity.", gjson.GetBytes(gotAttempts[1], "systemInstruction.parts.0.text").String())
+			require.False(t, gjson.GetBytes(gotAttempts[1], "generationConfig.thinkingConfig").Exists())
+			require.Equal(t, "prior claude reasoning", gjson.GetBytes(gotAttempts[1], "contents.1.parts.0.text").String())
+			require.False(t, gjson.GetBytes(gotAttempts[1], "contents.1.parts.0.thought").Bool())
+			require.Equal(t, "apply_patch", gjson.GetBytes(gotAttempts[1], "contents.1.parts.1.functionCall.name").String())
+			require.Len(t, lab.UsageLogs(), 1)
+		})
+
+		t.Run("stage2_thinking_plus_tools_degrades_historical_tools_to_text", func(t *testing.T) {
+			var mu sync.Mutex
+			var attempts [][]byte
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+				require.NoError(t, envErr)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, agSpecs[0].validation))
+
+				mu.Lock()
+				idx := len(attempts)
+				attempts = append(attempts, captured.InnerBody)
+				mu.Unlock()
+
+				switch idx {
+				case 0:
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"error":{"code":400,"message":"Invalid signature in thinking block","status":"INVALID_ARGUMENT"}}`)
+				case 1:
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"error":{"code":400,"message":"Expected thinking block before tool_use signature check","status":"INVALID_ARGUMENT"}}`)
+				default:
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, recoveredClaudeSSE)
+				}
+			}))
+			defer upSrv.Close()
+
+			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[0])
+			prov.Models = append(prov.Models, "claude-opus-4-6-thinking")
+			prov.ModelMapping["claude-opus-4-6-thinking"] = "claude-opus-4-6-thinking"
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{prov},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			st, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], reqWithCustomTool)
+			require.Equal(t, http.StatusOK, st, string(respBytes))
+			require.Contains(t, string(respBytes), `"type":"custom_tool_call"`)
+
+			mu.Lock()
+			gotAttempts := slices.Clone(attempts)
+			mu.Unlock()
+			require.Len(t, gotAttempts, 3)
+			// Attempt 2 kept functionCall at parts[1]; Attempt 3 degraded historical functionCall/functionResponse into plain text markers while retaining declared tools.
+			require.Equal(t, "apply_patch", gjson.GetBytes(gotAttempts[1], "contents.1.parts.1.functionCall.name").String())
+			for _, p := range gjson.GetBytes(gotAttempts[2], "contents.1.parts").Array() {
+				require.False(t, p.Get("functionCall").Exists())
+			}
+			require.NotEmpty(t, gjson.GetBytes(gotAttempts[2], "contents.1.parts.0.text").String())
+			require.Equal(t, "apply_patch", gjson.GetBytes(gotAttempts[2], "tools.0.functionDeclarations.0.name").String())
+		})
+
+		t.Run("budget_constraint_400_rectifies_non_adaptive_budget", func(t *testing.T) {
+			var mu sync.Mutex
+			var attempts [][]byte
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+				require.NoError(t, envErr)
+
+				mu.Lock()
+				idx := len(attempts)
+				attempts = append(attempts, captured.InnerBody)
+				mu.Unlock()
+
+				if idx == 0 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"error":{"code":400,"message":"thinking.budget_tokens: Input should be greater than or equal to 1024","status":"INVALID_ARGUMENT"}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_bud_ok\",\"modelVersion\":\"claude-sonnet-4-5-thinking\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"budget-rectified-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":4,\"totalTokenCount\":18}}}\n\n")
+			}))
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[0])},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			budgetReq := []byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"stream":true,"thinking":{"type":"enabled","budget_tokens":2048},"messages":[{"role":"user","content":"rectify budget"}]}`)
+			st, _, respBytes := sendLabClientRequest(t, gwSrv, antigravityDedicatedMessagesClient(), budgetReq)
+			require.Equal(t, http.StatusOK, st, string(respBytes))
+			require.Contains(t, string(respBytes), "budget-rectified-ok")
+
+			mu.Lock()
+			gotAttempts := slices.Clone(attempts)
+			mu.Unlock()
+			require.Len(t, gotAttempts, 2)
+			require.Equal(t, int64(2048), gjson.GetBytes(gotAttempts[0], "generationConfig.thinkingConfig.thinkingBudget").Int())
+			require.Equal(t, int64(32000), gjson.GetBytes(gotAttempts[1], "generationConfig.thinkingConfig.thinkingBudget").Int())
+			require.Equal(t, int64(64000), gjson.GetBytes(gotAttempts[1], "generationConfig.maxOutputTokens").Int())
+		})
+	})
+
+	t.Run("gemini_signature_cleanup_404_fallback_call_memory_and_cross_family_sealing", func(t *testing.T) {
+		t.Run("same_model_signature_400_replaces_thought_signatures_and_retains_exchange", func(t *testing.T) {
+			gemCarrier, err := ir.FormatCarrier(ir.Carrier{
+				Scheme: ir.SchemeGemini,
+				Data:   "stale_gem_sig_turn1",
+			})
+			require.NoError(t, err)
+
+			var mu sync.Mutex
+			var attempts [][]byte
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+				require.NoError(t, envErr)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, agSpecs[1].validation))
+
+				mu.Lock()
+				idx := len(attempts)
+				attempts = append(attempts, captured.InnerBody)
+				mu.Unlock()
+
+				if idx == 0 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"error":{"code":400,"message":"Corrupted thoughtSignature in request","status":"INVALID_ARGUMENT"}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_gem_sig_ok\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"fresh gem thought\",\"thought\":true,\"thoughtSignature\":\"CpEBCgYIAxgD\"},{\"text\":\"gem-sig-recovered\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":5,\"thoughtsTokenCount\":3,\"totalTokenCount\":28}}}\n\n")
+			}))
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			reqBody := []byte(fmt.Sprintf(`{
+				"model":"gpt-5",
+				"stream":true,
+				"tools":[{"type":"function","name":"check_id","parameters":{"type":"object","properties":{"n":{"type":"integer"}}}}],
+				"input":[
+					{"type":"message","role":"user","content":"check 42"},
+					{"type":"reasoning","id":"rs_gem_1","summary":[{"type":"summary_text","text":"prior"}],"encrypted_content":%q},
+					{"type":"function_call","call_id":"call_g1","name":"check_id","arguments":"{\"n\":42}"},
+					{"type":"function_call_output","call_id":"call_g1","output":"ok"}
+				]
+			}`, gemCarrier))
+
+			st, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[1], reqBody)
+			require.Equal(t, http.StatusOK, st, string(respBytes))
+			require.Contains(t, string(respBytes), "gem-sig-recovered")
+			require.Contains(t, string(respBytes), "trc1:gemini:")
+
+			mu.Lock()
+			gotAttempts := slices.Clone(attempts)
+			mu.Unlock()
+			require.Len(t, gotAttempts, 2)
+			require.Equal(t, "stale_gem_sig_turn1", gjson.GetBytes(gotAttempts[0], "contents.1.parts.0.thoughtSignature").String())
+			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(gotAttempts[1], "contents.1.parts.0.thoughtSignature").String())
+			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(gotAttempts[1], "contents.1.parts.1.thoughtSignature").String())
+		})
+
+		t.Run("model_404_fallback_switches_exchange_and_persists_two_turn_call_memory", func(t *testing.T) {
+			var mu sync.Mutex
+			var envs []protocolLabAntigravityRequest
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+				require.NoError(t, envErr)
+				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, agSpecs[1].validation))
+
+				mu.Lock()
+				idx := len(envs)
+				envs = append(envs, captured)
+				mu.Unlock()
+
+				if captured.Model == "gemini-3.1-pro-high" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if idx == 1 {
+					_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_fb_t1\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"up_fb_call_1\",\"name\":\"lookup_order\",\"args\":{\"order\":\"A1\"}},\"thoughtSignature\":\"CpEBCgIIAxgB\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"totalTokenCount\":20}}}\n\n")
+					return
+				}
+				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_fb_t2\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Order A1 shipped via fallback\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":26,\"candidatesTokenCount\":5,\"totalTokenCount\":31}}}\n\n")
+			}))
+			defer upSrv.Close()
+
+			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])
+			prov.Models = []string{"gemini-3.1-pro-high", "gemini-2.5-pro"}
+			prov.ModelMapping["gemini-3.1-pro-high"] = "gemini-3.1-pro-high"
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{prov},
+				Settings: map[string]string{
+					routing.SettingKeyEnableModelFallback:      "true",
+					routing.SettingKeyFallbackModelAntigravity: "gemini-2.5-pro",
+				},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Req := []byte(`{"model":"gemini-3.1-pro-high","stream":true,"tools":[{"type":"function","name":"lookup_order","parameters":{"type":"object","properties":{"order":{"type":"string"}}}}],"input":"Check order A1"}`)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Req)
+			require.Equal(t, http.StatusOK, st1, string(resp1))
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+				PrevRequest:              t1Req,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "confirm shipment",
+			})
+			require.NoError(t, err)
+			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+			require.Equal(t, http.StatusOK, st2, string(resp2))
+			require.Contains(t, string(resp2), "Order A1 shipped via fallback")
+
+			mu.Lock()
+			gotEnvs := slices.Clone(envs)
+			mu.Unlock()
+			require.Len(t, gotEnvs, 4)
+			require.Equal(t, "gemini-3.1-pro-high", gotEnvs[0].Model)
+			require.Equal(t, "gemini-2.5-pro", gotEnvs[1].Model)
+			require.Equal(t, "gemini-3.1-pro-high", gotEnvs[2].Model)
+			require.Equal(t, "gemini-2.5-pro", gotEnvs[3].Model)
+			// Turn 2's fallback attempt on gemini-2.5-pro must recall up_fb_call_1 and CpEBCgIIAxgB from fbScope CallMemory.
+			require.Equal(t, "up_fb_call_1", gjson.GetBytes(gotEnvs[3].InnerBody, "contents.1.parts.0.functionCall.id").String())
+			require.Equal(t, "CpEBCgIIAxgB", gjson.GetBytes(gotEnvs[3].InnerBody, "contents.1.parts.0.thoughtSignature").String())
+			require.Len(t, lab.UsageLogs(), 2)
+		})
+
+		t.Run("model_404_cross_family_fallback_to_claude_seals_antigravity_claude_carrier", func(t *testing.T) {
+			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, rErr := io.ReadAll(r.Body)
+				require.NoError(t, rErr)
+				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
+				require.NoError(t, envErr)
+
+				if captured.Model == "gemini-3.1-pro-high" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)
+					return
+				}
+				require.Equal(t, "claude-sonnet-4-5", captured.Model)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_cf_ok\",\"modelVersion\":\"claude-sonnet-4-5\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"claude fallback reasoning\",\"thought\":true,\"thoughtSignature\":\"sig_claude_fb_1\"},{\"text\":\"cross-family-fallback-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":15,\"candidatesTokenCount\":5,\"thoughtsTokenCount\":3,\"totalTokenCount\":23}}}\n\n")
+			}))
+			defer upSrv.Close()
+
+			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])
+			prov.Models = []string{"gemini-3.1-pro-high", "claude-sonnet-4-5"}
+			prov.ModelMapping["gemini-3.1-pro-high"] = "gemini-3.1-pro-high"
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{prov},
+				Settings: map[string]string{
+					routing.SettingKeyEnableModelFallback:      "true",
+					routing.SettingKeyFallbackModelAntigravity: "claude-sonnet-4-5",
+				},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			st, _, respBytes := sendLabClientRequest(
+				t,
+				gwSrv,
+				protocolLabClients[1],
+				[]byte(`{"model":"gemini-3.1-pro-high","stream":false,"input":"cross family fallback"}`),
+			)
+			require.Equal(t, http.StatusOK, st, string(respBytes))
+			require.Contains(t, string(respBytes), "cross-family-fallback-ok")
+			carrierStr := gjson.GetBytes(respBytes, "output.0.encrypted_content").String()
+			parsed, ok := ir.ParseCarrier(carrierStr)
+			require.True(t, ok, "expected valid trc1 carrier, got %q", carrierStr)
+			require.Equal(t, ir.SchemeAntigravityClaude, parsed.Scheme)
+			require.Equal(t, "sig_claude_fb_1", parsed.Data)
+			require.Equal(t, "claude fallback reasoning", parsed.Text)
+		})
+	})
+}
+
+// runAntigravityCallMemoryCursorAndIdentitySuite verifies multi-turn CallMemory
+// bindings and cross-account isolation, single-hop Cursor input-shaped Chat
+// requests onto Antigravity, and live runtime identity_patch_prompt updates.
+// Setting updates must take effect immediately without rebuilding the router.
+func runAntigravityCallMemoryCursorAndIdentitySuite(t *testing.T, agSpecs []labProviderKindSpec) {
+	t.Helper()
+	doneSSE := "data: {\"responseId\":\"ag_cm_done\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ag-call-memory-verified\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":28,\"candidatesTokenCount\":4,\"totalTokenCount\":32}}\n\n"
+
+	t.Run("call_memory_multi_turn_late_signature_parallel_unsigned_and_family_isolation", func(t *testing.T) {
+		for _, provSpec := range agSpecs {
+			t.Run(provSpec.kind+"_explicit_and_late_signature", func(t *testing.T) {
+				lateTurn1SSE := "data: {\"responseId\":\"ag_cm_late\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"ag_late_id_7\",\"name\":\"lookup\",\"args\":{\"city\":\"Zurich\"}}}]}}]}\n\n" +
+					"data: {\"responseId\":\"ag_cm_late\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"ag_late_id_7\",\"name\":\"lookup\",\"args\":{\"city\":\"Zurich\"}},\"thoughtSignature\":\"CpEBCgQIAxgC\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"totalTokenCount\":20}}\n\n"
+
+				mockH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script: testkit.Script{
+						Name: "ag_cm_late_" + provSpec.kind,
+						Turns: []testkit.Turn{
+							{Reply: testkit.Reply{Raw: lateTurn1SSE}},
+							{Reply: testkit.Reply{Raw: doneSSE}},
+						},
+					},
+					Validation: provSpec.validation,
+				})
+				upSrv := newLabMockServer(provSpec, mockH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				t1Req := []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"messages":[{"role":"user","content":"weather in Zurich"}]}`)
+				st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[2], t1Req)
+				require.Equal(t, http.StatusOK, st1)
+				frames1, err := readAllSSEFrames(resp1)
+				require.NoError(t, err)
+
+				t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIChatCompletions, testkit.TurnInput{
+					PrevRequest:              t1Req,
+					ResponseFrames:           frames1,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "summarize",
+				})
+				require.NoError(t, err)
+				st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[2], prepareLabStreamRequestBody(protocol.ProtocolOpenAIChatCompletions, t2Raw))
+				require.Equal(t, http.StatusOK, st2, string(resp2))
+				require.Contains(t, string(resp2), "ag-call-memory-verified")
+				require.Empty(t, upSrv.Violations())
+
+				sent2 := upSrv.Requests()[1].Body
+				require.Equal(t, "ag_late_id_7", gjson.GetBytes(sent2, "contents.1.parts.0.functionCall.id").String())
+				require.Equal(t, "CpEBCgQIAxgC", gjson.GetBytes(sent2, "contents.1.parts.0.thoughtSignature").String())
+
+				// Switching to another Antigravity provider (ID 202) misses Provider 101's CallMemory:
+				// SchemaAntigravity retains the client call ID while omitting foreign signature on claude-*
+				// or writing skip_thought_signature_validator on gemini-*.
+				p2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "ag_cm_p2", Default: testkit.Reply{Raw: doneSSE}},
+					Validation: provSpec.validation,
+				})
+				p2Srv := newLabMockServer(provSpec, p2Mock)
+				defer p2Srv.Close()
+				lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, p2Srv.URL, provSpec)})
+
+				st3, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[2], prepareLabStreamRequestBody(protocol.ProtocolOpenAIChatCompletions, t2Raw))
+				require.Equal(t, http.StatusOK, st3)
+				require.Empty(t, p2Srv.Violations())
+				sentP2 := p2Srv.Requests()[0].Body
+				require.Equal(t, "ag_late_id_7", gjson.GetBytes(sentP2, "contents.1.parts.0.functionCall.id").String())
+				if strings.HasPrefix(provSpec.upstreamModel, "gemini-") {
+					require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(sentP2, "contents.1.parts.0.thoughtSignature").String())
+				} else {
+					require.False(t, gjson.GetBytes(sentP2, "contents.1.parts.0.thoughtSignature").Exists())
+				}
+			})
+		}
+
+		t.Run("gemini_parallel_unsigned_sibling_calls_4b05d79a5", func(t *testing.T) {
+			unsignedTurn1SSE := "data: {\"responseId\":\"ag_cm_u\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"ag_u_1\",\"name\":\"lookup\",\"args\":{\"city\":\"Oslo\"}}},{\"functionCall\":{\"id\":\"ag_u_2\",\"name\":\"lookup\",\"args\":{\"city\":\"Lisbon\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":8,\"totalTokenCount\":24}}\n\n"
+			mockH := mockupstream.NewWithConfig(mockupstream.Config{
+				Script: testkit.Script{
+					Name: "ag_parallel_unsigned",
+					Turns: []testkit.Turn{
+						{Reply: testkit.Reply{Raw: unsignedTurn1SSE}},
+						{Reply: testkit.Reply{Raw: doneSSE}},
+					},
+				},
+				Validation: agSpecs[1].validation,
+			})
+			upSrv := newLabMockServer(agSpecs[1], mockH)
+			defer upSrv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Req := []byte(`{"model":"gpt-5","stream":true,"input":"compare Oslo and Lisbon","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Req)
+			require.Equal(t, http.StatusOK, st1)
+			frames1, err := readAllSSEFrames(resp1)
+			require.NoError(t, err)
+
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+				PrevRequest:              t1Req,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "summarize",
+			})
+			require.NoError(t, err)
+			st2, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+			require.Equal(t, http.StatusOK, st2)
+			require.Empty(t, upSrv.Violations())
+			sent := upSrv.Requests()[1].Body
+			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(sent, "contents.1.parts.0.thoughtSignature").String())
+			require.False(t, gjson.GetBytes(sent, "contents.1.parts.1.thoughtSignature").Exists())
+		})
+	})
+
+	t.Run("cursor_input_shaped_chat_single_hop_to_antigravity", func(t *testing.T) {
+		claudeCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAntigravityClaude,
+			Data:   "sig_cursor_claude_1",
+			Text:   "Plan patch on Claude.",
+		})
+		require.NoError(t, err)
+		gemCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeGemini,
+			Data:   "CpEBCgIIAxgB",
+		})
+		require.NoError(t, err)
+
+		cursorStreamSSE := "data: {\"responseId\":\"ag_cur_s\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"ag_cur_patch_1\",\"name\":\"apply_patch\",\"args\":{\"input\":\"*** Begin Patch\\n*** End Patch\"}},\"thoughtSignature\":\"CpEBCgQIAxgC\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":25,\"candidatesTokenCount\":8,\"totalTokenCount\":33}}\n\n"
+		cursorBufSSE := "data: {\"responseId\":\"ag_cur_b\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"cursor-antigravity-buffered-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":25,\"candidatesTokenCount\":5,\"totalTokenCount\":30}}\n\n"
+
+		for _, tc := range []struct {
+			prov    labProviderKindSpec // target Antigravity model-family archetype
+			carrier string              // matching trc1 continuity carrier
+			wantSig string              // expected unpacked thoughtSignature on inner Gemini request
+		}{
+			{prov: agSpecs[0], carrier: claudeCarrier, wantSig: "sig_cursor_claude_1"},
+			{prov: agSpecs[1], carrier: gemCarrier, wantSig: "CpEBCgIIAxgB"},
+		} {
+			t.Run(tc.prov.kind, func(t *testing.T) {
+				mockH := mockupstream.NewWithConfig(mockupstream.Config{
+					Mode:       mockupstream.ModeReplay,
+					Replay:     []testkit.Reply{{Raw: cursorStreamSSE}, {Raw: cursorBufSSE}},
+					Validation: tc.prov.validation,
+				})
+				upSrv := newLabMockServer(tc.prov, mockH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, tc.prov)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				makeCursorReq := func(stream bool) []byte {
+					return []byte(fmt.Sprintf(`{
+						"model":"gpt-4o",
+						"stream":%v,
+						"stream_options":{"include_usage":true},
+						"reasoning_effort":"high",
+						"input":[
+							{"type":"message","role":"user","content":"patch target.go"},
+							{"type":"reasoning","id":"rs_cur_ag","summary":[{"type":"summary_text","text":"summary"}],"encrypted_content":%q},
+							{"type":"custom_tool_call","call_id":"call_c_prev","name":"apply_patch","input":"*** Prior Patch"},
+							{"type":"custom_tool_call_output","call_id":"call_c_prev","output":"applied"}
+						],
+						"tools":[{"type":"custom","name":"apply_patch","description":"apply unified patch"}]
+					}`, stream, tc.carrier))
+				}
+
+				stS, ctS, respS := sendLabClientRequest(t, gwSrv, protocolLabClients[2], makeCursorReq(true))
+				require.Equal(t, http.StatusOK, stS, string(respS))
+				require.Contains(t, strings.ToLower(ctS), "text/event-stream")
+				framesS, fErr := readAllSSEFrames(respS)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, framesS, testkit.GrammarOptions{}))
+				require.Contains(t, string(respS), `"apply_patch"`)
+				logsS := lab.UsageLogs()
+				require.Empty(t, compareClientAndSettledUsage(protocol.ProtocolOpenAIChatCompletions, framesS, logsS))
+				require.NotNil(t, logsS[0].ReasoningEffort)
+				require.Equal(t, "high", *logsS[0].ReasoningEffort)
+
+				lab.ResetUsageLogs()
+				stB, ctB, respB := sendLabClientRequest(t, gwSrv, protocolLabClients[2], makeCursorReq(false))
+				require.Equal(t, http.StatusOK, stB, string(respB))
+				require.Contains(t, strings.ToLower(ctB), "application/json")
+				require.Equal(t, "cursor-antigravity-buffered-ok", gjson.GetBytes(respB, "choices.0.message.content").String())
+				require.Len(t, lab.UsageLogs(), 1)
+
+				require.Empty(t, upSrv.Violations())
+				reqs := upSrv.Requests()
+				require.Len(t, reqs, 2)
+				for _, r := range reqs {
+					require.Equal(t, tc.wantSig, gjson.GetBytes(r.Body, "contents.1.parts.0.thoughtSignature").String())
+					require.True(t, gjson.GetBytes(r.Body, "contents.1.parts.0.thought").Bool())
+				}
+			})
+		}
+	})
+
+	t.Run("admin_identity_patch_prompt_live_updates", func(t *testing.T) {
+		okSSE := "data: {\"responseId\":\"ag_id_live\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"identity-live-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":3,\"totalTokenCount\":13}}\n\n"
+		for _, provSpec := range agSpecs {
+			t.Run(provSpec.kind, func(t *testing.T) {
+				mockH := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "ag_identity_live", Default: testkit.Reply{Raw: okSSE}},
+					Validation: provSpec.validation,
+				})
+				upSrv := newLabMockServer(provSpec, mockH)
+				defer upSrv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, provSpec)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				reqBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"stream":true,"system":"Keep answers concise.","messages":[{"role":"user","content":"ping"}]}`)
+
+				// 1. Default unset -> built-in Antigravity identity prompt.
+				st1, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[0], reqBody)
+				require.Equal(t, http.StatusOK, st1)
+
+				// 2. Live admin update v1 -> immediately reflected without restarting router.
+				lab.SetSetting(gateway.SettingKeyIdentityPatchPrompt, "Custom admin identity v1.")
+				st2, _, _ := sendLabClientRequest(t, gwSrv, antigravityDedicatedMessagesClient(), reqBody)
+				require.Equal(t, http.StatusOK, st2)
+
+				// 3. Live admin update v2 -> immediately reflected on OpenAI Responses entry too.
+				lab.SetSetting(gateway.SettingKeyIdentityPatchPrompt, "Custom admin identity v2.")
+				st3, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[1], []byte(`{"model":"gpt-5","stream":true,"instructions":"Keep answers concise.","input":"ping"}`))
+				require.Equal(t, http.StatusOK, st3)
+
+				// 4. Delete setting -> immediately reverts to built-in Antigravity identity prompt.
+				lab.DeleteSetting(gateway.SettingKeyIdentityPatchPrompt)
+				st4, _, _ := sendLabClientRequest(t, gwSrv, protocolLabClients[2], []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"ping"}]}`))
+				require.Equal(t, http.StatusOK, st4)
+
+				require.Empty(t, upSrv.Violations())
+				reqs := upSrv.Requests()
+				require.Len(t, reqs, 4)
+				require.Contains(t, gjson.GetBytes(reqs[0].Body, "systemInstruction.parts.0.text").String(), "You are Antigravity")
+				require.Equal(t, "Keep answers concise.", gjson.GetBytes(reqs[0].Body, "systemInstruction.parts.1.text").String())
+				require.Equal(t, "Custom admin identity v1.", gjson.GetBytes(reqs[1].Body, "systemInstruction.parts.0.text").String())
+				require.Equal(t, "Custom admin identity v2.", gjson.GetBytes(reqs[2].Body, "systemInstruction.parts.0.text").String())
+				require.Contains(t, gjson.GetBytes(reqs[3].Body, "systemInstruction.parts.0.text").String(), "You are Antigravity")
+			})
+		}
+	})
+}
+
+// runAntigravityMixedGroupContinuitySuite verifies Section 3.10 continuity
+// boundaries in mixed groups: trc1:antigravity_claude and native or converted
+// Anthropic trc1:anthropic never cross-contaminate, safely stripping on regular
+// Messages/Responses or preserving plain text on passback Messages. Meanwhile,
+// trc1:gemini reuses signatures across Antigravity gemini-* and standard Gemini
+// upstreams and strips cleanly when falling onto native Messages or Responses.
+func runAntigravityMixedGroupContinuitySuite(t *testing.T, corpus *testkit.Corpus, agSpecs []labProviderKindSpec) {
+	t.Helper()
+	gemRsnStreamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: protocol.ProtocolGeminiGenerateContent,
+		Kind:     testkit.FixtureStream,
+		Scenario: "reasoning_tool_replay",
+	})
+	require.NoError(t, err)
+	msgRsnStreamMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: protocol.ProtocolAnthropicMessages,
+		Kind:     testkit.FixtureStream,
+		Scenario: "reasoning_tool_replay",
+	})
+	require.NoError(t, err)
+	msgTextMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: protocol.ProtocolAnthropicMessages,
+		Kind:     testkit.FixtureStream,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+	respTextMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: protocol.ProtocolOpenAIResponses,
+		Kind:     testkit.FixtureStream,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+	gemTextMatches, err := corpus.QueryFixtures(testkit.FixtureQuery{
+		Source:   testkit.SourceWire,
+		Protocol: protocol.ProtocolGeminiGenerateContent,
+		Kind:     testkit.FixtureStream,
+		Scenario: "text_basic",
+	})
+	require.NoError(t, err)
+
+	t.Run("antigravity_claude_and_native_anthropic_strict_mutual_isolation", func(t *testing.T) {
+		msgTurn1Matches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+			Source:   testkit.SourceWire,
+			Protocol: protocol.ProtocolAnthropicMessages,
+			Kind:     testkit.FixtureRequest,
+			Scenario: "reasoning_tool_replay",
+		})
+		require.NoError(t, qErr)
+
+		// Direction A: Turn 1 on Antigravity claude-* (emits trc1:antigravity_claude) -> Turn 2 on Native Messages variants.
+		for _, tc := range []struct {
+			name         string // subtest target label
+			platform     string // Turn 2 native provider platform
+			providerType string // Turn 2 native provider auth type
+			model        string // Turn 2 native upstream model
+			passback     bool   // whether Turn 2 uses passback dialect
+			bedrock      bool   // whether Turn 2 serves binary AWS EventStream frames
+		}{
+			{name: "anthropic_apikey", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeAPIKey, model: "claude-sonnet-4-5-20250929"},
+			{name: "aws_bedrock", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeBedrock, model: "claude-sonnet-4-6", bedrock: true},
+			{name: "vertex_service_account", platform: capability.PlatformAnthropic, providerType: capability.ProviderTypeServiceAccount, model: "claude-sonnet-4-6"},
+			{name: "opencode_claude", platform: capability.PlatformOpenCode, providerType: capability.ProviderTypeAPIKey, model: "claude-sonnet-4-6"},
+			{name: "kimi_passback", platform: capability.PlatformKimi, providerType: capability.ProviderTypeAPIKey, model: "k3", passback: true},
+			{name: "deepseek_passback", platform: capability.PlatformDeepseek, providerType: capability.ProviderTypeAPIKey, model: "deepseek-reasoner", passback: true},
+		} {
+			t.Run("ag_claude_to_"+tc.name, func(t *testing.T) {
+				t1Mock := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "t1_ag_claude", Default: testkit.Reply{Raw: gemRsnStreamMatches[0].Path}},
+					Validation: agSpecs[0].validation,
+				})
+				t1Srv := newLabMockServer(agSpecs[0], t1Mock)
+				defer t1Srv.Close()
+
+				var mu sync.Mutex
+				var t2Bodies [][]byte
+				var t2Srv *httptest.Server
+				var t2MockH *mockupstream.Handler
+
+				if tc.bedrock {
+					bedrockStream := buildLabBedrockChunkStream(
+						`{"type":"message_start","message":{"id":"msg_bdrk_ag_t2","type":"message","role":"assistant","model":"us.anthropic.claude-sonnet-4-6","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`,
+						`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+						`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"bedrock-after-ag-claude-ok"}}`,
+						`{"type":"content_block_stop","index":0}`,
+						`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"amazon-bedrock-invocationMetrics":{"inputTokenCount":25,"outputTokenCount":5}}`,
+						`{"type":"message_stop"}`,
+					)
+					t2Srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						raw, rErr := io.ReadAll(r.Body)
+						require.NoError(t, rErr)
+						mu.Lock()
+						t2Bodies = append(t2Bodies, raw)
+						mu.Unlock()
+						w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write(bedrockStream)
+					}))
+				} else if tc.providerType == capability.ProviderTypeServiceAccount {
+					t2Srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						raw, rErr := io.ReadAll(r.Body)
+						require.NoError(t, rErr)
+						mu.Lock()
+						t2Bodies = append(t2Bodies, raw)
+						mu.Unlock()
+						w.Header().Set("Content-Type", "text/event-stream")
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write(msgTextMatches[0].Data)
+					}))
+				} else {
+					valOpts := testkit.RequestValidationOptions{StrictTopLevel: true}
+					if tc.passback {
+						valOpts.DialectRules = []string{"passback"}
+					}
+					t2MockH = mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "t2_native_msg", Default: testkit.Reply{Raw: msgTextMatches[0].Path}},
+						Validation: valOpts,
+					})
+					t2Srv = httptest.NewServer(t2MockH)
+				}
+				defer t2Srv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, agSpecs[0])},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				t1Body := prepareLabStreamRequestBody(protocol.ProtocolAnthropicMessages, msgTurn1Matches[0].Data)
+				st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], t1Body)
+				require.Equal(t, http.StatusOK, st1)
+				require.Empty(t, t1Srv.Violations())
+				require.Contains(t, string(resp1), "trc1:antigravity_claude:")
+
+				frames1, fErr := readAllSSEFrames(resp1)
+				require.NoError(t, fErr)
+				t2Req, sErr := testkit.SimulateNextTurn(protocol.ProtocolAnthropicMessages, testkit.TurnInput{
+					PrevRequest:              t1Body,
+					ResponseFrames:           frames1,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Continue on native Anthropic Messages.",
+				})
+				require.NoError(t, sErr)
+
+				nativeProv := labProvider{
+					ID:               202,
+					Name:             tc.name,
+					Platform:         tc.platform,
+					Type:             tc.providerType,
+					BaseURL:          t2Srv.URL,
+					Models:           []string{tc.model, "us.anthropic." + tc.model},
+					ModelMapping:     map[string]string{"claude-sonnet-4-5": tc.model, "claude-sonnet-4-5-20250929": tc.model},
+					EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+				}
+				lab.SetProviders(t, []labProvider{nativeProv})
+
+				st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[0], prepareLabStreamRequestBody(protocol.ProtocolAnthropicMessages, t2Req))
+				require.Equal(t, http.StatusOK, st2, string(resp2))
+				frames2, fErr := readAllSSEFrames(resp2)
+				require.NoError(t, fErr)
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolAnthropicMessages, frames2, testkit.GrammarOptions{}))
+				require.Len(t, lab.UsageLogs(), 2)
+
+				var wireBody []byte
+				if t2MockH != nil {
+					require.Empty(t, t2MockH.Violations())
+					require.Len(t, t2MockH.Requests(), 1)
+					wireBody = t2MockH.Requests()[0].Body
+				} else {
+					mu.Lock()
+					require.Len(t, t2Bodies, 1)
+					wireBody = t2Bodies[0]
+					mu.Unlock()
+				}
+				require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolAnthropicMessages, wireBody))
+				require.False(t, hasLeakedForeignReplayToken(findLabProviderKind("anthropic"), wireBody))
+				// Verify trc1:antigravity_claude was NOT unwrapped as a bare Anthropic signature,
+				// while passback models retained the embedded thinking text with an empty signature.
+				require.NotContains(t, string(wireBody), "CpEBCocB_gem_inv_thought_turn2")
+				if tc.passback {
+					require.Contains(t, string(wireBody), `"type":"thinking"`)
+					require.Contains(t, string(wireBody), "now query SKU-99 stock.")
+				}
+			})
+		}
+
+		// Direction B: Responses Turn 1 on converted Anthropic (emits trc1:anthropic) -> Turn 2 on Antigravity claude-*.
+		t.Run("converted_anthropic_carrier_not_reused_on_antigravity_claude", func(t *testing.T) {
+			respTurn1Matches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+				Source:   testkit.SourceWire,
+				Protocol: protocol.ProtocolOpenAIResponses,
+				Kind:     testkit.FixtureRequest,
+				Scenario: "reasoning_tool_replay",
+			})
+			require.NoError(t, qErr)
+
+			anthSpec := findLabProviderKind("anthropic")
+			t1H := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "t1_conv_anth", Default: testkit.Reply{Raw: msgRsnStreamMatches[0].Path}},
+				Validation: anthSpec.validation,
+			})
+			t1Srv := httptest.NewServer(t1H)
+			defer t1Srv.Close()
+
+			t2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "t2_ag_claude", Default: testkit.Reply{Raw: gemTextMatches[0].Path}},
+				Validation: agSpecs[0].validation,
+			})
+			t2Srv := newLabMockServer(agSpecs[0], t2Mock)
+			defer t2Srv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, anthSpec)},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Body := prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, respTurn1Matches[0].Data)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Body)
+			require.Equal(t, http.StatusOK, st1)
+			require.Contains(t, string(resp1), "trc1:anthropic:")
+
+			frames1, fErr := readAllSSEFrames(resp1)
+			require.NoError(t, fErr)
+			t2Raw, sErr := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+				PrevRequest:              t1Body,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "Switch to Antigravity Claude.",
+			})
+			require.NoError(t, sErr)
+
+			lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, t2Srv.URL, agSpecs[0])})
+			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+			require.Equal(t, http.StatusOK, st2, string(resp2))
+			require.Empty(t, t2Srv.Violations())
+			sent := t2Srv.Requests()[0].Body
+			require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, sent))
+			require.False(t, hasLeakedForeignReplayToken(agSpecs[0], sent))
+			require.NotContains(t, string(sent), "EqQBCgIYAiJAc2t1Xzk5X3RoaW5raW5nX3NpZ190dXJuXzAy")
+			// Unsigned historical thinking on claude-* clears thinkingConfig on the outbound Gemini request.
+			require.False(t, gjson.GetBytes(sent, "generationConfig.thinkingConfig").Exists())
+		})
+	})
+
+	t.Run("trc1_gemini_reused_between_antigravity_gemini_and_standard_gemini_and_stripped_on_native", func(t *testing.T) {
+		respTurn1Matches, qErr := corpus.QueryFixtures(testkit.FixtureQuery{
+			Source:   testkit.SourceWire,
+			Protocol: protocol.ProtocolOpenAIResponses,
+			Kind:     testkit.FixtureRequest,
+			Scenario: "reasoning_tool_replay",
+		})
+		require.NoError(t, qErr)
+		stdGemSpec := findLabProviderKind("gemini")
+
+		// 1. Bidirectional trc1:gemini reuse: Antigravity gemini-* <-> Standard Google Gemini.
+		for _, dir := range []struct {
+			name   string              // direction label
+			first  labProviderKindSpec // Turn 1 Gemini-scheme provider
+			second labProviderKindSpec // Turn 2 Gemini-scheme provider
+		}{
+			{name: "antigravity_gemini_to_standard_gemini", first: agSpecs[1], second: stdGemSpec},
+			{name: "standard_gemini_to_antigravity_gemini", first: stdGemSpec, second: agSpecs[1]},
+		} {
+			t.Run(dir.name, func(t *testing.T) {
+				t1Mock := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "t1_" + dir.name, Default: testkit.Reply{Raw: gemRsnStreamMatches[0].Path}},
+					Validation: dir.first.validation,
+				})
+				t2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+					Script:     testkit.Script{Name: "t2_" + dir.name, Default: testkit.Reply{Raw: gemTextMatches[0].Path}},
+					Validation: dir.second.validation,
+				})
+				t1Srv := newLabMockServer(dir.first, t1Mock)
+				defer t1Srv.Close()
+				t2Srv := newLabMockServer(dir.second, t2Mock)
+				defer t2Srv.Close()
+
+				lab := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, dir.first)},
+					UseIRConversion: true,
+				})
+				gwSrv := httptest.NewServer(lab)
+				defer gwSrv.Close()
+
+				t1Body := prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, respTurn1Matches[0].Data)
+				st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Body)
+				require.Equal(t, http.StatusOK, st1)
+				require.Contains(t, string(resp1), "trc1:gemini:")
+
+				frames1, fErr := readAllSSEFrames(resp1)
+				require.NoError(t, fErr)
+				t2Raw, sErr := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+					PrevRequest:              t1Body,
+					ResponseFrames:           frames1,
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Reuse trc1:gemini across Gemini endpoints.",
+				})
+				require.NoError(t, sErr)
+
+				lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, t2Srv.URL, dir.second)})
+				st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+				require.Equal(t, http.StatusOK, st2, string(resp2))
+				require.Empty(t, t2Srv.Violations())
+
+				// Same ReplayScheme ("gemini") unwraps Turn 1's exact CpEBCocB_gem_inv_thought_turn2 onto the thought part!
+				sent2 := t2Srv.Requests()[0].Body
+				require.Contains(t, string(sent2), `"CpEBCocB_gem_inv_thought_turn2"`)
+				require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, sent2))
+				require.Len(t, lab.UsageLogs(), 2)
+			})
+		}
+
+		// 2. Antigravity claude-* does NOT reuse trc1:gemini from Antigravity gemini-*.
+		t.Run("antigravity_gemini_carrier_dropped_on_antigravity_claude", func(t *testing.T) {
+			t1Mock := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "t1_ag_gem", Default: testkit.Reply{Raw: gemRsnStreamMatches[0].Path}},
+				Validation: agSpecs[1].validation,
+			})
+			t2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+				Script:     testkit.Script{Name: "t2_ag_cl", Default: testkit.Reply{Raw: gemTextMatches[0].Path}},
+				Validation: agSpecs[0].validation,
+			})
+			t1Srv := newLabMockServer(agSpecs[1], t1Mock)
+			defer t1Srv.Close()
+			t2Srv := newLabMockServer(agSpecs[0], t2Mock)
+			defer t2Srv.Close()
+
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:       []labProvider{makeLabProviderSpec(101, 0, t1Srv.URL, agSpecs[1])},
+				UseIRConversion: true,
+			})
+			gwSrv := httptest.NewServer(lab)
+			defer gwSrv.Close()
+
+			t1Body := prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, respTurn1Matches[0].Data)
+			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Body)
+			require.Equal(t, http.StatusOK, st1)
+			require.Contains(t, string(resp1), "trc1:gemini:")
+			frames1, fErr := readAllSSEFrames(resp1)
+			require.NoError(t, fErr)
+			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+				PrevRequest:              t1Body,
+				ResponseFrames:           frames1,
+				SynthesizeMissingOutputs: true,
+				FollowUpUserText:         "Switch from Antigravity Gemini to Antigravity Claude.",
+			})
+			require.NoError(t, err)
+
+			lab.SetProviders(t, []labProvider{makeLabProviderSpec(202, 0, t2Srv.URL, agSpecs[0])})
+			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
+			require.Equal(t, http.StatusOK, st2, string(resp2))
+			require.Empty(t, t2Srv.Violations())
+			sent2 := t2Srv.Requests()[0].Body
+			require.NotContains(t, string(sent2), "CpEBCocB_gem_inv_thought_turn2")
+		})
+
+		// 3. Antigravity gemini-* and claude-* carriers stripped on Native Responses HTTP & WebSocket.
+		t.Run("antigravity_carriers_stripped_on_native_responses_http_and_ws", func(t *testing.T) {
+			for _, scheme := range []struct {
+				name    string     // carrier label
+				carrier ir.Carrier // synthetic carrier payload
+			}{
+				{name: "antigravity_claude", carrier: ir.Carrier{Scheme: ir.SchemeAntigravityClaude, Data: "sig_cl_ws", Text: "claude thought"}},
+				{name: "antigravity_gemini", carrier: ir.Carrier{Scheme: ir.SchemeGemini, Data: "CpEBCgIIAxgB"}},
+			} {
+				t.Run(scheme.name, func(t *testing.T) {
+					encoded, cErr := ir.FormatCarrier(scheme.carrier)
+					require.NoError(t, cErr)
+
+					// HTTP native OpenAI Responses check.
+					openAISpec := findLabProviderKind("openai")
+					httpH := mockupstream.NewWithConfig(mockupstream.Config{
+						Script:     testkit.Script{Name: "native_resp_http", Default: testkit.Reply{Raw: respTextMatches[0].Path}},
+						Validation: openAISpec.validation,
+					})
+					httpSrv := httptest.NewServer(httpH)
+					defer httpSrv.Close()
+
+					var mu sync.Mutex
+					var wsFrames [][]byte
+					wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						conn, acceptErr := websocket.Accept(w, r, nil)
+						if acceptErr != nil {
+							return
+						}
+						defer func() { _ = conn.CloseNow() }()
+						_, data, readErr := conn.Read(r.Context())
+						if readErr != nil {
+							return
+						}
+						mu.Lock()
+						wsFrames = append(wsFrames, append([]byte(nil), data...))
+						mu.Unlock()
+						// Ignore mock WebSocket write errors after capturing the outbound request frame.
+						_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_ws_ag","object":"response","status":"in_progress","model":"gpt-5.4","output":[]}}`))
+						_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","sequence_number":1,"response":{"id":"resp_ws_ag","object":"response","status":"completed","model":"gpt-5.4","output":[],"usage":{"input_tokens":8,"output_tokens":2,"total_tokens":10}}}`))
+					}))
+					defer wsSrv.Close()
+
+					lab := newProtocolLabRouter(t, labOptions{
+						Providers:       []labProvider{makeLabProviderSpec(301, 0, httpSrv.URL, openAISpec)},
+						UseIRConversion: true,
+					})
+					gwSrv := httptest.NewServer(lab)
+					defer gwSrv.Close()
+
+					httpPayload := []byte(fmt.Sprintf(`{"model":"gpt-5","stream":true,"store":false,"input":[{"type":"message","role":"user","content":"http after ag"},{"type":"reasoning","id":"rs_ag_syn","summary":[{"type":"summary_text","text":"ag summary"}],"encrypted_content":%q},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`, encoded))
+					stH, _, respH := sendLabClientRequest(t, gwSrv, protocolLabClients[1], httpPayload)
+					require.Equal(t, http.StatusOK, stH, string(respH))
+					require.Empty(t, httpH.Violations())
+					httpSent := httpH.Requests()[0].Body
+					require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, httpSent))
+					require.False(t, gjson.GetBytes(httpSent, "input.1.encrypted_content").Exists())
+					require.False(t, gjson.GetBytes(httpSent, "input.1.id").Exists())
+					require.Equal(t, "ag summary", gjson.GetBytes(httpSent, "input.1.summary.0.text").String())
+
+					// WebSocket native OpenAI Responses check.
+					wsLab := newProtocolLabRouter(t, labOptions{
+						Providers: []labProvider{{
+							ID:               401,
+							Platform:         capability.PlatformOpenAI,
+							Type:             capability.ProviderTypeAPIKey,
+							BaseURL:          wsSrv.URL,
+							Models:           []string{"gpt-5.4"},
+							ModelMapping:     map[string]string{"gpt-5": "gpt-5.4"},
+							EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+						}},
+						AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
+						UseIRConversion:  true,
+					})
+					wsGW := httptest.NewServer(wsLab)
+					defer wsGW.Close()
+
+					wsURL := "ws" + strings.TrimPrefix(wsGW.URL, "http") + "/v1/responses"
+					dialCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+					defer cancel()
+					clientConn, _, dialErr := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+						HTTPHeader: http.Header{"Authorization": []string{"Bearer lab-api-key"}},
+					})
+					require.NoError(t, dialErr)
+					defer func() { _ = clientConn.CloseNow() }()
+
+					wsTurn := []byte(fmt.Sprintf(`{"type":"response.create","model":"gpt-5","store":false,"input":[{"type":"message","role":"user","content":"ws after ag"},{"type":"reasoning","id":"rs_ag_ws","summary":[{"type":"summary_text","text":"ag ws summary"}],"encrypted_content":%q},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`, encoded))
+					require.NoError(t, clientConn.Write(dialCtx, websocket.MessageText, wsTurn))
+					for {
+						_, msg, rErr := clientConn.Read(dialCtx)
+						require.NoError(t, rErr)
+						if gjson.GetBytes(msg, "type").String() == "response.completed" {
+							break
+						}
+					}
+					// Ignore normal closure errors once response.completed has been observed.
+					_ = clientConn.Close(websocket.StatusNormalClosure, "done")
+
+					mu.Lock()
+					gotWS := slices.Clone(wsFrames)
+					mu.Unlock()
+					require.Len(t, gotWS, 1)
+					require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolOpenAIResponses, gotWS[0]))
+					require.False(t, gjson.GetBytes(gotWS[0], "input.1.encrypted_content").Exists())
+					require.False(t, gjson.GetBytes(gotWS[0], "input.1.id").Exists())
+				})
+			}
+		})
+	})
+}
+
+// TestProtocolLabStage4AntigravityLegacyVsIR executes all 71 T5 gateway cells
+// across each of the six {Messages, Responses, Chat} x {claude-*, gemini-*}
+// Antigravity combinations under both UseIRConversion=false (legacy path) and
+// UseIRConversion=true (Stage 4 IR path), writing
+// testdata/golden/stage4_antigravity_legacy_vs_ir.json without modifying
+// legacy_baseline.json. Every legacy failure must be resolved on Stage 4 IR
+// paths with zero regressions and zero remaining conversion defects.
+func TestProtocolLabStage4AntigravityLegacyVsIR(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	agSpecs := antigravityLabProviderSpecs()
+
+	report := stage4AntigravityLegacyVsIRReport{Stage: 4}
+	var regressedDetails []string
+	var unresolvedDetails []string
+
+	for _, client := range protocolLabClients[:3] {
+		for _, prov := range agSpecs {
+			family := "gemini-*"
+			if strings.HasPrefix(prov.upstreamModel, "claude-") {
+				family = "claude-*"
+			}
+			combo := labRouteCombo{
+				slug:     client.slug + "_via_" + prov.kind,
+				client:   client,
+				provider: prov,
+			}
+
+			legCells := evaluateStage4AntigravityComboCells(t, corpus, combo, false)
+			irCells := evaluateStage4AntigravityComboCells(t, corpus, combo, true)
+			require.Len(t, legCells, len(irCells))
+
+			routeSum := stage4AntigravityRouteSummary{
+				Route:       combo.slug,
+				Client:      client.protocol,
+				ModelFamily: family,
+				Model:       prov.upstreamModel,
+			}
+
+			for idx := range legCells {
+				leg := legCells[idx]
+				got := irCells[idx]
+				require.Equal(t, leg.Scenario, got.Scenario)
+				require.Equal(t, leg.Law, got.Law)
+
+				recordStage4AntigravityComparison(
+					&routeSum.Summary,
+					&report.Defects,
+					combo.slug,
+					family,
+					leg,
+					got,
+					&regressedDetails,
+					&unresolvedDetails,
+				)
+			}
+
+			report.Routes = append(report.Routes, routeSum)
+			report.Overall = addStage4AntigravitySummary(report.Overall, routeSum.Summary)
+		}
+	}
+
+	require.Zero(t, report.Overall.Regressed,
+		"Stage 4 Antigravity IR regressed %d legacy-passing cells:\n  %s",
+		report.Overall.Regressed, strings.Join(regressedDetails, "\n  "))
+	require.Zero(t, report.Overall.IRFailed,
+		"Stage 4 Antigravity IR failed %d cells:\n  %s",
+		report.Overall.IRFailed, strings.Join(unresolvedDetails, "\n  "))
+	require.Zero(t, report.Overall.StillPresent,
+		"Stage 4 Antigravity IR left %d legacy defects unresolved", report.Overall.StillPresent)
+	require.Equal(t, report.Overall.LegacyFailed, len(report.Defects))
+	require.Equal(t, report.Overall.LegacyFailed, report.Overall.Fixed)
+
+	for i, d := range report.Defects {
+		require.NotEmpty(t, strings.TrimSpace(d.LegacyReason),
+			"defect[%d] (%s/%s/%s) missing legacy_reason", i, d.Route, d.Scenario, d.Law)
+		require.False(t, strings.ContainsAny(d.LegacyReason, "\r\n"),
+			"defect[%d] legacy_reason must be single-line", i)
+		require.NotEmpty(t, strings.TrimSpace(d.Resolution),
+			"defect[%d] (%s/%s/%s) missing resolution", i, d.Route, d.Scenario, d.Law)
+		require.False(t, strings.ContainsAny(d.Resolution, "\r\n"),
+			"defect[%d] resolution must be single-line", i)
+	}
+
+	raw, err := testkit.MarshalDeterministicIndent(report)
+	require.NoError(t, err)
+	testkit.GoldenInDir(t, "testdata/golden", "stage4_antigravity_legacy_vs_ir.json", raw)
+}
+
+// evaluateStage4AntigravityComboCells executes all 71 ordered T5 gateway cells
+// (33 scenarios x {T5_STREAM, T5_USAGE}, T5_FAILOVER, T5_MIDSTREAM_DISCONNECT,
+// T5_ERROR_FORMAT, T5_SWITCH_TO_NATIVE, and T5_SWITCH_FROM_NATIVE) for combo.
+// Entries are returned in deterministic order under the requested useIR flag.
+func evaluateStage4AntigravityComboCells(
+	t *testing.T,
+	corpus *testkit.Corpus,
+	combo labRouteCombo,
+	useIR bool,
+) []testkit.LegacyBaselineEntry {
+	t.Helper()
+	cells := make([]testkit.LegacyBaselineEntry, 0, len(protocolLabScenarios)*2+5)
+	for _, scenario := range protocolLabScenarios {
+		streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario, useIR)
+		cells = append(cells, streamEntry, usageEntry)
+	}
+	cells = append(cells,
+		runLabPreByteFailoverCell(t, corpus, combo, useIR),
+		runLabMidstreamDisconnectCell(t, corpus, combo, useIR),
+		runLabErrorFormatCell(t, corpus, combo, useIR),
+		runLabSwitchRouteReplayCell(t, corpus, combo, true, useIR),
+		runLabSwitchRouteReplayCell(t, corpus, combo, false, useIR),
+	)
+	return cells
+}
+
+// recordStage4AntigravityComparison updates summary counters for one paired
+// legacy-vs-IR cell and appends a verified defect record whenever leg failed.
+// Legacy-passing cells that fail on Stage 4 append diagnostic lines to
+// regressedDetails so callers fail immediately.
+func recordStage4AntigravityComparison(
+	summary *stage4AntigravitySummary,
+	defects *[]stage4AntigravityDefect,
+	routeSlug, modelFamily string,
+	leg, got testkit.LegacyBaselineEntry,
+	regressedDetails, unresolvedDetails *[]string,
+) {
+	summary.TotalCells++
+	switch leg.Status {
+	case testkit.BaselineStatusPass:
+		summary.LegacyPassed++
+	case testkit.BaselineStatusSkip:
+		summary.LegacySkipped++
+	case testkit.BaselineStatusFail:
+		summary.LegacyFailed++
+	}
+
+	switch got.Status {
+	case testkit.BaselineStatusPass:
+		summary.IRPassed++
+	case testkit.BaselineStatusSkip:
+		summary.IRSkipped++
+	case testkit.BaselineStatusFail:
+		summary.IRFailed++
+		*unresolvedDetails = append(*unresolvedDetails, fmt.Sprintf("%s|%s|%s: rules=%v", routeSlug, got.Scenario, got.Law, got.Rules))
+	}
+
+	if leg.Status == testkit.BaselineStatusPass && got.Status != testkit.BaselineStatusPass {
+		summary.Regressed++
+		*regressedDetails = append(*regressedDetails, fmt.Sprintf("%s|%s|%s: got=%s rules=%v", routeSlug, got.Scenario, got.Law, got.Status, got.Rules))
+	}
+
+	if leg.Status != testkit.BaselineStatusFail {
+		return
+	}
+
+	rec := stage4AntigravityDefect{
+		Route:        routeSlug,
+		Client:       leg.Client,
+		ModelFamily:  modelFamily,
+		Scenario:     leg.Scenario,
+		Law:          leg.Law,
+		LegacyRules:  slices.Clone(leg.Rules),
+		LegacyReason: describeStage4AntigravityLegacyReason(routeSlug, modelFamily, leg),
+	}
+	if got.Status == testkit.BaselineStatusPass {
+		summary.Fixed++
+		rec.Stage4Status = "fixed"
+		rec.Resolution = describeStage4AntigravityFixedResolution(routeSlug, modelFamily, leg)
+	} else {
+		summary.StillPresent++
+		rec.Stage4Status = "still_present"
+		rec.Stage4Rules = slices.Clone(got.Rules)
+	}
+	*defects = append(*defects, rec)
+}
+
+// addStage4AntigravitySummary returns the element-wise sum of a and b.
+func addStage4AntigravitySummary(a, b stage4AntigravitySummary) stage4AntigravitySummary {
+	return stage4AntigravitySummary{
+		TotalCells:    a.TotalCells + b.TotalCells,
+		LegacyPassed:  a.LegacyPassed + b.LegacyPassed,
+		LegacySkipped: a.LegacySkipped + b.LegacySkipped,
+		LegacyFailed:  a.LegacyFailed + b.LegacyFailed,
+		IRPassed:      a.IRPassed + b.IRPassed,
+		IRSkipped:     a.IRSkipped + b.IRSkipped,
+		IRFailed:      a.IRFailed + b.IRFailed,
+		Fixed:         a.Fixed + b.Fixed,
+		StillPresent:  a.StillPresent + b.StillPresent,
+		Regressed:     a.Regressed + b.Regressed,
+	}
+}
+
+// describeStage4AntigravityLegacyReason returns a verified single-line root
+// cause for a failing UseIRConversion=false Antigravity T5 cell. Unrecognized
+// rule combinations return an empty string so assertions catch unaudited cases.
+func describeStage4AntigravityLegacyReason(_ string, _ string, leg testkit.LegacyBaselineEntry) string {
+	switch leg.Law {
+	case lawT5Stream:
+		switch {
+		case slices.Equal(leg.Rules, []string{"missing_event_type", "unclosed_content_block", "missing_terminal_event"}):
+			return "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop."
+		case slices.Equal(leg.Rules, []string{"missing_sequence_number", "bare_error_after_response_created"}):
+			return "Legacy HandleAntigravityCompatStream emits an unnumbered bare event: error frame after response.created instead of closing open items and emitting numbered response.failed."
+		case slices.Equal(leg.Rules, []string{"gateway_http_200"}):
+			return "Legacy HandleAntigravityCompatStream invokes c.Complete() on empty STOP completions before writer.beforeFirstWrite sets Content-Type: text/event-stream, flushing HTTP 200 without SSE headers."
+		case slices.Equal(leg.Rules, []string{"summary_index_mismatch", "unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details"}):
+			return "Legacy Antigravity Gemini->Anthropic->Responses chaining omits reasoning_summary_part wrappers, leaks non-standard name fields onto arguments deltas, and omits terminal usage detail objects."
+		case slices.Equal(leg.Rules, []string{"summary_index_mismatch", "missing_input_tokens_details", "missing_output_tokens_details"}):
+			return "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects."
+		case slices.Equal(leg.Rules, []string{"unexpected_name_on_arguments_delta", "missing_input_tokens_details", "missing_output_tokens_details"}):
+			return "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects."
+		case slices.Equal(leg.Rules, []string{"missing_input_tokens_details", "missing_output_tokens_details"}) ||
+			slices.Equal(leg.Rules, []string{"missing_output_tokens_details"}):
+			return "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed."
+		default:
+			return ""
+		}
+	case lawT5Usage:
+		if slices.Equal(leg.Rules, []string{ruleRequestRejectedBeforeStream}) && leg.Scenario == "empty_response" {
+			return "Legacy HandleAntigravityCompatStream flushes HTTP 200 without Content-Type: text/event-stream on empty STOP completions before writer.beforeFirstWrite runs, preventing client SSE usage validation."
+		}
+		return ""
+	case lawT5Failover:
+		if slices.Equal(leg.Rules, []string{"missing_input_tokens_details", "missing_output_tokens_details"}) {
+			return "Legacy Antigravity pre-byte failover switches to Provider 2 whose Gemini->Anthropic->Responses stream omits required input_tokens_details and output_tokens_details on response.completed."
+		}
+		return ""
+	case lawT5MidstreamTruncate:
+		switch {
+		case slices.Equal(leg.Rules, []string{"missing_event_type", "unclosed_content_block", "missing_terminal_event", ruleMissingUsageLog}):
+			return "Legacy ResponseAdapter.ReadStreaming writes a bare data error without event: error or content_block_stop on mid-stream disconnect and discards observed partial usage."
+		case slices.Equal(leg.Rules, []string{"missing_sequence_number", "bare_error_after_response_created", ruleMissingUsageLog}):
+			return "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect and returns nil result without settling partial usage."
+		case slices.Equal(leg.Rules, []string{ruleMissingUsageLog}):
+			return "Legacy HandleAntigravityCompatStream returns nil StreamResult on mid-stream socket disconnect instead of returning observed partial usageMetadata for settlement."
+		default:
+			return ""
+		}
+	case lawT5SwitchToNative:
+		if slices.Equal(leg.Rules, []string{ruleForeignReplayTokenLeaked}) {
+			return "Legacy GeminiToAnthropicStreamProcessor writes raw upstream thoughtSignature strings into client thinking.signature, leaking foreign CpEB tokens onto Turn 2 native Anthropic requests."
+		}
+		return ""
+	case lawT5SwitchFromNative:
+		switch {
+		case slices.Equal(leg.Rules, []string{ruleForeignReplayTokenLeaked}):
+			return "Legacy TransformClaudeToGeminiWithOptions forwards bare foreign Anthropic EqQB thinking signatures verbatim into v1internal thoughtSignature fields."
+		case slices.Equal(leg.Rules, []string{"missing_input_tokens_details", "missing_output_tokens_details"}):
+			return "Legacy Antigravity Turn 2 Gemini->Anthropic->Responses stream omits required input_tokens_details and output_tokens_details objects on response.completed."
+		default:
+			return ""
+		}
+	default:
+		return ""
+	}
+}
+
+// describeStage4AntigravityFixedResolution returns a verified single-line
+// explanation of how Stage 4's IR pipeline resolved leg on UseIRConversion=true.
+// Unrecognized laws or rule sets return an empty string so reconciliation
+// assertions fail immediately on unaudited fixes.
+func describeStage4AntigravityFixedResolution(_ string, modelFamily string, leg testkit.LegacyBaselineEntry) string {
+	switch leg.Law {
+	case lawT5Stream:
+		switch {
+		case slices.Equal(leg.Rules, []string{"missing_event_type", "unclosed_content_block", "missing_terminal_event"}) ||
+			slices.Equal(leg.Rules, []string{"missing_sequence_number", "bare_error_after_response_created"}):
+			return "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+		case slices.Equal(leg.Rules, []string{"gateway_http_200"}):
+			return "upstream/antigravity.ReadConvertedStreaming flushes staged preamble frames and commits text/event-stream headers before invoking c.Complete() on empty STOP completions."
+		case slices.Contains(leg.Rules, "summary_index_mismatch") ||
+			slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta") ||
+			slices.Contains(leg.Rules, "missing_input_tokens_details") ||
+			slices.Contains(leg.Rules, "missing_output_tokens_details"):
+			return "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+		default:
+			return ""
+		}
+	case lawT5Usage:
+		if slices.Equal(leg.Rules, []string{ruleRequestRejectedBeforeStream}) && leg.Scenario == "empty_response" {
+			return "upstream/antigravity.ReadConvertedStreaming commits text/event-stream headers before c.Complete() on empty STOP completions and aligns client SSE usage counters with settled UsageLog buckets."
+		}
+		return ""
+	case lawT5Failover:
+		if slices.Equal(leg.Rules, []string{"missing_input_tokens_details", "missing_output_tokens_details"}) {
+			return "Pre-semantic staging and single-hop convert.Stream emit clean secondary-provider Responses SSE with complete terminal usage detail objects and single UsageLog attribution."
+		}
+		return ""
+	case lawT5MidstreamTruncate:
+		return "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+	case lawT5SwitchToNative:
+		if modelFamily == "claude-*" {
+			return "sealCarriers wraps Antigravity Claude signatures into trc1:antigravity_claude: envelopes and PrepareNativeReplay safely strips or downgrades them on Turn 2 native paths."
+		}
+		return "sealCarriers wraps Antigravity Gemini thoughtSignatures into trc1:gemini: envelopes and PrepareNativeReplay strips them cleanly on Turn 2 native Messages and Responses paths."
+	case lawT5SwitchFromNative:
+		if slices.Equal(leg.Rules, []string{ruleForeignReplayTokenLeaked}) {
+			return "openCarriers and selectReplayTokens drop bare foreign native signatures on cross-protocol Antigravity turns instead of leaking them into v1internal thoughtSignature."
+		}
+		return "openCarriers drops foreign native ciphertext and single-hop convert.Stream emits grammar-valid Turn 2 Responses SSE with complete terminal usage detail objects."
+	default:
+		return ""
+	}
 }

@@ -1,0 +1,1357 @@
+{
+  "stage": 4,
+  "routes": [
+    {
+      "route": "messages_via_antigravity_claude",
+      "client": "anthropic_messages",
+      "model_family": "claude-*",
+      "model": "claude-sonnet-4-5",
+      "summary": {
+        "total_cells": 71,
+        "legacy_passed": 52,
+        "legacy_skipped": 14,
+        "legacy_failed": 5,
+        "ir_passed": 57,
+        "ir_skipped": 14,
+        "ir_failed": 0,
+        "fixed": 5,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "messages_via_antigravity_gemini",
+      "client": "anthropic_messages",
+      "model_family": "gemini-*",
+      "model": "gemini-2.5-pro",
+      "summary": {
+        "total_cells": 71,
+        "legacy_passed": 52,
+        "legacy_skipped": 14,
+        "legacy_failed": 5,
+        "ir_passed": 57,
+        "ir_skipped": 14,
+        "ir_failed": 0,
+        "fixed": 5,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "model": "claude-sonnet-4-5",
+      "summary": {
+        "total_cells": 71,
+        "legacy_passed": 30,
+        "legacy_skipped": 6,
+        "legacy_failed": 35,
+        "ir_passed": 65,
+        "ir_skipped": 6,
+        "ir_failed": 0,
+        "fixed": 35,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "model": "gemini-2.5-pro",
+      "summary": {
+        "total_cells": 71,
+        "legacy_passed": 30,
+        "legacy_skipped": 6,
+        "legacy_failed": 35,
+        "ir_passed": 65,
+        "ir_skipped": 6,
+        "ir_failed": 0,
+        "fixed": 35,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "chat_via_antigravity_claude",
+      "client": "openai_chat_completions",
+      "model_family": "claude-*",
+      "model": "claude-sonnet-4-5",
+      "summary": {
+        "total_cells": 71,
+        "legacy_passed": 46,
+        "legacy_skipped": 22,
+        "legacy_failed": 3,
+        "ir_passed": 49,
+        "ir_skipped": 22,
+        "ir_failed": 0,
+        "fixed": 3,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "chat_via_antigravity_gemini",
+      "client": "openai_chat_completions",
+      "model_family": "gemini-*",
+      "model": "gemini-2.5-pro",
+      "summary": {
+        "total_cells": 71,
+        "legacy_passed": 46,
+        "legacy_skipped": 22,
+        "legacy_failed": 3,
+        "ir_passed": 49,
+        "ir_skipped": 22,
+        "ir_failed": 0,
+        "fixed": 3,
+        "still_present": 0,
+        "regressed": 0
+      }
+    }
+  ],
+  "overall": {
+    "total_cells": 426,
+    "legacy_passed": 256,
+    "legacy_skipped": 84,
+    "legacy_failed": 86,
+    "ir_passed": 342,
+    "ir_skipped": 84,
+    "ir_failed": 0,
+    "fixed": 86,
+    "still_present": 0,
+    "regressed": 0
+  },
+  "defects": [
+    {
+      "route": "messages_via_antigravity_claude",
+      "client": "anthropic_messages",
+      "model_family": "claude-*",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_event_type",
+        "unclosed_content_block",
+        "missing_terminal_event"
+      ],
+      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "messages_via_antigravity_claude",
+      "client": "anthropic_messages",
+      "model_family": "claude-*",
+      "scenario": "stream_error_event",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_event_type",
+        "unclosed_content_block",
+        "missing_terminal_event"
+      ],
+      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "messages_via_antigravity_claude",
+      "client": "anthropic_messages",
+      "model_family": "claude-*",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "missing_event_type",
+        "unclosed_content_block",
+        "missing_terminal_event",
+        "missing_usage_log"
+      ],
+      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming writes a bare data error without event: error or content_block_stop on mid-stream disconnect and discards observed partial usage.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+    },
+    {
+      "route": "messages_via_antigravity_claude",
+      "client": "anthropic_messages",
+      "model_family": "claude-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_TO_NATIVE",
+      "legacy_rules": [
+        "foreign_replay_token_leaked"
+      ],
+      "legacy_reason": "Legacy GeminiToAnthropicStreamProcessor writes raw upstream thoughtSignature strings into client thinking.signature, leaking foreign CpEB tokens onto Turn 2 native Anthropic requests.",
+      "stage4_status": "fixed",
+      "resolution": "sealCarriers wraps Antigravity Claude signatures into trc1:antigravity_claude: envelopes and PrepareNativeReplay safely strips or downgrades them on Turn 2 native paths."
+    },
+    {
+      "route": "messages_via_antigravity_claude",
+      "client": "anthropic_messages",
+      "model_family": "claude-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_FROM_NATIVE",
+      "legacy_rules": [
+        "foreign_replay_token_leaked"
+      ],
+      "legacy_reason": "Legacy TransformClaudeToGeminiWithOptions forwards bare foreign Anthropic EqQB thinking signatures verbatim into v1internal thoughtSignature fields.",
+      "stage4_status": "fixed",
+      "resolution": "openCarriers and selectReplayTokens drop bare foreign native signatures on cross-protocol Antigravity turns instead of leaking them into v1internal thoughtSignature."
+    },
+    {
+      "route": "messages_via_antigravity_gemini",
+      "client": "anthropic_messages",
+      "model_family": "gemini-*",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_event_type",
+        "unclosed_content_block",
+        "missing_terminal_event"
+      ],
+      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "messages_via_antigravity_gemini",
+      "client": "anthropic_messages",
+      "model_family": "gemini-*",
+      "scenario": "stream_error_event",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_event_type",
+        "unclosed_content_block",
+        "missing_terminal_event"
+      ],
+      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming emits a bare data JSON error line on truncated or inline-error streams without an event: error header or prior content_block_stop.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "messages_via_antigravity_gemini",
+      "client": "anthropic_messages",
+      "model_family": "gemini-*",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "missing_event_type",
+        "unclosed_content_block",
+        "missing_terminal_event",
+        "missing_usage_log"
+      ],
+      "legacy_reason": "Legacy ResponseAdapter.ReadStreaming writes a bare data error without event: error or content_block_stop on mid-stream disconnect and discards observed partial usage.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+    },
+    {
+      "route": "messages_via_antigravity_gemini",
+      "client": "anthropic_messages",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_TO_NATIVE",
+      "legacy_rules": [
+        "foreign_replay_token_leaked"
+      ],
+      "legacy_reason": "Legacy GeminiToAnthropicStreamProcessor writes raw upstream thoughtSignature strings into client thinking.signature, leaking foreign CpEB tokens onto Turn 2 native Anthropic requests.",
+      "stage4_status": "fixed",
+      "resolution": "sealCarriers wraps Antigravity Gemini thoughtSignatures into trc1:gemini: envelopes and PrepareNativeReplay strips them cleanly on Turn 2 native Messages and Responses paths."
+    },
+    {
+      "route": "messages_via_antigravity_gemini",
+      "client": "anthropic_messages",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_FROM_NATIVE",
+      "legacy_rules": [
+        "foreign_replay_token_leaked"
+      ],
+      "legacy_reason": "Legacy TransformClaudeToGeminiWithOptions forwards bare foreign Anthropic EqQB thinking signatures verbatim into v1internal thoughtSignature fields.",
+      "stage4_status": "fixed",
+      "resolution": "openCarriers and selectReplayTokens drop bare foreign native signatures on cross-protocol Antigravity turns instead of leaking them into v1internal thoughtSignature."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "text_basic",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "text_unicode_split",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "system_roles",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_single",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_parallel",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_args_fragmented",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_args_empty",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_result_image",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_result_error",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tool_ids_missing",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "reasoning_summary",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits reasoning_summary_part wrappers, leaks non-standard name fields onto arguments deltas, and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "reasoning_token_foreign",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits reasoning_summary_part wrappers, leaks non-standard name fields onto arguments deltas, and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "reasoning_carrier_roundtrip",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "reasoning_encrypted_only",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "legacy_history",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tools_custom",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tools_namespace",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tools_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "tools_hosted_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "image_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "document_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "structured_output",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "stop_sequence",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "max_tokens",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "refusal",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "usage_cache",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_sequence_number",
+        "bare_error_after_response_created"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream emits an unnumbered bare event: error frame after response.created instead of closing open items and emitting numbered response.failed.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "stream_error_event",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_sequence_number",
+        "bare_error_after_response_created"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream emits an unnumbered bare event: error frame after response.created instead of closing open items and emitting numbered response.failed.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "upstream_sse_quirks",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "empty_response",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_200"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream invokes c.Complete() on empty STOP completions before writer.beforeFirstWrite sets Content-Type: text/event-stream, flushing HTTP 200 without SSE headers.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming flushes staged preamble frames and commits text/event-stream headers before invoking c.Complete() on empty STOP completions."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "empty_response",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream flushes HTTP 200 without Content-Type: text/event-stream on empty STOP completions before writer.beforeFirstWrite runs, preventing client SSE usage validation.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming commits text/event-stream headers before c.Complete() on empty STOP completions and aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "failover_pre_first_byte",
+      "law": "T5_FAILOVER",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity pre-byte failover switches to Provider 2 whose Gemini->Anthropic->Responses stream omits required input_tokens_details and output_tokens_details on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Pre-semantic staging and single-hop convert.Stream emit clean secondary-provider Responses SSE with complete terminal usage detail objects and single UsageLog attribution."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "missing_sequence_number",
+        "bare_error_after_response_created",
+        "missing_usage_log"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect and returns nil result without settling partial usage.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+    },
+    {
+      "route": "responses_via_antigravity_claude",
+      "client": "openai_responses",
+      "model_family": "claude-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_FROM_NATIVE",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Turn 2 Gemini->Anthropic->Responses stream omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "openCarriers drops foreign native ciphertext and single-hop convert.Stream emits grammar-valid Turn 2 Responses SSE with complete terminal usage detail objects."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "text_basic",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "text_unicode_split",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "system_roles",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_single",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_parallel",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_args_fragmented",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_args_empty",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_result_image",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_result_error",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tool_ids_missing",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_summary",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits reasoning_summary_part wrappers, leaks non-standard name fields onto arguments deltas, and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_token_foreign",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits reasoning_summary_part wrappers, leaks non-standard name fields onto arguments deltas, and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_carrier_roundtrip",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_encrypted_only",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "legacy_history",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "summary_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits reasoning_summary_text deltas without reasoning_summary_part.added/done wrappers and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tools_custom",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tools_namespace",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tools_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "tools_hosted_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "image_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "document_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "structured_output",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "stop_sequence",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "max_tokens",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "refusal",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "usage_cache",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining omits required input_tokens_details.cached_tokens and output_tokens_details.reasoning_tokens objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_sequence_number",
+        "bare_error_after_response_created"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream emits an unnumbered bare event: error frame after response.created instead of closing open items and emitting numbered response.failed.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "stream_error_event",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_sequence_number",
+        "bare_error_after_response_created"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream emits an unnumbered bare event: error frame after response.created instead of closing open items and emitting numbered response.failed.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming unwraps v1internal frames losslessly and closes open blocks/items via convert.Stream.Close(cause) before emitting one terminal SSE error."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "upstream_sse_quirks",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Gemini->Anthropic->Responses chaining emits non-standard name fields on response.function_call_arguments.delta and omits terminal usage detail objects.",
+      "stage4_status": "fixed",
+      "resolution": "Single-hop convert.Exchange and upstream/antigravity.ReadConvertedStreaming eliminate intermediate Anthropic/Responses chaining and emit grammar-valid client SSE with complete usage details."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "empty_response",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_200"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream invokes c.Complete() on empty STOP completions before writer.beforeFirstWrite sets Content-Type: text/event-stream, flushing HTTP 200 without SSE headers.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming flushes staged preamble frames and commits text/event-stream headers before invoking c.Complete() on empty STOP completions."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "empty_response",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream flushes HTTP 200 without Content-Type: text/event-stream on empty STOP completions before writer.beforeFirstWrite runs, preventing client SSE usage validation.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming commits text/event-stream headers before c.Complete() on empty STOP completions and aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "failover_pre_first_byte",
+      "law": "T5_FAILOVER",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity pre-byte failover switches to Provider 2 whose Gemini->Anthropic->Responses stream omits required input_tokens_details and output_tokens_details on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "Pre-semantic staging and single-hop convert.Stream emit clean secondary-provider Responses SSE with complete terminal usage detail objects and single UsageLog attribution."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "missing_sequence_number",
+        "bare_error_after_response_created",
+        "missing_usage_log"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream writes an unnumbered bare event: error after response.created on mid-stream disconnect and returns nil result without settling partial usage.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+    },
+    {
+      "route": "responses_via_antigravity_gemini",
+      "client": "openai_responses",
+      "model_family": "gemini-*",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_FROM_NATIVE",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy Antigravity Turn 2 Gemini->Anthropic->Responses stream omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage4_status": "fixed",
+      "resolution": "openCarriers drops foreign native ciphertext and single-hop convert.Stream emits grammar-valid Turn 2 Responses SSE with complete terminal usage detail objects."
+    },
+    {
+      "route": "chat_via_antigravity_claude",
+      "client": "openai_chat_completions",
+      "model_family": "claude-*",
+      "scenario": "empty_response",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_200"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream invokes c.Complete() on empty STOP completions before writer.beforeFirstWrite sets Content-Type: text/event-stream, flushing HTTP 200 without SSE headers.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming flushes staged preamble frames and commits text/event-stream headers before invoking c.Complete() on empty STOP completions."
+    },
+    {
+      "route": "chat_via_antigravity_claude",
+      "client": "openai_chat_completions",
+      "model_family": "claude-*",
+      "scenario": "empty_response",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream flushes HTTP 200 without Content-Type: text/event-stream on empty STOP completions before writer.beforeFirstWrite runs, preventing client SSE usage validation.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming commits text/event-stream headers before c.Complete() on empty STOP completions and aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "chat_via_antigravity_claude",
+      "client": "openai_chat_completions",
+      "model_family": "claude-*",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "missing_usage_log"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream returns nil StreamResult on mid-stream socket disconnect instead of returning observed partial usageMetadata for settlement.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+    },
+    {
+      "route": "chat_via_antigravity_gemini",
+      "client": "openai_chat_completions",
+      "model_family": "gemini-*",
+      "scenario": "empty_response",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_200"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream invokes c.Complete() on empty STOP completions before writer.beforeFirstWrite sets Content-Type: text/event-stream, flushing HTTP 200 without SSE headers.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming flushes staged preamble frames and commits text/event-stream headers before invoking c.Complete() on empty STOP completions."
+    },
+    {
+      "route": "chat_via_antigravity_gemini",
+      "client": "openai_chat_completions",
+      "model_family": "gemini-*",
+      "scenario": "empty_response",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream flushes HTTP 200 without Content-Type: text/event-stream on empty STOP completions before writer.beforeFirstWrite runs, preventing client SSE usage validation.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming commits text/event-stream headers before c.Complete() on empty STOP completions and aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "chat_via_antigravity_gemini",
+      "client": "openai_chat_completions",
+      "model_family": "gemini-*",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "missing_usage_log"
+      ],
+      "legacy_reason": "Legacy HandleAntigravityCompatStream returns nil StreamResult on mid-stream socket disconnect instead of returning observed partial usageMetadata for settlement.",
+      "stage4_status": "fixed",
+      "resolution": "upstream/antigravity.ReadConvertedStreaming closes open client blocks via convert.Stream.Close(cause), writes WriteRawTerminalSSE, and returns observed partial usage for settlement."
+    }
+  ]
+}

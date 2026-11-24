@@ -1,15 +1,18 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -89,6 +92,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	routepromotion "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	routeprovider "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -909,6 +913,12 @@ type labOptions struct {
 	// hostnames to local test server URLs while keeping official vendor BaseURLs
 	// intact on provider credentials.
 	HostOverrides map[string]string // optional target hostname to local URL map
+	// Settings seeds the in-memory runtime settings repository before router
+	// assembly; tests can mutate values live afterward via SetSetting.
+	Settings map[string]string // optional initial runtime setting values
+	// ErrorRules supplies administrator error-passthrough rules bound across
+	// Messages and OpenAI attempt runtimes when non-empty; nil leaves rules unset.
+	ErrorRules []*errorpolicy.ErrorPassthroughRule // optional error-passthrough rules
 }
 
 // protocolLabRouter bundles the assembled Gin gateway engine with in-memory
@@ -923,18 +933,21 @@ type protocolLabRouter struct {
 	// groupMu serializes concurrent reads and dynamic replacements of group
 	// across HTTP request admission, group policy lookups, and multi-turn
 	// provider or fallback reconfigurations.
-	groupMu        sync.RWMutex                        // active routing group lock
-	group          *routing.Group                      // active routing group configuration
-	providers      *protocolLabProviderStore           // mutable in-memory provider repository
-	blocks         *providercore.RuntimeBlockState     // shared OpenAI and Grok runtime block state
-	modelTransient *providercore.ModelTransientState   // shared OpenAI model-transient cooldown state
-	usageStore     *protocolLabUsageStore              // thread-safe captured UsageLog store
-	settlements    *protocolLabSettlementStore         // thread-safe captured billing command store
-	qoderClient    *protocolLabQoderClient             // Qoder stream client bound to lab pool
-	qoderTokens    *provideradapter.QoderTokenProvider // in-memory Qoder session cache
-	unified        *gatewayhttp.UnifiedTextExecutor    // assembled unified text executor
-	wsExecutor     *wshttp.OpenAIWebSocketExecutor     // assembled Responses WebSocket executor
-	countTokens    *gatewayhttp.CountTokensHandler     // assembled Messages count_tokens handler
+	groupMu           sync.RWMutex                         // active routing group lock
+	group             *routing.Group                       // active routing group configuration
+	settings          *protocolLabSettingsStore            // thread-safe runtime settings repository
+	tokenCache        *protocolLabAccessTokenCache         // in-memory OAuth access-token cache
+	antigravityTokens *providercore.AntigravityTokenSource // assembled Antigravity OAuth token source
+	providers         *protocolLabProviderStore            // mutable in-memory provider repository
+	blocks            *providercore.RuntimeBlockState      // shared OpenAI and Grok runtime block state
+	modelTransient    *providercore.ModelTransientState    // shared OpenAI model-transient cooldown state
+	usageStore        *protocolLabUsageStore               // thread-safe captured UsageLog store
+	settlements       *protocolLabSettlementStore          // thread-safe captured billing command store
+	qoderClient       *protocolLabQoderClient              // Qoder stream client bound to lab pool
+	qoderTokens       *provideradapter.QoderTokenProvider  // in-memory Qoder session cache
+	unified           *gatewayhttp.UnifiedTextExecutor     // assembled unified text executor
+	wsExecutor        *wshttp.OpenAIWebSocketExecutor      // assembled Responses WebSocket executor
+	countTokens       *gatewayhttp.CountTokensHandler      // assembled Messages count_tokens handler
 }
 
 // protocolLabTransport executes outbound upstream HTTP requests through a real
@@ -944,7 +957,7 @@ type protocolLabTransport struct {
 	// pool owns local HTTP keep-alive connections and closes idle sockets in test cleanup.
 	pool          *httpclient.UpstreamPool  // real outbound connection pool
 	headerTimeout time.Duration             // response header wait budget
-	providers     *protocolLabProviderStore // optional provider store for local Bedrock/Vertex endpoint overrides
+	providers     *protocolLabProviderStore // optional provider store for local endpoint overrides
 	hostOverrides map[string]string         // optional lowercase target hostname to local URL overrides
 }
 
@@ -1018,6 +1031,82 @@ type protocolLabQoderClient struct {
 	// endpoints.
 	mu      sync.RWMutex // upstream base URL lock
 	baseURL string       // active Qoder upstream base URL
+}
+
+// protocolLabSettingsStore implements settingscore.Repository in memory with
+// RWMutex synchronization so runtime readers observe live test setting updates.
+type protocolLabSettingsStore struct {
+	settingscore.Repository // unused repository methods
+
+	// mu serializes concurrent runtime lookups of values in Get, GetValue,
+	// GetMultiple, and GetAll against live writes to values in Set,
+	// SetMultiple, and Delete.
+	mu     sync.RWMutex      // setting map access lock
+	values map[string]string // stored runtime setting key-value entries
+}
+
+// protocolLabCachedToken pairs an OAuth access token with its expiration deadline.
+type protocolLabCachedToken struct {
+	token string // cached OAuth bearer access token
+	// expiresAt bounds token validity in GetAccessToken; a zero Time leaves
+	// the cached bearer token valid without expiration.
+	expiresAt time.Time // UTC expiration deadline, or zero when unbounded
+}
+
+// protocolLabAccessTokenCache implements providercore.AccessTokenCache in
+// memory with mutex synchronization across token entries and refresh locks.
+type protocolLabAccessTokenCache struct {
+	// mu serializes concurrent GetAccessToken, SetAccessToken, DeleteAccessToken,
+	// AcquireRefreshLock, ReleaseRefreshLock, and Reset operations across both
+	// tokens and locks maps during parallel provider credential lookups.
+	mu     sync.Mutex                        // cache and refresh-lock access lock
+	tokens map[string]protocolLabCachedToken // cached access tokens keyed by provider token hash
+	locks  map[string]time.Time              // active refresh lock deadlines keyed by cache key
+}
+
+// protocolLabAntigravityRequest captures the outer v1internal request envelope
+// and unwrapped inner Gemini JSON payload sent to a local Antigravity upstream.
+type protocolLabAntigravityRequest struct {
+	Path        string      // incoming HTTP URL path such as /v1internal:streamGenerateContent
+	RawQuery    string      // incoming raw URL query string such as alt=sse
+	Headers     http.Header // cloned incoming HTTP headers including Authorization
+	RawEnvelope []byte      // verbatim outer v1internal JSON request payload
+	Project     string      // outer v1internal GCP project identifier
+	Model       string      // outer v1internal target model identifier
+	RequestID   string      // outer v1internal agent request correlation ID
+	UserAgent   string      // outer v1internal userAgent string
+	RequestType string      // outer v1internal requestType string
+	InnerBody   []byte      // verbatim inner Gemini GenerateContent JSON object bytes
+}
+
+// protocolLabAntigravityUpstream adapts a scripted mockupstream.Handler to the
+// Antigravity v1internal wire contract by unwrapping incoming {"project",
+// "model", "request"} envelopes and wrapping outgoing Gemini payloads into
+// {"response": ...} envelopes.
+type protocolLabAntigravityUpstream struct {
+	mock *mockupstream.Handler // underlying scripted Gemini validator and responder
+
+	// mu serializes concurrent ServeHTTP and recordEnvelopeError appends to
+	// envelopes and envelopeErrors against Envelopes, Violations,
+	// AssertNoViolations, and Reset reads or clears from test goroutines.
+	mu             sync.Mutex                      // envelope log access lock
+	envelopes      []protocolLabAntigravityRequest // chronological captured v1internal envelopes
+	envelopeErrors []string                        // outer v1internal envelope validation errors
+}
+
+// protocolLabHijackRecorder buffers an HTTP response from mockupstream.Handler
+// in memory while recording whether Fault.TruncateAfterFrames requested socket
+// hijacking to simulate an abrupt mid-stream disconnect.
+type protocolLabHijackRecorder struct {
+	// header, body, status, wroteHeader, and hijacked capture one synchronous
+	// mockupstream ServeHTTP exchange: wroteHeader latches the first committed
+	// status across WriteHeader, Write, and Flush, while hijacked tells the
+	// outer v1internal handler to close the live TCP socket after wrapping body.
+	header      http.Header  // buffered HTTP response header map
+	body        bytes.Buffer // buffered HTTP response body bytes
+	status      int          // committed HTTP status code, or default 200 before WriteHeader
+	wroteHeader bool         // whether WriteHeader has already latched status
+	hijacked    bool         // whether Hijack was invoked to truncate an SSE stream
 }
 
 // GetValue reads one fixture setting and distinguishes absence from storage failure.
@@ -4217,9 +4306,9 @@ func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ i
 }
 
 // localEndpointOverride returns a non-empty base_url credential for Bedrock,
-// Vertex service_account, or Anthropic and Gemini OAuth providers whose request
-// builders otherwise target fixed cloud hostnames. Providers without a
-// configured base_url or outside those auth types return an empty string.
+// Vertex service_account, or Anthropic, Gemini, and Antigravity OAuth providers
+// whose request builders otherwise target fixed cloud hostnames. Providers
+// without a configured base_url or outside those auth types return an empty string.
 func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 	t.providers.mu.RLock()
 	defer t.providers.mu.RUnlock()
@@ -4231,6 +4320,7 @@ func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 		if rec.Type == capability.ProviderTypeBedrock ||
 			rec.Type == capability.ProviderTypeServiceAccount ||
 			(rec.Platform == capability.PlatformGemini && rec.Type == capability.ProviderTypeOAuth) ||
+			(rec.Platform == capability.PlatformAntigravity && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformAnthropic && (rec.Type == capability.ProviderTypeOAuth || rec.Type == capability.ProviderTypeSetupToken)) {
 			return strings.TrimSpace(rec.GetCredential("base_url"))
 		}
@@ -4877,9 +4967,10 @@ func (r *protocolLabRouter) ResetUsageLogs() {
 }
 
 // SetProviders replaces the active provider list on r's group with fresh
-// schedulable records and clears runtime block and model-transient cooldowns
-// for old and new provider IDs. Multi-turn tests call SetProviders between
-// turns to switch upstream protocols or reset degraded accounts cleanly.
+// schedulable records and clears runtime block, model-transient cooldown, and
+// cached OAuth access-token state for old and new provider IDs. Multi-turn
+// tests call SetProviders between turns to switch upstream protocols or reset
+// degraded accounts cleanly.
 func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 	tb.Helper()
 	r.groupMu.RLock()
@@ -4938,6 +5029,31 @@ func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 			}
 		}
 	}
+	if r.tokenCache != nil {
+		// Clear cached OAuth tokens when provider specifications change so reused
+		// provider IDs never inherit credentials from an outgoing provider record.
+		r.tokenCache.Reset()
+	}
+}
+
+// SetSetting stores or replaces key in r's in-memory settings repository under
+// its write lock so live requests observe the new value immediately. Calling
+// SetSetting on a router without an initialized settings store is a no-op.
+func (r *protocolLabRouter) SetSetting(key, value string) {
+	if r.settings == nil {
+		return
+	}
+	_ = r.settings.Set(context.Background(), key, value)
+}
+
+// DeleteSetting removes key from r's in-memory settings repository under its
+// write lock so subsequent runtime lookups revert to built-in defaults. Calling
+// DeleteSetting when key is absent or settings is nil succeeds as a no-op.
+func (r *protocolLabRouter) DeleteSetting(key string) {
+	if r.settings == nil {
+		return
+	}
+	_ = r.settings.Delete(context.Background(), key)
 }
 
 // SetProtocolFallbacks replaces the active group's protocol_fallbacks map with
@@ -4975,9 +5091,10 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 //
 // Zero-valued labOptions fields default to all four text protocols, a 10s
 // keepalive interval, 5s stall and header timeouts, max(len(Providers), 1)
-// failover switches, and legacy conversion (UseIRConversion false), and
-// background workers register tb.Cleanup hooks. Setting opts.UseIRConversion
-// propagates that flag across all assembled gateway executors and runtimes.
+// failover switches, empty runtime settings and error-passthrough rules, and
+// legacy conversion (UseIRConversion false), while background workers register
+// tb.Cleanup hooks. Setting opts.UseIRConversion propagates that flag across
+// all assembled gateway executors and runtimes.
 func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	tb.Helper()
 
@@ -5039,6 +5156,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 
 	cache := newProtocolLabGatewayCache()
+	settingsStore := newProtocolLabSettingsStore(opts.Settings)
+	tokenCache := newProtocolLabAccessTokenCache()
 	providerStore := &protocolLabProviderStore{}
 	usageStore := &protocolLabUsageStore{}
 	settlementStore := &protocolLabSettlementStore{}
@@ -5072,6 +5191,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Cache:          cache,
 		APIKey:         "lab-api-key",
 		group:          group,
+		settings:       settingsStore,
+		tokenCache:     tokenCache,
 		providers:      providerStore,
 		blocks:         blocks,
 		modelTransient: modelTransient,
@@ -5083,7 +5204,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	lab.SetProviders(tb, opts.Providers)
 
 	groupRepo := protocolLabGroupRepo{router: lab}
-	readers := gatewaytestkit.RuntimeReaders(nil)
+	readers := gatewaytestkit.RuntimeReaders(settingsStore)
+	var errorRules *errorpolicy.ErrorPassthroughService
+	if len(opts.ErrorRules) > 0 {
+		errorRules = gatewaytestkit.ErrorRules(opts.ErrorRules)
+	}
 	health := newAppHealthObserverFixture(providerStore, cfg)
 	concurrency := scheduler.NewConcurrencyService(&fakeConcurrencyCache{})
 
@@ -5280,7 +5405,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 	geminiExec := provideGeminiExecutor(geminiRuntime)
 
-	antigravityExec := buildProtocolLabAntigravityExecutor(providerStore, transport, health, readers, cache, googleOpts, dailyReset, activity, googleToolCalls)
+	antigravityExec, antigravityTokens := buildProtocolLabAntigravityExecutor(providerStore, tokenCache, transport, health, readers, cache, googleOpts, dailyReset, activity, googleToolCalls)
+	lab.antigravityTokens = antigravityTokens
 	qoderRuntime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
 		Attributes:      readers.Attributes,
 		Tokens:          qoderTokens,
@@ -5316,6 +5442,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Config:       cfg,
 		Funding:      funding,
 		Keys:         keys,
+		Rules:        errorRules,
 		Concurrency:  resources.Concurrency,
 		Images:       resources.Images,
 		MaxSwitches:  maxSwitches,
@@ -5325,11 +5452,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	})
 
 	retryCooldown := providercore.NewRetryCooldown(fixtureRetryStore{providerStore}, providercore.RetryCooldownOptions{})
-	msgBindings := provideMessageHTTPBindings(planner, cache, schedulerState, funding, nil, nil, readers.Gateway, nil, concurrency, cfg, genericChoices, keys, nil)
+	msgBindings := provideMessageHTTPBindings(planner, cache, schedulerState, funding, errorRules, nil, readers.Gateway, nil, concurrency, cfg, genericChoices, keys, nil)
 	digest := session.NewDigestSessionStore()
 	msgRuntime := provideMessageAttemptRuntime(
 		retryCooldown, digest, messagesExec, antigravityExec, geminiExec,
-		funding, keys, recorders, msgBindings, nil, nil, nil, cfg,
+		funding, keys, recorders, msgBindings, errorRules, nil, nil, cfg,
 		availability, genericChoices, nil, cache, prices,
 	)
 	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
@@ -5367,7 +5494,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	commonOpenAI := provideOpenAIAttemptBindings(
 		source.Responses, keys, resources, gatewayhttp.NewBoundCyberHandler(source.Blocks, nil, moderationflow.Runtime{Recorder: recorders.OpenAI, Blocks: source.Blocks, Tasks: fixtureCyberTasks{source}}),
-		nil, nil, recorders, nil, availability, compatChoices, unified, genericChoices, funding, nil, planner, cache,
+		errorRules, nil, recorders, nil, availability, compatChoices, unified, genericChoices, funding, nil, planner, cache,
 	)
 	mediaRuntime := mediaentry.New(mediaBindings(
 		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
@@ -5541,11 +5668,14 @@ func newHeartbeatRouteRouter(t *testing.T, url, kind string, interval time.Durat
 }
 
 // buildProtocolLabAntigravityExecutor constructs a local-HTTP-capable
-// AntigravityExecutor wired to store, transport, health, cache, and shared
-// toolCalls. Provider records with a non-empty base_url credential route
-// v1internal requests to local httptest servers instead of live Antigravity endpoints.
+// AntigravityExecutor and its in-memory AntigravityTokenSource wired to store,
+// tokenCache, transport, health, cache, and shared toolCalls. Provider records
+// with a non-empty base_url credential route v1internal requests (including
+// multi-URL and model-fallback attempts) to local httptest servers instead of
+// live Antigravity endpoints.
 func buildProtocolLabAntigravityExecutor(
 	store *protocolLabProviderStore,
+	tokenCache *protocolLabAccessTokenCache,
 	transport httpclient.UpstreamTransport,
 	health *provideradapter.UpstreamHealth,
 	readers *gatewayprovider.RuntimeReaders,
@@ -5554,7 +5684,7 @@ func buildProtocolLabAntigravityExecutor(
 	dailyReset func() *int64,
 	activity *gatewayRequestActivity,
 	toolCalls *session.GeminiToolCalls,
-) *gatewayhttp.AntigravityExecutor {
+) (*gatewayhttp.AntigravityExecutor, *providercore.AntigravityTokenSource) {
 	agHealth := &providercore.AntigravityHealth{
 		Store:     store,
 		ModelKeys: provideradapter.AntigravityModelLimitKeys,
@@ -5566,6 +5696,8 @@ func buildProtocolLabAntigravityExecutor(
 		},
 	}
 	resolveBase := func(value *providercore.Record) string {
+		// Prefer an explicit local base_url credential so tests intercept v1internal
+		// calls without dialing production Antigravity cloud endpoints.
 		if value != nil {
 			if custom := strings.TrimSpace(value.GetCredential("base_url")); custom != "" {
 				return custom
@@ -5573,14 +5705,77 @@ func buildProtocolLabAntigravityExecutor(
 		}
 		return antigravity.ResolveAntigravityForwardBaseURL("auto", provideradapter.AntigravityPaidTier(value))
 	}
-	retry := &provideradapter.AntigravityRetry{
-		Health:  agHealth,
-		Policy:  health.Core,
-		Do:      transport.Do,
-		BaseURL: resolveBase,
-		BaseURLs: func(value *providercore.Record) []string {
-			return []string{resolveBase(value)}
+	resolveBaseURLs := func(value *providercore.Record) []string {
+		// Accept both typed string slices and JSON-decoded []any slices in base_urls
+		// before falling back to the single endpoint selected by resolveBase.
+		if value != nil {
+			if rawURLs, ok := value.Credentials["base_urls"]; ok {
+				switch typed := rawURLs.(type) {
+				case []string:
+					var urls []string
+					for _, u := range typed {
+						if trimmed := strings.TrimSpace(u); trimmed != "" {
+							urls = append(urls, trimmed)
+						}
+					}
+					if len(urls) > 0 {
+						return urls
+					}
+				case []any:
+					var urls []string
+					for _, item := range typed {
+						if s, sOK := item.(string); sOK {
+							if trimmed := strings.TrimSpace(s); trimmed != "" {
+								urls = append(urls, trimmed)
+							}
+						}
+					}
+					if len(urls) > 0 {
+						return urls
+					}
+				}
+			}
+		}
+		return []string{resolveBase(value)}
+	}
+	tokens := &providercore.AntigravityTokenSource{
+		Options: providercore.AntigravityTokenOptions{
+			Cache:                tokenCache,
+			Repository:           fixtureRetryStore{store},
+			Policy:               providercore.AntigravityProviderRefreshPolicy(),
+			SetTempUnschedulable: store.SetTempUnschedulable,
+			FillProject: func(_ context.Context, value *providercore.Record, _ string) (string, error) {
+				if value == nil {
+					return "", nil
+				}
+				// Read lab_backfill_project_id from Extra when project_id is missing
+				// so tests exercise project resolution without calling Google Cloud.
+				if backfill := strings.TrimSpace(value.GetExtraString("lab_backfill_project_id")); backfill != "" {
+					return backfill, nil
+				}
+				return "", nil
+			},
+			Persist: func(_ context.Context, value *providercore.Record, creds map[string]any) error {
+				if value == nil {
+					return nil
+				}
+				// Write refreshed tokens or backfilled project_id maps back into store
+				// so subsequent provider lookups observe the updated credentials.
+				store.persistCredentials(value.ID, creds)
+				return nil
+			},
+			Warn:  slog.Warn,
+			Debug: slog.Debug,
 		},
+	}
+	// Cap upstream error-response reads at 512 KiB so structured Google error JSON
+	// parses intact without unbounded memory allocation.
+	retry := &provideradapter.AntigravityRetry{
+		Health:         agHealth,
+		Policy:         health.Core,
+		Do:             transport.Do,
+		BaseURL:        resolveBase,
+		BaseURLs:       resolveBaseURLs,
 		BodyLimit:      func() int64 { return 512 << 10 },
 		LogConfig:      opts.LogConfig,
 		TruncateString: logredact.TruncateUTF8,
@@ -5599,7 +5794,7 @@ func buildProtocolLabAntigravityExecutor(
 	return provideAntigravityExecutor(&googleforward.Antigravity{
 		Attributes: readers.Attributes,
 		Options:    opts,
-		Tokens:     &providercore.AntigravityTokenSource{},
+		Tokens:     tokens,
 		Retry:      retry,
 		Errors:     observer,
 		Store:      store,
@@ -5609,7 +5804,7 @@ func buildProtocolLabAntigravityExecutor(
 		Sticky:     cache,
 		ToolCalls:  toolCalls,
 		Enter:      activity.Enter,
-	})
+	}), tokens
 }
 
 // buildProtocolLabProviderRecord normalizes one labProvider specification into
@@ -5800,7 +5995,7 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 		SupportsServiceTier:        true,
 	}
 	canonicalModels := []string{
-		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6", "us.anthropic.claude-sonnet-4-6", "claude-opus-4-6", "claude-fable-5",
+		"claude-sonnet-4-5", "claude-sonnet-4-5-thinking", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6", "us.anthropic.claude-sonnet-4-6", "claude-opus-4-6", "claude-opus-4-6-thinking", "claude-fable-5",
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
 		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
@@ -5930,4 +6125,674 @@ func cloneLabUsageLog(row usage.UsageLog) usage.UsageLog {
 	out.VideoResolution = cloneLabValuePtr(row.VideoResolution)
 	out.VideoDurationSeconds = cloneLabValuePtr(row.VideoDurationSeconds)
 	return out
+}
+
+// persistCredentials replaces the Credentials map on the stored provider record
+// matching id with a shallow copy of creds under s.mu so subsequent GetByID
+// and selection reads observe backfilled credentials. Unknown provider IDs
+// leave s.values unchanged.
+func (s *protocolLabProviderStore) persistCredentials(id int64, creds map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.values {
+		if s.values[i].Record.ID == id {
+			s.values[i].Record.Credentials = maps.Clone(creds)
+		}
+	}
+}
+
+// newProtocolLabSettingsStore constructs a concurrency-safe in-memory settings
+// repository seeded with a cloned copy of initial. Mutating initial after
+// construction does not alter stored runtime settings.
+func newProtocolLabSettingsStore(initial map[string]string) *protocolLabSettingsStore {
+	values := make(map[string]string, len(initial))
+	maps.Copy(values, initial)
+	return &protocolLabSettingsStore{values: values}
+}
+
+// Get reads a Setting record for key under s.mu when key is present in s.values.
+// Absent keys return nil and settingscore.ErrSettingNotFound so callers
+// distinguish missing entries from empty setting strings.
+func (s *protocolLabSettingsStore) Get(_ context.Context, key string) (*settingscore.Setting, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if val, ok := s.values[key]; ok {
+		return &settingscore.Setting{Key: key, Value: val}, nil
+	}
+	return nil, settingscore.ErrSettingNotFound
+}
+
+// GetValue returns the stored string value for key under s.mu when key exists
+// in s.values. Absent keys return an empty string and
+// settingscore.ErrSettingNotFound so runtime readers fall back to built-in defaults.
+func (s *protocolLabSettingsStore) GetValue(_ context.Context, key string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if val, ok := s.values[key]; ok {
+		return val, nil
+	}
+	return "", settingscore.ErrSettingNotFound
+}
+
+// Set stores or overwrites value under key in s.values while holding s.mu,
+// allocating the backing map when nil. It always returns a nil error in memory.
+func (s *protocolLabSettingsStore) Set(_ context.Context, key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.values == nil {
+		s.values = make(map[string]string)
+	}
+	s.values[key] = value
+	return nil
+}
+
+// GetMultiple returns a newly allocated map containing every requested key
+// currently present in s.values under s.mu. Absent keys are omitted from the
+// returned map, and mutating the result does not affect s.values.
+func (s *protocolLabSettingsStore) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string, len(keys))
+	for _, key := range keys {
+		if val, ok := s.values[key]; ok {
+			out[key] = val
+		}
+	}
+	return out, nil
+}
+
+// SetMultiple copies all key-value entries from updates into s.values
+// atomically under s.mu, allocating s.values when nil. Existing keys not
+// mentioned in updates remain intact.
+func (s *protocolLabSettingsStore) SetMultiple(_ context.Context, updates map[string]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.values == nil {
+		s.values = make(map[string]string, len(updates))
+	}
+	maps.Copy(s.values, updates)
+	return nil
+}
+
+// GetAll returns a detached copy of all stored setting entries under s.mu.
+// Callers can mutate the returned map freely without affecting s.values, and a
+// nil backing map returns nil with a nil error.
+func (s *protocolLabSettingsStore) GetAll(_ context.Context) (map[string]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return maps.Clone(s.values), nil
+}
+
+// Delete removes key from s.values under s.mu so subsequent lookups report
+// ErrSettingNotFound. Deleting an absent key succeeds without error.
+func (s *protocolLabSettingsStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.values, key)
+	return nil
+}
+
+// newProtocolLabAccessTokenCache constructs an empty concurrency-safe OAuth
+// access-token and refresh-lock cache.
+func newProtocolLabAccessTokenCache() *protocolLabAccessTokenCache {
+	return &protocolLabAccessTokenCache{
+		tokens: make(map[string]protocolLabCachedToken),
+		locks:  make(map[string]time.Time),
+	}
+}
+
+// GetAccessToken returns a non-expired cached bearer token for key under c.mu.
+// Missing or expired entries return an empty string and nil error after
+// evicting any stale entry from c.tokens.
+func (c *protocolLabAccessTokenCache) GetAccessToken(_ context.Context, key string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.tokens[key]
+	if !ok {
+		return "", nil
+	}
+	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
+		// Evict expired bearer tokens on read so token sources trigger fresh OAuth
+		// resolution instead of replaying stale credentials.
+		delete(c.tokens, key)
+		return "", nil
+	}
+	return entry.token, nil
+}
+
+// SetAccessToken stores token under key with the supplied positive ttl under
+// c.mu, replacing any prior cached token for that key. Nonpositive durations
+// keep the entry cached without an expiration deadline.
+func (c *protocolLabAccessTokenCache) SetAccessToken(_ context.Context, key, token string, ttl time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var exp time.Time
+	if ttl > 0 {
+		exp = time.Now().Add(ttl)
+	}
+	c.tokens[key] = protocolLabCachedToken{token: token, expiresAt: exp}
+	return nil
+}
+
+// DeleteAccessToken removes any cached bearer token stored under key while
+// holding c.mu. Absent keys succeed as a no-op and return a nil error.
+func (c *protocolLabAccessTokenCache) DeleteAccessToken(_ context.Context, key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.tokens, key)
+	return nil
+}
+
+// AcquireRefreshLock claims refresh admission for key under c.mu when no
+// unexpired lock exists and returns true. Nonpositive ttl values default to a
+// thirty-second lease window. Active locks return false and a nil error so
+// competing callers wait for the holder's refresh result.
+func (c *protocolLabAccessTokenCache) AcquireRefreshLock(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if exp, held := c.locks[key]; held && now.Before(exp) {
+		return false, nil
+	}
+	if ttl <= 0 {
+		ttl = 30 * time.Second
+	}
+	c.locks[key] = now.Add(ttl)
+	return true, nil
+}
+
+// ReleaseRefreshLock removes any refresh lock entry held for key under c.mu so
+// subsequent refresh attempts can acquire the lock immediately. Releasing an
+// unheld key succeeds without error.
+func (c *protocolLabAccessTokenCache) ReleaseRefreshLock(_ context.Context, key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.locks, key)
+	return nil
+}
+
+// Reset clears all cached OAuth bearer tokens and active refresh locks under
+// c.mu. Subsequent lookups miss the cache and re-read current provider credentials.
+func (c *protocolLabAccessTokenCache) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.tokens)
+	clear(c.locks)
+}
+
+// Header returns the buffered HTTP response header map on r, allocating an
+// empty http.Header on first access. Subsequent mutations on the returned map
+// update r.header in place before ServeHTTP copies headers to the outer writer.
+func (r *protocolLabHijackRecorder) Header() http.Header {
+	if r.header == nil {
+		r.header = make(http.Header)
+	}
+	return r.header
+}
+
+// WriteHeader latches statusCode onto r.status on the first call and sets
+// r.wroteHeader true. Subsequent WriteHeader calls are ignored to match
+// standard http.ResponseWriter single-commit semantics.
+func (r *protocolLabHijackRecorder) WriteHeader(statusCode int) {
+	if r.wroteHeader {
+		return
+	}
+	r.status = statusCode
+	r.wroteHeader = true
+}
+
+// Write appends data into r.body and commits HTTP 200 status when WriteHeader
+// has not yet been called. It returns the byte count written to r.body.
+func (r *protocolLabHijackRecorder) Write(data []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.body.Write(data)
+}
+
+// Flush satisfies http.Flusher on r while buffering mockupstream SSE output in
+// memory. When headers have not yet been committed, Flush latches HTTP 200 status.
+func (r *protocolLabHijackRecorder) Flush() {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+}
+
+// Hijack records that mockupstream requested an abrupt mid-stream TCP disconnect
+// by setting r.hijacked true. It returns a sentinel error so mockupstream skips
+// closing a nil net.Conn while ServeHTTP hijacks the real httptest socket after
+// wrapping buffered SSE frames.
+func (r *protocolLabHijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	r.hijacked = true
+	return nil, nil, errors.New("hijack captured by protocolLabHijackRecorder")
+}
+
+// newProtocolLabAntigravityUpstream wraps mock inside an HTTP handler speaking
+// the Antigravity v1internal request and response envelope contract.
+func newProtocolLabAntigravityUpstream(mock *mockupstream.Handler) *protocolLabAntigravityUpstream {
+	return &protocolLabAntigravityUpstream{mock: mock}
+}
+
+// ServeHTTP validates and unwraps incoming Antigravity v1internal POST requests
+// (/v1internal:streamGenerateContent and /v1internal:generateContent) and
+// delegates inner Gemini GenerateContent validation and scripted reply selection
+// to u.mock. HTTP 200 SSE and JSON Gemini payloads from u.mock are wrapped into
+// {"response": ...} envelopes before writing to w.
+//
+// Unrecognized URL paths, non-POST methods, or malformed outer envelopes return
+// Google-shaped JSON errors directly, and outer envelope errors are recorded on
+// u for Violations and AssertNoViolations checks. Non-200 upstream error
+// statuses from u.mock pass through unwrapped with their original headers.
+//
+// Abrupt mid-stream truncations requested by Fault.TruncateAfterFrames are
+// intercepted via protocolLabHijackRecorder so buffered SSE events still receive
+// {"response": ...} wrapping. After flushing wrapped chunks, ServeHTTP hijacks
+// and closes w's underlying TCP connection so downstream readers observe an
+// authentic io.ErrUnexpectedEOF disconnect.
+func (u *protocolLabAntigravityUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rawBody, readErr := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+
+	cleanPath := strings.TrimRight(strings.TrimSpace(r.URL.Path), "/")
+	var action string
+	switch {
+	case strings.HasSuffix(cleanPath, "/v1internal:streamGenerateContent"):
+		action = "streamGenerateContent"
+	case strings.HasSuffix(cleanPath, "/v1internal:generateContent"):
+		action = "generateContent"
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":404,"message":"unrecognized antigravity v1internal path %s","status":"NOT_FOUND"}}`, r.URL.Path)
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":405,"message":"method %s not allowed","status":"INVALID_ARGUMENT"}}`, r.Method)
+		return
+	}
+	if readErr != nil {
+		u.recordEnvelopeError(fmt.Sprintf("read v1internal body: %v", readErr))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":400,"message":"read body failed","status":"INVALID_ARGUMENT"}}`)
+		return
+	}
+
+	captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, rawBody)
+	u.mu.Lock()
+	u.envelopes = append(u.envelopes, captured)
+	if envErr != nil {
+		u.envelopeErrors = append(u.envelopeErrors, envErr.Error())
+	}
+	u.mu.Unlock()
+
+	if envErr != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":400,"message":%q,"status":"INVALID_ARGUMENT"}}`, envErr.Error())
+		return
+	}
+
+	innerReq := r.Clone(r.Context())
+	innerURL := *r.URL
+	innerURL.Path = "/v1beta/models/" + url.PathEscape(captured.Model) + ":" + action
+	innerReq.URL = &innerURL
+	innerReq.Body = io.NopCloser(bytes.NewReader(captured.InnerBody))
+	innerReq.ContentLength = int64(len(captured.InnerBody))
+
+	rec := &protocolLabHijackRecorder{status: http.StatusOK}
+	u.mock.ServeHTTP(rec, innerReq)
+
+	// Omit inner Content-Length headers because wrapping HTTP 200 payloads into
+	// {"response": ...} envelopes increases the serialized response byte length.
+	for k, vals := range rec.Header() {
+		if strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+
+	outBytes := rec.body.Bytes()
+	ct := strings.ToLower(rec.Header().Get("Content-Type"))
+	if rec.status == http.StatusOK {
+		switch {
+		case strings.Contains(ct, "text/event-stream"):
+			outBytes = wrapAntigravityV1InternalSSE(outBytes)
+		case strings.Contains(ct, "application/json"):
+			outBytes = wrapAntigravityV1InternalJSON(outBytes)
+		}
+	}
+
+	w.WriteHeader(rec.status)
+	if len(outBytes) > 0 {
+		_, _ = w.Write(outBytes)
+	}
+	if flusher, ok := w.(http.Flusher); ok && (strings.Contains(ct, "text/event-stream") || rec.hijacked) {
+		flusher.Flush()
+	}
+	if rec.hijacked {
+		// Propagate Fault.TruncateAfterFrames' raw socket closure to the live
+		// httptest connection after wrapped SSE chunks have been flushed.
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, rw, err := hj.Hijack(); err == nil {
+				_ = rw.Flush()
+				_ = conn.Close()
+			}
+		}
+	}
+}
+
+// recordEnvelopeError appends msg to u.envelopeErrors while holding u.mu.
+func (u *protocolLabAntigravityUpstream) recordEnvelopeError(msg string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.envelopeErrors = append(u.envelopeErrors, msg)
+}
+
+// Envelopes returns detached copies of all outer v1internal request envelopes
+// received by u in arrival order under u.mu. Header maps, RawEnvelope slices,
+// and InnerBody slices are cloned so caller mutations cannot alter captured logs.
+func (u *protocolLabAntigravityUpstream) Envelopes() []protocolLabAntigravityRequest {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]protocolLabAntigravityRequest, len(u.envelopes))
+	for i, env := range u.envelopes {
+		cp := env
+		if env.Headers != nil {
+			cp.Headers = env.Headers.Clone()
+		}
+		cp.RawEnvelope = bytes.Clone(env.RawEnvelope)
+		cp.InnerBody = bytes.Clone(env.InnerBody)
+		out[i] = cp
+	}
+	return out
+}
+
+// Requests returns deep-cloned inner Gemini request records captured by u.mock.
+func (u *protocolLabAntigravityUpstream) Requests() []mockupstream.RecordedRequest {
+	return u.mock.Requests()
+}
+
+// Violations returns all strict Gemini request violations from u.mock combined
+// with any outer v1internal envelope validation errors recorded by u. Outer
+// envelope errors are prepended in a synthetic RequestIndex -1 ViolationEntry.
+func (u *protocolLabAntigravityUpstream) Violations() []mockupstream.ViolationEntry {
+	entries := u.mock.Violations()
+	u.mu.Lock()
+	envErrs := slices.Clone(u.envelopeErrors)
+	u.mu.Unlock()
+	if len(envErrs) > 0 {
+		entries = append([]mockupstream.ViolationEntry{{
+			RequestIndex: -1,
+			Method:       http.MethodPost,
+			Path:         "/v1internal",
+			Protocol:     string(protocolcore.ProtocolGeminiGenerateContent),
+			CheckErrors:  envErrs,
+		}}, entries...)
+	}
+	return entries
+}
+
+// AssertNoViolations fails tb immediately if u recorded any outer v1internal
+// envelope error under u.mu or any inner strict Gemini request violation on
+// u.mock. Clean runs return without side effects.
+func (u *protocolLabAntigravityUpstream) AssertNoViolations(tb testing.TB) {
+	tb.Helper()
+	u.mu.Lock()
+	envErrs := slices.Clone(u.envelopeErrors)
+	u.mu.Unlock()
+	if len(envErrs) > 0 {
+		tb.Fatalf("antigravity v1internal envelope violation(s): %s", strings.Join(envErrs, "; "))
+	}
+	u.mock.AssertNoViolations(tb)
+}
+
+// Reset clears all captured outer v1internal envelopes and envelope errors
+// under u.mu, then resets u.mock's recorded inner requests, violations, and
+// reply cursors. Subsequent subtests reuse u from a clean initial state.
+func (u *protocolLabAntigravityUpstream) Reset() {
+	u.mu.Lock()
+	u.envelopes = nil
+	u.envelopeErrors = nil
+	u.mu.Unlock()
+	u.mock.Reset()
+}
+
+// unwrapAntigravityV1InternalEnvelope parses rawBody with a streaming
+// jsontext.Decoder, extracting outer project, model, requestId, userAgent, and
+// requestType strings alongside verbatim inner request object bytes. Reading
+// the inner request via ReadValue preserves 64-bit integer literals and member
+// order without map[string]any float64 coercion before strict Gemini request
+// validation runs.
+//
+// Non-object payloads, duplicate top-level keys, or missing project, model, or
+// object request fields return a descriptive error alongside any partial header
+// and RawEnvelope snapshot already populated on rec.
+func unwrapAntigravityV1InternalEnvelope(
+	urlPath, rawQuery string,
+	headers http.Header,
+	rawBody []byte,
+) (protocolLabAntigravityRequest, error) {
+	rec := protocolLabAntigravityRequest{
+		Path:        urlPath,
+		RawQuery:    rawQuery,
+		Headers:     headers.Clone(),
+		RawEnvelope: bytes.Clone(rawBody),
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(rawBody), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return rec, errors.New("v1internal payload must be a JSON object")
+	}
+
+	seenKeys := make(map[string]bool)
+	for dec.PeekKind() != '}' {
+		kTok, kErr := dec.ReadToken()
+		if kErr != nil {
+			return rec, fmt.Errorf("read v1internal key: %w", kErr)
+		}
+		key := kTok.String()
+		if seenKeys[key] {
+			return rec, fmt.Errorf("duplicate v1internal top-level key %q", key)
+		}
+		seenKeys[key] = true
+
+		val, vErr := dec.ReadValue()
+		if vErr != nil {
+			return rec, fmt.Errorf("read v1internal %q value: %w", key, vErr)
+		}
+		// Non-string outer metadata tokens leave string fields empty so required
+		// project and model checks below reject mistyped outer values cleanly.
+		switch key {
+		case "project":
+			_ = json.Unmarshal(val, &rec.Project)
+		case "model":
+			_ = json.Unmarshal(val, &rec.Model)
+		case "requestId":
+			_ = json.Unmarshal(val, &rec.RequestID)
+		case "userAgent":
+			_ = json.Unmarshal(val, &rec.UserAgent)
+		case "requestType":
+			_ = json.Unmarshal(val, &rec.RequestType)
+		case "request":
+			trimmed := bytes.TrimSpace(val)
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				rec.InnerBody = bytes.Clone(trimmed)
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return rec, fmt.Errorf("close v1internal object: %w", err)
+	}
+	if strings.TrimSpace(rec.Project) == "" {
+		return rec, errors.New("v1internal project is required")
+	}
+	if strings.TrimSpace(rec.Model) == "" {
+		return rec, errors.New("v1internal model is required")
+	}
+	if len(rec.InnerBody) == 0 {
+		return rec, errors.New("v1internal request object is required")
+	}
+	return rec, nil
+}
+
+// wrapAntigravityV1InternalJSON wraps a buffered Gemini JSON object into a
+// {"response": ...} envelope for HTTP 200 v1internal:generateContent replies.
+// Empty, non-object, or invalid JSON slices, as well as objects already
+// carrying a top-level "response" or "error" field, are returned unchanged.
+func wrapAntigravityV1InternalJSON(raw []byte) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return raw
+	}
+	if gjson.GetBytes(trimmed, "response").Exists() || gjson.GetBytes(trimmed, "error").Exists() {
+		return raw
+	}
+	var out bytes.Buffer
+	out.Grow(len(trimmed) + 14)
+	_, _ = out.WriteString(`{"response":`)
+	_, _ = out.Write(trimmed)
+	_ = out.WriteByte('}')
+	return out.Bytes()
+}
+
+// wrapAntigravityV1InternalSSE wraps each Gemini JSON object event inside raw
+// SSE bytes into a {"response": ...} envelope while preserving wire-level SSE
+// framing quirks. Physical line terminators (\r\n, \n, or trailing EOF without
+// newline), leading UTF-8 BOM bytes, SSE comment lines, spaceless data:
+// prefixes, multi-line data: splits, and trailing horizontal whitespace after
+// closing braces all survive verbatim so T5 SSE-quirk tests exercise the
+// production Antigravity scanner faithfully.
+//
+// Non-JSON payloads such as [DONE] and events that already carry top-level
+// "response" or "error" keys remain untouched. Empty raw slices return raw
+// directly without allocating.
+func wrapAntigravityV1InternalSSE(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+
+	// ssePhysicalLine retains one physical line body alongside its original CR/LF terminator.
+	type ssePhysicalLine struct {
+		body   []byte // line bytes excluding trailing \r\n or \n
+		ending []byte // verbatim "\r\n", "\n", or empty EOF slice
+	}
+
+	var lines []ssePhysicalLine
+	for offset := 0; offset < len(raw); {
+		nlRel := bytes.IndexByte(raw[offset:], '\n')
+		if nlRel < 0 {
+			lines = append(lines, ssePhysicalLine{body: bytes.Clone(raw[offset:])})
+			break
+		}
+		endIdx := offset + nlRel
+		if endIdx > offset && raw[endIdx-1] == '\r' {
+			lines = append(lines, ssePhysicalLine{
+				body:   bytes.Clone(raw[offset : endIdx-1]),
+				ending: []byte("\r\n"),
+			})
+		} else {
+			lines = append(lines, ssePhysicalLine{
+				body:   bytes.Clone(raw[offset:endIdx]),
+				ending: []byte("\n"),
+			})
+		}
+		offset = endIdx + 1
+	}
+
+	wrapBlock := func(start, end int) {
+		var dataLineIndices []int
+		var joined bytes.Buffer
+		for idx := start; idx < end; idx++ {
+			line := lines[idx].body
+			if idx == 0 {
+				// Strip a leading UTF-8 BOM only while inspecting field names so
+				// line[0] remains preserved in the serialized physical output.
+				line = bytes.TrimPrefix(line, []byte{0xEF, 0xBB, 0xBF})
+			}
+			if len(line) == 0 || line[0] == ':' {
+				continue
+			}
+			field, content, hasColon := bytes.Cut(line, []byte(":"))
+			if !hasColon || string(field) != "data" {
+				continue
+			}
+			content = bytes.TrimPrefix(content, []byte(" "))
+			if len(dataLineIndices) > 0 {
+				_ = joined.WriteByte('\n')
+			}
+			_, _ = joined.Write(content)
+			dataLineIndices = append(dataLineIndices, idx)
+		}
+		if len(dataLineIndices) == 0 {
+			return
+		}
+		trimmed := bytes.TrimSpace(joined.Bytes())
+		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+			return
+		}
+		if gjson.GetBytes(trimmed, "response").Exists() || gjson.GetBytes(trimmed, "error").Exists() {
+			return
+		}
+
+		// Splice {"response": before the opening brace on the first data: line
+		// and } after the closing brace on the last data: line so multi-line
+		// splits and trailing horizontal whitespace remain intact.
+		firstIdx := dataLineIndices[0]
+		firstBody := lines[firstIdx].body
+		if bracePos := bytes.IndexByte(firstBody, '{'); bracePos >= 0 {
+			var b bytes.Buffer
+			b.Grow(len(firstBody) + 12)
+			_, _ = b.Write(firstBody[:bracePos])
+			_, _ = b.WriteString(`{"response":`)
+			_, _ = b.Write(firstBody[bracePos:])
+			lines[firstIdx].body = b.Bytes()
+		}
+
+		lastIdx := dataLineIndices[len(dataLineIndices)-1]
+		lastBody := lines[lastIdx].body
+		if closePos := bytes.LastIndexByte(lastBody, '}'); closePos >= 0 {
+			var b bytes.Buffer
+			b.Grow(len(lastBody) + 1)
+			_, _ = b.Write(lastBody[:closePos+1])
+			_ = b.WriteByte('}')
+			_, _ = b.Write(lastBody[closePos+1:])
+			lines[lastIdx].body = b.Bytes()
+		}
+	}
+
+	blockStart := -1
+	for i := range lines {
+		checkLine := lines[i].body
+		if i == 0 {
+			checkLine = bytes.TrimPrefix(checkLine, []byte{0xEF, 0xBB, 0xBF})
+		}
+		if len(checkLine) == 0 {
+			if blockStart >= 0 {
+				wrapBlock(blockStart, i)
+				blockStart = -1
+			}
+			continue
+		}
+		if blockStart < 0 {
+			blockStart = i
+		}
+	}
+	if blockStart >= 0 {
+		wrapBlock(blockStart, len(lines))
+	}
+
+	var out bytes.Buffer
+	out.Grow(len(raw) + 64)
+	for _, ln := range lines {
+		_, _ = out.Write(ln.body)
+		_, _ = out.Write(ln.ending)
+	}
+	return out.Bytes()
 }

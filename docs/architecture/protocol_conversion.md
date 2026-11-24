@@ -136,6 +136,8 @@ flowchart LR
 | `r` | 布尔标记，标识该块是否来自 `redacted_thinking` |
 | `p` | 可选正整数提供商 ID；在账号绑定方案 `openai` 与 `xai` 中标识签发账号 |
 
+Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，与 Anthropic 平台的 `anthropic` 签名互不混用。该路线遇到异源或缺失签名的历史思考块时将其降级为可见文本，并清空当轮 `thinkingConfig`。Antigravity 的 `gemini-*` 模型与标准 Gemini 平台共用 `gemini` 方案，同方案 `trc1:gemini` 信封可在两类上游间跨轮复用。
+
 客户端方向上，`sealCarriers` 按目标客户端协议与令牌种类保存连续性数据：
 
 | 场景 | 客户端方向封装行为 |
