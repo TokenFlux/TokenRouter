@@ -15,7 +15,9 @@ import (
 
 // stream_encode_test.go verifies incremental OpenAI Responses SSE encoding
 // across prefix-guarded argument flushes, Semantic and Terminal frame flags,
-// echoed client request fields, and punctuated client tool names.
+// echoed client request fields, and punctuated client tool names. Every
+// emitted event sequence must pass strict Responses stream grammar validation
+// and round-trip cleanly through StreamDecoder without unexpected losses.
 
 // TestStreamEncoderHasPrefixSuffixGuardAndSemanticFlags exercises StreamEncoder
 // on mismatched versus extending EventPartEnd tool-argument snapshots. Non-prefix

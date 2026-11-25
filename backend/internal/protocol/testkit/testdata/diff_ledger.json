@@ -1,7 +1,7 @@
 {
   "version": 1,
   "summary": {
-    "total": 1211,
+    "total": 1191,
     "by_category": {
       "D1": 1,
       "D10": 7,
@@ -9,7 +9,7 @@
       "D12": 74,
       "D13": 6,
       "D14": 245,
-      "D2": 205,
+      "D2": 185,
       "D3": 526,
       "D4": 1,
       "D5": 8,
@@ -11603,16 +11603,6 @@
     },
     {
       "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/anthropic_envelope.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
       "category": "D6",
       "route": "messages_to_qoder",
       "client": "anthropic_messages",
@@ -11620,26 +11610,6 @@
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/anthropic_envelope.sse",
       "summary": "Seals tokenless Qoder reasoning into a self-contained trc1:plain continuity envelope across streaming and buffered responses while keeping visible text, reasoning summary, tool calls, and primary token counts identical."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/empty_response.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/max_tokens.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
     },
     {
       "scope": "stage6_qoder",
@@ -11654,16 +11624,6 @@
     },
     {
       "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/reasoning_summary.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
       "category": "D6",
       "route": "messages_to_qoder",
       "client": "anthropic_messages",
@@ -11671,16 +11631,6 @@
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/reasoning_summary.sse",
       "summary": "Seals tokenless Qoder reasoning into a self-contained trc1:plain continuity envelope across streaming and buffered responses while keeping visible text, reasoning summary, tool calls, and primary token counts identical."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/reasoning_tool_replay.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
     },
     {
       "scope": "stage6_qoder",
@@ -11713,136 +11663,6 @@
       "fixture": "synthetic/qoder_stream/stream_truncated.sse",
       "summary": "Closes open stream items and emits a terminal client error frame on mid-stream Qoder APIError or post-semantic EOF truncation instead of legacy unclosed items or false normal completion (bd39eb589).",
       "reference": "https://docs.anthropic.com/en/api/messages"
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/text_basic.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/text_unicode_split.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_args_empty.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_case_alias_restoration.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_dsml_text.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_json_text.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_parallel.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_single_non_call_prefix_id.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tool_xml_text.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tools_custom.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tools_namespace.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/tools_search.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "messages_to_qoder",
-      "client": "anthropic_messages",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/usage_cache.sse",
-      "summary": "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero."
     },
     {
       "scope": "stage6_qoder",
@@ -12064,8 +11884,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/anthropic_envelope.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12085,8 +11905,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/empty_response.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed missing_input_tokens_details: usage.input_tokens_details with cached_tokens is required).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12096,18 +11916,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/max_tokens.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1). Maps Qoder finish_reason=length to openai_responses truncation state (max_tokens / response.incomplete / length) instead of legacy hardcoded normal completion.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
-    },
-    {
-      "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "responses_to_qoder",
-      "client": "openai_responses",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/reasoning_summary.sse",
-      "summary": "Preserves Qoder reasoning_tokens detail in openai_responses client usage instead of legacy usage builders omitting reasoning token counts."
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details]). Maps Qoder finish_reason=length to openai_responses truncation state (max_tokens / response.incomplete / length) instead of legacy hardcoded normal completion.",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage6_qoder",
@@ -12117,8 +11927,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/reasoning_summary.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details]). Populates mandatory Responses usage.output_tokens_details (including reasoning_tokens) on terminal and buffered response envelopes.",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12132,24 +11942,14 @@
     },
     {
       "scope": "stage6_qoder",
-      "category": "D2",
-      "route": "responses_to_qoder",
-      "client": "openai_responses",
-      "upstream": "qoder_chat",
-      "direction": "stream",
-      "fixture": "synthetic/qoder_stream/reasoning_tool_replay.sse",
-      "summary": "Preserves Qoder reasoning_tokens detail in openai_responses client usage instead of legacy usage builders omitting reasoning token counts."
-    },
-    {
-      "scope": "stage6_qoder",
       "category": "D3",
       "route": "responses_to_qoder",
       "client": "openai_responses",
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/reasoning_tool_replay.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed unexpected_name_on_arguments_delta: function_call_arguments.delta must not carry a name field (091ec1f41)).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]). Populates mandatory Responses usage.output_tokens_details (including reasoning_tokens) on terminal and buffered response envelopes.",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12191,8 +11991,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/text_basic.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12202,8 +12002,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/text_unicode_split.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12213,8 +12013,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_args_empty.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed missing_input_tokens_details: usage.input_tokens_details with cached_tokens is required).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12224,8 +12024,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_case_alias_restoration.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed unexpected_name_on_arguments_delta: function_call_arguments.delta must not carry a name field (091ec1f41)).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12235,8 +12035,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_dsml_text.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12246,8 +12046,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_json_text.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12257,8 +12057,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_parallel.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed unexpected_name_on_arguments_delta: function_call_arguments.delta must not carry a name field (091ec1f41)).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12268,8 +12068,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_single_non_call_prefix_id.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed unexpected_name_on_arguments_delta: function_call_arguments.delta must not carry a name field (091ec1f41)). Preserves upstream non-call_ tool call IDs verbatim on Responses instead of ToResponsesCallIDForQoder prepending a spurious call_ prefix.",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]). Preserves upstream non-call_ tool call IDs verbatim on Responses instead of ToResponsesCallIDForQoder prepending a spurious call_ prefix.",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details, https://platform.openai.com/docs/api-reference/responses"
     },
     {
       "scope": "stage6_qoder",
@@ -12279,8 +12079,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tool_xml_text.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12300,8 +12100,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tools_custom.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed unexpected_name_on_arguments_delta: function_call_arguments.delta must not carry a name field (091ec1f41)).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12321,8 +12121,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tools_namespace.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed missing_input_tokens_details: usage.input_tokens_details with cached_tokens is required).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12342,8 +12142,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/tools_search.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed unexpected_name_on_arguments_delta: function_call_arguments.delta must not carry a name field (091ec1f41)).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details]).",
+      "reference": "unexpected_name_on_arguments_delta, missing_input_tokens_details, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",
@@ -12353,8 +12153,8 @@
       "upstream": "qoder_chat",
       "direction": "stream",
       "fixture": "synthetic/qoder_stream/usage_cache.sse",
-      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy failed content_delta_index_mismatch: content_index = 0, want open -1).",
-      "reference": "https://platform.openai.com/docs/api-reference/responses"
+      "summary": "Emits spec-compliant openai_responses SSE lifecycle frames passing strict grammar validation (legacy violated [content_delta_index_mismatch, content_done_index_mismatch, missing_output_tokens_details]).",
+      "reference": "content_delta_index_mismatch, content_done_index_mismatch, missing_output_tokens_details"
     },
     {
       "scope": "stage6_qoder",

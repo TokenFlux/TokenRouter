@@ -172,7 +172,7 @@ type StreamEncoder struct {
 	activeCallID     string             // call_id of active tool_call item
 	activeToolKind   ir.ToolKind        // ToolKind of active tool_call item
 	activeToolNS     string             // namespace of active tool_call item
-	activeToolName   string             // sanitized name of active tool_call item
+	activeToolName   string             // resolved name of active tool_call item
 	activeOpaqueRaw  jsontext.Value     // raw JSON of active same-origin opaque item
 	summaryPartOpen  bool               // whether reasoning summary_index 0 is open
 	emittedBuf       strings.Builder    // text or arguments already emitted via deltas

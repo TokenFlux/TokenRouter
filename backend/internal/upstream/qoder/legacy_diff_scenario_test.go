@@ -55,9 +55,10 @@ import (
 // protocol/testkit/testdata/diff_ledger.json with zero pending items.
 
 const (
-	// stage6QoderLedgerScope, stage6DiffLedgerTestdataDir, and stage6ToolNameGolden
-	// locate the Stage 6 ledger slice inside protocol/testkit/testdata/diff_ledger.json
-	// and the deterministic Qoder tool-name differential golden report.
+	// stage6QoderLedgerScope, stage6DiffLedgerTestdataDir, stage6ToolNameGolden,
+	// and fixedQoderDiffResponseID locate the Stage 6 ledger slice inside
+	// protocol/testkit/testdata/diff_ledger.json, the tool-name golden report,
+	// and the deterministic Responses envelope ID used during parity runs.
 	stage6QoderLedgerScope      = "stage6_qoder"                     // DiffLedger scope tag for Stage 6 Qoder routes
 	stage6DiffLedgerTestdataDir = "../../protocol/testkit/testdata"  // relative directory holding diff_ledger.json
 	stage6ToolNameGolden        = "stage6_tool_names.json"           // golden report path beneath testdata/golden/
@@ -340,7 +341,8 @@ func (a *qoderLedgerAccumulator) entries() []testkit.DiffLedgerEntry {
 	return slices.Clone(a.items)
 }
 
-// Begin records the downstream HTTP status code and a cloned copy of h.Header on s.
+// Begin records the downstream HTTP status code and clones h.Header onto s.
+// Nil header maps leave s.header unset while still returning a nil error.
 func (s *qoderRecordingSink) Begin(h upstream.OutputHead) error {
 	s.status = h.Status
 	if h.Header != nil {
@@ -544,8 +546,11 @@ func canonicalizeMapArgumentsInPlace(node any) {
 			if k == "arguments" {
 				if s, ok := child.(string); ok {
 					var parsed any
+					// Leave malformed or non-JSON argument strings unrewritten so structural
+					// syntax defects remain visible to downstream JSONDiff assertions.
 					if jsonv2.Unmarshal([]byte(s), &parsed, jsontext.AllowInvalidUTF8(true)) == nil {
-						if canon, err := jsonv2.Marshal(parsed, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true)); err == nil {
+						canon, err := jsonv2.Marshal(parsed, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+						if err == nil {
 							v[k] = string(canon)
 							continue
 						}
@@ -1120,8 +1125,9 @@ func isUserTextContentDiffPath(d testkit.JSONDiffItem) bool {
 	return strings.Contains(d.Path, ".text_content") || strings.Contains(d.Path, ".wire.content")
 }
 
-// isMessageTextOrWireContentPath reports whether path targets .text or .wire.content
-// on a message in msgs whose Role equals wantRole.
+// isMessageTextOrWireContentPath reports whether path targets .text or
+// .wire.content on a message in msgs whose Role equals wantRole. Non-indexed
+// paths, out-of-range indices, or mismatched roles return false.
 func isMessageTextOrWireContentPath(path string, msgs []QoderMessage, wantRole string) bool {
 	idx, rest, ok := parseIndexedMessageSubpath(path)
 	if !ok || idx < 0 || idx >= len(msgs) || msgs[idx].Role != wantRole {
@@ -1130,8 +1136,9 @@ func isMessageTextOrWireContentPath(path string, msgs []QoderMessage, wantRole s
 	return rest == ".text" || rest == ".wire.content" || strings.HasPrefix(rest, ".wire.content[")
 }
 
-// isToolCallOrMessageShiftPath reports whether path targets tool_calls/tool_result
-// fields or shifted $.messages[i] elements when turn counts legitimately changed.
+// isToolCallOrMessageShiftPath reports whether path targets tool_calls or
+// tool_result fields inside $.messages[i]. When turnCountChanged is true, any
+// shifted $.messages[i] subpath is accepted because turn coalescing shifts indices.
 func isToolCallOrMessageShiftPath(path string, turnCountChanged bool) bool {
 	if !strings.HasPrefix(path, "$.messages[") {
 		return false
@@ -1168,8 +1175,9 @@ func parseIndexedMessageSubpath(path string) (int, string, bool) {
 	return idx, rest[end+1:], true
 }
 
-// hasDiscreteUserTextBlocksDifference reports whether newReq preserves multi-block
-// or cache-marked user TextContent omitted by legReq.
+// hasDiscreteUserTextBlocksDifference reports whether newReq preserves
+// multi-block or cache-marked user TextContent omitted by legReq. Unequal
+// message slice lengths return false so turn-count changes classify separately.
 func hasDiscreteUserTextBlocksDifference(legReq, newReq QoderPayloadRequest) bool {
 	if len(legReq.Messages) != len(newReq.Messages) {
 		return false
@@ -1184,7 +1192,7 @@ func hasDiscreteUserTextBlocksDifference(legReq, newReq QoderPayloadRequest) boo
 	return false
 }
 
-// hasMapBlockCacheControl reports whether blocks contains a non-nil cache_control entry.
+// hasMapBlockCacheControl reports whether any block map in blocks carries a non-nil cache_control entry.
 func hasMapBlockCacheControl(blocks []map[string]any) bool {
 	for _, b := range blocks {
 		if b["cache_control"] != nil {
@@ -1194,8 +1202,9 @@ func hasMapBlockCacheControl(blocks []map[string]any) bool {
 	return false
 }
 
-// hasToolIdentifierSanitizationDiff reports whether legReq and newReq have the
-// same tool count with at least one overlong or non-identifier legacy name rewritten.
+// hasToolIdentifierSanitizationDiff reports whether legReq and newReq declare
+// the same positive number of tools with at least one name rewritten into a
+// <=64-byte Qoder identifier. Empty or unequal tool slices return false.
 func hasToolIdentifierSanitizationDiff(legReq, newReq QoderPayloadRequest) bool {
 	legNames := extractQoderDeclaredToolNames(legReq.Tools)
 	newNames := extractQoderDeclaredToolNames(newReq.Tools)
@@ -1953,8 +1962,10 @@ func executeOneQoderStreamAndBufferedPair(
 	return ev
 }
 
-// decodeClientStreamFrames decodes frames through proto's registered StreamDecoder
-// and fails t immediately if sequential IR validation or accumulation fails.
+// decodeClientStreamFrames decodes frames through proto's registered
+// StreamDecoder into sequential IR events and folds them into an *ir.Response.
+// Any frame decode error, sequential stream violation, or accumulation failure
+// fails t immediately.
 func decodeClientStreamFrames(t *testing.T, proto protocol.ProtocolID, frames []sse.Frame) *ir.Response {
 	t.Helper()
 	resp := tryDecodeClientStreamFrames(proto, frames)
@@ -2148,8 +2159,19 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 		return
 	}
 
+	legRules := collectDistinctGrammarRules(legGrammarViol)
 	var d2Reasons []string
 	var d3Reasons []string
+	var d3Refs []string
+	addD3Cause := func(reason, ref string) {
+		d3Reasons = appendUniqueString(d3Reasons, reason)
+		for part := range strings.SplitSeq(ref, ",") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" {
+				d3Refs = appendUniqueString(d3Refs, trimmed)
+			}
+		}
+	}
 	s4Checked := false
 	ensureLawS4 := func() {
 		if !s4Checked {
@@ -2178,9 +2200,12 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 	}
 
 	// Dimension 2: Client SSE stream grammar (D3).
-	if len(legGrammarViol) > 0 {
-		d3Reasons = append(d3Reasons, fmt.Sprintf("Emits spec-compliant %s SSE lifecycle frames passing strict grammar validation (legacy failed %s: %s).",
-			clientProto, legGrammarViol[0].Rule, legGrammarViol[0].Message))
+	if len(legRules) > 0 {
+		addD3Cause(
+			fmt.Sprintf("Emits spec-compliant %s SSE lifecycle frames passing strict grammar validation (legacy violated [%s]).",
+				clientProto, strings.Join(legRules, ", ")),
+			strings.Join(legRules, ", "),
+		)
 	}
 
 	// Dimension 3: Visible assistant text (never exempted; strictly zero diff on Stream and Buffer).
@@ -2204,8 +2229,8 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 	}
 
 	// Dimension 5: Tool calls (verify both Stream and Buffer!).
-	verifyQoderToolCallsDimension(t, ev, legStreamComp.toolCalls, newStreamComp.toolCalls, "stream", &d2Reasons, &d3Reasons, ensureLawS4)
-	verifyQoderToolCallsDimension(t, ev, legBufComp.toolCalls, newBufComp.toolCalls, "buffered", &d2Reasons, &d3Reasons, ensureLawS4)
+	verifyQoderToolCallsDimension(t, ev, legStreamComp.toolCalls, newStreamComp.toolCalls, "stream", &d2Reasons, addD3Cause, ensureLawS4)
+	verifyQoderToolCallsDimension(t, ev, legBufComp.toolCalls, newBufComp.toolCalls, "buffered", &d2Reasons, addD3Cause, ensureLawS4)
 	require.Equal(t, len(newStreamComp.toolCalls), len(newBufComp.toolCalls))
 	for i := range newStreamComp.toolCalls {
 		require.Equal(t, newStreamComp.toolCalls[i], newBufComp.toolCalls[i],
@@ -2218,7 +2243,10 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 		require.Equal(t, ir.FinishLength, newStreamComp.finish)
 		require.Equal(t, ir.FinishStop, legBufComp.finish)
 		require.Equal(t, ir.FinishLength, newBufComp.finish)
-		d3Reasons = appendUniqueString(d3Reasons, fmt.Sprintf("Maps Qoder finish_reason=length to %s truncation state (max_tokens / response.incomplete / length) instead of legacy hardcoded normal completion.", clientProto))
+		addD3Cause(
+			fmt.Sprintf("Maps Qoder finish_reason=length to %s truncation state (max_tokens / response.incomplete / length) instead of legacy hardcoded normal completion.", clientProto),
+			qoderSpecCitationForClient(clientProto),
+		)
 	} else {
 		require.Equal(t, legStreamComp.finish, newStreamComp.finish,
 			"stream finish reason mismatch on %s (%s)", ev.scenario.name, ev.spec.slug)
@@ -2226,7 +2254,7 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 			"buffered finish reason mismatch on %s (%s)", ev.scenario.name, ev.spec.slug)
 	}
 
-	// Dimension 7: Client-visible usage.
+	// Dimension 7: Client-visible usage (primary buckets strictly equal across all routes; Responses mandatory output_tokens_details under D3).
 	for _, pair := range []struct {
 		surface string
 		leg     qoderComparableResp
@@ -2237,34 +2265,25 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 	} {
 		require.Equal(t, pair.leg.hasUsage, pair.new.hasUsage,
 			"%s client HasUsage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
+		require.Equal(t, pair.leg.usage.Input, pair.new.usage.Input,
+			"%s client Input usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
+		require.Equal(t, pair.leg.usage.CacheRead, pair.new.usage.CacheRead,
+			"%s client CacheRead usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
 		require.Equal(t, pair.leg.usage.CacheWrite, pair.new.usage.CacheWrite,
 			"%s client CacheWrite usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
 		require.Equal(t, pair.leg.usage.Output, pair.new.usage.Output,
 			"%s client Output usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
+		require.Equal(t, (&pair.leg.usage).ToTokenUsage(), (&pair.new.usage).ToTokenUsage(),
+			"%s primary TokenUsage projection mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
 
-		if clientProto == protocol.ProtocolAnthropicMessages &&
-			pair.surface == "stream" &&
-			pair.leg.usage.Input == 0 &&
-			pair.leg.usage.CacheRead == 0 &&
-			(pair.new.usage.Input > 0 || pair.new.usage.CacheRead > 0) {
-			// Legacy WriteQoderAnthropicStreamResponse emitted message_start before Qoder's
-			// trailing usage frame arrived and only wrote output_tokens on message_delta,
-			// whereas BuildQoderAnthropicMessage (legBufComp) already reported full input/cache counts.
-			require.Equal(t, legBufComp.usage.Input, pair.new.usage.Input)
-			require.Equal(t, legBufComp.usage.CacheRead, pair.new.usage.CacheRead)
-			ensureLawS4()
-			d2Reasons = appendUniqueString(d2Reasons, "Preserves trailing Qoder input_tokens and cache_read_input_tokens on Anthropic message_delta.usage instead of legacy WriteQoderAnthropicStreamResponse leaving streamed prompt counts at zero.")
-		} else {
-			require.Equal(t, pair.leg.usage.Input, pair.new.usage.Input,
-				"%s client Input usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
-			require.Equal(t, pair.leg.usage.CacheRead, pair.new.usage.CacheRead,
-				"%s client CacheRead usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
-		}
-
-		if (clientProto == protocol.ProtocolOpenAIChatCompletions || clientProto == protocol.ProtocolOpenAIResponses) &&
+		if clientProto == protocol.ProtocolOpenAIResponses &&
 			pair.new.usage.Reasoning > 0 && pair.leg.usage.Reasoning == 0 {
-			ensureLawS4()
-			d2Reasons = appendUniqueString(d2Reasons, fmt.Sprintf("Preserves Qoder reasoning_tokens detail in %s client usage instead of legacy usage builders omitting reasoning token counts.", clientProto))
+			require.Contains(t, legRules, "missing_output_tokens_details",
+				"Responses output_tokens_details D3 requires missing_output_tokens_details grammar rule on %s", ev.scenario.name)
+			addD3Cause(
+				"Populates mandatory Responses usage.output_tokens_details (including reasoning_tokens) on terminal and buffered response envelopes.",
+				"missing_output_tokens_details",
+			)
 		} else {
 			require.Equal(t, pair.leg.usage.Reasoning, pair.new.usage.Reasoning,
 				"%s client Reasoning usage mismatch on %s (%s)", pair.surface, ev.scenario.name, ev.spec.slug)
@@ -2284,6 +2303,9 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 		})
 	}
 	if len(d3Reasons) > 0 {
+		if len(d3Refs) == 0 {
+			d3Refs = append(d3Refs, qoderSpecCitationForClient(clientProto))
+		}
 		acc.add(testkit.DiffLedgerEntry{
 			Scope:     stage6QoderLedgerScope,
 			Category:  testkit.DiffD3,
@@ -2292,10 +2314,23 @@ func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev
 			Upstream:  protocol.ProtocolQoderChat,
 			Direction: testkit.DiffDirStream,
 			Fixture:   ev.fixPath,
-			Reference: qoderSpecCitationForClient(clientProto),
+			Reference: strings.Join(d3Refs, ", "),
 			Summary:   strings.Join(d3Reasons, " "),
 		})
 	}
+}
+
+// collectDistinctGrammarRules collects all distinct non-empty Rule codes from
+// violations in first-seen order for D3 summary and Reference reporting. Empty
+// violation slices or entries with blank Rule codes return nil.
+func collectDistinctGrammarRules(violations []testkit.Violation) []string {
+	var rules []string
+	for _, v := range violations {
+		if v.Rule != "" {
+			rules = appendUniqueString(rules, v.Rule)
+		}
+	}
+	return rules
 }
 
 // verifyQoderToolCallsDimension compares legacy and new client-visible tool calls
@@ -2307,7 +2342,8 @@ func verifyQoderToolCallsDimension(
 	ev qoderStreamEval,
 	legCalls, newCalls []qoderComparableToolCall,
 	surface string,
-	d2Reasons, d3Reasons *[]string,
+	d2Reasons *[]string,
+	addD3Cause func(reason, ref string),
 	ensureLawS4 func(),
 ) {
 	t.Helper()
@@ -2352,21 +2388,30 @@ func verifyQoderToolCallsDimension(
 		require.Equal(t, lc.CanonicalArgs, nc.CanonicalArgs, "%s tool[%d] canonical JSON args mismatch on %s (%s)", surface, i, ev.scenario.name, ev.spec.slug)
 
 		if lc.RawArgs == "" && nc.RawArgs == "{}" {
-			*d3Reasons = appendUniqueString(*d3Reasons, "Normalizes parameterless Qoder tool arguments to valid \"{}\" JSON across Stream and Buffer instead of legacy emitting empty \"\" arguments.")
+			addD3Cause(
+				"Normalizes parameterless Qoder tool arguments to valid \"{}\" JSON across Stream and Buffer instead of legacy emitting empty \"\" arguments.",
+				qoderSpecCitationForClient(clientProto),
+			)
 		} else {
 			require.Equal(t, canonicalizeSingleJSONOrText(lc.RawArgs), canonicalizeSingleJSONOrText(nc.RawArgs))
 		}
 
 		switch {
 		case lc.ID == "" && nc.ID != "":
-			*d3Reasons = appendUniqueString(*d3Reasons, "Synthesizes deterministic non-empty tool call IDs on ID-less text-encoded Qoder XML/JSON/DSML tool invocations instead of legacy emitting empty tool call IDs.")
+			addD3Cause(
+				"Synthesizes deterministic non-empty tool call IDs on ID-less text-encoded Qoder XML/JSON/DSML tool invocations instead of legacy emitting empty tool call IDs.",
+				qoderSpecCitationForClient(clientProto),
+			)
 		case (ev.scenario.name == "tool_xml_text" || ev.scenario.name == "tool_json_text" || ev.scenario.name == "tool_dsml_text") &&
 			strings.HasPrefix(lc.ID, "call_") && strings.HasPrefix(nc.ID, "call_"):
 			// Legacy QoderTextToolCallID used SHA-1 while qoderchat uses SHA-256 on ID-less text calls;
 			// synthetic call IDs are non-semantic wire correlation tokens verified for Stream/Buffer equality above.
 			require.Len(t, nc.ID, len("call_")+24)
 		case clientProto == protocol.ProtocolOpenAIResponses && lc.ID == "call_"+nc.ID:
-			*d3Reasons = appendUniqueString(*d3Reasons, "Preserves upstream non-call_ tool call IDs verbatim on Responses instead of ToResponsesCallIDForQoder prepending a spurious call_ prefix.")
+			addD3Cause(
+				"Preserves upstream non-call_ tool call IDs verbatim on Responses instead of ToResponsesCallIDForQoder prepending a spurious call_ prefix.",
+				qoderRefOpenAIResponsesSpec,
+			)
 		default:
 			require.Equal(t, lc.ID, nc.ID, "%s tool[%d] ID mismatch on %s (%s)", surface, i, ev.scenario.name, ev.spec.slug)
 		}
@@ -2437,6 +2482,8 @@ func applyTestToolMappingToQoderResp(resp *ir.Response, mapper QoderToolNameMapp
 			var wrapped struct {
 				Input string `json:"input"` // wrapped custom free-text input
 			}
+			// Leave p.Call.Arguments unchanged when already unwrapped or non-JSON so
+			// custom free-text inputs survive repeated mapping idempotently.
 			if jsonv2.Unmarshal([]byte(p.Call.Arguments), &wrapped, jsontext.AllowInvalidUTF8(true)) == nil {
 				p.Call.Arguments = wrapped.Input
 			}
@@ -2490,17 +2537,20 @@ func verifyQoderD6PlainCarrierParity(
 		require.Equal(t, legBuf.toolCalls[i].Name, newBuf.toolCalls[i].Name)
 		require.Equal(t, legBuf.toolCalls[i].CanonicalArgs, newBuf.toolCalls[i].CanonicalArgs)
 	}
+	require.Equal(t, legStream.usage.Input, newStream.usage.Input)
+	require.Equal(t, legStream.usage.CacheRead, newStream.usage.CacheRead)
+	require.Equal(t, legStream.usage.CacheWrite, newStream.usage.CacheWrite)
 	require.Equal(t, legStream.usage.Output, newStream.usage.Output)
-	require.Equal(t, legBuf.usage.Input, newStream.usage.Input)
-	require.Equal(t, legBuf.usage.CacheRead, newStream.usage.CacheRead)
 	require.Equal(t, legBuf.usage.Input, newBuf.usage.Input)
 	require.Equal(t, legBuf.usage.CacheRead, newBuf.usage.CacheRead)
+	require.Equal(t, legBuf.usage.CacheWrite, newBuf.usage.CacheWrite)
 	require.Equal(t, legBuf.usage.Output, newBuf.usage.Output)
 }
 
-// extractIRResponseComparable converts a validated *ir.Response into a
-// qoderComparableResp with concatenated text/reasoning segments and
-// canonicalized JSON tool arguments. Nil responses fail t immediately.
+// extractIRResponseComparable projects a validated *ir.Response into a
+// qoderComparableResp with concatenated visible text and reasoning segments plus
+// canonicalized JSON tool call arguments. Supplying a nil resp pointer fails t
+// immediately so callers never compare empty zero-value projections by mistake.
 func extractIRResponseComparable(t *testing.T, resp *ir.Response) qoderComparableResp {
 	t.Helper()
 	require.NotNil(t, resp)
@@ -2563,9 +2613,7 @@ func extractLegacyStreamComparable(t *testing.T, clientProto protocol.ProtocolID
 		var activeInitInput string
 		for _, f := range frames {
 			var m map[string]any
-			if jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)) != nil {
-				continue
-			}
+			require.NoError(t, jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)))
 			evType := f.Event
 			if evType == "" {
 				evType, _ = m["type"].(string)
@@ -2585,7 +2633,8 @@ func extractLegacyStreamComparable(t *testing.T, clientProto protocol.ProtocolID
 				if cbType, _ := cb["type"].(string); cbType == "tool_use" {
 					id, _ := cb["id"].(string)
 					name, _ := cb["name"].(string)
-					initBytes, _ := jsonv2.Marshal(cb["input"], jsonv2.Deterministic(true))
+					initBytes, mErr := jsonv2.Marshal(cb["input"], jsonv2.Deterministic(true))
+					require.NoError(t, mErr)
 					activeInitInput = string(initBytes)
 					if activeInitInput == "null" {
 						activeInitInput = ""
@@ -2629,8 +2678,17 @@ func extractLegacyStreamComparable(t *testing.T, clientProto protocol.ProtocolID
 				}
 				if u, ok := m["usage"].(map[string]any); ok {
 					comp.hasUsage = true
-					if outTok := int64FromMap(u, "output_tokens"); outTok > 0 {
-						comp.usage.Output = outTok
+					if _, hasIn := u["input_tokens"]; hasIn {
+						comp.usage.Input = int64FromMap(u, "input_tokens")
+					}
+					if _, hasCR := u["cache_read_input_tokens"]; hasCR {
+						comp.usage.CacheRead = int64FromMap(u, "cache_read_input_tokens")
+					}
+					if _, hasCW := u["cache_creation_input_tokens"]; hasCW {
+						comp.usage.CacheWrite = int64FromMap(u, "cache_creation_input_tokens")
+					}
+					if _, hasOut := u["output_tokens"]; hasOut {
+						comp.usage.Output = int64FromMap(u, "output_tokens")
 					}
 				}
 			}
@@ -2640,9 +2698,7 @@ func extractLegacyStreamComparable(t *testing.T, clientProto protocol.ProtocolID
 		byItemID := make(map[string]int)
 		for _, f := range frames {
 			var m map[string]any
-			if jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)) != nil {
-				continue
-			}
+			require.NoError(t, jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)))
 			evType, _ := m["type"].(string)
 			switch evType {
 			case "response.output_text.delta":
@@ -2720,9 +2776,7 @@ func extractLegacyStreamComparable(t *testing.T, clientProto protocol.ProtocolID
 				continue
 			}
 			var m map[string]any
-			if jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)) != nil {
-				continue
-			}
+			require.NoError(t, jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)))
 			if u, ok := m["usage"].(map[string]any); ok {
 				comp.hasUsage = true
 				totalIn := int64FromMap(u, "prompt_tokens")
@@ -2821,7 +2875,8 @@ func extractLegacyBufferedComparable(t *testing.T, clientProto protocol.Protocol
 			case "tool_use":
 				id, _ := b["id"].(string)
 				name, _ := b["name"].(string)
-				inBytes, _ := jsonv2.Marshal(b["input"], jsonv2.Deterministic(true))
+				inBytes, mErr := jsonv2.Marshal(b["input"], jsonv2.Deterministic(true))
+				require.NoError(t, mErr)
 				rawArgs := string(inBytes)
 				comp.toolCalls = append(comp.toolCalls, qoderComparableToolCall{
 					Kind:          ir.ToolFunction,
@@ -2964,15 +3019,20 @@ func canonicalizeSingleJSONOrText(raw string) string {
 		trimmed = "{}"
 	}
 	var parsed any
+	// Return non-JSON free-text inputs (such as apply_patch diffs) unchanged when
+	// JSON parsing fails so custom tool payloads are never rejected or mangled.
 	if jsonv2.Unmarshal([]byte(trimmed), &parsed, jsontext.AllowInvalidUTF8(true)) == nil {
-		if canon, err := jsonv2.Marshal(parsed, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true)); err == nil {
+		canon, err := jsonv2.Marshal(parsed, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+		if err == nil {
 			return string(canon)
 		}
 	}
 	return raw
 }
 
-// normalizeWireFinishReason maps protocol stop_reason / finish_reason strings to ir.FinishReason.
+// normalizeWireFinishReason maps Anthropic and OpenAI wire stop_reason or
+// finish_reason strings onto canonical ir.FinishReason values. Unrecognized or
+// normal completion strings fall back to ir.FinishStop.
 func normalizeWireFinishReason(raw string) ir.FinishReason {
 	switch raw {
 	case "tool_use", "tool_calls":
@@ -2984,7 +3044,8 @@ func normalizeWireFinishReason(raw string) ir.FinishReason {
 	}
 }
 
-// int64FromMap reads a float64 JSON number under key from m and converts it to int64.
+// int64FromMap reads a JSON number decoded as float64 under key from m and
+// narrows it to int64. Missing keys or non-numeric JSON values return zero.
 func int64FromMap(m map[string]any, key string) int64 {
 	if v, ok := m[key].(float64); ok {
 		return int64(v)
@@ -2992,7 +3053,8 @@ func int64FromMap(m map[string]any, key string) int64 {
 	return 0
 }
 
-// appendUniqueString appends s onto list if s is not already present.
+// appendUniqueString appends s onto list when s is not already present,
+// preserving first-seen insertion order. Duplicate strings leave list unchanged.
 func appendUniqueString(list []string, s string) []string {
 	if slices.Contains(list, s) {
 		return list
@@ -3652,6 +3714,8 @@ func classifyQoderClientFrame(clientProto protocol.ProtocolID, f sse.Frame) (str
 // events without an item identifier return an empty string.
 func extractResponsesFrameItemID(raw []byte) string {
 	var m map[string]any
+	// Non-object SSE sentinels or malformed frames carry no item_id, so return an
+	// empty string without failing frame-level flag classification.
 	if jsonv2.Unmarshal(raw, &m, jsontext.AllowInvalidUTF8(true)) != nil {
 		return ""
 	}
@@ -3736,7 +3800,9 @@ func qoderResponseHasPlainCarrier(frames []sse.Frame, bufJSON []byte) bool {
 		strings.Contains(string(bufJSON), `"trc1:plain:`)
 }
 
-// qoderResponseHasReasoning reports whether resp contains any non-empty PartReasoning.
+// qoderResponseHasReasoning reports whether resp contains at least one
+// PartReasoning block with non-empty text segments. Nil response pointers
+// return false without panicking.
 func qoderResponseHasReasoning(resp *ir.Response) bool {
 	if resp == nil {
 		return false
@@ -3749,7 +3815,7 @@ func qoderResponseHasReasoning(resp *ir.Response) bool {
 	return false
 }
 
-// formatQoderSSEFrames serializes frames into raw SSE wire bytes.
+// formatQoderSSEFrames serializes frames into raw wire SSE bytes via sse.Append.
 func formatQoderSSEFrames(frames []sse.Frame) []byte {
 	var out []byte
 	for _, f := range frames {
@@ -3758,7 +3824,9 @@ func formatQoderSSEFrames(frames []sse.Frame) []byte {
 	return out
 }
 
-// qoderSpecCitationForClient returns the official target API specification URL for clientProto.
+// qoderSpecCitationForClient returns the official API specification URL backing
+// D3 entries for clientProto. Unrecognized protocol IDs fall back to the OpenAI
+// Chat Completions specification URL.
 func qoderSpecCitationForClient(clientProto protocol.ProtocolID) string {
 	switch clientProto {
 	case protocol.ProtocolAnthropicMessages:
@@ -4182,21 +4250,20 @@ func expectedClientToolIdentitiesFromRequest(t *testing.T, clientProto protocol.
 		var rawDoc struct {
 			Input jsontext.Value `json:"input"` // raw Responses input array or string
 		}
-		if jsonv2.Unmarshal(body, &rawDoc, jsontext.AllowInvalidUTF8(true)) == nil &&
-			len(bytes.TrimSpace(rawDoc.Input)) > 0 && bytes.TrimSpace(rawDoc.Input)[0] == '[' {
+		require.NoError(t, jsonv2.Unmarshal(body, &rawDoc, jsontext.AllowInvalidUTF8(true)))
+		if len(bytes.TrimSpace(rawDoc.Input)) > 0 && bytes.TrimSpace(rawDoc.Input)[0] == '[' {
 			var items []struct {
 				Type  string         `json:"type"`  // input item type tag
 				Tools jsontext.Value `json:"tools"` // discovered or additional tools array
 			}
-			if jsonv2.Unmarshal(rawDoc.Input, &items, jsontext.AllowInvalidUTF8(true)) == nil {
-				for _, it := range items {
-					if (it.Type == "tool_search_output" || it.Type == "additional_tools") && len(bytes.TrimSpace(it.Tools)) > 0 {
-						probe := fmt.Appendf(nil, `{"model":"gpt-5","tools":%s,"input":"x"}`, string(it.Tools))
-						discReq, dErr := convert.DecodeRequest(protocol.ProtocolOpenAIResponses, probe)
-						require.NoError(t, dErr)
-						for _, dt := range discReq.Tools {
-							appendTool(dt)
-						}
+			require.NoError(t, jsonv2.Unmarshal(rawDoc.Input, &items, jsontext.AllowInvalidUTF8(true)))
+			for _, it := range items {
+				if (it.Type == "tool_search_output" || it.Type == "additional_tools") && len(bytes.TrimSpace(it.Tools)) > 0 {
+					probe := fmt.Appendf(nil, `{"model":"gpt-5","tools":%s,"input":"x"}`, string(it.Tools))
+					discReq, dErr := convert.DecodeRequest(protocol.ProtocolOpenAIResponses, probe)
+					require.NoError(t, dErr)
+					for _, dt := range discReq.Tools {
+						appendTool(dt)
 					}
 				}
 			}
@@ -4206,7 +4273,9 @@ func expectedClientToolIdentitiesFromRequest(t *testing.T, clientProto protocol.
 	return out
 }
 
-// extractQoderDeclaredToolNames extracts non-empty function.name strings in order from tools.
+// extractQoderDeclaredToolNames extracts non-empty function.name strings in
+// declaration order from tools. Non-map elements or tool entries lacking a
+// non-empty function name are skipped.
 func extractQoderDeclaredToolNames(tools []any) []string {
 	out := make([]string, 0, len(tools))
 	for _, raw := range tools {

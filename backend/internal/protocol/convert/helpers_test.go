@@ -735,7 +735,9 @@ func wrapQoderBufferedJSON(inner string) []byte {
 // splits, reasoning summaries, structured and text-encoded XML/JSON/DSML tool
 // calls, parallel and parameterless calls, lowered custom/namespace/search
 // tools, Anthropic-shaped envelopes, cache usage, wrapped APIError frames, and
-// truncated streams.
+// truncated streams. Normal completion scenarios populate respByScenario for
+// Law S6 checks, whereas abnormal error, truncation, and stream-only envelope
+// scenarios omit buffered response entries.
 func qoderUpstreamFixtures() ([]testkit.Fixture, map[string]testkit.Fixture) {
 	// qoderSpec pairs a Qoder scenario name with its wrapped SSE and buffered JSON payloads.
 	type qoderSpec struct {
