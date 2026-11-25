@@ -155,7 +155,7 @@ func BuildClaudeTestRequestIR(projectID, mappedModel string, prompts ...string) 
 		placeholderToken = DummyThoughtSignature
 	}
 
-	outputLimit := defaultMaxOutputTokens
+	outputLimit := modelrules.AntigravityDefaultOutputLimit
 	if resolved.Attributes.OutputLimit != nil && *resolved.Attributes.OutputLimit > 0 {
 		outputLimit = min(outputLimit, *resolved.Attributes.OutputLimit)
 	}

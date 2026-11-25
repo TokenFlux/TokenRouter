@@ -1089,7 +1089,7 @@
         "GetDefaultIdentityPatch": "internal/upstream/antigravity/payload.go",
         "MaxTokensBudgetPadding": "internal/upstream/antigravity/payload.go"
       },
-      "replacement_notes": "Move MaxTokensBudgetPadding and GetDefaultIdentityPatch into payload.go and repoint thinking_request.go DummyThoughtSignature to internal/protocol/gemini, then delete legacy request_transformer.go."
+      "replacement_notes": "Move MaxTokensBudgetPadding and GetDefaultIdentityPatch into payload.go and repoint DummyThoughtSignature in thinking_request.go and probe.go to internal/protocol/gemini.DummyThoughtSignature, then delete legacy request_transformer.go."
     },
     {
       "file": "internal/upstream/antigravity/request_transformer_test.go",
@@ -1581,10 +1581,10 @@
   "indirect_callers": [
     {
       "file": "internal/upstream/antigravity/probe.go",
-      "stage8_step": "6.9 Step 1 & Step 5",
+      "stage8_step": "6.9 Step 1, Step 4 & Step 5",
       "ready_package": "internal/upstream/antigravity",
       "ready_symbol": "BuildClaudeTestRequestIR",
-      "destination_behavior": "Replace BuildClaudeTestRequest (protocolanthropic.ClaudeRequest + TransformClaudeToGeminiWithOptions) with BuildClaudeTestRequestIR before deleting claude_types.go."
+      "destination_behavior": "Replace BuildClaudeTestRequest (protocolanthropic.ClaudeRequest + TransformClaudeToGeminiWithOptions) with BuildClaudeTestRequestIR, and repoint DummyThoughtSignature in BuildClaudeTestRequestIR (probe.go) to internal/protocol/gemini.DummyThoughtSignature before deleting request_transformer.go and claude_types.go."
     },
     {
       "file": "internal/provider/provider/antigravity_probe.go",
@@ -1762,7 +1762,7 @@
         "internal/gateway/provider/googleforward/antigravity_converted.go",
         "internal/gateway/provider/model_attributes.go"
       ],
-      "migration_notes": "Move skip_thought_signature_validator constant to internal/protocol/gemini for native Gemini/Antigravity attempts, ConversionDialect, and thinking_request.go."
+      "migration_notes": "Move skip_thought_signature_validator constant to internal/protocol/gemini for native Gemini/Antigravity attempts, ConversionDialect, thinking_request.go, and probe.go."
     },
     {
       "symbol": "NativeExtractGeminiUsage",
