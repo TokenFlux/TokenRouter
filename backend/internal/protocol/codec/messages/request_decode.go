@@ -41,7 +41,8 @@ type pooledArrayDecoder struct {
 	dec    *jsontext.Decoder // token scanner configured with AllowInvalidUTF8(true)
 }
 
-// newPooledArrayDecoder constructs a fresh pooledArrayDecoder for arrayDecoderPool.
+// newPooledArrayDecoder allocates an initialized pooledArrayDecoder configured
+// with AllowInvalidUTF8(true) for reuse inside arrayDecoderPool.
 func newPooledArrayDecoder() any {
 	p := &pooledArrayDecoder{}
 	p.dec = jsontext.NewDecoder(&p.reader, jsontext.AllowInvalidUTF8(true))
@@ -1030,7 +1031,8 @@ func decodeToolResultInnerBlock(raw jsontext.Value) (ir.Part, bool, error) {
 
 // appendJSONArrayElementSpans slices a validated JSON array in trimmed into
 // borrowed element byte slices appended to dst without cloning each element.
-// Non-array inputs, malformed element syntax, or trailing tokens return an error.
+// Invalid UTF-8 inside JSON string values is tolerated, while non-array inputs,
+// malformed element syntax, or trailing tokens return an error.
 func appendJSONArrayElementSpans(dst [][]byte, trimmed []byte) ([][]byte, error) {
 	pooled, ok := arrayDecoderPool.Get().(*pooledArrayDecoder)
 	if !ok {
@@ -1038,7 +1040,7 @@ func appendJSONArrayElementSpans(dst [][]byte, trimmed []byte) ([][]byte, error)
 		pooled.dec = jsontext.NewDecoder(&pooled.reader, jsontext.AllowInvalidUTF8(true))
 	}
 	pooled.reader.Reset(trimmed)
-	pooled.dec.Reset(&pooled.reader)
+	pooled.dec.Reset(&pooled.reader, jsontext.AllowInvalidUTF8(true))
 	defer func() {
 		pooled.reader.Reset(nil)
 		arrayDecoderPool.Put(pooled)
@@ -1088,8 +1090,10 @@ func peekKnownBlockType(trimmed []byte) (string, bool) {
 	return peekTrailingKnownBlockType(trimmed)
 }
 
-// peekLeadingKnownBlockType checks whether the first member of trimmed is an
+// peekLeadingKnownBlockType checks whether the opening member of trimmed is an
 // unescaped "type" key matching one of the seven modeled content block kinds.
+// Callers must pass a slice of at least ten bytes beginning with '{'; escaped
+// characters, control bytes, non-"type" first keys, or unknown kinds return ("", false).
 func peekLeadingKnownBlockType(trimmed []byte) (string, bool) {
 	i := skipJSONSpace(trimmed, 1)
 	const typeKey = `"type"`
@@ -1117,9 +1121,10 @@ func peekLeadingKnownBlockType(trimmed []byte) (string, bool) {
 	return "", false
 }
 
-// peekTrailingKnownBlockType checks whether the last top-level member right
-// before trimmed's closing '}' brace is an unescaped "type" key matching one of
-// the seven modeled content block kinds.
+// peekTrailingKnownBlockType checks whether the final top-level member before
+// trimmed's closing '}' brace is an unescaped "type" key matching a modeled kind.
+// Callers must pass a slice of at least ten bytes ending with '}'; escaped
+// characters, control bytes, non-"type" trailing keys, or unknown kinds return ("", false).
 func peekTrailingKnownBlockType(trimmed []byte) (string, bool) {
 	j := skipJSONSpaceBack(trimmed, len(trimmed)-2)
 	if j <= 0 || trimmed[j] != '"' {
@@ -1161,8 +1166,9 @@ func peekTrailingKnownBlockType(trimmed []byte) (string, bool) {
 	return typ, true
 }
 
-// matchKnownBlockType maps raw unescaped block type bytes to a compile-time
-// string constant without heap allocation.
+// matchKnownBlockType maps raw unescaped block-type bytes onto one of the seven
+// modeled Anthropic request block constants without allocating on the heap.
+// Unrecognized or empty byte slices return ("", false) so callers fall back to wireTypeProbe.
 func matchKnownBlockType(raw []byte) (string, bool) {
 	switch string(raw) {
 	case "text":
@@ -1184,8 +1190,9 @@ func matchKnownBlockType(raw []byte) (string, bool) {
 	}
 }
 
-// skipJSONSpace advances idx past RFC 8259 ASCII whitespace bytes in raw and
-// returns the first non-whitespace index or len(raw).
+// skipJSONSpace advances a non-negative byte offset idx past RFC 8259 ASCII
+// whitespace bytes in raw and returns the first non-whitespace offset. When
+// only whitespace remains from idx onward, skipJSONSpace returns len(raw).
 func skipJSONSpace(raw []byte, idx int) int {
 	for idx < len(raw) {
 		switch raw[idx] {
@@ -1198,8 +1205,9 @@ func skipJSONSpace(raw []byte, idx int) int {
 	return idx
 }
 
-// skipJSONSpaceBack rewinds idx past RFC 8259 ASCII whitespace bytes in raw and
-// returns the rightmost non-whitespace index or -1.
+// skipJSONSpaceBack rewinds byte offset idx (< len(raw)) past RFC 8259 ASCII
+// whitespace bytes in raw and returns the rightmost non-whitespace offset. When
+// no non-whitespace byte precedes or sits at idx, skipJSONSpaceBack returns -1.
 func skipJSONSpaceBack(raw []byte, idx int) int {
 	for idx >= 0 {
 		switch raw[idx] {

@@ -85,7 +85,8 @@ type wireOutPart struct {
 	raw  jsontext.Value // verbatim compacted JSON object for same-origin opaque parts
 }
 
-// wireSystemInstruction decodes the top-level systemInstruction Content object.
+// wireSystemInstruction decodes the top-level Gemini systemInstruction Content
+// object on incoming GenerateContent requests.
 type wireSystemInstruction struct {
 	Parts   []jsontext.Value          `json:"parts"`  // ordered text, media, or opaque instruction parts
 	Unknown map[string]jsontext.Value `json:",embed"` // optional role or vendor systemInstruction members
@@ -324,8 +325,9 @@ func (p *wireOutPart) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return json.MarshalEncode(enc, &p.part, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 }
 
-// UnmarshalJSONFrom decodes a JSON part object from dec into p so package tests
-// that inspect encoded wireOutRequest values can round-trip parts directly.
+// UnmarshalJSONFrom decodes a single JSON part object from dec into both p.raw
+// and p.part so package tests inspecting wireOutRequest can round-trip parts.
+// Non-object JSON values, syntax errors, or duplicate object keys return an error.
 func (p *wireOutPart) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	val, err := dec.ReadValue()
 	if err != nil {

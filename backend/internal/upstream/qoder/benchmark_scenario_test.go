@@ -125,12 +125,16 @@ type qoderBenchStreamSink struct {
 	buf bytes.Buffer // accumulated downstream SSE payload bytes
 }
 
-// Begin accepts output head metadata without allocating header clones.
+// Begin accepts initial output head metadata without copying response headers
+// and returns nil immediately. Omitting header clones lets streaming benchmark
+// loops measure SSE payload conversion without per-attempt map allocations.
 func (s *qoderBenchStreamSink) Begin(upstream.OutputHead) error {
 	return nil
 }
 
-// Emit appends non-empty payload bytes onto s.buf and skips flush-only events.
+// Emit appends non-empty payload bytes from ev.Data onto s.buf and returns any
+// underlying buffer write error. Flush-only events carrying empty Data slices
+// return nil immediately without modifying s.buf.
 func (s *qoderBenchStreamSink) Emit(ev upstream.OutputEvent) error {
 	if len(ev.Data) > 0 {
 		_, err := s.buf.Write(ev.Data)
@@ -139,7 +143,9 @@ func (s *qoderBenchStreamSink) Emit(ev upstream.OutputEvent) error {
 	return nil
 }
 
-// Reset rewinds s.buf while retaining its underlying byte slice capacity across benchmark iterations.
+// Reset rewinds s.buf length to zero while retaining its allocated backing
+// byte slice. Consecutive benchmark iterations reuse the existing buffer
+// capacity without reallocating downstream SSE output storage.
 func (s *qoderBenchStreamSink) Reset() {
 	s.buf.Reset()
 }
@@ -283,9 +289,10 @@ func BenchmarkQoderStreamConversion5000Frames(b *testing.B) {
 }
 
 // runNewQoderBenchRequest executes convert.NewExchange, ex.UpstreamRequest,
-// protocolqoder.DecodePayload, PayloadRequestFromIR, and withEffectiveControls,
-// matching Executor.executeConverted request preparation. Any decode, stateless
-// Responses preflight, or capability failure returns an error immediately.
+// protocolqoder.DecodePayload, PayloadRequestFromIR, and withEffectiveControls
+// to match Executor.executeConverted request preparation. Responses routes
+// attach qoderBenchRespID, and any decode, stateless preflight, or capability
+// check failure returns an error immediately.
 func runNewQoderBenchRequest(spec qoderBenchRouteSpec, body []byte) (QoderPayloadRequest, []byte, error) {
 	respID := ""
 	if spec.route.Client == protocol.ProtocolOpenAIResponses {
@@ -320,9 +327,10 @@ func runNewQoderBenchRequest(spec qoderBenchRouteSpec, body []byte) (QoderPayloa
 }
 
 // runLegacyQoderBenchRequest invokes ParseQoderAnthropicMessagesPayload,
-// ParseQoderResponsesPayload, or ParseQoderChatCompletionsPayload followed by
-// withEffectiveControls, matching pre-IR Executor.Execute request parsing.
-// Unsupported protocols or invalid client payloads return an error immediately.
+// ParseQoderResponsesPayload, or ParseQoderChatCompletionsPayload for proto
+// and normalizes token and thinking settings through withEffectiveControls.
+// Unrecognized client protocols or malformed client JSON payloads return an
+// error immediately without partial output.
 func runLegacyQoderBenchRequest(proto protocol.ProtocolID, body []byte) (QoderPayloadRequest, error) {
 	var req QoderPayloadRequest
 	var err error
@@ -455,9 +463,10 @@ func buildAllQoderBenchAssets(tb testing.TB) []qoderBenchAssets {
 	return out
 }
 
-// newQoderBenchDeterministicRuntime returns a deterministic convert.Runtime for
-// repeatable Qoder benchmark and validation runs. When responseID is non-empty,
-// the first "resp_" identifier request returns responseID verbatim.
+// newQoderBenchDeterministicRuntime returns a deterministic convert.Runtime
+// with a fixed UTC clock and monotonic SHA-256 identifier generator for Qoder
+// benchmarks. Supplying a non-empty responseID returns that exact value on the
+// initial "resp_" identifier request before advancing the sequence counter.
 func newQoderBenchDeterministicRuntime(responseID string) convert.Runtime {
 	var seq uint64
 	return convert.Runtime{
@@ -558,7 +567,9 @@ func isQoderBenchToolIdent(s string) bool {
 }
 
 // buildQoderBenchStreamInitRequest returns a compact client request declaring
-// lookup_doc for proto, setting store=false on Responses for stateless Qoder routing.
+// lookup_doc for proto, setting store=false on Responses so stateless Qoder
+// routing validates cleanly. Non-Messages, non-Responses protocols fall back
+// to Chat Completions with stream_options.include_usage=true.
 func buildQoderBenchStreamInitRequest(proto protocol.ProtocolID) []byte {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:
@@ -931,6 +942,7 @@ func buildQoderBenchStream5000(tb testing.TB) []byte {
 
 // qoderBenchFragmentedItemsJSON splits a valid {"items":[...]} JSON object into
 // exactly n non-empty string fragments for streaming tool-argument deltas.
+// Callers must pass n >= 2 so the opening and closing delimiters each occupy one slot.
 func qoderBenchFragmentedItemsJSON(n int) []string {
 	frags := make([]string, 0, n)
 	frags = append(frags, `{"items":[`)
@@ -946,7 +958,9 @@ func qoderBenchFragmentedItemsJSON(n int) []string {
 	return frags
 }
 
-// qoderBenchCountSSEFrames counts non-empty SSE frames scanned by sse.NewReader from rawSSE.
+// qoderBenchCountSSEFrames counts non-empty SSE frames scanned by sse.NewReader
+// from rawSSE in wire appearance order. Scanning stops at EOF or the first SSE
+// reader error and returns the number of complete frames observed so far.
 func qoderBenchCountSSEFrames(rawSSE []byte) int {
 	rd := sse.NewReader(bytes.NewReader(rawSSE))
 	n := 0
@@ -956,8 +970,9 @@ func qoderBenchCountSSEFrames(rawSSE []byte) int {
 	return n
 }
 
-// qoderBenchParseSSEFrames parses rawSSE into a slice of sse.Frame values for
-// client stream grammar validation. Any scanner error fails tb immediately.
+// qoderBenchParseSSEFrames parses rawSSE through sse.NewReader into an ordered
+// slice of sse.Frame values for client stream grammar validation. Any scanner
+// error reported by rd.Err() fails tb immediately via require.NoError.
 func qoderBenchParseSSEFrames(tb testing.TB, rawSSE []byte) []sse.Frame {
 	tb.Helper()
 	rd := sse.NewReader(bytes.NewReader(rawSSE))

@@ -898,7 +898,7 @@ func parseOrderedJSONObject(raw []byte) ([]rawJSONObjectMember, error) {
 // appendOrderedJSONObjectSpans scans a top-level JSON object from raw into dst
 // while tolerating invalid UTF-8 in string values and enforcing jsontext
 // duplicate-key rejection across nested values. Member value slices borrow raw
-// directly, and member names detach from the pooled decoder buffer before return.
+// directly, and known envelope keys map to static constants without heap allocation.
 func appendOrderedJSONObjectSpans(dst []rawJSONObjectMember, raw []byte) ([]rawJSONObjectMember, error) {
 	pooled, ok := jsonDecoderPool.Get().(*pooledJSONDecoder)
 	if !ok || pooled == nil {
@@ -950,8 +950,9 @@ func appendOrderedJSONObjectSpans(dst []rawJSONObjectMember, raw []byte) ([]rawJ
 }
 
 // internAntigravityEnvelopeKey maps standard Gemini and v1internal envelope keys
-// to static string constants and clones unrecognized keys. Returning detached
-// strings lets appendOrderedJSONObjectSpans recycle its pooled decoder safely.
+// to static string constants and clones unrecognized keys via strings.Clone.
+// Keeping rawKey non-escaping lets inlined jsontext.Token.String calls compare
+// the thirteen common envelope keys on the stack with zero heap allocations.
 func internAntigravityEnvelopeKey(rawKey string) string {
 	switch rawKey {
 	case "response":

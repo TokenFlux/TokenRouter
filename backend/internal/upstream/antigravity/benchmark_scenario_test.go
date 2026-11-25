@@ -128,12 +128,16 @@ type agBenchStreamSink struct {
 	buf bytes.Buffer // accumulated downstream SSE payload bytes
 }
 
-// Begin accepts output head metadata without allocating header clones.
+// Begin accepts initial output head metadata without copying response headers
+// and returns nil immediately. Omitting header clones lets streaming benchmark
+// loops measure SSE payload conversion without per-attempt map allocations.
 func (s *agBenchStreamSink) Begin(upstream.OutputHead) error {
 	return nil
 }
 
-// Emit appends non-empty payload bytes to s.buf and ignores flush-only notifications.
+// Emit appends non-empty payload bytes from ev.Data onto s.buf and returns any
+// underlying buffer write error. Flush-only events carrying empty Data slices
+// return nil immediately without modifying s.buf.
 func (s *agBenchStreamSink) Emit(ev upstream.OutputEvent) error {
 	if len(ev.Data) > 0 {
 		_, err := s.buf.Write(ev.Data)
@@ -142,7 +146,9 @@ func (s *agBenchStreamSink) Emit(ev upstream.OutputEvent) error {
 	return nil
 }
 
-// Reset rewinds s.buf while retaining its underlying byte slice capacity across benchmark iterations.
+// Reset rewinds s.buf length to zero while retaining its allocated backing
+// byte slice. Consecutive benchmark iterations reuse the existing buffer
+// capacity without reallocating downstream SSE output storage.
 func (s *agBenchStreamSink) Reset() {
 	s.buf.Reset()
 }
@@ -279,9 +285,11 @@ func BenchmarkAntigravityStreamConversion5000Frames(b *testing.B) {
 	}
 }
 
-// runNewAgBenchRequest executes the complete Stage 4 IR request pipeline:
+// runNewAgBenchRequest executes the Stage 4 IR request pipeline across
 // convert.NewExchange, ex.UpstreamRequest, lossless identity injection,
-// CleanGeminiRequest, and WrapV1InternalRequest. Any step failure returns an error.
+// CleanGeminiRequest, and WrapV1InternalRequest. CleanGeminiRequest errors fall
+// back to the identity-patched bytes matching prepareAntigravityWireBody, while
+// any exchange, identity-patch, or envelope failure returns an error.
 func runNewAgBenchRequest(spec agBenchRouteSpec, body []byte) ([]byte, error) {
 	ex, err := convert.NewExchange(body, convert.Options{
 		Route:       spec.route,
@@ -539,9 +547,10 @@ func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 }
 
 // buildAgBenchDialect constructs the Antigravity convert.Dialect matching
-// gatewayprovider.ConversionDialect from a resolved modelrules.Resolution.
-// Claude models select SchemeAntigravityClaude with ForceBudget, whereas Gemini
-// models select SchemeGemini with DummyThoughtSignature.
+// gatewayprovider.ConversionDialect from a resolved modelrules.Resolution and
+// mappedModel prefix. Claude targets select SchemeAntigravityClaude with
+// ForceBudget=true and empty PlaceholderToken, whereas Gemini targets select
+// SchemeGemini with DummyThoughtSignature.
 func buildAgBenchDialect(
 	res modelrules.Resolution,
 	source protocol.ProtocolID,
@@ -651,7 +660,8 @@ func agBenchLegacyToClaudeBytes(body []byte, source protocol.ProtocolID) ([]byte
 
 // agBenchResolveLegacyThinking resolves legacy bridge.GeminiThinkingConfig from
 // res and client control JSON bytes without full-body map unmarshaling.
-// Unsupported client thinking controls return a validation error.
+// Claude targets set ForceBudget=true, and unsupported client thinking controls
+// return a validation error immediately.
 func agBenchResolveLegacyThinking(res modelrules.Resolution, controls []byte) (*bridge.GeminiThinkingConfig, error) {
 	attrs := res.Attributes
 	minB, maxB := attrs.ReasoningBudget()
@@ -717,8 +727,9 @@ func agBenchApplyLegacyGeminiParams(gemBody, controls []byte, res modelrules.Res
 	return json.Marshal(doc)
 }
 
-// newAgBenchDeterministicRuntime returns a deterministic convert.Runtime for
-// repeatable Antigravity benchmark and validation runs.
+// newAgBenchDeterministicRuntime returns a deterministic convert.Runtime with a
+// fixed UTC clock and monotonic SHA-256 identifier generator. Each NewID call
+// increments a local counter so repeated benchmark runs produce identical IDs.
 func newAgBenchDeterministicRuntime() convert.Runtime {
 	var seq uint64
 	return convert.Runtime{
@@ -763,7 +774,9 @@ func verifyAgBenchV1InternalEnvelope(t *testing.T, targetModel string, wrapped [
 }
 
 // buildAgBenchStreamInitRequest returns a compact client request declaring
-// lookup_doc for proto so stream conversion benchmarks initialize identical tool context.
+// lookup_doc for proto so stream conversion benchmarks initialize identical tool
+// context on both engines. Non-Messages, non-Responses protocols fall back to
+// Chat Completions with stream_options.include_usage=true.
 func buildAgBenchStreamInitRequest(proto protocol.ProtocolID) []byte {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:
@@ -1091,9 +1104,10 @@ func buildAgBenchChatRequest2MB(tb testing.TB) []byte {
 }
 
 // buildAgBenchV1InternalStream5000 builds an Antigravity v1internal upstream
-// SSE stream with exactly 5,000 frames (1,000 thought chunks + 3,990 visible
-// text chunks + 8 functionCall chunks + 1 finishReason chunk + 1 sparse
-// usageMetadata tail chunk) for modelVersion.
+// SSE stream with exactly 5,000 frames (1,000 thought chunks, 3,990 visible
+// text chunks, 8 functionCall chunks, 1 finishReason chunk, and 1 sparse
+// usageMetadata tail chunk) for modelVersion. Distinct per-chunk prefixes keep
+// cumulative-prefix deduplication from suppressing incremental stream deltas.
 func buildAgBenchV1InternalStream5000(tb testing.TB, modelVersion string) []byte {
 	tb.Helper()
 	var out []byte
@@ -1131,7 +1145,9 @@ func buildAgBenchV1InternalStream5000(tb testing.TB, modelVersion string) []byte
 	return out
 }
 
-// agBenchCountSSEFrames counts non-empty SSE frames scanned by sse.NewReader from rawSSE.
+// agBenchCountSSEFrames counts non-empty SSE frames scanned by sse.NewReader
+// from rawSSE in wire appearance order. Scanning stops at EOF or the first SSE
+// reader error and returns the number of complete frames observed so far.
 func agBenchCountSSEFrames(rawSSE []byte) int {
 	rd := sse.NewReader(bytes.NewReader(rawSSE))
 	n := 0
@@ -1141,8 +1157,9 @@ func agBenchCountSSEFrames(rawSSE []byte) int {
 	return n
 }
 
-// agBenchParseSSEFrames parses rawSSE into a slice of sse.Frame values for
-// client stream grammar validation. Any scanner error fails tb immediately.
+// agBenchParseSSEFrames parses rawSSE through sse.NewReader into an ordered
+// slice of sse.Frame values for client stream grammar validation. Any scanner
+// error reported by rd.Err() fails tb immediately via require.NoError.
 func agBenchParseSSEFrames(tb testing.TB, rawSSE []byte) []sse.Frame {
 	tb.Helper()
 	rd := sse.NewReader(bytes.NewReader(rawSSE))

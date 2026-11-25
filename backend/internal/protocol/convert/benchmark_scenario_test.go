@@ -829,7 +829,7 @@ func runNewStage5StreamAdaptation(tm *ToolMap, rawStreamSSE []byte) ([]byte, err
 // runLegacyStage5StreamAdaptation scans rawStreamSSE with sse.NewReader, drives
 // legacy bridge.NewResponsesClientToolStreamRestorer, classifies emitted frames
 // via bridge.CompatOutputMeaning, and appends serialized SSE wire bytes.
-// Scanner errors return an error immediately.
+// Malformed upstream frames or SSE scanner failures return an error immediately.
 func runLegacyStage5StreamAdaptation(
 	mapping bridge.ResponsesClientToolMapping,
 	rawStreamSSE []byte,
@@ -953,8 +953,9 @@ func buildStage5BenchAssets(tb testing.TB) benchStage5Assets {
 }
 
 // buildStreamInitRequest returns a compact client request declaring lookup_doc
-// for proto, enabling stream_options.include_usage on Chat Completions so both
-// convert.Exchange and legacy stream converters share identical request context.
+// for proto so stream conversion benchmarks initialize identical tool context
+// on convert.Exchange and legacy stream converters. Non-Messages, non-Responses
+// protocols fall back to Chat Completions with stream_options.include_usage=true.
 func buildStreamInitRequest(proto protocol.ProtocolID) []byte {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:
@@ -1733,6 +1734,13 @@ func buildBenchStage5ResponsesToolsRequest2MB(tb testing.TB) []byte {
 				{"type": "output_text", "text": aText},
 			},
 		})
+		if turn%4 == 0 {
+			input = append(input, map[string]any{
+				"type":              "compaction",
+				"id":                fmt.Sprintf("cmp_s5_%04d", turn),
+				"encrypted_content": fmt.Sprintf("cmp_opaque_state_blob_%04d", turn),
+			})
+		}
 		sizeEst += len(uText) + len(tRes) + len(aText) + 768
 	}
 
@@ -2097,6 +2105,7 @@ func buildBenchStage5ResponsesToolsStream5000(tb testing.TB) []byte {
 
 // buildFragmentedItemsJSON splits a valid {"items":[...]} JSON object into
 // exactly n non-empty string fragments for streaming tool-argument deltas.
+// Callers must pass n >= 2 so the opening and closing delimiters each occupy one slot.
 func buildFragmentedItemsJSON(n int) []string {
 	frags := make([]string, 0, n)
 	frags = append(frags, `{"items":[`)
@@ -2112,7 +2121,9 @@ func buildFragmentedItemsJSON(n int) []string {
 	return frags
 }
 
-// countRawSSEFrames counts non-empty SSE frames scanned by sse.NewReader from rawSSE.
+// countRawSSEFrames counts non-empty SSE frames scanned by sse.NewReader from
+// rawSSE in wire appearance order. Scanning stops at EOF or the first SSE
+// reader error and returns the number of complete frames observed so far.
 func countRawSSEFrames(rawSSE []byte) int {
 	rd := sse.NewReader(bytes.NewReader(rawSSE))
 	n := 0
@@ -2122,8 +2133,9 @@ func countRawSSEFrames(rawSSE []byte) int {
 	return n
 }
 
-// parseFramesForValidation parses rawSSE into a slice of sse.Frame values for
-// stream grammar checks. Any scanner error fails tb immediately.
+// parseFramesForValidation parses rawSSE through sse.NewReader into an ordered
+// slice of sse.Frame values for downstream stream grammar validation. Any
+// scanner error reported by rd.Err() fails tb immediately via require.NoError.
 func parseFramesForValidation(tb testing.TB, rawSSE []byte) []sse.Frame {
 	tb.Helper()
 	rd := sse.NewReader(bytes.NewReader(rawSSE))
