@@ -277,6 +277,10 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 	case provider.PlatformAntigravity:
 		result, err = e.forwardAntigravity(ctx, c, target, body, source)
 	case provider.PlatformQoder:
+		if e.UseIRConversion && e.Qoder.UseIRConversion() {
+			result, err = e.forwardQoderConverted(ctx, c, target, body, source)
+			break
+		}
 		before := HeartbeatAdjustedWrittenSize(c)
 		result, err = ForwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source)
 		// Retry within this target when its exchange has no result or writer-size
@@ -350,6 +354,110 @@ func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Con
 		return e.Antigravity.ForwardAsResponses(ctx, c, target, body, nil)
 	default:
 		return e.Antigravity.ForwardAsChatCompletions(ctx, c, target, body, nil)
+	}
+}
+
+// forwardQoderConverted executes one Qoder exchange through protocol/convert
+// while preserving same-target credential refresh, local RequestError 400
+// rejection without failover or health penalties, and pre-semantic provider
+// failover on switchable upstream errors.
+//
+// When a waiting keepalive heartbeat has already committed HTTP 200 SSE headers,
+// unrecoverable local or upstream failures emit an untimed client-protocol
+// terminal SSE error frame instead of trailing JSON, while retryable pre-output
+// errors stay unwritten so refresh or outer provider failover can proceed.
+func (e *UnifiedTextExecutor) forwardQoderConverted(
+	ctx context.Context,
+	c *gin.Context,
+	target *gatewayadapter.ExecutionProvider,
+	body []byte,
+	source protocol.ProtocolID,
+) (*forward.MessagesResult, error) {
+	before := HeartbeatAdjustedWrittenSize(c)
+	result, err := forwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source, true)
+	// Retry once on the same Qoder provider when credentials can refresh and no
+	// non-heartbeat client bytes were written during the initial attempt.
+	if err != nil && result == nil && HeartbeatAdjustedWrittenSize(c) == before && qoder.MayRefreshAttempt(err) && e.QoderRefresh != nil {
+		fresh, refreshErr := e.QoderRefresh.RefreshProviderSession(ctx, &target.Record)
+		if refreshErr == nil && fresh != nil {
+			target.Record = *fresh
+			result, err = forwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source, true)
+		}
+	}
+	if local, ok := errors.AsType[*qoder.RequestError](err); ok {
+		// Map client request validation and model capability rejections to local
+		// HTTP 400 MODEL_CAPABILITY_UNSUPPORTED so outer scheduling skips failover.
+		failure := apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", local.Message).WithCause(err)
+		if CommittedSSE(c) {
+			model, _ := qoder.ExtractTopLevelModelJSON(body)
+			writeQoderCommittedTerminalError(c, source, http.StatusBadRequest, "invalid_request_error", local.Code, failure.Message, model)
+			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		} else {
+			writeLocalTextError(c, source, failure, local.Code)
+		}
+		return nil, failure
+	}
+	if err == nil || result != nil {
+		return result, err
+	}
+	// Promote switchable pre-output upstream errors into UpstreamFailoverError so
+	// compatible text attempt loops fail over to the next candidate provider.
+	if HeartbeatAdjustedWrittenSize(c) == before && ctx.Err() == nil && qoder.MaySwitchAttempt(err) {
+		return nil, buildQoderFailoverError(err)
+	}
+	if !IsResponseCommitted(c) && !TerminalSSEDelivered(c) {
+		model, _ := qoder.ExtractTopLevelModelJSON(body)
+		if view := gatewayadapter.DescribeQoderError(err); view.Recognized {
+			SetOpsUpstreamError(c, view.SourceStatus, view.Message, "")
+			if CommittedSSE(c) || c.Writer.Written() {
+				writeQoderCommittedTerminalError(c, source, view.Status, view.Kind, "", view.Message, model)
+			} else if source == protocol.ProtocolAnthropicMessages {
+				WriteAnthropicError(c, view.Status, view.Kind, "", view.Message)
+				MarkResponseCommitted(c)
+			} else {
+				DefaultOpenAIErrorOutput().WriteError(c, view.Status, view.Kind, view.Message)
+				MarkResponseCommitted(c)
+			}
+		} else if CommittedSSE(c) && ctx.Err() == nil {
+			writeQoderCommittedTerminalError(c, source, http.StatusBadGateway, "upstream_error", "", "Upstream request failed", model)
+		}
+	}
+	return nil, err
+}
+
+// buildQoderFailoverError wraps a pre-semantic switchable Qoder error into an
+// UpstreamFailoverError carrying classified source and client HTTP metadata.
+// Unrecognized transport failures default to HTTP 502 Bad Gateway under the
+// provider inference scope.
+func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
+	view := gatewayadapter.DescribeQoderError(err)
+	statusCode := http.StatusBadGateway
+	clientStatus := 0
+	clientMessage := ""
+	var respBody []byte
+	if apiErr, ok := errors.AsType[*qoder.APIError](err); ok {
+		if apiErr.StatusCode > 0 {
+			statusCode = apiErr.StatusCode
+		}
+		if apiErr.Body != "" {
+			respBody = []byte(apiErr.Body)
+		}
+	}
+	if view.Recognized {
+		if view.SourceStatus > 0 {
+			statusCode = view.SourceStatus
+		}
+		clientStatus = view.Status
+		clientMessage = view.Message
+	}
+	return &forward.UpstreamFailoverError{
+		Platform:         provider.PlatformQoder,
+		StatusCode:       statusCode,
+		ResponseBody:     respBody,
+		Stage:            forward.GatewayFailureStageInference,
+		Scope:            forward.GatewayFailureScopeProvider,
+		ClientStatusCode: clientStatus,
+		ClientMessage:    clientMessage,
 	}
 }
 

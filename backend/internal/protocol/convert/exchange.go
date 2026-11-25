@@ -34,13 +34,18 @@ type Route struct {
 }
 
 // Options configures client model echoing, deterministic runtime callbacks,
-// stateful CallMemory bindings, and WebSocket inherited tool maps for NewExchange.
+// stateful CallMemory bindings, WebSocket inherited tool maps, and upstream
+// tool-name reverse mapping for NewExchange.
 type Options struct {
 	Route       Route      // client protocol, upstream protocol, and target dialect
 	ClientModel string     // model name presented back to the client; empty uses request model
 	Runtime     Runtime    // wall-clock and response-side ID callbacks
 	Calls       CallMemory // optional stateful upstream call identity memory
 	Tools       *ToolMap   // optional inherited tool map from an earlier WS turn
+	// MapUpstreamToolName optionally rewrites decoded upstream non-hosted tool
+	// call names back to the lowered declaration spelling before ToolMap
+	// restoration runs. Nil or empty return values leave the decoded name intact.
+	MapUpstreamToolName func(string) string
 }
 
 // RequestInfo exposes pre-stripping client request metadata inspected by
@@ -55,15 +60,16 @@ type RequestInfo struct {
 // Exchange owns the decoded client request, lowered ToolMap, cached upstream
 // wire bytes, and response conversion state for a single upstream attempt.
 type Exchange struct {
-	route        Route         // resolved route with protocol-defaulted Dialect
-	clientCodec  clientCodec   // registered client codec for response/stream encoding
-	upCodec      upstreamCodec // registered upstream codec for request/response handling
-	clientModel  string        // model name echoed to the client
-	runtime      Runtime       // response-side clock and ID callbacks
-	calls        CallMemory    // optional upstream tool-call binding memory
-	inheritedMap *ToolMap      // cloned inherited ToolMap from Options.Tools
-	origReq      *ir.Request   // immutable decoded client request for ClientView echoing
-	info         RequestInfo   // pre-stripping client request metadata
+	route               Route               // resolved route with protocol-defaulted Dialect
+	clientCodec         clientCodec         // registered client codec for response/stream encoding
+	upCodec             upstreamCodec       // registered upstream codec for request/response handling
+	clientModel         string              // model name echoed to the client
+	runtime             Runtime             // response-side clock and ID callbacks
+	calls               CallMemory          // optional upstream tool-call binding memory
+	inheritedMap        *ToolMap            // cloned inherited ToolMap from Options.Tools
+	mapUpstreamToolName func(string) string // optional pre-raise upstream tool-name reverse mapper
+	origReq             *ir.Request         // immutable decoded client request for ClientView echoing
+	info                RequestInfo         // pre-stripping client request metadata
 
 	// reqOnce initializes upstreamBytes, upstreamErr, and toolMap at most once
 	// during ensureUpstreamPrepared, while mu guards appending response or buffer
@@ -153,6 +159,11 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 		// Enforce Qoder's stateless Responses and strict tool-pairing rules only when
 		// the client request originated as OpenAI Responses or input-shaped Cursor Chat.
 		effRoute.Dialect.StatelessResponses = opts.Route.Client == protocol.ProtocolOpenAIResponses || cursorChatInput
+		if opts.Route.Client == protocol.ProtocolOpenAIResponses && decoded.Store == nil {
+			// Qoder never persists server-side Responses state, so omitted ingress store
+			// echoes back as explicit false on client response and lifecycle envelopes.
+			decoded.Store = new(false)
+		}
 	}
 
 	clientModel := opts.ClientModel
@@ -161,15 +172,16 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	}
 
 	return &Exchange{
-		route:        effRoute,
-		clientCodec:  cCodec,
-		upCodec:      uCodec,
-		clientModel:  clientModel,
-		runtime:      opts.Runtime,
-		calls:        opts.Calls,
-		inheritedMap: opts.Tools.Clone(),
-		origReq:      decoded,
-		info:         info,
+		route:               effRoute,
+		clientCodec:         cCodec,
+		upCodec:             uCodec,
+		clientModel:         clientModel,
+		runtime:             opts.Runtime,
+		calls:               opts.Calls,
+		inheritedMap:        opts.Tools.Clone(),
+		mapUpstreamToolName: opts.MapUpstreamToolName,
+		origReq:             decoded,
+		info:                info,
 	}, nil
 }
 
@@ -262,9 +274,10 @@ func (x *Exchange) Info() RequestInfo {
 }
 
 // Response converts a complete buffered upstream JSON response body into client
-// wire JSON bytes, restoring lowered tool identities and sealing trc1
-// continuity carriers. Incurred response-side ir.Loss entries append onto
-// Exchange.Losses for post-conversion inspection.
+// wire JSON bytes, applying any configured upstream tool-name reverse mapper
+// before restoring lowered tool identities and sealing trc1 continuity carriers.
+// Incurred response-side ir.Loss entries append onto Exchange.Losses for
+// post-conversion inspection.
 func (x *Exchange) Response(upstreamBody []byte) ([]byte, error) {
 	x.ensureUpstreamPrepared()
 	if x.upstreamErr != nil {
@@ -276,6 +289,7 @@ func (x *Exchange) Response(upstreamBody []byte) ([]byte, error) {
 		return nil, err
 	}
 	tagUpstreamResponseTokens(resp, x.route.Dialect)
+	mapUpstreamResponseToolNames(resp, x.mapUpstreamToolName)
 	raiseResponseTools(resp, x.toolMap)
 
 	var respLosses []ir.Loss

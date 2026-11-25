@@ -410,7 +410,7 @@ internal/protocol/sse internal/protocol/wirejson internal/upstream
 internal/upstream/openai/...`, Tests: "internal/protocol/testkit internal/testutil/assertion"},
 		"internal/upstream/qoder": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/bridge internal/protocol/convert internal/protocol/ir
-internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/upstream
+internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson internal/upstream
 internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/usageprovider": {Production: `internal/upstream/internal/usageclient internal/upstream/usagecontract
 internal/upstream/usageprovider/... internal/upstream/usageview`, Tests: "internal/infra/httpclient/..."},

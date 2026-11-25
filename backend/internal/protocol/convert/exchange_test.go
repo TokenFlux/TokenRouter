@@ -1820,3 +1820,125 @@ func TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus(t *testing.T) {
 		})
 	}
 }
+
+// TestExchange_MapUpstreamToolNameComposesWithLoweredTools verifies that
+// Options.MapUpstreamToolName rewrites upstream alias tool names back to lowered
+// declaration names before raiseTools restores custom, namespaced, and
+// tool_search client identities across Stream, Buffer, and unary Response paths.
+func TestExchange_MapUpstreamToolNameComposesWithLoweredTools(t *testing.T) {
+	clientBody := []byte(`{
+		"model":"auto",
+		"stream":true,
+		"tools":[
+			{"type":"custom","name":"bash","description":"Execute shell commands"},
+			{"type":"tool_search"},
+			{"type":"namespace","name":"ops","description":"Ops tools","tools":[
+				{"type":"function","name":"read_log","description":"Read logs","parameters":{"type":"object","properties":{"path":{"type":"string"}}}},
+				{"type":"custom","name":"todo_write","description":"Write todo"}
+			]}
+		],
+		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Run diagnostics"}]}]
+	}`)
+
+	reverseMap := func(name string) string {
+		switch name {
+		case "Bash":
+			return "bash"
+		case "Tool_Search":
+			return "tool_search"
+		case "OPS__READ_LOG":
+			return "ops__read_log"
+		case "Ops_Todo_Write":
+			return "ops__todo_write"
+		default:
+			return name
+		}
+	}
+
+	makeExchange := func(t *testing.T, upProto protocol.ProtocolID) *Exchange {
+		t.Helper()
+		ex, err := NewExchange(clientBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: upProto,
+			},
+			ClientModel:         "auto",
+			Runtime:             newDeterministicRuntime(),
+			MapUpstreamToolName: reverseMap,
+		})
+		require.NoError(t, err)
+		_, err = ex.UpstreamRequest()
+		require.NoError(t, err)
+		return ex
+	}
+
+	qoderFrames := []sse.Frame{
+		{Data: []byte(`{"body":"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_bash_1\",\"type\":\"function\",\"function\":{\"name\":\"shell\",\"arguments\":\"{\\\"input\\\":\\\"pwd\\\"}\"}},{\"index\":1,\"id\":\"call_search_1\",\"type\":\"function\",\"function\":{\"name\":\"Tool_Search\",\"arguments\":\"{\\\"query\\\":\\\"ops\\\"}\"}},{\"index\":2,\"id\":\"call_ns_fn_1\",\"type\":\"function\",\"function\":{\"name\":\"OPS__READ_LOG\",\"arguments\":\"{\\\"path\\\":\\\"/var/log/app.log\\\"}\"}},{\"index\":3,\"id\":\"call_ns_custom_1\",\"type\":\"function\",\"function\":{\"name\":\"Ops_Todo_Write\",\"arguments\":\"{\\\"input\\\":\\\"1. check logs\\\"}\"}}]}}]}"}`)},
+		{Data: []byte(`{"body":"[DONE]"}`)},
+	}
+
+	// 1. Streaming conversion over Qoder SSE frames.
+	exStream := makeExchange(t, protocol.ProtocolQoderChat)
+	stream := exStream.Stream()
+	var clientFrames []sse.Frame
+	for _, f := range qoderFrames {
+		batch, err := stream.Write(f)
+		require.NoError(t, err)
+		clientFrames = append(clientFrames, batch...)
+	}
+	tail, err := stream.Close(nil)
+	require.NoError(t, err)
+	clientFrames = append(clientFrames, tail...)
+
+	var rawStream strings.Builder
+	for _, f := range clientFrames {
+		_, _ = rawStream.Write(sse.Append(nil, f))
+	}
+	streamText := rawStream.String()
+	require.Contains(t, streamText, `"store":false`)
+	require.Contains(t, streamText, `"type":"custom_tool_call","status":"completed","call_id":"call_bash_1","name":"bash","input":"pwd"`)
+	require.Contains(t, streamText, `"type":"tool_search_call","status":"completed","call_id":"call_search_1","execution":"client","arguments":{"query":"ops"}`)
+	require.Contains(t, streamText, `"type":"function_call","status":"completed","call_id":"call_ns_fn_1","namespace":"ops","name":"read_log","arguments":"{\"path\":\"/var/log/app.log\"}"`)
+	require.Contains(t, streamText, `"type":"custom_tool_call","status":"completed","call_id":"call_ns_custom_1","namespace":"ops","name":"todo_write","input":"1. check logs"`)
+
+	// 2. Buffered SSE folding over the exact same Qoder SSE frames.
+	exBuf := makeExchange(t, protocol.ProtocolQoderChat)
+	buf := exBuf.Buffer()
+	for _, f := range qoderFrames {
+		require.NoError(t, buf.Write(f))
+	}
+	bufJSON, err := buf.Close(nil)
+	require.NoError(t, err)
+	bufText := string(bufJSON)
+	require.Contains(t, bufText, `"store":false`)
+	require.Contains(t, bufText, `"type":"custom_tool_call","status":"completed","call_id":"call_bash_1","name":"bash","input":"pwd"`)
+	require.Contains(t, bufText, `"type":"tool_search_call","status":"completed","call_id":"call_search_1","execution":"client","arguments":{"query":"ops"}`)
+	require.Contains(t, bufText, `"type":"function_call","status":"completed","call_id":"call_ns_fn_1","namespace":"ops","name":"read_log"`)
+	require.Contains(t, bufText, `"type":"custom_tool_call","status":"completed","call_id":"call_ns_custom_1","namespace":"ops","name":"todo_write","input":"1. check logs"`)
+
+	// 3. Unary buffered Response path (using Chat upstream codec since Qoder is stream-only).
+	exUnary := makeExchange(t, protocol.ProtocolOpenAIChatCompletions)
+	chatReply := []byte(`{
+		"id":"chatcmpl-1",
+		"object":"chat.completion",
+		"created":1700000000,
+		"model":"auto",
+		"choices":[{
+			"index":0,
+			"message":{
+				"role":"assistant",
+				"content":null,
+				"tool_calls":[
+					{"id":"call_bash_1","type":"function","function":{"name":"Bash","arguments":"{\"input\":\"pwd\"}"}},
+					{"id":"call_ns_fn_1","type":"function","function":{"name":"OPS__READ_LOG","arguments":"{\"path\":\"/var/log/app.log\"}"}}
+				]
+			},
+			"finish_reason":"tool_calls"
+		}],
+		"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
+	}`)
+	unaryJSON, err := exUnary.Response(chatReply)
+	require.NoError(t, err)
+	require.Contains(t, string(unaryJSON), `"type":"custom_tool_call","status":"completed","call_id":"call_bash_1","name":"bash","input":"pwd"`)
+	require.Contains(t, string(unaryJSON), `"type":"function_call","status":"completed","call_id":"call_ns_fn_1","namespace":"ops","name":"read_log"`)
+}

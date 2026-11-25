@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,9 @@ import (
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -92,6 +96,22 @@ type qoderTestClientWithDoer interface {
 	// The caller passes session and model headers, propagates request errors, and
 	// transfers successful response-body closing to the test stream output adapter.
 	StreamRequestContextWithDoer(context.Context, *qoder.SessionContext, string, []byte, map[string]string, qoder.RequestDoer) (*http.Response, error)
+}
+
+// wireQoderTestChatMessage serializes one user message in the synthetic Chat
+// request constructed for BuildQoderTestPayloadIR.
+type wireQoderTestChatMessage struct {
+	Role    string `json:"role"`    // message speaker role ("user")
+	Content string `json:"content"` // probe prompt text
+}
+
+// wireQoderTestChatRequest serializes the synthetic Chat Completions probe
+// request passed into convert.NewExchange by BuildQoderTestPayloadIR.
+type wireQoderTestChatRequest struct {
+	Model     string                     `json:"model"`      // normalized target Qoder model route
+	Messages  []wireQoderTestChatMessage `json:"messages"`   // single-turn user probe history
+	MaxTokens int                        `json:"max_tokens"` // bounded probe output budget
+	Stream    bool                       `json:"stream"`     // SSE streaming flag
 }
 
 // Execute prepares a Qoder COSY connection probe and emits its stream events.
@@ -243,6 +263,176 @@ func (s *QoderProviderTest) Execute(c *TestRun, value *providercore.Record, mode
 	}
 
 	return (TestStreamOutput{}).Qoder(c, resp.Body)
+}
+
+// BuildQoderTestPayloadIR constructs a Qoder COSY connection-probe desktop
+// payload and resolved model header key through protocol/convert and
+// protocol/qoder without legacy ParseQoderChatCompletionsPayload parsing.
+// Stage 8 switches QoderProviderTest.Execute to this builder after legacy
+// bridge removal begins; production callers currently remain on Execute.
+func BuildQoderTestPayloadIR(
+	model string,
+	prompt string,
+	site qoder.Site,
+	resolution modelrules.Resolution,
+) (map[string]any, string, error) {
+	reqBytes, err := jsonv2.Marshal(wireQoderTestChatRequest{
+		Model:     model,
+		Messages:  []wireQoderTestChatMessage{{Role: "user", Content: prompt}},
+		MaxTokens: 256,
+		Stream:    true,
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("encode qoder IR probe request: %w", err)
+	}
+	exchange, err := convert.NewExchange(reqBytes, convert.Options{
+		Route: convert.Route{
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolQoderChat,
+		},
+		Runtime: convert.DefaultRuntime(),
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("create qoder IR probe exchange: %w", err)
+	}
+	upBytes, err := exchange.UpstreamRequest()
+	if err != nil {
+		return nil, "", fmt.Errorf("encode qoder IR probe payload: %w", err)
+	}
+	protoReq, err := protocolqoder.DecodePayload(upBytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("decode qoder IR probe payload: %w", err)
+	}
+	request, err := qoder.PayloadRequestFromIR(protoReq)
+	if err != nil {
+		return nil, "", err
+	}
+	request.Site = site
+	request.Capabilities = &resolution
+	return qoder.BuildQoderPayloadWithOptions(request, "", request.Messages, true, true)
+}
+
+// ExecuteIR runs a Qoder COSY connection probe using BuildQoderTestPayloadIR
+// and TestStreamOutput.QoderIR while preserving PAT cache invalidation, Global
+// user-info verification, model routing, and site transport selection. Stage 8
+// switches production probe callers from Execute to this IR path.
+func (s *QoderProviderTest) ExecuteIR(c *TestRun, value *providercore.Record, modelID string, prompt string) error {
+	if value.Type != capability.ProviderTypeCosy {
+		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Unsupported provider type: %s", value.Type))
+	}
+
+	ctx := c.Context
+	testModelID := strings.TrimSpace(modelID)
+	snapshot, err := value.QoderCatalog(time.Now())
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, err.Error())
+	}
+	if testModelID == "" {
+		for _, model := range snapshot.Models {
+			if model.Enabled && (testModelID == "" || model.Default) && value.IsModelSupported(model.Key, ModelDefaults(), ModelRules(value)) {
+				testModelID = model.Key
+				if model.Default {
+					break
+				}
+			}
+		}
+		if testModelID == "" {
+			return (TestStreamOutput{}).Error(c, "The Qoder account has no enabled models")
+		}
+	}
+	if !value.IsModelSupported(testModelID, ModelDefaults(), ModelRules(value)) {
+		return (TestStreamOutput{}).Error(c, "The selected model is unavailable for this Qoder provider")
+	}
+	model := value.NormalizeQoderModel(mappedTestModel(value, testModelID))
+	testPrompt := strings.TrimSpace(prompt)
+	if testPrompt == "" {
+		testPrompt = "Write a Python function add(a, b) that returns a + b."
+	}
+
+	if c.ProtocolRoute.ClientProtocol != "" {
+		if _, err := resolveProbeType(ctx, s.Attributes, value, c.GroupID, model, "qoder_chat", providercore.ProviderTestTypeText); err != nil {
+			return (TestStreamOutput{}).Error(c, err.Error())
+		}
+	}
+
+	sessionProvider := s.Sessions
+	if sessionProvider == nil {
+		sessionProvider = NewQoderTokenProvider(qoder.SessionBuilder{})
+	}
+	// Evict cached sessions before PAT probes so connection tests verify current
+	// credential validity instead of reusing an earlier cached exchange token.
+	if strings.TrimSpace(value.GetCredential("pat")) != "" {
+		if invalidator, ok := sessionProvider.(qoderProviderTestSessionInvalidator); ok {
+			invalidator.Invalidate(value.ID)
+		}
+	}
+	session, err := sessionProvider.GetSession(ctx, value)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Qoder session failed: %s", err.Error()))
+	}
+	site, err := qoderSiteForRecord(value)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, err.Error())
+	}
+
+	var resolution modelrules.Resolution
+	if s.Attributes != nil {
+		resolution, err = s.Attributes(ctx, value, c.GroupID, model, string(capability.ProtocolQoderChat))
+		if err != nil {
+			return (TestStreamOutput{}).Error(c, err.Error())
+		}
+	} else {
+		client := c.ProtocolRoute.ClientProtocol
+		if client == "" {
+			client = capability.ProtocolOpenAIChatCompletions
+		}
+		target := value.ModelAttributeRoute(model, string(client), string(capability.ProtocolQoderChat))
+		resolution = modelrules.View{}.Resolve(target, modelcatalog.Attributes{})
+	}
+
+	payload, modelKey, err := BuildQoderTestPayloadIR(model, testPrompt, site, resolution)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, err.Error())
+	}
+	payloadBody, err := json.Marshal(payload)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, "Failed to encode Qoder test payload")
+	}
+
+	c.Begin(true)
+
+	(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{Type: "test_start", Model: testModelID})
+	// Global COSY probes validate user identity before starting stream inference,
+	// whereas CN probes proceed directly with their site session.
+	if site == qoder.SiteGlobal {
+		if err := s.probeQoderUserInfo(ctx, value, session); err != nil {
+			return (TestStreamOutput{}).Error(c, err.Error())
+		}
+	}
+	(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{Type: "status", Text: "Testing connection through Qoder COSY"})
+
+	client, err := qoderTestClient(s.Client, value)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, err.Error())
+	}
+	headers := map[string]string{
+		"x-model-key":    modelKey,
+		"x-model-source": "system",
+	}
+	if doer := QoderRequestDoer(value, s.Transport, s.Profiles); doer != nil {
+		if doerClient, ok := client.(qoderTestClientWithDoer); ok {
+			resp, err := doerClient.StreamRequestContextWithDoer(ctx, session, "", payloadBody, headers, doer)
+			if err != nil {
+				return (TestStreamOutput{}).Error(c, err.Error())
+			}
+			return (TestStreamOutput{}).QoderIR(c, resp.Body)
+		}
+	}
+	resp, err := client.StreamRequestContext(ctx, session, "", payloadBody, headers)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, err.Error())
+	}
+	return (TestStreamOutput{}).QoderIR(c, resp.Body)
 }
 
 // probeQoderUserInfo validates the Global probe token and fills missing

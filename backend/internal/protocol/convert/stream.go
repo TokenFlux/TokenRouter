@@ -124,15 +124,17 @@ func (s *Stream) Losses() []ir.Loss {
 	return slices.Clone(s.losses)
 }
 
-// processEvents runs token tagging, tool raising, carrier sealing, summary
-// observation, and client frame encoding across events in arrival order. Empty
-// event slices return (nil, nil), and incurred losses accumulate on s.losses.
+// processEvents runs token tagging, optional upstream tool-name reverse mapping,
+// tool raising, carrier sealing, summary observation, and client frame encoding
+// across events in arrival order. Empty event slices return (nil, nil), and
+// incurred losses accumulate on s.losses.
 func (s *Stream) processEvents(events []ir.Event) ([]sse.Frame, error) {
 	if len(events) == 0 {
 		return nil, nil
 	}
 	tagUpstreamEventTokens(events, s.exchange.route.Dialect)
-	raised := s.raiser.Raise(events)
+	mapped := mapUpstreamEventToolNames(events, s.exchange.mapUpstreamToolName)
+	raised := s.raiser.Raise(mapped)
 	sealed, err := s.sealer.sealEvents(raised, &s.losses)
 	if err != nil {
 		return nil, err

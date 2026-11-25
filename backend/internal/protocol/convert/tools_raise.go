@@ -263,3 +263,73 @@ func raiseSingleToolCallPart(p *ir.Part, tools *ToolMap) {
 		}
 	}
 }
+
+// mapUpstreamEventToolNames rewrites non-hosted PartToolCall names on
+// EventPartStart and EventPartEnd through mapFn before lowered ToolMap
+// restoration runs. Nil callbacks, empty event slices, or callbacks returning
+// blank or unchanged names return events without allocating a replacement slice.
+func mapUpstreamEventToolNames(events []ir.Event, mapFn func(string) string) []ir.Event {
+	if mapFn == nil || len(events) == 0 {
+		return events
+	}
+	var out []ir.Event
+	for i, ev := range events {
+		if (ev.Kind != ir.EventPartStart && ev.Kind != ir.EventPartEnd) ||
+			ev.Part == nil ||
+			ev.Part.Kind != ir.PartToolCall ||
+			ev.Part.Call == nil ||
+			ev.Part.Call.Tool.Kind == ir.ToolHosted {
+			if out != nil {
+				out = append(out, ev)
+			}
+			continue
+		}
+		orig := strings.TrimSpace(ev.Part.Call.Tool.Name)
+		if orig == "" {
+			if out != nil {
+				out = append(out, ev)
+			}
+			continue
+		}
+		mapped := strings.TrimSpace(mapFn(orig))
+		if mapped == "" || mapped == ev.Part.Call.Tool.Name {
+			if out != nil {
+				out = append(out, ev)
+			}
+			continue
+		}
+		if out == nil {
+			out = make([]ir.Event, 0, len(events))
+			out = append(out, events[:i]...)
+		}
+		cp := ev.Clone()
+		cp.Part.Call.Tool.Name = mapped
+		out = append(out, cp)
+	}
+	if out != nil {
+		return out
+	}
+	return events
+}
+
+// mapUpstreamResponseToolNames rewrites non-hosted PartToolCall names across
+// resp.Parts in place through mapFn before buffered ToolMap restoration runs.
+// Nil responses, nil callbacks, or blank return values leave tool names intact.
+func mapUpstreamResponseToolNames(resp *ir.Response, mapFn func(string) string) {
+	if resp == nil || mapFn == nil {
+		return
+	}
+	for i := range resp.Parts {
+		p := &resp.Parts[i]
+		if p.Kind != ir.PartToolCall || p.Call == nil || p.Call.Tool.Kind == ir.ToolHosted {
+			continue
+		}
+		orig := strings.TrimSpace(p.Call.Tool.Name)
+		if orig == "" {
+			continue
+		}
+		if mapped := strings.TrimSpace(mapFn(orig)); mapped != "" && mapped != p.Call.Tool.Name {
+			p.Call.Tool.Name = mapped
+		}
+	}
+}

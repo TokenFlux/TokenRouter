@@ -2,13 +2,19 @@ package provider
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
@@ -36,6 +42,23 @@ var sseDataPrefix = regexp.MustCompile(`^data:\s*`)
 // TestStreamOutput converts platform stream data into synchronous provider test
 // events.
 type TestStreamOutput struct{}
+
+// wireQoderProbeChatDelta extracts visible delta.content from converted Chat
+// SSE chunks during QoderIR connection probe streaming.
+type wireQoderProbeChatDelta struct {
+	Content string `json:"content,omitzero"` // incremental visible assistant text
+}
+
+// wireQoderProbeChatChoice extracts one choice delta from a converted Chat SSE chunk.
+type wireQoderProbeChatChoice struct {
+	Delta wireQoderProbeChatDelta `json:"delta,omitzero"` // choice delta payload
+}
+
+// wireQoderProbeChatChunk decodes converted Chat Completions SSE chunks emitted
+// by QoderIR without unmarshaling through map[string]any.
+type wireQoderProbeChatChunk struct {
+	Choices []wireQoderProbeChatChoice `json:"choices,omitzero"` // converted Chat choices array
+}
 
 // Gemini reads newline-delimited SSE data and emits content from the first
 // candidate. EOF, DONE, or a nonempty finish reason emits successful
@@ -241,6 +264,99 @@ func (s TestStreamOutput) Qoder(c *TestRun, body io.ReadCloser) error {
 	// At least one parsed Qoder event establishes an accepted stream here. Permit
 	// EOF completion for that case while an entirely empty response remains a
 	// failure.
+	if seenEvent {
+		s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
+		return nil
+	}
+	return s.Error(c, "Qoder stream ended before any response")
+}
+
+// QoderIR decodes a Qoder COSY SSE response stream through protocol/sse and
+// protocol/convert, emits visible text deltas as probe content events, and
+// closes body on exit. Stage 8 switches QoderProviderTest from Qoder to this
+// method; nil bodies, wrapped upstream API errors, malformed SSE payloads,
+// reader errors, and EOF before any parsed event return a probe error.
+//
+// Explicit [DONE] or message_stop termination completes immediately, while
+// clean EOF after at least one parsed Qoder content, reasoning, tool, or usage
+// frame also completes after flushing any buffered text suffix.
+func (s TestStreamOutput) QoderIR(c *TestRun, body io.ReadCloser) error {
+	if body == nil {
+		return s.Error(c, "Qoder response body is nil")
+	}
+	defer func() { _ = body.Close() }()
+
+	exchange, err := convert.NewExchange(
+		[]byte(`{"model":"qoder-probe","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"probe"}]}`),
+		convert.Options{
+			Route: convert.Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolQoderChat,
+			},
+			Runtime: convert.DefaultRuntime(),
+		},
+	)
+	if err != nil {
+		return s.Error(c, err.Error())
+	}
+	stream := exchange.Stream()
+	reader := sse.NewReaderLimit(body, upstream.DefaultSSELineLimit)
+	seenEvent := false
+
+	emitChatChunkDeltas := func(frames []sse.Frame) (sawTerminal bool) {
+		for _, f := range frames {
+			if f.Event == "error" {
+				continue
+			}
+			trimmed := bytes.TrimSpace(f.Data)
+			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
+				if f.Terminal {
+					sawTerminal = true
+				}
+				continue
+			}
+			var chunk wireQoderProbeChatChunk
+			if jsonv2.Unmarshal(trimmed, &chunk, jsontext.AllowInvalidUTF8(true)) == nil {
+				for _, ch := range chunk.Choices {
+					if ch.Delta.Content != "" {
+						seenEvent = true
+						s.SendEvent(c, providercore.TestEvent{Type: "content", Text: ch.Delta.Content})
+					}
+				}
+			}
+			if f.Terminal {
+				sawTerminal = true
+			}
+		}
+		return sawTerminal
+	}
+
+	for reader.Scan() {
+		frame := reader.Frame()
+		if len(bytes.TrimSpace(frame.Data)) == 0 {
+			continue
+		}
+		batch, wErr := stream.Write(frame)
+		if wErr != nil {
+			return s.Error(c, wErr.Error())
+		}
+		summary := stream.Summary()
+		if len(batch) > 0 || summary.HasContent || summary.Usage != nil {
+			seenEvent = true
+		}
+		if emitChatChunkDeltas(batch) {
+			s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
+			return nil
+		}
+	}
+	if err := reader.Err(); err != nil {
+		return s.Error(c, fmt.Sprintf("Qoder stream read error: %s", err.Error()))
+	}
+	// Flush any buffered text suffix at clean EOF and permit completion when at
+	// least one valid Qoder event arrived prior to EOF.
+	if tail, closeErr := stream.Close(nil); closeErr == nil {
+		_ = emitChatChunkDeltas(tail)
+	}
 	if seenEvent {
 		s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
 		return nil

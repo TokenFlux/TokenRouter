@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -67,6 +68,27 @@ type Target struct {
 	// streamClientWithDoer. Other clients use StreamRequestContext and the
 	// transport retained by their client implementation.
 	Doer RequestDoer // provider request transport
+
+	// IngressError carries any pre-conversion legacy ingress normalization failure
+	// recorded before Execute so IR conversion reports it as a local RequestError.
+	IngressError error
+	// Dialect resolves the protocol/convert Dialect for a validated request model
+	// and client wire protocol when UseIRConversion is enabled. Nil uses default
+	// ProtocolQoderChat dialect capabilities.
+	Dialect func(context.Context, string, protocol.ProtocolID) (convert.Dialect, error)
+	// CommittedSSE reports whether HTTP 200 text/event-stream headers were already
+	// committed before semantic output began, such as by a waiting keepalive beat.
+	CommittedSSE func() bool
+	// DeferRetryableCommittedError suppresses immediate terminal SSE emission inside
+	// ReadConvertedStreaming on pre-semantic refreshable or switchable errors when
+	// outer gateway orchestration owns same-target refresh and provider failover.
+	DeferRetryableCommittedError bool
+	// WriteLocalTerminalError writes an untimed terminal SSE error frame in the
+	// inbound client protocol when pre-semantic failure occurs on a committed SSE stream.
+	WriteLocalTerminalError func(status int, errType, code, message string)
+	// WriteRawTerminalSSE delivers pre-encoded terminal SSE error bytes produced by
+	// convert.Stream.Close through the gateway's untimed terminal SSE barrier.
+	WriteRawTerminalSSE func(data []byte) bool
 }
 
 // ExecuteOptions supplies shared conversation storage, timeout, and attempt
@@ -180,7 +202,7 @@ func (e *Executor) Execute(ctx context.Context, input upstream.AttemptInput, sin
 		defer done()
 	}
 	start := time.Now()
-	observed := &executionOutput{sink: sink}
+	observed := &executionOutput{sink: sink, skipCompatMeaning: e.useIRConversion}
 	sink = observed
 	defer func() {
 		result.ClientDisconnect = result.ClientDisconnect || observed.disconnected
@@ -221,6 +243,9 @@ func (e *Executor) Execute(ctx context.Context, input upstream.AttemptInput, sin
 	}
 	executionCtx, cancel := context.WithTimeout(executionCtx, e.timeout)
 	defer cancel()
+	if e.useIRConversion {
+		return e.executeConverted(ctx, executionCtx, start, target, input, sink)
+	}
 	var request QoderPayloadRequest
 	var err error
 	switch input.Protocol {

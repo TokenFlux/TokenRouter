@@ -16,6 +16,8 @@
 // use conversation.go. Responses callers supply their full history.
 // stream_tool_text.go recognizes text-encoded
 // invocations, while stream_conversion.go and output_observation.go retain output
-// and usage evidence. Quota metadata uses quota_usage.go; the localauth package
+// and usage evidence. Behind UseIRConversion, payload_converted.go and
+// response_converted.go route request decoding and response streaming through
+// protocol/convert. Quota metadata uses quota_usage.go; the localauth package
 // isolates manual import and opt-in local tests.
 package qoder

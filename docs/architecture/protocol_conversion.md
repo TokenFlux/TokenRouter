@@ -2,7 +2,7 @@
 
 本文记录 `protocol/ir`、`protocol/sse`、`protocol/codec/*` 与 `protocol/convert` 的转换架构、中间表示不变量、扩展约束、连续性信封和工具适配规则。分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md)。
 
-生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）以及 Antigravity 平台，连同 Messages 与 Responses 原生重放链路、同协议 Responses 客户端工具轻量适配已在开关后完成接入，供协议实验室与客户端实验室验证。
+生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）、Antigravity 平台与 Qoder 平台，连同 Messages 与 Responses 原生重放链路、同协议 Responses 客户端工具轻量适配已在开关后完成接入，供协议实验室与客户端实验室验证。
 
 ## 章节导航
 
@@ -98,7 +98,7 @@ flowchart LR
     irPipe --> encReq["上游 EncodeRequest (Deterministic)"]
     encReq --> upBytes["上游请求字节 + []ir.Loss"]
     upSSE["上游 SSE 帧"] --> decStream["上游 StreamDecoder (Sequencer)"]
-    decStream --> irStream["标方案 -> raiseTools -> sealCarriers"]
+    decStream --> irStream["标方案 -> 别名还原 -> raiseTools -> sealCarriers"]
     irStream --> encStream["客户端 StreamEncoder + 结构化输出标记"]
     encStream --> clientSSE["客户端 SSE 帧 (Semantic / Terminal)"]
 ```
@@ -117,7 +117,7 @@ flowchart LR
 响应方向上，`Stream.Write` 与 `Stream.Close` 对每个上游帧依次执行五步：
 
 1. 上游 `StreamDecoder` 产出顺序化 `ir.Event`，并为解码出的令牌打上 `Dialect.ReplayScheme` 与 `Dialect.ProviderID`。
-2. `raiseTools` 按请求阶段生成的 `ToolMap` 还原客户端工具种类、命名空间与参数解包。
+2. 按需执行 `MapUpstreamToolName` 将上游工具别名还原为降级后的声明名，再由 `raiseTools` 按请求阶段生成的 `ToolMap` 还原客户端工具种类、命名空间与参数解包。
 3. `sealCarriers` 在非 Gemini 客户端上将模型生成的 Base64 图片部件渲染为 `![image](data:<mime>;base64,<data>)` 可见文本（记 `media_unsupported`），把普通文本附带的重放签名拆入尾随空推理块，将调用级令牌写入 `CallMemory`，并把跨协议推理令牌或无令牌明文推理封装为 `trc1:` 信封（目标无 `ReplayScheme` 或面向 Chat 客户端时丢弃签名并记 `replay_token_dropped`）。
 4. 客户端 `StreamEncoder` 编码目标协议 SSE 帧，从保留的原始 `ir.Request` 回显客户端模型、工具声明和 `IncludeUsage` 控制项。
 5. `output_meaning.go` 直接依据结构化 `ir.Event` 与编码器状态标注每帧的 `Semantic`（有效内容或调用）和 `Terminal`（正常或异常终态），供外层读取循环控制前导帧暂存窗口与首包计时，无需二次反解析输出 JSON。
@@ -208,6 +208,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 | Grok Chat 转 Responses | `httpapi` 的 `GrokExecutor.ChatResponses`（`Dialect.OmitStoreAndInclude = true`），按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 | 同第一行 |
 | GenerateContent（Gemini 与 OpenCode Gemini） | `googleforward.Gemini.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按 `(APIKeyID, ProviderID, mappedModel)` 注入 `CallMemory`，保留 AI Studio 归一化、Code Assist 包装、Vertex 与 OpenCode 头适配。`/v1/messages/count_tokens` 清空 `ReplayScheme` 与 `PlaceholderToken` 后包装为 `countTokens` 请求体 | `upstream/gemini` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 | Antigravity（`v1internal` GenerateContent） | `googleforward.Antigravity.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory`，编码后依次执行身份补丁、`CleanGeminiRequest` 与 `WrapV1InternalRequest` | `upstream/antigravity` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
+| Qoder（COSY 网关） | `gateway/provider.QoderRuntime` 与 `upstream/qoder.Executor`（含带 `input` 的 Cursor Chat 请求与旧式 Responses `messages` 入口归一化），解码 `PayloadRequest` 后衔接 `cch=<cch>;` 指纹归一化、会话规划与工具能力门禁 | `upstream/qoder` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered`（先经 `QoderToolNameMapper` 还原上游工具别名再交 `raiseTools`，无令牌明文推理封装为 `trc1:plain` 信封） |
 
 开关开启后的网关流控与原生重放遵循七条跨模块约束：
 
@@ -219,7 +220,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 6. Antigravity 上游返回可恢复失败时，`claude-*` 模型经 `RecoverClaudeIR` 与 `Exchange.ReencodeUpstream` 依次尝试仅剥离思考、剥离思考加工具文本降级及非 `adaptive` 思考预算修正。`gemini-*` 模型沿用 `RecoverGemini` 执行 404 备用模型切换与基于 `jsontext` 的 `thoughtSignature` 占位替换。同模型恢复保持原 `Exchange` 还原工具身份并封装连续性信封，404 备用模型回退成功后切换为备用模型的 `Exchange`。
 7. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
-Qoder 尚未接入该开关，无开关包级辅助函数（含 Antigravity 连接探针 `BuildClaudeTestRequestIR`）的生产调用点保持不变，生产装配默认关闭 `UseIRConversion`。
+无开关包级辅助函数（含 Antigravity 连接探针 `BuildClaudeTestRequestIR` 与 Qoder 连接探针 `BuildQoderTestPayloadIR`、`ExecuteIR`、`QoderIR`）的生产调用点保持原实现不变，生产装配默认关闭 `UseIRConversion`。
 
 <a id="adding_a_protocol"></a>
 ## 新增协议步骤

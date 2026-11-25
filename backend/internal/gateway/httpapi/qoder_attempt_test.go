@@ -128,6 +128,13 @@ type qoderFailingHTTPWriter struct {
 	writes    int // delegated write attempt count
 }
 
+// qoderIRHealthRecorder counts SetRateLimited and SetOverloaded calls during Qoder IR tests.
+type qoderIRHealthRecorder struct {
+	mu          sync.Mutex // guards rateLimited and overloaded counters
+	rateLimited int        // count of SetRateLimited invocations
+	overloaded  int        // count of SetOverloaded invocations
+}
+
 // assertQoderContextCapabilityForTest checks model input capacity and optional
 // runtime override fields. Callers provide decoded object-shaped payloads;
 // wantRuntime requires both context length and IDE override values, while
@@ -4485,4 +4492,244 @@ func TestMixedGroupQoderValidationRetainsClientError(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "unsupported_response_state")
 	require.True(t, IsResponseCommitted(c))
 	require.Zero(t, client.BodyCount())
+}
+
+// TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover exercises
+// UnifiedTextExecutor with UseIRConversion=true across Messages, Responses
+// (including legacy messages ingress), Chat, and Cursor input-shaped Chat. It
+// verifies local 400 capability rejections without health penalties, pre-output
+// UpstreamFailoverError promotion on switchable errors, and untimed terminal
+// SSE error emission on already-committed event streams.
+func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
+	newIRRuntime := func(customClient qoder.StreamClient) (*providercore.Record, *gatewaytestkit.QoderFixture, *gatewaytestkit.QoderClient, *qoderIRHealthRecorder) {
+		row, fixture, client := gatewaytestkit.NewDefaultQoderFixture()
+		health := &qoderIRHealthRecorder{}
+		streamClient := qoder.StreamClient(client)
+		if customClient != nil {
+			streamClient = customClient
+		}
+		fixture.Runtime = gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
+			Tokens:          fixture.Tokens,
+			Client:          streamClient,
+			Conversations:   qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
+			Health:          health,
+			UseIRConversion: true,
+		})
+		return row, fixture, client, health
+	}
+
+	t.Run("routes Messages, legacy Responses messages, Chat, and Cursor input Chat through IR conversion", func(t *testing.T) {
+		cases := []struct {
+			name         string
+			path         string
+			source       protocolcore.ProtocolID
+			body         string
+			wantContains string
+		}{
+			{
+				name:         "anthropic messages stream",
+				path:         "/v1/messages",
+				source:       protocolcore.ProtocolAnthropicMessages,
+				body:         `{"model":"claude-opus-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+				wantContains: `"type":"message_start"`,
+			},
+			{
+				name:         "responses legacy messages ingress buffered",
+				path:         "/v1/responses",
+				source:       protocolcore.ProtocolOpenAIResponses,
+				body:         `{"model":"ultimate","stream":false,"messages":[{"role":"user","content":"hi legacy"}]}`,
+				wantContains: `"object":"response"`,
+			},
+			{
+				name:         "chat completions buffered",
+				path:         "/v1/chat/completions",
+				source:       protocolcore.ProtocolOpenAIChatCompletions,
+				body:         `{"model":"auto","stream":false,"messages":[{"role":"user","content":"hi chat"}]}`,
+				wantContains: `"object":"chat.completion"`,
+			},
+			{
+				name:         "cursor input chat stream",
+				path:         "/v1/chat/completions",
+				source:       protocolcore.ProtocolOpenAIChatCompletions,
+				body:         `{"model":"auto","stream":true,"input":[{"type":"message","role":"user","content":"hi cursor"}]}`,
+				wantContains: `"object":"chat.completion.chunk"`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				row, fixture, client, _ := newIRRuntime(nil)
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader([]byte(tc.body)))
+
+				executor := UnifiedTextExecutor{
+					Qoder:           fixture.Runtime,
+					UseIRConversion: true,
+				}
+				res, err := executor.native(t.Context(), c, gatewayprovider.NewExecutionProvider(row), []byte(tc.body), tc.source)
+				require.NoError(t, err)
+				require.NotNil(t, res)
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, rec.Body.String(), tc.wantContains)
+				require.Equal(t, 1, client.BodyCount())
+			})
+		}
+	})
+
+	t.Run("local RequestError returns HTTP 400 MODEL_CAPABILITY_UNSUPPORTED without upstream dispatch or health penalty", func(t *testing.T) {
+		row, fixture, client, health := newIRRuntime(nil)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+		executor := UnifiedTextExecutor{
+			Qoder:           fixture.Runtime,
+			UseIRConversion: true,
+		}
+		res, err := executor.native(t.Context(), c, gatewayprovider.NewExecutionProvider(row), []byte(`{"model":"ultimate","input":"test","store":true}`), protocolcore.ProtocolOpenAIResponses)
+		require.Nil(t, resultOrNilForQoderIRTest(res))
+		require.True(t, routing.IsModelAttributeError(err))
+		require.True(t, qoder.IsRequestError(err))
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "unsupported_response_state")
+		require.Zero(t, client.BodyCount())
+		require.Zero(t, health.totalCalls())
+		_, hasStatus := c.Get(OpsUpstreamStatusCodeKey)
+		_, hasMessage := c.Get(OpsUpstreamErrorMessageKey)
+		require.False(t, hasStatus)
+		require.False(t, hasMessage)
+	})
+
+	t.Run("pre-semantic switchable errors promote to UpstreamFailoverError without committing downstream bytes", func(t *testing.T) {
+		for _, tc := range []struct {
+			name           string
+			sseLine        string
+			wantClientCode int
+		}{
+			{
+				name:           "agent limit 115 maps to 429 client status",
+				sseLine:        qoderWrappedErrorSSELineForTest(t, 502, map[string]any{"code": "115", "message": "Agent limit reached"}),
+				wantClientCode: http.StatusTooManyRequests,
+			},
+			{
+				name:           "entitlement denied 112 maps to 403 client status",
+				sseLine:        qoderWrappedErrorSSELineForTest(t, 403, map[string]any{"code": "112", "message": "Model entitlement denied"}),
+				wantClientCode: http.StatusForbidden,
+			},
+			{
+				name:           "upstream 502 maps to 502 client status",
+				sseLine:        qoderWrappedErrorSSELineForTest(t, 502, map[string]any{"code": "500", "message": "Gateway error"}),
+				wantClientCode: http.StatusBadGateway,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				row, fixture, client, _ := newIRRuntime(nil)
+				client.Body = tc.sseLine
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+				executor := UnifiedTextExecutor{
+					Qoder:           fixture.Runtime,
+					UseIRConversion: true,
+				}
+				res, err := executor.native(t.Context(), c, gatewayprovider.NewExecutionProvider(row), []byte(`{"model":"ultimate","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolAnthropicMessages)
+				require.Nil(t, res)
+				var failoverErr *forwardcore.UpstreamFailoverError
+				require.ErrorAs(t, err, &failoverErr)
+				require.Equal(t, capability.PlatformQoder, failoverErr.Platform)
+				require.Equal(t, tc.wantClientCode, failoverErr.ClientStatusCode)
+				require.Empty(t, rec.Body.String())
+				require.False(t, c.Writer.Written())
+			})
+		}
+	})
+
+	t.Run("keepalive-committed SSE streams receive untimed protocol terminal error on local or non-switchable failures", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			path     string
+			source   protocolcore.ProtocolID
+			body     string
+			sseBody  string
+			wantText string
+		}{
+			{
+				name:     "responses local rejection on committed SSE emits response.failed",
+				path:     "/v1/responses",
+				source:   protocolcore.ProtocolOpenAIResponses,
+				body:     `{"model":"ultimate","stream":true,"input":"hi","store":true}`,
+				wantText: `"type":"response.failed"`,
+			},
+			{
+				name:     "messages non-switchable 401 on committed SSE emits anthropic error event",
+				path:     "/v1/messages",
+				source:   protocolcore.ProtocolAnthropicMessages,
+				body:     `{"model":"ultimate","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+				sseBody:  qoderWrappedErrorSSELineForTest(t, 401, map[string]any{"code": "101", "message": "Invalid signature"}),
+				wantText: `"type":"error"`,
+			},
+			{
+				name:     "chat non-switchable 401 on committed SSE emits generic error event",
+				path:     "/v1/chat/completions",
+				source:   protocolcore.ProtocolOpenAIChatCompletions,
+				body:     `{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+				sseBody:  qoderWrappedErrorSSELineForTest(t, 401, map[string]any{"code": "101", "message": "Invalid signature"}),
+				wantText: "event: error",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				row, fixture, client, _ := newIRRuntime(nil)
+				if tc.sseBody != "" {
+					client.Body = tc.sseBody
+				}
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+				c.Writer.Header().Set("Content-Type", "text/event-stream")
+				c.Writer.WriteHeader(http.StatusOK)
+				c.Writer.WriteHeaderNow()
+
+				executor := UnifiedTextExecutor{
+					Qoder:           fixture.Runtime,
+					UseIRConversion: true,
+				}
+				res, err := executor.native(t.Context(), c, gatewayprovider.NewExecutionProvider(row), []byte(tc.body), tc.source)
+				require.Nil(t, res)
+				require.Error(t, err)
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, rec.Body.String(), tc.wantText)
+				require.True(t, TerminalSSEDelivered(c))
+			})
+		}
+	})
+}
+
+// SetRateLimited increments r.rateLimited under r.mu when health observation records a cooldown.
+func (r *qoderIRHealthRecorder) SetRateLimited(context.Context, int64, time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rateLimited++
+	return nil
+}
+
+// SetOverloaded increments r.overloaded under r.mu when health observation records provider overload.
+func (r *qoderIRHealthRecorder) SetOverloaded(context.Context, int64, time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.overloaded++
+	return nil
+}
+
+// totalCalls returns the sum of rateLimited and overloaded calls recorded so far.
+func (r *qoderIRHealthRecorder) totalCalls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rateLimited + r.overloaded
+}
+
+// resultOrNilForQoderIRTest returns res directly so nil assertions read clearly.
+func resultOrNilForQoderIRTest(res *forwardcore.OpenAIResult) *forwardcore.OpenAIResult {
+	return res
 }

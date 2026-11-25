@@ -104,15 +104,17 @@ func (b *Buffer) Losses() []ir.Loss {
 	return slices.Clone(b.losses)
 }
 
-// foldEvents runs token tagging, tool raising, carrier sealing, and
-// Accumulator.Add across events in arrival order. Empty slices return nil
-// without mutating accumulator state, while carrier losses append onto b.losses.
+// foldEvents runs token tagging, optional upstream tool-name reverse mapping,
+// tool raising, carrier sealing, and Accumulator.Add across events in arrival
+// order. Empty slices return nil without mutating accumulator state, while
+// carrier losses append onto b.losses.
 func (b *Buffer) foldEvents(events []ir.Event) error {
 	if len(events) == 0 {
 		return nil
 	}
 	tagUpstreamEventTokens(events, b.exchange.route.Dialect)
-	raised := b.raiser.Raise(events)
+	mapped := mapUpstreamEventToolNames(events, b.exchange.mapUpstreamToolName)
+	raised := b.raiser.Raise(mapped)
 	sealed, err := b.sealer.sealEvents(raised, &b.losses)
 	if err != nil {
 		return err

@@ -9,6 +9,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -123,9 +124,108 @@ func (r *QoderRuntime) Executor() *qoder.Executor {
 // PrepareQoderTarget returns the shared executor and one attempt input with
 // mapped model, stream flag, and platform target. Its responseModel remains
 // the caller identity used by output, while the wire body applies provider
-// mapping.
+// mapping and (when UseIRConversion is enabled) legacy Responses ingress
+// normalization plus ConversionDialect binding.
 func (r *QoderRuntime) PrepareQoderTarget(metadata qoder.RequestMetadata, value *provider.Record, body []byte, wire protocol.ProtocolID, responseModel string) (upstream.Executor, upstream.AttemptInput) {
-	return r.Executor(), upstream.AttemptInput{Protocol: wire, Body: mapQoderRequestModel(value, body), ResponseModel: responseModel, Stream: qoder.GjsonBool(body, "stream"), Target: r.Target(metadata, value)}
+	if !r.UseIRConversion() {
+		return r.Executor(), upstream.AttemptInput{Protocol: wire, Body: mapQoderRequestModel(value, body), ResponseModel: responseModel, Stream: qoder.GjsonBool(body, "stream"), Target: r.Target(metadata, value)}
+	}
+	return r.prepareQoderTargetConverted(metadata, value, body, wire, responseModel)
+}
+
+// prepareQoderTargetConverted prepares a Qoder AttemptInput for protocol/convert
+// execution, normalizing legacy Responses messages/prompt/commands ingress ahead
+// of provider model mapping and binding a cached attribute and Dialect resolver
+// onto Target. Normalization failures stay recorded on Target.IngressError so
+// Executor.Execute surfaces them as local RequestError rejections.
+func (r *QoderRuntime) prepareQoderTargetConverted(
+	metadata qoder.RequestMetadata,
+	value *provider.Record,
+	body []byte,
+	wire protocol.ProtocolID,
+	responseModel string,
+) (upstream.Executor, upstream.AttemptInput) {
+	preparedBody := body
+	var ingressErr error
+	if wire == protocol.ProtocolOpenAIResponses {
+		normalized, changed, normErr := NormalizeOpenAIResponsesLegacyIngressIR(body)
+		if normErr != nil {
+			ingressErr = normErr
+		} else if changed {
+			preparedBody = normalized
+		}
+	}
+
+	preMappedModel, _ := qoder.ExtractTopLevelModelJSON(preparedBody)
+	preMappedEffort := requeststate.ExtractRoutingReasoningEffort(preparedBody, wire)
+	mappedBody := mapQoderRequestModelIR(value, preparedBody, preMappedModel, preMappedEffort)
+	stream := qoder.ExtractTopLevelStreamJSON(mappedBody)
+
+	target := r.Target(metadata, value)
+	target.IngressError = ingressErr
+
+	var (
+		cacheMu    sync.Mutex
+		hasCached  bool
+		cachedMod  string
+		cachedWire protocol.ProtocolID
+		cachedRes  modelrules.Resolution
+	)
+	baseAttrResolver := target.Attributes
+	resolveCachedAttributes := func(ctx context.Context, model string, clientWire protocol.ProtocolID) (modelrules.Resolution, error) {
+		cacheMu.Lock()
+		if hasCached && cachedMod == model && cachedWire == clientWire {
+			res := cachedRes
+			cacheMu.Unlock()
+			return res, nil
+		}
+		cacheMu.Unlock()
+
+		res, err := baseAttrResolver(ctx, model, clientWire)
+		if err != nil {
+			return modelrules.Resolution{}, err
+		}
+		cacheMu.Lock()
+		hasCached = true
+		cachedMod = model
+		cachedWire = clientWire
+		cachedRes = res
+		cacheMu.Unlock()
+		return res, nil
+	}
+
+	target.Attributes = resolveCachedAttributes
+	target.Dialect = func(ctx context.Context, model string, clientWire protocol.ProtocolID) (convert.Dialect, error) {
+		baseRes, err := resolveCachedAttributes(ctx, model, clientWire)
+		if err != nil {
+			return convert.Dialect{}, err
+		}
+		adjusted := baseRes.ForRequest(ModelRequestState(mappedBody))
+		execTarget := NewExecutionProvider(value)
+		effortCtx := ctx
+		if effortCtx == nil {
+			effortCtx = context.Background()
+		}
+		if preMappedEffort != "" && requeststate.RoutingReasoningEffortFromContext(effortCtx) == "" {
+			effortCtx = requeststate.WithRoutingReasoningEffort(effortCtx, preMappedEffort)
+		}
+		dialect := ConversionDialect(effortCtx, execTarget, adjusted, protocol.ProtocolQoderChat)
+		// Recheck effort_model_mapping against the pre-provider-mapped model when no
+		// RoutePlan was attached to ctx so direct attempts strip consumed effort too.
+		if !dialect.StripEffort && preMappedModel != "" && preMappedModel != model &&
+			ExecutionModelPolicy(execTarget).ShouldStripWireEffort(effortCtx, preMappedModel) {
+			dialect.StripEffort = true
+		}
+		return dialect, nil
+	}
+
+	return r.Executor(), upstream.AttemptInput{
+		Protocol:      wire,
+		Body:          mappedBody,
+		ResponseModel: responseModel,
+		Stream:        stream,
+		Target:        target,
+	}
 }
 
 // Target binds provider metadata plus callbacks for attributes, session
@@ -223,6 +323,25 @@ func mapQoderRequestModel(value *provider.Record, body []byte) []byte {
 		return body
 	}
 	effort := requeststate.ExtractRoutingReasoningEffort(body, "")
+	mapped, matched, _ := provider.ResolveMappedModelForEffort(
+		provider.ResolveModelMapping(value, provideradapter.ModelDefaults()),
+		provider.ResolveEffortModelMapping(value),
+		model,
+		effort,
+	)
+	if !matched || mapped == "" || mapped == model {
+		return body
+	}
+	return openaiwire.ReplaceModelInBody(body, mapped)
+}
+
+// mapQoderRequestModelIR applies one nonempty effort-aware provider model
+// mapping using jsontext-extracted model and protocol-aware reasoning effort
+// without decoding the request through map[string]any or gjson.
+func mapQoderRequestModelIR(value *provider.Record, body []byte, model, effort string) []byte {
+	if value == nil || !value.IsQoder() || len(body) == 0 || model == "" {
+		return body
+	}
 	mapped, matched, _ := provider.ResolveMappedModelForEffort(
 		provider.ResolveModelMapping(value, provideradapter.ModelDefaults()),
 		provider.ResolveEffortModelMapping(value),

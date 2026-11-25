@@ -16,6 +16,10 @@ import (
 type executionOutput struct {
 	sink upstream.OutputSink // downstream output sink
 
+	// skipCompatMeaning bypasses bridge.CompatOutputMeaning when protocol/convert
+	// already populates structured Semantic and Terminal flags on emitted events.
+	skipCompatMeaning bool
+
 	// disconnected records a failed Begin or Emit even when upstream collection
 	// continues. Execute copies this observation into completion's
 	// client-disconnect evidence.
@@ -33,12 +37,12 @@ func (o *executionOutput) Begin(h upstream.OutputHead) error {
 	return err
 }
 
-// Emit supplements frame classification before forwarding the event to the sink.
-// Existing Semantic and Terminal flags remain set when inspection adds evidence.
-// A failed write retains disconnect state for the execution result and returns
-// the sink error to the stream converter.
+// Emit supplements frame classification on legacy conversion paths before
+// forwarding the event to the sink. Existing Semantic and Terminal flags remain
+// set when inspection adds evidence, while IR conversion paths trust structured
+// event flags directly; failed writes retain disconnect state for Execute.
 func (o *executionOutput) Emit(event upstream.OutputEvent) error {
-	if len(event.Data) > 0 {
+	if !o.skipCompatMeaning && len(event.Data) > 0 {
 		semantic, terminal := qoderOutputMeaning(event.Data)
 		event.Semantic = event.Semantic || semantic
 		event.Terminal = event.Terminal || terminal
