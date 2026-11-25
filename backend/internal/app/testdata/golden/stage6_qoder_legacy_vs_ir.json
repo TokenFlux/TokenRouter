@@ -1,0 +1,1157 @@
+{
+  "stage": 6,
+  "routes": [
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "model": "qmodel_38max",
+      "summary": {
+        "total_cells": 81,
+        "legacy_passed": 52,
+        "legacy_skipped": 12,
+        "legacy_failed": 17,
+        "ir_passed": 69,
+        "ir_skipped": 12,
+        "ir_failed": 0,
+        "fixed": 17,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "model": "qmodel_38max",
+      "summary": {
+        "total_cells": 81,
+        "legacy_passed": 31,
+        "legacy_skipped": 4,
+        "legacy_failed": 46,
+        "ir_passed": 77,
+        "ir_skipped": 4,
+        "ir_failed": 0,
+        "fixed": 46,
+        "still_present": 0,
+        "regressed": 0
+      }
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "model": "qmodel_38max",
+      "summary": {
+        "total_cells": 81,
+        "legacy_passed": 50,
+        "legacy_skipped": 20,
+        "legacy_failed": 11,
+        "ir_passed": 61,
+        "ir_skipped": 20,
+        "ir_failed": 0,
+        "fixed": 11,
+        "still_present": 0,
+        "regressed": 0
+      }
+    }
+  ],
+  "overall": {
+    "total_cells": 243,
+    "legacy_passed": 133,
+    "legacy_skipped": 36,
+    "legacy_failed": 74,
+    "ir_passed": 207,
+    "ir_skipped": 36,
+    "ir_failed": 0,
+    "fixed": 74,
+    "still_present": 0,
+    "regressed": 0
+  },
+  "defects": [
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "tool_ids_missing",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_tool_use_id"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse and WriteQoderOpenAIStreamResponse emit tool call blocks with empty id=\"\" when Qoder delta.tool_calls omits id.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_summary",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits thinking_delta blocks with empty signature strings instead of sealing reasoning text inside a trc1:plain signature_delta.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits thinking_delta blocks with empty signature strings instead of sealing reasoning text inside a trc1:plain signature_delta.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "tools_hosted_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_400"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects Anthropic server_tool_use and web_search_tool_result blocks with HTTP 400 unsupported_content_block.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange decodes multimodal, hosted-tool opaque, and object-argument tool_search_call history into IR and drops unsupported items with explicit Loss accounting before codec/qoderchat.EncodeRequest."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "tools_hosted_search",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image, document, and server_tool_use blocks with HTTP 400 before Qoder streaming or usage settlement starts.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange accepts multimodal, opaque, and tool_search history while upstream/qoder.ReadConvertedStreaming aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "image_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_400"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image and document content blocks with HTTP 400 unsupported_content_block instead of preserving user text turns.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange decodes multimodal, hosted-tool opaque, and object-argument tool_search_call history into IR and drops unsupported items with explicit Loss accounting before codec/qoderchat.EncodeRequest."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "image_input",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image, document, and server_tool_use blocks with HTTP 400 before Qoder streaming or usage settlement starts.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange accepts multimodal, opaque, and tool_search history while upstream/qoder.ReadConvertedStreaming aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "document_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_400"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image and document content blocks with HTTP 400 unsupported_content_block instead of preserving user text turns.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange decodes multimodal, hosted-tool opaque, and object-argument tool_search_call history into IR and drops unsupported items with explicit Loss accounting before codec/qoderchat.EncodeRequest."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "document_input",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image, document, and server_tool_use blocks with HTTP 400 before Qoder streaming or usage settlement starts.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange accepts multimodal, opaque, and tool_search history while upstream/qoder.ReadConvertedStreaming aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "max_tokens",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "qoder_finish_length_mismatch"
+      ],
+      "legacy_reason": "Legacy upstream/qoder stream writers (WriteQoderAnthropicStreamResponse and WriteQoderOpenAIStreamResponse) hardcode end_turn/stop instead of mapping Qoder finish_reason=length to max_tokens/length.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "dangling_block_before_error"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits event: error on mid-stream truncation or wrapped APIError without first closing the open content block via content_block_stop.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedStreaming closes open blocks/items via convert.Stream.Close(cause) and emits a grammar-valid client terminal SSE error frame via WriteRawTerminalSSE."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "stream_error_event",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "dangling_block_before_error"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits event: error on mid-stream truncation or wrapped APIError without first closing the open content block via content_block_stop.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedStreaming closes open blocks/items via convert.Stream.Close(cause) and emits a grammar-valid client terminal SSE error frame via WriteRawTerminalSSE."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "buffered_reasoning_and_max_tokens",
+      "law": "T5_QODER_BUFFER",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing",
+        "qoder_finish_length_mismatch"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.BuildQoderAnthropicMessage leaves thinking.signature empty instead of sealing trc1:plain and hardcodes stop_reason=\"end_turn\" on finish_reason=\"length\".",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer, sealing trc1:plain carriers, preserving Chat reasoning_content, mapping finish_reason=length, and populating complete usage details."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "tool_alias_and_client_restoration",
+      "law": "T5_QODER_TOOLS",
+      "legacy_rules": [
+        "qoder_desktop_wire_invalid"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload forwards >64-byte tool identifiers verbatim onto Qoder tools without deterministic <=64-byte truncation and ToolMap restoration.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "failover_pre_first_byte",
+      "law": "T5_FAILOVER",
+      "legacy_rules": [
+        "fallback_not_selected",
+        "gateway_http_502"
+      ],
+      "legacy_reason": "Legacy httpapi.UnifiedTextExecutor.native returns *qoder.APIError directly without wrapping switchable pre-output errors in forward.UpstreamFailoverError, so openaiattempt skips provider failover and returns HTTP 502.",
+      "stage6_status": "fixed",
+      "resolution": "httpapi.UnifiedTextExecutor.forwardQoderConverted promotes pre-semantic MaySwitchAttempt errors into buildQoderFailoverError (*forward.UpstreamFailoverError) so openaiattempt fails over to Provider 2."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "upstream_http_error",
+      "law": "T5_ERROR_FORMAT",
+      "legacy_rules": [
+        "unexpected_error_status_502"
+      ],
+      "legacy_reason": "Legacy httpapi.UnifiedTextExecutor.native does not format non-switchable *qoder.APIError via gateway/provider.DescribeQoderError, causing openaiattempt.OtherFailure to mask HTTP 401 as generic HTTP 502.",
+      "stage6_status": "fixed",
+      "resolution": "httpapi.UnifiedTextExecutor.forwardQoderConverted classifies non-switchable *qoder.APIError via gateway/provider.DescribeQoderError and writes a 401 client-protocol JSON error envelope."
+    },
+    {
+      "route": "messages_via_qoder",
+      "client": "anthropic_messages",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_TO_NATIVE",
+      "legacy_rules": [
+        "MSG-THINKING"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits unsigned thinking blocks (signature=\"\"), causing Turn 2 strict native Anthropic Messages validation (MSG-THINKING) to fail, while native passthrough lacks PrepareNativeReplay.",
+      "stage6_status": "fixed",
+      "resolution": "convert.sealCarriers wraps Qoder plaintext reasoning in trc1:plain envelopes on Turn 1 and convert.PrepareNativeReplay strips or downgrades them cleanly on Turn 2 native paths."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "text_basic",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "text_unicode_split",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "system_roles",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_single",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_parallel",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_parallel_interleaved",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_args_fragmented",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_args_empty",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_result_image",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_result_error",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_ids_missing",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_summary",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "qoder_plain_carrier_missing"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, leaves reasoning.encrypted_content empty instead of sealing trc1:plain, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "qoder_plain_carrier_missing"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits trc1:plain encrypted_content on reasoning items, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_token_foreign",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_carrier_roundtrip",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_encrypted_only",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "legacy_history",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tools_custom",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "qoder_tool_not_restored"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload drops custom/namespace tool metadata and WriteQoderResponsesStreamResponse emits non-standard name fields on function_call_arguments.delta while omitting usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tools_namespace",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "qoder_tool_not_restored"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload drops custom/namespace tool metadata and WriteQoderResponsesStreamResponse emits non-standard name fields on function_call_arguments.delta while omitting usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tools_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "gateway_http_400"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload unmarshals tool_search_call.arguments into a Go string, failing with HTTP 400 when client history carries an object-valued arguments field.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange decodes multimodal, hosted-tool opaque, and object-argument tool_search_call history into IR and drops unsupported items with explicit Loss accounting before codec/qoderchat.EncodeRequest."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tools_search",
+      "law": "T5_USAGE",
+      "legacy_rules": [
+        "request_rejected_before_stream"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload fails on object-valued tool_search_call.arguments with HTTP 400 before Qoder streaming or usage settlement starts.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange accepts multimodal, opaque, and tool_search history while upstream/qoder.ReadConvertedStreaming aligns client SSE usage counters with settled UsageLog buckets."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tools_hosted_search",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "image_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "document_input",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "structured_output",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "stop_sequence",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "max_tokens",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "qoder_finish_length_mismatch"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, hardcodes response.completed instead of response.incomplete on finish_reason=length, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "refusal",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "usage_cache",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "missing_fault_error_termination"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and closes silent mid-stream EOF as response.completed instead of response.failed.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedStreaming closes open blocks/items via convert.Stream.Close(cause) and emits a grammar-valid client terminal SSE error frame via WriteRawTerminalSSE."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "stream_error_event",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "missing_sequence_number",
+        "dangling_item_before_failed"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added on message items and emits an unnumbered response.failed event without closing the open output item on mid-stream APIError.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedStreaming closes open blocks/items via convert.Stream.Close(cause) and emits a grammar-valid client terminal SSE error frame via WriteRawTerminalSSE."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "upstream_sse_quirks",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "empty_response",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits required input_tokens_details and output_tokens_details objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "buffered_text_and_usage_cache",
+      "law": "T5_QODER_BUFFER",
+      "legacy_rules": [
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.BuildQoderResponsesResponseWithID omits mandatory usage.output_tokens_details.reasoning_tokens on buffered OpenAI Responses payloads.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer, sealing trc1:plain carriers, preserving Chat reasoning_content, mapping finish_reason=length, and populating complete usage details."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "buffered_reasoning_and_max_tokens",
+      "law": "T5_QODER_BUFFER",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing",
+        "qoder_finish_length_mismatch"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.BuildQoderResponsesResponseWithID omits trc1:plain encrypted_content on reasoning items and hardcodes status=\"completed\" on finish_reason=\"length\".",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer, sealing trc1:plain carriers, preserving Chat reasoning_content, mapping finish_reason=length, and populating complete usage details."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_xml_text",
+      "law": "T5_QODER_TOOLS",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_json_text",
+      "law": "T5_QODER_TOOLS",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_dsml_text",
+      "law": "T5_QODER_TOOLS",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "tool_alias_and_client_restoration",
+      "law": "T5_QODER_TOOLS",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details",
+        "qoder_tool_not_restored"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload drops custom and namespace tool declarations while WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers and usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "anthropic_envelope",
+      "law": "T5_QODER_TOOLS",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "session_reuse_and_cch_fingerprint",
+      "law": "T5_QODER_SESSION",
+      "legacy_rules": [
+        "qoder_desktop_wire_invalid"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload and ParseQoderChatCompletionsPayload leave volatile 5-hex x-anthropic-billing-header cch checksums un-normalized in outbound system messages instead of rewriting them to cch=<cch>;.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.PayloadRequestFromIR calls protocol/qoder.PayloadRequest.NormalizedSystem across all three client routes, normalizing volatile 5-hex cch checksums to cch=<cch>; in both session fingerprints and outbound system messages."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "failover_pre_first_byte",
+      "law": "T5_FAILOVER",
+      "legacy_rules": [
+        "fallback_not_selected",
+        "gateway_http_502"
+      ],
+      "legacy_reason": "Legacy httpapi.UnifiedTextExecutor.native returns *qoder.APIError directly without wrapping switchable pre-output errors in forward.UpstreamFailoverError, so openaiattempt skips provider failover and returns HTTP 502.",
+      "stage6_status": "fixed",
+      "resolution": "httpapi.UnifiedTextExecutor.forwardQoderConverted promotes pre-semantic MaySwitchAttempt errors into buildQoderFailoverError (*forward.UpstreamFailoverError) so openaiattempt fails over to Provider 2."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "disconnect_after_output",
+      "law": "T5_MIDSTREAM_DISCONNECT",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "unexpected_name_on_arguments_delta",
+        "missing_sequence_number",
+        "dangling_item_before_failed"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets name on arguments deltas, and emits an unnumbered response.failed event without closing open items on mid-stream EOF.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE while executeConverted retains partial Usage when Served && HasUsage."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "upstream_http_error",
+      "law": "T5_ERROR_FORMAT",
+      "legacy_rules": [
+        "unexpected_error_status_502"
+      ],
+      "legacy_reason": "Legacy httpapi.UnifiedTextExecutor.native does not format non-switchable *qoder.APIError via gateway/provider.DescribeQoderError, causing openaiattempt.OtherFailure to mask HTTP 401 as generic HTTP 502.",
+      "stage6_status": "fixed",
+      "resolution": "httpapi.UnifiedTextExecutor.forwardQoderConverted classifies non-switchable *qoder.APIError via gateway/provider.DescribeQoderError and writes a 401 client-protocol JSON error envelope."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_TO_NATIVE",
+      "legacy_rules": [
+        "turn1_unexpected_name_on_arguments_delta",
+        "turn1_missing_input_tokens_details",
+        "turn1_missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on Turn 1 function_call_arguments.delta and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "convert.sealCarriers wraps Qoder plaintext reasoning in trc1:plain envelopes on Turn 1 and convert.PrepareNativeReplay strips or downgrades them cleanly on Turn 2 native paths."
+    },
+    {
+      "route": "responses_via_qoder",
+      "client": "openai_responses",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_FROM_NATIVE",
+      "legacy_rules": [
+        "content_delta_index_mismatch",
+        "content_done_index_mismatch",
+        "missing_input_tokens_details",
+        "missing_output_tokens_details"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits Turn 2 output_text deltas without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+      "stage6_status": "fixed",
+      "resolution": "convert.openCarriers and selectReplayTokens strip foreign native replay tokens before codec/qoderchat.EncodeRequest while ReadConvertedStreaming emits grammar-valid Turn 2 SSE."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "tool_ids_missing",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "missing_tool_call_id"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse and WriteQoderOpenAIStreamResponse emit tool call blocks with empty id=\"\" when Qoder delta.tool_calls omits id.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_summary",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse drops Qoder delta.reasoning_content instead of emitting Chat Completions delta.reasoning_content chunks.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse drops Qoder delta.reasoning_content instead of emitting Chat Completions delta.reasoning_content chunks.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "max_tokens",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "qoder_finish_length_mismatch"
+      ],
+      "legacy_reason": "Legacy upstream/qoder stream writers (WriteQoderAnthropicStreamResponse and WriteQoderOpenAIStreamResponse) hardcode end_turn/stop instead of mapping Qoder finish_reason=length to max_tokens/length.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "stream_truncated",
+      "law": "T5_STREAM",
+      "legacy_rules": [
+        "invalid_tool_arguments_json",
+        "missing_fault_error_termination"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse finishes truncated tool-call JSON with [DONE] instead of emitting a Chat SSE error frame, leaving invalid tool arguments unflagged.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedStreaming closes open blocks/items via convert.Stream.Close(cause) and emits a grammar-valid client terminal SSE error frame via WriteRawTerminalSSE."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "buffered_reasoning_and_max_tokens",
+      "law": "T5_QODER_BUFFER",
+      "legacy_rules": [
+        "qoder_plain_carrier_missing",
+        "qoder_finish_length_mismatch"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.BuildQoderOpenAICompletion drops reasoning_content on message output and hardcodes finish_reason=\"stop\" on Qoder finish_reason=\"length\".",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer, sealing trc1:plain carriers, preserving Chat reasoning_content, mapping finish_reason=length, and populating complete usage details."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "stateless_gate_and_controls",
+      "law": "T5_QODER_GATE",
+      "legacy_rules": [
+        "qoder_stateless_gate_bypassed",
+        "qoder_gate_contacted_upstream",
+        "qoder_cursor_input_rejected"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderChatCompletionsPayload decodes only ChatCompletionsRequest.Messages, silently ignoring Cursor top-level input plus stateful store/previous_response_id/conversation/item_reference/orphan-output fields and dispatching empty Qoder messages upstream.",
+      "stage6_status": "fixed",
+      "resolution": "convert.NewExchange sets Dialect.StatelessResponses on Responses and input-shaped Cursor Chat requests, returning *qoder.RequestError mapped to local 400, while writeQoderCommittedTerminalError closes committed SSE streams cleanly."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "session_reuse_and_cch_fingerprint",
+      "law": "T5_QODER_SESSION",
+      "legacy_rules": [
+        "qoder_desktop_wire_invalid"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.ParseQoderResponsesPayload and ParseQoderChatCompletionsPayload leave volatile 5-hex x-anthropic-billing-header cch checksums un-normalized in outbound system messages instead of rewriting them to cch=<cch>;.",
+      "stage6_status": "fixed",
+      "resolution": "upstream/qoder.PayloadRequestFromIR calls protocol/qoder.PayloadRequest.NormalizedSystem across all three client routes, normalizing volatile 5-hex cch checksums to cch=<cch>; in both session fingerprints and outbound system messages."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "failover_pre_first_byte",
+      "law": "T5_FAILOVER",
+      "legacy_rules": [
+        "fallback_not_selected",
+        "gateway_http_502"
+      ],
+      "legacy_reason": "Legacy httpapi.UnifiedTextExecutor.native returns *qoder.APIError directly without wrapping switchable pre-output errors in forward.UpstreamFailoverError, so openaiattempt skips provider failover and returns HTTP 502.",
+      "stage6_status": "fixed",
+      "resolution": "httpapi.UnifiedTextExecutor.forwardQoderConverted promotes pre-semantic MaySwitchAttempt errors into buildQoderFailoverError (*forward.UpstreamFailoverError) so openaiattempt fails over to Provider 2."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "upstream_http_error",
+      "law": "T5_ERROR_FORMAT",
+      "legacy_rules": [
+        "unexpected_error_status_502"
+      ],
+      "legacy_reason": "Legacy httpapi.UnifiedTextExecutor.native does not format non-switchable *qoder.APIError via gateway/provider.DescribeQoderError, causing openaiattempt.OtherFailure to mask HTTP 401 as generic HTTP 502.",
+      "stage6_status": "fixed",
+      "resolution": "httpapi.UnifiedTextExecutor.forwardQoderConverted classifies non-switchable *qoder.APIError via gateway/provider.DescribeQoderError and writes a 401 client-protocol JSON error envelope."
+    },
+    {
+      "route": "chat_via_qoder",
+      "client": "openai_chat_completions",
+      "upstream": "qoder_chat",
+      "scenario": "reasoning_tool_replay",
+      "law": "T5_SWITCH_TO_NATIVE",
+      "legacy_rules": [
+        "CHAT-DEEPSEEK-THINKING"
+      ],
+      "legacy_reason": "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse drops Qoder delta.reasoning_content on Turn 1, leaving Turn 2 assistant tool-call history without reasoning_content required by CHAT-DEEPSEEK-THINKING.",
+      "stage6_status": "fixed",
+      "resolution": "codec/qoderchat.StreamDecoder and codec/chat.StreamEncoder preserve Qoder reasoning_content deltas on Turn 1 so Turn 2 assistant tool-call history satisfies CHAT-DEEPSEEK-THINKING."
+    }
+  ]
+}

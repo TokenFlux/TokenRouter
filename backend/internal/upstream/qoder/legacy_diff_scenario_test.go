@@ -341,8 +341,9 @@ func (a *qoderLedgerAccumulator) entries() []testkit.DiffLedgerEntry {
 	return slices.Clone(a.items)
 }
 
-// Begin records the downstream HTTP status code and clones h.Header onto s.
-// Nil header maps leave s.header unset while still returning a nil error.
+// Begin records the downstream HTTP status code from h and clones non-nil
+// h.Header maps onto s.header for later test inspection. Nil header maps leave
+// s.header unset while still returning a nil error.
 func (s *qoderRecordingSink) Begin(h upstream.OutputHead) error {
 	s.status = h.Status
 	if h.Header != nil {

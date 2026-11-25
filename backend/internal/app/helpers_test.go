@@ -93,6 +93,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	routepromotion "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	routeprovider "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
@@ -920,6 +921,12 @@ type labOptions struct {
 	// ErrorRules supplies administrator error-passthrough rules bound across
 	// Messages and OpenAI attempt runtimes when non-empty; nil leaves rules unset.
 	ErrorRules []*errorpolicy.ErrorPassthroughRule // optional error-passthrough rules
+	// QoderClient binds a caller-owned gateway/testkit QoderClient inside
+	// protocolLabQoderClient when non-nil; nil allocates a fresh capture client.
+	QoderClient *gatewaytestkit.QoderClient // optional Qoder capture client fixture
+	// ModelAttributeRules seeds active group ModelAttributeRule overrides for
+	// group 42 when non-empty; nil leaves group overrides absent until SetModelAttributeRules runs.
+	ModelAttributeRules []routing.ModelAttributeRule // optional initial group model-attribute rules
 }
 
 // protocolLabRouter bundles the assembled Gin gateway engine with in-memory
@@ -937,11 +944,13 @@ type protocolLabRouter struct {
 	groupMu           sync.RWMutex                         // active routing group lock
 	group             *routing.Group                       // active routing group configuration
 	settings          *protocolLabSettingsStore            // thread-safe runtime settings repository
+	attributeRepo     *protocolLabAttributeRepo            // thread-safe group model-attribute profile repository
 	tokenCache        *protocolLabAccessTokenCache         // in-memory OAuth access-token cache
 	antigravityTokens *providercore.AntigravityTokenSource // assembled Antigravity OAuth token source
 	providers         *protocolLabProviderStore            // mutable in-memory provider repository
 	blocks            *providercore.RuntimeBlockState      // shared OpenAI and Grok runtime block state
 	modelTransient    *providercore.ModelTransientState    // shared OpenAI model-transient cooldown state
+	feedback          *scheduler.RuntimeStats              // shared in-memory EWMA scheduling feedback tracker
 	usageStore        *protocolLabUsageStore               // thread-safe captured UsageLog store
 	settlements       *protocolLabSettlementStore          // thread-safe captured billing command store
 	qoderClient       *protocolLabQoderClient              // Qoder stream client bound to lab pool
@@ -1033,17 +1042,32 @@ type protocolLabSettlementStore struct {
 	commands []billing.UsageBillingCommand // chronological applied billing commands
 }
 
-// protocolLabQoderClient forwards Qoder stream requests through the lab HTTP
-// pool when a provider BaseURL is configured, or returns a minimal valid SSE
-// stream when BaseURL is empty.
+// protocolLabQoderClient records every submitted Qoder payload through a bound
+// gateway/testkit.QoderClient and dispatches per-provider HTTP streams when a
+// provider BaseURL is configured, or returns an in-memory SSE stream when empty.
 type protocolLabQoderClient struct {
 	pool    *httpclient.UpstreamPool // shared outbound HTTP connection pool
 	timeout time.Duration            // response header timeout
-	// mu serializes concurrent StreamRequestContext reads of baseURL against
-	// SetProviders updates of baseURL when multi-turn tests swap Qoder upstream
-	// endpoints.
-	mu      sync.RWMutex // upstream base URL lock
-	baseURL string       // active Qoder upstream base URL
+	// mu, capture, baseURLBySession, and fallbackBaseURL coordinate thread-safe
+	// request capture and per-provider endpoint lookup across StreamRequestContext,
+	// StreamRequestContextWithDoer, SetProviders, and Qoder capture accessors.
+	mu               sync.Mutex                       // capture and endpoint map lock
+	capture          *gatewaytestkit.QoderClient      // underlying gateway/testkit Qoder capture fixture
+	baseURLBySession map[*qoder.SessionContext]string // provider-scoped Qoder upstream base URLs
+	fallbackBaseURL  string                           // first configured Qoder base URL fallback
+}
+
+// protocolLabAttributeRepo implements routing.ModelAttributeRepository in
+// memory under RWMutex synchronization so runtime resolution observes live
+// group ModelAttributeRule overrides without PostgreSQL.
+type protocolLabAttributeRepo struct {
+	routing.ModelAttributeRepository // unused administrative persistence methods
+
+	groupID int64 // owning laboratory group identifier
+	// mu serializes concurrent ForGroup and ForGroups reads of rules against live
+	// rule replacements in SetModelAttributeRules.
+	mu    sync.RWMutex                 // rule slice access lock
+	rules []routing.ModelAttributeRule // active group model-attribute rules
 }
 
 // protocolLabSettingsStore implements settingscore.Repository in memory with
@@ -4319,9 +4343,9 @@ func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ i
 }
 
 // localEndpointOverride returns a non-empty base_url credential for Bedrock,
-// Vertex service_account, or Anthropic, Gemini, and Antigravity OAuth providers
-// whose request builders otherwise target fixed cloud hostnames. Providers
-// without a configured base_url or outside those auth types return an empty string.
+// Vertex service_account, Qoder cosy, or Anthropic, Gemini, and Antigravity
+// OAuth providers whose request builders otherwise target fixed cloud hostnames.
+// Providers without a configured base_url or outside those auth types return an empty string.
 func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 	t.providers.mu.RLock()
 	defer t.providers.mu.RUnlock()
@@ -4332,6 +4356,7 @@ func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 		}
 		if rec.Type == capability.ProviderTypeBedrock ||
 			rec.Type == capability.ProviderTypeServiceAccount ||
+			(rec.Platform == capability.PlatformQoder && rec.Type == capability.ProviderTypeCosy) ||
 			(rec.Platform == capability.PlatformGemini && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformAntigravity && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformAnthropic && (rec.Type == capability.ProviderTypeOAuth || rec.Type == capability.ProviderTypeSetupToken)) {
@@ -4919,39 +4944,192 @@ func (s *protocolLabSettlementStore) ResolveUsableSubscriptionForGroup(context.C
 	return nil, nil
 }
 
-// StreamRequestContext dispatches Qoder streaming requests through c.pool when
-// a provider BaseURL is configured on c. When BaseURL is empty, it returns an
-// in-memory HTTP 200 SSE stream carrying one text delta, usage, and [DONE].
-func (c *protocolLabQoderClient) StreamRequestContext(ctx context.Context, _ *qoder.SessionContext, reqPath string, body []byte, headers map[string]string) (*http.Response, error) {
-	c.mu.RLock()
-	base := c.baseURL
-	c.mu.RUnlock()
-	// Synthesize a minimal Qoder SSE stream when no upstream URL was supplied
-	// so endpoint-wiring smoke tests can verify Qoder routing without an external server.
-	if base == "" {
-		canned := "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok-qoder\\\"}}]}\"}\n\n" +
-			"data: {\"body\":\"{\\\"usage\\\":{\\\"prompt_tokens\\\":8,\\\"completion_tokens\\\":2,\\\"total_tokens\\\":10}}\"}\n\n" +
-			"data: {\"body\":\"[DONE]\"}\n\n"
-		respHeaders := make(http.Header)
-		respHeaders.Set("Content-Type", "text/event-stream")
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     respHeaders,
-			Body:       io.NopCloser(strings.NewReader(canned)),
-		}, nil
+// StreamRequestContext captures Qoder inference payloads in c.capture and
+// delegates transport execution to StreamRequestContextWithDoer with a nil doer.
+// Callers consume and close successful HTTP response bodies returned by the stream.
+func (c *protocolLabQoderClient) StreamRequestContext(ctx context.Context, session *qoder.SessionContext, reqPath string, body []byte, headers map[string]string) (*http.Response, error) {
+	return c.StreamRequestContextWithDoer(ctx, session, reqPath, body, headers, nil)
+}
+
+// StreamRequestContextWithDoer records every submitted Qoder payload, cloned
+// header map, and constructed HTTP request onto c.capture under c.mu before
+// dispatching to the selected provider's local BaseURL or returning an
+// in-memory SSE stream. Nil contexts default to context.Background, and empty
+// reqPath values select qoder.GenerationPath.
+//
+// Holding c.mu only around c.capture mutation while releasing it across stream
+// synthesis and outbound HTTP I/O prevents stalled keepalive or failover streams
+// from blocking concurrent provider reconfigurations. Non-200 HTTP responses
+// parse into *qoder.APIError values with redacted diagnostic fields matching
+// production qoder.Client.StreamRequestContextWithDoer.
+func (c *protocolLabQoderClient) StreamRequestContextWithDoer(
+	ctx context.Context,
+	session *qoder.SessionContext,
+	reqPath string,
+	body []byte,
+	headers map[string]string,
+	targetDoer qoder.RequestDoer,
+) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	target := strings.TrimRight(base, "/") + "/" + strings.TrimLeft(reqPath, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
+	clonedHeaders := maps.Clone(headers)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.capture == nil {
+		c.capture = &gatewaytestkit.QoderClient{}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range headers {
-		req.Header.Set(k, v)
+	base, hasSessionBase := c.baseURLBySession[session]
+	if !hasSessionBase {
+		// Fall back to fallbackBaseURL when callers pass a custom or unseeded Qoder
+		// SessionContext so single-provider tests still reach the configured server.
+		base = c.fallbackBaseURL
 	}
-	return c.pool.Do(req, httpclient.UpstreamRequestOptions{
-		Settings: httpclient.UpstreamSettings{ResponseHeaderTimeout: c.timeout},
+	presetBody := c.capture.Body
+
+	return c.capture.StreamRequestContextWithDoer(ctx, session, reqPath, body, clonedHeaders, func(_ *http.Request) (*http.Response, error) {
+		// Release c.mu before performing in-memory stream synthesis or blocking
+		// outbound HTTP I/O so stalled keepalive or failover tests never contend.
+		c.mu.Unlock()
+		defer c.mu.Lock()
+
+		if base == "" {
+			sseText := presetBody
+			if sseText == "" {
+				// Synthesize a minimal Qoder SSE stream when neither BaseURL nor
+				// QoderClient.Body was supplied so endpoint smoke tests verify routing offline.
+				sseText = "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok-qoder\\\"}}]}\"}\n\n" +
+					"data: {\"body\":\"{\\\"usage\\\":{\\\"prompt_tokens\\\":8,\\\"completion_tokens\\\":2,\\\"total_tokens\\\":10}}\"}\n\n" +
+					"data: {\"body\":\"[DONE]\"}\n\n"
+			}
+			respHeaders := make(http.Header)
+			respHeaders.Set("Content-Type", "text/event-stream")
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     respHeaders,
+				Body:       io.NopCloser(strings.NewReader(sseText)),
+			}, nil
+		}
+
+		path := strings.TrimSpace(reqPath)
+		if path == "" {
+			path = qoder.GenerationPath
+		}
+		targetURL := "https://api1.qoder.sh/" + strings.TrimLeft(path, "/")
+		if targetDoer == nil {
+			targetURL = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("Cache-Control", "no-cache")
+		for k, v := range clonedHeaders {
+			req.Header.Set(k, v)
+		}
+
+		var resp *http.Response
+		if targetDoer != nil {
+			resp, err = targetDoer(req)
+		} else {
+			resp, err = c.pool.Do(req, httpclient.UpstreamRequestOptions{
+				Settings: httpclient.UpstreamSettings{ResponseHeaderTimeout: c.timeout},
+			})
+		}
+		if err != nil {
+			return nil, fmt.Errorf("qoder: request failed: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			// Bound rejected HTTP response bodies to 4096 bytes and convert them into
+			// *qoder.APIError values matching production qoder.Client transport semantics.
+			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			apiErr := qoder.ParseAPIErrorBody(resp.StatusCode, string(errBody))
+			if apiErr == nil {
+				apiErr = &qoder.APIError{}
+			}
+			apiErr.StatusCode = resp.StatusCode
+			apiErr.Body = protocolqoder.RedactErrorText(string(errBody))
+			if strings.TrimSpace(apiErr.Message) == "" {
+				apiErr.Message = fmt.Sprintf("Qoder upstream returned HTTP %d", resp.StatusCode)
+			}
+			apiErr.Message = protocolqoder.RedactErrorText(apiErr.Message)
+			return nil, apiErr
+		}
+		return resp, nil
 	})
+}
+
+// newProtocolLabAttributeRepo constructs an in-memory ModelAttributeRepository
+// bound to groupID with an initial deep-copied slice of rules. Passing an empty
+// or nil rules slice leaves group overrides inactive until SetModelAttributeRules runs.
+func newProtocolLabAttributeRepo(groupID int64, rules []routing.ModelAttributeRule) *protocolLabAttributeRepo {
+	repo := &protocolLabAttributeRepo{groupID: groupID}
+	repo.setRules(rules)
+	return repo
+}
+
+// setRules replaces r.rules with a deep copy under r.mu so subsequent ForGroup
+// and ForGroups queries observe the updated attribute profile. Nil receivers are
+// ignored safely, and empty slices clear active group overrides.
+func (r *protocolLabAttributeRepo) setRules(rules []routing.ModelAttributeRule) {
+	if r == nil {
+		return
+	}
+	var cloned []routing.ModelAttributeRule
+	if len(rules) > 0 {
+		// Round-trip rules through JSON to detach nested pointer and slice fields
+		// from caller slices, falling back to slices.Clone only if marshaling fails.
+		raw, err := json.Marshal(rules)
+		if err == nil {
+			_ = json.Unmarshal(raw, &cloned)
+		} else {
+			cloned = slices.Clone(rules)
+		}
+	}
+	r.mu.Lock()
+	r.rules = cloned
+	r.mu.Unlock()
+}
+
+// ForGroup returns an active ModelAttributeConfig carrying a cloned copy of
+// r.rules when groupID matches r.groupID and at least one rule is configured.
+// Nil receivers, non-matching group IDs, or empty rule slices return (nil, nil).
+func (r *protocolLabAttributeRepo) ForGroup(_ context.Context, groupID int64) (*routing.ModelAttributeConfig, error) {
+	if r == nil || groupID != r.groupID {
+		return nil, nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.rules) == 0 {
+		return nil, nil
+	}
+	return &routing.ModelAttributeConfig{
+		ID:       1,
+		Name:     "protocol-lab-attributes",
+		Status:   routing.StatusActive,
+		Rules:    slices.Clone(r.rules),
+		GroupIDs: []int64{r.groupID},
+	}, nil
+}
+
+// ForGroups returns a single-entry profile map keyed by r.groupID when
+// r.groupID appears in ids and r.rules is non-empty. Missing group IDs or empty
+// rule slices return an allocated empty map with a nil error.
+func (r *protocolLabAttributeRepo) ForGroups(ctx context.Context, ids []int64) (map[int64]*routing.ModelAttributeConfig, error) {
+	out := make(map[int64]*routing.ModelAttributeConfig)
+	if !slices.Contains(ids, r.groupID) {
+		return out, nil
+	}
+	cfg, err := r.ForGroup(ctx, r.groupID)
+	if err != nil || cfg == nil {
+		return out, err
+	}
+	out[r.groupID] = cfg
+	return out, nil
 }
 
 // UsageLogs returns detached copies of all settled UsageLog rows recorded so
@@ -4998,11 +5176,83 @@ func (r *protocolLabRouter) ProviderRecord(id int64) (providercore.Record, bool)
 	return providercore.Record{}, false
 }
 
+// FeedbackSnapshot samples EWMA scheduling feedback for provider id from r's
+// shared RuntimeStats tracker. Nil routers, uninitialized trackers, or unseen
+// provider IDs return a zero FeedbackSnapshot.
+func (r *protocolLabRouter) FeedbackSnapshot(id int64) scheduler.FeedbackSnapshot {
+	if r == nil || r.feedback == nil {
+		return scheduler.FeedbackSnapshot{}
+	}
+	return r.feedback.FeedbackSnapshot(id)
+}
+
+// SetModelAttributeRules replaces the active group ModelAttributeRule slice on
+// r's in-memory attribute repository so subsequent requests observe updated
+// capability or effort overrides immediately. Passing nil clears active group
+// rules, and nil routers return as a no-op.
+func (r *protocolLabRouter) SetModelAttributeRules(rules []routing.ModelAttributeRule) {
+	if r == nil || r.attributeRepo == nil {
+		return
+	}
+	r.attributeRepo.setRules(rules)
+}
+
+// QoderBodies returns detached byte copies of all Qoder desktop payload JSON
+// bodies captured so far by r.qoderClient.capture under qoderClient.mu. Nil
+// routers or unconfigured Qoder clients return nil without panicking.
+func (r *protocolLabRouter) QoderBodies() [][]byte {
+	if r == nil || r.qoderClient == nil {
+		return nil
+	}
+	r.qoderClient.mu.Lock()
+	defer r.qoderClient.mu.Unlock()
+	count := r.qoderClient.capture.BodyCount()
+	out := make([][]byte, 0, count)
+	for i := range count {
+		out = append(out, r.qoderClient.capture.BodyAt(i))
+	}
+	return out
+}
+
+// QoderHeaders returns a detached clone of the most recent Qoder request header
+// map captured on r.qoderClient.capture under qoderClient.mu. Nil routers or
+// absent header snapshots return nil.
+func (r *protocolLabRouter) QoderHeaders() map[string]string {
+	if r == nil || r.qoderClient == nil {
+		return nil
+	}
+	r.qoderClient.mu.Lock()
+	defer r.qoderClient.mu.Unlock()
+	if r.qoderClient.capture == nil || r.qoderClient.capture.Headers == nil {
+		return nil
+	}
+	return maps.Clone(r.qoderClient.capture.Headers)
+}
+
+// ResetQoderCapture clears all captured Qoder HTTP requests, copied payload
+// bodies, and header snapshots on r.qoderClient.capture under qoderClient.mu.
+// Preset Body stream fixtures and injected Err values on c.capture remain intact.
+func (r *protocolLabRouter) ResetQoderCapture() {
+	if r == nil || r.qoderClient == nil {
+		return
+	}
+	r.qoderClient.mu.Lock()
+	defer r.qoderClient.mu.Unlock()
+	if r.qoderClient.capture == nil {
+		return
+	}
+	r.qoderClient.capture.Request = nil
+	r.qoderClient.capture.Requests = nil
+	r.qoderClient.capture.Bodies = nil
+	r.qoderClient.capture.Headers = nil
+}
+
 // SetProviders replaces the active provider list on r's group with fresh
-// schedulable records and clears runtime block, model-transient cooldown, and
-// cached OAuth access-token state for old and new provider IDs. Multi-turn
-// tests call SetProviders between turns to switch upstream protocols or reset
-// degraded accounts cleanly.
+// schedulable records, seeds per-provider Qoder session caches and BaseURL
+// mappings, and clears runtime block, model-transient cooldown, and cached
+// OAuth access-token state for old and new provider IDs. Multi-turn tests call
+// SetProviders between turns to switch upstream protocols or reset degraded
+// accounts cleanly.
 func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 	tb.Helper()
 	r.groupMu.RLock()
@@ -5010,7 +5260,8 @@ func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 	r.groupMu.RUnlock()
 
 	execProviders := make([]gatewayprovider.ExecutionProvider, 0, len(specs))
-	var qoderBase string
+	qoderBases := make(map[*qoder.SessionContext]string)
+	var qoderFallbackBase string
 	var resetModels []string
 	var resetIDs []int64
 	for i, spec := range specs {
@@ -5024,19 +5275,29 @@ func (r *protocolLabRouter) SetProviders(tb testing.TB, specs []labProvider) {
 			resetModels = append(resetModels, src, dst)
 		}
 		if rec.Platform == capability.PlatformQoder {
-			if qoderBase == "" {
-				qoderBase = strings.TrimSpace(rec.GetCredential("base_url"))
+			provBase := strings.TrimSpace(rec.GetCredential("base_url"))
+			if qoderFallbackBase == "" && provBase != "" {
+				qoderFallbackBase = provBase
 			}
+			sess := &qoder.SessionContext{
+				Identity: &qoder.AuthIdentity{
+					SecurityOauthToken: fmt.Sprintf("lab-qoder-token-%d", rec.ID),
+				},
+			}
+			qoderBases[sess] = provBase
 			r.qoderTokens.Core.Sessions[rec.ID] = providercore.QoderSessionCacheEntry[*qoder.SessionContext]{
 				CredentialsHash: providercore.QoderCredentialsHash(rec.Credentials),
-				Session:         &qoder.SessionContext{Identity: &qoder.AuthIdentity{SecurityOauthToken: "lab-qoder-token"}},
+				Session:         sess,
 			}
 		}
 		execProviders = append(execProviders, *gatewayprovider.NewExecutionProvider(rec))
 	}
 
+	// Publish updated Qoder session-to-BaseURL mappings under qoderClient.mu
+	// before swapping provider records so concurrent Qoder attempts target the new endpoints.
 	r.qoderClient.mu.Lock()
-	r.qoderClient.baseURL = qoderBase
+	r.qoderClient.baseURLBySession = qoderBases
+	r.qoderClient.fallbackBaseURL = qoderFallbackBase
 	r.qoderClient.mu.Unlock()
 
 	// Swap in freshly built provider records under providers.mu while collecting
@@ -5123,7 +5384,8 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 //
 // Zero-valued labOptions fields default to all four text protocols, a 10s
 // keepalive interval, 5s stall and header timeouts, max(len(Providers), 1)
-// failover switches, empty runtime settings and error-passthrough rules, and
+// failover switches, a fresh gatewaytestkit.QoderClient capture fixture, empty
+// runtime settings, model-attribute rules, and error-passthrough rules, and
 // legacy conversion (UseIRConversion false), while background workers register
 // tb.Cleanup hooks. Setting opts.UseIRConversion propagates that flag across
 // all assembled gateway executors and runtimes.
@@ -5233,8 +5495,17 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	qoderTokens := provideradapter.NewQoderTokenProvider(qoder.SessionBuilder{})
 	qoderTokens.Core.Sessions = make(map[int64]providercore.QoderSessionCacheEntry[*qoder.SessionContext])
-	qoderClient := &protocolLabQoderClient{pool: transport.pool, timeout: headerTimeout}
+	qoderCapture := opts.QoderClient
+	if qoderCapture == nil {
+		qoderCapture = &gatewaytestkit.QoderClient{}
+	}
+	qoderClient := &protocolLabQoderClient{
+		pool:    transport.pool,
+		timeout: headerTimeout,
+		capture: qoderCapture,
+	}
 
+	attributeRepo := newProtocolLabAttributeRepo(groupID, opts.ModelAttributeRules)
 	deferred := &providercore.DeferredService{}
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	modelTransient := provideSelectionModelTransient()
@@ -5245,6 +5516,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		APIKey:         "lab-api-key",
 		group:          group,
 		settings:       settingsStore,
+		attributeRepo:  attributeRepo,
 		tokenCache:     tokenCache,
 		providers:      providerStore,
 		blocks:         blocks,
@@ -5258,6 +5530,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	groupRepo := protocolLabGroupRepo{router: lab}
 	readers := gatewaytestkit.RuntimeReaders(settingsStore)
+	readers.Attributes.Repo = attributeRepo
 	var errorRules *errorpolicy.ErrorPassthroughService
 	if len(opts.ErrorRules) > 0 {
 		errorRules = gatewaytestkit.ErrorRules(opts.ErrorRules)
@@ -5279,6 +5552,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Sticky:   &scheduler.StickyStats{},
 		Feedback: scheduler.NewRuntimeStats(time.Now),
 	}
+	lab.feedback = schedulerState.Feedback
 	selectionReads := selection.Reads{Providers: providerStore, Groups: groupRepo}
 	selectionShared := selection.Shared{
 		Cache:         cache,
@@ -5464,6 +5738,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Attributes:      readers.Attributes,
 		Tokens:          qoderTokens,
 		Client:          qoderClient,
+		Transport:       transport,
+		Health:          providerStore,
 		Conversations:   qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
 		UseIRConversion: opts.UseIRConversion,
 	})
@@ -5549,7 +5825,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash",
 		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
-		"grok-4.5", "ultimate", "auto",
+		"grok-4.5", "ultimate", "auto", "qwen3.8-max", "glm-5.3",
 	)
 	modelsHTTP := modelsHTTP(modelsCatalog, catalogue, geminiRuntime, activity, geminiChoices, readers.Attributes)
 
@@ -5601,9 +5877,9 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	// dispatches captured entries to the caller's OpsQueue interface.
 	middleware := legacyRouteMiddleware(auth, keys, nil, nil, readers.Routing, cfg)
 	middleware.GoogleAPIKeyAuth = gin.HandlerFunc(auth)
-	if opts.UseIRConversion {
-		// Bind readers.Attributes into request context only under UseIRConversion so
-		// ConversionDialect resolves real catalog capabilities without altering Stage 0 legacy baselines.
+	if opts.UseIRConversion || len(opts.ModelAttributeRules) > 0 {
+		// Bind readers.Attributes into request context under UseIRConversion or
+		// explicit group ModelAttributeRules without altering Stage 0 legacy baselines.
 		middleware.ModelAttributes = func(c *gin.Context) {
 			c.Request = c.Request.WithContext(routing.WithModelAttributes(c.Request.Context(), readers.Attributes))
 			c.Next()
@@ -6059,7 +6335,8 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
 		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
-		"kimi-k2", "k3", "k3-256k", "glm-5", "grok-4.5", "grok-4.6", "auto", "ultimate",
+		"kimi-k2", "k3", "k3-256k", "glm-5", "glm-5.3", "grok-4.5", "grok-4.6",
+		"auto", "ultimate", "qwen3.8-max", "qmodel_38max", "dmodel", "gmodel",
 	}
 	for _, name := range canonicalModels {
 		if _, exists := prices[name]; !exists {
