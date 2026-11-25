@@ -157,9 +157,10 @@ func (r *bedrockEventStreamSSEReader) Close() error {
 }
 
 // NormalizeResponses delegates legacy Responses ingress normalization to the
-// shared provider helper.
+// shared IR provider helper so legacy Chat-shaped messages fields convert to
+// input items through convert.NewExchange without bridge subset structs.
 func (*convertedAttempt) NormalizeResponses(body []byte) ([]byte, bool, error) {
-	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
 }
 
 // ResolveModel resolves Bedrock regional inference routes or standard Anthropic

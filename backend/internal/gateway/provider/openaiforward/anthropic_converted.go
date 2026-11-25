@@ -177,7 +177,7 @@ func ForwardConvertedAnthropic(
 	startTime := time.Now()
 
 	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
 		if err != nil {
 			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)

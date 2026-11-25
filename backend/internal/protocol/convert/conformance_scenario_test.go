@@ -1220,3 +1220,369 @@ func TestQoderStatelessAndCursorRequestInvariants(t *testing.T) {
 		})
 	}
 }
+
+// TestStage7OffTableAndDialectLaws verifies Laws Q3, Q4, Q5, and S3 across the
+// Grok xai OmitStoreAndInclude Responses dialect, the DeepSeek HistoryToolTurns
+// Chat dialect, Cursor input-shaped Chat Completions requests across all target
+// protocols, and Gemini count_tokens preflight conversion. Every converted
+// request must pass strict target dialect validation, reconcile Essence losses,
+// and remain byte-deterministic across repeated conversions.
+func TestStage7OffTableAndDialectLaws(t *testing.T) {
+	t.Run("grok_xai_omit_store_and_include_responses_dialect", func(t *testing.T) {
+		grokDialect := Dialect{
+			Name:                "grok-xai",
+			Tools:               ToolSupportFunction,
+			ToolNameMaxBytes:    64,
+			ReplayScheme:        ir.SchemeXAI,
+			ReasoningHistory:    HistoryNone,
+			OmitStoreAndInclude: true,
+		}
+		for _, srcProto := range []protocol.ProtocolID{
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolOpenAIChatCompletions,
+		} {
+			t.Run(string(srcProto), func(t *testing.T) {
+				reqs := allProtocolRequestFixtures(t, srcProto)
+				for _, fix := range reqs {
+					route := Route{
+						Client:   srcProto,
+						Upstream: protocol.ProtocolOpenAIResponses,
+						Dialect:  grokDialect,
+					}
+					ex1, err := NewExchange(fix.Data, Options{
+						Route:       route,
+						ClientModel: "grok-4.5",
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					up1, err := ex1.UpstreamRequest()
+					require.NoError(t, err)
+
+					violations := testkit.ValidateResponsesRequest(up1, testkit.RequestValidationOptions{
+						DialectRules: []string{"function-only"},
+					})
+					require.Empty(t, violations, "grok Q3 violations on %s: %v", fix.Path, violations)
+					srcIR, err := DecodeRequest(srcProto, fix.Data)
+					require.NoError(t, err)
+					if srcIR.Store == nil {
+						require.False(t, bytes.Contains(up1, []byte(`"store":`)), "grok request must omit default store on %s", fix.Path)
+					}
+					require.False(t, bytes.Contains(up1, []byte(`"include":`)), "grok request must omit include on %s", fix.Path)
+
+					dstIR, err := DecodeRequest(protocol.ProtocolOpenAIResponses, up1)
+					require.NoError(t, err)
+					diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+					require.NoError(t, err)
+					require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+					ex2, err := NewExchange(fix.Data, Options{
+						Route:       route,
+						ClientModel: "grok-4.5",
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					up2, err := ex2.UpstreamRequest()
+					require.NoError(t, err)
+					require.True(t, bytes.Equal(up1, up2))
+				}
+			})
+		}
+	})
+
+	t.Run("deepseek_history_tool_turns_chat_dialect", func(t *testing.T) {
+		deepseekDialect := Dialect{
+			Name:             "deepseek-reasoner",
+			Tools:            ToolSupportFunction,
+			ToolNameMaxBytes: 64,
+			ReplayScheme:     ir.SchemePlain,
+			ReasoningHistory: HistoryToolTurns,
+		}
+		for _, srcProto := range []protocol.ProtocolID{
+			protocol.ProtocolAnthropicMessages,
+			protocol.ProtocolOpenAIResponses,
+		} {
+			t.Run(string(srcProto), func(t *testing.T) {
+				reqs, err := testkit.WireFixtures(srcProto, testkit.FixtureRequest)
+				require.NoError(t, err)
+				var replayFix *testkit.Fixture
+				for i := range reqs {
+					if reqs[i].Scenario == "reasoning_tool_replay" {
+						replayFix = &reqs[i]
+						break
+					}
+				}
+				require.NotNil(t, replayFix)
+
+				route := Route{
+					Client:   srcProto,
+					Upstream: protocol.ProtocolOpenAIChatCompletions,
+					Dialect:  deepseekDialect,
+				}
+				ex1, err := NewExchange(replayFix.Data, Options{
+					Route:       route,
+					ClientModel: "deepseek-reasoner",
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				up1, err := ex1.UpstreamRequest()
+				require.NoError(t, err)
+
+				violations := testkit.ValidateChatRequest(up1, testkit.RequestValidationOptions{
+					DialectRules: []string{"deepseek-thinking"},
+				})
+				require.Empty(t, violations, "deepseek-thinking Q3 violations: %v\nup=%s", violations, string(up1))
+
+				srcIR, err := DecodeRequest(srcProto, replayFix.Data)
+				require.NoError(t, err)
+				dstIR, err := DecodeRequest(protocol.ProtocolOpenAIChatCompletions, up1)
+				require.NoError(t, err)
+				diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+				require.NoError(t, err)
+				require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+				ex2, err := NewExchange(replayFix.Data, Options{
+					Route:       route,
+					ClientModel: "deepseek-reasoner",
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, err)
+				up2, err := ex2.UpstreamRequest()
+				require.NoError(t, err)
+				require.True(t, bytes.Equal(up1, up2))
+			})
+		}
+	})
+
+	t.Run("cursor_chat_responses_input_across_target_protocols", func(t *testing.T) {
+		cursorBody := []byte(`{
+			"model":"gpt-4o",
+			"stream":true,
+			"instructions":"Answer concisely.",
+			"tools":[{"type":"function","name":"lookup_doc","description":"Find doc","parameters":{"type":"object","properties":{"topic":{"type":"string"}}}}],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"Find migration notes"}]},
+				{"type":"function_call","id":"fc_cur_1","call_id":"call_cur_1","name":"lookup_doc","arguments":"{\"topic\":\"ir\"}"},
+				{"type":"function_call_output","call_id":"call_cur_1","output":"Stage 7 ready"}
+			]
+		}`)
+
+		// targetCase binds one target upstream protocol to its dialect and validator options.
+		type targetCase struct {
+			name       string                           // subtest name
+			upstream   protocol.ProtocolID              // target upstream protocol
+			dialect    Dialect                          // target dialect capabilities
+			validation testkit.RequestValidationOptions // strict validator options
+			streamSSE  string                           // sample upstream SSE stream for S3 check
+		}
+		targets := []targetCase{
+			{
+				name:     "to_openai_responses",
+				upstream: protocol.ProtocolOpenAIResponses,
+				dialect: Dialect{
+					Name:             "openai-responses",
+					Tools:            ToolSupportAllResponses,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeOpenAI,
+				},
+				validation: testkit.RequestValidationOptions{},
+				streamSSE: strings.Join([]string{
+					`event: response.created`,
+					`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_cur","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-5.4","output":[]}}`,
+					``,
+					`event: response.output_item.added`,
+					`data: {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"msg_cur","type":"message","status":"in_progress","role":"assistant","content":[]}}`,
+					``,
+					`event: response.content_part.added`,
+					`data: {"type":"response.content_part.added","sequence_number":2,"item_id":"msg_cur","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":""}}`,
+					``,
+					`event: response.output_text.delta`,
+					`data: {"type":"response.output_text.delta","sequence_number":3,"item_id":"msg_cur","output_index":0,"content_index":0,"delta":"Cursor OK"}`,
+					``,
+					`event: response.output_text.done`,
+					`data: {"type":"response.output_text.done","sequence_number":4,"item_id":"msg_cur","output_index":0,"content_index":0,"text":"Cursor OK"}`,
+					``,
+					`event: response.content_part.done`,
+					`data: {"type":"response.content_part.done","sequence_number":5,"item_id":"msg_cur","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":"Cursor OK"}}`,
+					``,
+					`event: response.output_item.done`,
+					`data: {"type":"response.output_item.done","sequence_number":6,"output_index":0,"item":{"id":"msg_cur","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":"Cursor OK"}]}}`,
+					``,
+					`event: response.completed`,
+					`data: {"type":"response.completed","sequence_number":7,"response":{"id":"resp_cur","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5.4","output":[{"id":"msg_cur","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":"Cursor OK"}]}],"usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}}}`,
+					``,
+					``,
+				}, "\n"),
+			},
+			{
+				name:     "to_openai_chat_completions",
+				upstream: protocol.ProtocolOpenAIChatCompletions,
+				dialect: Dialect{
+					Name:             "openai-chat",
+					Tools:            ToolSupportFunction,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemePlain,
+				},
+				validation: testkit.RequestValidationOptions{},
+				streamSSE: strings.Join([]string{
+					`data: {"id":"chatcmpl_cur","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Cursor OK"},"finish_reason":null}]}`,
+					``,
+					`data: {"id":"chatcmpl_cur","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+					``,
+					`data: [DONE]`,
+					``,
+					``,
+				}, "\n"),
+			},
+			{
+				name:     "to_anthropic_messages",
+				upstream: protocol.ProtocolAnthropicMessages,
+				dialect: Dialect{
+					Name:             "anthropic-messages",
+					Tools:            ToolSupportFunction,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeAnthropic,
+				},
+				validation: testkit.RequestValidationOptions{StrictTopLevel: true},
+				streamSSE: strings.Join([]string{
+					`event: message_start`,
+					`data: {"type":"message_start","message":{"id":"msg_cur","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":1}}}`,
+					``,
+					`event: content_block_start`,
+					`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+					``,
+					`event: content_block_delta`,
+					`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Cursor OK"}}`,
+					``,
+					`event: content_block_stop`,
+					`data: {"type":"content_block_stop","index":0}`,
+					``,
+					`event: message_delta`,
+					`data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":3}}`,
+					``,
+					`event: message_stop`,
+					`data: {"type":"message_stop"}`,
+					``,
+					``,
+				}, "\n"),
+			},
+			{
+				name:     "to_gemini_generate_content",
+				upstream: protocol.ProtocolGeminiGenerateContent,
+				dialect: Dialect{
+					Name:             "gemini",
+					Tools:            ToolSupportFunction,
+					ToolNameMaxBytes: 64,
+					ReplayScheme:     ir.SchemeGemini,
+					SchemaDialect:    SchemaGemini,
+					PlaceholderToken: geminiPlaceholderSignature,
+				},
+				validation: testkit.RequestValidationOptions{
+					DialectRules: []string{"gemini-signature"},
+				},
+				streamSSE: "data: {\"responseId\":\"gem_cur\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Cursor OK\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":3,\"totalTokenCount\":15}}\n\n",
+			},
+		}
+
+		srcIR, err := DecodeRequest(protocol.ProtocolOpenAIResponses, cursorBody)
+		require.NoError(t, err)
+
+		for _, tc := range targets {
+			t.Run(tc.name, func(t *testing.T) {
+				route := Route{
+					Client:   protocol.ProtocolOpenAIChatCompletions,
+					Upstream: tc.upstream,
+					Dialect:  tc.dialect,
+				}
+				ex1, exErr := NewExchange(cursorBody, Options{
+					Route:       route,
+					ClientModel: "gpt-4o",
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, exErr)
+				up1, exErr := ex1.UpstreamRequest()
+				require.NoError(t, exErr)
+
+				violations := validateUpstreamRequestInvariants(tc.upstream, up1, tc.validation, true)
+				require.Empty(t, violations, "%s Q3 violations: %v\nup=%s", tc.name, violations, string(up1))
+
+				dstIR, decErr := DecodeRequest(tc.upstream, up1)
+				require.NoError(t, decErr)
+				diffs, vErr := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+				require.NoError(t, vErr)
+				require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+				ex2, exErr := NewExchange(cursorBody, Options{
+					Route:       route,
+					ClientModel: "gpt-4o",
+					Runtime:     newDeterministicRuntime(),
+				})
+				require.NoError(t, exErr)
+				up2, exErr := ex2.UpstreamRequest()
+				require.NoError(t, exErr)
+				require.True(t, bytes.Equal(up1, up2))
+
+				// Verify Law S3 stream conversion back into Chat Completions SSE.
+				stream := ex1.Stream()
+				rdr := sse.NewReader(strings.NewReader(tc.streamSSE))
+				var outFrames []sse.Frame
+				for rdr.Scan() {
+					batch, wErr := stream.Write(rdr.Frame())
+					require.NoError(t, wErr)
+					outFrames = append(outFrames, batch...)
+				}
+				require.NoError(t, rdr.Err())
+				tail, cErr := stream.Close(nil)
+				require.NoError(t, cErr)
+				outFrames = append(outFrames, tail...)
+				require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIChatCompletions, outFrames, testkit.GrammarOptions{}))
+			})
+		}
+	})
+
+	t.Run("gemini_count_tokens_preflight_dialect_suppresses_signatures", func(t *testing.T) {
+		countDialect := Dialect{
+			Name:             "gemini-count-tokens",
+			Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+			ToolNameMaxBytes: 64,
+			ReplayScheme:     "",
+			PlaceholderToken: "",
+			SchemaDialect:    SchemaGemini,
+		}
+		reqs := allProtocolRequestFixtures(t, protocol.ProtocolAnthropicMessages)
+		for _, fix := range reqs {
+			route := Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolGeminiGenerateContent,
+				Dialect:  countDialect,
+			}
+			ex1, err := NewExchange(fix.Data, Options{
+				Route:       route,
+				ClientModel: "gemini-2.5-pro",
+				Runtime:     newDeterministicRuntime(),
+			})
+			require.NoError(t, err)
+			up1, err := ex1.UpstreamRequest()
+			require.NoError(t, err)
+			require.Empty(t, testkit.ValidateGeminiRequest(up1, testkit.RequestValidationOptions{}))
+			require.False(t, bytes.Contains(up1, []byte(`"thoughtSignature"`)), "count_tokens request must omit thoughtSignature on %s", fix.Path)
+
+			srcIR, err := DecodeRequest(protocol.ProtocolAnthropicMessages, fix.Data)
+			require.NoError(t, err)
+			dstIR, err := DecodeRequest(protocol.ProtocolGeminiGenerateContent, up1)
+			require.NoError(t, err)
+			diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+			require.NoError(t, err)
+			require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+			ex2, err := NewExchange(fix.Data, Options{
+				Route:       route,
+				ClientModel: "gemini-2.5-pro",
+				Runtime:     newDeterministicRuntime(),
+			})
+			require.NoError(t, err)
+			up2, err := ex2.UpstreamRequest()
+			require.NoError(t, err)
+			require.True(t, bytes.Equal(up1, up2))
+		}
+	})
+}

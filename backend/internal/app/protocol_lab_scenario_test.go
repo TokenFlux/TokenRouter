@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -3834,8 +3835,10 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 // makeLabProviderSpec builds a labProvider mapping canonical client fixture
 // model names onto prov.upstreamModel and binds explicit payg model protocol
 // overrides on OpenCode targets so models outside the embedded catalog route
-// cleanly. Antigravity claude-sonnet-4-5 specs also whitelist the -thinking
-// suffix variant added before whitelist checks.
+// cleanly. Antigravity claude-sonnet-4-5 specs whitelist the -thinking suffix
+// variant, Anthropic Bedrock specs whitelist us.anthropic.* regional model IDs,
+// Gemini OAuth specs default oauth_type to ai_studio, and OpenAI OAuth specs
+// disable outbound WS v2 dialing unless overridden in prov.extra.
 func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProviderKindSpec) labProvider {
 	mapping := map[string]string{
 		"claude-sonnet-4-5":          prov.upstreamModel,
@@ -3859,12 +3862,27 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 			},
 		}
 	}
+	if prov.platform == capability.PlatformGemini && prov.providerType == capability.ProviderTypeOAuth {
+		creds = map[string]any{"oauth_type": "ai_studio"}
+	}
 	models := []string{prov.upstreamModel}
 	if prov.platform == capability.PlatformAntigravity && prov.upstreamModel == "claude-sonnet-4-5" {
 		// Whitelist claude-sonnet-4-5-thinking alongside claude-sonnet-4-5 because
 		// FinalAntigravityModel appends the -thinking suffix before checking
 		// model_whitelist, which otherwise rejects thinking requests.
 		models = append(models, "claude-sonnet-4-5-thinking")
+	}
+	if prov.platform == capability.PlatformAnthropic && prov.providerType == capability.ProviderTypeBedrock {
+		models = append(models, "us.anthropic."+prov.upstreamModel)
+	}
+	extra := maps.Clone(prov.extra)
+	if prov.platform == capability.PlatformOpenAI && prov.providerType == capability.ProviderTypeOAuth {
+		if extra == nil {
+			extra = make(map[string]any)
+		}
+		if _, ok := extra["openai_oauth_responses_websockets_v2_mode"]; !ok {
+			extra["openai_oauth_responses_websockets_v2_mode"] = "off"
+		}
 	}
 	return labProvider{
 		ID:               id,
@@ -3877,7 +3895,7 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 		Priority:         priority,
 		Concurrency:      4,
 		Credentials:      creds,
-		Extra:            prov.extra,
+		Extra:            extra,
 	}
 }
 

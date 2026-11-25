@@ -29,6 +29,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -355,6 +356,36 @@ type liveProviderEndpoint struct {
 	model string // upstream model override from environment
 }
 
+// liveCanaryConfig collects environment-supplied endpoints across all five
+// upstream provider families required by Stage 7 Step 4 live canaries.
+type liveCanaryConfig struct {
+	openai    liveProviderEndpoint // native OpenAI Responses endpoint and key
+	anthropic liveProviderEndpoint // Anthropic Messages endpoint and key
+	gemini    liveProviderEndpoint // Google Gemini GenerateContent endpoint and key
+	grok      liveProviderEndpoint // xAI Grok Responses endpoint and key
+	deepseek  liveProviderEndpoint // DeepSeek Chat Completions endpoint and key
+}
+
+// liveCanaryPairSpec binds one CLI profile to its Turn 1 IR-converted or
+// dialect-lowered provider and its Turn 2 native passthrough provider.
+type liveCanaryPairSpec struct {
+	slug          string               // stable pair identifier within its canary group
+	profile       clientLabProfile     // CLI agent profile invoked against the gateway
+	turn1Provider labProviderKindSpec  // Turn 1 converted or tool-lowered upstream spec
+	turn1Endpoint liveProviderEndpoint // live endpoint backing Turn 1
+	turn2Native   labProviderKindSpec  // Turn 2 native-protocol upstream spec
+	turn2Endpoint liveProviderEndpoint // live endpoint backing Turn 2 native replay
+	carrierScheme string               // expected Turn 1 trc1 carrier scheme label
+}
+
+// liveCanaryGroupSpec groups the route pairs belonging to one Section 6.8 Step 4
+// live canary family.
+type liveCanaryGroupSpec struct {
+	groupSlug   string               // Section 6.8 Step 4 group identifier
+	description string               // human-readable canary purpose summary
+	pairs       []liveCanaryPairSpec // ordered CLI-to-upstream canary pairs
+}
+
 // TestClientLabConfigTemplatesAndGuards runs on every go test invocation without
 // requiring TOKENROUTER_CLIENTLAB=1. It protects pinned npm versions, template
 // rendering, .dockerignore exclusions, Dockerfile container entrypoint rules,
@@ -590,6 +621,103 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("stage 7 live canary config parser and router assembly validate all five groups", func(t *testing.T) {
+		emptyCfg := parseLiveCanaryConfigFromEnv(func(string) string { return "" })
+		emptyGroups := buildStage7LiveCanaryGroups(emptyCfg)
+		require.Len(t, emptyGroups, 5)
+		for _, g := range emptyGroups {
+			for _, p := range g.pairs {
+				require.False(t, p.canRunReasoningTool())
+				require.False(t, p.canRunSwitchProvider())
+			}
+		}
+
+		syntheticEnv := map[string]string{
+			"TOKENROUTER_CLIENTLAB_LIVE_OPENAI_BASE_URL":    "http://127.0.0.1:19001/v1",
+			"TOKENROUTER_CLIENTLAB_LIVE_OPENAI_API_KEY":     "synthetic-openai-key",
+			"TOKENROUTER_CLIENTLAB_LIVE_OPENAI_MODEL":       "gpt-5.4-canary",
+			"TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_BASE_URL": "http://127.0.0.1:19002",
+			"TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_API_KEY":  "synthetic-anthropic-key",
+			"TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_MODEL":    "claude-sonnet-4-5-canary",
+			"TOKENROUTER_CLIENTLAB_LIVE_GEMINI_BASE_URL":    "http://127.0.0.1:19003",
+			"TOKENROUTER_CLIENTLAB_LIVE_GEMINI_API_KEY":     "synthetic-gemini-key",
+			"TOKENROUTER_CLIENTLAB_LIVE_GEMINI_MODEL":       "gemini-2.5-pro-canary",
+			"TOKENROUTER_CLIENTLAB_LIVE_GROK_BASE_URL":      "http://127.0.0.1:19004/v1",
+			"TOKENROUTER_CLIENTLAB_LIVE_GROK_API_KEY":       "synthetic-grok-key",
+			"TOKENROUTER_CLIENTLAB_LIVE_GROK_MODEL":         "grok-4.5-canary",
+			"TOKENROUTER_CLIENTLAB_LIVE_DEEPSEEK_BASE_URL":  "http://127.0.0.1:19005/v1",
+			"TOKENROUTER_CLIENTLAB_LIVE_DEEPSEEK_API_KEY":   "synthetic-deepseek-key",
+			"TOKENROUTER_CLIENTLAB_LIVE_DEEPSEEK_MODEL":     "deepseek-reasoner-canary",
+		}
+		fullCfg := parseLiveCanaryConfigFromEnv(func(k string) string { return syntheticEnv[k] })
+		groups := buildStage7LiveCanaryGroups(fullCfg)
+		require.Len(t, groups, 5)
+
+		wantGroupSlugs := []string{
+			"group1_codex_to_anthropic",
+			"group2_claude_to_openai",
+			"group3_claude_and_codex_to_gemini",
+			"group4_claude_and_codex_to_grok",
+			"group5_codex_to_deepseek_chat",
+		}
+		var gotGroupSlugs []string
+		totalPairs := 0
+		for _, grp := range groups {
+			gotGroupSlugs = append(gotGroupSlugs, grp.groupSlug)
+			require.NotEmpty(t, grp.pairs)
+			for _, pair := range grp.pairs {
+				totalPairs++
+				require.True(t, pair.canRunReasoningTool(), pair.slug)
+				require.True(t, pair.canRunSwitchProvider(), pair.slug)
+				// Turn 2 must always land on the client's native protocol path.
+				require.Equal(t, pair.profile.clientProtocol, pair.turn2Native.upstreamProtocol, pair.slug)
+
+				// Verify router and provider assembly with UseIRConversion enabled
+				// without dispatching any outbound HTTP request.
+				turn1Lab := buildLiveCanaryProviderSpec(101, "http://127.0.0.1:19901", pair.turn1Provider, pair.turn1Endpoint.apiKey)
+				turn2Lab := buildLiveCanaryProviderSpec(202, "http://127.0.0.1:19902", pair.turn2Native, pair.turn2Endpoint.apiKey)
+				router := newProtocolLabRouter(t, labOptions{
+					Providers:       []labProvider{turn1Lab},
+					UseIRConversion: true,
+				})
+				router.SetProviders(t, []labProvider{turn2Lab})
+			}
+		}
+		require.Equal(t, wantGroupSlugs, gotGroupSlugs)
+		require.Equal(t, 7, totalPairs, "five Stage 7 canary groups must expand to all seven required client-to-upstream pairs")
+
+		// Partial credentials enable reasoning_tool on the configured target while
+		// withholding switch_provider when the native Turn 2 endpoint is absent.
+		partialCfg := parseLiveCanaryConfigFromEnv(func(k string) string {
+			if strings.Contains(k, "_ANTHROPIC_") {
+				return syntheticEnv[k]
+			}
+			return ""
+		})
+		partialGroups := buildStage7LiveCanaryGroups(partialCfg)
+		require.True(t, partialGroups[0].pairs[0].canRunReasoningTool())
+		require.False(t, partialGroups[0].pairs[0].canRunSwitchProvider())
+	})
+
+	t.Run("scripted T6 route inventory covers every non-Antigravity non-Qoder route_table row", func(t *testing.T) {
+		rawRoutes, err := os.ReadFile(filepath.Join("testdata", "golden", "routes.txt"))
+		require.NoError(t, err)
+		routeRows, _, err := parseConversionRoutesGolden(string(rawRoutes))
+		require.NoError(t, err)
+
+		coveredKeys := collectAllScriptedClientLabRouteKeys()
+		checked := 0
+		for _, row := range routeRows {
+			if row.Platform == capability.PlatformAntigravity || row.Platform == capability.PlatformQoder {
+				continue
+			}
+			checked++
+			key := formatStage7RouteKey(row.ClientProtocol, row.Platform, row.ProviderType, row.UpstreamProtocol)
+			require.True(t, coveredKeys[key], "missing T6 scripted clientlab route for routes.txt row %s", key)
+		}
+		require.Equal(t, 58, checked)
+	})
 }
 
 // TestClientLabScenarios executes real Codex CLI, Claude Code, and pi
@@ -597,21 +725,19 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 // Native passthrough controls run first and must pass 100%, followed by legacy
 // cross-protocol conversion routes validated against legacy_baseline.json.
 func TestClientLabScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	require.NoError(t, verifyClientLabLiveContainerGate(mode, os.Getenv(clientLabContainerEnv)))
+	if mode == clientLabModeLive {
+		return
+	}
 
 	labRoot := resolveClientLabDir(t)
 	verifyInstalledClientBinaries(t, labRoot)
-
-	if mode == clientLabModeLive {
-		runClientLabLiveCanaries(t, labRoot)
-		return
-	}
 
 	incomingDir := resolveClientLabIncomingDir(mode)
 	if mode == clientLabModeRecord {
@@ -732,14 +858,14 @@ func TestClientLabScenarios(t *testing.T) {
 // TOKENROUTER_CLIENTLAB=1 is set. Every Responses-upstream conversion cell must
 // pass with zero gateway 5xx responses and exact usage settlement parity.
 func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted IR Responses T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -766,14 +892,14 @@ func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
 // enabled when TOKENROUTER_CLIENTLAB=1 is set. Every Chat-upstream conversion
 // cell must pass with zero gateway 5xx responses and exact usage settlement parity.
 func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Chat client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted IR Chat T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -800,14 +926,14 @@ func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
 // UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set. Every cell,
 // including codex_via_anthropic which failed under legacy conversion, must pass.
 func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Messages client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted IR Messages T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -839,14 +965,14 @@ func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
 // TOKENROUTER_CLIENTLAB=1 is set. Every cell must pass with zero gateway 5xx
 // responses, strict function-only request compliance, and exact usage parity.
 func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Grok Responses client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted IR Grok Responses T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -890,14 +1016,14 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 // scenario must complete with zero gateway 5xx responses, zero upstream
 // validation violations, and exact per-turn UsageLog settlement parity.
 func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Stage 2 extended subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted Stage 2 extended T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -1071,14 +1197,14 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 // pass with zero gateway 5xx responses, zero upstream validation violations,
 // and exact usage settlement parity.
 func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Gemini client laboratory subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted IR Gemini T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -1121,14 +1247,14 @@ func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 // when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode. Every applicable
 // Gemini cell runs without skipping claude_bare, claude_default, or pi_responses.
 func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Stage 3 Gemini extended subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode != clientLabModeScripted {
-		t.Skipf("skipping scripted Stage 3 Gemini extended T6 verification in %s mode", mode)
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -1308,14 +1434,14 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 // adaptation paths with zero regressions and full function-only validation, while
 // record mode captures raw two-turn Codex apply_patch requests into _incoming/.
 func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
-	if os.Getenv(clientLabEnableEnv) != "1" {
-		t.Skipf("skipping T6 IR Stage 5 Responses custom-tool subprocess suite; set %s=1 to enable", clientLabEnableEnv)
+	if !clientLabEnabled() {
+		return
 	}
 
 	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
 	require.NoError(t, err)
 	if mode == clientLabModeLive {
-		t.Skip("skipping scripted/record Stage 5 Responses custom-tool T6 verification in live mode")
+		return
 	}
 
 	labRoot := resolveClientLabDir(t)
@@ -1358,6 +1484,69 @@ func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
 			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", true, true)
 		})
 	}
+}
+
+// TestClientLabIRStage7RouteMatrixScenarios runs real Codex CLI, Claude Code,
+// and pi subprocesses across every remaining non-Antigravity, non-Qoder
+// [route_table] entry in testdata/golden/routes.txt (including Anthropic OAuth,
+// Setup Token, AWS Bedrock EventStream, and Vertex Claude, OpenAI OAuth, Gemini
+// OAuth and Vertex Chat, Grok Chat, Kimi, Zhipu, DeepSeek, and OpenCode) with
+// UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set in scripted mode.
+// Every route executes a full two-turn lab_tool exchange and must pass with
+// zero gateway 5xx responses, zero strict request violations, and exact usage parity.
+func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
+	if !clientLabEnabled() {
+		return
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		return
+	}
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	routes := stage7RemainingClientLabRoutes()
+	require.Len(t, routes, 37)
+	for _, route := range routes {
+		cellName := route.slug + "/" + clientLabScenarioTool
+		t.Run(cellName, func(t *testing.T) {
+			entry, diag := executeClientLabScriptedCell(t, labRoot, route, clientLabScenarioTool, mode, "", true)
+			require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				"IR Stage 7 route matrix cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
+		})
+	}
+}
+
+// TestClientLabIRLiveCanaryScenarios executes Section 6.8 Step 4's five live
+// canary groups with UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 and
+// TOKENROUTER_CLIENTLAB_MODE=live are set inside the disposable container.
+// Non-live modes return immediately without reading live provider environment
+// variables or initiating outbound network connections.
+func TestClientLabIRLiveCanaryScenarios(t *testing.T) {
+	if !clientLabEnabled() {
+		return
+	}
+
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeLive {
+		return
+	}
+	require.NoError(t, verifyClientLabLiveContainerGate(mode, os.Getenv(clientLabContainerEnv)))
+
+	labRoot := resolveClientLabDir(t)
+	verifyInstalledClientBinaries(t, labRoot)
+
+	runStage7LiveCanaries(t, labRoot)
+}
+
+// clientLabEnabled reports whether TOKENROUTER_CLIENTLAB=1 is set in the
+// process environment to authorize real CLI subprocess execution.
+func clientLabEnabled() bool {
+	return os.Getenv(clientLabEnableEnv) == "1"
 }
 
 // parseClientLabMode normalizes raw by trimming whitespace and lowercasing into
@@ -1492,7 +1681,13 @@ func executeClientLabScriptedCell(
 		Script:     script,
 		Validation: route.provider.validation,
 	})
-	upSrv := httptest.NewServer(mockH)
+	var cloudViolationsMu sync.Mutex
+	var cloudViolations []string
+	upSrv := newClientLabScriptedUpstreamServer(route.provider, mockH, func(ruleID string) {
+		cloudViolationsMu.Lock()
+		cloudViolations = append(cloudViolations, ruleID)
+		cloudViolationsMu.Unlock()
+	})
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
@@ -1523,6 +1718,11 @@ func executeClientLabScriptedCell(
 	procRes := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	var rules []string
+	cloudViolationsMu.Lock()
+	for _, cid := range cloudViolations {
+		rules = appendUniqueLabRule(rules, cid)
+	}
+	cloudViolationsMu.Unlock()
 	for _, v := range mockH.Violations() {
 		for _, rv := range v.RuleViolations {
 			rules = appendUniqueLabRule(rules, rv.RuleID)
@@ -1587,35 +1787,567 @@ func executeClientLabScriptedCell(
 	return entry, diag
 }
 
-// runClientLabLiveCanaries executes structural live-canary checks via
-// mockupstream's ModeProxyRecord against real upstream credentials supplied in
-// environment variables inside the disposable container. Provider families
-// without configured base URLs and API keys are skipped individually, and t
-// skips when no live provider family is configured.
-func runClientLabLiveCanaries(t *testing.T, labRoot string) {
-	t.Helper()
-	liveTargets := map[string]liveProviderEndpoint{
-		"openai": {
-			baseURL: strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_OPENAI_BASE_URL")),
-			apiKey:  strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_OPENAI_API_KEY")),
-			model:   strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_OPENAI_MODEL")),
+// newClientLabScriptedUpstreamServer starts an httptest.Server over mockH
+// directly for standard HTTP wire endpoints, or wraps mockH for Vertex Claude
+// (:streamRawPredict) and AWS Bedrock (/invoke-with-response-stream) so cloud
+// envelope rules are verified before delegating Messages validation to mockH.
+// Callers must close the returned server when the cell finishes.
+func newClientLabScriptedUpstreamServer(
+	prov labProviderKindSpec,
+	mockH *mockupstream.Handler,
+	recordCloudViolation func(string),
+) *httptest.Server {
+	isVertexClaude := prov.platform == capability.PlatformAnthropic && prov.providerType == capability.ProviderTypeServiceAccount
+	isBedrock := prov.platform == capability.PlatformAnthropic && prov.providerType == capability.ProviderTypeBedrock
+	if !isVertexClaude && !isBedrock {
+		return httptest.NewServer(mockH)
+	}
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawBody, err := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		if err != nil {
+			http.Error(w, "read body failed", http.StatusBadRequest)
+			return
+		}
+
+		wantVer := "vertex-2023-10-16"
+		isStream := strings.Contains(r.URL.Path, ":streamRawPredict")
+		if isBedrock {
+			wantVer = "bedrock-2023-05-31"
+			isStream = strings.HasSuffix(r.URL.Path, "/invoke-with-response-stream")
+		}
+		if gjson.GetBytes(rawBody, "anthropic_version").String() != wantVer {
+			if recordCloudViolation != nil {
+				recordCloudViolation("cloud_anthropic_version_mismatch")
+			}
+		}
+		if gjson.GetBytes(rawBody, "model").Exists() || (isBedrock && gjson.GetBytes(rawBody, "stream").Exists()) {
+			if recordCloudViolation != nil {
+				recordCloudViolation("cloud_anthropic_forbidden_model_or_stream")
+			}
+		}
+
+		// Rehydrate canonical /v1/messages top-level fields so mockupstream runs
+		// full strict Messages request validation and Turn 1/Turn 2 script matching.
+		var root map[string]json.RawMessage
+		if err := json.Unmarshal(rawBody, &root); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		delete(root, "anthropic_version")
+		delete(root, "anthropic_beta")
+		modelJSON, _ := json.Marshal(prov.upstreamModel)
+		streamJSON, _ := json.Marshal(isStream)
+		root["model"] = modelJSON
+		root["stream"] = streamJSON
+		canonical, _ := json.Marshal(root)
+
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/v1/messages"
+		r2.URL.RawQuery = ""
+		r2.Body = io.NopCloser(bytes.NewReader(canonical))
+		r2.ContentLength = int64(len(canonical))
+
+		if !isBedrock || !isStream {
+			mockH.ServeHTTP(w, r2)
+			return
+		}
+
+		rec := httptest.NewRecorder()
+		mockH.ServeHTTP(rec, r2)
+		if rec.Code != http.StatusOK {
+			for k, vals := range rec.Header() {
+				for _, v := range vals {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+			return
+		}
+
+		rdr := sse.NewReader(bytes.NewReader(rec.Body.Bytes()))
+		var chunkJSONs []string
+		for rdr.Scan() {
+			f := rdr.Frame()
+			if len(f.Data) > 0 {
+				chunkJSONs = append(chunkJSONs, string(f.Data))
+			}
+		}
+		eventStream := buildLabBedrockChunkStream(chunkJSONs...)
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(eventStream)
+	}))
+}
+
+// stage7RemainingClientLabRoutes constructs the 37 scripted T6 routes that
+// complete 100% real-CLI coverage of every non-Antigravity, non-Qoder
+// [route_table] entry in testdata/golden/routes.txt under UseIRConversion.
+func stage7RemainingClientLabRoutes() []clientLabRoute {
+	anthropicOAuth := labProviderKindSpec{
+		kind:             "anthropic_oauth",
+		platform:         capability.PlatformAnthropic,
+		providerType:     capability.ProviderTypeOAuth,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "claude-sonnet-4-5-20250929",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation:       testkit.RequestValidationOptions{StrictTopLevel: true},
+		failoverStatus:   529,
+	}
+	anthropicSetupToken := labProviderKindSpec{
+		kind:             "anthropic_setup_token",
+		platform:         capability.PlatformAnthropic,
+		providerType:     capability.ProviderTypeSetupToken,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "claude-sonnet-4-5-20250929",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation:       testkit.RequestValidationOptions{StrictTopLevel: true},
+		failoverStatus:   529,
+	}
+	anthropicBedrock := labProviderKindSpec{
+		kind:             "anthropic_bedrock",
+		platform:         capability.PlatformAnthropic,
+		providerType:     capability.ProviderTypeBedrock,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "claude-sonnet-4-6",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation:       testkit.RequestValidationOptions{StrictTopLevel: true},
+		failoverStatus:   529,
+	}
+	anthropicVertex := labProviderKindSpec{
+		kind:             "anthropic_vertex",
+		platform:         capability.PlatformAnthropic,
+		providerType:     capability.ProviderTypeServiceAccount,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "claude-sonnet-4-6",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation:       testkit.RequestValidationOptions{StrictTopLevel: true},
+		failoverStatus:   529,
+	}
+	openAIOAuth := labProviderKindSpec{
+		kind:             "openai_oauth",
+		platform:         capability.PlatformOpenAI,
+		providerType:     capability.ProviderTypeOAuth,
+		upstreamProtocol: protocol.ProtocolOpenAIResponses,
+		upstreamModel:    "gpt-5.4",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		failoverStatus:   529,
+	}
+	geminiOAuth := labProviderKindSpec{
+		kind:             "gemini_oauth",
+		platform:         capability.PlatformGemini,
+		providerType:     capability.ProviderTypeOAuth,
+		upstreamProtocol: protocol.ProtocolGeminiGenerateContent,
+		upstreamModel:    "gemini-2.5-flash",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"gemini-signature"},
 		},
-		"openai_chat": {
-			baseURL: strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_OPENAI_BASE_URL")),
-			apiKey:  strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_OPENAI_API_KEY")),
-			model:   strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_CHAT_MODEL")),
+		failoverStatus: http.StatusUnauthorized,
+	}
+	geminiVertexFlash := vertexGeminiFlashLabSpec()
+
+	grokOAuthChat := labProviderKindSpec{
+		kind:             "grok_oauth_chat",
+		platform:         capability.PlatformGrok,
+		providerType:     capability.ProviderTypeOAuth,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "grok-4.5",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
+	grokAPIKeyChat := labProviderKindSpec{
+		kind:             "grok_apikey_chat",
+		platform:         capability.PlatformGrok,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "grok-4.5",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
+
+	kimiResponses := labProviderKindSpec{
+		kind:             "kimi_responses",
+		platform:         capability.PlatformKimi,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIResponses,
+		upstreamModel:    "k3",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
 		},
-		"anthropic": {
-			baseURL: strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_BASE_URL")),
-			apiKey:  strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_API_KEY")),
-			model:   strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_MODEL")),
+		failoverStatus: 529,
+	}
+	kimiChat := labProviderKindSpec{
+		kind:             "kimi_chat",
+		platform:         capability.PlatformKimi,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "k3",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
+	kimiMessages := labProviderKindSpec{
+		kind:             "kimi_messages",
+		platform:         capability.PlatformKimi,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "k3",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation: testkit.RequestValidationOptions{
+			StrictTopLevel: true,
+			DialectRules:   []string{"passback"},
 		},
-		"gemini": {
-			baseURL: strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_GEMINI_BASE_URL")),
-			apiKey:  strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_GEMINI_API_KEY")),
-			model:   strings.TrimSpace(os.Getenv("TOKENROUTER_CLIENTLAB_LIVE_GEMINI_MODEL")),
+		failoverStatus: 529,
+	}
+
+	zhipuChat := labProviderKindSpec{
+		kind:             "zhipu_chat",
+		platform:         capability.PlatformZhipu,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "glm-5",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
+	zhipuMessages := labProviderKindSpec{
+		kind:             "zhipu_messages",
+		platform:         capability.PlatformZhipu,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "glm-5",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation: testkit.RequestValidationOptions{
+			StrictTopLevel: true,
+			DialectRules:   []string{"passback"},
+		},
+		failoverStatus: 529,
+	}
+
+	deepseekResponses := stage5DeepSeekResponsesLabSpec()
+	deepseekMessages := findLabProviderKind("deepseek_anthropic")
+
+	openCodeResponses := labProviderKindSpec{
+		kind:             "opencode_responses",
+		platform:         capability.PlatformOpenCode,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIResponses,
+		upstreamModel:    "gpt-5.4",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		},
+		failoverStatus: 529,
+	}
+	openCodeChat := labProviderKindSpec{
+		kind:             "opencode_chat",
+		platform:         capability.PlatformOpenCode,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "gpt-5.4",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
+	openCodeMessages := labProviderKindSpec{
+		kind:             "opencode_messages",
+		platform:         capability.PlatformOpenCode,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "claude-sonnet-4-6",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation:       testkit.RequestValidationOptions{StrictTopLevel: true},
+		failoverStatus:   529,
+	}
+
+	return []clientLabRoute{
+		// Anthropic OAuth, Setup Token, Bedrock, and Vertex service_account (lines 7-10, 13-16)
+		makeCustomClientLabRoute("codex", anthropicOAuth),
+		makeCustomClientLabRoute("pi_chat", anthropicOAuth),
+		makeCustomClientLabRoute("codex", anthropicSetupToken),
+		makeCustomClientLabRoute("pi_chat", anthropicSetupToken),
+		makeCustomClientLabRoute("codex", anthropicBedrock),
+		makeCustomClientLabRoute("pi_chat", anthropicBedrock),
+		makeCustomClientLabRoute("codex", anthropicVertex),
+		makeCustomClientLabRoute("pi_chat", anthropicVertex),
+		// OpenAI OAuth (lines 17-18)
+		makeCustomClientLabRoute("claude_bare", openAIOAuth),
+		makeCustomClientLabRoute("pi_chat", openAIOAuth),
+		// Gemini OAuth and Vertex Chat (lines 23-25, 31)
+		makeCustomClientLabRoute("claude_bare", geminiOAuth),
+		makeCustomClientLabRoute("codex", geminiOAuth),
+		makeCustomClientLabRoute("pi_chat", geminiOAuth),
+		makeCustomClientLabRoute("pi_chat", geminiVertexFlash),
+		// Grok OAuth and API Key Chat Completions (lines 36-37, 40-41)
+		makeCustomClientLabRoute("claude_bare", grokOAuthChat),
+		makeCustomClientLabRoute("codex", grokOAuthChat),
+		makeCustomClientLabRoute("claude_bare", grokAPIKeyChat),
+		makeCustomClientLabRoute("codex", grokAPIKeyChat),
+		// Kimi API Key across Responses, Chat, and Messages (lines 46-51)
+		makeCustomClientLabRoute("pi_messages", kimiResponses),
+		makeCustomClientLabRoute("pi_chat", kimiResponses),
+		makeCustomClientLabRoute("pi_messages", kimiChat),
+		makeCustomClientLabRoute("pi_responses", kimiChat),
+		makeCustomClientLabRoute("pi_responses", kimiMessages),
+		makeCustomClientLabRoute("pi_chat", kimiMessages),
+		// Zhipu API Key across Chat and Messages (lines 52-55)
+		makeCustomClientLabRoute("pi_messages", zhipuChat),
+		makeCustomClientLabRoute("pi_responses", zhipuChat),
+		makeCustomClientLabRoute("pi_responses", zhipuMessages),
+		makeCustomClientLabRoute("pi_chat", zhipuMessages),
+		// DeepSeek API Key remaining Responses and Chat-to-Messages routes (lines 56, 59, 61)
+		makeCustomClientLabRoute("pi_messages", deepseekResponses),
+		makeCustomClientLabRoute("pi_chat", deepseekResponses),
+		makeCustomClientLabRoute("pi_chat", deepseekMessages),
+		// OpenCode API Key across Responses, Chat, and Messages (lines 62-63, 65-66, 68-69)
+		makeCustomClientLabRoute("pi_messages", openCodeResponses),
+		makeCustomClientLabRoute("pi_chat", openCodeResponses),
+		makeCustomClientLabRoute("pi_messages", openCodeChat),
+		makeCustomClientLabRoute("pi_responses", openCodeChat),
+		makeCustomClientLabRoute("pi_responses", openCodeMessages),
+		makeCustomClientLabRoute("pi_chat", openCodeMessages),
+	}
+}
+
+// formatStage7RouteKey formats a four-part [route_table] lookup key matching
+// testdata/golden/routes.txt columns 1 through 4.
+func formatStage7RouteKey(clientProto protocol.ProtocolID, platform, providerType string, upstreamProto protocol.ProtocolID) string {
+	return fmt.Sprintf("%s|%s|%s|%s", clientProto, platform, providerType, upstreamProto)
+}
+
+// collectAllScriptedClientLabRouteKeys returns the set of four-part [route_table]
+// keys exercised across all IR scripted T6 test suites in this file.
+func collectAllScriptedClientLabRouteKeys() map[string]bool {
+	keys := make(map[string]bool)
+	record := func(r clientLabRoute) {
+		if r.isNative {
+			return
+		}
+		keys[formatStage7RouteKey(
+			r.profile.clientProtocol,
+			r.provider.platform,
+			r.provider.providerType,
+			r.provider.upstreamProtocol,
+		)] = true
+	}
+
+	for _, r := range buildClientLabRoutes() {
+		record(r)
+	}
+	for _, spec := range grokLabProviderSpecs() {
+		record(makeCustomClientLabRoute("claude_default", spec))
+		record(makeCustomClientLabRoute("pi_chat", spec))
+	}
+	deepseekChatSpec := labProviderKindSpec{
+		kind:             "deepseek_chat",
+		platform:         capability.PlatformDeepseek,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "deepseek-reasoner",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+	}
+	record(makeCustomClientLabRoute("codex", deepseekChatSpec))
+	record(makeCustomClientLabRoute("claude_bare", deepseekChatSpec))
+	record(makeCustomClientLabRoute("codex", findLabProviderKind("deepseek_anthropic")))
+
+	vertexFlash := vertexGeminiFlashLabSpec()
+	openCodeGem := openCodeGeminiLabSpec()
+	record(makeCustomClientLabRoute("codex", vertexFlash))
+	record(makeCustomClientLabRoute("claude_bare", vertexFlash))
+	record(makeCustomClientLabRoute("pi_chat", openCodeGem))
+	record(makeCustomClientLabRoute("pi_responses", openCodeGem))
+	record(makeCustomClientLabRoute("pi_messages", openCodeGem))
+
+	for _, r := range stage7RemainingClientLabRoutes() {
+		record(r)
+	}
+	return keys
+}
+
+// configured reports whether both baseURL and apiKey are non-empty on e.
+func (e liveProviderEndpoint) configured() bool {
+	return e.baseURL != "" && e.apiKey != ""
+}
+
+// canRunReasoningTool reports whether p's Turn 1 live endpoint has credentials configured.
+func (p liveCanaryPairSpec) canRunReasoningTool() bool {
+	return p.turn1Endpoint.configured()
+}
+
+// canRunSwitchProvider reports whether both Turn 1 and Turn 2 native live
+// endpoints have credentials configured on p.
+func (p liveCanaryPairSpec) canRunSwitchProvider() bool {
+	return p.turn1Endpoint.configured() && p.turn2Endpoint.configured()
+}
+
+// parseLiveCanaryConfigFromEnv reads trimmed live-canary base URLs, API keys,
+// and optional model overrides through getenv without touching host files.
+// Callers supply os.Getenv only inside verified disposable-container live runs
+// and pass synthetic lookup closures during unit tests.
+func parseLiveCanaryConfigFromEnv(getenv func(string) string) liveCanaryConfig {
+	read := func(prefix string) liveProviderEndpoint {
+		return liveProviderEndpoint{
+			baseURL: strings.TrimSpace(getenv("TOKENROUTER_CLIENTLAB_LIVE_" + prefix + "_BASE_URL")),
+			apiKey:  strings.TrimSpace(getenv("TOKENROUTER_CLIENTLAB_LIVE_" + prefix + "_API_KEY")),
+			model:   strings.TrimSpace(getenv("TOKENROUTER_CLIENTLAB_LIVE_" + prefix + "_MODEL")),
+		}
+	}
+	return liveCanaryConfig{
+		openai:    read("OPENAI"),
+		anthropic: read("ANTHROPIC"),
+		gemini:    read("GEMINI"),
+		grok:      read("GROK"),
+		deepseek:  read("DEEPSEEK"),
+	}
+}
+
+// applyLiveEndpointModel returns a copy of base with upstreamModel overridden
+// whenever ep.model is non-empty. Empty ep.model values preserve base.upstreamModel unchanged.
+func applyLiveEndpointModel(base labProviderKindSpec, ep liveProviderEndpoint) labProviderKindSpec {
+	if ep.model != "" {
+		base.upstreamModel = ep.model
+	}
+	return base
+}
+
+// buildStage7LiveCanaryGroups constructs all five Section 6.8 Step 4 live
+// canary groups, binding each converted or dialect-lowered Turn 1 route to its
+// native Turn 2 continuation target.
+func buildStage7LiveCanaryGroups(cfg liveCanaryConfig) []liveCanaryGroupSpec {
+	codexProf := findClientLabProfile("codex")
+	claudeProf := findClientLabProfile("claude_default")
+
+	openAISpec := applyLiveEndpointModel(findLabProviderKind("openai"), cfg.openai)
+	anthropicSpec := applyLiveEndpointModel(findLabProviderKind("anthropic"), cfg.anthropic)
+	geminiSpec := applyLiveEndpointModel(findLabProviderKind("gemini"), cfg.gemini)
+	grokAPIKeySpec := applyLiveEndpointModel(grokLabProviderSpecs()[1], cfg.grok)
+	deepseekChatSpec := applyLiveEndpointModel(labProviderKindSpec{
+		kind:             "deepseek_chat",
+		platform:         capability.PlatformDeepseek,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "deepseek-reasoner",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"deepseek-thinking"},
+		},
+		failoverStatus: 529,
+	}, cfg.deepseek)
+
+	return []liveCanaryGroupSpec{
+		{
+			groupSlug:   "group1_codex_to_anthropic",
+			description: "Codex to Anthropic Messages (anthropic carrier) and Turn 2 native OpenAI Responses",
+			pairs: []liveCanaryPairSpec{{
+				slug:          "codex_to_anthropic",
+				profile:       codexProf,
+				turn1Provider: anthropicSpec,
+				turn1Endpoint: cfg.anthropic,
+				turn2Native:   openAISpec,
+				turn2Endpoint: cfg.openai,
+				carrierScheme: ir.SchemeAnthropic,
+			}},
+		},
+		{
+			groupSlug:   "group2_claude_to_openai",
+			description: "Claude Code to OpenAI Responses (openai carrier) and Turn 2 native Anthropic Messages",
+			pairs: []liveCanaryPairSpec{{
+				slug:          "claude_to_openai",
+				profile:       claudeProf,
+				turn1Provider: openAISpec,
+				turn1Endpoint: cfg.openai,
+				turn2Native:   anthropicSpec,
+				turn2Endpoint: cfg.anthropic,
+				carrierScheme: ir.SchemeOpenAI,
+			}},
+		},
+		{
+			groupSlug:   "group3_claude_and_codex_to_gemini",
+			description: "Claude Code and Codex to Gemini GenerateContent (gemini carrier + CallMemory) and Turn 2 native paths",
+			pairs: []liveCanaryPairSpec{
+				{
+					slug:          "claude_to_gemini",
+					profile:       claudeProf,
+					turn1Provider: geminiSpec,
+					turn1Endpoint: cfg.gemini,
+					turn2Native:   anthropicSpec,
+					turn2Endpoint: cfg.anthropic,
+					carrierScheme: ir.SchemeGemini,
+				},
+				{
+					slug:          "codex_to_gemini",
+					profile:       codexProf,
+					turn1Provider: geminiSpec,
+					turn1Endpoint: cfg.gemini,
+					turn2Native:   openAISpec,
+					turn2Endpoint: cfg.openai,
+					carrierScheme: ir.SchemeGemini,
+				},
+			},
+		},
+		{
+			groupSlug:   "group4_claude_and_codex_to_grok",
+			description: "Claude Code to Grok and Codex via dialect tool lowering to Grok (xai carrier) and Turn 2 native paths",
+			pairs: []liveCanaryPairSpec{
+				{
+					slug:          "claude_to_grok",
+					profile:       claudeProf,
+					turn1Provider: grokAPIKeySpec,
+					turn1Endpoint: cfg.grok,
+					turn2Native:   anthropicSpec,
+					turn2Endpoint: cfg.anthropic,
+					carrierScheme: ir.SchemeXAI,
+				},
+				{
+					slug:          "codex_dialect_lowered_to_grok",
+					profile:       codexProf,
+					turn1Provider: grokAPIKeySpec,
+					turn1Endpoint: cfg.grok,
+					turn2Native:   openAISpec,
+					turn2Endpoint: cfg.openai,
+					carrierScheme: ir.SchemeXAI,
+				},
+			},
+		},
+		{
+			groupSlug:   "group5_codex_to_deepseek_chat",
+			description: "Codex to DeepSeek Chat Completions (plain carrier with reasoning_content) and Turn 2 native OpenAI Responses",
+			pairs: []liveCanaryPairSpec{{
+				slug:          "codex_to_deepseek_chat",
+				profile:       codexProf,
+				turn1Provider: deepseekChatSpec,
+				turn1Endpoint: cfg.deepseek,
+				turn2Native:   openAISpec,
+				turn2Endpoint: cfg.openai,
+				carrierScheme: ir.SchemePlain,
+			}},
 		},
 	}
+}
+
+// buildLiveCanaryProviderSpec constructs a labProvider record pointing at
+// proxyURL and carrying apiKey alongside any multi-slot protocol credentials.
+// Nil credential maps are allocated before storing api_key so live auth never panics.
+func buildLiveCanaryProviderSpec(id int64, proxyURL string, provSpec labProviderKindSpec, apiKey string) labProvider {
+	spec := makeLabProviderSpec(id, 0, proxyURL, provSpec)
+	if spec.Credentials == nil {
+		spec.Credentials = make(map[string]any)
+	}
+	spec.Credentials["api_key"] = apiKey
+	return spec
+}
+
+// runStage7LiveCanaries executes Section 6.8 Step 4's five live canary groups
+// via mockupstream's ModeProxyRecord with UseIRConversion enabled inside the
+// disposable container. Each configured pair runs lab_reasoning_tool and, when
+// its native Turn 2 endpoint is also configured, lab_switch_provider landing
+// Turn 2 on the client's native path; invoking live mode with zero configured
+// provider credentials fails t immediately.
+func runStage7LiveCanaries(t *testing.T, labRoot string) {
+	t.Helper()
+	cfg := parseLiveCanaryConfigFromEnv(os.Getenv)
+	groups := buildStage7LiveCanaryGroups(cfg)
 
 	incomingDir := strings.TrimSpace(os.Getenv(clientLabIncomingEnv))
 	if incomingDir == "" {
@@ -1623,81 +2355,219 @@ func runClientLabLiveCanaries(t *testing.T, labRoot string) {
 	}
 
 	ranAny := false
-	for _, route := range buildClientLabRoutes() {
-		target := liveTargets[route.provider.kind]
-		if target.baseURL == "" || target.apiKey == "" {
+	for _, grp := range groups {
+		var runnablePairs []liveCanaryPairSpec
+		for _, p := range grp.pairs {
+			if p.canRunReasoningTool() {
+				runnablePairs = append(runnablePairs, p)
+			}
+		}
+		if len(runnablePairs) == 0 {
 			continue
 		}
 		ranAny = true
-		provSpec := route.provider
-		if target.model != "" {
-			provSpec.upstreamModel = target.model
-		}
-
-		for _, scenario := range clientLabScenarios {
-			cellName := "live/" + route.slug + "/" + scenario
-			t.Run(cellName, func(t *testing.T) {
-				token := generateClientLabMarker(t, clientLabModeScripted, route.slug, scenario)
-				proxyH := mockupstream.NewWithConfig(mockupstream.Config{
-					Mode:      mockupstream.ModeProxyRecord,
-					TargetURL: target.baseURL,
-					Capture: mockupstream.CaptureOptions{
-						Dir:            incomingDir,
-						FilePrefix:     "live_" + route.slug + "_" + scenario,
-						RecordRequests: false,
-						RecordStreams:  true,
-						Meta: testkit.CorpusMeta{
-							Protocol:   provSpec.upstreamProtocol,
-							Provider:   provSpec.kind,
-							Model:      provSpec.upstreamModel,
-							CapturedAt: time.Now().UTC().Format("2006-01-02"),
-							Stream:     true,
-							Scenario:   scenario,
-						},
-					},
+		t.Run(grp.groupSlug, func(t *testing.T) {
+			for _, pair := range runnablePairs {
+				t.Run(pair.slug+"/"+clientLabScenarioReasoningTool, func(t *testing.T) {
+					runLiveReasoningToolCanary(t, labRoot, incomingDir, pair)
 				})
-				upSrv := httptest.NewServer(proxyH)
-				defer upSrv.Close()
-
-				spec := makeLabProviderSpec(101, 0, upSrv.URL, provSpec)
-				spec.Credentials = map[string]any{"api_key": target.apiKey}
-				lab := newProtocolLabRouter(t, labOptions{
-					Providers:     []labProvider{spec},
-					StallTimeout:  120 * time.Second,
-					HeaderTimeout: 120 * time.Second,
-				})
-				gwRec := &clientLabGatewayRecorder{next: lab}
-				gwSrv := httptest.NewServer(gwRec)
-				defer gwSrv.Close()
-
-				prompt := fmt.Sprintf("Reply with the exact string %s and nothing else.", token)
-				if scenario == clientLabScenarioTool {
-					prompt = fmt.Sprintf("Use your shell tool to write the exact string %s into result.txt in the current working directory, then reply confirming completion.", token)
+				if pair.canRunSwitchProvider() {
+					t.Run(pair.slug+"/"+clientLabScenarioSwitchProvider, func(t *testing.T) {
+						runLiveSwitchProviderCanary(t, labRoot, incomingDir, pair)
+					})
 				}
-				inv := prepareClientLabInvocation(t, labRoot, route.profile, gwSrv.URL, prompt, false)
-				res := runClientLabSubprocess(t.Context(), inv, clientLabLiveTimeout)
+			}
+		})
+	}
+	require.True(t, ranAny, "live mode requires at least one TOKENROUTER_CLIENTLAB_LIVE_<PROVIDER>_BASE_URL and *_API_KEY pair")
+}
 
-				gw5xx, gen200, _ := gwRec.summary()
-				require.Zero(t, gw5xx, "gateway returned 5xx during live canary")
-				require.NoError(t, res.runErr, "stderr: %s", res.stderr)
-				require.Zero(t, res.exitCode, "stderr: %s", res.stderr)
-				require.True(t, res.completed, "stdout: %s", res.stdout)
-				require.Empty(t, res.errorMessages, "client reported errors: %v", res.errorMessages)
-				require.Greater(t, gen200, 0)
-				require.Equal(t, gen200, len(lab.UsageLogs()))
-				if scenario == clientLabScenarioTool {
-					gotFile, readErr := os.ReadFile(filepath.Join(inv.workDir, "result.txt"))
-					require.NoError(t, readErr)
-					require.Contains(t, string(gotFile), token)
-				} else {
-					require.Contains(t, res.finalText, token)
+// runLiveReasoningToolCanary runs Section 6.8 Step 4's lab_reasoning_tool live
+// canary for pair with UseIRConversion enabled through ModeProxyRecord. It
+// asserts clean two-turn shell tool completion, Turn 2 tool-result replay, zero
+// leaked trc1: carriers on outbound requests, and exact UsageLog settlement parity.
+func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair liveCanaryPairSpec) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeLive, pair.slug, clientLabScenarioReasoningTool)
+	doneToken := "LIVE_RSN_DONE_" + token
+
+	proxyH := mockupstream.NewWithConfig(mockupstream.Config{
+		Mode:      mockupstream.ModeProxyRecord,
+		TargetURL: pair.turn1Endpoint.baseURL,
+		Capture: mockupstream.CaptureOptions{
+			Dir:            incomingDir,
+			FilePrefix:     "live_" + pair.slug + "_" + clientLabScenarioReasoningTool,
+			RecordRequests: false,
+			RecordStreams:  true,
+			Meta: testkit.CorpusMeta{
+				Protocol:   pair.turn1Provider.upstreamProtocol,
+				Provider:   pair.turn1Provider.kind,
+				Model:      pair.turn1Provider.upstreamModel,
+				CapturedAt: time.Now().UTC().Format("2006-01-02"),
+				Stream:     true,
+				Scenario:   clientLabScenarioReasoningTool,
+			},
+		},
+	})
+	upSrv := httptest.NewServer(proxyH)
+	defer upSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{
+			buildLiveCanaryProviderSpec(101, upSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey),
+		},
+		StallTimeout:    120 * time.Second,
+		HeaderTimeout:   120 * time.Second,
+		UseIRConversion: true,
+	})
+	gwRec := &clientLabGatewayRecorder{next: lab}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	prompt := fmt.Sprintf(
+		"Think carefully, use your shell tool to write the exact string %s into result.txt in the current working directory, and then reply including the exact string %s.",
+		token,
+		doneToken,
+	)
+	inv := prepareClientLabInvocation(t, labRoot, pair.profile, gwSrv.URL, prompt, true)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabLiveTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Zero(t, gw5xx, "gateway returned 5xx during live reasoning_tool canary on %s", pair.slug)
+	require.NoError(t, res.runErr, "stderr: %s", res.stderr)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client reported errors on %s: %v", pair.slug, res.errorMessages)
+	require.GreaterOrEqual(t, res.toolExecutions, 1)
+	require.Contains(t, res.finalText, doneToken)
+
+	gotFile, err := os.ReadFile(filepath.Join(inv.workDir, "result.txt"))
+	require.NoError(t, err)
+	require.Contains(t, string(gotFile), token)
+
+	for _, rec := range proxyH.Requests() {
+		require.False(t, hasUnstrippedCarrierInTokenPaths(pair.turn1Provider.upstreamProtocol, rec.Body),
+			"unstripped trc1: carrier leaked upstream on %s", pair.slug)
+	}
+	require.True(t, hasTurn2ToolResultRequest(proxyH.Requests()), "Turn 2 tool result request not observed on %s", pair.slug)
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// runLiveSwitchProviderCanary runs Section 6.8 Step 4's lab_switch_provider
+// live canary for pair with UseIRConversion enabled. Turn 1 executes on
+// pair.turn1Provider and Turn 2 dynamically switches the active provider to
+// pair.turn2Native as soon as the client sends its tool result, verifying that
+// PrepareNativeReplay strips foreign trc1: carriers cleanly on the native path.
+func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair liveCanaryPairSpec) {
+	t.Helper()
+	token := generateClientLabMarker(t, clientLabModeLive, pair.slug, clientLabScenarioSwitchProvider)
+	doneToken := "LIVE_SW_DONE_" + token
+
+	firstProxy := mockupstream.NewWithConfig(mockupstream.Config{
+		Mode:      mockupstream.ModeProxyRecord,
+		TargetURL: pair.turn1Endpoint.baseURL,
+		Capture: mockupstream.CaptureOptions{
+			Dir:            incomingDir,
+			FilePrefix:     "live_" + pair.slug + "_switch_turn1",
+			RecordRequests: false,
+			RecordStreams:  true,
+			Meta: testkit.CorpusMeta{
+				Protocol:   pair.turn1Provider.upstreamProtocol,
+				Provider:   pair.turn1Provider.kind,
+				Model:      pair.turn1Provider.upstreamModel,
+				CapturedAt: time.Now().UTC().Format("2006-01-02"),
+				Stream:     true,
+				Scenario:   clientLabScenarioSwitchProvider,
+			},
+		},
+	})
+	secondProxy := mockupstream.NewWithConfig(mockupstream.Config{
+		Mode:      mockupstream.ModeProxyRecord,
+		TargetURL: pair.turn2Endpoint.baseURL,
+		Capture: mockupstream.CaptureOptions{
+			Dir:            incomingDir,
+			FilePrefix:     "live_" + pair.slug + "_switch_turn2_native",
+			RecordRequests: false,
+			RecordStreams:  true,
+			Meta: testkit.CorpusMeta{
+				Protocol:   pair.turn2Native.upstreamProtocol,
+				Provider:   pair.turn2Native.kind,
+				Model:      pair.turn2Native.upstreamModel,
+				CapturedAt: time.Now().UTC().Format("2006-01-02"),
+				Stream:     true,
+				Scenario:   clientLabScenarioSwitchProvider,
+			},
+		},
+	})
+	firstSrv := httptest.NewServer(firstProxy)
+	defer firstSrv.Close()
+	secondSrv := httptest.NewServer(secondProxy)
+	defer secondSrv.Close()
+
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{
+			buildLiveCanaryProviderSpec(101, firstSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey),
+		},
+		StallTimeout:    120 * time.Second,
+		HeaderTimeout:   120 * time.Second,
+		UseIRConversion: true,
+	})
+
+	var switched sync.Once
+	switcher := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.Body != nil {
+			if _, isGen := mockupstream.IdentifyEndpoint(r.URL.Path, r.URL.RawQuery); isGen {
+				rawBody, _ := io.ReadAll(r.Body)
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(bytes.NewReader(rawBody))
+				if clientRequestCarriesToolResult(pair.profile.clientProtocol, rawBody) {
+					// Switch the group's active provider to the native target once
+					// before forwarding Turn 2 so PrepareNativeReplay strips Turn 1's carrier.
+					switched.Do(func() {
+						lab.SetProviders(t, []labProvider{
+							buildLiveCanaryProviderSpec(202, secondSrv.URL, pair.turn2Native, pair.turn2Endpoint.apiKey),
+						})
+					})
 				}
-			})
+			}
 		}
+		lab.ServeHTTP(w, r)
+	})
+
+	gwRec := &clientLabGatewayRecorder{next: switcher}
+	gwSrv := httptest.NewServer(gwRec)
+	defer gwSrv.Close()
+
+	prompt := fmt.Sprintf(
+		"Think carefully, use your shell tool to write the exact string %s into result.txt in the current working directory, and then reply including the exact string %s.",
+		token,
+		doneToken,
+	)
+	inv := prepareClientLabInvocation(t, labRoot, pair.profile, gwSrv.URL, prompt, true)
+	res := runClientLabSubprocess(t.Context(), inv, clientLabLiveTimeout)
+
+	gw5xx, gen200, _ := gwRec.summary()
+	require.Zero(t, gw5xx, "gateway returned 5xx during live switch_provider canary on %s", pair.slug)
+	require.NoError(t, res.runErr, "stderr: %s", res.stderr)
+	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
+	require.True(t, res.completed, "stdout: %s", res.stdout)
+	require.Empty(t, res.errorMessages, "client reported errors on %s: %v", pair.slug, res.errorMessages)
+	require.NotEmpty(t, firstProxy.Requests(), "Turn 1 provider was not contacted on %s", pair.slug)
+	require.True(t, hasTurn2ToolResultRequest(secondProxy.Requests()), "Turn 2 did not land on native provider for %s", pair.slug)
+	for _, rec := range secondProxy.Requests() {
+		require.False(t, hasUnstrippedCarrierInTokenPaths(pair.turn2Native.upstreamProtocol, rec.Body),
+			"unstripped trc1: carrier leaked on native Turn 2 (%s)", pair.slug)
+		require.False(t, hasLeakedForeignReplayToken(pair.turn2Native, rec.Body),
+			"foreign replay token leaked on native Turn 2 (%s)", pair.slug)
 	}
-	if !ranAny {
-		t.Skip("no TOKENROUTER_CLIENTLAB_LIVE_*_BASE_URL and *_API_KEY credentials configured for live mode")
-	}
+
+	gotFile, err := os.ReadFile(filepath.Join(inv.workDir, "result.txt"))
+	require.NoError(t, err)
+	require.Contains(t, string(gotFile), token)
+	require.Contains(t, res.finalText, doneToken)
+	require.GreaterOrEqual(t, gen200, 2)
+	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
 
 // generateClientLabMarker returns a deterministic marker string in record mode

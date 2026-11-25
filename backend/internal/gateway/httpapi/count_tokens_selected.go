@@ -31,6 +31,8 @@ import (
 // a local estimate or an unsupported response, so a handled nil error does not
 // imply that a network count exchange occurred for every platform.
 //
+// Grok estimates Anthropic input locally via tokenestimate.AnthropicIR when
+// UseIRConversion is enabled (or tokenestimate.Anthropic otherwise), while
 // Gemini preparation converts the Messages body (via protocol/convert with
 // ReplayScheme and PlaceholderToken cleared when UseIRConversion is enabled, or
 // via the legacy bridge otherwise), resolves its upstream model, and wraps the
@@ -75,7 +77,15 @@ func ForwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gat
 	case platform == "grok":
 		// This provider path supplies a local Messages estimate. Return the same
 		// client count shape while leaving network execution and generation resources out of this branch.
-		count, err := tokenestimate.Anthropic(parsed.Body.Bytes())
+		var (
+			count int
+			err   error
+		)
+		if shouldUseGrokCountIRConversion(c, auxiliary) {
+			count, err = tokenestimate.AnthropicIR(parsed.Body.Bytes())
+		} else {
+			count, err = tokenestimate.Anthropic(parsed.Body.Bytes())
+		}
 		if err != nil {
 			WriteAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 			return err
@@ -134,6 +144,24 @@ func forwardGeminiMessagesCount(ctx context.Context, c *gin.Context, target *gat
 	output := &messagesCountGoogleOutput{GoogleBoundary: NewGoogleBoundary(c, executor.Runtime.Options, false), context: c, fallback: gemininative.EstimateGeminiCountTokens(body)}
 	_, err = executor.Runtime.ForwardNative(ctx, output, target, parsed.Model, "countTokens", false, request)
 	return err
+}
+
+// shouldUseGrokCountIRConversion reports whether Grok local count_tokens
+// estimation uses tokenestimate.AnthropicIR. When CountTokensHandler populated
+// its Gin context switch, that flag governs selection (additionally requiring
+// auxiliary.useIRConversion when auxiliary is non-nil); direct unit calls
+// without CountTokensHandler inspect auxiliary alone.
+func shouldUseGrokCountIRConversion(c *gin.Context, auxiliary *OpenAIAuxiliary) bool {
+	if auxiliary != nil && !auxiliary.useIRConversion() {
+		return false
+	}
+	if c != nil {
+		if val, exists := c.Get(countTokensUseIRContextKey); exists {
+			enabled, _ := val.(bool)
+			return enabled
+		}
+	}
+	return auxiliary != nil && auxiliary.useIRConversion()
 }
 
 // shouldUseGeminiCountIRConversion reports whether Gemini count_tokens

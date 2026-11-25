@@ -4345,9 +4345,10 @@ func (t *protocolLabTransport) Do(req *http.Request, proxy string, id int64, _ i
 }
 
 // localEndpointOverride returns a non-empty base_url credential for Bedrock,
-// Vertex service_account, Qoder cosy, or Anthropic, Gemini, and Antigravity
-// OAuth providers whose request builders otherwise target fixed cloud hostnames.
-// Providers without a configured base_url or outside those auth types return an empty string.
+// Vertex service_account, Qoder cosy, or OpenAI, Anthropic, Gemini, and
+// Antigravity OAuth providers whose request builders otherwise target fixed
+// cloud hostnames. Providers without a configured base_url or outside those
+// auth types return an empty string.
 func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 	t.providers.mu.RLock()
 	defer t.providers.mu.RUnlock()
@@ -4359,6 +4360,7 @@ func (t *protocolLabTransport) localEndpointOverride(id int64) string {
 		if rec.Type == capability.ProviderTypeBedrock ||
 			rec.Type == capability.ProviderTypeServiceAccount ||
 			(rec.Platform == capability.PlatformQoder && rec.Type == capability.ProviderTypeCosy) ||
+			(rec.Platform == capability.PlatformOpenAI && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformGemini && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformAntigravity && rec.Type == capability.ProviderTypeOAuth) ||
 			(rec.Platform == capability.PlatformAnthropic && (rec.Type == capability.ProviderTypeOAuth || rec.Type == capability.ProviderTypeSetupToken)) {
