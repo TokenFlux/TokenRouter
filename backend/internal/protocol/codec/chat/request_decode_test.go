@@ -242,6 +242,34 @@ func FuzzRequestDecode(f *testing.F) {
 	})
 }
 
+// TestDecodeRequestCompatibleThinkingPreservesSameOriginRoundTrip checks that
+// compatible vendor thinking switches and budgets populate ir.ReasoningConfig
+// for cross-protocol encoders while preserving raw thinking JSON on Chat round-trips.
+func TestDecodeRequestCompatibleThinkingPreservesSameOriginRoundTrip(t *testing.T) {
+	body := []byte(`{"model":"qwen4-max","thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hello"}]}`)
+	req, err := DecodeRequest(body)
+	if err != nil {
+		t.Fatalf("DecodeRequest failed: %v", err)
+	}
+	if req.Reasoning == nil || req.Reasoning.Mode != "disabled" {
+		t.Fatalf("Reasoning = %+v, want Mode=disabled", req.Reasoning)
+	}
+	enc, losses, err := EncodeRequest(req, ir.Dialect{})
+	if err != nil {
+		t.Fatalf("EncodeRequest failed: %v", err)
+	}
+	if len(losses) != 0 {
+		t.Fatalf("unexpected losses: %v", losses)
+	}
+	roundTripped, err := DecodeRequest(enc)
+	if err != nil {
+		t.Fatalf("DecodeRequest(enc) failed: %v", err)
+	}
+	if !reflect.DeepEqual(req, roundTripped) {
+		t.Fatalf("round-trip mismatch:\n got: %+v\nwant: %+v", roundTripped, req)
+	}
+}
+
 // bytesEqual compares two byte slices without allocating diagnostic diffs on the hot fuzz path.
 func bytesEqual(a, b []byte) bool {
 	if len(a) != len(b) {

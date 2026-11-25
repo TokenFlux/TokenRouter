@@ -73,6 +73,7 @@ type wireInboundRequest struct {
 	Stop                jsontext.Value            `json:"stop,omitzero"`                  // string or array stop sequences
 	ReasoningEffort     string                    `json:"reasoning_effort,omitzero"`      // top-level reasoning effort label
 	Reasoning           *wireReasoning            `json:"reasoning,omitzero"`             // nested reasoning effort configuration
+	Thinking            jsontext.Value            `json:"thinking,omitzero"`              // compatible vendor thinking mode/budget object
 	ResponseFormat      *wireResponseFormat       `json:"response_format,omitzero"`       // structured output format object
 	Stream              bool                      `json:"stream,omitzero"`                // SSE streaming delivery toggle
 	StreamOptions       jsontext.Value            `json:"stream_options,omitzero"`        // raw stream_options object value
@@ -128,6 +129,14 @@ type wireMetadata struct {
 // wireReasoning represents the compatible nested reasoning effort object on Chat requests.
 type wireReasoning struct {
 	Effort string `json:"effort,omitzero"` // nested reasoning effort label
+}
+
+// wireCompatThinking decodes optional vendor thinking controls supplied on
+// compatible Chat Completions endpoints while keeping raw bytes in Extra.
+type wireCompatThinking struct {
+	Type         string                    `json:"type,omitzero"`          // "", enabled, adaptive, disabled, none, or off
+	BudgetTokens *int64                    `json:"budget_tokens,omitzero"` // optional thinking token budget
+	Unknown      map[string]jsontext.Value `json:",embed"`                 // additional vendor thinking members
 }
 
 // wireResponseFormat represents structured output mode and JSON Schema settings inside Chat response_format.

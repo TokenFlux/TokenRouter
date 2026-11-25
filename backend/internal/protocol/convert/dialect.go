@@ -139,6 +139,17 @@ func resolveEffectiveDialect(route Route) Dialect {
 			out.SchemaDialect = SchemaGemini
 		}
 
+	case protocol.ProtocolQoderChat:
+		if out.Tools == 0 {
+			out.Tools = ToolSupportFunction
+		}
+		if out.ToolNameMaxBytes <= 0 {
+			out.ToolNameMaxBytes = defaultOpenAIToolNameMaxBytes
+		}
+		if out.ReasoningHistory == "" {
+			out.ReasoningHistory = HistoryNone
+		}
+
 	default:
 		if out.Tools == 0 {
 			out.Tools = ToolSupportFunction

@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/chat"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/messages"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/qoderchat"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/responses"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -19,9 +20,9 @@ import (
 // concrete StreamDecoder and StreamEncoder structs without circular imports.
 
 var (
-	// clientCodecs and upstreamCodecs register the active text and Gemini
-	// protocol codecs explicitly so Exchange and mockupstream resolve codecs
-	// without package init side effects.
+	// clientCodecs and upstreamCodecs register the active text, Gemini, and
+	// upstream-only Qoder protocol codecs explicitly so Exchange and mockupstream
+	// resolve codecs without package init side effects.
 	clientCodecs = map[protocol.ProtocolID]clientCodec{
 		protocol.ProtocolAnthropicMessages:     messagesCodecAdapter{},
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
@@ -33,6 +34,7 @@ var (
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
 		protocol.ProtocolOpenAIChatCompletions: chatCodecAdapter{},
 		protocol.ProtocolGeminiGenerateContent: generatecontentCodecAdapter{},
+		protocol.ProtocolQoderChat:             qoderchatCodecAdapter{},
 	}
 )
 
@@ -108,6 +110,11 @@ type chatCodecAdapter struct {
 // generatecontentCodecAdapter bridges generatecontent.Codec concrete stream types to convert interfaces.
 type generatecontentCodecAdapter struct {
 	generatecontent.Codec // embedded stateless Google Gemini GenerateContent codec
+}
+
+// qoderchatCodecAdapter bridges qoderchat.Codec concrete stream types to convert's upstreamCodec interface.
+type qoderchatCodecAdapter struct {
+	qoderchat.Codec // embedded stateless Qoder chat upstream codec
 }
 
 // lateToolSignature records a late thoughtSignature revision delivered on an
@@ -189,6 +196,13 @@ func (generatecontentCodecAdapter) NewStreamDecoder() StreamDecoder {
 // must construct a separate encoder for each downstream client SSE stream.
 func (generatecontentCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
 	return generatecontent.NewStreamEncoder(view)
+}
+
+// NewStreamDecoder allocates a fresh Qoder chat upstream StreamDecoder wrapped
+// as convert.StreamDecoder. Callers must construct an independent decoder for
+// each upstream Qoder SSE stream attempt.
+func (qoderchatCodecAdapter) NewStreamDecoder() StreamDecoder {
+	return qoderchat.NewStreamDecoder()
 }
 
 // drainLateToolSignatures drains pending late tool-call thoughtSignature

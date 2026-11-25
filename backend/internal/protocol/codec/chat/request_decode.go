@@ -90,6 +90,11 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if keepMetadataRaw {
 		topUnknown = insertRawMember(topUnknown, "metadata", raw.Metadata)
 	}
+	if len(bytes.TrimSpace(raw.Thinking)) > 0 {
+		// Retain the raw compatible thinking member inside Extra so same-origin Chat
+		// round-trips preserve vendor extensions while cross-protocol encoders read Reasoning.
+		topUnknown = insertRawMember(topUnknown, "thinking", raw.Thinking)
+	}
 
 	req := &ir.Request{
 		Model:             raw.Model,
@@ -137,7 +142,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 	req.Stop = stop
 
-	req.Reasoning = decodeReasoningConfig(raw.Reasoning, raw.ReasoningEffort)
+	req.Reasoning = decodeReasoningConfig(raw.Reasoning, raw.ReasoningEffort, raw.Thinking)
 
 	outFmt, err := decodeResponseFormat(raw.ResponseFormat)
 	if err != nil {
@@ -240,10 +245,11 @@ func decodeStopSequences(raw jsontext.Value) ([]string, error) {
 	return list, nil
 }
 
-// decodeReasoningConfig extracts Chat reasoning effort into ir.ReasoningConfig.
-// Non-empty nested reasoning.effort takes precedence over top-level
-// reasoning_effort, and blank effort values return nil.
-func decodeReasoningConfig(nested *wireReasoning, topEffort string) *ir.ReasoningConfig {
+// decodeReasoningConfig extracts Chat reasoning effort and optional compatible
+// thinking switches or token budgets into ir.ReasoningConfig. Non-empty nested
+// reasoning.effort takes precedence over top-level reasoning_effort, and
+// requests with neither effort nor recognized thinking controls return nil.
+func decodeReasoningConfig(nested *wireReasoning, topEffort string, rawThinking jsontext.Value) *ir.ReasoningConfig {
 	var effort string
 	// Compatible Chat clients send either top-level reasoning_effort or a nested
 	// reasoning object; nested effort wins when both appear on the same request.
@@ -253,13 +259,41 @@ func decodeReasoningConfig(nested *wireReasoning, topEffort string) *ir.Reasonin
 	if effort == "" {
 		effort = strings.TrimSpace(topEffort)
 	}
-	if effort == "" {
+	if effort != "" {
+		if normalized := protocol.NormalizeReasoningEffort(effort); normalized != "" {
+			effort = normalized
+		}
+	}
+
+	var mode string
+	var budget *int64
+	trimmedThinking := bytes.TrimSpace(rawThinking)
+	if len(trimmedThinking) > 0 && trimmedThinking[0] == '{' {
+		var compat wireCompatThinking
+		if err := unmarshalJSONObject(trimmedThinking, &compat); err == nil {
+			switch strings.ToLower(strings.TrimSpace(compat.Type)) {
+			case "disabled", "none", "off":
+				mode = "disabled"
+			case "enabled":
+				mode = "enabled"
+			case "adaptive":
+				mode = "adaptive"
+			}
+			if compat.BudgetTokens != nil && *compat.BudgetTokens >= 0 {
+				b := *compat.BudgetTokens
+				budget = &b
+			}
+		}
+	}
+
+	if effort == "" && mode == "" && budget == nil {
 		return nil
 	}
-	if normalized := protocol.NormalizeReasoningEffort(effort); normalized != "" {
-		effort = normalized
+	return &ir.ReasoningConfig{
+		Mode:         mode,
+		Effort:       effort,
+		BudgetTokens: budget,
 	}
-	return &ir.ReasoningConfig{Effort: effort}
 }
 
 // decodeResponseFormat maps Chat response_format into an ir.OutputFormat value.

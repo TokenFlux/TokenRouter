@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/qoderchat"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
@@ -1409,6 +1411,260 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 					sDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(decodedStreamResp), streamLosses)
 					require.NoError(t, err)
 					require.Empty(t, sDiffs, testkit.FormatJSONDiff(sDiffs))
+				})
+			}
+		})
+	}
+}
+
+// TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer verifies
+// upstream-only ProtocolQoderChat registration, client-direction rejection,
+// AllowBillingHeader preservation, errors.As(*qoder.RequestError) unwrapping,
+// Cursor input-shaped Chat ingress, and end-to-end Stream/Buffer conversion.
+func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T) {
+	require.True(t, HasUpstreamCodec(protocol.ProtocolQoderChat))
+	require.False(t, HasClientCodec(protocol.ProtocolQoderChat))
+
+	_, err := NewExchange([]byte(`{"model":"qwen3.8-max"}`), Options{
+		Route: Route{
+			Client:   protocol.ProtocolQoderChat,
+			Upstream: protocol.ProtocolOpenAIResponses,
+		},
+	})
+	require.ErrorContains(t, err, `unsupported client protocol "qoder_chat"`)
+
+	t.Run("AllowBillingHeader preserves or strips x-anthropic-billing-header", func(t *testing.T) {
+		msgBody := []byte(`{
+			"model":"claude-opus-4-6",
+			"max_tokens":512,
+			"system":[
+				{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.330; cch=a1b2F;"},
+				{"type":"text","text":"Be helpful."}
+			],
+			"metadata":{"user_id":"user_cc_1"},
+			"messages":[{"role":"user","content":"hello"}]
+		}`)
+
+		exKeep, err := NewExchange(msgBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolQoderChat,
+				Dialect:  Dialect{AllowBillingHeader: true},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upKeep, err := exKeep.UpstreamRequest()
+		require.NoError(t, err)
+		parsedKeep, err := qoder.DecodePayload(upKeep)
+		require.NoError(t, err)
+		require.Contains(t, parsedKeep.System, "x-anthropic-billing-header:")
+		require.Contains(t, parsedKeep.NormalizedSystem(), "cch=<cch>;")
+		require.Equal(t, "user_cc_1", parsedKeep.MetadataUserID)
+
+		exStrip, err := NewExchange(msgBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolQoderChat,
+				Dialect:  Dialect{AllowBillingHeader: false},
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upStrip, err := exStrip.UpstreamRequest()
+		require.NoError(t, err)
+		parsedStrip, err := qoder.DecodePayload(upStrip)
+		require.NoError(t, err)
+		require.NotContains(t, parsedStrip.System, "x-anthropic-billing-header:")
+		require.Equal(t, "Be helpful.", parsedStrip.System)
+		require.Contains(t, exStrip.Losses(), ir.Loss{
+			Kind:   ir.LossClientMarkerDropped,
+			Path:   "system[0]",
+			Detail: "x-anthropic-billing-header",
+		})
+	})
+
+	t.Run("stateful Responses and orphan tool_result unwrap as *qoder.RequestError", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			body     string
+			wantCode string
+		}{
+			{
+				name:     "store true",
+				body:     `{"model":"qwen3.8-max","store":true,"input":"hi"}`,
+				wantCode: qoder.CodeUnsupportedResponseState,
+			},
+			{
+				name:     "previous_response_id",
+				body:     `{"model":"qwen3.8-max","previous_response_id":"resp_1","input":"hi"}`,
+				wantCode: qoder.CodeUnsupportedResponseState,
+			},
+			{
+				name:     "conversation object",
+				body:     `{"model":"qwen3.8-max","conversation":{"id":"conv_1"},"input":"hi"}`,
+				wantCode: qoder.CodeUnsupportedResponseState,
+			},
+			{
+				name:     "item_reference",
+				body:     `{"model":"qwen3.8-max","input":[{"type":"item_reference","id":"msg_1"}]}`,
+				wantCode: qoder.CodeUnsupportedResponseState,
+			},
+			{
+				name:     "orphan function_call_output",
+				body:     `{"model":"qwen3.8-max","input":[{"type":"function_call_output","call_id":"call_missing","output":"done"}]}`,
+				wantCode: qoder.CodeMissingToolCall,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ex, err := NewExchange([]byte(tc.body), Options{
+					Route: Route{
+						Client:   protocol.ProtocolOpenAIResponses,
+						Upstream: protocol.ProtocolQoderChat,
+						Dialect:  Dialect{AllowBillingHeader: true},
+					},
+				})
+				require.NoError(t, err)
+				_, upErr := ex.UpstreamRequest()
+				require.Error(t, upErr)
+				var qErr *qoder.RequestError
+				require.True(t, errors.As(upErr, &qErr))
+				require.Equal(t, tc.wantCode, qErr.Code)
+			})
+		}
+	})
+
+	t.Run("Responses custom tool lowers to Qoder and restores across Stream and Buffer", func(t *testing.T) {
+		respClientBody := []byte(`{
+			"model":"qwen3.8-max",
+			"stream":true,
+			"session_id":"sess_codex",
+			"prompt_cache_key":"pck_codex",
+			"tools":[{"type":"custom","name":"apply_patch","description":"Patch file"}],
+			"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Patch file"}]}]
+		}`)
+
+		qoderFrames := []sse.Frame{
+			{Data: []byte(`{"body":"{\"choices\":[{\"delta\":{\"reasoning_content\":\"planning patch\"}}]}"}`)},
+			{Data: []byte(`{"body":"{\"choices\":[{\"delta\":{\"content\":\"<tool_call>{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"*** Begin Patch\\\"}}\"}</tool_call>\"}}]}"}`)},
+		}
+		qoderFrames[1] = sse.Frame{
+			Data: []byte(`{"body":"{\"choices\":[{\"delta\":{\"content\":\"<tool_call>{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"*** Begin Patch\\\"}}</tool_call>\"}}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":15,\"cacheable_tokens\":3}}}"}`),
+		}
+		qoderFrames = append(qoderFrames, sse.Frame{Data: []byte(`{"body":"[DONE]"}`)})
+
+		exStream, err := NewExchange(respClientBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolQoderChat,
+				Dialect:  Dialect{AllowBillingHeader: true},
+			},
+			ClientModel: "gpt-5-codex",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upReq, err := exStream.UpstreamRequest()
+		require.NoError(t, err)
+		parsedUp, err := qoder.DecodePayload(upReq)
+		require.NoError(t, err)
+		require.Equal(t, "sess_codex", parsedUp.SessionID)
+		require.Equal(t, "pck_codex", parsedUp.CacheKey)
+		require.Len(t, parsedUp.Tools, 1)
+		require.Equal(t, "apply_patch", parsedUp.Tools[0].Function.Name)
+
+		st := exStream.Stream()
+		var outFrames []sse.Frame
+		for _, f := range qoderFrames {
+			batch, wErr := st.Write(f)
+			require.NoError(t, wErr)
+			outFrames = append(outFrames, batch...)
+		}
+		tail, cErr := st.Close(nil)
+		require.NoError(t, cErr)
+		outFrames = append(outFrames, tail...)
+		rawClientSSE := formatSSEFrames(outFrames)
+		require.Empty(t, testkit.ValidateResponsesStream(outFrames, testkit.GrammarOptions{}))
+		require.Contains(t, string(rawClientSSE), `"type":"custom_tool_call"`)
+		require.Contains(t, string(rawClientSSE), `"*** Begin Patch"`)
+
+		summary := st.Summary()
+		require.True(t, summary.HasToolCall)
+		require.NotNil(t, summary.Usage)
+		require.Equal(t, int64(5), summary.Usage.Input)
+		require.Equal(t, int64(15), summary.Usage.CacheRead)
+		require.Equal(t, int64(0), summary.Usage.CacheWrite)
+		require.Equal(t, int64(7), summary.Usage.Output)
+
+		exBuf, err := NewExchange(respClientBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIResponses,
+				Upstream: protocol.ProtocolQoderChat,
+				Dialect:  Dialect{AllowBillingHeader: true},
+			},
+			ClientModel: "gpt-5-codex",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		buf := exBuf.Buffer()
+		for _, f := range qoderFrames {
+			require.NoError(t, buf.Write(f))
+		}
+		bufJSON, err := buf.Close(nil)
+		require.NoError(t, err)
+		require.Contains(t, string(bufJSON), `"type":"custom_tool_call"`)
+		require.Contains(t, string(bufJSON), `"input":"*** Begin Patch"`)
+	})
+}
+
+// TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus replays every wire
+// and recorded client corpus request from Anthropic Messages, OpenAI Responses,
+// and OpenAI Chat Completions through Exchange into ProtocolQoderChat, verifying
+// Law Q4 (VerifyEssence) and Law Q5 (byte determinism) across all fixtures.
+func TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus(t *testing.T) {
+	clientProtos := []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+	}
+	for _, clientProto := range clientProtos {
+		t.Run(string(clientProto), func(t *testing.T) {
+			fixtures := allProtocolRequestFixtures(t, clientProto)
+			for _, fx := range fixtures {
+				t.Run(fx.Path, func(t *testing.T) {
+					opts := Options{
+						Route: Route{
+							Client:   clientProto,
+							Upstream: protocol.ProtocolQoderChat,
+							Dialect: Dialect{
+								Name:               "qoder",
+								AllowBillingHeader: true,
+							},
+						},
+						Runtime: newDeterministicRuntime(),
+					}
+					ex1, err := NewExchange(fx.Data, opts)
+					require.NoError(t, err)
+					up1, err1 := ex1.UpstreamRequest()
+					if err1 != nil {
+						require.True(t, qoder.IsRequestError(err1), "unexpected non-RequestError: %v", err1)
+						return
+					}
+
+					ex2, err := NewExchange(fx.Data, opts)
+					require.NoError(t, err)
+					up2, err2 := ex2.UpstreamRequest()
+					require.NoError(t, err2)
+					require.Equal(t, up1, up2, "Law Q5 determinism violated for %s", fx.Path)
+
+					srcIR, err := DecodeRequest(clientProto, fx.Data)
+					require.NoError(t, err)
+					dstIR, err := qoderchat.DecodePayloadRequest(up1)
+					require.NoError(t, err)
+
+					diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+					require.NoError(t, err)
+					require.Empty(t, diffs, "Law Q4 essence mismatch on %s:\n%s", fx.Path, testkit.FormatJSONDiff(diffs))
 				})
 			}
 		})

@@ -19,7 +19,7 @@
 <a id="ir_model"></a>
 ## 中间表示与不变量
 
-`protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，独立于任何单一供应商的线格式。已落地的单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses` 和 `gemini_generate_content`。
+`protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，独立于任何单一供应商的线格式。已落地的单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses` 和 `gemini_generate_content`，另有仅实现上游侧请求编码与流解码的 `qoder_chat`。
 
 Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `tool_result` 块与 Gemini `user` 轮中的 `functionResponse` 部件拆分为独立的 `tool` 角色消息。
 

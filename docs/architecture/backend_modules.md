@@ -206,6 +206,7 @@ backend/
 │   │   │   ├── chat/                                    OpenAI Chat Completions 请求、响应与流编解码
 │   │   │   ├── generatecontent/                         Google Gemini GenerateContent 请求、响应与流编解码
 │   │   │   ├── messages/                                Anthropic Messages 请求、响应与流编解码
+│   │   │   ├── qoderchat/                               Qoder 上游请求编码与包裹式 SSE 流解码
 │   │   │   └── responses/                               OpenAI Responses 请求、响应与流编解码
 │   │   ├── convert/                                     跨协议转换引擎、连续性信封、工具降级与原生重放
 │   │   ├── gemini/                                      Gemini/Code Assist 报文、图片及签名处理
@@ -213,6 +214,7 @@ backend/
 │   │   ├── grok/                                        Grok token 估算的协议常量
 │   │   ├── ir/                                          协议转换的中间表示、流事件、丢失记录与语义摘要
 │   │   ├── openai/                                      Responses、Chat、媒体、WS、Codex 与用量报文
+│   │   ├── qoder/                                       Qoder 归一化请求载荷、会话控制与能力拒绝错误
 │   │   ├── sse/                                         SSE 帧、增量读取器与写出函数
 │   │   ├── systemone/                                   SystemOne 请求、答案与用量的纯校验
 │   │   ├── testkit/                                     协议语料、黄金快照、语法与请求校验器及客户端模拟器
