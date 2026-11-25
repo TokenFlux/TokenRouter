@@ -15,9 +15,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 )
 
-// TestStreamDecodeParallelCallsPlaceholdersEnvelopesAndUsage verifies Qoder SSE
-// decoding across Anthropic-like envelopes, "{}" argument placeholder replacement,
-// index drift, reused index zero, huge adversarial slot indices, and cache usage splitting.
+// TestStreamDecodeParallelCallsPlaceholdersEnvelopesAndUsage feeds Anthropic
+// envelopes, replaceable "{}" placeholders, drifted slot indices, huge sparse
+// indices, and cache-hit usage frames into StreamDecoder and DecodeResponse. It
+// verifies sequential IR stream validity, disjoint cache-read usage buckets, and
+// parity between streaming accumulation and buffered decoding.
 func TestStreamDecodeParallelCallsPlaceholdersEnvelopesAndUsage(t *testing.T) {
 	require.Equal(t, `{"cmd":"pwd"}`, qoderchat.MergeToolArguments(`{}`, `{"cmd":"pwd"}`))
 	require.Equal(t, `{"cmd":"pwd"}`, qoderchat.MergeToolArguments(`{"cmd":"pwd"}`, `{}`))
@@ -88,9 +90,11 @@ func TestStreamDecodeParallelCallsPlaceholdersEnvelopesAndUsage(t *testing.T) {
 	require.Equal(t, resp.Usage, bufferedResp.Usage)
 }
 
-// TestStreamDecodeWrappedAPIErrorsAndUsageValidation checks wrapped 4xx/5xx SSE
-// envelopes return *qoder.APIError and spoofed duplicate/case-mismatched usage
-// fields fail wirejson validation without leaving invalid partial stream state.
+// TestStreamDecodeWrappedAPIErrorsAndUsageValidation feeds wrapped 4xx/5xx SSE
+// and buffered error envelopes, non-usage data sub-objects, and spoofed usage
+// fields into StreamDecoder and DecodeResponse. It verifies that failed wrappers
+// return redacted *qoder.APIError values even without body fields while usage
+// validation runs selectively on usage-bearing frames.
 func TestStreamDecodeWrappedAPIErrorsAndUsageValidation(t *testing.T) {
 	dec := qoderchat.NewStreamDecoder()
 	_, err := dec.Decode(sse.Frame{
@@ -112,11 +116,54 @@ func TestStreamDecodeWrappedAPIErrorsAndUsageValidation(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.NoError(t, ir.ValidateStream(decSpoof.Close(err)))
+
+	decMsgDeltaSpoof := qoderchat.NewStreamDecoder()
+	_, err = decMsgDeltaSpoof.Decode(sse.Frame{
+		Data: []byte(`{"body":"{\"event\":\"message_delta\",\"data\":{\"usage\":{\"input_tokens\":1,\"Input_Tokens\":2}}}"}`),
+	})
+	require.Error(t, err)
+	require.NoError(t, ir.ValidateStream(decMsgDeltaSpoof.Close(err)))
+
+	decNonUsageData := qoderchat.NewStreamDecoder()
+	evs, err := decNonUsageData.Decode(sse.Frame{
+		Data: []byte(`{"body":"{\"event\":\"content_block_delta\",\"data\":{\"type\":\"text_delta\",\"text\":\"ok\",\"InputTokens\":7}}"}`),
+	})
+	require.NoError(t, err)
+	doneEvs, err := decNonUsageData.Decode(sse.Frame{Data: []byte(`{"body":"[DONE]"}`)})
+	require.NoError(t, err)
+	evs = append(evs, doneEvs...)
+	evs = append(evs, decNonUsageData.Close(nil)...)
+	require.NoError(t, ir.ValidateStream(evs))
+
+	for _, rawErrBody := range [][]byte{
+		[]byte(`{"statusCodeValue":403,"statusCode":"FORBIDDEN"}`),
+		[]byte(`{"statusCodeValue":500,"body":null}`),
+		[]byte(`{"statusCode":"BAD_GATEWAY"}`),
+	} {
+		_, bErr := qoderchat.DecodeResponse(rawErrBody)
+		require.Error(t, bErr)
+		gotAPI, isAPI := qoder.AsAPIError(bErr)
+		require.True(t, isAPI, "expected *qoder.APIError for %s, got %v", rawErrBody, bErr)
+		require.GreaterOrEqual(t, gotAPI.StatusCode, 400)
+	}
+
+	for _, rawEmptyOK := range [][]byte{
+		[]byte(`{"statusCodeValue":200,"body":null}`),
+		[]byte(`{"statusCodeValue":200,"body":""}`),
+		[]byte(`{"statusCodeValue":200}`),
+	} {
+		okResp, okErr := qoderchat.DecodeResponse(rawEmptyOK)
+		require.NoError(t, okErr)
+		require.NoError(t, ir.ValidateResponse(okResp))
+		require.Equal(t, ir.FinishStop, okResp.Finish.Reason)
+		require.Empty(t, okResp.Parts)
+	}
 }
 
-// TestStreamDecodeTruncatedStreamsAndMalformedToolArguments verifies silent EOF
-// truncation, transport read errors, and incomplete tool JSON at [DONE] all emit
-// valid terminal EventError streams and fail DecodeResponse.
+// TestStreamDecodeTruncatedStreamsAndMalformedToolArguments feeds prematurely
+// closed SSE streams, mid-call transport errors, and truncated JSON tool
+// arguments into StreamDecoder and DecodeResponse. It verifies that every
+// abnormal stream ends with a valid EventError and fails buffered decoding.
 func TestStreamDecodeTruncatedStreamsAndMalformedToolArguments(t *testing.T) {
 	t.Run("silent EOF before DONE", func(t *testing.T) {
 		dec := qoderchat.NewStreamDecoder()
@@ -161,8 +208,9 @@ func TestStreamDecodeTruncatedStreamsAndMalformedToolArguments(t *testing.T) {
 }
 
 // FuzzStreamDecode feeds arbitrary SSE byte sequences into sse.Reader and
-// qoderchat.StreamDecoder, asserting zero panics and full ir.ValidateStream and
-// ir.ValidateResponse compliance on every normal and error termination path.
+// qoderchat.StreamDecoder across normal and interrupted termination paths. It
+// verifies zero panics alongside full ir.ValidateStream and ir.ValidateResponse
+// compliance for every emitted event sequence.
 func FuzzStreamDecode(f *testing.F) {
 	seeds := [][]byte{
 		[]byte("data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"hi\\\"}}]}\"}\n\ndata: {\"body\":\"[DONE]\"}\n\n"),
@@ -215,8 +263,9 @@ func FuzzStreamDecode(f *testing.F) {
 }
 
 // FuzzResponseDecode feeds arbitrary buffered JSON and SSE byte sequences into
-// qoderchat.DecodeResponse and qoderchat.DecodePayloadRequest, verifying zero
-// panics and full IR structural validation whenever decoding succeeds.
+// qoderchat.DecodeResponse and qoderchat.DecodePayloadRequest. It verifies zero
+// panics and confirms that every successful decode satisfies ir.ValidateResponse
+// or ir.Validate invariants.
 func FuzzResponseDecode(f *testing.F) {
 	seeds := [][]byte{
 		[]byte(`{"statusCodeValue":200,"body":"{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}"}`),

@@ -14,8 +14,9 @@ import (
 )
 
 // TestTextToolCallFormatsAndChunkBoundaries streams XML, embedded JSON, and
-// DSML text-encoded tool calls across single-byte SSE deltas and verifies
-// deterministic call IDs, entity decoding, Bash normalization, and stream validity.
+// DSML text-encoded tool calls both as a single frame and split into one-rune
+// SSE deltas. It verifies that deterministic call IDs, entity decoding, Bash
+// alias normalization, and ir.ValidateStream invariants match across splits.
 func TestTextToolCallFormatsAndChunkBoundaries(t *testing.T) {
 	const (
 		xmlSegment  = `<tool_call>Read<arg_value><arg_key>file_path</arg_key><arg_value>/workspace/a&amp;b&#47;README.md</arg_value></tool_call>`
@@ -77,8 +78,10 @@ func TestTextToolCallFormatsAndChunkBoundaries(t *testing.T) {
 	require.JSONEq(t, `{"command":"echo \"hi\" && true"}`, toolCalls[2].Arguments)
 }
 
-// TestNormalizeToolCallNameAndArgumentsVariants verifies shell alias mapping,
-// cmd-to-command renaming, plain command wrapping, and preservation of partial JSON.
+// TestNormalizeToolCallNameAndArgumentsVariants passes shell aliases, cmd
+// argument keys, raw shell command strings, and incomplete JSON prefixes into
+// NormalizeToolCallNameAndArguments. It verifies that complete shell payloads
+// normalize onto Bash {"command": ...} while partial JSON deltas stay intact.
 func TestNormalizeToolCallNameAndArgumentsVariants(t *testing.T) {
 	name, args := qoderchat.NormalizeToolCallNameAndArguments("shell", `{"cmd":"ls -la"}`)
 	require.Equal(t, "Bash", name)
@@ -97,8 +100,10 @@ func TestNormalizeToolCallNameAndArgumentsVariants(t *testing.T) {
 	require.Equal(t, `{"file_path":"a.go"}`, args)
 }
 
-// TestUnclosedOrInvalidMarkupFlushesAsLiteralText verifies that incomplete or
-// malformed <tool_call> markup flushes as ordinary text rather than disappearing.
+// TestUnclosedOrInvalidMarkupFlushesAsLiteralText streams an empty tool_call
+// block followed by an unclosed opening marker prefix before stream completion.
+// It verifies that both segments flush verbatim as visible assistant text rather
+// than dropping user-visible prose at EOF.
 func TestUnclosedOrInvalidMarkupFlushesAsLiteralText(t *testing.T) {
 	dec := qoderchat.NewStreamDecoder()
 	events := decodeWrappedTextChunks(t, dec, []string{
@@ -114,20 +119,24 @@ func TestUnclosedOrInvalidMarkupFlushesAsLiteralText(t *testing.T) {
 	require.Equal(t, "Literal example: <tool_call></tool_call> and trailing <tool_cal", resp.Parts[0].Text)
 }
 
-// decodeWrappedTextChunks encodes each text chunk into a Qoder wrapped SSE
-// choice delta frame followed by wrapped [DONE] and returns all IR events.
+// decodeWrappedTextChunks wraps each string in chunks inside a Qoder SSE choice
+// delta envelope, appends a wrapped [DONE] frame, and closes dec with a nil
+// cause. Any unexpected frame marshal or decode failure aborts t immediately.
 func decodeWrappedTextChunks(t *testing.T, dec *qoderchat.StreamDecoder, chunks []string) []ir.Event {
 	t.Helper()
-	// deltaPayload and choicePayload build UTF-8-tolerant JSON SSE fixtures.
+	// deltaPayload encodes the inner delta.content field for one choice chunk.
 	type deltaPayload struct {
 		Content string `json:"content"` // raw or split UTF-8 chunk bytes
 	}
+	// choicePayload wraps deltaPayload inside a single Qoder choices array entry.
 	type choicePayload struct {
 		Delta deltaPayload `json:"delta"` // incremental choice delta
 	}
+	// innerPayload serializes the stringified inner JSON body of a Qoder SSE frame.
 	type innerPayload struct {
 		Choices []choicePayload `json:"choices"` // single-choice delta list
 	}
+	// wrapperPayload serializes the outer Qoder SSE JSON envelope around Body.
 	type wrapperPayload struct {
 		Body string `json:"body"` // stringified inner SSE body
 	}

@@ -25,7 +25,8 @@ import (
 // aliases normalize onto Bash before downstream argument assembly.
 
 const (
-	// XML text-call markers delimit <tool_call> blocks and named <arg_key>/<arg_value> pairs.
+	// XML text-call markers delimit <tool_call> blocks and named <arg_key> or
+	// <arg_value> pairs emitted inside visible text deltas by compatible Qoder models.
 	xmlToolCallStart = "<tool_call>"
 	xmlToolCallEnd   = "</tool_call>"
 	xmlArgKeyStart   = "<arg_key>"
@@ -33,7 +34,8 @@ const (
 	xmlArgValueStart = "<arg_value>"
 	xmlArgValueEnd   = "</arg_value>"
 
-	// DSML text-call markers delimit <｜｜DSML｜｜tool_calls> wrappers and nested invokes.
+	// DSML text-call markers delimit DeepSeek-style <｜｜DSML｜｜tool_calls> wrappers,
+	// child invoke elements, and named parameter blocks inside streamed text chunks.
 	dsmlToolCallsStart = "<｜｜DSML｜｜tool_calls>"
 	dsmlToolCallsEnd   = "</｜｜DSML｜｜tool_calls>"
 	dsmlInvokeStart    = "<｜｜DSML｜｜invoke"
@@ -72,12 +74,12 @@ type parsedUsageSample struct {
 	promptTokens       int64 // primary or alias prompt token count
 	completionTokens   int64 // primary or alias completion token count
 	hasPromptDetails   bool  // whether prompt_tokens_details was present
-	cachedTokens       int64 // prompt_tokens_details.cached_tokens count
+	cachedTokens       int64 // cached prompt input token count
 	hasReasoningTokens bool  // whether completion_tokens_details was present
-	reasoningTokens    int64 // completion_tokens_details.reasoning_tokens count
+	reasoningTokens    int64 // generated completion reasoning token count
 }
 
-// wireTextJSONToolCall decodes a JSON tool invocation embedded inside <tool_call>{...}</tool_call>.
+// wireTextJSONToolCall decodes a JSON tool invocation embedded inside an XML tool_call block.
 type wireTextJSONToolCall struct {
 	ID          string               `json:"id,omitzero"`           // preferred call identifier
 	ToolCallID  string               `json:"tool_call_id,omitzero"` // alternate call identifier
@@ -180,7 +182,9 @@ func (t *textToolCallTransformer) append(obs rawObservation) []rawObservation {
 	return out
 }
 
-// flush releases all remaining buffered text or completed tool calls at stream end.
+// flush releases all remaining buffered text or completed tool calls at stream
+// termination and clears t.buf. Unclosed or malformed trailing markup flushes
+// verbatim as visible text so truncated prose never disappears.
 func (t *textToolCallTransformer) flush() []rawObservation {
 	return t.drain(true)
 }
@@ -255,7 +259,8 @@ func (t *textToolCallTransformer) drain(final bool) []rawObservation {
 }
 
 // findToolCallMarkerStart returns the earliest byte offset of an XML or DSML
-// opening marker inside text, or -1 when neither marker appears.
+// opening marker inside text alongside the matched opening tag constant. When
+// neither opening marker appears in text, it returns -1 and an unused tag string.
 func findToolCallMarkerStart(text string) (int, string) {
 	xmlIdx := strings.Index(text, xmlToolCallStart)
 	dsmlIdx := strings.Index(text, dsmlToolCallsStart)
@@ -268,7 +273,9 @@ func findToolCallMarkerStart(text string) (int, string) {
 	return dsmlIdx, dsmlToolCallsStart
 }
 
-// markerTagPair returns the opening and closing tags corresponding to marker.
+// markerTagPair returns the opening and closing tag delimiters corresponding
+// to marker for segment framing. Unrecognized marker strings default to the XML
+// <tool_call> and </tool_call> delimiter pair so callers always receive non-empty tags.
 func markerTagPair(marker string) (string, string) {
 	if marker == dsmlToolCallsStart {
 		return dsmlToolCallsStart, dsmlToolCallsEnd
@@ -276,8 +283,9 @@ func markerTagPair(marker string) (string, string) {
 	return xmlToolCallStart, xmlToolCallEnd
 }
 
-// openingMarkerSuffixLen returns the length of the longest proper prefix of an
-// XML or DSML opening tag that appears as a suffix of text.
+// openingMarkerSuffixLen returns the byte length of the longest proper prefix
+// of an XML or DSML opening tag that appears as a trailing suffix of text.
+// Complete opening tags are excluded because findToolCallMarkerStart handles them.
 func openingMarkerSuffixLen(text string) int {
 	maxSuffix := 0
 	for _, marker := range []string{xmlToolCallStart, dsmlToolCallsStart} {
@@ -292,7 +300,9 @@ func openingMarkerSuffixLen(text string) int {
 	return maxSuffix
 }
 
-// parseSegment dispatches a complete framed segment to DSML or XML/JSON parsing.
+// parseSegment dispatches a complete framed tool-call segment to DSML or
+// XML/JSON parsing according to marker. Segments that fail inner structural
+// validation return (nil, false) so drain emits the raw text unchanged.
 func (t *textToolCallTransformer) parseSegment(segment, marker string) ([]rawObservation, bool) {
 	if marker == dsmlToolCallsStart {
 		return t.parseDSMLSegment(segment)
@@ -436,7 +446,8 @@ func (t *textToolCallTransformer) parseEmbeddedJSONCall(inner, segment string) (
 }
 
 // buildInlineShellArguments packs top-level command, cmd, or description fields
-// from a flat JSON text tool call into a single JSON object candidate.
+// from a flat JSON text tool call into a deterministic JSON object candidate.
+// Payloads lacking all three inline shell fields return nil without allocating JSON.
 func buildInlineShellArguments(p wireTextJSONToolCall) jsontext.Value {
 	fields := make(map[string]jsontext.Value)
 	if len(bytes.TrimSpace(p.Command)) > 0 {
@@ -459,7 +470,8 @@ func buildInlineShellArguments(p wireTextJSONToolCall) jsontext.Value {
 }
 
 // firstPresentToolArguments returns the first non-blank serialized JSON argument
-// string across candidates, defaulting to "{}" when every candidate is absent.
+// string across candidates after unquoting string-encoded JSON payloads. When
+// every candidate is empty, null, or whitespace-only, it defaults to "{}".
 func firstPresentToolArguments(candidates ...jsontext.Value) string {
 	for _, raw := range candidates {
 		trimmed := bytes.TrimSpace(raw)
@@ -570,7 +582,9 @@ func (t *textToolCallTransformer) parseDSMLInvoke(openTag, body, segment string)
 	}, true
 }
 
-// extractTagAttribute reads and entity-unescapes a double-quoted XML/DSML attribute.
+// extractTagAttribute reads, entity-unescapes, and trims a double-quoted XML or
+// DSML attribute named attrName from tag. Missing attributes or unclosed quote
+// delimiters return an empty string so malformed invoke tags fail cleanly.
 func extractTagAttribute(tag, attrName string) string {
 	pattern := attrName + `="`
 	start := strings.Index(tag, pattern)
@@ -586,10 +600,12 @@ func extractTagAttribute(tag, attrName string) string {
 }
 
 // textToolCallID derives a deterministic "call_<24hex>" identifier from the
-// invocation ordinal and raw segment text using SHA-256.
+// zero-based invocation ordinal and raw segment text using SHA-256. Repeated
+// runs on identical text-encoded tool calls produce identical call IDs.
 func textToolCallID(index int, segment string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", index, segment))
-	// Use the first twelve SHA-256 bytes to form a 24-character hex call suffix.
+	// Truncate the SHA-256 digest to twelve bytes (24 hex characters) so generated
+	// call IDs fit compactly inside OpenAI and Anthropic tool_call_id length limits.
 	return "call_" + hex.EncodeToString(sum[:12])
 }
 
@@ -613,7 +629,8 @@ func unescapeEntities(s string) string {
 		_, _ = b.WriteString(s[i : i+amp])
 		i += amp
 		semi := strings.IndexByte(s[i:], ';')
-		// Bound entity lookahead to 16 bytes so unclosed '&' spans stay linear.
+		// Cap semicolon lookahead at 16 bytes so long unescaped shell expressions
+		// containing '&&' operators keep linear scanning cost without backtracking.
 		if semi <= 1 || semi > 16 {
 			_ = b.WriteByte('&')
 			i++
@@ -631,7 +648,9 @@ func unescapeEntities(s string) string {
 	return b.String()
 }
 
-// decodeSingleEntity resolves one entity body between '&' and ';' into UTF-8 text.
+// decodeSingleEntity resolves one entity body between '&' and ';' into UTF-8
+// text and reports whether entity matched a recognized named or numeric form.
+// Out-of-range or surrogate numeric code points map to utf8.RuneError.
 func decodeSingleEntity(entity string) (string, bool) {
 	switch entity {
 	case "quot", "QUOT":

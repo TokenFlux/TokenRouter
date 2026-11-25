@@ -1417,10 +1417,12 @@ func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
 	}
 }
 
-// TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer verifies
-// upstream-only ProtocolQoderChat registration, client-direction rejection,
-// AllowBillingHeader preservation, errors.As(*qoder.RequestError) unwrapping,
-// Cursor input-shaped Chat ingress, and end-to-end Stream/Buffer conversion.
+// TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer exercises
+// ProtocolQoderChat upstream registration, client-direction rejection, billing
+// header switches, origin-specific stateless rules, and custom tool restoration.
+// It verifies that Responses and Cursor input requests enforce *qoder.RequestError
+// gates while Chat and Messages requests preserve standalone tool results and
+// stream/buffer conversions pass grammar validation.
 func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T) {
 	require.True(t, HasUpstreamCodec(protocol.ProtocolQoderChat))
 	require.False(t, HasClientCodec(protocol.ProtocolQoderChat))
@@ -1533,6 +1535,110 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 				require.Equal(t, tc.wantCode, qErr.Code)
 			})
 		}
+
+		for _, cursorBody := range []string{
+			`{"model":"qwen3.8-max","store":true,"input":"hi"}`,
+			`{"model":"qwen3.8-max","input":[{"type":"function_call_output","call_id":"missing","output":"done"}]}`,
+		} {
+			exCursor, err := NewExchange([]byte(cursorBody), Options{
+				Route: Route{
+					Client:   protocol.ProtocolOpenAIChatCompletions,
+					Upstream: protocol.ProtocolQoderChat,
+				},
+			})
+			require.NoError(t, err)
+			_, upErr := exCursor.UpstreamRequest()
+			require.True(t, qoder.IsRequestError(upErr))
+		}
+	})
+
+	t.Run("Chat and Messages preserve store true, standalone tool results, and ID-less Messages tool_result text", func(t *testing.T) {
+		chatBody := []byte(`{
+			"model":"auto",
+			"store":true,
+			"max_tokens":123,
+			"messages":[
+				{"role":"system","content":"be terse"},
+				{"role":"user","content":[{"type":"text","text":"hello"}]},
+				{"role":"assistant","content":"hi","tool_calls":[{"id":"call_unanswered","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+				{"role":"tool","tool_call_id":"call_standalone","content":"tool output"}
+			],
+			"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]
+		}`)
+		exChat, err := NewExchange(chatBody, Options{
+			Route: Route{
+				Client:   protocol.ProtocolOpenAIChatCompletions,
+				Upstream: protocol.ProtocolQoderChat,
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upChat, err := exChat.UpstreamRequest()
+		require.NoError(t, err)
+		parsedChat, err := qoder.DecodePayload(upChat)
+		require.NoError(t, err)
+		require.Len(t, parsedChat.Messages, 3)
+		require.Equal(t, "assistant", parsedChat.Messages[1].Role)
+		require.Len(t, parsedChat.Messages[1].ToolCalls, 1)
+		require.Equal(t, "call_unanswered", parsedChat.Messages[1].ToolCalls[0].ID)
+		require.Equal(t, "tool", parsedChat.Messages[2].Role)
+		require.Equal(t, "call_standalone", parsedChat.Messages[2].ToolCallID)
+		require.Equal(t, "tool output", parsedChat.Messages[2].Text)
+
+		msgStandalone := []byte(`{
+			"model":"claude-opus-4-6",
+			"max_tokens":456,
+			"messages":[
+				{"role":"user","content":[{"type":"text","text":"hello"},{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"tool result"}]}]}
+			]
+		}`)
+		exMsgStandalone, err := NewExchange(msgStandalone, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolQoderChat,
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upMsgStandalone, err := exMsgStandalone.UpstreamRequest()
+		require.NoError(t, err)
+		parsedMsgStandalone, err := qoder.DecodePayload(upMsgStandalone)
+		require.NoError(t, err)
+		require.Len(t, parsedMsgStandalone.Messages, 2)
+		require.Equal(t, "user", parsedMsgStandalone.Messages[0].Role)
+		require.Equal(t, "hello", parsedMsgStandalone.Messages[0].Text)
+		require.Equal(t, "tool", parsedMsgStandalone.Messages[1].Role)
+		require.Equal(t, "t1", parsedMsgStandalone.Messages[1].ToolCallID)
+		require.Equal(t, "tool result", parsedMsgStandalone.Messages[1].Text)
+
+		msgMissingID := []byte(`{
+			"model":"auto",
+			"messages":[
+				{"role":"user","content":[{"type":"tool_result","content":"file.txt"}]}
+			]
+		}`)
+		exMsgMissingID, err := NewExchange(msgMissingID, Options{
+			Route: Route{
+				Client:   protocol.ProtocolAnthropicMessages,
+				Upstream: protocol.ProtocolQoderChat,
+			},
+			Runtime: newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upMsgMissingID, err := exMsgMissingID.UpstreamRequest()
+		require.NoError(t, err)
+		parsedMsgMissingID, err := qoder.DecodePayload(upMsgMissingID)
+		require.NoError(t, err)
+		require.Len(t, parsedMsgMissingID.Messages, 1)
+		require.Equal(t, "user", parsedMsgMissingID.Messages[0].Role)
+		require.Equal(t, "file.txt", parsedMsgMissingID.Messages[0].Text)
+		require.Empty(t, parsedMsgMissingID.Messages[0].ToolCallID)
+		require.Empty(t, parsedMsgMissingID.Messages[0].ToolCalls)
+		require.Contains(t, exMsgMissingID.Losses(), ir.Loss{
+			Kind:   ir.LossToolPairingRepaired,
+			Path:   "messages[0].parts[0]",
+			Detail: "missing_tool_call_id",
+		})
 	})
 
 	t.Run("Responses custom tool lowers to Qoder and restores across Stream and Buffer", func(t *testing.T) {
@@ -1617,10 +1723,12 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 	})
 }
 
-// TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus replays every wire
-// and recorded client corpus request from Anthropic Messages, OpenAI Responses,
-// and OpenAI Chat Completions through Exchange into ProtocolQoderChat, verifying
-// Law Q4 (VerifyEssence) and Law Q5 (byte determinism) across all fixtures.
+// TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus replays every
+// shared wire and recorded client corpus request fixture from Anthropic
+// Messages, OpenAI Responses, and OpenAI Chat Completions through Exchange into
+// ProtocolQoderChat. It verifies that every valid fixture encodes without error,
+// produces byte-identical output across repeated runs, and satisfies Law Q4
+// VerifyEssence against DecodePayloadRequest.
 func TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus(t *testing.T) {
 	clientProtos := []protocol.ProtocolID{
 		protocol.ProtocolAnthropicMessages,
@@ -1646,10 +1754,7 @@ func TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus(t *testing.T) {
 					ex1, err := NewExchange(fx.Data, opts)
 					require.NoError(t, err)
 					up1, err1 := ex1.UpstreamRequest()
-					if err1 != nil {
-						require.True(t, qoder.IsRequestError(err1), "unexpected non-RequestError: %v", err1)
-						return
-					}
+					require.NoError(t, err1)
 
 					ex2, err := NewExchange(fx.Data, opts)
 					require.NoError(t, err)

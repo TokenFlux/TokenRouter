@@ -48,13 +48,14 @@ type chunkedReader struct {
 }
 
 // TestNoDirectExtraMembersIndexingAndForbiddenLibs enforces section 3.4 rule 1
-// and section 3.12 across all handwritten production Go files in convert and
-// codec/{chat,messages,responses,generatecontent}. Production code must never
-// index Extra.Members by key or import gjson/sjson.
+// and section 3.12 across all handwritten production Go files in convert,
+// codec/{chat,messages,responses,generatecontent,qoderchat}, and qoder.
+// Production code must never index Extra.Members directly by key or import
+// gjson or sjson packages.
 func TestNoDirectExtraMembersIndexingAndForbiddenLibs(t *testing.T) {
-	sources, err := testkit.ReadGoProductionSources(".", "../codec")
+	sources, err := testkit.ReadGoProductionSources(".", "../codec", "../qoder")
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(sources), 50, "expected 13 convert + 37 codec production files")
+	require.GreaterOrEqual(t, len(sources), 55, "expected 13 convert + 41 codec + 1 qoder production files")
 
 	for _, src := range sources {
 		text := string(src.Data)

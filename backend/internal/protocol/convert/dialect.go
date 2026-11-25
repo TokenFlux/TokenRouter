@@ -250,6 +250,13 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 				return nil, err
 			}
 		}
+
+	case protocol.ProtocolQoderChat:
+		if !dialect.StatelessResponses {
+			// Non-Responses clients such as Chat Completions may supply "store": true as an
+			// ordinary request flag without requesting stateful Responses continuation.
+			req.Store = nil
+		}
 	}
 	return losses, nil
 }

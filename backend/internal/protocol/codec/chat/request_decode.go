@@ -270,6 +270,8 @@ func decodeReasoningConfig(nested *wireReasoning, topEffort string, rawThinking 
 	trimmedThinking := bytes.TrimSpace(rawThinking)
 	if len(trimmedThinking) > 0 && trimmedThinking[0] == '{' {
 		var compat wireCompatThinking
+		// Leave mode and budget unset when a vendor thinking object uses incompatible
+		// field types so raw thinking JSON still round-trips intact through Extra.
 		if err := unmarshalJSONObject(trimmedThinking, &compat); err == nil {
 			switch strings.ToLower(strings.TrimSpace(compat.Type)) {
 			case "disabled", "none", "off":

@@ -198,9 +198,10 @@ func (generatecontentCodecAdapter) NewStreamEncoder(view ClientView) StreamEncod
 	return generatecontent.NewStreamEncoder(view)
 }
 
-// NewStreamDecoder allocates a fresh Qoder chat upstream StreamDecoder wrapped
-// as convert.StreamDecoder. Callers must construct an independent decoder for
-// each upstream Qoder SSE stream attempt.
+// NewStreamDecoder allocates a fresh Qoder chat upstream StreamDecoder instance
+// wrapped to satisfy convert.StreamDecoder. Callers must construct an
+// independent decoder for each upstream Qoder SSE stream attempt so buffered
+// text-tool prefixes and parallel slot state stay isolated.
 func (qoderchatCodecAdapter) NewStreamDecoder() StreamDecoder {
 	return qoderchat.NewStreamDecoder()
 }

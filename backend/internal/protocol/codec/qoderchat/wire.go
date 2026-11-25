@@ -45,19 +45,21 @@ type wireSSEWrapper struct {
 }
 
 // wireJSONResponseWrapper decodes a buffered Qoder JSON response wrapper whose
-// body field may be either a JSON string or an inline JSON object.
+// body field may hold a JSON string, an inline JSON object, or null.
 type wireJSONResponseWrapper struct {
-	Body            jsontext.Value `json:"body,omitzero"`            // string or object inner payload
-	StatusCode      string         `json:"statusCode,omitzero"`      // textual or decimal status code
-	StatusCodeValue int            `json:"statusCodeValue,omitzero"` // numeric HTTP status code
+	Body jsontext.Value `json:"body,omitzero"` // string, object, or null inner payload
+	// StatusCode and StatusCodeValue report the wrapper's effective HTTP status; a
+	// positive StatusCodeValue takes precedence over decimal or named StatusCode text.
+	StatusCode      string `json:"statusCode,omitzero"`      // textual or decimal status code
+	StatusCodeValue *int   `json:"statusCodeValue,omitzero"` // numeric HTTP status code when present
 }
 
 // wireSSEInner decodes choice, usage, and event-envelope variants inside wrapper.Body.
 type wireSSEInner struct {
 	Choices []wireSSEChoice `json:"choices,omitzero"` // OpenAI-shaped incremental or final choices
 	Usage   jsontext.Value  `json:"usage,omitzero"`   // raw usage object or null token
-	// Event and Type hold alternative Qoder event labels; non-blank Event takes
-	// precedence over Type when dispatching envelope observations.
+	// Event and Type hold alternative Anthropic-like envelope labels on Qoder SSE
+	// frames; non-blank Event takes precedence over Type during envelope dispatch.
 	Event string         `json:"event,omitzero"` // primary Anthropic-like event discriminator
 	Type  string         `json:"type,omitzero"`  // fallback event discriminator
 	Data  jsontext.Value `json:"data,omitzero"`  // nested event payload JSON
@@ -94,8 +96,9 @@ type wireSSEToolCall struct {
 	ToolCallID string `json:"tool_call_id,omitzero"` // alternate upstream call identifier
 	CallID     string `json:"call_id,omitzero"`      // Responses-style call identifier
 	Type       string `json:"type,omitzero"`         // wire tool kind label
-	// Function.Name precedes Name and ToolName, while Function.Arguments precedes
-	// Arguments, Input, and Parameters during delta normalization.
+	// Name, ToolName, Arguments, Input, Parameters, and Function provide flat and
+	// nested call metadata variants; Function.Name precedes Name and ToolName while
+	// Function.Arguments precedes Arguments, Input, and Parameters during normalization.
 	Name       string              `json:"name,omitzero"`       // flat function name
 	ToolName   string              `json:"tool_name,omitzero"`  // alternate flat function name
 	Arguments  jsontext.Value      `json:"arguments,omitzero"`  // flat JSON arguments value
@@ -162,7 +165,7 @@ type wirePromptTokensDetails struct {
 	CacheableTokens jsontext.Value `json:"cacheable_tokens,omitzero"` // cache-eligible input tokens (not cache writes)
 }
 
-// wireCompletionTokensDetails decodes completion reasoning token counts.
+// wireCompletionTokensDetails decodes completion reasoning token counts inside completion_tokens_details objects.
 type wireCompletionTokensDetails struct {
 	ReasoningTokens jsontext.Value `json:"reasoning_tokens,omitzero"` // generated reasoning tokens
 }
@@ -183,13 +186,16 @@ type wireErrorBody struct {
 	AgentLimitResetTime jsontext.Value `json:"agentLimitResetTime,omitzero"` // Unix millisecond reset timestamp
 }
 
-// unmarshalPermissive decodes data into dst using JSON v2 with invalid UTF-8
-// byte sequences tolerated while rejecting duplicate JSON object member names.
+// unmarshalPermissive decodes data into dst using JSON v2 while tolerating
+// invalid UTF-8 byte sequences in string literals. Duplicate JSON object member
+// names and syntax errors still return a non-nil error.
 func unmarshalPermissive(data []byte, dst any) error {
 	return json.Unmarshal(data, dst, jsontext.AllowInvalidUTF8(true))
 }
 
-// marshalDeterministic serializes src into deterministic UTF-8-tolerant JSON bytes.
+// marshalDeterministic serializes src into sorted-key JSON v2 bytes while
+// tolerating invalid UTF-8 byte sequences inside strings. Unsupported Go value
+// types return a non-nil serialization error.
 func marshalDeterministic(src any) ([]byte, error) {
 	return json.Marshal(src, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 }
@@ -258,8 +264,9 @@ func parseStatusString(raw string) int {
 	}
 }
 
-// parseWrappedAPIError builds a redacted *qoder.APIError from a failed SSE
-// wrapper and its nested vendor error payload.
+// parseWrappedAPIError constructs a *qoder.APIError from a failed Qoder status
+// wrapper and extracts nested vendor error codes and reset timestamps. Both
+// Body and Message are scrubbed through qoder.RedactErrorText before returning.
 func parseWrappedAPIError(wrapper wireSSEWrapper, statusCode int) *qoder.APIError {
 	apiErr := &qoder.APIError{
 		StatusCode: statusCode,
@@ -375,12 +382,15 @@ func parseFlexibleInt64(raw jsontext.Value) int64 {
 	return 0
 }
 
-// floatToBoundedInt64 converts finite in-range float64 values to int64 and returns 0 otherwise.
+// floatToBoundedInt64 truncates a finite float64 within signed 64-bit integer
+// bounds toward zero. NaN, infinities, and magnitudes exceeding int64 range
+// return zero so malformed usage counters cannot overflow.
 func floatToBoundedInt64(v float64) int64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
 	}
-	// Guard against int64 overflow when converting large float64 values.
+	// Reject magnitudes at or beyond the int64 boundary before float-to-int
+	// conversion produces undefined wraparound on 64-bit targets.
 	if v >= float64(math.MaxInt64) || v < float64(math.MinInt64) {
 		return 0
 	}
@@ -453,7 +463,9 @@ func messageHasPayload(msg wireSSEMessage) bool {
 	return hasContent || msg.ReasoningContent != "" || len(msg.ToolCalls) > 0
 }
 
-// firstNonEmptyString returns the first value containing non-whitespace characters, preserving its original spacing.
+// firstNonEmptyString returns the first element in values that contains at
+// least one non-whitespace rune while preserving its original spacing. When all
+// supplied strings are empty or whitespace-only, it returns an empty string.
 func firstNonEmptyString(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -463,7 +475,9 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
-// firstNonNilInt returns the first non-nil int pointer, preserving explicit zero indices.
+// firstNonNilInt returns the first non-nil int pointer in values so explicit
+// zero slot indices remain distinguishable from omitted fields. When every
+// candidate pointer is nil, it returns nil.
 func firstNonNilInt(values ...*int) *int {
 	for _, v := range values {
 		if v != nil {
@@ -473,7 +487,9 @@ func firstNonNilInt(values ...*int) *int {
 	return nil
 }
 
-// normalizeWireToolType maps blank, tool_use, and tool_call wire labels to "function".
+// normalizeWireToolType maps blank, "tool_use", and "tool_call" Qoder wire
+// labels onto the canonical "function" tool kind. Other non-blank tool type
+// strings return unchanged so downstream callers can inspect custom labels.
 func normalizeWireToolType(raw string) string {
 	switch strings.TrimSpace(raw) {
 	case "", "tool_use", "tool_call":

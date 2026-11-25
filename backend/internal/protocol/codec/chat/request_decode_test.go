@@ -242,9 +242,11 @@ func FuzzRequestDecode(f *testing.F) {
 	})
 }
 
-// TestDecodeRequestCompatibleThinkingPreservesSameOriginRoundTrip checks that
-// compatible vendor thinking switches and budgets populate ir.ReasoningConfig
-// for cross-protocol encoders while preserving raw thinking JSON on Chat round-trips.
+// TestDecodeRequestCompatibleThinkingPreservesSameOriginRoundTrip decodes a
+// Chat Completions request carrying a compatible vendor thinking object and
+// re-encodes it on the same protocol. It verifies that ir.ReasoningConfig is
+// populated for cross-protocol consumers while raw thinking JSON survives
+// without loss across same-origin Chat round-trips.
 func TestDecodeRequestCompatibleThinkingPreservesSameOriginRoundTrip(t *testing.T) {
 	body := []byte(`{"model":"qwen4-max","thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hello"}]}`)
 	req, err := DecodeRequest(body)

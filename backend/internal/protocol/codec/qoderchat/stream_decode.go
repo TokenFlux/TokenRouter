@@ -66,12 +66,16 @@ type StreamDecoder struct {
 	mergedUsage     *ir.Usage               // latest monotonically merged usage snapshot
 }
 
-// NewStreamDecoder allocates an isolated stateful StreamDecoder for one Qoder SSE stream.
+// NewStreamDecoder allocates an isolated stateful StreamDecoder for one
+// upstream Qoder SSE stream attempt. Callers must construct a fresh instance per
+// stream so buffered text-tool prefixes, tool slots, and usage state stay isolated.
 func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{}
 }
 
-// NewStreamDecoder allocates a fresh Qoder StreamDecoder on Codec.
+// NewStreamDecoder allocates a fresh stateful StreamDecoder on Codec to satisfy
+// convert's upstreamCodec contract. Each upstream Qoder SSE attempt must use its
+// own decoder instance rather than sharing state across concurrent streams.
 func (Codec) NewStreamDecoder() *StreamDecoder {
 	return NewStreamDecoder()
 }
@@ -123,7 +127,9 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	return resp, nil
 }
 
-// DecodeResponse delegates to the package-level DecodeResponse function on Codec.
+// DecodeResponse delegates buffered Qoder JSON or SSE response parsing to the
+// package-level DecodeResponse function on Codec. Wrapped HTTP error statuses or
+// malformed response bodies return a non-nil error without partial output.
 func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
 	return DecodeResponse(body)
 }
@@ -187,12 +193,12 @@ func (d *StreamDecoder) Decode(frame sse.Frame) ([]ir.Event, error) {
 	}
 
 	bodyBytes := []byte(wrapper.Body)
-	if err := wirejson.ValidateUsageEnvelope(bodyBytes); err != nil {
-		return nil, fmt.Errorf("qoderchat: invalid SSE inner JSON: %w", err)
-	}
 	var inner wireSSEInner
 	if err := unmarshalPermissive(bodyBytes, &inner); err != nil {
 		return nil, fmt.Errorf("qoderchat: decode SSE inner: %w", err)
+	}
+	if err := validateInnerUsage(bodyBytes, inner); err != nil {
+		return nil, fmt.Errorf("qoderchat: invalid SSE usage JSON: %w", err)
 	}
 
 	rawObs, sawFinish, finishReason := extractInnerObservations(inner)
@@ -264,9 +270,10 @@ func (d *StreamDecoder) Close(cause error) []ir.Event {
 	return events
 }
 
-// finalizeNormal flushes remaining buffered text and tool calls on normal
-// protocol completion, emitting EventError if any assembled tool call carries
-// malformed or truncated JSON arguments and EventResponseEnd otherwise.
+// finalizeNormal flushes remaining buffered text and tool calls upon normal
+// protocol termination. Assembled tool calls carrying blank names or invalid
+// JSON arguments terminate with EventError instead of EventResponseEnd, and
+// repeated calls after stream completion return nil.
 func (d *StreamDecoder) finalizeNormal() []ir.Event {
 	if d.done {
 		return nil
@@ -312,6 +319,8 @@ func (d *StreamDecoder) finalizeNormal() []ir.Event {
 
 // applyObservation advances d's open part, tool accumulator, or usage state for
 // one normalized observation and returns any immediately ready IR events.
+// Pending tool calls flush ahead of visible text or reasoning deltas, and empty
+// text or reasoning deltas return nil without opening a part.
 func (d *StreamDecoder) applyObservation(obs rawObservation) []ir.Event {
 	switch obs.kind {
 	case obsText:
@@ -419,7 +428,9 @@ func (d *StreamDecoder) applyObservation(obs rawObservation) []ir.Event {
 	}
 }
 
-// ensureStarted emits the single leading EventResponseStart when not yet sent.
+// ensureStarted emits the leading EventResponseStart event on its first call
+// and marks d.started true. Subsequent invocations return nil so a stream never
+// emits duplicate response_start events.
 func (d *StreamDecoder) ensureStarted() []ir.Event {
 	if d.started {
 		return nil
@@ -431,8 +442,9 @@ func (d *StreamDecoder) ensureStarted() []ir.Event {
 	}}
 }
 
-// closeOpenPart closes the currently open PartText or PartReasoning slot and
-// advances d.nextPartIndex. When no part is open, it returns nil.
+// closeOpenPart emits EventPartEnd for the currently open PartText or
+// PartReasoning slot, resets d.openText, and increments d.nextPartIndex. When no
+// text or reasoning part is open, it returns nil without advancing part indices.
 func (d *StreamDecoder) closeOpenPart() []ir.Event {
 	switch d.openKind {
 	case ir.PartText:
@@ -475,13 +487,15 @@ func (d *StreamDecoder) closeOpenPart() []ir.Event {
 }
 
 // flushToolCalls drains accumulated slots from d.toolAcc into sequential
-// PartToolCall start/delta/end triples and resets d.toolAcc. Empty accumulators
-// return (nil, false) without advancing d.nextPartIndex.
+// PartToolCall start, delta, and end triples while resetting d.toolAcc for
+// later turns. Empty accumulators return (nil, false) without advancing
+// d.nextPartIndex.
 //
-// On normal flushes (forceIncomplete=false), unnamed slots or truncated JSON
-// arguments mark the emitted call Incomplete=true and report hasInvalid=true so
-// the caller terminates with EventError rather than violating ValidateStream's
-// prohibition on incomplete calls inside EventResponseEnd streams.
+// Normal flushes (forceIncomplete=false) validate each call's name and JSON
+// arguments; unnamed slots or truncated JSON mark the emitted snapshot
+// Incomplete=true and return hasInvalid=true so the caller closes the stream
+// with EventError rather than violating ir.ValidateStream's prohibition on
+// incomplete tool calls inside EventResponseEnd streams.
 func (d *StreamDecoder) flushToolCalls(forceIncomplete bool) ([]ir.Event, bool) {
 	slots := d.toolAcc.drain()
 	if len(slots) == 0 {
@@ -562,8 +576,9 @@ func (d *StreamDecoder) flushToolCalls(forceIncomplete bool) ([]ir.Event, bool) 
 	return events, hasInvalid
 }
 
-// derivedToolCallID generates a deterministic "call_<24hex>" identifier when an
-// upstream Qoder tool call omits id, tool_call_id, and call_id.
+// derivedToolCallID generates a deterministic "call_<24hex>" identifier from
+// partIndex, name, and args when an upstream Qoder tool call omits id,
+// tool_call_id, and call_id. Identical stream inputs yield identical IDs.
 func derivedToolCallID(partIndex int, name, args string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "qoder_call:%d:%s:%s", partIndex, name, args))
 	return "call_" + hex.EncodeToString(sum[:12])
@@ -579,7 +594,9 @@ func (a *toolCallAccumulator) hasPending() bool {
 	return false
 }
 
-// drain extracts all non-empty tool call slots in order and resets a.
+// drain extracts all non-empty tool call slots in arrival order and clears both
+// a.calls and a.slotByUpstreamIndex. Empty accumulators return nil without
+// allocating an output slice.
 func (a *toolCallAccumulator) drain() []toolCallSlotState {
 	if len(a.calls) == 0 {
 		return nil
@@ -596,9 +613,10 @@ func (a *toolCallAccumulator) drain() []toolCallSlotState {
 	return out
 }
 
-// appendDelta merges one normalized obsToolCall fragment into its resolved slot,
-// discarding empty function placeholders and unindexed argument-only fragments
-// whose target is ambiguous across multiple active calls.
+// appendDelta merges one normalized obsToolCall fragment into its resolved slot
+// and updates upstream index bindings on a. Type-only function placeholders and
+// unindexed argument-only fragments across multiple active calls are ignored so
+// ambiguous fragments cannot corrupt parallel tool arguments.
 func (a *toolCallAccumulator) appendDelta(obs rawObservation) {
 	if strings.TrimSpace(obs.toolName) != "" {
 		obs.toolName, obs.arguments = NormalizeToolCallNameAndArguments(obs.toolName, obs.arguments)
@@ -690,7 +708,8 @@ func (a *toolCallAccumulator) resolveSlot(obs rawObservation) int {
 }
 
 // shouldStartImplicitCall reports whether an unindexed, ID-less named fragment
-// begins a new call after a completed call in the final slot.
+// begins a separate tool call after a completed call in the final slot. Empty
+// accumulators or fragments carrying an explicit ID or index return false.
 func (a *toolCallAccumulator) shouldStartImplicitCall(obs rawObservation) bool {
 	if len(a.calls) == 0 || obs.toolCallID != "" || obs.hasToolCallIndex {
 		return false
@@ -699,7 +718,9 @@ func (a *toolCallAccumulator) shouldStartImplicitCall(obs rawObservation) bool {
 }
 
 // shouldStartNewInSlot reports whether obs begins a distinct named tool call
-// inside an occupied slot whose prior call already has complete non-placeholder JSON.
+// inside an occupied slot whose prior call already holds complete
+// non-placeholder JSON arguments. Out-of-range slot indices, explicit call IDs,
+// or unnamed argument fragments return false so ongoing deltas continue merging.
 func (a *toolCallAccumulator) shouldStartNewInSlot(obs rawObservation, slot int) bool {
 	if slot < 0 || slot >= len(a.calls) || obs.toolCallID != "" || obs.toolName == "" {
 		return false
@@ -715,7 +736,9 @@ func (a *toolCallAccumulator) shouldStartNewInSlot(obs rawObservation, slot int)
 	return existing.name != "" && existing.arguments == "" && obs.arguments == ""
 }
 
-// bindIndex records the latest mapping from obs.toolCallIndex to slot.
+// bindIndex records the latest mapping from obs.toolCallIndex to slot in
+// a.slotByUpstreamIndex, lazily allocating the map when needed. Missing or
+// negative upstream indices and out-of-range slot positions are ignored.
 func (a *toolCallAccumulator) bindIndex(obs rawObservation, slot int) {
 	if !obs.hasToolCallIndex || obs.toolCallIndex < 0 || slot < 0 || slot >= len(a.calls) {
 		return
@@ -726,9 +749,44 @@ func (a *toolCallAccumulator) bindIndex(obs rawObservation, slot int) {
 	a.slotByUpstreamIndex[obs.toolCallIndex] = slot
 }
 
-// extractInnerObservations converts envelope events, choice deltas/messages, and
-// usage objects on inner into ordered rawObservation entries alongside any
-// choice finish_reason observation.
+// validateInnerUsage runs wirejson usage-envelope and usage-object validation
+// on bodyBytes whenever inner carries a non-null top-level usage field or a
+// message_delta envelope with non-null data.usage. Frames lacking usage skip
+// wirejson usage checks so non-usage data envelopes accept arbitrary vendor keys.
+func validateInnerUsage(bodyBytes []byte, inner wireSSEInner) error {
+	trimmedTop := bytes.TrimSpace(inner.Usage)
+	if len(trimmedTop) > 0 && !bytes.Equal(trimmedTop, []byte("null")) {
+		if err := wirejson.ValidateUsageEnvelope(bodyBytes); err != nil {
+			return err
+		}
+		if err := wirejson.ValidateUsageObject(trimmedTop); err != nil {
+			return err
+		}
+	}
+	if firstNonEmptyString(inner.Event, inner.Type) == "message_delta" {
+		trimmedData := bytes.TrimSpace(inner.Data)
+		if len(trimmedData) > 0 && trimmedData[0] == '{' {
+			var delta wireSSEMessageDelta
+			if unmarshalPermissive(trimmedData, &delta) == nil {
+				trimmedDeltaUsage := bytes.TrimSpace(delta.Usage)
+				if len(trimmedDeltaUsage) > 0 && !bytes.Equal(trimmedDeltaUsage, []byte("null")) {
+					if err := wirejson.ValidateUsageEnvelope(bodyBytes); err != nil {
+						return err
+					}
+					if err := wirejson.ValidateUsageObject(trimmedDeltaUsage); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// extractInnerObservations converts envelope events, choice deltas or final
+// messages, and usage objects on inner into ordered rawObservation entries. When
+// a choice carries a non-empty finish_reason alongside a populated final message
+// object, an explicit obsDone marker is appended at the tail.
 func extractInnerObservations(inner wireSSEInner) ([]rawObservation, bool, ir.FinishReason) {
 	out := extractEnvelopeObservations(inner)
 	hasFinalMessage := false
@@ -737,20 +795,20 @@ func extractInnerObservations(inner wireSSEInner) ([]rawObservation, bool, ir.Fi
 
 	for _, choice := range inner.Choices {
 		delta := choice.Delta
-		if delta.Content != "" {
-			out = append(out, rawObservation{kind: obsText, text: delta.Content})
-		}
 		if delta.ReasoningContent != "" {
 			out = append(out, rawObservation{kind: obsReasoning, text: delta.ReasoningContent})
+		}
+		if delta.Content != "" {
+			out = append(out, rawObservation{kind: obsText, text: delta.Content})
 		}
 		out = appendWireToolCalls(out, delta.ToolCalls)
 
 		msg := choice.Message
-		if txt := extractMessageContentText(msg.Content); txt != "" {
-			out = append(out, rawObservation{kind: obsText, text: txt})
-		}
 		if msg.ReasoningContent != "" {
 			out = append(out, rawObservation{kind: obsReasoning, text: msg.ReasoningContent})
+		}
+		if txt := extractMessageContentText(msg.Content); txt != "" {
+			out = append(out, rawObservation{kind: obsText, text: txt})
 		}
 		out = appendWireToolCalls(out, msg.ToolCalls)
 
@@ -772,9 +830,10 @@ func extractInnerObservations(inner wireSSEInner) ([]rawObservation, bool, ir.Fi
 	return out, sawFinish, finishReason
 }
 
-// extractEnvelopeObservations converts Anthropic-like event/type envelopes on
-// inner into rawObservation entries. Malformed optional envelope data is skipped
-// so later valid stream observations continue decoding.
+// extractEnvelopeObservations converts Anthropic-like event or type envelopes on
+// inner into ordered rawObservation entries. Envelopes with unrecognized labels
+// or nested data fields whose JSON types do not match expected wire structs
+// return nil so subsequent frames on the stream continue decoding.
 func extractEnvelopeObservations(inner wireSSEInner) []rawObservation {
 	evType := firstNonEmptyString(inner.Event, inner.Type)
 	if evType == "" {
@@ -788,8 +847,8 @@ func extractEnvelopeObservations(inner wireSSEInner) []rawObservation {
 			return nil
 		}
 		var delta wireSSEContentBlockDelta
-		// Skip unreadable optional content_block_delta payloads so later valid SSE
-		// observations on the stream continue decoding normally.
+		// Ignore content_block_delta envelopes whose nested data fields have
+		// incompatible JSON types or empty text so later valid frames still decode.
 		if err := unmarshalPermissive(trimmedData, &delta); err != nil || delta.Text == "" {
 			return nil
 		}
@@ -804,8 +863,8 @@ func extractEnvelopeObservations(inner wireSSEInner) []rawObservation {
 			return nil
 		}
 		var start wireSSEToolUseStart
-		// Skip unreadable optional tool_use_start payloads rather than aborting
-		// subsequent valid text or choice observations in the stream.
+		// Ignore tool_use_start envelopes whose nested data fields fail typed struct
+		// unmarshaling rather than aborting subsequent choice or tool delta frames.
 		if err := unmarshalPermissive(trimmedData, &start); err != nil {
 			return nil
 		}
@@ -826,8 +885,8 @@ func extractEnvelopeObservations(inner wireSSEInner) []rawObservation {
 			return nil
 		}
 		var delta wireSSEToolUseDelta
-		// Skip unreadable optional tool_use_delta payloads so corrupted metadata
-		// envelopes cannot overwrite established tool call slots.
+		// Ignore tool_use_delta envelopes whose nested data fields fail typed struct
+		// unmarshaling so mismatched metadata fields never corrupt active call slots.
 		if err := unmarshalPermissive(trimmedData, &delta); err != nil {
 			return nil
 		}
@@ -853,8 +912,8 @@ func extractEnvelopeObservations(inner wireSSEInner) []rawObservation {
 			return nil
 		}
 		var delta wireSSEMessageDelta
-		// Skip unreadable optional message_delta envelopes when no valid usage
-		// sub-object can be extracted for token accounting.
+		// Ignore message_delta envelopes whose nested data fields fail typed struct
+		// unmarshaling when no valid usage sub-object can be read for accounting.
 		if err := unmarshalPermissive(trimmedData, &delta); err != nil {
 			return nil
 		}
@@ -872,9 +931,9 @@ func extractEnvelopeObservations(inner wireSSEInner) []rawObservation {
 	}
 }
 
-// appendWireToolCalls converts choice delta or message tool_calls entries into
-// obsToolCall observations, skipping type-only function placeholders and
-// assigning compact synthetic positions when multi-call arrays omit indices.
+// appendWireToolCalls appends obsToolCall entries onto out for each non-empty
+// item in calls. Type-only function placeholders are skipped, and multi-call
+// slices that omit explicit index fields receive compact zero-based positions.
 func appendWireToolCalls(out []rawObservation, calls []wireSSEToolCall) []rawObservation {
 	syntheticIdx := 0
 	for _, tc := range calls {
@@ -906,8 +965,9 @@ func appendWireToolCalls(out []rawObservation, calls []wireSSEToolCall) []rawObs
 }
 
 // decodeUsageSample parses a non-null Qoder usage JSON value into a
-// parsedUsageSample, tolerating malformed detail sub-objects while keeping
-// presence of prompt_tokens_details distinct from zero counts.
+// parsedUsageSample and reports whether an observation was present. Empty or
+// null tokens return (parsedUsageSample{}, false), whereas non-null payloads keep
+// prompt_tokens_details presence distinct from zero cached token counts.
 func decodeUsageSample(raw jsontext.Value) (parsedUsageSample, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -1008,7 +1068,9 @@ func mergeUsageSample(prev *ir.Usage, sample parsedUsageSample) *ir.Usage {
 	return cur
 }
 
-// mapFinishReason maps a Qoder choice finish_reason label to its canonical ir.FinishReason.
+// mapFinishReason maps a Qoder choice finish_reason label onto its canonical
+// ir.FinishReason constant. Blank, "stop", and "end_turn" strings resolve to
+// FinishStop, while unrecognized non-empty vendor labels resolve to FinishOther.
 func mapFinishReason(raw string) ir.FinishReason {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "stop", "end_turn":
@@ -1033,8 +1095,10 @@ func looksLikeSSEStream(trimmed []byte) bool {
 		bytes.HasPrefix(trimmed, []byte("retry:"))
 }
 
-// decodeSSEBytesToResponse feeds raw SSE bytes through sse.Reader,
-// StreamDecoder, and ir.Accumulator to build a validated *ir.Response.
+// decodeSSEBytesToResponse scans raw SSE bytes through sse.Reader,
+// StreamDecoder, and ir.Accumulator to assemble a validated *ir.Response.
+// Scanner failures, wrapped API errors, or streams ending with EventError
+// return a non-nil error rather than an incomplete response.
 func decodeSSEBytesToResponse(raw []byte) (*ir.Response, error) {
 	reader := sse.NewReader(bytes.NewReader(raw))
 	dec := NewStreamDecoder()
@@ -1063,23 +1127,38 @@ func decodeSSEBytesToResponse(raw []byte) (*ir.Response, error) {
 	return resp, nil
 }
 
-// unwrapBufferedJSONBody resolves a buffered Qoder JSON response envelope,
-// returning a *qoder.APIError when its effective status is >= 400 and falling
-// back to trimmed raw bytes when no outer body field is present.
+// unwrapBufferedJSONBody resolves a buffered Qoder JSON response object into
+// inner response JSON bytes. Non-object inputs, syntax errors, or duplicate
+// outer keys return an error immediately.
+//
+// Outer {body, statusCode, statusCodeValue} wrappers check their effective HTTP
+// status before inspecting body presence so 4xx/5xx envelopes lacking body still
+// return a typed *qoder.APIError. Successful wrappers with omitted, empty, or
+// null body normalize to "{}" for parity with StreamDecoder, while unwrapped
+// direct choice objects return trimmed unchanged.
 func unwrapBufferedJSONBody(trimmed []byte) ([]byte, error) {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, errors.New("qoderchat: response body is not a JSON object")
 	}
 	var wrapper wireJSONResponseWrapper
-	// Buffered callers can supply either an outer {body, statusCode} wrapper or
-	// a direct inner Qoder response object; fall back to trimmed when body is absent.
-	if err := unmarshalPermissive(trimmed, &wrapper); err == nil && len(bytes.TrimSpace(wrapper.Body)) > 0 {
-		statusCode := wrapper.StatusCodeValue
-		if statusCode <= 0 {
-			statusCode = parseStatusString(wrapper.StatusCode)
-		}
-		bodyTrim := bytes.TrimSpace(wrapper.Body)
-		var innerStr string
+	if err := unmarshalPermissive(trimmed, &wrapper); err != nil {
+		return nil, fmt.Errorf("qoderchat: decode response body: %w", err)
+	}
+	statusCode := 0
+	if wrapper.StatusCodeValue != nil && *wrapper.StatusCodeValue > 0 {
+		statusCode = *wrapper.StatusCodeValue
+	} else {
+		statusCode = parseStatusString(wrapper.StatusCode)
+	}
+
+	bodyTrim := bytes.TrimSpace(wrapper.Body)
+	isWrapper := len(bodyTrim) > 0 || wrapper.StatusCodeValue != nil || strings.TrimSpace(wrapper.StatusCode) != ""
+	if !isWrapper {
+		return trimmed, nil
+	}
+
+	var innerStr string
+	if len(bodyTrim) > 0 && !bytes.Equal(bodyTrim, []byte("null")) {
 		if bodyTrim[0] == '"' {
 			if err := unmarshalPermissive(bodyTrim, &innerStr); err != nil {
 				return nil, err
@@ -1087,14 +1166,17 @@ func unwrapBufferedJSONBody(trimmed []byte) ([]byte, error) {
 		} else {
 			innerStr = string(bodyTrim)
 		}
-		if statusCode >= 400 {
-			return nil, parseWrappedAPIError(wireSSEWrapper{
-				Body:            innerStr,
-				StatusCode:      wrapper.StatusCode,
-				StatusCodeValue: statusCode,
-			}, statusCode)
-		}
-		return []byte(innerStr), nil
 	}
-	return trimmed, nil
+	if statusCode >= 400 {
+		return nil, parseWrappedAPIError(wireSSEWrapper{
+			Body:            innerStr,
+			StatusCode:      wrapper.StatusCode,
+			StatusCodeValue: statusCode,
+		}, statusCode)
+	}
+	trimmedInner := strings.TrimSpace(innerStr)
+	if trimmedInner == "" || trimmedInner == "[DONE]" {
+		return []byte("{}"), nil
+	}
+	return []byte(innerStr), nil
 }

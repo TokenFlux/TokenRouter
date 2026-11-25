@@ -13,8 +13,9 @@ import (
 )
 
 // TestRequestErrorUnwrapAndClassification wraps a *qoder.RequestError across
-// multiple fmt.Errorf layers and verifies errors.As, IsRequestError, and
-// AsRequestError preserve both the rejection Code and diagnostic Message.
+// multiple fmt.Errorf layers. It verifies that errors.As, IsRequestError, and
+// AsRequestError preserve both the rejection Code and diagnostic Message while
+// nil or unrelated errors stay distinct.
 func TestRequestErrorUnwrapAndClassification(t *testing.T) {
 	base := &qoder.RequestError{
 		Code:    qoder.CodeUnsupportedResponseState,
@@ -39,9 +40,10 @@ func TestRequestErrorUnwrapAndClassification(t *testing.T) {
 	require.Equal(t, "qoder request error", (&qoder.RequestError{}).Error())
 }
 
-// TestAPIErrorClassificationFormattingAndRedaction exercises agent-limit reset
-// formatting in Asia/Shanghai, entitlement code 112 detection, unwrap helpers,
-// and secret token redaction that preserves numeric vendor error codes.
+// TestAPIErrorClassificationFormattingAndRedaction constructs agent-limit and
+// entitlement-denied *qoder.APIError instances with reset timestamps and wrapped
+// causes. It verifies Asia/Shanghai quota reset formatting, code 112/115
+// predicates, unwrap helpers, and credential masking that retains numeric codes.
 func TestAPIErrorClassificationFormattingAndRedaction(t *testing.T) {
 	resetMillis := time.Date(2026, time.November, 25, 4, 30, 0, 0, time.UTC).UnixMilli()
 	agentErr := &qoder.APIError{
@@ -76,9 +78,75 @@ func TestAPIErrorClassificationFormattingAndRedaction(t *testing.T) {
 	require.Contains(t, redacted, `"code":"115"`)
 }
 
-// TestNormalizeBillingHeaderReplacesFiveHexCCH verifies that volatile five-hex
-// Anthropic billing checksums normalize to cch=<cch>; while surrounding billing
-// metadata and unrelated cch strings remain intact.
+// TestRedactErrorTextCoversAllSensitiveKeysEscapedQuotesAndNumericCodes feeds
+// structured JSON, escaped string secrets, non-string secret containers, and
+// plain/query key-value text into RedactErrorText. It verifies that every shared
+// OAuth and Qoder credential field is masked while one-to-eight-digit vendor
+// error codes remain intact across JSON and plain representations.
+func TestRedactErrorTextCoversAllSensitiveKeysEscapedQuotesAndNumericCodes(t *testing.T) {
+	nestedBody := `{"code":"101","message":"Authorization: Bearer secret-token securityOauthToken=dt-secret refreshToken=drt-secret cookie=session=abc uid=user-secret aid=provider-secret","data":{"securityOauthToken":"nested-secret","refreshToken":"nested-refresh","uid":"nested-user","aid":"nested-account","cosy_user":"cu-secret","cosy-user":"cu2-secret"}}`
+	redactedNested := qoder.RedactErrorText(nestedBody)
+	for _, secret := range []string{
+		"secret-token", "dt-secret", "drt-secret", "session=abc",
+		"user-secret", "provider-secret", "nested-secret", "nested-refresh",
+		"nested-user", "nested-account", "cu-secret", "cu2-secret",
+	} {
+		require.NotContains(t, redactedNested, secret)
+	}
+	require.Contains(t, redactedNested, `"code":"101"`)
+
+	for _, cnInput := range []string{
+		`{"token":"cn-json-secret","message":"invalid"}`,
+		`token=cn-plain-secret uid=plain-uid aid=plain-aid message=invalid`,
+		`token: cn-colon-secret`,
+	} {
+		got := qoder.RedactErrorText(cnInput)
+		require.NotContains(t, got, "secret")
+		require.NotContains(t, got, "plain-uid")
+		require.NotContains(t, got, "plain-aid")
+		require.Contains(t, got, "***")
+	}
+
+	oauthAndEscaped := `{
+		"code": 115,
+		"access_token": "acc_\"quoted\"_secret",
+		"id_token": "idt_secret",
+		"client_secret": "cli_\"escaped\"_secret",
+		"password": "pw_\"quote\"_secret",
+		"authorization_code": "auth_code_secret",
+		"code_verifier": "pkce_verifier_secret",
+		"uid": 987654321,
+		"aid": {"nested": "obj_secret"},
+		"detail": "GOCSPX-abcdefghijklmnopqrstuvwx1234 and AIzaSyA12345678901234567890123456789012"
+	}`
+	redactedOAuth := qoder.RedactErrorText(oauthAndEscaped)
+	for _, secret := range []string{
+		"quoted", "idt_secret", "escaped", "pw_", "auth_code_secret",
+		"pkce_verifier_secret", "987654321", "obj_secret",
+		"abcdefghijklmnopqrstuvwx1234", "SyA12345678901234567890123456789012",
+	} {
+		require.NotContains(t, redactedOAuth, secret)
+	}
+	require.Contains(t, redactedOAuth, `"code":115`)
+	require.Contains(t, redactedOAuth, "GOCSPX-***")
+	require.Contains(t, redactedOAuth, "AIza***")
+
+	nonJSONEscaped := `upstream error: {"password":"my\"escaped\"secret","code":"oauth_secret_code"} code=115 access_token=tok_xyz`
+	redactedFrag := qoder.RedactErrorText(nonJSONEscaped)
+	require.NotContains(t, redactedFrag, "escaped")
+	require.NotContains(t, redactedFrag, "oauth_secret_code")
+	require.NotContains(t, redactedFrag, "tok_xyz")
+	require.Contains(t, redactedFrag, `"code":"***"`)
+	require.Contains(t, redactedFrag, "code=115")
+
+	require.Contains(t, qoder.RedactErrorText("code: 112 token=secret"), "code: 112")
+	require.NotContains(t, qoder.RedactErrorText("code: 112 token=secret"), "secret")
+}
+
+// TestNormalizeBillingHeaderReplacesFiveHexCCH passes Anthropic billing header
+// system strings and ordinary prompts containing cch= substrings into
+// NormalizeBillingHeader. It verifies that five-hex billing checksums normalize
+// to cch=<cch>; while surrounding metadata and non-header prompts stay intact.
 func TestNormalizeBillingHeaderReplacesFiveHexCCH(t *testing.T) {
 	input := "x-anthropic-billing-header: cc_version=2.1.330; cc_entrypoint=cli; cch=a1b2F;\nYou are Claude Code."
 	want := "x-anthropic-billing-header: cc_version=2.1.330; cc_entrypoint=cli; cch=<cch>;\nYou are Claude Code."
@@ -91,9 +159,10 @@ func TestNormalizeBillingHeaderReplacesFiveHexCCH(t *testing.T) {
 	require.Equal(t, nonHeader, qoder.NormalizeBillingHeader(nonHeader))
 }
 
-// TestDeriveThinkingDirectivePrecedence verifies Qoder's reasoning precedence
-// across explicit disable modes, effort aliases, token budgets, adaptive switches,
-// and unrecognized effort strings such as "ultra".
+// TestDeriveThinkingDirectivePrecedence evaluates combinations of reasoning
+// modes, effort aliases, token budgets, and unknown effort labels through
+// DeriveThinkingDirective. It verifies that explicit disable signals override
+// enabling inputs and recognized active efforts precede budget fallbacks.
 func TestDeriveThinkingDirectivePrecedence(t *testing.T) {
 	i64 := func(v int64) *int64 { return &v }
 	cases := []struct {
@@ -129,9 +198,10 @@ func TestDeriveThinkingDirectivePrecedence(t *testing.T) {
 	}
 }
 
-// TestRestrictToolsAndWireValue validates allowed_tools subset filtering in
-// declaration order, rejection of undeclared functions or invalid modes, and
-// conversion of collapsed ToolChoice values to desktop wire parameters.
+// TestRestrictToolsAndWireValue applies valid and invalid allowed_tools subsets
+// onto declared Qoder functions via RestrictAllowedTools and RestrictTools. It
+// verifies declaration-order filtering without caller mutation, desktop
+// WireValue formatting, and *qoder.RequestError rejection on undeclared names.
 func TestRestrictToolsAndWireValue(t *testing.T) {
 	tools := []qoder.Tool{
 		{Type: "function", Function: qoder.ToolFunction{Name: "first", Parameters: jsontext.Value(`{"type":"object"}`)}},
@@ -174,9 +244,10 @@ func TestRestrictToolsAndWireValue(t *testing.T) {
 	require.True(t, qoder.IsRequestError(err))
 }
 
-// TestPayloadRequestDeterministicMarshalDecodeAndClone verifies deterministic
-// JSON round-trips, session precedence, and deep-copy isolation across nested
-// text blocks, tool calls, and raw JSON Schema buffers.
+// TestPayloadRequestDeterministicMarshalDecodeAndClone serializes, decodes, and
+// clones a populated PayloadRequest carrying session hints, cache breakpoints,
+// tool calls, and schemas. It verifies byte-identical marshaling, session ID
+// precedence, and deep-copy isolation when mutating nested slices and pointers.
 func TestPayloadRequestDeterministicMarshalDecodeAndClone(t *testing.T) {
 	strict := true
 	orig := &qoder.PayloadRequest{

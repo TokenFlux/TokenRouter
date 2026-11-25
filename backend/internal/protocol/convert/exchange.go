@@ -149,6 +149,11 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 
 	effRoute := opts.Route
 	effRoute.Dialect = resolveEffectiveDialect(opts.Route)
+	if effRoute.Upstream == protocol.ProtocolQoderChat {
+		// Enforce Qoder's stateless Responses and strict tool-pairing rules only when
+		// the client request originated as OpenAI Responses or input-shaped Cursor Chat.
+		effRoute.Dialect.StatelessResponses = opts.Route.Client == protocol.ProtocolOpenAIResponses || cursorChatInput
+	}
 
 	clientModel := opts.ClientModel
 	if clientModel == "" {

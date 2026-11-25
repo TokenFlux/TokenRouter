@@ -62,7 +62,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 
 为防止无类型扩展退化为隐式耦合通道，仓库通过测试执行三条约束：
 
-1. 源码扫描测试禁止 `protocol/codec` 与 `protocol/convert` 的生产代码出现 `.Members[` 按键读写，任何需按名读取的字段必须先提升为建模字段。
+1. 源码扫描测试禁止 `protocol/codec`、`protocol/qoder` 与 `protocol/convert` 的生产代码出现 `.Members[` 按键读写，任何需按名读取的字段必须先提升为建模字段。
 2. 普查快照测试遍历真实客户端录制语料，将落入 `Extra` 与 `OpaqueItem` 的 JSON 路径写入 `testdata/golden/census/<protocol>.txt`，使新版客户端字段在评审时可见。
 3. 新增 IR 建模字段须满足至少两个协议存在等价概念，或某一目标编码器必须读取该字段才能生成合法上游请求。
 
@@ -84,7 +84,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 | 连续性与推理历史 | `ReplayScheme`、`ProviderID`、`ReasoningHistory`、`PlaceholderToken` | 指定端点签发与接受的令牌方案、账号绑定提供商 ID、明文推理回传范围（`none`、`tool_turns`、`all`）及无签名调用占位符 |
 | 推理预算与档位 | `Reasoning`、`StripEffort` | 提供模型支持的思考开关、档位集合、预算上下限与输出余量，并在需要时剥离出站线级 `effort` |
 | Schema 与参数过滤 | `SchemaDialect`、`DropTemperature`、`DropTopP`、`DropTopK`、`OmitStopSequences` | 选择 JSON Schema 清洗方言（标准透传、Gemini 大写类型子集、Antigravity 小写七键白名单加描述约束提示）并按模型属性剔除禁用的采样和停止序列参数 |
-| 协议附加开关 | `OmitStoreAndInclude`、`AllowBillingHeader` | 控制跨协议 Responses 默认字段注入与客户端计费头文本保留 |
+| 协议附加开关 | `OmitStoreAndInclude`、`AllowBillingHeader`、`StatelessResponses` | 控制跨协议 Responses 默认字段注入、客户端计费头文本保留，以及面向无状态上游的 Responses 来源状态与工具配对门禁 |
 
 <a id="conversion_pipeline"></a>
 ## 转换引擎与管线

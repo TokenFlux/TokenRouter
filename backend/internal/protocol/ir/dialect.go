@@ -95,7 +95,11 @@ type Dialect struct {
 	OmitStopSequences   bool                  // omit stop sequences per target rules
 	OmitStoreAndInclude bool                  // omit cross-protocol store and include defaults
 	AllowBillingHeader  bool                  // retain x-anthropic-billing-header in system text
-	PlaceholderToken    string                // Gemini fallback thoughtSignature for unsigned calls
+	// StatelessResponses activates Responses-origin statelessness and strict
+	// tool-pairing gates when encoding requests for stateless upstreams such as
+	// Qoder, leaving Chat Completions and Anthropic Messages requests exempt.
+	StatelessResponses bool   // enforce Responses statelessness and tool-pairing gates
+	PlaceholderToken   string // Gemini fallback thoughtSignature for unsigned calls
 }
 
 // DefaultRuntime constructs a production Runtime backed by time.Now and

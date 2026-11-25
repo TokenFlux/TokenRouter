@@ -334,6 +334,46 @@ func ReadGoProductionSources(dirs ...string) ([]GoSourceFile, error) {
 	return out, nil
 }
 
+// ReadJSONFixtures walks each supplied directory on disk and returns all .json
+// files sorted by slash-separated path. Pure codec test suites call this helper
+// to load saved IR golden snapshots across sibling directories without importing
+// os directly, and unreadable paths return a non-nil error.
+func ReadJSONFixtures(dirs ...string) ([]GoSourceFile, error) {
+	var out []GoSourceFile
+	for _, dir := range dirs {
+		err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				if p != dir && isIgnoredEntry(entry.Name()) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(entry.Name(), ".json") || isIgnoredEntry(entry.Name()) {
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			out = append(out, GoSourceFile{
+				Path: filepath.ToSlash(p),
+				Data: bytes.Clone(data),
+			})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(out, func(a, b GoSourceFile) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return out, nil
+}
+
 // scanWireFixtures walks hand-written request, stream, and response folders
 // beneath wire/ inside the backing filesystem.
 func (c *Corpus) scanWireFixtures() ([]Fixture, error) {
