@@ -1,0 +1,1004 @@
+{
+  "scope": "stage6_qoder",
+  "total_cases": 29,
+  "diff_case_count": 5,
+  "cases": [
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/reasoning_tool_replay.json",
+      "legacy_tools": [
+        "query_inventory"
+      ],
+      "new_tools": [
+        "query_inventory"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_inv_sku42_1",
+          "name": "query_inventory"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_inv_sku42_1",
+          "name": "query_inventory"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "QUERY_INVENTORY",
+          "lowered_name": "query_inventory",
+          "client_kind": "function",
+          "client_name": "query_inventory"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_args_empty.json",
+      "legacy_tools": [
+        "get_clock",
+        "get_uptime"
+      ],
+      "new_tools": [
+        "get_clock",
+        "get_uptime"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_CLOCK",
+          "lowered_name": "get_clock",
+          "client_kind": "function",
+          "client_name": "get_clock"
+        },
+        {
+          "upstream_alias": "GET_UPTIME",
+          "lowered_name": "get_uptime",
+          "client_kind": "function",
+          "client_name": "get_uptime"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_args_fragmented.json",
+      "legacy_tools": [
+        "write_note"
+      ],
+      "new_tools": [
+        "write_note"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "WRITE_NOTE",
+          "lowered_name": "write_note",
+          "client_kind": "function",
+          "client_name": "write_note"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_ids_missing.json",
+      "legacy_tools": [
+        "lookup_host"
+      ],
+      "new_tools": [
+        "lookup_host"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "LOOKUP_HOST",
+          "lowered_name": "lookup_host",
+          "client_kind": "function",
+          "client_name": "lookup_host"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_parallel.json",
+      "legacy_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "new_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_weather_lon_1",
+          "name": "get_weather"
+        },
+        {
+          "call_id": "call_time_lon_2",
+          "name": "get_time"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_weather_lon_1",
+          "name": "get_weather"
+        },
+        {
+          "call_id": "call_time_lon_2",
+          "name": "get_time"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        },
+        {
+          "upstream_alias": "GET_TIME",
+          "lowered_name": "get_time",
+          "client_kind": "function",
+          "client_name": "get_time"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_parallel_interleaved.json",
+      "legacy_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "new_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        },
+        {
+          "upstream_alias": "GET_TIME",
+          "lowered_name": "get_time",
+          "client_kind": "function",
+          "client_name": "get_time"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_result_error.json",
+      "legacy_tools": [
+        "read_audit_log"
+      ],
+      "new_tools": [
+        "read_audit_log"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_audit_err_1",
+          "name": "read_audit_log"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_audit_err_1",
+          "name": "read_audit_log"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "READ_AUDIT_LOG",
+          "lowered_name": "read_audit_log",
+          "client_kind": "function",
+          "client_name": "read_audit_log"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "chat_to_qoder",
+      "fixture": "wire/openai_chat_completions/request/tool_single.json",
+      "legacy_tools": [
+        "get_weather"
+      ],
+      "new_tools": [
+        "get_weather"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_weather_tok_1",
+          "name": "get_weather"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_weather_tok_1",
+          "name": "get_weather"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "synthetic/qoder/messages_overlong_tool_identifier.json",
+      "legacy_tools": [
+        "enterprise_observability_cluster_diagnostic_latency_histogram_report_v2"
+      ],
+      "new_tools": [
+        "enterprise_observability_cluster_diagnostic_latency_hi__19234379"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "toolu_ov_1",
+          "name": "enterprise_observability_cluster_diagnostic_latency_histogram_report_v2"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "toolu_ov_1",
+          "name": "enterprise_observability_cluster_diagnostic_latency_hi__19234379"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "ENTERPRISE_OBSERVABILITY_CLUSTER_DIAGNOSTIC_LATENCY_HI__19234379",
+          "lowered_name": "enterprise_observability_cluster_diagnostic_latency_hi__19234379",
+          "client_kind": "function",
+          "client_name": "enterprise_observability_cluster_diagnostic_latency_histogram_report_v2"
+        }
+      ],
+      "name_diffs": [
+        {
+          "surface": "declared_tool",
+          "slot": "0",
+          "legacy_name": "enterprise_observability_cluster_diagnostic_latency_histogram_report_v2",
+          "new_name": "enterprise_observability_cluster_diagnostic_latency_hi__19234379"
+        },
+        {
+          "surface": "history_call",
+          "slot": "toolu_ov_1",
+          "legacy_name": "enterprise_observability_cluster_diagnostic_latency_histogram_report_v2",
+          "new_name": "enterprise_observability_cluster_diagnostic_latency_hi__19234379"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/reasoning_tool_replay.json",
+      "legacy_tools": [
+        "query_inventory"
+      ],
+      "new_tools": [
+        "query_inventory"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_inv_sku42_1",
+          "name": "query_inventory"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_inv_sku42_1",
+          "name": "query_inventory"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "QUERY_INVENTORY",
+          "lowered_name": "query_inventory",
+          "client_kind": "function",
+          "client_name": "query_inventory"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_args_empty.json",
+      "legacy_tools": [
+        "get_clock",
+        "get_uptime"
+      ],
+      "new_tools": [
+        "get_clock",
+        "get_uptime"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_CLOCK",
+          "lowered_name": "get_clock",
+          "client_kind": "function",
+          "client_name": "get_clock"
+        },
+        {
+          "upstream_alias": "GET_UPTIME",
+          "lowered_name": "get_uptime",
+          "client_kind": "function",
+          "client_name": "get_uptime"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_args_fragmented.json",
+      "legacy_tools": [
+        "write_note"
+      ],
+      "new_tools": [
+        "write_note"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "WRITE_NOTE",
+          "lowered_name": "write_note",
+          "client_kind": "function",
+          "client_name": "write_note"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_ids_missing.json",
+      "legacy_tools": [
+        "lookup_host"
+      ],
+      "new_tools": [
+        "lookup_host"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "LOOKUP_HOST",
+          "lowered_name": "lookup_host",
+          "client_kind": "function",
+          "client_name": "lookup_host"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_parallel.json",
+      "legacy_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "new_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_weather_lon_1",
+          "name": "get_weather"
+        },
+        {
+          "call_id": "call_time_lon_2",
+          "name": "get_time"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_weather_lon_1",
+          "name": "get_weather"
+        },
+        {
+          "call_id": "call_time_lon_2",
+          "name": "get_time"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        },
+        {
+          "upstream_alias": "GET_TIME",
+          "lowered_name": "get_time",
+          "client_kind": "function",
+          "client_name": "get_time"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_parallel_interleaved.json",
+      "legacy_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "new_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        },
+        {
+          "upstream_alias": "GET_TIME",
+          "lowered_name": "get_time",
+          "client_kind": "function",
+          "client_name": "get_time"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_result_error.json",
+      "legacy_tools": [
+        "read_audit_log"
+      ],
+      "new_tools": [
+        "read_audit_log"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_audit_err_1",
+          "name": "read_audit_log"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_audit_err_1",
+          "name": "read_audit_log"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "READ_AUDIT_LOG",
+          "lowered_name": "read_audit_log",
+          "client_kind": "function",
+          "client_name": "read_audit_log"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "messages_to_qoder",
+      "fixture": "wire/anthropic_messages/request/tool_single.json",
+      "legacy_tools": [
+        "get_weather"
+      ],
+      "new_tools": [
+        "get_weather"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_weather_tok_1",
+          "name": "get_weather"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_weather_tok_1",
+          "name": "get_weather"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "synthetic/qoder/responses_custom_punctuation_and_disappeared_ns.json",
+      "legacy_tools": [],
+      "new_tools": [
+        "code_exec",
+        "enterprise_observability_telemetry_connector__query_di__5375327d"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_old_ns",
+          "name": "inspect"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_old_ns",
+          "name": "retired_ns__inspect"
+        },
+        {
+          "call_id": "call_exec_1",
+          "name": "code_exec"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "CODE_EXEC",
+          "lowered_name": "code_exec",
+          "client_kind": "custom",
+          "client_name": "code_exec_05394d75"
+        },
+        {
+          "upstream_alias": "ENTERPRISE_OBSERVABILITY_TELEMETRY_CONNECTOR__QUERY_DI__5375327D",
+          "lowered_name": "enterprise_observability_telemetry_connector__query_di__5375327d",
+          "client_kind": "function",
+          "namespace": "enterprise_observability_telemetry_connector",
+          "client_name": "query_distributed_trace_spans_by_service"
+        }
+      ],
+      "name_diffs": [
+        {
+          "surface": "declared_tool",
+          "slot": "0",
+          "legacy_name": "",
+          "new_name": "code_exec"
+        },
+        {
+          "surface": "declared_tool",
+          "slot": "1",
+          "legacy_name": "",
+          "new_name": "enterprise_observability_telemetry_connector__query_di__5375327d"
+        },
+        {
+          "surface": "history_call",
+          "slot": "call_old_ns",
+          "legacy_name": "inspect",
+          "new_name": "retired_ns__inspect"
+        },
+        {
+          "surface": "history_call",
+          "slot": "call_exec_1",
+          "legacy_name": "",
+          "new_name": "code_exec"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/reasoning_tool_replay.json",
+      "legacy_tools": [
+        "query_inventory"
+      ],
+      "new_tools": [
+        "query_inventory"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_inv_sku42_1",
+          "name": "query_inventory"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_inv_sku42_1",
+          "name": "query_inventory"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "QUERY_INVENTORY",
+          "lowered_name": "query_inventory",
+          "client_kind": "function",
+          "client_name": "query_inventory"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_args_empty.json",
+      "legacy_tools": [
+        "get_clock",
+        "get_uptime"
+      ],
+      "new_tools": [
+        "get_clock",
+        "get_uptime"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_CLOCK",
+          "lowered_name": "get_clock",
+          "client_kind": "function",
+          "client_name": "get_clock"
+        },
+        {
+          "upstream_alias": "GET_UPTIME",
+          "lowered_name": "get_uptime",
+          "client_kind": "function",
+          "client_name": "get_uptime"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_args_fragmented.json",
+      "legacy_tools": [
+        "write_note"
+      ],
+      "new_tools": [
+        "write_note"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "WRITE_NOTE",
+          "lowered_name": "write_note",
+          "client_kind": "function",
+          "client_name": "write_note"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_ids_missing.json",
+      "legacy_tools": [
+        "lookup_host"
+      ],
+      "new_tools": [
+        "lookup_host"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "LOOKUP_HOST",
+          "lowered_name": "lookup_host",
+          "client_kind": "function",
+          "client_name": "lookup_host"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_parallel.json",
+      "legacy_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "new_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_weather_lon_1",
+          "name": "get_weather"
+        },
+        {
+          "call_id": "call_time_lon_2",
+          "name": "get_time"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_weather_lon_1",
+          "name": "get_weather"
+        },
+        {
+          "call_id": "call_time_lon_2",
+          "name": "get_time"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        },
+        {
+          "upstream_alias": "GET_TIME",
+          "lowered_name": "get_time",
+          "client_kind": "function",
+          "client_name": "get_time"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_parallel_interleaved.json",
+      "legacy_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "new_tools": [
+        "get_weather",
+        "get_time"
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        },
+        {
+          "upstream_alias": "GET_TIME",
+          "lowered_name": "get_time",
+          "client_kind": "function",
+          "client_name": "get_time"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_result_error.json",
+      "legacy_tools": [
+        "read_audit_log"
+      ],
+      "new_tools": [
+        "read_audit_log"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_audit_err_1",
+          "name": "read_audit_log"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_audit_err_1",
+          "name": "read_audit_log"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "READ_AUDIT_LOG",
+          "lowered_name": "read_audit_log",
+          "client_kind": "function",
+          "client_name": "read_audit_log"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tool_single.json",
+      "legacy_tools": [
+        "get_weather"
+      ],
+      "new_tools": [
+        "get_weather"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_weather_tok_1",
+          "name": "get_weather"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_weather_tok_1",
+          "name": "get_weather"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "GET_WEATHER",
+          "lowered_name": "get_weather",
+          "client_kind": "function",
+          "client_name": "get_weather"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tools_custom.json",
+      "legacy_tools": [],
+      "new_tools": [
+        "apply_patch"
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_patch_1",
+          "name": "apply_patch"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "APPLY_PATCH",
+          "lowered_name": "apply_patch",
+          "client_kind": "custom",
+          "client_name": "apply_patch"
+        }
+      ],
+      "name_diffs": [
+        {
+          "surface": "declared_tool",
+          "slot": "0",
+          "legacy_name": "",
+          "new_name": "apply_patch"
+        },
+        {
+          "surface": "history_call",
+          "slot": "call_patch_1",
+          "legacy_name": "",
+          "new_name": "apply_patch"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tools_namespace.json",
+      "legacy_tools": [],
+      "new_tools": [
+        "read_text_file",
+        "collaboration__spawn_agent",
+        "enterprise_observability_telemetry_connector__query_di__5375327d"
+      ],
+      "legacy_calls": [
+        {
+          "call_id": "call_ns_read_1",
+          "name": "read_text_file"
+        },
+        {
+          "call_id": "call_ns_spawn_1",
+          "name": "spawn_agent"
+        }
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_ns_read_1",
+          "name": "read_text_file"
+        },
+        {
+          "call_id": "call_ns_spawn_1",
+          "name": "collaboration__spawn_agent"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "READ_TEXT_FILE",
+          "lowered_name": "read_text_file",
+          "client_kind": "function",
+          "client_name": "read_text_file"
+        },
+        {
+          "upstream_alias": "COLLABORATION__SPAWN_AGENT",
+          "lowered_name": "collaboration__spawn_agent",
+          "client_kind": "function",
+          "namespace": "collaboration",
+          "client_name": "spawn_agent"
+        },
+        {
+          "upstream_alias": "ENTERPRISE_OBSERVABILITY_TELEMETRY_CONNECTOR__QUERY_DI__5375327D",
+          "lowered_name": "enterprise_observability_telemetry_connector__query_di__5375327d",
+          "client_kind": "function",
+          "namespace": "enterprise_observability_telemetry_connector",
+          "client_name": "query_distributed_trace_spans_by_service"
+        }
+      ],
+      "name_diffs": [
+        {
+          "surface": "declared_tool",
+          "slot": "0",
+          "legacy_name": "",
+          "new_name": "read_text_file"
+        },
+        {
+          "surface": "declared_tool",
+          "slot": "1",
+          "legacy_name": "",
+          "new_name": "collaboration__spawn_agent"
+        },
+        {
+          "surface": "declared_tool",
+          "slot": "2",
+          "legacy_name": "",
+          "new_name": "enterprise_observability_telemetry_connector__query_di__5375327d"
+        },
+        {
+          "surface": "history_call",
+          "slot": "call_ns_spawn_1",
+          "legacy_name": "spawn_agent",
+          "new_name": "collaboration__spawn_agent"
+        }
+      ],
+      "client_names_same": true
+    },
+    {
+      "route": "responses_to_qoder",
+      "fixture": "wire/openai_responses/request/tools_search.json",
+      "legacy_tools": [],
+      "new_tools": [
+        "tool_search",
+        "read_file",
+        "pager__list_incidents"
+      ],
+      "new_calls": [
+        {
+          "call_id": "call_search_1",
+          "name": "tool_search"
+        },
+        {
+          "call_id": "call_inc_1",
+          "name": "pager__list_incidents"
+        }
+      ],
+      "restored_tools": [
+        {
+          "upstream_alias": "TOOL_SEARCH",
+          "lowered_name": "tool_search",
+          "client_kind": "client_search"
+        },
+        {
+          "upstream_alias": "READ_FILE",
+          "lowered_name": "read_file",
+          "client_kind": "function",
+          "client_name": "read_file"
+        },
+        {
+          "upstream_alias": "PAGER__LIST_INCIDENTS",
+          "lowered_name": "pager__list_incidents",
+          "client_kind": "function",
+          "namespace": "pager",
+          "client_name": "list_incidents"
+        }
+      ],
+      "name_diffs": [
+        {
+          "surface": "declared_tool",
+          "slot": "0",
+          "legacy_name": "",
+          "new_name": "tool_search"
+        },
+        {
+          "surface": "declared_tool",
+          "slot": "1",
+          "legacy_name": "",
+          "new_name": "read_file"
+        },
+        {
+          "surface": "declared_tool",
+          "slot": "2",
+          "legacy_name": "",
+          "new_name": "pager__list_incidents"
+        },
+        {
+          "surface": "history_call",
+          "slot": "call_search_1",
+          "legacy_name": "",
+          "new_name": "tool_search"
+        },
+        {
+          "surface": "history_call",
+          "slot": "call_inc_1",
+          "legacy_name": "",
+          "new_name": "pager__list_incidents"
+        }
+      ],
+      "client_names_same": true
+    }
+  ]
+}

@@ -1,0 +1,3187 @@
+package qoder
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
+)
+
+// legacy_diff_scenario_test.go executes Stage 6 Step 3 and section 6.2.4
+// four-dimensional differential verification across payload.go,
+// payload_converted.go, stream_conversion.go, stream_tool_text.go,
+// response_converted.go, output_observation.go, thinking.go, and execute.go
+// across all three Qoder client routes (messages_to_qoder, responses_to_qoder,
+// and chat_to_qoder) over wire fixtures, recorded client corpora, and Qoder
+// capability probes.
+//
+// Request comparisons diff canonical QoderPayloadRequest semantics, system
+// cch=<cch>; fingerprints, session/cache/user metadata, allowed_tools
+// subsets, thinking directives, capability rejections, and message wire shapes
+// against ParseQoderAnthropicMessagesPayload, ParseQoderResponsesPayload, and
+// ParseQoderChatCompletionsPayload. Stream and buffered comparisons diff
+// WriteQoderAnthropicStreamResponse, WriteQoderResponsesStreamResponse,
+// WriteQoderOpenAIStreamResponse, BuildQoderAnthropicMessage,
+// BuildQoderResponsesResponseWithID, and BuildQoderOpenAICompletion against
+// ReadConvertedStreaming and ReadConvertedBuffered; per-frame (Semantic,
+// Terminal) flags align 1-to-1 against executionOutput after localized D3 and
+// D12 frame projections; billing TokenUsage requires strictly zero divergence;
+// and tool-name comparisons verify D8 round-trip restoration while updating
+// testdata/golden/stage6_tool_names.json and the stage6_qoder scope inside
+// protocol/testkit/testdata/diff_ledger.json with zero pending items.
+
+const (
+	// stage6QoderLedgerScope, stage6DiffLedgerTestdataDir, and stage6ToolNameGolden
+	// locate the Stage 6 ledger slice inside protocol/testkit/testdata/diff_ledger.json
+	// and the deterministic Qoder tool-name differential golden report.
+	stage6QoderLedgerScope      = "stage6_qoder"                     // DiffLedger scope tag for Stage 6 Qoder routes
+	stage6DiffLedgerTestdataDir = "../../protocol/testkit/testdata"  // relative directory holding diff_ledger.json
+	stage6ToolNameGolden        = "stage6_tool_names.json"           // golden report path beneath testdata/golden/
+	fixedQoderDiffResponseID    = "resp_qoder_stage6_diff_000000001" // deterministic Responses ID for parity runs
+
+	// Official API specification URLs cited by D3 ledger entries when legacy Qoder
+	// stream writers or CompatOutputMeaning violated target protocol contracts.
+	qoderRefOpenAIResponsesSpec = "https://platform.openai.com/docs/api-reference/responses" // OpenAI Responses API specification
+	qoderRefOpenAIChatSpec      = "https://platform.openai.com/docs/api-reference/chat"      // OpenAI Chat Completions API specification
+	qoderRefAnthropicSpec       = "https://docs.anthropic.com/en/api/messages"               // Anthropic Messages API specification
+)
+
+// stage6QoderDiffRoutes enumerates all three Qoder client-to-upstream routes
+// matching backend/internal/app/testdata/golden/routes.txt.
+var stage6QoderDiffRoutes = []qoderDiffRouteSpec{
+	{
+		slug: "messages_to_qoder",
+		route: convert.Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolQoderChat,
+			Dialect: convert.Dialect{
+				Name:               "qoder",
+				Tools:              convert.ToolSupportFunction,
+				AllowBillingHeader: true,
+			},
+		},
+		clientModel: "claude-sonnet-4-5",
+	},
+	{
+		slug: "responses_to_qoder",
+		route: convert.Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolQoderChat,
+			Dialect: convert.Dialect{
+				Name:               "qoder",
+				Tools:              convert.ToolSupportFunction,
+				AllowBillingHeader: true,
+				StatelessResponses: true,
+			},
+		},
+		clientModel: "gpt-5",
+	},
+	{
+		slug: "chat_to_qoder",
+		route: convert.Route{
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolQoderChat,
+			Dialect: convert.Dialect{
+				Name:               "qoder",
+				Tools:              convert.ToolSupportFunction,
+				AllowBillingHeader: true,
+			},
+		},
+		clientModel: "gpt-4o",
+	},
+}
+
+// qoderDiffRouteSpec pairs a stable Qoder route slug with its convert.Route and echoed client model.
+type qoderDiffRouteSpec struct {
+	slug        string        // stable route identifier
+	route       convert.Route // client protocol, ProtocolQoderChat upstream, and default Dialect
+	clientModel string        // client-visible model echoed in responses
+}
+
+// qoderLedgerAccumulator collects deduplicated Stage 6 DiffLedgerEntry records in insertion order.
+type qoderLedgerAccumulator struct {
+	seen  map[string]bool           // composite key deduplicating identical (Category, Route, Direction, Fixture) tuples
+	items []testkit.DiffLedgerEntry // ordered ledger entries for stage6_qoder
+}
+
+// qoderPayloadSnapshot captures every semantic and fingerprinting field of a
+// QoderPayloadRequest for canonical JSONDiff comparison.
+type qoderPayloadSnapshot struct {
+	Model             string                  `json:"model"`                      // effective upstream model key
+	System            string                  `json:"system"`                     // normalized cch=<cch>; system prompt
+	SystemFingerprint string                  `json:"system_fingerprint"`         // QoderSystemFingerprint(System)
+	MaxTokens         int                     `json:"max_tokens"`                 // positive completion token limit
+	Thinking          QoderThinkingDirective  `json:"thinking"`                   // effective thinking switch and effort
+	ToolChoice        any                     `json:"tool_choice,omitempty"`      // effective Qoder tool_choice policy
+	ExplicitSession   string                  `json:"explicit_session,omitempty"` // explicit session_id or conversation_id
+	PromptCacheKey    string                  `json:"prompt_cache_key,omitempty"` // prompt_cache_key metadata
+	MetadataUserID    string                  `json:"metadata_user_id,omitempty"` // extracted metadata user identifier
+	Tools             []any                   `json:"tools"`                      // outbound function tool definitions
+	ToolsFingerprint  string                  `json:"tools_fingerprint"`          // QoderFingerprintAny(Tools)
+	Messages          []qoderMsgFieldSnapshot `json:"messages"`                   // normalized conversation history
+}
+
+// qoderMsgFieldSnapshot captures both in-memory fields and wire serialization of one QoderMessage.
+type qoderMsgFieldSnapshot struct {
+	Role        string           `json:"role"`                   // "user", "assistant", or "tool"
+	Text        string           `json:"text"`                   // scalar text content
+	ToolCallID  string           `json:"tool_call_id,omitempty"` // tool result correlation ID
+	TextContent []map[string]any `json:"text_content,omitempty"` // discrete text blocks when preserved
+	Wire        map[string]any   `json:"wire"`                   // QoderPayloadMessageFromMessage(msg)
+}
+
+// qoderReqExemption pairs a categorized DiffLedgerEntry with a JSONDiff path predicate.
+type qoderReqExemption struct {
+	entry testkit.DiffLedgerEntry         // categorized D2, D5, or D8 request ledger entry
+	allow func(testkit.JSONDiffItem) bool // predicate consuming only paths explained by entry
+}
+
+// qoderRecordingSink records HTTP status, headers, raw payload bytes, and per-event
+// (Semantic, Terminal) SSE frames emitted through executionOutput.
+type qoderRecordingSink struct {
+	status int          // recorded HTTP status code from Begin
+	header http.Header  // cloned HTTP headers from Begin
+	body   bytes.Buffer // concatenated raw bytes across all non-empty Emit calls
+	frames []sse.Frame  // parsed SSE frames annotated with Emit's (Semantic, Terminal) flags
+}
+
+// qoderStreamScenario defines one deterministic Qoder upstream SSE + buffered scenario.
+type qoderStreamScenario struct {
+	name       string // scenario identifier
+	sseBytes   []byte // wrapped Qoder SSE stream bytes
+	abnormal   bool   // true when the stream terminates via wrapped APIError or truncated EOF
+	hasTools   bool   // whether the paired client request declares tools
+	reqVariant string // optional specialized client request selector ("custom", "namespace", "search", "empty_args", "alias")
+}
+
+// qoderStreamEval bundles legacy and new streaming and buffered outputs for one (route, scenario) pair.
+type qoderStreamEval struct {
+	spec       qoderDiffRouteSpec  // evaluated Qoder route
+	scenario   qoderStreamScenario // upstream Qoder stream scenario
+	fixPath    string              // synthetic fixture path recorded in diff_ledger.json
+	clientBody []byte              // client wire request JSON bytes
+	legFrames  []sse.Frame         // legacy SSE frames after executionOutput(CompatOutputMeaning)
+	newFrames  []sse.Frame         // ReadConvertedStreaming SSE frames after executionOutput(skipCompatMeaning)
+	legErr     error               // error returned by WriteQoder*StreamResponse
+	newErr     error               // error returned by ReadConvertedStreaming
+	legUsage   upstream.TokenUsage // TokenUsage reported by WriteQoder*StreamResponse
+	newUsage   upstream.TokenUsage // TokenUsage reported by ReadConvertedStreaming
+	legHasUse  bool                // HasUsage reported by WriteQoder*StreamResponse
+	newHasUse  bool                // HasUsage reported by ReadConvertedStreaming
+	legResp    *ir.Response        // decoded legacy client stream response when parseable
+	newResp    *ir.Response        // decoded new client stream response when normal
+	legBufJSON []byte              // buffered JSON returned by BuildQoder*
+	newBufJSON []byte              // buffered JSON written by ReadConvertedBuffered
+	legBufResp *ir.Response        // decoded legacy buffered response when parseable
+	newBufResp *ir.Response        // decoded new buffered response when normal
+	newLosses  []ir.Loss           // accumulated convert.Exchange losses after stream close
+}
+
+// qoderFlagToken projects a single client SSE frame onto its logical kind and (Semantic, Terminal) flags.
+type qoderFlagToken struct {
+	kind     string // protocol-specific frame kind label
+	semantic bool   // observed Semantic flag
+	terminal bool   // observed Terminal flag
+}
+
+// qoderFlagPlan declares the localized D3 and D12 frame alignment rules active on a normal stream.
+type qoderFlagPlan struct {
+	d3CompatMisflagged         bool // CompatOutputMeaning misflagged signature_delta, custom_tool_call, tool_search_call, or response.incomplete
+	d3MissingRespLifecycle     bool // legacy WriteQoderResponsesStreamResponse omitted response.in_progress and response.content_part.{added,done}
+	d3FinishReasonMismatch     bool // legacy emitted response.completed instead of response.incomplete on length finish
+	d3ChatUsageBeforeFinish    bool // legacy WriteQoderOpenAIStreamResponse emitted chat_usage before chat_finish
+	d3EmptyToolArgsDelta       bool // legacy omitted "{}" arguments delta on empty-arg Chat or Responses tool calls
+	d12PlainSignatureDelta     bool // convert seals tokenless Qoder reasoning with signature_delta(true,false)
+	d12EmptyTextBlockOmitted   bool // convert omits legacy empty text("") block on empty_response
+	d12MessagesEmptyInputDelta bool // convert emits standard input_json_delta("{}") on parameterless Messages tool_use
+	d12ChatReasoningPreserved  bool // convert preserves chat_reasoning_delta(true,false) omitted by legacy Chat writer
+	d12ToolArgsBuffered        bool // convert buffers Qoder tool deltas per call, coalescing chunks and ordering parallel items sequentially
+	d12RestoredClientTools     bool // convert emits custom_tool_call or tool_search_call items instead of raw function_call
+}
+
+// qoderToolCallRecord captures one historical tool call ID and outbound function name.
+type qoderToolCallRecord struct {
+	CallID string `json:"call_id"` // tool call correlation ID
+	Name   string `json:"name"`    // outbound Qoder function name
+}
+
+// qoderToolNameDiffItem records one declared tool or historical call whose outbound Qoder name changed.
+type qoderToolNameDiffItem struct {
+	Surface    string `json:"surface"`     // "declared_tool" or "history_call"
+	Slot       string `json:"slot"`        // index or call_id
+	LegacyName string `json:"legacy_name"` // legacy outbound tool name (empty when legacy dropped the tool)
+	NewName    string `json:"new_name"`    // new outbound Qoder tool name
+}
+
+// qoderRestoredToolRecord captures the client-visible tool identity restored from an upstream Qoder call.
+type qoderRestoredToolRecord struct {
+	UpstreamAlias string      `json:"upstream_alias"`       // simulated Qoder upstream function name
+	LoweredName   string      `json:"lowered_name"`         // reverse-mapped declared function name
+	ClientKind    ir.ToolKind `json:"client_kind"`          // restored client ToolKind
+	Namespace     string      `json:"namespace,omitzero"`   // restored client namespace when scoped
+	ClientName    string      `json:"client_name,omitzero"` // restored client-visible tool name
+}
+
+// qoderToolNameCaseEntry summarizes one (route, fixture) tool-name comparison in stage6_tool_names.json.
+type qoderToolNameCaseEntry struct {
+	Route           string                    `json:"route"`                   // Qoder route slug
+	Fixture         string                    `json:"fixture"`                 // source fixture path
+	LegacyTools     []string                  `json:"legacy_tools"`            // outbound tool names from ParseQoder*Payload
+	NewTools        []string                  `json:"new_tools"`               // outbound tool names from PayloadRequestFromIR
+	LegacyCalls     []qoderToolCallRecord     `json:"legacy_calls,omitzero"`   // historical call names from ParseQoder*Payload
+	NewCalls        []qoderToolCallRecord     `json:"new_calls,omitzero"`      // historical call names from PayloadRequestFromIR
+	RestoredTools   []qoderRestoredToolRecord `json:"restored_tools,omitzero"` // verified round-trip client tool restorations
+	NameDiffs       []qoderToolNameDiffItem   `json:"name_diffs,omitzero"`     // D8 name diffs against legacy declared tools
+	ClientNamesSame bool                      `json:"client_names_same"`       // true when all shared client tool names restore identically
+}
+
+// qoderToolNameDiffReport is the top-level golden document written to testdata/golden/stage6_tool_names.json.
+type qoderToolNameDiffReport struct {
+	Scope         string                   `json:"scope"`           // "stage6_qoder"
+	TotalCases    int                      `json:"total_cases"`     // total evaluated (route, fixture) cases
+	DiffCaseCount int                      `json:"diff_case_count"` // cases with non-empty NameDiffs
+	Cases         []qoderToolNameCaseEntry `json:"cases"`           // deterministic sorted case entries
+}
+
+// qoderFlagPlanHits counts how many frames were touched by D3 and D12 rules.
+type qoderFlagPlanHits struct {
+	d3  int // frames normalized or excised under D3
+	d12 int // frames coalesced or excised under D12
+}
+
+// TestStage6QoderLegacyDifferentialAndLedger executes the complete Stage 6 Step 3
+// four-dimensional differential verification across requests, streams and
+// buffered responses, per-frame (Semantic, Terminal) flags, billing TokenUsage,
+// and tool names. Every observed divergence must map to an authorized D1..D14
+// category in diff_ledger.json under stage6_qoder with zero pending items and
+// zero billing usage drift.
+func TestStage6QoderLegacyDifferentialAndLedger(t *testing.T) {
+	acc := &qoderLedgerAccumulator{seen: make(map[string]bool)}
+
+	t.Run("requests", func(t *testing.T) {
+		diffStage6QoderRequests(t, acc)
+	})
+	t.Run("streams_buffered_flags_and_billing_usage", func(t *testing.T) {
+		diffStage6QoderStreamsBufferedFlagsAndUsage(t, acc)
+	})
+	t.Run("tool_names", func(t *testing.T) {
+		diffStage6QoderToolNames(t, acc)
+	})
+
+	entries := acc.entries()
+	require.NotEmpty(t, entries, "expected categorized stage6_qoder ledger entries")
+	testkit.AssertDiffLedgerScope(t, stage6DiffLedgerTestdataDir, stage6QoderLedgerScope, entries)
+}
+
+// add records entry in a if its (Category, Route, Direction, Fixture) key has not been seen yet.
+func (a *qoderLedgerAccumulator) add(entry testkit.DiffLedgerEntry) {
+	key := fmt.Sprintf("%s|%s|%s|%s", entry.Category, entry.Route, entry.Direction, entry.Fixture)
+	if a.seen[key] {
+		return
+	}
+	a.seen[key] = true
+	a.items = append(a.items, entry)
+}
+
+// entries returns a cloned slice of all accumulated Stage 6 ledger entries.
+func (a *qoderLedgerAccumulator) entries() []testkit.DiffLedgerEntry {
+	return slices.Clone(a.items)
+}
+
+// Begin records the downstream HTTP status and cloned headers on s.
+func (s *qoderRecordingSink) Begin(h upstream.OutputHead) error {
+	s.status = h.Status
+	if h.Header != nil {
+		s.header = h.Header.Clone()
+	}
+	return nil
+}
+
+// Emit appends non-empty event bytes to s.body and records parsed SSE frames
+// annotated with event.Semantic and event.Terminal.
+func (s *qoderRecordingSink) Emit(event upstream.OutputEvent) error {
+	if len(event.Data) == 0 {
+		return nil
+	}
+	_, _ = s.body.Write(event.Data)
+	parsed, err := testkit.ParseSSEBytes(event.Data)
+	if err == nil {
+		for _, f := range parsed {
+			f.Semantic = event.Semantic
+			f.Terminal = event.Terminal
+			s.frames = append(s.frames, f)
+		}
+	}
+	return nil
+}
+
+// newDeterministicQoderExchangeRuntime returns a repeatable convert.Runtime for
+// Stage 6 Qoder differential comparisons.
+func newDeterministicQoderExchangeRuntime(responseID string) convert.Runtime {
+	seq := 0
+	return convert.Runtime{
+		Now: func() time.Time {
+			return time.Unix(1760000000, 0).UTC()
+		},
+		NewID: func(prefix string) string {
+			if prefix == "resp_" && responseID != "" {
+				return responseID
+			}
+			seq++
+			if prefix == "" {
+				return fmt.Sprintf("qoder_id_%d", seq)
+			}
+			if prefix[len(prefix)-1] == '_' || prefix[len(prefix)-1] == '-' {
+				return fmt.Sprintf("%s%d", prefix, seq)
+			}
+			return fmt.Sprintf("%s_%d", prefix, seq)
+		},
+	}
+}
+
+// parseLegacyQoderRequest invokes the legacy protocol-specific Qoder request
+// parser followed by withEffectiveControls.
+func parseLegacyQoderRequest(proto protocol.ProtocolID, body []byte, caps *modelrules.Resolution) (QoderPayloadRequest, error) {
+	var req QoderPayloadRequest
+	var err error
+	switch proto {
+	case protocol.ProtocolAnthropicMessages:
+		req, err = ParseQoderAnthropicMessagesPayload(body)
+	case protocol.ProtocolOpenAIResponses:
+		req, err = ParseQoderResponsesPayload(body)
+	case protocol.ProtocolOpenAIChatCompletions:
+		req, err = ParseQoderChatCompletionsPayload(body)
+	default:
+		return QoderPayloadRequest{}, fmt.Errorf("unsupported protocol %s", proto)
+	}
+	if err != nil {
+		if !IsRequestError(err) {
+			err = &RequestError{Code: "invalid_request", Message: err.Error()}
+		}
+		return QoderPayloadRequest{}, err
+	}
+	if caps != nil {
+		req.Capabilities = caps
+		if caps.Target.Model != "" {
+			req.Model = caps.Target.Model
+		}
+	}
+	return req.withEffectiveControls()
+}
+
+// parseNewQoderRequest runs convert.NewExchange -> protocolqoder.DecodePayload ->
+// PayloadRequestFromIR -> withEffectiveControls, matching Executor.executeConverted.
+func parseNewQoderRequest(
+	spec qoderDiffRouteSpec,
+	body []byte,
+	caps *modelrules.Resolution,
+) (QoderPayloadRequest, []byte, []ir.Loss, error) {
+	respID := ""
+	if spec.route.Client == protocol.ProtocolOpenAIResponses {
+		respID = fixedQoderDiffResponseID
+	}
+	ex, err := convert.NewExchange(body, convert.Options{
+		Route:       spec.route,
+		ClientModel: spec.clientModel,
+		Runtime:     newDeterministicQoderExchangeRuntime(respID),
+	})
+	if err != nil {
+		return QoderPayloadRequest{}, nil, nil, translateClientRequestError(err)
+	}
+	upBytes, err := ex.UpstreamRequest()
+	if err != nil {
+		return QoderPayloadRequest{}, nil, nil, translateClientRequestError(err)
+	}
+	protoReq, err := protocolqoder.DecodePayload(upBytes)
+	if err != nil {
+		return QoderPayloadRequest{}, nil, nil, translateClientRequestError(err)
+	}
+	req, err := PayloadRequestFromIR(protoReq)
+	if err != nil {
+		return QoderPayloadRequest{}, nil, nil, translateClientRequestError(err)
+	}
+	req.ResponseID = respID
+	if caps != nil {
+		req.Capabilities = caps
+		if caps.Target.Model != "" {
+			req.Model = caps.Target.Model
+		}
+	}
+	effReq, err := req.withEffectiveControls()
+	if err != nil {
+		return QoderPayloadRequest{}, nil, nil, translateProtocolQoderError(err)
+	}
+	return effReq, upBytes, ex.Losses(), nil
+}
+
+// snapshotQoderPayloadRequest builds a canonical JSON snapshot of req with
+// parsed JSON Schema parameters and canonicalized tool_call argument strings so
+// JSONDiff compares semantic structure rather than map key ordering.
+func snapshotQoderPayloadRequest(t *testing.T, req QoderPayloadRequest) []byte {
+	t.Helper()
+	normTools := make([]any, 0, len(req.Tools))
+	for _, rawTool := range req.Tools {
+		b, err := json.Marshal(rawTool)
+		require.NoError(t, err)
+		var m map[string]any
+		require.NoError(t, jsonv2.Unmarshal(b, &m, jsontext.AllowInvalidUTF8(true)))
+		normTools = append(normTools, m)
+	}
+
+	normMsgs := make([]qoderMsgFieldSnapshot, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		wire := QoderPayloadMessageFromMessage(m)
+		b, err := json.Marshal(wire)
+		require.NoError(t, err)
+		var wireMap map[string]any
+		require.NoError(t, jsonv2.Unmarshal(b, &wireMap, jsontext.AllowInvalidUTF8(true)))
+		canonicalizeMapArgumentsInPlace(wireMap)
+
+		var blocks []map[string]any
+		if len(m.TextContent) > 1 || hasMapBlockCacheControl(m.TextContent) {
+			tbBytes, tbErr := json.Marshal(m.TextContent)
+			require.NoError(t, tbErr)
+			require.NoError(t, jsonv2.Unmarshal(tbBytes, &blocks, jsontext.AllowInvalidUTF8(true)))
+		}
+		normMsgs = append(normMsgs, qoderMsgFieldSnapshot{
+			Role:        m.Role,
+			Text:        m.Text,
+			ToolCallID:  m.ToolCallID,
+			TextContent: blocks,
+			Wire:        wireMap,
+		})
+	}
+
+	snap := qoderPayloadSnapshot{
+		Model:             req.Model,
+		System:            req.System,
+		SystemFingerprint: QoderSystemFingerprint(req.System),
+		MaxTokens:         req.MaxTokens,
+		Thinking:          req.Thinking,
+		ToolChoice:        req.ToolChoice,
+		ExplicitSession:   req.ExplicitSession,
+		PromptCacheKey:    req.PromptCacheKey,
+		MetadataUserID:    req.MetadataUserID,
+		Tools:             normTools,
+		ToolsFingerprint:  QoderFingerprintAny(normTools),
+		Messages:          normMsgs,
+	}
+	out, err := jsonv2.Marshal(snap, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	require.NoError(t, err)
+	return out
+}
+
+// canonicalizeMapArgumentsInPlace rewrites JSON-encoded tool_calls[].function.arguments
+// strings into deterministic compact JSON so whitespace-only differences do not mask
+// or inflate structural argument comparisons.
+func canonicalizeMapArgumentsInPlace(node any) {
+	switch v := node.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if k == "arguments" {
+				if s, ok := child.(string); ok {
+					var parsed any
+					if jsonv2.Unmarshal([]byte(s), &parsed, jsontext.AllowInvalidUTF8(true)) == nil {
+						if canon, err := jsonv2.Marshal(parsed, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true)); err == nil {
+							v[k] = string(canon)
+							continue
+						}
+					}
+				}
+			}
+			canonicalizeMapArgumentsInPlace(child)
+		}
+	case []any:
+		for _, elem := range v {
+			canonicalizeMapArgumentsInPlace(elem)
+		}
+	}
+}
+
+// diffStage6QoderRequests compares ParseQoder*Payload against convert + PayloadRequestFromIR
+// across all wire fixtures, recorded client corpora, and targeted Qoder capability probes.
+func diffStage6QoderRequests(t *testing.T, acc *qoderLedgerAccumulator) {
+	t.Helper()
+
+	for _, spec := range stage6QoderDiffRoutes {
+		t.Run(spec.slug, func(t *testing.T) {
+			wireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
+			require.NoError(t, err)
+			corpusReqs, err := testkit.CorpusRequests(spec.route.Client)
+			require.NoError(t, err)
+			allFixes := append(slices.Clone(wireReqs), corpusReqs...)
+
+			for _, fix := range allFixes {
+				t.Run(fix.Path, func(t *testing.T) {
+					evalOneQoderRequestFixture(t, acc, spec, fix.Path, fix.Scenario, fix.Data, nil)
+				})
+			}
+		})
+	}
+
+	t.Run("qoder_specific_probes_and_rejections", func(t *testing.T) {
+		runStage6QoderRequestProbes(t, acc)
+	})
+}
+
+// evalOneQoderRequestFixture compares legacy and new Qoder request conversion on a
+// single fixture, asserting Law Q5 determinism and classifying every diff into D2, D5, or D8.
+func evalOneQoderRequestFixture(
+	t *testing.T,
+	acc *qoderLedgerAccumulator,
+	spec qoderDiffRouteSpec,
+	fixPath, scenario string,
+	body []byte,
+	caps *modelrules.Resolution,
+) {
+	t.Helper()
+
+	legReq, legErr := parseLegacyQoderRequest(spec.route.Client, body, caps)
+	newReq, up1, losses1, newErr := parseNewQoderRequest(spec, body, caps)
+
+	if newErr != nil {
+		require.Error(t, legErr, "new rejected %s (%s) with %v while legacy succeeded", fixPath, spec.slug, newErr)
+		var legQErr, newQErr *RequestError
+		require.ErrorAs(t, legErr, &legQErr)
+		require.ErrorAs(t, newErr, &newQErr)
+		require.Equal(t, legQErr.Code, newQErr.Code, "RequestError code mismatch on %s (%s)", fixPath, spec.slug)
+		return
+	}
+
+	// Law Q5: Repeated conversion produces byte-identical protocol/qoder JSON and QoderPayloadRequest snapshot.
+	newReq2, up2, losses2, err2 := parseNewQoderRequest(spec, body, caps)
+	require.NoError(t, err2)
+	require.True(t, bytes.Equal(up1, up2), "Law Q5 protocol/qoder JSON non-determinism on %s (%s)", fixPath, spec.slug)
+	require.Equal(t, losses1, losses2)
+	for _, l := range losses1 {
+		require.True(t, l.Kind.IsValid(), "invalid LossKind %q on %s (%s)", l.Kind, fixPath, spec.slug)
+	}
+
+	newSnap := snapshotQoderPayloadRequest(t, newReq)
+	newSnap2 := snapshotQoderPayloadRequest(t, newReq2)
+	require.True(t, bytes.Equal(newSnap, newSnap2), "Law Q5 QoderPayloadRequest non-determinism on %s (%s)", fixPath, spec.slug)
+	require.NotEmpty(t, newReq.Model)
+	require.Positive(t, newReq.MaxTokens)
+
+	// Handle fixtures where legacy ParseQoder*Payload failed outright on valid client features.
+	if legErr != nil {
+		entry := classifyLegacyRequestErrorFixture(t, spec, fixPath, scenario, legErr, newReq, losses1)
+		acc.add(entry)
+		return
+	}
+
+	legSnap := snapshotQoderPayloadRequest(t, legReq)
+	diffs, diffErr := testkit.JSONDiff(legSnap, newSnap)
+	require.NoError(t, diffErr)
+	if len(diffs) == 0 {
+		return
+	}
+
+	exemptions := buildQoderRequestDiffExemptions(t, spec, fixPath, scenario, body, legReq, newReq, losses1)
+	require.NotEmpty(t, exemptions, "uncategorized Qoder request diffs on %s (%s):\n%s",
+		fixPath, spec.slug, testkit.FormatJSONDiff(diffs))
+
+	var residual []testkit.JSONDiffItem
+	hits := make([]int, len(exemptions))
+	for _, d := range diffs {
+		matched := false
+		for i, ex := range exemptions {
+			if ex.allow(d) {
+				hits[i]++
+				matched = true
+			}
+		}
+		if !matched {
+			residual = append(residual, d)
+		}
+	}
+	require.Empty(t, residual, "unexplained residual Qoder request diffs on %s (%s):\n%s",
+		fixPath, spec.slug, testkit.FormatJSONDiff(residual))
+	for i, ex := range exemptions {
+		if hits[i] > 0 {
+			acc.add(ex.entry)
+		}
+	}
+}
+
+// classifyLegacyRequestErrorFixture verifies D2 or D5 acceptance when legacy
+// ParseQoder*Payload returned an error on valid multimodal, array tool-output,
+// or hosted-tool history while the IR pipeline preserves supported content cleanly.
+func classifyLegacyRequestErrorFixture(
+	t *testing.T,
+	spec qoderDiffRouteSpec,
+	fixPath, scenario string,
+	legErr error,
+	newReq QoderPayloadRequest,
+	losses []ir.Loss,
+) testkit.DiffLedgerEntry {
+	t.Helper()
+
+	switch {
+	case spec.route.Client == protocol.ProtocolAnthropicMessages &&
+		(scenario == "image_input" || scenario == "document_input"):
+		require.True(t, hasQoderLossKind(losses, ir.LossMediaUnsupported),
+			"expected media_unsupported loss on %s (%s), got %v", fixPath, spec.slug, losses)
+		require.NotEmpty(t, newReq.Messages, "expected preserved user text message on %s", fixPath)
+		return testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD2,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   fixPath,
+			Summary:   fmt.Sprintf("Preserves user text turns while dropping unsupported media blocks with media_unsupported instead of legacy ParseQoderAnthropicMessagesPayload failing (%s).", legErr.Error()),
+		}
+
+	case spec.route.Client == protocol.ProtocolAnthropicMessages && scenario == "tools_hosted_search":
+		require.True(t, hasQoderLossKind(losses, ir.LossOpaqueItemDropped),
+			"expected opaque_item_dropped loss on %s (%s), got %v", fixPath, spec.slug, losses)
+		require.NotEmpty(t, newReq.Messages)
+		return testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD5,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   fixPath,
+			Summary:   "Drops Anthropic server_tool_use and web_search_tool_result opaque items cleanly with opaque_item_dropped while preserving visible assistant text instead of legacy parser rejection.",
+		}
+
+	case spec.route.Client == protocol.ProtocolOpenAIResponses && scenario == "tool_result_image":
+		require.True(t, hasQoderLossKind(losses, ir.LossMediaUnsupported),
+			"expected media_unsupported loss on %s (%s), got %v", fixPath, spec.slug, losses)
+		require.NotEmpty(t, newReq.Messages)
+		return testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD2,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   fixPath,
+			Summary:   "Extracts text blocks from array-shaped Responses function_call_output items and drops unsupported image parts instead of legacy ParseQoderResponsesPayload failing JSON string unmarshaling.",
+		}
+
+	case spec.route.Client == protocol.ProtocolOpenAIResponses && scenario == "tools_search":
+		require.True(t, hasQoderLossKind(losses, ir.LossToolLowered),
+			"expected tool_lowered loss on %s (%s), got %v", fixPath, spec.slug, losses)
+		require.NotEmpty(t, newReq.Tools)
+		return testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD2,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirRequest,
+			Fixture:   fixPath,
+			Summary:   "Decodes object-valued Responses tool_search_call arguments and lowers tool_search plus discovered namespace tools into executable Qoder functions instead of legacy JSON string unmarshal failure.",
+		}
+
+	default:
+		t.Fatalf("unexpected legacy parser failure on %s (%s): %v", fixPath, spec.slug, legErr)
+		return testkit.DiffLedgerEntry{}
+	}
+}
+
+// buildQoderRequestDiffExemptions constructs exact path-scoped D2, D5, and D8
+// exemptions for intentional improvements between ParseQoder*Payload and the IR pipeline.
+func buildQoderRequestDiffExemptions(
+	t *testing.T,
+	spec qoderDiffRouteSpec,
+	fixPath, scenario string,
+	body []byte,
+	legReq, newReq QoderPayloadRequest,
+	losses []ir.Loss,
+) []qoderReqExemption {
+	t.Helper()
+	var out []qoderReqExemption
+
+	// D2: Discrete multi-block user TextContent and cache_control preserved on Chat/Responses.
+	if spec.route.Client != protocol.ProtocolAnthropicMessages && hasDiscreteUserTextBlocksDifference(legReq, newReq) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Preserves discrete user text_content blocks and cache_control breakpoints on Chat and Responses routes instead of flattening user content into a single unmarked string.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.Contains(d.Path, ".text_content") ||
+					(strings.Contains(d.Path, ".wire.content") && strings.HasPrefix(d.Path, "$.messages["))
+			},
+		})
+	}
+
+	// D2: Verbatim System newline join without TrimSpace or "\n\n" separator inflation.
+	if legReq.System != newReq.System {
+		require.NotEmpty(t, newReq.System)
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Preserves verbatim system/developer instruction whitespace and single-newline block joins instead of legacy TrimSpace and double-newline separator inflation.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return d.Path == "$.system" || d.Path == "$.system_fingerprint"
+			},
+		})
+	}
+
+	// D2: Historical assistant refusal text preserved inline instead of dropped.
+	if hasQoderLossKind(losses, ir.LossRefusalInlined) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Preserves historical assistant refusal text inline on Qoder assistant turns with refusal_inlined instead of legacy parsers dropping refusal content.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.messages[")
+			},
+		})
+	}
+
+	// D2: Responses client tools (custom, namespace, tool_search, additional_tools) lowered to executable Qoder functions.
+	if spec.route.Client == protocol.ProtocolOpenAIResponses &&
+		(scenario == "tools_custom" || scenario == "tools_namespace" || scenario == "tools_search" ||
+			strings.Contains(string(body), `"type":"custom"`) ||
+			strings.Contains(string(body), `"type": "custom"`) ||
+			strings.Contains(string(body), `"type":"namespace"`) ||
+			strings.Contains(string(body), `"type":"tool_search"`)) {
+		require.NotEmpty(t, newReq.Tools, "lowered Responses client tools must populate Qoder tools on %s", fixPath)
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Lowers Responses custom, namespaced, and tool_search declarations and history items into executable Qoder function tools instead of legacy ParseQoderResponsesPayload dropping them.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.tools") ||
+					d.Path == "$.tool_choice" ||
+					strings.HasPrefix(d.Path, "$.messages")
+			},
+		})
+	}
+
+	// D2: Responses assistant commentary message + subsequent function_call coalesced into a single assistant turn.
+	if spec.route.Client == protocol.ProtocolOpenAIResponses && len(legReq.Messages) != len(newReq.Messages) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Coalesces adjacent Responses assistant message commentary and function_call items into one Qoder assistant turn instead of emitting split consecutive assistant messages.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.messages")
+			},
+		})
+	}
+
+	// D2: Responses or Chat two-key {"error":...,"is_error":true} tool output unwrapping.
+	if scenario == "tool_result_error" &&
+		(spec.route.Client == protocol.ProtocolOpenAIResponses || spec.route.Client == protocol.ProtocolOpenAIChatCompletions) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Unwraps two-key error JSON envelope in tool output into clean error text while keeping paired tool correlation.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.messages[")
+			},
+		})
+	}
+
+	// D2: Array-shaped tool output containing unsupported media extracts text cleanly instead of dumping raw JSON array text.
+	if hasQoderLossKind(losses, ir.LossMediaUnsupported) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Extracts text content from multimodal tool outputs and drops unsupported media with media_unsupported instead of legacy dumping raw JSON array text.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.messages[")
+			},
+		})
+	}
+
+	// D7: Foreign or redacted thinking-only assistant turn omitted with replay_token_dropped instead of emitting empty assistant shell.
+	if hasQoderLossKind(losses, ir.LossReplayTokenDropped) && len(legReq.Messages) != len(newReq.Messages) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD7,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Omits redacted-thinking-only assistant shell turns with replay_token_dropped on stateless Qoder instead of legacy emitting an empty assistant message.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.messages")
+			},
+		})
+	}
+
+	// D4: Legacy Chat function_call / role="function" synthesized deterministic call_fn_<hex> IDs instead of raw function name.
+	if spec.route.Client == protocol.ProtocolOpenAIChatCompletions &&
+		(hasQoderLossKind(losses, ir.LossIDRewritten) || strings.Contains(string(body), `"function_call"`)) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD4,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Synthesizes deterministic call_fn_<hex> correlation IDs for legacy Chat function_call and function turns with id_rewritten instead of reusing bare function names.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.Contains(d.Path, ".tool_call_id") ||
+					strings.Contains(d.Path, ".tool_call_call_id") ||
+					(strings.Contains(d.Path, ".wire.tool_calls[") && strings.HasSuffix(d.Path, ".id"))
+			},
+		})
+	}
+
+	// D2: Chat/Messages tool_choice="none" or named function retains full declared Tools list instead of legacy pruning,
+	// or preserves explicit tool schema metadata.
+	if len(legReq.Tools) != len(newReq.Tools) && len(newReq.Tools) > len(legReq.Tools) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Retains declared function tool definitions alongside Qoder tool_choice policy instead of legacy parser pruning non-selected declarations.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.tools") || d.Path == "$.tool_choice"
+			},
+		})
+	}
+
+	// D2: Cursor top-level input[] Chat payload decoded instead of producing empty Messages.
+	if spec.route.Client == protocol.ProtocolOpenAIChatCompletions && len(legReq.Messages) == 0 && len(newReq.Messages) > 0 {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD2,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Decodes Cursor input-shaped Chat Completions payloads through Responses-compatible IR normalization instead of legacy ParseQoderChatCompletionsPayload producing empty messages.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.messages") || d.Path == "$.system" || d.Path == "$.system_fingerprint"
+			},
+		})
+	}
+
+	// D5: Responses hosted web_search_call opaque items dropped cleanly while preserving surrounding turns.
+	if hasQoderLossKind(losses, ir.LossOpaqueItemDropped) || hasQoderLossKind(losses, ir.LossHostedToolDropped) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD5,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Drops unsupported hosted tool declarations and opaque hosted call items with explicit Loss accounting while keeping executable function tools and visible messages.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.tools") || d.Path == "$.tool_choice" || strings.HasPrefix(d.Path, "$.messages")
+			},
+		})
+	}
+
+	// D8: Overlong (>64-byte) or non-identifier tool names deterministically shortened/sanitized to <=64-byte Qoder identifiers.
+	if hasToolIdentifierSanitizationDiff(legReq, newReq) {
+		out = append(out, qoderReqExemption{
+			entry: testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD8,
+				Route:     spec.slug,
+				Client:    spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirRequest,
+				Fixture:   fixPath,
+				Summary:   "Truncates and sanitizes overlong or non-identifier client tool names into deterministic <=64-byte Qoder function identifiers while restoring original client names on responses.",
+			},
+			allow: func(d testkit.JSONDiffItem) bool {
+				return strings.HasPrefix(d.Path, "$.tools") || strings.HasPrefix(d.Path, "$.messages")
+			},
+		})
+	}
+
+	return out
+}
+
+// hasDiscreteUserTextBlocksDifference reports whether newReq preserves multi-block
+// or cache-marked user TextContent omitted by legReq.
+func hasDiscreteUserTextBlocksDifference(legReq, newReq QoderPayloadRequest) bool {
+	if len(legReq.Messages) != len(newReq.Messages) {
+		return false
+	}
+	for i := range newReq.Messages {
+		legDiscrete := len(legReq.Messages[i].TextContent) > 1 || hasMapBlockCacheControl(legReq.Messages[i].TextContent)
+		newDiscrete := len(newReq.Messages[i].TextContent) > 1 || hasMapBlockCacheControl(newReq.Messages[i].TextContent)
+		if newReq.Messages[i].Role == "user" && !legDiscrete && newDiscrete {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMapBlockCacheControl reports whether blocks contains a non-nil cache_control entry.
+func hasMapBlockCacheControl(blocks []map[string]any) bool {
+	for _, b := range blocks {
+		if b["cache_control"] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// hasToolIdentifierSanitizationDiff reports whether legReq and newReq have the
+// same tool count with at least one overlong or non-identifier legacy name rewritten.
+func hasToolIdentifierSanitizationDiff(legReq, newReq QoderPayloadRequest) bool {
+	legNames := extractQoderDeclaredToolNames(legReq.Tools)
+	newNames := extractQoderDeclaredToolNames(newReq.Tools)
+	if len(legNames) == 0 || len(legNames) != len(newNames) {
+		return false
+	}
+	for i := range legNames {
+		if legNames[i] != newNames[i] && len(newNames[i]) <= 64 {
+			return true
+		}
+	}
+	return false
+}
+
+// hasQoderLossKind reports whether losses contains at least one entry with Kind == want.
+func hasQoderLossKind(losses []ir.Loss, want ir.LossKind) bool {
+	for _, l := range losses {
+		if l.Kind == want {
+			return true
+		}
+	}
+	return false
+}
+
+// runStage6QoderRequestProbes exercises Qoder-specific billing cch=<cch>;
+// normalization, session/cache/user metadata, allowed_tools filtering and
+// rejection, thinking directives and mandatory-reasoning 400 gates, ToolCall=false
+// capability gating, stateless Responses rejections, Cursor Chat input, and
+// overlong Messages tool names.
+func runStage6QoderRequestProbes(t *testing.T, acc *qoderLedgerAccumulator) {
+	t.Helper()
+
+	disableTools := false
+	mandatoryThinkingModel := qodermodel.Model{
+		Key:             "ultimate",
+		Alias:           "ultimate",
+		Enabled:         true,
+		Reasoning:       new(true),
+		CanDisable:      new(false),
+		DefaultThinking: true,
+		DefaultEffort:   "high",
+		Efforts:         []string{"low", "medium", "high"},
+	}
+	catalog := qodermodel.NewCatalog("v1", []qodermodel.Model{mandatoryThinkingModel})
+	mandatoryCaps := func(proto protocol.ProtocolID) *modelrules.Resolution {
+		res := modelrules.View{}.Resolve(modelrules.Target{
+			Model:          "ultimate",
+			ClientProtocol: string(proto),
+			ProviderModels: catalog,
+		}, modelcatalog.Attributes{})
+		return &res
+	}
+	disabledToolCaps := &modelrules.Resolution{
+		Attributes: modelcatalog.Attributes{ToolCall: &disableTools},
+	}
+
+	// 1. Exact parity probes across all three routes (must produce ZERO diff!).
+	parityProbes := []struct {
+		name string
+		spec qoderDiffRouteSpec
+		body string
+		caps *modelrules.Resolution
+	}{
+		{
+			name: "messages_billing_header_cch_session_metadata_and_thinking",
+			spec: stage6QoderDiffRoutes[0],
+			body: `{
+				"model":"ultimate",
+				"max_tokens":1024,
+				"session_id":"sess-msg-1",
+				"prompt_cache_key":"cache-msg-1",
+				"metadata":{"user_id":"{\"device_id\":\"dev1\",\"session_id\":\"s1\",\"user_id\":\"acct_99\"}"},
+				"thinking":{"type":"enabled","budget_tokens":4096},
+				"output_config":{"effort":"high"},
+				"system":[
+					{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.330; cc_entrypoint=cli; cch=1a2b3;"},
+					{"type":"text","text":"Follow repository rules.","cache_control":{"type":"ephemeral"}}
+				],
+				"tools":[{"name":"bash","description":"Run command","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}},"maximum":9007199254740993}}],
+				"tool_choice":{"type":"any"},
+				"messages":[
+					{"role":"user","content":[{"type":"text","text":"first"},{"type":"text","text":"second","cache_control":{"type":"ephemeral"}}]},
+					{"role":"assistant","content":[{"type":"text","text":"running"},{"type":"tool_use","id":"toolu_1","name":"bash","input":{"cmd":"pwd"}}]},
+					{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"/workspace"}]}
+				]
+			}`,
+			caps: mandatoryCaps(protocol.ProtocolAnthropicMessages),
+		},
+		{
+			name: "responses_allowed_tools_required_session_and_thinking",
+			spec: stage6QoderDiffRoutes[1],
+			body: `{
+				"model":"ultimate",
+				"max_output_tokens":768,
+				"session_id":"sess-resp-1",
+				"prompt_cache_key":"cache-resp-1",
+				"metadata":{"user_id":"resp-user-7"},
+				"reasoning":{"effort":"medium","summary":"auto"},
+				"instructions":"Keep answers concise.",
+				"tools":[
+					{"type":"function","name":"bash","description":"Run shell","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}},
+					{"type":"function","name":"unused_fn","description":"Unused","parameters":{"type":"object","properties":{}}}
+				],
+				"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"bash"}]},
+				"input":[
+					{"type":"message","role":"user","content":"Run pwd"},
+					{"type":"function_call","call_id":"call_r1","name":"bash","arguments":"{\"cmd\":\"pwd\"}"},
+					{"type":"function_call_output","call_id":"call_r1","output":"/repo"}
+				]
+			}`,
+			caps: mandatoryCaps(protocol.ProtocolOpenAIResponses),
+		},
+		{
+			name: "chat_allowed_tools_and_disabled_tool_pruning",
+			spec: stage6QoderDiffRoutes[2],
+			body: `{
+				"model":"auto",
+				"max_completion_tokens":512,
+				"conversation_id":"conv-chat-1",
+				"prompt_cache_key":"cache-chat-1",
+				"user":"chat-user-5",
+				"reasoning_effort":"low",
+				"tools":[{"type":"function","function":{"name":"bash","description":"Run shell","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],
+				"tool_choice":"auto",
+				"messages":[
+					{"role":"system","content":"System instruction"},
+					{"role":"user","content":"Check directory"},
+					{"role":"assistant","content":"","tool_calls":[{"id":"call_chat_1","type":"function","function":{"name":"bash","arguments":"{\"cmd\":\"ls\"}"}}]},
+					{"role":"tool","tool_call_id":"call_chat_1","content":"README.md"}
+				]
+			}`,
+			caps: disabledToolCaps,
+		},
+	}
+
+	for _, p := range parityProbes {
+		t.Run(p.name, func(t *testing.T) {
+			legReq, legErr := parseLegacyQoderRequest(p.spec.route.Client, []byte(p.body), p.caps)
+			require.NoError(t, legErr)
+			newReq, _, _, newErr := parseNewQoderRequest(p.spec, []byte(p.body), p.caps)
+			require.NoError(t, newErr)
+
+			diffs, err := testkit.JSONDiff(snapshotQoderPayloadRequest(t, legReq), snapshotQoderPayloadRequest(t, newReq))
+			require.NoError(t, err)
+			require.Empty(t, diffs, "expected zero diff on Qoder parity probe %s:\n%s", p.name, testkit.FormatJSONDiff(diffs))
+		})
+	}
+
+	// Categorized D4 probe for legacy Chat functions + function_call deterministic call_fn_<hex> ID synthesis.
+	legacyFunctionsProbePath := "synthetic/qoder/chat_legacy_functions_and_function_call.json"
+	legacyFunctionsBody := []byte(`{
+		"model":"auto",
+		"max_completion_tokens":512,
+		"functions":[{"name":"bash","description":"Run shell","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}],
+		"function_call":"auto",
+		"messages":[
+			{"role":"system","content":"System instruction"},
+			{"role":"user","content":"Check directory"},
+			{"role":"assistant","content":"","function_call":{"name":"bash","arguments":"{\"cmd\":\"ls\"}"}},
+			{"role":"function","name":"bash","content":"README.md"}
+		]
+	}`)
+	evalOneQoderRequestFixture(t, acc, stage6QoderDiffRoutes[2], legacyFunctionsProbePath, "legacy_functions", legacyFunctionsBody, disabledToolCaps)
+
+	// Verify cch=<cch>; stability across checksum churn on Messages.
+	bodyA := []byte(`{"model":"auto","max_tokens":64,"system":"x-anthropic-billing-header: cc_version=2.1.330; cch=1a2b3;\nRule A","messages":[{"role":"user","content":"hi"}]}`)
+	bodyB := []byte(`{"model":"auto","max_tokens":64,"system":"x-anthropic-billing-header: cc_version=2.1.330; cch=9f8e7;\nRule A","messages":[{"role":"user","content":"hi"}]}`)
+	reqA, _, _, errA := parseNewQoderRequest(stage6QoderDiffRoutes[0], bodyA, nil)
+	require.NoError(t, errA)
+	reqB, _, _, errB := parseNewQoderRequest(stage6QoderDiffRoutes[0], bodyB, nil)
+	require.NoError(t, errB)
+	require.Equal(t, reqA.System, reqB.System)
+	require.Contains(t, reqA.System, "cch=<cch>;")
+	require.Equal(t, QoderSystemFingerprint(reqA.System), QoderSystemFingerprint(reqB.System))
+
+	// 2. Rejection parity probes (both legacy and new must reject with identical RequestError.Code).
+	rejectionProbes := []struct {
+		name     string
+		spec     qoderDiffRouteSpec
+		body     string
+		caps     *modelrules.Resolution
+		wantCode string
+	}{
+		{
+			name:     "responses_store_true_rejected",
+			spec:     stage6QoderDiffRoutes[1],
+			body:     `{"model":"gpt-5","store":true,"input":"hi"}`,
+			wantCode: "unsupported_response_state",
+		},
+		{
+			name:     "responses_previous_response_id_rejected",
+			spec:     stage6QoderDiffRoutes[1],
+			body:     `{"model":"gpt-5","previous_response_id":"resp_1","input":"hi"}`,
+			wantCode: "unsupported_response_state",
+		},
+		{
+			name:     "responses_item_reference_rejected",
+			spec:     stage6QoderDiffRoutes[1],
+			body:     `{"model":"gpt-5","input":[{"type":"item_reference","id":"msg_1"}]}`,
+			wantCode: "unsupported_response_state",
+		},
+		{
+			name:     "responses_unpaired_function_call_output_rejected",
+			spec:     stage6QoderDiffRoutes[1],
+			body:     `{"model":"gpt-5","input":[{"type":"function_call_output","call_id":"call_missing","output":"ok"}]}`,
+			wantCode: "missing_tool_call",
+		},
+		{
+			name:     "responses_undeclared_allowed_tools_rejected",
+			spec:     stage6QoderDiffRoutes[1],
+			body:     `{"model":"gpt-5","tools":[{"type":"function","name":"bash","parameters":{"type":"object"}}],"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"undeclared"}]},"input":"hi"}`,
+			wantCode: "unsupported_tool_choice",
+		},
+		{
+			name:     "mandatory_reasoning_rejects_disabled_thinking_messages",
+			spec:     stage6QoderDiffRoutes[0],
+			body:     `{"model":"ultimate","max_tokens":128,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`,
+			caps:     mandatoryCaps(protocol.ProtocolAnthropicMessages),
+			wantCode: "invalid_reasoning_parameter",
+		},
+		{
+			name:     "mandatory_reasoning_rejects_none_effort_responses",
+			spec:     stage6QoderDiffRoutes[1],
+			body:     `{"model":"ultimate","reasoning":{"effort":"none"},"input":"hi"}`,
+			caps:     mandatoryCaps(protocol.ProtocolOpenAIResponses),
+			wantCode: "invalid_reasoning_parameter",
+		},
+		{
+			name:     "disabled_tools_rejects_required_tool_choice_chat",
+			spec:     stage6QoderDiffRoutes[2],
+			body:     `{"model":"auto","tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}],"tool_choice":"required","messages":[{"role":"user","content":"hi"}]}`,
+			caps:     disabledToolCaps,
+			wantCode: "unsupported_tool_choice",
+		},
+		{
+			name:     "disabled_tools_rejects_named_tool_choice_messages",
+			spec:     stage6QoderDiffRoutes[0],
+			body:     `{"model":"auto","max_tokens":128,"tools":[{"name":"bash","input_schema":{"type":"object"}}],"tool_choice":{"type":"tool","name":"bash"},"messages":[{"role":"user","content":"hi"}]}`,
+			caps:     disabledToolCaps,
+			wantCode: "unsupported_tool_choice",
+		},
+	}
+	for _, rp := range rejectionProbes {
+		t.Run(rp.name, func(t *testing.T) {
+			_, legErr := parseLegacyQoderRequest(rp.spec.route.Client, []byte(rp.body), rp.caps)
+			_, _, _, newErr := parseNewQoderRequest(rp.spec, []byte(rp.body), rp.caps)
+			var legQErr, newQErr *RequestError
+			require.ErrorAs(t, legErr, &legQErr)
+			require.ErrorAs(t, newErr, &newQErr)
+			require.Equal(t, rp.wantCode, legQErr.Code)
+			require.Equal(t, rp.wantCode, newQErr.Code)
+		})
+	}
+
+	// 3. Categorized D2 Cursor input-shaped Chat probe and D8 overlong Messages tool probe.
+	cursorProbePath := "synthetic/qoder/chat_cursor_input_payload.json"
+	cursorBody := []byte(`{
+		"model":"auto",
+		"stream":true,
+		"input":[
+			{"type":"message","role":"system","content":"Cursor system prompt"},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"Hello from Cursor"}]}
+		]
+	}`)
+	evalOneQoderRequestFixture(t, acc, stage6QoderDiffRoutes[2], cursorProbePath, "cursor_input", cursorBody, nil)
+
+	overlongProbePath := "synthetic/qoder/messages_overlong_tool_identifier.json"
+	overlongBody := []byte(`{
+		"model":"claude-sonnet-4-5",
+		"max_tokens":256,
+		"tools":[{
+			"name":"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2",
+			"description":"Overlong 71-byte Messages tool",
+			"input_schema":{"type":"object","properties":{"service":{"type":"string"}}}
+		}],
+		"messages":[
+			{"role":"user","content":"Run diagnostic."},
+			{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ov_1","name":"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2","input":{"service":"checkout"}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ov_1","content":"p99=14ms"}]}
+		]
+	}`)
+	evalOneQoderRequestFixture(t, acc, stage6QoderDiffRoutes[0], overlongProbePath, "overlong_tool_name", overlongBody, nil)
+}
+
+// buildStage6QoderStreamScenarios constructs the deterministic Qoder upstream
+// SSE scenarios spanning plain text, UTF-8 splits, reasoning summaries,
+// structured/XML/JSON/DSML/parallel/empty-arg/lowered/aliased tool calls,
+// Anthropic-shaped envelopes, cache usage, length finish, wrapped APIError,
+// and post-semantic truncated EOF.
+func buildStage6QoderStreamScenarios() []qoderStreamScenario {
+	wrap := func(inners []string, appendDone bool) []byte {
+		var buf bytes.Buffer
+		for _, inner := range inners {
+			fmt.Fprintf(&buf, "data: {\"body\":%q}\n\n", inner)
+		}
+		if appendDone {
+			_, _ = buf.WriteString("data: {\"body\":\"[DONE]\"}\n\n")
+		}
+		return buf.Bytes()
+	}
+
+	return []qoderStreamScenario{
+		{
+			name: "text_basic",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","content":"Hello, "}}]}`,
+				`{"choices":[{"delta":{"content":"world!"}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				`{"usage":{"prompt_tokens":16,"completion_tokens":4}}`,
+			}, true),
+		},
+		{
+			name: "text_unicode_split",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","content":"こんにちは"}}]}`,
+				`{"choices":[{"delta":{"content":"世界 🚀 "}}]}`,
+				`{"choices":[{"delta":{"content":"café"}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				`{"usage":{"prompt_tokens":18,"completion_tokens":6}}`,
+			}, true),
+		},
+		{
+			name: "reasoning_summary",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","reasoning_content":"Analyzing stability properties; "}}]}`,
+				`{"choices":[{"delta":{"reasoning_content":"merge sort preserves relative order."}}]}`,
+				`{"choices":[{"delta":{"content":"Merge sort is stable while in-place quicksort is not."}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				`{"usage":{"prompt_tokens":42,"completion_tokens":36,"completion_tokens_details":{"reasoning_tokens":14}}}`,
+			}, true),
+		},
+		{
+			name:     "reasoning_tool_replay",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","reasoning_content":"Need Osaka forecast first."}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_weather_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_weather_1","function":{"arguments":"\"Osaka\"}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":64,"completion_tokens":28,"completion_tokens_details":{"reasoning_tokens":9}}}`,
+			}, true),
+		},
+		{
+			name:     "tool_single_non_call_prefix_id",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"toolu_qoder_single_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":48,"completion_tokens":16}}`,
+			}, true),
+		},
+		{
+			name:     "tool_parallel",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_par_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_par_1","function":{"arguments":"\"Tokyo\"}"}}]}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_par_2","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Kyoto\"}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":72,"completion_tokens":26}}`,
+			}, true),
+		},
+		{
+			name:       "tool_args_empty",
+			hasTools:   true,
+			reqVariant: "empty_args",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_empty_1","type":"function","function":{"name":"get_clock","arguments":""}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":30,"completion_tokens":10}}`,
+			}, true),
+		},
+		{
+			name:     "tool_xml_text",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"content":"Checking forecast: <tool_cal"}}]}`,
+				`{"choices":[{"delta":{"content":"l>get_weather<arg_key>city</arg_key><arg_value>Tokyo</arg_value></tool_call>"}}]}`,
+				`{"usage":{"prompt_tokens":36,"completion_tokens":14}}`,
+			}, true),
+		},
+		{
+			name:     "tool_json_text",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"content":"Lookup: <tool_call>{\"name\":\"get_weather\","}}]}`,
+				`{"choices":[{"delta":{"content":"\"arguments\":{\"city\":\"Osaka\"}}</tool_call>"}}]}`,
+				`{"usage":{"prompt_tokens":38,"completion_tokens":15}}`,
+			}, true),
+		},
+		{
+			name:     "tool_dsml_text",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"content":"DSML call: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name=\"get_weather\">"}}]}`,
+				`{"choices":[{"delta":{"content":"<｜｜DSML｜｜parameter name=\"city\">Kyoto</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>"}}]}`,
+				`{"usage":{"prompt_tokens":40,"completion_tokens":16}}`,
+			}, true),
+		},
+		{
+			name:       "tools_custom",
+			hasTools:   true,
+			reqVariant: "custom",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_patch_1","type":"function","function":{"name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\\n\"}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":84,"completion_tokens":24}}`,
+			}, true),
+		},
+		{
+			name:       "tools_namespace",
+			hasTools:   true,
+			reqVariant: "namespace",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_ns_1","type":"function","function":{"name":"git__status","arguments":"{}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":88,"completion_tokens":18}}`,
+			}, true),
+		},
+		{
+			name:       "tools_search",
+			hasTools:   true,
+			reqVariant: "search",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_ts_1","type":"function","function":{"name":"tool_search","arguments":"{\"query\":\"pager\"}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":90,"completion_tokens":19}}`,
+			}, true),
+		},
+		{
+			name:       "tool_case_alias_restoration",
+			hasTools:   true,
+			reqVariant: "alias",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_alias_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Sapporo\"}"}}]}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				`{"usage":{"prompt_tokens":52,"completion_tokens":15}}`,
+			}, true),
+		},
+		{
+			name: "usage_cache",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","content":"Cached prefix reused."}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				`{"usage":{"prompt_tokens":120,"completion_tokens":24,"prompt_tokens_details":{"cached_tokens":80,"cacheable_tokens":15}}}`,
+			}, true),
+		},
+		{
+			name: "max_tokens",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant","content":"Stopped at output token limit"}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"length"}]}`,
+				`{"usage":{"prompt_tokens":22,"completion_tokens":16}}`,
+			}, true),
+		},
+		{
+			name:     "anthropic_envelope",
+			hasTools: true,
+			sseBytes: wrap([]string{
+				`{"event":"content_block_delta","data":{"type":"thinking_delta","text":"Checking Osaka weather."}}`,
+				`{"event":"content_block_delta","data":{"type":"text_delta","text":"Calling weather API."}}`,
+				`{"event":"tool_use_start","index":0,"data":{"id":"call_env_1","name":"get_weather","type":"tool_use"}}`,
+				`{"event":"tool_use_delta","index":0,"data":{"id":"call_env_1","arguments":"{}"}}`,
+				`{"event":"tool_use_delta","index":4,"data":{"id":"call_env_1","arguments":"{\"city\":\"Osaka\"}"}}`,
+				`{"usage":{"input_tokens":50,"output_tokens":11,"prompt_tokens_details":{"cached_tokens":20}}}`,
+				`{"event":"message_stop"}`,
+			}, false),
+		},
+		{
+			name: "empty_response",
+			sseBytes: wrap([]string{
+				`{"choices":[{"delta":{"role":"assistant"}}]}`,
+				`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				`{"usage":{"prompt_tokens":12,"completion_tokens":0}}`,
+			}, true),
+		},
+		{
+			name:     "stream_error_event",
+			abnormal: true,
+			sseBytes: []byte(
+				"data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"role\\\":\\\"assistant\\\",\\\"content\\\":\\\"Partial output before rate limit\\\"}}]}\"}\n\n" +
+					"data: {\"statusCode\":\"TOO_MANY_REQUESTS\",\"statusCodeValue\":429,\"body\":\"{\\\"error\\\":{\\\"code\\\":\\\"rate_limit_exceeded\\\",\\\"message\\\":\\\"Too many requests\\\"}}\"}\n\n",
+			),
+		},
+		{
+			name:     "stream_truncated",
+			abnormal: true,
+			hasTools: true,
+			sseBytes: []byte(
+				"data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"role\\\":\\\"assistant\\\",\\\"content\\\":\\\"Partial output before socket drop\\\"}}]}\"}\n\n" +
+					"data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"tool_calls\\\":[{\\\"index\\\":0,\\\"id\\\":\\\"call_trunc_1\\\",\\\"type\\\":\\\"function\\\",\\\"function\\\":{\\\"name\\\":\\\"get_weather\\\",\\\"arguments\\\":\\\"{\\\\\\\"city\\\\\\\":\\\"}}]}}]}\"}\n\n",
+			),
+		},
+	}
+}
+
+// clientRequestForQoderStreamScenario builds the client request JSON body paired
+// with sc on proto, enabling stream_options.include_usage on Chat so usage chunks emit.
+func clientRequestForQoderStreamScenario(proto protocol.ProtocolID, sc qoderStreamScenario) []byte {
+	if proto == protocol.ProtocolOpenAIResponses {
+		switch sc.reqVariant {
+		case "custom":
+			return []byte(`{"model":"gpt-5","stream":true,"tools":[{"type":"custom","name":"apply_patch","description":"Apply patch"}],"input":"Patch file"}`)
+		case "namespace":
+			return []byte(`{"model":"gpt-5","stream":true,"tools":[{"type":"namespace","name":"git","tools":[{"type":"function","name":"status","parameters":{"type":"object","properties":{}}}]}],"input":"Status"}`)
+		case "search":
+			return []byte(`{"model":"gpt-5","stream":true,"tools":[{"type":"tool_search"}],"input":"Search pager"}`)
+		}
+	}
+
+	toolName := "get_weather"
+	switch sc.reqVariant {
+	case "empty_args":
+		toolName = "get_clock"
+	case "alias":
+		toolName = "Get_Weather"
+	}
+
+	switch proto {
+	case protocol.ProtocolAnthropicMessages:
+		if sc.hasTools {
+			return fmt.Appendf(nil, `{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"tools":[{"name":%q,"input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"messages":[{"role":"user","content":"prompt"}]}`, toolName)
+		}
+		return []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"prompt"}]}`)
+	case protocol.ProtocolOpenAIResponses:
+		if sc.hasTools {
+			return fmt.Appendf(nil, `{"model":"gpt-5","stream":true,"tools":[{"type":"function","name":%q,"parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],"input":"prompt"}`, toolName)
+		}
+		return []byte(`{"model":"gpt-5","stream":true,"input":"prompt"}`)
+	default:
+		if sc.hasTools {
+			return fmt.Appendf(nil, `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":%q,"parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}],"messages":[{"role":"user","content":"prompt"}]}`, toolName)
+		}
+		return []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"prompt"}]}`)
+	}
+}
+
+// diffStage6QoderStreamsBufferedFlagsAndUsage runs legacy and new Qoder streaming
+// and buffered response conversion across all three routes and 20 scenarios,
+// verifying stream/buffered equivalence, 1-to-1 localized stream_flags alignment,
+// and strictly zero billing TokenUsage divergence.
+func diffStage6QoderStreamsBufferedFlagsAndUsage(t *testing.T, acc *qoderLedgerAccumulator) {
+	t.Helper()
+	scenarios := buildStage6QoderStreamScenarios()
+
+	for _, spec := range stage6QoderDiffRoutes {
+		t.Run(spec.slug, func(t *testing.T) {
+			for _, sc := range scenarios {
+				t.Run(sc.name, func(t *testing.T) {
+					ev := executeOneQoderStreamAndBufferedPair(t, spec, sc)
+					verifyQoderNewStreamFlagInvariants(t, ev)
+					verifyQoderBillingUsageZeroDiff(t, ev)
+					diffOneQoderStreamAndBuffered(t, acc, ev)
+					diffOneQoderStreamFlags(t, acc, ev)
+				})
+			}
+		})
+	}
+
+	t.Run("pre_semantic_faults_leave_downstream_uncommitted_and_billing_edge_cases_match", func(t *testing.T) {
+		verifyQoderPreSemanticFaultsAndBillingEdges(t)
+	})
+}
+
+// executeOneQoderStreamAndBufferedPair runs WriteQoder*StreamResponse + BuildQoder*
+// against ReadConvertedStreaming + ReadConvertedBuffered on (spec, sc).
+func executeOneQoderStreamAndBufferedPair(
+	t *testing.T,
+	spec qoderDiffRouteSpec,
+	sc qoderStreamScenario,
+) qoderStreamEval {
+	t.Helper()
+	clientBody := clientRequestForQoderStreamScenario(spec.route.Client, sc)
+	respID := ""
+	if spec.route.Client == protocol.ProtocolOpenAIResponses {
+		respID = fixedQoderDiffResponseID
+	}
+
+	// Prepare legacy declared tool mapper.
+	var legMapper QoderToolNameMapper
+	if legReq, err := parseLegacyQoderRequest(spec.route.Client, clientBody, nil); err == nil {
+		legMapper = QoderDeclaredToolNameMapper(legReq.Tools)
+	}
+
+	// 1. Legacy streaming via executionOutput{skipCompatMeaning: false}.
+	legSink := &qoderRecordingSink{}
+	legExecOut := &executionOutput{sink: legSink, skipCompatMeaning: false}
+	legOutCtx := upstream.NewOutputContext(legExecOut)
+	legHTTP := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(bytes.NewReader(sc.sseBytes)),
+	}
+	var legRes *QoderStreamResult
+	var legErr error
+	switch spec.route.Client {
+	case protocol.ProtocolAnthropicMessages:
+		legRes, legErr = WriteQoderAnthropicStreamResponse(
+			context.Background(),
+			legOutCtx,
+			spec.clientModel,
+			legHTTP,
+			QoderAnthropicStreamToolNameMapper(legMapper),
+		)
+	case protocol.ProtocolOpenAIResponses:
+		legRes, legErr = WriteQoderResponsesStreamResponse(
+			context.Background(),
+			legOutCtx,
+			spec.clientModel,
+			legHTTP,
+			QoderResponsesStreamToolNameMapper(legMapper),
+			QoderResponsesStreamResponseID(respID),
+		)
+	case protocol.ProtocolOpenAIChatCompletions:
+		legRes, legErr = WriteQoderOpenAIStreamResponse(
+			context.Background(),
+			legOutCtx,
+			spec.clientModel,
+			legHTTP,
+			QoderOpenAIStreamToolNameMapper(legMapper),
+			QoderOpenAIStreamIncludeUsage(true),
+		)
+	}
+
+	// 2. New streaming via ReadConvertedStreaming + executionOutput{skipCompatMeaning: true}.
+	var newMapper QoderToolNameMapper
+	newExStream, err := convert.NewExchange(clientBody, convert.Options{
+		Route:       spec.route,
+		ClientModel: spec.clientModel,
+		Runtime:     newDeterministicQoderExchangeRuntime(respID),
+		MapUpstreamToolName: func(name string) string {
+			if newMapper == nil {
+				return name
+			}
+			return newMapper(name)
+		},
+	})
+	require.NoError(t, err)
+	upBytes, err := newExStream.UpstreamRequest()
+	require.NoError(t, err)
+	protoReq, err := protocolqoder.DecodePayload(upBytes)
+	require.NoError(t, err)
+	irPayReq, err := PayloadRequestFromIR(protoReq)
+	require.NoError(t, err)
+	newMapper = QoderDeclaredToolNameMapper(irPayReq.Tools)
+
+	newSink := &qoderRecordingSink{}
+	newExecOut := &executionOutput{sink: newSink, skipCompatMeaning: true}
+	newOutCtx := upstream.NewDeferredOutputContext(newExecOut)
+	newHTTP := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(bytes.NewReader(sc.sseBytes)),
+	}
+	newRes, newErr := ReadConvertedStreaming(context.Background(), newOutCtx, newHTTP, ConvertedResponseOptions{
+		Exchange:  newExStream,
+		RequestID: respID,
+	})
+
+	ev := qoderStreamEval{
+		spec:       spec,
+		scenario:   sc,
+		fixPath:    "synthetic/qoder_stream/" + sc.name + ".sse",
+		clientBody: clientBody,
+		legFrames:  legSink.frames,
+		newFrames:  newSink.frames,
+		legErr:     legErr,
+		newErr:     newErr,
+		newLosses:  newExStream.Losses(),
+	}
+	if legRes != nil {
+		ev.legUsage = legRes.Usage
+		ev.legHasUse = legRes.HasUsage
+	}
+	if newRes != nil {
+		ev.newUsage = newRes.Usage
+		ev.newHasUse = newRes.HasUsage
+	}
+
+	// Law S3 on newFrames must always pass!
+	violNew := testkit.ValidateStreamGrammar(spec.route.Client, ev.newFrames, testkit.GrammarOptions{
+		AllowAbnormal: sc.abnormal,
+	})
+	require.Empty(t, violNew, "new Qoder stream failed grammar on %s (%s): %v", sc.name, spec.slug, violNew)
+
+	if !sc.abnormal {
+		require.NoError(t, legErr)
+		require.NoError(t, newErr)
+
+		ev.newResp = decodeClientStreamFrames(t, spec.route.Client, ev.newFrames)
+		ev.legResp = tryDecodeClientStreamFrames(spec.route.Client, ev.legFrames)
+
+		// 3. Legacy buffered via ReadQoderSSEEventsContext + BuildQoder*.
+		legEvents, readEvErr := ReadQoderSSEEventsContext(context.Background(), &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(sc.sseBytes)),
+		})
+		require.NoError(t, readEvErr)
+		legBufUsage := QoderUsageFromEvents(legEvents)
+		legEvents = QoderEventsWithUsage(legEvents, legBufUsage)
+		switch spec.route.Client {
+		case protocol.ProtocolAnthropicMessages:
+			ev.legBufJSON, err = BuildQoderAnthropicMessage(spec.clientModel, legEvents, legMapper)
+		case protocol.ProtocolOpenAIResponses:
+			ev.legBufJSON, err = BuildQoderResponsesResponseWithID(spec.clientModel, respID, legEvents, legMapper)
+		case protocol.ProtocolOpenAIChatCompletions:
+			ev.legBufJSON, err = BuildQoderOpenAICompletion(spec.clientModel, legEvents, legMapper)
+		}
+		require.NoError(t, err)
+		// Retain a nil legBufResp when legacy BuildQoder* emits invalid empty tool
+		// arguments or blank IDs so D3 stream/buffer classification records the defect.
+		ev.legBufResp, _ = convert.DecodeResponse(spec.route.Client, ev.legBufJSON)
+
+		// 4. New buffered via ReadConvertedBuffered.
+		newExBuf, exBufErr := convert.NewExchange(clientBody, convert.Options{
+			Route:       spec.route,
+			ClientModel: spec.clientModel,
+			Runtime:     newDeterministicQoderExchangeRuntime(respID),
+			MapUpstreamToolName: func(name string) string {
+				if newMapper == nil {
+					return name
+				}
+				return newMapper(name)
+			},
+		})
+		require.NoError(t, exBufErr)
+		_, err = newExBuf.UpstreamRequest()
+		require.NoError(t, err)
+		bufSink := &qoderRecordingSink{}
+		bufHTTP := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(sc.sseBytes)),
+		}
+		bufRes, bufErr := ReadConvertedBuffered(context.Background(), bufSink, bufHTTP, ConvertedResponseOptions{
+			Exchange:  newExBuf,
+			RequestID: respID,
+		})
+		require.NoError(t, bufErr)
+		require.NotNil(t, bufRes)
+		require.Equal(t, ev.newUsage, bufRes.Usage, "streaming vs buffered billing TokenUsage mismatch on %s (%s)", sc.name, spec.slug)
+		require.Equal(t, ev.newHasUse, bufRes.HasUsage)
+
+		ev.newBufJSON = bufSink.body.Bytes()
+		ev.newBufResp, err = convert.DecodeResponse(spec.route.Client, ev.newBufJSON)
+		require.NoError(t, err)
+		require.Equal(t, ir.ResponseEssence(ev.newResp), ir.ResponseEssence(ev.newBufResp),
+			"ReadConvertedStreaming vs ReadConvertedBuffered Essence mismatch on %s (%s)", sc.name, spec.slug)
+		require.Equal(t, ev.newResp.Finish, ev.newBufResp.Finish)
+		require.Equal(t, ev.newResp.Usage, ev.newBufResp.Usage)
+	} else {
+		require.Error(t, ev.newErr, "expected abnormal Qoder stream %s to return error", sc.name)
+	}
+
+	return ev
+}
+
+// decodeClientStreamFrames decodes frames through proto's registered StreamDecoder
+// and asserts valid sequential IR events and accumulation.
+func decodeClientStreamFrames(t *testing.T, proto protocol.ProtocolID, frames []sse.Frame) *ir.Response {
+	t.Helper()
+	resp := tryDecodeClientStreamFrames(proto, frames)
+	require.NotNil(t, resp, "failed to decode client SSE frames for %s", proto)
+	return resp
+}
+
+// tryDecodeClientStreamFrames attempts to decode frames into an *ir.Response,
+// returning nil when legacy output contains malformed tool arguments or syntax errors.
+func tryDecodeClientStreamFrames(proto protocol.ProtocolID, frames []sse.Frame) *ir.Response {
+	dec, err := convert.NewStreamDecoder(proto)
+	if err != nil {
+		return nil
+	}
+	var events []ir.Event
+	for _, f := range frames {
+		batch, decErr := dec.Decode(f)
+		if decErr != nil {
+			return nil
+		}
+		events = append(events, batch...)
+	}
+	events = append(events, dec.Close(nil)...)
+	if ir.ValidateStream(events) != nil {
+		return nil
+	}
+	resp, err := ir.Accumulate(events)
+	if err != nil {
+		return nil
+	}
+	return resp
+}
+
+// verifyQoderBillingUsageZeroDiff enforces section 6.2.4's zero-tolerance rule
+// on billing TokenUsage across WriteQoder*StreamResponse, QoderUsageFromEvents,
+// ReadConvertedStreaming, and convert.NewStreamDecoder(ProtocolQoderChat).
+func verifyQoderBillingUsageZeroDiff(t *testing.T, ev qoderStreamEval) {
+	t.Helper()
+	if ev.scenario.abnormal {
+		return
+	}
+	require.Equal(t, ev.legHasUse, ev.newHasUse,
+		"billing HasUsage divergence on %s (%s)", ev.scenario.name, ev.spec.slug)
+	require.Equal(t, ev.legUsage, ev.newUsage,
+		"ZERO-TOLERANCE billing TokenUsage divergence on %s (%s): legacy=%+v new=%+v",
+		ev.scenario.name, ev.spec.slug, ev.legUsage, ev.newUsage)
+
+	// Cross-check against pure convert.NewStreamDecoder(ProtocolQoderChat).
+	dec, err := convert.NewStreamDecoder(protocol.ProtocolQoderChat)
+	require.NoError(t, err)
+	rd := sse.NewReader(bytes.NewReader(ev.scenario.sseBytes))
+	var irEvents []ir.Event
+	for rd.Scan() {
+		batch, decErr := dec.Decode(rd.Frame())
+		require.NoError(t, decErr)
+		irEvents = append(irEvents, batch...)
+	}
+	require.NoError(t, rd.Err())
+	irEvents = append(irEvents, dec.Close(nil)...)
+	irResp, err := ir.Accumulate(irEvents)
+	require.NoError(t, err)
+	if ev.newHasUse {
+		require.NotNil(t, irResp.Usage)
+		require.Equal(t, int64(ev.newUsage.InputTokens), irResp.Usage.Input)
+		require.Equal(t, int64(ev.newUsage.CacheReadInputTokens), irResp.Usage.CacheRead)
+		require.Equal(t, int64(ev.newUsage.CacheCreationInputTokens), irResp.Usage.CacheWrite)
+		require.Equal(t, int64(ev.newUsage.OutputTokens), irResp.Usage.Output)
+	}
+}
+
+// verifyQoderPreSemanticFaultsAndBillingEdges confirms that pre-semantic wrapped
+// APIError and pre-semantic silent truncation leave downstream HTTP uncommitted
+// for failover while additional cache/string-integer usage shapes match 100%.
+func verifyQoderPreSemanticFaultsAndBillingEdges(t *testing.T) {
+	t.Helper()
+	spec := stage6QoderDiffRoutes[0]
+	clientBody := clientRequestForQoderStreamScenario(spec.route.Client, qoderStreamScenario{hasTools: true})
+
+	for _, fault := range []struct {
+		name string
+		raw  []byte
+	}{
+		{
+			name: "pre_semantic_429_api_error",
+			raw:  []byte("data: {\"statusCode\":\"TOO_MANY_REQUESTS\",\"statusCodeValue\":429,\"body\":\"{\\\"error\\\":{\\\"code\\\":\\\"115\\\",\\\"message\\\":\\\"quota\\\"}}\"}\n\n"),
+		},
+		{
+			name: "pre_semantic_buffered_tool_truncation",
+			raw:  []byte("data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"tool_calls\\\":[{\\\"index\\\":0,\\\"id\\\":\\\"c1\\\",\\\"function\\\":{\\\"name\\\":\\\"get_weather\\\",\\\"arguments\\\":\\\"{\\\\\\\"city\\\\\\\":\\\"}}]}}]}\"}\n\n"),
+		},
+	} {
+		t.Run(fault.name, func(t *testing.T) {
+			ex, err := convert.NewExchange(clientBody, convert.Options{
+				Route:       spec.route,
+				ClientModel: spec.clientModel,
+				Runtime:     newDeterministicQoderExchangeRuntime(""),
+			})
+			require.NoError(t, err)
+			_, err = ex.UpstreamRequest()
+			require.NoError(t, err)
+
+			sink := &qoderRecordingSink{}
+			outCtx := upstream.NewDeferredOutputContext(&executionOutput{sink: sink, skipCompatMeaning: true})
+			res, sErr := ReadConvertedStreaming(context.Background(), outCtx, &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(bytes.NewReader(fault.raw)),
+			}, ConvertedResponseOptions{Exchange: ex})
+			require.Error(t, sErr)
+			require.False(t, res.Served, "pre-semantic fault must leave Served=false")
+			require.Empty(t, sink.frames, "pre-semantic fault must emit zero client SSE frames")
+		})
+	}
+
+	// String-encoded token counts and cached_tokens > prompt_tokens clamp parity.
+	usageStreams := [][]byte{
+		[]byte("data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok\\\"},\\\"finish_reason\\\":\\\"stop\\\"}],\\\"usage\\\":{\\\"prompt_tokens\\\":\\\"66637\\\",\\\"completion_tokens\\\":\\\"6\\\",\\\"prompt_tokens_details\\\":{\\\"cached_tokens\\\":66612,\\\"cacheable_tokens\\\":19}}}\"}\n\ndata: {\"body\":\"[DONE]\"}\n\n"),
+		[]byte("data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"clamped\\\"},\\\"finish_reason\\\":\\\"stop\\\"}],\\\"usage\\\":{\\\"prompt_tokens\\\":10,\\\"completion_tokens\\\":5,\\\"prompt_tokens_details\\\":{\\\"cached_tokens\\\":25}}}\"}\n\ndata: {\"body\":\"[DONE]\"}\n\n"),
+	}
+	for idx, raw := range usageStreams {
+		legEvents, err := ReadQoderSSEEventsContext(context.Background(), &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(raw)),
+		})
+		require.NoError(t, err)
+		legUsage := QoderUsageFromEvents(legEvents)
+
+		ex, err := convert.NewExchange(
+			clientRequestForQoderStreamScenario(spec.route.Client, qoderStreamScenario{}),
+			convert.Options{Route: spec.route, ClientModel: spec.clientModel, Runtime: newDeterministicQoderExchangeRuntime("")},
+		)
+		require.NoError(t, err)
+		_, err = ex.UpstreamRequest()
+		require.NoError(t, err)
+		bufRes, err := ReadConvertedBuffered(context.Background(), &qoderRecordingSink{}, &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(raw)),
+		}, ConvertedResponseOptions{Exchange: ex})
+		require.NoError(t, err)
+		require.Equal(t, legUsage, bufRes.Usage, "usage edge case %d mismatch", idx)
+	}
+}
+
+// diffOneQoderStreamAndBuffered classifies all stream and buffered response
+// differences between WriteQoder*StreamResponse / BuildQoder* and
+// ReadConvertedStreaming / ReadConvertedBuffered under D2, D3, and D6.
+func diffOneQoderStreamAndBuffered(t *testing.T, acc *qoderLedgerAccumulator, ev qoderStreamEval) {
+	t.Helper()
+	clientProto := ev.spec.route.Client
+
+	// Abnormal fault scenarios: legacy either omitted proper terminal error frames or emitted normal completion on truncation.
+	if ev.scenario.abnormal {
+		legViol := testkit.ValidateStreamGrammar(clientProto, ev.legFrames, testkit.GrammarOptions{AllowAbnormal: true})
+		hasLegErrFrame := qoderHasWireErrorFrame(clientProto, ev.legFrames)
+		require.True(t, qoderHasWireErrorFrame(clientProto, ev.newFrames),
+			"new stream must terminate with protocol error frame on %s (%s)", ev.scenario.name, ev.spec.slug)
+		if len(legViol) > 0 || !hasLegErrFrame || ev.legErr == nil {
+			acc.add(testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD3,
+				Route:     ev.spec.slug,
+				Client:    clientProto,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirStream,
+				Fixture:   ev.fixPath,
+				Reference: qoderSpecCitationForClient(clientProto),
+				Summary:   "Closes open stream items and emits a terminal client error frame on mid-stream Qoder APIError or post-semantic EOF truncation instead of legacy unclosed items or false normal completion (bd39eb589).",
+			})
+		}
+		return
+	}
+
+	legGrammarViol := testkit.ValidateStreamGrammar(clientProto, ev.legFrames, testkit.GrammarOptions{})
+	streamSame := ev.legResp != nil &&
+		bytes.Equal(mustMarshalDeterministic(t, ir.ResponseEssence(ev.legResp)), mustMarshalDeterministic(t, ir.ResponseEssence(ev.newResp))) &&
+		ev.legResp.Finish == ev.newResp.Finish &&
+		mustEqualUsage(ev.legResp.Usage, ev.newResp.Usage)
+	bufSame := ev.legBufResp != nil &&
+		bytes.Equal(mustMarshalDeterministic(t, ir.ResponseEssence(ev.legBufResp)), mustMarshalDeterministic(t, ir.ResponseEssence(ev.newBufResp))) &&
+		ev.legBufResp.Finish == ev.newBufResp.Finish &&
+		mustEqualUsage(ev.legBufResp.Usage, ev.newBufResp.Usage)
+
+	if len(legGrammarViol) == 0 && streamSame && bufSame {
+		return
+	}
+
+	categorized := false
+
+	// D6: Messages and Responses seal tokenless Qoder reasoning into trc1:plain carriers.
+	if (clientProto == protocol.ProtocolAnthropicMessages || clientProto == protocol.ProtocolOpenAIResponses) &&
+		qoderResponseHasPlainCarrier(ev.newFrames, ev.newBufJSON) {
+		verifyQoderD6PlainCarrierParity(t, ev)
+		acc.add(testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD6,
+			Route:     ev.spec.slug,
+			Client:    clientProto,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirStream,
+			Fixture:   ev.fixPath,
+			Summary:   "Seals tokenless Qoder reasoning into a self-contained trc1:plain continuity envelope across streaming and buffered responses while keeping visible text, reasoning summary, tool calls, and usage identical.",
+		})
+		categorized = true
+	}
+
+	// D2: Chat Completions preserves Qoder reasoning_content and reasoning_tokens omitted by legacy WriteQoderOpenAIStreamResponse / BuildQoderOpenAICompletion.
+	if clientProto == protocol.ProtocolOpenAIChatCompletions && qoderResponseHasReasoning(ev.newResp) {
+		require.False(t, qoderResponseHasReasoning(ev.legResp), "expected legacy Chat writer to omit reasoning_content")
+		acc.add(testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD2,
+			Route:     ev.spec.slug,
+			Client:    clientProto,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirStream,
+			Fixture:   ev.fixPath,
+			Summary:   "Preserves Qoder reasoning_content deltas/messages and completion_tokens_details.reasoning_tokens on Chat Completions instead of legacy OpenAI writers dropping reasoning fields.",
+		})
+		categorized = true
+	}
+
+	// D2: Responses restores lowered custom_tool_call, namespaced function_call, and tool_search_call items.
+	if clientProto == protocol.ProtocolOpenAIResponses &&
+		(ev.scenario.reqVariant == "custom" || ev.scenario.reqVariant == "namespace" || ev.scenario.reqVariant == "search") {
+		acc.add(testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD2,
+			Route:     ev.spec.slug,
+			Client:    clientProto,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirStream,
+			Fixture:   ev.fixPath,
+			Summary:   "Restores lowered Qoder function tool calls back to client-visible Responses custom_tool_call, namespaced function_call, and tool_search_call items across Stream and Buffer.",
+		})
+		categorized = true
+	}
+
+	// D3: Legacy stream grammar violation, missing tool call IDs, invalid "" tool arguments,
+	// spurious "call_" ID prefixing on Responses, or ignored finish_reason="length".
+	if len(legGrammarViol) > 0 ||
+		ev.scenario.name == "max_tokens" ||
+		ev.scenario.name == "tool_args_empty" ||
+		ev.scenario.name == "tool_xml_text" ||
+		ev.scenario.name == "tool_json_text" ||
+		ev.scenario.name == "tool_dsml_text" ||
+		(clientProto == protocol.ProtocolOpenAIResponses && ev.scenario.name == "tool_single_non_call_prefix_id") {
+		acc.add(testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD3,
+			Route:     ev.spec.slug,
+			Client:    clientProto,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirStream,
+			Fixture:   ev.fixPath,
+			Reference: qoderSpecCitationForClient(clientProto),
+			Summary:   describeLegacyQoderStreamD3Defect(clientProto, ev.scenario.name, legGrammarViol),
+		})
+		categorized = true
+	}
+
+	require.True(t, categorized,
+		"uncategorized Qoder stream/buffer diff on %s (%s): legGrammarViol=%v\nlegResp=%+v\nnewResp=%+v",
+		ev.scenario.name, ev.spec.slug, legGrammarViol, ev.legResp, ev.newResp)
+}
+
+// describeLegacyQoderStreamD3Defect returns a precise D3 summary describing the
+// verified legacy Qoder writer specification defect on (clientProto, scenarioName).
+func describeLegacyQoderStreamD3Defect(
+	clientProto protocol.ProtocolID,
+	scenarioName string,
+	legViol []testkit.Violation,
+) string {
+	switch {
+	case scenarioName == "max_tokens":
+		return fmt.Sprintf("Maps Qoder finish_reason=length to %s truncation state (max_tokens / response.incomplete / length) instead of legacy hardcoded normal completion.", clientProto)
+	case scenarioName == "tool_args_empty":
+		return "Normalizes parameterless Qoder tool arguments to valid \"{}\" JSON across Stream and Buffer instead of legacy emitting empty \"\" arguments."
+	case scenarioName == "tool_xml_text" || scenarioName == "tool_json_text" || scenarioName == "tool_dsml_text":
+		return "Synthesizes deterministic non-empty tool call IDs on ID-less text-encoded Qoder XML/JSON/DSML tool invocations instead of legacy emitting empty tool call IDs."
+	case clientProto == protocol.ProtocolOpenAIResponses && scenarioName == "tool_single_non_call_prefix_id":
+		return "Preserves upstream non-call_ tool call IDs verbatim on Responses (omitting response.in_progress gap and ToResponsesCallIDForQoder's spurious call_ prefix)."
+	case len(legViol) > 0:
+		return fmt.Sprintf("Emits spec-compliant %s SSE lifecycle frames passing strict grammar validation (legacy failed %s: %s).", clientProto, legViol[0].Rule, legViol[0].Message)
+	default:
+		return fmt.Sprintf("Aligns %s stream and buffered wire lifecycle with target protocol specification.", clientProto)
+	}
+}
+
+// verifyQoderD6PlainCarrierParity asserts that sealing Qoder reasoning in
+// trc1:plain preserves identical visible text, reasoning summary text, tool calls,
+// and primary token counts compared to legacy output.
+func verifyQoderD6PlainCarrierParity(t *testing.T, ev qoderStreamEval) {
+	t.Helper()
+	rawSSE := string(formatQoderSSEFrames(ev.newFrames))
+	require.Contains(t, rawSSE, `"trc1:plain:`)
+	require.Contains(t, string(ev.newBufJSON), `"trc1:plain:`)
+	if ev.legResp != nil && ev.newResp != nil {
+		require.Equal(t, extractVisibleTexts(ev.legResp), extractVisibleTexts(ev.newResp))
+		require.Equal(t, extractReasoningTexts(ev.legResp), extractReasoningTexts(ev.newResp))
+	}
+}
+
+// verifyQoderNewStreamFlagInvariants checks per-frame wire (Semantic, Terminal)
+// compliance, mutual exclusion, single final Terminal=true ordering, error
+// termination on abnormal streams, and Semantic presence parity on normal streams.
+func verifyQoderNewStreamFlagInvariants(t *testing.T, ev qoderStreamEval) {
+	t.Helper()
+	require.NotEmpty(t, ev.newFrames, "ReadConvertedStreaming emitted zero frames on %s (%s)", ev.scenario.name, ev.spec.slug)
+
+	mismatches := findQoderClientFrameFlagMismatches(ev.spec.route.Client, ev.newFrames)
+	require.Empty(t, mismatches,
+		"ReadConvertedStreaming violated wire (Semantic, Terminal) contract on %s (%s): %v",
+		ev.scenario.name, ev.spec.slug, mismatches)
+
+	for i, f := range ev.newFrames {
+		require.False(t, f.Semantic && f.Terminal,
+			"frame[%d] cannot set both Semantic and Terminal on %s (%s)", i, ev.scenario.name, ev.spec.slug)
+		if i < len(ev.newFrames)-1 {
+			require.False(t, f.Terminal, "premature Terminal=true at frame[%d] on %s (%s)", i, ev.scenario.name, ev.spec.slug)
+		} else {
+			require.True(t, f.Terminal, "final frame[%d] must set Terminal=true on %s (%s)", i, ev.scenario.name, ev.spec.slug)
+		}
+	}
+
+	if ev.scenario.abnormal {
+		require.True(t, qoderHasWireErrorFrame(ev.spec.route.Client, ev.newFrames),
+			"abnormal stream must end with wire error frame on %s (%s)", ev.scenario.name, ev.spec.slug)
+		return
+	}
+
+	hasSem := false
+	for _, f := range ev.newFrames {
+		if f.Semantic {
+			hasSem = true
+			break
+		}
+	}
+	require.Equal(t, convert.ResponseHasSemanticContent(ev.newResp), hasSem,
+		"Semantic frame presence must match ResponseHasSemanticContent on %s (%s)", ev.scenario.name, ev.spec.slug)
+}
+
+// diffOneQoderStreamFlags compares legacy executionOutput (CompatOutputMeaning)
+// and new ReadConvertedStreaming per-frame (Semantic, Terminal) flags, excising
+// only localized D3/D12 frames on normal streams and asserting 1-to-1 equality
+// across all remaining shared frames.
+func diffOneQoderStreamFlags(t *testing.T, acc *qoderLedgerAccumulator, ev qoderStreamEval) {
+	t.Helper()
+	clientProto := ev.spec.route.Client
+
+	if ev.scenario.abnormal {
+		legTokens := projectQoderFlagTokens(clientProto, ev.legFrames)
+		newTokens := projectQoderFlagTokens(clientProto, ev.newFrames)
+		if !slices.Equal(legTokens, newTokens) {
+			acc.add(testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  testkit.DiffD3,
+				Route:     ev.spec.slug,
+				Client:    clientProto,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirStreamFlags,
+				Fixture:   ev.fixPath,
+				Reference: qoderSpecCitationForClient(clientProto),
+				Summary:   "Marks abnormal Qoder stream closure with valid non-terminal block closers and a single final Terminal=true error frame instead of legacy missing or misflagged error/EOF frames.",
+			})
+		}
+		return
+	}
+
+	rawLeg := projectQoderFlagTokens(clientProto, ev.legFrames)
+	rawNew := projectQoderFlagTokens(clientProto, ev.newFrames)
+	if slices.Equal(rawLeg, rawNew) {
+		return
+	}
+
+	plan := buildQoderStreamFlagPlan(ev)
+	alignedLeg, legHits := applyQoderStreamFlagPlan(clientProto, ev.legFrames, plan, true)
+	alignedNew, newHits := applyQoderStreamFlagPlan(clientProto, ev.newFrames, plan, false)
+
+	require.Equal(t, alignedLeg, alignedNew,
+		"1-to-1 shared frame (Semantic, Terminal) alignment failed on %s (%s)\nrawLeg=%v\nrawNew=%v\nalignedLeg=%v\nalignedNew=%v",
+		ev.scenario.name, ev.spec.slug, rawLeg, rawNew, alignedLeg, alignedNew)
+
+	if plan.hasD3() && (legHits.d3 > 0 || newHits.d3 > 0) {
+		acc.add(testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD3,
+			Route:     ev.spec.slug,
+			Client:    clientProto,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirStreamFlags,
+			Fixture:   ev.fixPath,
+			Reference: qoderSpecCitationForClient(clientProto),
+			Summary:   "Fixes legacy Qoder stream frame lifecycle and CompatOutputMeaning (Semantic, Terminal) misclassifications while matching 1-to-1 on all remaining shared frames.",
+		})
+	}
+	if plan.hasD12() && (legHits.d12 > 0 || newHits.d12 > 0) {
+		if plan.d12ToolArgsBuffered && clientProto == protocol.ProtocolOpenAIChatCompletions {
+			require.Equal(t, extractCanonicalChatStreamToolArgs(t, ev.legFrames), extractCanonicalChatStreamToolArgs(t, ev.newFrames),
+				"D12 tool-arg coalescing must preserve canonical JSON arguments on %s", ev.scenario.name)
+		}
+		acc.add(testkit.DiffLedgerEntry{
+			Scope:     stage6QoderLedgerScope,
+			Category:  testkit.DiffD12,
+			Route:     ev.spec.slug,
+			Client:    clientProto,
+			Upstream:  protocol.ProtocolQoderChat,
+			Direction: testkit.DiffDirStreamFlags,
+			Fixture:   ev.fixPath,
+			Summary:   "Accounts for localized D12 frame-count differences (trc1:plain signature_delta, preserved Chat reasoning deltas, buffered Qoder tool-arg chunks, empty shell omission, or restored Responses client tools) with 1-to-1 parity on all other frames.",
+		})
+	}
+}
+
+// hasD3 reports whether p activates any D3 stream-flag alignment rule.
+func (p qoderFlagPlan) hasD3() bool {
+	return p.d3CompatMisflagged ||
+		p.d3MissingRespLifecycle ||
+		p.d3FinishReasonMismatch ||
+		p.d3ChatUsageBeforeFinish ||
+		p.d3EmptyToolArgsDelta
+}
+
+// hasD12 reports whether p activates any D12 stream-flag alignment rule.
+func (p qoderFlagPlan) hasD12() bool {
+	return p.d12PlainSignatureDelta ||
+		p.d12EmptyTextBlockOmitted ||
+		p.d12MessagesEmptyInputDelta ||
+		p.d12ChatReasoningPreserved ||
+		p.d12ToolArgsBuffered ||
+		p.d12RestoredClientTools
+}
+
+// buildQoderStreamFlagPlan inspects ev to determine which localized D3 and D12
+// frame alignment rules apply on a normal stream.
+func buildQoderStreamFlagPlan(ev qoderStreamEval) qoderFlagPlan {
+	var p qoderFlagPlan
+	clientProto := ev.spec.route.Client
+
+	if len(findQoderClientFrameFlagMismatches(clientProto, ev.legFrames)) > 0 {
+		p.d3CompatMisflagged = true
+	}
+	switch clientProto {
+	case protocol.ProtocolOpenAIResponses:
+		p.d3MissingRespLifecycle = true
+		if ev.scenario.name == "max_tokens" {
+			p.d3FinishReasonMismatch = true
+		}
+		if ev.scenario.name == "tool_args_empty" || ev.scenario.name == "tools_namespace" {
+			p.d3EmptyToolArgsDelta = true
+		}
+		if ev.scenario.reqVariant == "custom" || ev.scenario.reqVariant == "search" {
+			p.d12RestoredClientTools = true
+		} else if ev.scenario.hasTools {
+			p.d12ToolArgsBuffered = true
+		}
+
+	case protocol.ProtocolAnthropicMessages:
+		if qoderResponseHasPlainCarrier(ev.newFrames, ev.newBufJSON) {
+			p.d12PlainSignatureDelta = true
+		}
+		if ev.scenario.name == "empty_response" {
+			p.d12EmptyTextBlockOmitted = true
+		}
+		if ev.scenario.name == "tool_args_empty" {
+			p.d12MessagesEmptyInputDelta = true
+		}
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		p.d3ChatUsageBeforeFinish = true
+		if ev.scenario.name == "tool_args_empty" {
+			p.d3EmptyToolArgsDelta = true
+		}
+		if qoderResponseHasReasoning(ev.newResp) {
+			p.d12ChatReasoningPreserved = true
+		}
+		if ev.scenario.hasTools {
+			p.d12ToolArgsBuffered = true
+		}
+	}
+	return p
+}
+
+// applyQoderStreamFlagPlan projects frames into qoderFlagToken items while
+// applying only the localized D3 and D12 frame normalizations declared in plan.
+func applyQoderStreamFlagPlan(
+	clientProto protocol.ProtocolID,
+	frames []sse.Frame,
+	plan qoderFlagPlan,
+	isLegacy bool,
+) ([]qoderFlagToken, qoderFlagPlanHits) {
+	var out []qoderFlagToken
+	var hits qoderFlagPlanHits
+
+	for _, f := range frames {
+		kind, wantSem, wantTerm, _ := classifyQoderClientFrame(clientProto, f)
+		sem, term := f.Semantic, f.Terminal
+
+		if isLegacy && plan.d3CompatMisflagged && (sem != wantSem || term != wantTerm) {
+			sem, term = wantSem, wantTerm
+			hits.d3++
+		}
+
+		// D12: Drop redundant chat_role_only frames before coalescing adjacent tool argument deltas.
+		if kind == "chat_role_only" {
+			hits.d12++
+			continue
+		}
+
+		// D3: Legacy WriteQoderResponsesStreamResponse omitted response.in_progress and response.content_part.{added,done}.
+		if !isLegacy && plan.d3MissingRespLifecycle &&
+			(kind == "response.in_progress" || kind == "response.content_part.added" || kind == "response.content_part.done") {
+			hits.d3++
+			continue
+		}
+
+		// D3: Legacy WriteQoderResponsesStreamResponse emitted response.completed instead of response.incomplete.
+		if plan.d3FinishReasonMismatch && (kind == "response.completed" || kind == "response.incomplete") {
+			if isLegacy && kind == "response.completed" {
+				hits.d3++
+			}
+			kind = "response.terminal"
+		}
+
+		// D3: Legacy Chat and Responses writers omitted "{}" delta on empty/zero-arg tool calls.
+		if !isLegacy && plan.d3EmptyToolArgsDelta && (kind == "chat_tool_args_delta" || kind == "resp_tool_args_delta") {
+			hits.d3++
+			continue
+		}
+
+		// D12: Messages standard input_json_delta("{}") on parameterless tool_use.
+		if !isLegacy && plan.d12MessagesEmptyInputDelta && kind == "content_block_delta:input_json_delta" {
+			hits.d12++
+			continue
+		}
+
+		// D12: Messages trc1:plain signature_delta frame.
+		if !isLegacy && plan.d12PlainSignatureDelta && kind == "content_block_delta:signature_delta" {
+			hits.d12++
+			continue
+		}
+
+		// D12: Legacy WriteQoderAnthropicStreamResponse emitted empty text("") block on empty_response.
+		if isLegacy && plan.d12EmptyTextBlockOmitted &&
+			(kind == "content_block_start:text_empty" || kind == "content_block_stop") {
+			hits.d12++
+			continue
+		}
+
+		// D12: Chat reasoning_content deltas preserved by convert.
+		if !isLegacy && plan.d12ChatReasoningPreserved && kind == "chat_reasoning_delta" {
+			hits.d12++
+			continue
+		}
+
+		// D12: Responses lowered custom_tool_call and tool_search_call item frames vs legacy raw function_call frames.
+		if plan.d12RestoredClientTools && strings.HasPrefix(kind, "resp_tool_") {
+			hits.d12++
+			continue
+		}
+
+		tok := qoderFlagToken{kind: kind, semantic: sem, terminal: term}
+
+		// D12: Coalesce adjacent Chat or Responses tool argument deltas emitted from buffered Qoder slots.
+		if plan.d12ToolArgsBuffered {
+			if kind == "chat_tool_args_delta" && len(out) > 0 &&
+				(out[len(out)-1].kind == "chat_tool_start" || out[len(out)-1].kind == "chat_tool_args_delta") {
+				hits.d12++
+				continue
+			}
+			if kind == "resp_tool_args_delta" && len(out) > 0 && out[len(out)-1].kind == "resp_tool_args_delta" {
+				hits.d12++
+				continue
+			}
+		}
+
+		out = append(out, tok)
+	}
+
+	// D12: Normalize legacy interleaved parallel Responses tool items [added_0, delta_0, added_1, delta_1, args_done_0, done_0, args_done_1, done_1]
+	// into sequential per-call groups matching ir.Sequencer's non-interleaved tool emission while preserving exact frame counts and flags.
+	if isLegacy && plan.d12ToolArgsBuffered && clientProto == protocol.ProtocolOpenAIResponses {
+		reordered, changed := normalizeInterleavedResponsesToolTokens(out)
+		if changed {
+			out = reordered
+			hits.d12++
+		}
+	}
+
+	// D3: Legacy WriteQoderOpenAIStreamResponse emitted chat_usage BEFORE chat_finish;
+	// swap that localized adjacent pair on legacy so shared frame positions align 1-to-1.
+	if isLegacy && plan.d3ChatUsageBeforeFinish {
+		for i := 0; i+1 < len(out); i++ {
+			if out[i].kind == "chat_usage" && out[i+1].kind == "chat_finish" {
+				out[i], out[i+1] = out[i+1], out[i]
+				hits.d3++
+				break
+			}
+		}
+	}
+
+	return out, hits
+}
+
+// normalizeInterleavedResponsesToolTokens regroups contiguous interleaved legacy
+// Responses function_call frames into sequential [added, delta?, args_done, done]
+// blocks without dropping any frame or altering any (Semantic, Terminal) flag.
+func normalizeInterleavedResponsesToolTokens(tokens []qoderFlagToken) ([]qoderFlagToken, bool) {
+	firstTool := -1
+	lastTool := -1
+	for i, tok := range tokens {
+		if strings.HasPrefix(tok.kind, "resp_tool_") {
+			if firstTool < 0 {
+				firstTool = i
+			}
+			lastTool = i
+		}
+	}
+	if firstTool < 0 || lastTool <= firstTool {
+		return tokens, false
+	}
+	for i := firstTool; i <= lastTool; i++ {
+		if !strings.HasPrefix(tokens[i].kind, "resp_tool_") {
+			return tokens, false
+		}
+	}
+
+	var addedAndDeltas [][]qoderFlagToken
+	var argsDones []qoderFlagToken
+	var itemDones []qoderFlagToken
+	for _, tok := range tokens[firstTool : lastTool+1] {
+		switch tok.kind {
+		case "resp_tool_added:function_call":
+			addedAndDeltas = append(addedAndDeltas, []qoderFlagToken{tok})
+		case "resp_tool_args_delta":
+			if len(addedAndDeltas) > 0 {
+				last := len(addedAndDeltas) - 1
+				if len(addedAndDeltas[last]) == 1 {
+					addedAndDeltas[last] = append(addedAndDeltas[last], tok)
+				}
+			}
+		case "resp_tool_args_done":
+			argsDones = append(argsDones, tok)
+		case "resp_tool_done":
+			itemDones = append(itemDones, tok)
+		}
+	}
+	if len(addedAndDeltas) <= 1 || len(argsDones) != len(addedAndDeltas) || len(itemDones) != len(addedAndDeltas) {
+		return tokens, false
+	}
+
+	var rebuilt []qoderFlagToken
+	rebuilt = append(rebuilt, tokens[:firstTool]...)
+	for i := range addedAndDeltas {
+		rebuilt = append(rebuilt, addedAndDeltas[i]...)
+		rebuilt = append(rebuilt, argsDones[i], itemDones[i])
+	}
+	rebuilt = append(rebuilt, tokens[lastTool+1:]...)
+	if slices.Equal(tokens, rebuilt) {
+		return tokens, false
+	}
+	return rebuilt, true
+}
+
+// projectQoderFlagTokens maps each frame in frames onto its (kind, Semantic, Terminal) tuple.
+func projectQoderFlagTokens(clientProto protocol.ProtocolID, frames []sse.Frame) []qoderFlagToken {
+	out := make([]qoderFlagToken, 0, len(frames))
+	for _, f := range frames {
+		kind, _, _, _ := classifyQoderClientFrame(clientProto, f)
+		out = append(out, qoderFlagToken{
+			kind:     kind,
+			semantic: f.Semantic,
+			terminal: f.Terminal,
+		})
+	}
+	return out
+}
+
+// findQoderClientFrameFlagMismatches checks every frame in frames against
+// clientProto's independent wire (Semantic, Terminal) specification.
+func findQoderClientFrameFlagMismatches(clientProto protocol.ProtocolID, frames []sse.Frame) []string {
+	var mismatches []string
+	seenRespItem := make(map[string]bool)
+	for i, f := range frames {
+		kind, wantSem, wantTerm, valid := classifyQoderClientFrame(clientProto, f)
+		if !valid {
+			mismatches = append(mismatches, fmt.Sprintf("frame[%d](%s): invalid wire frame", i, kind))
+			continue
+		}
+		if clientProto == protocol.ProtocolOpenAIResponses && kind == "resp_tool_done" {
+			itemID := extractResponsesFrameItemID(f.Data)
+			if itemID != "" && !seenRespItem[itemID] {
+				wantSem = true
+				seenRespItem[itemID] = true
+			}
+		} else if clientProto == protocol.ProtocolOpenAIResponses && wantSem {
+			if id := extractResponsesFrameItemID(f.Data); id != "" {
+				seenRespItem[id] = true
+			}
+		}
+		if f.Semantic != wantSem || f.Terminal != wantTerm {
+			mismatches = append(mismatches, fmt.Sprintf("frame[%d](%s): got (%v,%v), want (%v,%v)",
+				i, kind, f.Semantic, f.Terminal, wantSem, wantTerm))
+		}
+	}
+	return mismatches
+}
+
+// classifyQoderClientFrame parses a single client SSE frame for clientProto and
+// returns its logical kind label alongside expected (Semantic, Terminal, valid) flags.
+func classifyQoderClientFrame(clientProto protocol.ProtocolID, f sse.Frame) (string, bool, bool, bool) {
+	trimmed := bytes.TrimSpace(f.Data)
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		var m map[string]any
+		if jsonv2.Unmarshal(trimmed, &m, jsontext.AllowInvalidUTF8(true)) != nil {
+			return "invalid", false, false, false
+		}
+		evType := f.Event
+		if evType == "" {
+			evType, _ = m["type"].(string)
+		}
+		switch evType {
+		case "message_start", "message_delta", "ping":
+			return evType, false, false, true
+		case "message_stop", "error":
+			return evType, false, true, true
+		case "content_block_stop":
+			return evType, false, false, true
+		case "content_block_start":
+			cb, _ := m["content_block"].(map[string]any)
+			cbType, _ := cb["type"].(string)
+			switch cbType {
+			case "tool_use", "server_tool_use", "redacted_thinking":
+				return "content_block_start:" + cbType, true, false, true
+			case "text":
+				txt, _ := cb["text"].(string)
+				if txt != "" {
+					return "content_block_start:text", true, false, true
+				}
+				return "content_block_start:text_empty", false, false, true
+			default:
+				return "content_block_start:" + cbType, false, false, true
+			}
+		case "content_block_delta":
+			d, _ := m["delta"].(map[string]any)
+			dType, _ := d["type"].(string)
+			switch dType {
+			case "text_delta":
+				txt, _ := d["text"].(string)
+				return "content_block_delta:text_delta", txt != "", false, true
+			case "thinking_delta":
+				th, _ := d["thinking"].(string)
+				return "content_block_delta:thinking_delta", th != "", false, true
+			case "input_json_delta":
+				pj, _ := d["partial_json"].(string)
+				return "content_block_delta:input_json_delta", pj != "", false, true
+			case "signature_delta":
+				sig, _ := d["signature"].(string)
+				return "content_block_delta:signature_delta", sig != "", false, true
+			default:
+				return "content_block_delta:" + dType, false, false, true
+			}
+		default:
+			return evType, false, false, false
+		}
+
+	case protocol.ProtocolOpenAIResponses:
+		var m map[string]any
+		if jsonv2.Unmarshal(trimmed, &m, jsontext.AllowInvalidUTF8(true)) != nil {
+			return "invalid", false, false, false
+		}
+		evType, _ := m["type"].(string)
+		switch evType {
+		case "response.created", "response.in_progress",
+			"response.content_part.added", "response.content_part.done",
+			"response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
+			"response.output_text.done", "response.reasoning_summary_text.done":
+			return evType, false, false, true
+		case "response.completed", "response.incomplete", "response.failed", "error":
+			return evType, false, true, true
+		case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.refusal.delta":
+			delta, _ := m["delta"].(string)
+			return evType, delta != "", false, true
+		case "response.function_call_arguments.delta":
+			delta, _ := m["delta"].(string)
+			return "resp_tool_args_delta", delta != "", false, true
+		case "response.custom_tool_call_input.delta":
+			delta, _ := m["delta"].(string)
+			return "resp_tool_custom_delta", delta != "", false, true
+		case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
+			return "resp_tool_args_done", false, false, true
+		case "response.output_item.added":
+			item, _ := m["item"].(map[string]any)
+			iType, _ := item["type"].(string)
+			switch iType {
+			case "function_call":
+				return "resp_tool_added:function_call", true, false, true
+			case "custom_tool_call":
+				return "resp_tool_added:custom_tool_call", true, false, true
+			case "tool_search_call":
+				return "resp_tool_added:tool_search_call", true, false, true
+			case "reasoning":
+				enc, _ := item["encrypted_content"].(string)
+				return "response.output_item.added:reasoning", enc != "", false, true
+			default:
+				return "response.output_item.added:" + iType, false, false, true
+			}
+		case "response.output_item.done":
+			item, _ := m["item"].(map[string]any)
+			iType, _ := item["type"].(string)
+			if iType == "function_call" || iType == "custom_tool_call" || iType == "tool_search_call" {
+				return "resp_tool_done", false, false, true
+			}
+			return "response.output_item.done:" + iType, false, false, true
+		default:
+			return evType, false, false, false
+		}
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			return "[DONE]", false, true, true
+		}
+		var m map[string]any
+		if jsonv2.Unmarshal(trimmed, &m, jsontext.AllowInvalidUTF8(true)) != nil {
+			return "invalid", false, false, false
+		}
+		if errVal, hasErr := m["error"]; hasErr && errVal != nil {
+			return "error", false, true, true
+		}
+		choices, _ := m["choices"].([]any)
+		if len(choices) == 0 {
+			if m["usage"] != nil {
+				return "chat_usage", false, false, true
+			}
+			return "chat_empty", false, false, true
+		}
+		c0, _ := choices[0].(map[string]any)
+		delta, _ := c0["delta"].(map[string]any)
+		if txt, _ := delta["content"].(string); txt != "" {
+			return "chat_text_delta", true, false, true
+		}
+		if rc, _ := delta["reasoning_content"].(string); rc != "" {
+			return "chat_reasoning_delta", true, false, true
+		}
+		if tcs, _ := delta["tool_calls"].([]any); len(tcs) > 0 {
+			tc0, _ := tcs[0].(map[string]any)
+			fn, _ := tc0["function"].(map[string]any)
+			name, _ := fn["name"].(string)
+			args, _ := fn["arguments"].(string)
+			if name != "" {
+				return "chat_tool_start", true, false, true
+			}
+			if args != "" {
+				return "chat_tool_args_delta", true, false, true
+			}
+		}
+		if fr, _ := c0["finish_reason"].(string); fr != "" {
+			return "chat_finish", false, false, true
+		}
+		return "chat_role_only", false, false, true
+	}
+	return "unknown", false, false, false
+}
+
+// extractResponsesFrameItemID extracts item_id or item.id from a Responses SSE JSON payload.
+func extractResponsesFrameItemID(raw []byte) string {
+	var m map[string]any
+	if jsonv2.Unmarshal(raw, &m, jsontext.AllowInvalidUTF8(true)) != nil {
+		return ""
+	}
+	if id, _ := m["item_id"].(string); id != "" {
+		return id
+	}
+	if item, _ := m["item"].(map[string]any); item != nil {
+		id, _ := item["id"].(string)
+		return id
+	}
+	return ""
+}
+
+// extractCanonicalChatStreamToolArgs concatenates streamed Chat tool_calls[].function.arguments
+// per index and canonicalizes each valid JSON argument string for D12 equivalence checks.
+func extractCanonicalChatStreamToolArgs(t *testing.T, frames []sse.Frame) []string {
+	t.Helper()
+	byIdx := make(map[int]string)
+	var order []int
+	for _, f := range frames {
+		if bytes.Equal(bytes.TrimSpace(f.Data), []byte("[DONE]")) {
+			continue
+		}
+		var m map[string]any
+		if jsonv2.Unmarshal(f.Data, &m, jsontext.AllowInvalidUTF8(true)) != nil {
+			continue
+		}
+		choices, _ := m["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		c0, _ := choices[0].(map[string]any)
+		delta, _ := c0["delta"].(map[string]any)
+		tcs, _ := delta["tool_calls"].([]any)
+		for _, rawTC := range tcs {
+			tc, _ := rawTC.(map[string]any)
+			idxFloat, _ := tc["index"].(float64)
+			idx := int(idxFloat)
+			if _, seen := byIdx[idx]; !seen {
+				order = append(order, idx)
+			}
+			fn, _ := tc["function"].(map[string]any)
+			args, _ := fn["arguments"].(string)
+			byIdx[idx] += args
+		}
+	}
+	slices.Sort(order)
+	out := make([]string, 0, len(order))
+	for _, idx := range order {
+		rawArgs := strings.TrimSpace(byIdx[idx])
+		if rawArgs == "" {
+			rawArgs = "{}"
+		}
+		var parsed any
+		require.NoError(t, jsonv2.Unmarshal([]byte(rawArgs), &parsed, jsontext.AllowInvalidUTF8(true)))
+		canon, err := jsonv2.Marshal(parsed, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+		require.NoError(t, err)
+		out = append(out, string(canon))
+	}
+	return out
+}
+
+// qoderHasWireErrorFrame reports whether frames contains a protocol-specific error event.
+func qoderHasWireErrorFrame(clientProto protocol.ProtocolID, frames []sse.Frame) bool {
+	for _, f := range frames {
+		kind, _, _, _ := classifyQoderClientFrame(clientProto, f)
+		switch clientProto {
+		case protocol.ProtocolAnthropicMessages:
+			if kind == "error" {
+				return true
+			}
+		case protocol.ProtocolOpenAIResponses:
+			if kind == "response.failed" || kind == "error" {
+				return true
+			}
+		case protocol.ProtocolOpenAIChatCompletions:
+			if kind == "error" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// qoderResponseHasPlainCarrier reports whether client SSE frames or buffered JSON
+// contain a sealed trc1:plain continuity envelope.
+func qoderResponseHasPlainCarrier(frames []sse.Frame, bufJSON []byte) bool {
+	return strings.Contains(string(formatQoderSSEFrames(frames)), `"trc1:plain:`) ||
+		strings.Contains(string(bufJSON), `"trc1:plain:`)
+}
+
+// qoderResponseHasReasoning reports whether resp contains any non-empty PartReasoning.
+func qoderResponseHasReasoning(resp *ir.Response) bool {
+	if resp == nil {
+		return false
+	}
+	for _, p := range resp.Parts {
+		if p.Kind == ir.PartReasoning && p.Reasoning != nil && len(p.Reasoning.Segments) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// extractVisibleTexts collects all PartText strings from resp in order.
+func extractVisibleTexts(resp *ir.Response) []string {
+	var out []string
+	for _, p := range resp.Parts {
+		if p.Kind == ir.PartText && p.Text != "" {
+			out = append(out, p.Text)
+		}
+	}
+	return out
+}
+
+// extractReasoningTexts collects joined PartReasoning.Segments strings from resp in order.
+func extractReasoningTexts(resp *ir.Response) []string {
+	var out []string
+	for _, p := range resp.Parts {
+		if p.Kind == ir.PartReasoning && p.Reasoning != nil && len(p.Reasoning.Segments) > 0 {
+			out = append(out, strings.Join(p.Reasoning.Segments, ""))
+		}
+	}
+	return out
+}
+
+// formatQoderSSEFrames serializes frames into raw SSE wire bytes.
+func formatQoderSSEFrames(frames []sse.Frame) []byte {
+	var out []byte
+	for _, f := range frames {
+		out = sse.Append(out, f)
+	}
+	return out
+}
+
+// mustMarshalDeterministic marshals v deterministically using json/v2.
+func mustMarshalDeterministic(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := jsonv2.Marshal(v, jsonv2.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	require.NoError(t, err)
+	return b
+}
+
+// mustEqualUsage compares two *ir.Usage values for semantic equality.
+func mustEqualUsage(a, b *ir.Usage) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+// qoderSpecCitationForClient returns the official target API specification URL for clientProto.
+func qoderSpecCitationForClient(clientProto protocol.ProtocolID) string {
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		return qoderRefAnthropicSpec
+	case protocol.ProtocolOpenAIResponses:
+		return qoderRefOpenAIResponsesSpec
+	default:
+		return qoderRefOpenAIChatSpec
+	}
+}
+
+// diffStage6QoderToolNames compares declared outbound tool names, historical call
+// names, section 3.11 naming invariants, and round-trip client tool restorations
+// (including QoderDeclaredToolNameMapper case-insensitive alias reversal) across
+// all three Qoder routes, writing testdata/golden/stage6_tool_names.json and D8 entries.
+func diffStage6QoderToolNames(t *testing.T, acc *qoderLedgerAccumulator) {
+	t.Helper()
+
+	type toolCase struct {
+		spec    qoderDiffRouteSpec
+		fixture string
+		body    []byte
+	}
+	var cases []toolCase
+
+	for _, spec := range stage6QoderDiffRoutes {
+		wireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
+		require.NoError(t, err)
+		for _, fix := range wireReqs {
+			if strings.HasPrefix(fix.Scenario, "tool") || fix.Scenario == "reasoning_tool_replay" {
+				if fix.Scenario == "tools_hosted_search" || fix.Scenario == "tool_result_image" {
+					continue
+				}
+				cases = append(cases, toolCase{spec: spec, fixture: fix.Path, body: fix.Data})
+			}
+		}
+	}
+
+	// Add synthetic punctuation custom tool + disappeared namespace + overlong Messages tool cases.
+	cases = append(cases,
+		toolCase{
+			spec:    stage6QoderDiffRoutes[1],
+			fixture: "synthetic/qoder/responses_custom_punctuation_and_disappeared_ns.json",
+			body: []byte(`{
+				"model":"gpt-5",
+				"tools":[
+					{"type":"custom","name":"code.exec","description":"Run snippet"},
+					{"type":"namespace","name":"enterprise_observability_telemetry_connector","tools":[
+						{"type":"function","name":"query_distributed_trace_spans_by_service","parameters":{"type":"object","properties":{}}}
+					]}
+				],
+				"input":[
+					{"type":"message","role":"user","content":"Check repo."},
+					{"id":"fc_old","type":"function_call","call_id":"call_old_ns","namespace":"retired_ns","name":"inspect","arguments":"{}"},
+					{"type":"function_call_output","call_id":"call_old_ns","output":"ok"},
+					{"id":"ctc_1","type":"custom_tool_call","call_id":"call_exec_1","name":"code.exec","input":"pwd"},
+					{"type":"custom_tool_call_output","call_id":"call_exec_1","output":"/repo"}
+				]
+			}`),
+		},
+		toolCase{
+			spec:    stage6QoderDiffRoutes[0],
+			fixture: "synthetic/qoder/messages_overlong_tool_identifier.json",
+			body: []byte(`{
+				"model":"claude-sonnet-4-5",
+				"max_tokens":256,
+				"tools":[{
+					"name":"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2",
+					"description":"Overlong 71-byte Messages tool",
+					"input_schema":{"type":"object","properties":{"service":{"type":"string"}}}
+				}],
+				"messages":[
+					{"role":"user","content":"Run diagnostic."},
+					{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ov_1","name":"enterprise_observability_cluster_diagnostic_latency_histogram_report_v2","input":{"service":"checkout"}}]},
+					{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ov_1","content":"p99=14ms"}]}
+				]
+			}`),
+		},
+	)
+
+	var reportCases []qoderToolNameCaseEntry
+	for _, tc := range cases {
+		entry, diffs, category := evalOneQoderToolNameCase(t, tc.spec, tc.fixture, tc.body)
+		reportCases = append(reportCases, entry)
+		if len(diffs) > 0 {
+			var parts []string
+			for _, d := range diffs {
+				parts = append(parts, fmt.Sprintf("%s[%s]: %q -> %q", d.Surface, d.Slot, d.LegacyName, d.NewName))
+			}
+			acc.add(testkit.DiffLedgerEntry{
+				Scope:     stage6QoderLedgerScope,
+				Category:  category,
+				Route:     tc.spec.slug,
+				Client:    tc.spec.route.Client,
+				Upstream:  protocol.ProtocolQoderChat,
+				Direction: testkit.DiffDirToolNames,
+				Fixture:   tc.fixture,
+				Summary:   fmt.Sprintf("Lowers and sanitizes client tools into <=64-byte Qoder identifiers while restoring identical client tool identities (%s).", strings.Join(parts, "; ")),
+			})
+		}
+	}
+
+	slices.SortFunc(reportCases, func(a, b qoderToolNameCaseEntry) int {
+		if c := strings.Compare(a.Route, b.Route); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Fixture, b.Fixture)
+	})
+	diffCount := 0
+	for _, c := range reportCases {
+		if len(c.NameDiffs) > 0 {
+			diffCount++
+		}
+	}
+	testkit.GoldenJSON(t, stage6ToolNameGolden, qoderToolNameDiffReport{
+		Scope:         stage6QoderLedgerScope,
+		TotalCases:    len(reportCases),
+		DiffCaseCount: diffCount,
+		Cases:         reportCases,
+	})
+}
+
+// evalOneQoderToolNameCase evaluates declared tools, historical tool calls,
+// section 3.11 invariants, and response-side QoderDeclaredToolNameMapper + ToolMap
+// client restoration on a single (route, fixture) pair.
+func evalOneQoderToolNameCase(
+	t *testing.T,
+	spec qoderDiffRouteSpec,
+	fixture string,
+	body []byte,
+) (qoderToolNameCaseEntry, []qoderToolNameDiffItem, testkit.DiffCategory) {
+	t.Helper()
+
+	legReq, legErr := parseLegacyQoderRequest(spec.route.Client, body, nil)
+	if legErr != nil {
+		// Legacy ParseQoderResponsesPayload fails on object-valued tool_search_call arguments;
+		// treat legacy declared tools and history calls as empty so lowered tools are reported.
+		legReq = QoderPayloadRequest{}
+	}
+
+	var newMapper QoderToolNameMapper
+	ex1, err := convert.NewExchange(body, convert.Options{
+		Route:       spec.route,
+		ClientModel: spec.clientModel,
+		Runtime:     newDeterministicQoderExchangeRuntime(fixedQoderDiffResponseID),
+		MapUpstreamToolName: func(name string) string {
+			if newMapper == nil {
+				return name
+			}
+			return newMapper(name)
+		},
+	})
+	require.NoError(t, err)
+	up1, err := ex1.UpstreamRequest()
+	require.NoError(t, err)
+
+	ex2, err := convert.NewExchange(body, convert.Options{
+		Route:       spec.route,
+		ClientModel: spec.clientModel,
+		Runtime:     newDeterministicQoderExchangeRuntime(fixedQoderDiffResponseID),
+	})
+	require.NoError(t, err)
+	up2, err := ex2.UpstreamRequest()
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(up1, up2), "section 3.11 determinism violated on %s (%s)", fixture, spec.slug)
+
+	protoReq, err := protocolqoder.DecodePayload(up1)
+	require.NoError(t, err)
+	newReq, err := PayloadRequestFromIR(protoReq)
+	require.NoError(t, err)
+	newReq, err = newReq.withEffectiveControls()
+	require.NoError(t, err)
+	newMapper = QoderDeclaredToolNameMapper(newReq.Tools)
+
+	legTools := extractQoderDeclaredToolNames(legReq.Tools)
+	newTools := extractQoderDeclaredToolNames(newReq.Tools)
+	legCalls := extractQoderHistoryCalls(legReq.Messages)
+	newCalls := extractQoderHistoryCalls(newReq.Messages)
+
+	// Section 3.11 invariants: <=64 bytes, valid [a-zA-Z0-9_-] charset, and collision-free.
+	seen := make(map[string]bool, len(newTools))
+	for _, name := range newTools {
+		require.LessOrEqual(t, len(name), 64, "declared Qoder tool %q exceeds 64 bytes on %s", name, fixture)
+		require.True(t, isQoderToolIdentifier(name), "invalid Qoder tool identifier %q on %s", name, fixture)
+		require.False(t, seen[name], "duplicate Qoder tool identifier %q on %s", name, fixture)
+		seen[name] = true
+	}
+	for _, c := range newCalls {
+		require.LessOrEqual(t, len(c.Name), 64, "historical Qoder call %q exceeds 64 bytes on %s", c.Name, fixture)
+		require.True(t, isQoderToolIdentifier(c.Name), "invalid historical Qoder call identifier %q on %s", c.Name, fixture)
+	}
+
+	// Verify round-trip client restoration across every declared tool (using case-flipped alias to test QoderDeclaredToolNameMapper too!).
+	restored, sameAsLegacy := verifyQoderClientToolRestorations(t, spec, ex1, legReq.Tools, newTools)
+	require.True(t, sameAsLegacy, "D8 client tool restoration failed on %s (%s)", fixture, spec.slug)
+
+	var diffs []qoderToolNameDiffItem
+	maxTools := max(len(legTools), len(newTools))
+	for i := range maxTools {
+		var lt, nt string
+		if i < len(legTools) {
+			lt = legTools[i]
+		}
+		if i < len(newTools) {
+			nt = newTools[i]
+		}
+		if lt != nt {
+			diffs = append(diffs, qoderToolNameDiffItem{
+				Surface:    "declared_tool",
+				Slot:       fmt.Sprintf("%d", i),
+				LegacyName: lt,
+				NewName:    nt,
+			})
+		}
+	}
+	maxCalls := max(len(legCalls), len(newCalls))
+	for i := range maxCalls {
+		var lc, nc qoderToolCallRecord
+		if i < len(legCalls) {
+			lc = legCalls[i]
+		}
+		if i < len(newCalls) {
+			nc = newCalls[i]
+		}
+		if lc.Name != nc.Name {
+			slot := nc.CallID
+			if slot == "" {
+				slot = fmt.Sprintf("%d", i)
+			}
+			diffs = append(diffs, qoderToolNameDiffItem{
+				Surface:    "history_call",
+				Slot:       slot,
+				LegacyName: lc.Name,
+				NewName:    nc.Name,
+			})
+		}
+	}
+
+	category := testkit.DiffD2
+	for _, d := range diffs {
+		if (d.LegacyName != "" && d.NewName != "" && d.LegacyName != d.NewName) ||
+			strings.Contains(d.NewName, "__") {
+			category = testkit.DiffD8
+			break
+		}
+	}
+	if tm := ex1.ToolMap(); tm != nil && len(tm.CustomNames) > 0 {
+		category = testkit.DiffD8
+	}
+
+	return qoderToolNameCaseEntry{
+		Route:           spec.slug,
+		Fixture:         fixture,
+		LegacyTools:     legTools,
+		NewTools:        newTools,
+		LegacyCalls:     legCalls,
+		NewCalls:        newCalls,
+		RestoredTools:   restored,
+		NameDiffs:       diffs,
+		ClientNamesSame: sameAsLegacy,
+	}, diffs, category
+}
+
+// verifyQoderClientToolRestorations simulates an upstream Qoder stream invoking
+// each declared tool (with uppercase alias mutation to exercise QoderDeclaredToolNameMapper)
+// and verifies that the decoded client response restores the exact client tool identity.
+func verifyQoderClientToolRestorations(
+	t *testing.T,
+	spec qoderDiffRouteSpec,
+	ex *convert.Exchange,
+	legRawTools []any,
+	newTools []string,
+) ([]qoderRestoredToolRecord, bool) {
+	t.Helper()
+	if len(newTools) == 0 {
+		return nil, true
+	}
+
+	var deltaCalls []string
+	for i, name := range newTools {
+		alias := strings.ToUpper(name)
+		arg := `{}`
+		if tm := ex.ToolMap(); tm != nil {
+			if tm.CustomTools[name] {
+				arg = `{"input":"sample"}`
+			} else if tm.ToolSearch && name == "tool_search" {
+				arg = `{"query":"q"}`
+			}
+		}
+		deltaCalls = append(deltaCalls, fmt.Sprintf(`{"index":%d,"id":"call_rt_%d","type":"function","function":{"name":%q,"arguments":%q}}`, i, i, alias, arg))
+	}
+	inner := fmt.Sprintf(`{"choices":[{"delta":{"role":"assistant","tool_calls":[%s]}},{"delta":{},"finish_reason":"tool_calls"}]}`, strings.Join(deltaCalls, ","))
+	rawSSE := fmt.Appendf(nil, "data: {\"body\":%q}\n\ndata: {\"body\":\"[DONE]\"}\n\n", inner)
+
+	sink := &qoderRecordingSink{}
+	outCtx := upstream.NewDeferredOutputContext(&executionOutput{sink: sink, skipCompatMeaning: true})
+	_, err := ReadConvertedStreaming(context.Background(), outCtx, &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(bytes.NewReader(rawSSE)),
+	}, ConvertedResponseOptions{Exchange: ex, RequestID: fixedQoderDiffResponseID})
+	require.NoError(t, err)
+
+	clientResp := decodeClientStreamFrames(t, spec.route.Client, sink.frames)
+	var records []qoderRestoredToolRecord
+	callIdx := 0
+	for _, p := range clientResp.Parts {
+		if p.Kind != ir.PartToolCall || p.Call == nil {
+			continue
+		}
+		require.Less(t, callIdx, len(newTools))
+		lowered := newTools[callIdx]
+		records = append(records, qoderRestoredToolRecord{
+			UpstreamAlias: strings.ToUpper(lowered),
+			LoweredName:   lowered,
+			ClientKind:    p.Call.Tool.Kind,
+			Namespace:     p.Call.Tool.Namespace,
+			ClientName:    p.Call.Tool.Name,
+		})
+		callIdx++
+	}
+	require.Len(t, records, len(newTools))
+
+	// When legacy also declared the same number of standard function tools, verify
+	// that every restored ClientName matches legacy QoderDeclaredToolNameMapper's output!
+	legMapper := QoderDeclaredToolNameMapper(legRawTools)
+	legNames := extractQoderDeclaredToolNames(legRawTools)
+	if len(legNames) == len(records) {
+		for i, rec := range records {
+			if rec.ClientKind == ir.ToolFunction && rec.Namespace == "" {
+				wantClientName := legNames[i]
+				if legMapper != nil {
+					wantClientName = legMapper(strings.ToUpper(legNames[i]))
+				}
+				if rec.ClientName != wantClientName {
+					return records, false
+				}
+			}
+		}
+	}
+	return records, true
+}
+
+// extractQoderDeclaredToolNames extracts function.name strings in order from tools.
+func extractQoderDeclaredToolNames(tools []any) []string {
+	out := make([]string, 0, len(tools))
+	for _, raw := range tools {
+		m, _ := raw.(map[string]any)
+		fn, _ := m["function"].(map[string]any)
+		if name, _ := fn["name"].(string); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// extractQoderHistoryCalls extracts assistant tool_calls[].(id, function.name) pairs
+// from each message's outgoing QoderPayloadMessageFromMessage wire representation.
+func extractQoderHistoryCalls(msgs []QoderMessage) []qoderToolCallRecord {
+	var out []qoderToolCallRecord
+	for _, m := range msgs {
+		if m.Role != "assistant" {
+			continue
+		}
+		wire := QoderPayloadMessageFromMessage(m)
+		for _, rawTC := range QoderAnySlice(wire["tool_calls"]) {
+			tc, _ := rawTC.(map[string]any)
+			id, _ := tc["id"].(string)
+			fn, _ := tc["function"].(map[string]any)
+			name, _ := fn["name"].(string)
+			out = append(out, qoderToolCallRecord{CallID: id, Name: name})
+		}
+	}
+	return out
+}
+
+// isQoderToolIdentifier reports whether name contains only [a-zA-Z0-9_-].
+func isQoderToolIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range len(name) {
+		ch := name[i]
+		if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' && ch != '-' {
+			return false
+		}
+	}
+	return true
+}

@@ -20,6 +20,8 @@ import (
 // payload_converted_test.go verifies IR-backed Qoder request conversion,
 // billing-header cch fingerprint normalization, Cursor input-shaped Chat
 // routing, and local RequestError capability gating before upstream dispatch.
+// Standalone Executor probes also protect default billing-header normalization
+// and description-less tool fingerprint parity with legacy Qoder parsers.
 
 // qoderCaptureClientFunc adapts a function into a StreamClient for converted
 // request and response unit tests.
@@ -310,6 +312,52 @@ func TestExecutor_ConvertedRequestGatingAndStatelessRejections(t *testing.T) {
 		parameters, _ := sentPayload["parameters"].(map[string]any)
 		require.NotContains(t, parameters, "tool_choice")
 		require.Len(t, QoderAnySlice(sentPayload["messages"]), 3)
+	})
+
+	t.Run("standalone executor without Target.Dialect normalizes billing header and omits empty tool description", func(t *testing.T) {
+		var sentPayload map[string]any
+		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		target := &Target{
+			ProviderID: 9,
+			Site:       SiteGlobal,
+			Session:    func(context.Context) (*SessionContext, error) { return &SessionContext{}, nil },
+			Client: func() (StreamClient, error) {
+				return qoderCaptureClientFunc(func(_ context.Context, _ *SessionContext, _ string, body []byte, _ map[string]string) (*http.Response, error) {
+					require.NoError(t, json.Unmarshal(body, &sentPayload))
+					return modelTestClient{}.StreamRequestContext(context.Background(), nil, "", nil, nil)
+				}), nil
+			},
+		}
+		msgBody := []byte(`{
+			"model":"auto",
+			"max_tokens":128,
+			"system":[
+				{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.330; cc_entrypoint=cli; cch=4d5e6;"},
+				{"type":"text","text":"Follow repo instructions."}
+			],
+			"tools":[{"name":"pwd_tool","input_schema":{"type":"object","properties":{}}}],
+			"messages":[{"role":"user","content":"run pwd_tool"}]
+		}`)
+		res, err := executor.Execute(context.Background(), upstream.AttemptInput{
+			Protocol: protocol.ProtocolAnthropicMessages,
+			Target:   target,
+			Body:     msgBody,
+			Stream:   false,
+		}, &modelTestSink{})
+		require.NoError(t, err)
+		require.True(t, res.Served)
+
+		legacyReq, err := ParseQoderAnthropicMessagesPayload(msgBody)
+		require.NoError(t, err)
+
+		sentMessages := QoderAnySlice(sentPayload["messages"])
+		require.NotEmpty(t, sentMessages)
+		sysMsg, _ := sentMessages[0].(map[string]any)
+		require.Equal(t, "system", sysMsg["role"])
+		systemPrompt, _ := sysMsg["content"].(string)
+		require.Contains(t, systemPrompt, "cch=<cch>;")
+		require.Equal(t, legacyReq.System, systemPrompt)
+		require.Equal(t, QoderFingerprintAny(legacyReq.Tools), QoderFingerprintAny(QoderAnySlice(sentPayload["tools"])))
 	})
 }
 

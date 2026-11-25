@@ -12,6 +12,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
+// dialect_test.go verifies dialect-specific request normalization rules across
+// capability-guarded disabled thinking fallbacks and cross-protocol function
+// tool strictness defaults. Each test asserts both wire-level JSON fields and
+// Law Q4 Essence reconciliation against reported IR losses.
+
 // TestMessagesDisabledThinkingCapabilityGuard converts Anthropic Messages
 // requests that explicitly disable thinking (via thinking.type="disabled" or
 // budget_tokens=0) onto OpenAI Responses and Chat Completions across target
@@ -275,4 +280,60 @@ func TestMessagesDisabledThinkingCapabilityGuard(t *testing.T) {
 			require.Empty(t, respReq.Reasoning.Summary, sub.label)
 		}
 	})
+}
+
+// TestQoderToolStrictDefaultByClientProtocol converts tool-bearing Anthropic
+// Messages, OpenAI Responses, and OpenAI Chat Completions requests onto Qoder.
+// It verifies that Messages declarations without an explicit strict flag set
+// strict=false with LossSchemaApproximated("strict") while Responses and Chat
+// omit strict when unspecified.
+func TestQoderToolStrictDefaultByClientProtocol(t *testing.T) {
+	msgBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"tools":[{"name":"bash","input_schema":{"type":"object","properties":{}}}],"messages":[{"role":"user","content":"hi"}]}`)
+	exMsg, err := NewExchange(msgBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolQoderChat,
+			Dialect:  Dialect{AllowBillingHeader: true},
+		},
+	})
+	require.NoError(t, err)
+	upMsg, err := exMsg.UpstreamRequest()
+	require.NoError(t, err)
+	require.Contains(t, string(upMsg), `"strict":false`)
+	require.Contains(t, exMsg.Losses(), ir.Loss{
+		Kind:   ir.LossSchemaApproximated,
+		Path:   "tools[0]",
+		Detail: "strict",
+	})
+
+	for _, tc := range []struct {
+		name  string
+		proto protocol.ProtocolID
+		body  []byte
+	}{
+		{
+			name:  "responses omits unspecified strict",
+			proto: protocol.ProtocolOpenAIResponses,
+			body:  []byte(`{"model":"gpt-5","tools":[{"type":"function","name":"bash","parameters":{"type":"object","properties":{}}}],"input":"hi"}`),
+		},
+		{
+			name:  "chat omits unspecified strict",
+			proto: protocol.ProtocolOpenAIChatCompletions,
+			body:  []byte(`{"model":"gpt-4o","tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object","properties":{}}}}],"messages":[{"role":"user","content":"hi"}]}`),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ex, exErr := NewExchange(tc.body, Options{
+				Route: Route{
+					Client:   tc.proto,
+					Upstream: protocol.ProtocolQoderChat,
+					Dialect:  Dialect{AllowBillingHeader: true},
+				},
+			})
+			require.NoError(t, exErr)
+			up, upErr := ex.UpstreamRequest()
+			require.NoError(t, upErr)
+			require.NotContains(t, string(up), `"strict"`)
+		})
+	}
 }

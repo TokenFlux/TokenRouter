@@ -15,17 +15,20 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	protocolqoder "github.com/TokenFlux/TokenRouter/internal/protocol/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
 // conformance_scenario_test.go verifies T3 cross-protocol conversion laws and
 // T4 recorded client and upstream corpus replay laws (Q3, Q4, Q5, S3, S4, S5,
-// S6, S7, S8) alongside section 3.4 Extra.Members and gjson/sjson source scans.
-// It also checks unmodeled field census and route loss goldens across
-// exchange.go, stream.go, buffer.go, registry.go, dialect.go, tools_lower.go,
-// tools_raise.go, tools_map.go, tools_responses.go, carriers.go,
-// native_replay.go, markers.go, and output_meaning.go.
+// S6, S7, S8) across Stage 1 text routes, Stage 3 Gemini routes, Stage 4
+// Antigravity request dialects, and Stage 6 Qoder routes alongside section 3.4
+// Extra.Members and gjson/sjson source scans. It also checks unmodeled field
+// census and route loss goldens across exchange.go, stream.go, buffer.go,
+// registry.go, dialect.go, tools_lower.go, tools_raise.go, tools_map.go,
+// tools_responses.go, carriers.go, native_replay.go, markers.go, and
+// output_meaning.go.
 
 // lossReportEntry records all reported conversion losses for one fixture on one route.
 type lossReportEntry struct {
@@ -142,10 +145,11 @@ func TestCorpusUnmodeledFieldCensusGolden(t *testing.T) {
 }
 
 // TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens evaluates Laws Q3 (strict
-// target request validation), Q4 (Essence loss accounting), and Q5 (byte
-// determinism) across all Stage 1 and Stage 3 Gemini routes over every wire and
-// corpus request fixture, plus restricted Responses, passback Messages, Gemini
-// budget, and Stage 4 Antigravity claude-* and gemini-* dialect variants.
+// target request validation or Qoder PayloadRequest structural invariants), Q4
+// (Essence loss accounting), and Q5 (byte determinism) across all Stage 1,
+// Stage 3 Gemini, and Stage 6 Qoder routes over every wire and corpus request
+// fixture, plus restricted Responses, passback Messages, Gemini budget, Stage 4
+// Antigravity claude-* and gemini-*, and Qoder billing/stateless dialect variants.
 // Reported route loss inventories must also match testdata/golden/loss/*.json.
 func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
 	for _, spec := range activeConversionRoutes {
@@ -169,14 +173,19 @@ func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
 						require.True(t, l.Kind.IsValid(), "invalid LossKind %q", l.Kind)
 					}
 
-					// Law Q3: Converted upstream request passes target strict request validator.
-					violations := testkit.ValidateRequestRules(spec.route.Upstream, up1, spec.validation)
+					// Law Q3: Converted upstream request passes target strict request validator or Qoder payload invariants.
+					violations := validateUpstreamRequestInvariants(
+						spec.route.Upstream,
+						up1,
+						spec.validation,
+						spec.route.Client == protocol.ProtocolOpenAIResponses,
+					)
 					require.Empty(t, violations, "Law Q3 violations on %s (%s): %v\nup=%s", fix.Path, spec.slug, violations, string(up1))
 
 					// Law Q4: Reported losses completely reconcile source and target Essence.
 					srcIR, err := DecodeRequest(spec.route.Client, fix.Data)
 					require.NoError(t, err)
-					dstIR, err := DecodeRequest(spec.route.Upstream, up1)
+					dstIR, err := decodeTargetRequestForQ4(spec.route.Upstream, up1)
 					require.NoError(t, err)
 
 					essDiffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), losses1)
@@ -225,28 +234,17 @@ func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
 }
 
 // TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams evaluates Laws S3
-// (client stream grammar), S4 (response Essence loss accounting), S5 (arbitrary
-// SSE byte chunking and text delta split/merge invariance), S6 (Stream, Buffer,
-// and Response parity), S7 (truncation safety at every frame prefix), and S8
-// (disjoint client usage bucket projection) across all Stage 1 and Stage 3
-// Gemini routes. Every wire and recorded upstream stream fixture must satisfy
-// all applicable laws.
+// (client stream grammar), S4 (response Essence loss accounting including
+// trc1:plain carriers), S5 (arbitrary SSE byte chunking and text delta
+// split/merge invariance), S6 (Stream, Buffer, and Response parity), S7
+// (truncation safety at every frame prefix), and S8 (disjoint client usage
+// bucket projection and per-frame Semantic/Terminal invariants) across all
+// Stage 1, Stage 3 Gemini, and Stage 6 Qoder routes. Every wire, synthetic
+// Qoder, and recorded upstream stream fixture must satisfy all applicable laws.
 func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 	for _, spec := range activeConversionRoutes {
 		t.Run(spec.slug, func(t *testing.T) {
-			wireStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
-			require.NoError(t, err)
-			require.NotEmpty(t, wireStreams)
-			corpusStreams, err := testkit.CorpusStreams(spec.route.Upstream)
-			require.NoError(t, err)
-			streams := append(slices.Clone(wireStreams), corpusStreams...)
-
-			wireResps, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureResponse)
-			require.NoError(t, err)
-			respByScenario := make(map[string]testkit.Fixture, len(wireResps))
-			for _, rf := range wireResps {
-				respByScenario[rf.Scenario] = rf
-			}
+			streams, respByScenario := upstreamStreamAndResponseFixtures(t, spec.route.Upstream)
 
 			clientReqByScenario := make(map[string][]byte)
 			clientWireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
@@ -272,12 +270,17 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 
 					stream := ex.Stream()
 					var outFrames []sse.Frame
+					var writeCause error
 					for _, f := range rawFrames {
 						batch, wErr := stream.Write(f)
-						require.NoError(t, wErr)
+						if wErr != nil {
+							require.Equal(t, "stream_error_event", sFix.Scenario, "unexpected stream.Write error on %s: %v", sFix.Path, wErr)
+							writeCause = wErr
+							break
+						}
 						outFrames = append(outFrames, batch...)
 					}
-					tail, cErr := stream.Close(nil)
+					tail, cErr := stream.Close(writeCause)
 					require.NoError(t, cErr)
 					outFrames = append(outFrames, tail...)
 
@@ -293,6 +296,14 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 						require.NotNil(t, stream.Summary().Err, "abnormal stream %s must record Summary().Err", sFix.Path)
 						require.NotEmpty(t, outFrames)
 						require.True(t, outFrames[len(outFrames)-1].Terminal)
+						verifyNewStreamFlagInvariants(t, streamEvalContext{
+							spec:               spec,
+							fixturePath:        sFix.Path,
+							scenario:           sFix.Scenario,
+							abnormal:           true,
+							clientIncludeUsage: true,
+							newFrames:          outFrames,
+						})
 					} else {
 						// Law S4: Normal stream output reconciles ResponseEssence against reported losses.
 						_, srcResp := decodeRawStreamToResponse(t, spec.route.Upstream, sFix.Data)
@@ -312,8 +323,17 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 							verifyLawS6StreamBufferResponseParity(t, spec, clientReqBytes, sFix, rFix, outFrames, dstResp)
 						}
 
-						// Law S8: Client-visible usage derives from disjoint buckets without double-counting.
+						// Law S8: Client-visible usage derives from disjoint buckets and per-frame (Semantic, Terminal) flags hold.
 						verifyLawS8UsageBuckets(t, spec, clientReqBytes, rawFrames, srcResp.Usage, dstResp.Usage)
+						verifyNewStreamFlagInvariants(t, streamEvalContext{
+							spec:               spec,
+							fixturePath:        sFix.Path,
+							scenario:           sFix.Scenario,
+							abnormal:           false,
+							clientIncludeUsage: true,
+							newFrames:          outFrames,
+							newResp:            dstResp,
+						})
 					}
 
 					// Law S7: Truncating at every raw SSE frame prefix and calling Close(err) aborts validly without panic.
@@ -325,8 +345,8 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 }
 
 // verifyDialectVariantsQ3Q4 checks function-only Responses, passback Messages,
-// budget/level-governed Gemini, and Antigravity claude-* and gemini-* dialect
-// variants under Laws Q3, Q4, and Q5.
+// budget/level-governed Gemini, Antigravity claude-* and gemini-*, and Qoder
+// billing-stripped and effort-stripped dialect variants under Laws Q3, Q4, and Q5.
 func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture) {
 	t.Helper()
 	switch spec.route.Upstream {
@@ -524,14 +544,61 @@ func verifyDialectVariantsQ3Q4(t *testing.T, spec routeSpec, fix testkit.Fixture
 			require.True(t, bytes.Equal(upAG1, upAG2), "%s Q5 byte non-determinism on %s (%s)", ag.name, fix.Path, spec.slug)
 			require.Equal(t, agLosses1, exAG2.Losses())
 		}
+
+	case protocol.ProtocolQoderChat:
+		srcIR, err := DecodeRequest(spec.route.Client, fix.Data)
+		require.NoError(t, err)
+
+		qRoute := spec.route
+		qRoute.Dialect.Name = "qoder-stripped"
+		qRoute.Dialect.AllowBillingHeader = false
+		qRoute.Dialect.StripEffort = true
+
+		exQ1, err := NewExchange(fix.Data, Options{
+			Route:       qRoute,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upQ1, err := exQ1.UpstreamRequest()
+		require.NoError(t, err)
+		qLosses1 := exQ1.Losses()
+		for _, l := range qLosses1 {
+			require.True(t, l.Kind.IsValid(), "invalid LossKind %q on qoder-stripped", l.Kind)
+		}
+
+		vQ := validateUpstreamRequestInvariants(
+			protocol.ProtocolQoderChat,
+			upQ1,
+			spec.validation,
+			spec.route.Client == protocol.ProtocolOpenAIResponses,
+		)
+		require.Empty(t, vQ, "qoder-stripped Q3 violations on %s (%s): %v", fix.Path, spec.slug, vQ)
+		require.NotContains(t, string(upQ1), "x-anthropic-billing-header:")
+
+		dstQIR, err := decodeTargetRequestForQ4(protocol.ProtocolQoderChat, upQ1)
+		require.NoError(t, err)
+		qDiffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstQIR), qLosses1)
+		require.NoError(t, err, "qoder-stripped Q4 VerifyEssence error on %s (%s), losses=%v", fix.Path, spec.slug, qLosses1)
+		require.Empty(t, qDiffs, "qoder-stripped Q4 Essence diff on %s (%s):\n%s\nlosses=%v", fix.Path, spec.slug, testkit.FormatJSONDiff(qDiffs), qLosses1)
+
+		exQ2, err := NewExchange(fix.Data, Options{
+			Route:       qRoute,
+			ClientModel: spec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upQ2, err := exQ2.UpstreamRequest()
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(upQ1, upQ2), "qoder-stripped Q5 byte non-determinism on %s (%s)", fix.Path, spec.slug)
+		require.Equal(t, qLosses1, exQ2.Losses())
 	}
 }
 
 // collectRouteStreamLosses collects deterministic stream conversion losses for golden/loss/<slug>.json.
 func collectRouteStreamLosses(t *testing.T, spec routeSpec) []lossReportEntry {
 	t.Helper()
-	wireStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
-	require.NoError(t, err)
+	wireStreams := upstreamGoldenStreamFixtures(t, spec.route.Upstream)
 	clientWireReqs, err := testkit.WireFixtures(spec.route.Client, testkit.FixtureRequest)
 	require.NoError(t, err)
 	reqByScenario := make(map[string][]byte, len(clientWireReqs))
@@ -573,13 +640,20 @@ func collectRouteStreamLosses(t *testing.T, spec routeSpec) []lossReportEntry {
 
 // selectClientRequestForStream picks the matching scenario request when present
 // (ensuring Chat include_usage is enabled for usage assertions) or falls back to
-// minimalClientRequest.
+// tool_single for Qoder text/envelope get_weather fixtures and minimalClientRequest otherwise.
 func selectClientRequestForStream(
 	clientProto protocol.ProtocolID,
 	scenario string,
 	byScenario map[string][]byte,
 ) []byte {
-	if raw, ok := byScenario[scenario]; ok {
+	lookupScenario := scenario
+	switch scenario {
+	case "tool_xml_text", "tool_json_text", "tool_dsml_text", "anthropic_envelope":
+		if _, ok := byScenario[scenario]; !ok {
+			lookupScenario = "tool_single"
+		}
+	}
+	if raw, ok := byScenario[lookupScenario]; ok {
 		if clientProto == protocol.ProtocolOpenAIChatCompletions {
 			// Ensure include_usage is true when testing response stream laws so Chat
 			// emits its usage tail chunk consistently across S4, S6, and S8.
@@ -853,12 +927,16 @@ func verifyLawS7PrefixTruncations(
 		require.NoError(t, err)
 		st := ex.Stream()
 		var out []sse.Frame
+		closeCause := abortErr
 		for _, f := range rawFrames[:cut] {
 			batch, wErr := st.Write(f)
-			require.NoError(t, wErr)
+			if wErr != nil {
+				closeCause = wErr
+				break
+			}
 			out = append(out, batch...)
 		}
-		tail, cErr := st.Close(abortErr)
+		tail, cErr := st.Close(closeCause)
 		require.NoError(t, cErr)
 		out = append(out, tail...)
 
@@ -1048,4 +1126,95 @@ func normalizeCensusSummaryPath(line string) string {
 		_ = b.WriteByte(line[i])
 	}
 	return b.String()
+}
+
+// TestQoderStatelessAndCursorRequestInvariants feeds Cursor input-shaped Chat
+// Completions payloads and stateful or unpaired Responses requests into NewExchange
+// on Qoder routes. It verifies that Cursor Chat payloads satisfy Laws Q3, Q4,
+// and Q5 while stateful or unpaired Responses inputs return typed
+// *protocolqoder.RequestError codes.
+func TestQoderStatelessAndCursorRequestInvariants(t *testing.T) {
+	cursorChatBody := []byte(`{
+		"model":"auto",
+		"stream":true,
+		"input":[
+			{"type":"message","role":"system","content":"Be concise."},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"Explain Qoder routing."}]}
+		]
+	}`)
+	chatSpec := stage6QoderRoutes[2]
+	ex1, err := NewExchange(cursorChatBody, Options{
+		Route:       chatSpec.route,
+		ClientModel: chatSpec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	up1, err := ex1.UpstreamRequest()
+	require.NoError(t, err)
+	require.Empty(t, validateUpstreamRequestInvariants(protocol.ProtocolQoderChat, up1, chatSpec.validation, true))
+
+	srcIR, err := DecodeRequest(protocol.ProtocolOpenAIResponses, cursorChatBody)
+	require.NoError(t, err)
+	dstIR, err := decodeTargetRequestForQ4(protocol.ProtocolQoderChat, up1)
+	require.NoError(t, err)
+	essDiffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+	require.NoError(t, err)
+	require.Empty(t, essDiffs)
+
+	ex2, err := NewExchange(cursorChatBody, Options{
+		Route:       chatSpec.route,
+		ClientModel: chatSpec.clientMdl,
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	up2, err := ex2.UpstreamRequest()
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(up1, up2))
+
+	respSpec := stage6QoderRoutes[1]
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantCode string
+	}{
+		{
+			name:     "store=true rejected",
+			body:     `{"model":"gpt-5","store":true,"input":"hello"}`,
+			wantCode: protocolqoder.CodeUnsupportedResponseState,
+		},
+		{
+			name:     "previous_response_id rejected",
+			body:     `{"model":"gpt-5","previous_response_id":"resp_prev","input":"hello"}`,
+			wantCode: protocolqoder.CodeUnsupportedResponseState,
+		},
+		{
+			name:     "conversation string rejected",
+			body:     `{"model":"gpt-5","conversation":"conv_prev","input":"hello"}`,
+			wantCode: protocolqoder.CodeUnsupportedResponseState,
+		},
+		{
+			name:     "item_reference rejected",
+			body:     `{"model":"gpt-5","input":[{"type":"item_reference","id":"msg_prev"}]}`,
+			wantCode: protocolqoder.CodeUnsupportedResponseState,
+		},
+		{
+			name:     "unpaired function_call_output rejected",
+			body:     `{"model":"gpt-5","input":[{"type":"function_call_output","call_id":"call_missing","output":"ok"}]}`,
+			wantCode: protocolqoder.CodeMissingToolCall,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ex, exErr := NewExchange([]byte(tc.body), Options{
+				Route:       respSpec.route,
+				ClientModel: respSpec.clientMdl,
+				Runtime:     newDeterministicRuntime(),
+			})
+			if exErr == nil {
+				_, exErr = ex.UpstreamRequest()
+			}
+			var qErr *protocolqoder.RequestError
+			require.ErrorAs(t, exErr, &qErr)
+			require.Equal(t, tc.wantCode, qErr.Code)
+		})
+	}
 }

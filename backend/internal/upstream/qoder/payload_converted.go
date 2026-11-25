@@ -212,7 +212,7 @@ func (e *Executor) executeConverted(
 		return upstream.AttemptResult{}, translateClientRequestError(target.IngressError)
 	}
 
-	var dialect convert.Dialect
+	dialect := convert.Dialect{AllowBillingHeader: true}
 	if target.Dialect != nil {
 		if rawModel, validObj := ExtractTopLevelModelJSON(input.Body); validObj && rawModel != "" {
 			resolvedDialect, dialectErr := target.Dialect(ctx, rawModel, input.Protocol)
@@ -405,8 +405,9 @@ func (e *Executor) executeConverted(
 // qoderMessagesFromIRPayload converts normalized protocol/qoder messages into
 // QoderMessage values matching Qoder's desktop wire and fingerprinting shapes.
 // Empty input slices return a non-nil empty slice, user turns retain discrete
-// text blocks when non-blank or cache-marked, and assistant or tool turns keep
-// scalar content unless tool blocks carry cache_control markers.
+// text blocks when multi-block, cache-marked, or explicitly blank, and
+// assistant or tool turns keep scalar content unless tool blocks carry
+// cache_control markers.
 func qoderMessagesFromIRPayload(messages []protocolqoder.Message) []QoderMessage {
 	if len(messages) == 0 {
 		return []QoderMessage{}
@@ -417,7 +418,7 @@ func qoderMessagesFromIRPayload(messages []protocolqoder.Message) []QoderMessage
 		switch role {
 		case "user":
 			var textContent []map[string]any
-			if len(m.TextBlocks) > 0 && (m.Text != "" || hasIRTextBlockCacheControl(m.TextBlocks) || len(m.TextBlocks) > 1) {
+			if len(m.TextBlocks) > 1 || hasIRTextBlockCacheControl(m.TextBlocks) || (len(m.TextBlocks) == 1 && m.Text == "") {
 				textContent = qoderTextBlocksToMaps(m.TextBlocks)
 			}
 			out = append(out, QoderMessage{
@@ -524,8 +525,9 @@ func qoderTextBlocksToMaps(blocks []protocolqoder.TextBlock) []map[string]any {
 // qoderToolsFromIRPayload converts normalized protocol/qoder function tool
 // definitions into Qoder's outbound tool slice while preserving raw JSON Schema
 // parameter bytes without float64 unmarshaling. Empty tool lists return a
-// non-nil empty slice, blank function names are skipped, and missing or null
-// schemas default to an empty JSON object schema.
+// non-nil empty slice, blank function names are skipped, empty descriptions are
+// omitted for fingerprint parity, and missing or null schemas default to an
+// empty JSON object schema.
 func qoderToolsFromIRPayload(tools []protocolqoder.Tool) []any {
 	if len(tools) == 0 {
 		return []any{}
@@ -545,9 +547,11 @@ func qoderToolsFromIRPayload(tools []protocolqoder.Tool) []any {
 			params = bytes.Clone(params)
 		}
 		fn := map[string]any{
-			"name":        name,
-			"description": t.Function.Description,
-			"parameters":  json.RawMessage(params),
+			"name":       name,
+			"parameters": json.RawMessage(params),
+		}
+		if t.Function.Description != "" {
+			fn["description"] = t.Function.Description
 		}
 		if t.Function.Strict != nil {
 			fn["strict"] = *t.Function.Strict

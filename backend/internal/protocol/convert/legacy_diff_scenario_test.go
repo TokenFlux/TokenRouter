@@ -44,9 +44,10 @@ import (
 // tool-name comparisons emit a deterministic golden report. Across Stage 1
 // (stage1_text), Stage 3 (stage3_gemini), Stage 4 non-request surfaces
 // (stage4_antigravity; request D14 lives in upstream/antigravity), and Stage 5
-// (stage5_responses_tools), every observed difference must belong to categories
-// D1 through D13 in testkit/testdata/diff_ledger.json with verified
-// programmatic acceptance conditions, zero uncategorized diffs, and zero
+// (stage5_responses_tools; Stage 6 Qoder differential checks live in
+// upstream/qoder), every observed difference must belong to categories D1
+// through D13 in testkit/testdata/diff_ledger.json with verified programmatic
+// acceptance conditions, zero uncategorized diffs, and zero
 // pending-confirmation items.
 
 const (

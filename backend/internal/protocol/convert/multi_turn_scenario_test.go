@@ -18,22 +18,24 @@ import (
 // continuity) across exchange.go, stream.go, buffer.go, registry.go,
 // dialect.go, tools_lower.go, tools_raise.go, tools_map.go, tools_responses.go,
 // carriers.go, native_replay.go, markers.go, and output_meaning.go. Matrix
-// runs execute Turn 1 across all nine Stage 1 and Stage 3 cross-protocol routes
-// over applicable wire scenarios, recorded client corpus fixtures, and all
-// client SDK replay variants, then validate Turn 2 across every cross-protocol
-// target dialect (including Stage 4 Antigravity claude-* and gemini-* targets)
-// and native PrepareNativeReplay passthrough.
+// runs execute Turn 1 across all twelve Stage 1, Stage 3 Gemini, and Stage 6
+// Qoder cross-protocol routes over applicable wire scenarios, synthetic Qoder
+// streams, recorded client corpus fixtures, and all client SDK replay variants,
+// then validate Turn 2 across every cross-protocol target dialect (including
+// Stage 4 Antigravity claude-* and gemini-* and Stage 6 Qoder targets) and
+// native PrepareNativeReplay passthrough.
 //
 // Targeted two-turn suites additionally exercise Stage 3 Gemini continuity
-// (including legacy_history wire checks) and all six Stage 4 Antigravity
-// {Messages, Responses, Chat} x {claude-*, gemini-*} routes over synthetic
-// request and single-frame or two-frame SSE fixtures with default client turn
-// simulation. Those scenarios cover trc1:gemini and trc1:antigravity_claude
-// reasoning and plain-text signature envelopes, CallMemory thoughtSignature and
-// upstream call ID recall, late signature backfill, unsigned parallel call
-// preservation (4b05d79a5), Antigravity cross-family isolation, unsigned Claude
-// thinking text downgrade without thinkingConfig, and inline response image
-// Markdown data URL replay.
+// (including legacy_history wire checks), all six Stage 4 Antigravity
+// {Messages, Responses, Chat} x {claude-*, gemini-*} routes, and all three
+// Stage 6 Qoder {Messages, Responses, Chat} -> qoder_chat routes over synthetic
+// request and SSE fixtures with default client turn simulation. Those scenarios
+// cover trc1:gemini, trc1:antigravity_claude, and trc1:plain reasoning and
+// plain-text signature envelopes, CallMemory thoughtSignature and upstream call
+// ID recall, late signature backfill, unsigned parallel call preservation
+// (4b05d79a5), Antigravity cross-family isolation, unsigned Claude thinking
+// text downgrade without thinkingConfig, inline response image Markdown data
+// URL replay, and Qoder lowered client tool and upstream alias restoration.
 
 var (
 	// m1ExcludedWireScenarios lists single-turn abnormal or native-only wire
@@ -47,7 +49,8 @@ var (
 
 	// turn2Targets enumerates all Turn 2 upstream dialects, covering Anthropic
 	// strict and passback, OpenAI same-account and cross-account, xAI function-only,
-	// DeepSeek thinking, Gemini signature, and Antigravity claude-* and gemini-* targets.
+	// DeepSeek thinking, Gemini signature, Antigravity claude-* and gemini-*, and
+	// stateless Qoder targets.
 	turn2Targets = []turn2Target{
 		{
 			name:     "anthropic_strict",
@@ -162,6 +165,16 @@ var (
 				DialectRules: []string{"antigravity-schema", "gemini-signature"},
 			},
 		},
+		{
+			name:     "qoder_stateless",
+			upstream: protocol.ProtocolQoderChat,
+			dialect: Dialect{
+				Name:               "qoder",
+				Tools:              ToolSupportFunction,
+				AllowBillingHeader: true,
+			},
+			validation: testkit.RequestValidationOptions{},
+		},
 	}
 )
 
@@ -203,8 +216,7 @@ func TestLawM1_MultiTurnReplayAcrossAllRoutesSchemesAndNative(t *testing.T) {
 				reqByScenario[f.Scenario] = f
 			}
 
-			upStreams, err := testkit.WireFixtures(spec.route.Upstream, testkit.FixtureStream)
-			require.NoError(t, err)
+			upStreams := upstreamGoldenStreamFixtures(t, spec.route.Upstream)
 			streamByScenario := make(map[string]testkit.Fixture, len(upStreams))
 			for _, f := range upStreams {
 				streamByScenario[f.Scenario] = f
@@ -320,7 +332,12 @@ func runLawM1Turn1AndTurn2Matrix(
 
 	upReq1, err := ex1.UpstreamRequest()
 	require.NoError(t, err)
-	v1 := testkit.ValidateRequestRules(spec.route.Upstream, upReq1, spec.validation)
+	v1 := validateUpstreamRequestInvariants(
+		spec.route.Upstream,
+		upReq1,
+		spec.validation,
+		spec.route.Client == protocol.ProtocolOpenAIResponses,
+	)
 	require.Empty(t, v1, "Turn 1 Q3 violations on %s: %v", scenario, v1)
 
 	rawFrames1, err := streamFix.Frames()
@@ -369,7 +386,12 @@ func runLawM1Turn1AndTurn2Matrix(
 			upReq2, err := ex2.UpstreamRequest()
 			require.NoError(t, err)
 
-			v2 := testkit.ValidateRequestRules(target.upstream, upReq2, target.validation)
+			v2 := validateUpstreamRequestInvariants(
+				target.upstream,
+				upReq2,
+				target.validation,
+				spec.route.Client == protocol.ProtocolOpenAIResponses,
+			)
 			require.Empty(
 				t,
 				v2,
@@ -561,7 +583,12 @@ func TestLawM1_GeminiContinuityCallMemoryLateSignatureAndUnsignedStep(t *testing
 					require.NoError(t, fErr)
 					upForeign, fErr := exForeign.UpstreamRequest()
 					require.NoError(t, fErr)
-					require.Empty(t, testkit.ValidateRequestRules(foreign.upstream, upForeign, foreign.validation))
+					require.Empty(t, validateUpstreamRequestInvariants(
+						foreign.upstream,
+						upForeign,
+						foreign.validation,
+						spec.route.Client == protocol.ProtocolOpenAIResponses,
+					))
 					require.NotContains(t, string(upForeign), "trc1:")
 					require.True(t, containsLossKind(exForeign.Losses(), ir.LossReplayTokenDropped))
 				}
@@ -1267,4 +1294,242 @@ func extractGeminiTurn1And2Parts(t *testing.T, upBytes []byte) ([]geminiTestWire
 	require.Equal(t, "model", doc.Contents[1].Role)
 	require.Equal(t, "user", doc.Contents[2].Role)
 	return doc.Contents[1].Parts, doc.Contents[2].Parts
+}
+
+// TestLawM1_QoderPlainCarrierLoweredToolsAndUpstreamAliasReplay exercises
+// Stage 6 Qoder two-turn continuity across Messages, Responses, and Chat
+// clients. Turn 1 emits tokenless Qoder reasoning (sealed as trc1:plain on
+// Messages and Responses), upstream tool aliases reversed via
+// MapUpstreamToolName, and lowered Responses custom, namespaced, and
+// tool_search invocations; Turn 2 replays cleanly onto Qoder, unpacks
+// trc1:plain on passback/DeepSeek targets, strips carriers on strict targets,
+// and passes PrepareNativeReplay without residual trc1 tokens.
+func TestLawM1_QoderPlainCarrierLoweredToolsAndUpstreamAliasReplay(t *testing.T) {
+	t.Run("trc1_plain_and_upstream_alias_roundtrip_across_all_three_qoder_routes", func(t *testing.T) {
+		for _, spec := range stage6QoderRoutes {
+			t.Run(spec.slug, func(t *testing.T) {
+				mem := newMemCallMemory()
+				req1 := minimalToolClientRequest(spec.route.Client)
+				ex1, err := NewExchange(req1, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+					MapUpstreamToolName: func(name string) string {
+						if name == "WeatherLookupAlias" {
+							return "get_weather"
+						}
+						return name
+					},
+				})
+				require.NoError(t, err)
+				up1, err := ex1.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, validateUpstreamRequestInvariants(
+					protocol.ProtocolQoderChat,
+					up1,
+					spec.validation,
+					spec.route.Client == protocol.ProtocolOpenAIResponses,
+				))
+
+				rawQoderSSE := wrapQoderSSEInners([]string{
+					`{"choices":[{"delta":{"role":"assistant","reasoning_content":"Checking Osaka station pressure; "}}]}`,
+					`{"choices":[{"delta":{"reasoning_content":"now calling weather tool."}}]}`,
+					`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_qoder_alias_1","type":"function","function":{"name":"WeatherLookupAlias","arguments":"{\"city\":\"Osaka\"}"}}]}}]}`,
+					`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+					`{"usage":{"prompt_tokens":28,"completion_tokens":19,"completion_tokens_details":{"reasoning_tokens":10}}}`,
+				}, true)
+				upstreamFrames, err := (testkit.Fixture{
+					Protocol: protocol.ProtocolQoderChat,
+					Kind:     testkit.FixtureStream,
+					Data:     rawQoderSSE,
+				}).Frames()
+				require.NoError(t, err)
+
+				st1 := ex1.Stream()
+				var clientFrames []sse.Frame
+				for _, f := range upstreamFrames {
+					batch, wErr := st1.Write(f)
+					require.NoError(t, wErr)
+					clientFrames = append(clientFrames, batch...)
+				}
+				tail, err := st1.Close(nil)
+				require.NoError(t, err)
+				clientFrames = append(clientFrames, tail...)
+
+				rawClientSSE := string(formatSSEFrames(clientFrames))
+				require.Contains(t, rawClientSSE, `"get_weather"`)
+				require.NotContains(t, rawClientSSE, `"WeatherLookupAlias"`)
+				if spec.route.Client != protocol.ProtocolOpenAIChatCompletions {
+					require.Contains(t, rawClientSSE, `"trc1:plain:`, "Messages and Responses must seal Qoder plaintext reasoning in trc1:plain")
+				} else {
+					require.Contains(t, rawClientSSE, `"reasoning_content"`)
+				}
+
+				turn2Req, err := testkit.SimulateNextTurn(spec.route.Client, testkit.TurnInput{
+					PrevRequest:              req1,
+					ResponseFrames:           clientFrames,
+					ToolOutputs:              []testkit.SimulatedToolOutput{{Name: "get_weather", Output: "Osaka 21C clear"}},
+					SynthesizeMissingOutputs: true,
+					FollowUpUserText:         "Summarize Osaka conditions.",
+				})
+				require.NoError(t, err)
+
+				// Continuing Turn 2 onto Qoder strips historical reasoning cleanly and pairs get_weather.
+				ex2Qoder, err := NewExchange(turn2Req, Options{
+					Route:       spec.route,
+					ClientModel: spec.clientMdl,
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, err)
+				up2Qoder, err := ex2Qoder.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, validateUpstreamRequestInvariants(
+					protocol.ProtocolQoderChat,
+					up2Qoder,
+					spec.validation,
+					spec.route.Client == protocol.ProtocolOpenAIResponses,
+				))
+				require.NotContains(t, string(up2Qoder), "trc1:")
+				require.Contains(t, string(up2Qoder), `"Osaka 21C clear"`)
+
+				// Switching Turn 2 across every foreign target and native PrepareNativeReplay.
+				for _, target := range turn2Targets {
+					if target.upstream == protocol.ProtocolQoderChat {
+						continue
+					}
+					if target.upstream == spec.route.Client {
+						nativeOut, _, nErr := PrepareNativeReplay(Route{
+							Client:   spec.route.Client,
+							Upstream: target.upstream,
+							Dialect:  target.dialect,
+						}, turn2Req)
+						require.NoError(t, nErr)
+						require.NotContains(t, string(nativeOut), "trc1:")
+						valOpts := target.validation
+						if spec.route.Client == protocol.ProtocolOpenAIChatCompletions {
+							// Completed tool turn followed by user follow-up omits DeepSeek active-step reasoning_content.
+							valOpts = testkit.RequestValidationOptions{}
+						}
+						require.Empty(t, testkit.ValidateRequestRules(target.upstream, nativeOut, valOpts))
+						continue
+					}
+					exForeign, fErr := NewExchange(turn2Req, Options{
+						Route: Route{
+							Client:   spec.route.Client,
+							Upstream: target.upstream,
+							Dialect:  target.dialect,
+						},
+						ClientModel: spec.clientMdl,
+						Runtime:     newDeterministicRuntime(),
+						Calls:       mem,
+					})
+					require.NoError(t, fErr)
+					upForeign, fErr := exForeign.UpstreamRequest()
+					require.NoError(t, fErr)
+					require.Empty(t, validateUpstreamRequestInvariants(
+						target.upstream,
+						upForeign,
+						target.validation,
+						spec.route.Client == protocol.ProtocolOpenAIResponses,
+					))
+					require.NotContains(t, string(upForeign), "trc1:")
+				}
+			})
+		}
+	})
+
+	t.Run("responses_to_qoder_lowered_custom_namespace_and_search_tools_multi_turn", func(t *testing.T) {
+		respSpec := stage6QoderRoutes[1]
+		req1 := []byte(`{
+			"model":"gpt-5",
+			"stream":true,
+			"tools":[
+				{"type":"custom","name":"apply_patch","description":"Apply file patch"},
+				{"type":"namespace","name":"git","tools":[
+					{"type":"function","name":"status","parameters":{"type":"object","properties":{}}}
+				]},
+				{"type":"tool_search"}
+			],
+			"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Patch README, check git status, and search pager tools."}]}]
+		}`)
+
+		mem := newMemCallMemory()
+		ex1, err := NewExchange(req1, Options{
+			Route:       respSpec.route,
+			ClientModel: respSpec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+			Calls:       mem,
+			MapUpstreamToolName: func(name string) string {
+				if name == "GitStatusAlias" {
+					return "git__status"
+				}
+				return name
+			},
+		})
+		require.NoError(t, err)
+		up1, err := ex1.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, validateUpstreamRequestInvariants(protocol.ProtocolQoderChat, up1, respSpec.validation, true))
+
+		rawQoderSSE := wrapQoderSSEInners([]string{
+			`{"choices":[{"delta":{"role":"assistant","reasoning_content":"Running patch, status, and tool search."}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_qp_1","type":"function","function":{"name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\\n\"}"}},{"index":1,"id":"call_qg_2","type":"function","function":{"name":"GitStatusAlias","arguments":"{}"}},{"index":2,"id":"call_qs_3","type":"function","function":{"name":"tool_search","arguments":"{\"query\":\"pager\"}"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+			`{"usage":{"prompt_tokens":64,"completion_tokens":38,"completion_tokens_details":{"reasoning_tokens":9}}}`,
+		}, true)
+		frames1, err := (testkit.Fixture{
+			Protocol: protocol.ProtocolQoderChat,
+			Kind:     testkit.FixtureStream,
+			Data:     rawQoderSSE,
+		}).Frames()
+		require.NoError(t, err)
+
+		st1 := ex1.Stream()
+		var clientFrames []sse.Frame
+		for _, f := range frames1 {
+			batch, wErr := st1.Write(f)
+			require.NoError(t, wErr)
+			clientFrames = append(clientFrames, batch...)
+		}
+		tail, err := st1.Close(nil)
+		require.NoError(t, err)
+		clientFrames = append(clientFrames, tail...)
+
+		rawSSE := string(formatSSEFrames(clientFrames))
+		require.Contains(t, rawSSE, `"type":"custom_tool_call"`)
+		require.Contains(t, rawSSE, `"namespace":"git"`)
+		require.Contains(t, rawSSE, `"type":"tool_search_call"`)
+		require.Contains(t, rawSSE, `"trc1:plain:`)
+
+		turn2Req, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
+			PrevRequest:              req1,
+			ResponseFrames:           clientFrames,
+			SynthesizeMissingOutputs: true,
+			FollowUpUserText:         "All tool outputs collected.",
+		})
+		require.NoError(t, err)
+
+		// Turn 2 back onto Qoder lowers all three restored client tool calls and pairs every output.
+		ex2Qoder, err := NewExchange(turn2Req, Options{
+			Route:       respSpec.route,
+			ClientModel: respSpec.clientMdl,
+			Runtime:     newDeterministicRuntime(),
+			Calls:       mem,
+		})
+		require.NoError(t, err)
+		up2Qoder, err := ex2Qoder.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, validateUpstreamRequestInvariants(protocol.ProtocolQoderChat, up2Qoder, respSpec.validation, true))
+		require.Contains(t, string(up2Qoder), `"git__status"`)
+		require.NotContains(t, string(up2Qoder), "trc1:")
+
+		// Turn 2 onto native OpenAI Responses via PrepareNativeReplay + AdaptResponsesTools.
+		for _, target := range turn2Targets {
+			if target.upstream == protocol.ProtocolOpenAIResponses {
+				verifyTurn2NativePath(t, protocol.ProtocolOpenAIResponses, target, "", "qoder_lowered_tools", turn2Req)
+			}
+		}
+	})
 }

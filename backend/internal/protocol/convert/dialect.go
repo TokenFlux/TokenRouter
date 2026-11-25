@@ -263,14 +263,16 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 
 // normalizeCrossProtocolToolStrict aligns non-strict function tool defaults
 // across protocols so OpenAI Responses' server-side strict=true default never
-// rejects standard schemas and Anthropic endpoints omit redundant strict=false.
-// Every rewritten declaration with a non-negative original index records a
-// LossSchemaApproximated("strict") entry so VerifyEssence reconciles the toggle.
+// rejects standard schemas, Messages-to-Chat and Messages-to-Qoder retain
+// explicit strict=false parity, and Anthropic endpoints omit redundant
+// strict=false. Every rewritten declaration with a non-negative original index
+// records a LossSchemaApproximated("strict") entry so VerifyEssence reconciles the toggle.
 func normalizeCrossProtocolToolStrict(req *ir.Request, coords *sourceCoords, route Route) []ir.Loss {
 	var losses []ir.Loss
 	switch {
 	case route.Upstream == protocol.ProtocolOpenAIResponses ||
-		(route.Client == protocol.ProtocolAnthropicMessages && route.Upstream == protocol.ProtocolOpenAIChatCompletions):
+		(route.Client == protocol.ProtocolAnthropicMessages &&
+			(route.Upstream == protocol.ProtocolOpenAIChatCompletions || route.Upstream == protocol.ProtocolQoderChat)):
 		for i := range req.Tools {
 			if req.Tools[i].Kind == ir.ToolFunction && req.Tools[i].Strict == nil {
 				strictFalse := false

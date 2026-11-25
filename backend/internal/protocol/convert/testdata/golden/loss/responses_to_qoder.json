@@ -1,0 +1,1004 @@
+{
+  "route": "responses_to_qoder",
+  "entries": [
+    {
+      "fixture": "wire/openai_responses/request/document_input.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/empty_response.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/image_input.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[0]"
+        },
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[1]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/legacy_history.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/max_tokens.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/reasoning_carrier_native.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/reasoning_carrier_roundtrip.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[3].parts[0].reasoning"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/reasoning_encrypted_only.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/reasoning_summary.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[3].parts[0].reasoning"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/reasoning_tool_replay.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/refusal.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "refusal_inlined",
+          "path": "messages[1].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/stop_sequence.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/stream_error_event.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/stream_truncated.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/structured_output.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "output_format_approximated",
+          "path": "output"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/system_roles.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/text_basic.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "sampling_dropped",
+          "path": "sampling.temperature",
+          "detail": "temperature"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/text_unicode_split.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_args_empty.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_args_fragmented.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_ids_missing.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_parallel.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_parallel_interleaved.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_result_error.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_result_image.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "media_unsupported",
+          "path": "messages[2].parts[0].result.content[1]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tool_single.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tools_custom.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_choice_approximated",
+          "path": "tool_choice"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[2].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tools_hosted_search.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[0]",
+          "detail": "web_search"
+        },
+        {
+          "kind": "tool_choice_approximated",
+          "path": "tool_choice"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "annotation_dropped",
+          "path": "messages[1].parts[1].annotations"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tools_namespace.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[1]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[2]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[2].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/tools_search.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[1]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[2].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[3].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[1].parts[0].extra"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[2].parts[0].extra"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/upstream_sse_quirks.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/openai_responses/request/usage_cache.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[9]",
+          "detail": "web_search"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_custom_tool/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "messages[5].parts[0]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[9]",
+          "detail": "web_search"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[4].parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[4].parts[0].extra"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[5].parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[9]",
+          "detail": "web_search"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_tool/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[9]",
+          "detail": "web_search"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_tool/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[9]",
+          "detail": "web_search"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[4].parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[4].parts[0].extra"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[5].parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/text_basic.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/text_unicode_split.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/reasoning_summary.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/reasoning_tool_replay.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_single.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_parallel.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_args_empty.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_xml_text.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_json_text.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_dsml_text.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tools_custom.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tools_namespace.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tools_search.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/usage_cache.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/max_tokens.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/anthropic_envelope.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[2].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/empty_response.sse",
+      "kind": "stream"
+    }
+  ]
+}
