@@ -265,8 +265,9 @@ type stage7AntigravityDualDiffSummary struct {
 	PendingAdjudicationCount  int    `json:"pending_adjudication_count"`    // unresolved AG* dimensions (must be 0)
 }
 
-// stage7AntigravityDualDiffDoc unmarshals the top-level envelope of
-// internal/upstream/antigravity/testdata/golden/stage4_dual_baseline_diff.json.
+// stage7AntigravityDualDiffDoc unmarshals the top-level JSON document envelope
+// recorded in internal/upstream/antigravity/testdata/golden/stage4_dual_baseline_diff.json
+// during Stage 7 pre-cutover verification.
 type stage7AntigravityDualDiffDoc struct {
 	Stage   string                           `json:"stage"`   // dual-baseline acceptance stage identifier
 	Summary stage7AntigravityDualDiffSummary `json:"summary"` // adjudicated dual-baseline summary counters
