@@ -71,6 +71,7 @@ type trackedPart struct {
 	partIDRewritten  bool             // true when id_rewritten targeted Part.ID
 	callIDRewritten  bool             // true when id_rewritten targeted CallID on call or result
 	relocateMedia    bool             // true when media_relocated targeted this tool_result
+	missingIDToUser  bool             // true when missing_tool_call_id folded an ID-less tool_result into user text
 }
 
 // trackedMsg wraps an ir.EssenceMessage with fixed part slots and turn-level flags.
@@ -136,6 +137,17 @@ type markdownDataURLSpan struct {
 	raw  string // complete "![image](data:<mime>;base64,<b64>)" substring
 	mime string // extracted MIME string before ";base64,"
 	b64  string // extracted base64 payload before ")"
+}
+
+// pendingMsg holds one compacted source turn and any relocated tool-output media
+// produced while materializing trackedMsg entries in phase two.
+type pendingMsg struct {
+	msg                     materializedMsg // compacted turn before media relocation
+	movedMedia              []trackedPart   // media parts extracted from tool_result content
+	relocatedCallIDs        []string        // CallIDs whose tool_result media moved out
+	hadDroppedBefore        bool            // whether an entire preceding turn was tombstoned
+	originallyEmpty         bool            // whether the source turn started with zero parts
+	fromMissingToolResultID bool            // whether this RoleUser turn came from a missing_tool_call_id tool_result
 }
 
 // SupportedLossKinds returns all ir.LossKind values handled by ApplyLoss and
@@ -905,8 +917,9 @@ func recordPartsReordered(doc *trackedDoc, loss ir.Loss) error {
 }
 
 // recordToolPairingRepaired tombstones an unmatched tool_call or tool_result at
-// loss.Path. Its CallID is also recorded so phase two removes synthetic repair
-// stubs on dst.
+// loss.Path and records non-empty CallIDs so phase two removes synthetic repair
+// stubs on dst. When loss.Detail is "missing_tool_call_id" on an empty-CallID
+// tool_result, phase two instead folds surviving result text into a RoleUser turn.
 func recordToolPairingRepaired(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -915,6 +928,16 @@ func recordToolPairingRepaired(doc *trackedDoc, loss ir.Loss) error {
 	tp, err := locateTrackedPart(doc, steps, true)
 	if err != nil {
 		return err
+	}
+	if tp.missingIDToUser {
+		return fmt.Errorf("part at %q was already repaired as missing_tool_call_id", loss.Path)
+	}
+	if strings.TrimSpace(loss.Detail) == "missing_tool_call_id" {
+		if tp.part.Kind != ir.PartToolResult || tp.part.Result == nil || strings.TrimSpace(tp.part.Result.CallID) != "" {
+			return fmt.Errorf("missing_tool_call_id requires tool_result with empty call_id at %q", loss.Path)
+		}
+		tp.missingIDToUser = true
+		return nil
 	}
 	if tp.part.Call != nil && tp.part.Call.CallID != "" {
 		doc.repairedCallIDs = append(doc.repairedCallIDs, tp.part.Call.CallID)
@@ -1350,7 +1373,7 @@ func collectPromotedSearchDiscoveries(td *trackedDoc) []string {
 			continue
 		}
 		for _, tp := range m.parts {
-			if tp.dropped || tp.part.Result == nil || tp.part.Result.IsError || len(tp.nestedContent) != 1 {
+			if tp.dropped || tp.missingIDToUser || tp.part.Result == nil || tp.part.Result.IsError || len(tp.nestedContent) != 1 {
 				continue
 			}
 			if tp.nestedContent[0].dropped || tp.nestedContent[0].part.Kind != ir.PartText {
@@ -1405,19 +1428,16 @@ func collectPromotedSearchDiscoveries(td *trackedDoc) []string {
 	return promoted
 }
 
-// buildMaterializedMessages compacts dropped parts per message and relocates
-// tool_result media attachments into the immediately following user turn.
-// Source turns that already started with zero parts remain when dst preserves
-// empty-part turns, whereas turns emptied by part tombstoning are omitted.
+// buildMaterializedMessages compacts dropped parts per message, folds ID-less
+// tool_result text repaired with missing_tool_call_id into RoleUser turns, and
+// relocates tool_result media attachments into the immediately following user turn.
+//
+// Source turns that started with zero parts remain when dst preserves empty
+// turns, whereas turns emptied by tombstoning omit cleanly and enable same-role
+// coalescing across the resulting gap. Folded missing-ID tool_result turns merge
+// into immediately preceding and immediately following metadata-free RoleUser
+// turns without collapsing unrelated consecutive Chat user messages.
 func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst bool) []materializedMsg {
-	// pendingMsg holds one compacted source turn and any relocated tool-output media.
-	type pendingMsg struct {
-		msg              materializedMsg // compacted turn before media relocation
-		movedMedia       []trackedPart   // media parts extracted from tool_result content
-		relocatedCallIDs []string        // CallIDs whose tool_result media moved out
-		hadDroppedBefore bool            // whether an entire preceding turn was tombstoned
-		originallyEmpty  bool            // whether the source turn started with zero parts
-	}
 	dstHasEmptyMsg := false
 	if hasDst && dst != nil {
 		for _, dm := range dst.Messages {
@@ -1430,67 +1450,39 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 	var stage []pendingMsg
 	sawDroppedTurn := false
 	for _, m := range msgs {
-		origEmpty := len(m.parts) == 0
-		var liveParts []trackedPart
-		var moved []trackedPart
-		var relocatedCallIDs []string
-		for _, tp := range m.parts {
-			if tp.dropped {
-				continue
-			}
-			copied := tp
-			if copied.part.Result != nil {
-				var keptContent []ir.EssencePart
-				sawMoved := false
-				for _, child := range copied.nestedContent {
-					if child.dropped {
-						continue
-					}
-					if copied.relocateMedia && child.part.Kind == ir.PartMedia {
-						moved = append(moved, trackedPart{part: child.part})
-						sawMoved = true
-						continue
-					}
-					keptContent = append(keptContent, child.part)
-				}
-				if sawMoved && copied.part.Result.CallID != "" {
-					relocatedCallIDs = append(relocatedCallIDs, copied.part.Result.CallID)
-				}
-				resCopy := *copied.part.Result
-				resCopy.Content = keptContent
-				copied.part.Result = &resCopy
-			}
-			liveParts = append(liveParts, copied)
-		}
-		keepEmptyTurn := origEmpty && dstHasEmptyMsg
-		if len(liveParts) == 0 && len(moved) == 0 && !keepEmptyTurn {
-			sawDroppedTurn = true
-			continue
-		}
-		stage = append(stage, pendingMsg{
-			msg: materializedMsg{
-				role:           m.role,
-				id:             m.id,
-				parts:          liveParts,
-				hasExtra:       m.hasExtra,
-				idRewritten:    m.idRewritten,
-				partsReordered: m.partsReordered,
-			},
-			movedMedia:       moved,
-			relocatedCallIDs: relocatedCallIDs,
-			hadDroppedBefore: sawDroppedTurn,
-			originallyEmpty:  origEmpty,
-		})
-		sawDroppedTurn = false
+		stage = append(stage, expandTrackedMessageToPending(m, dstHasEmptyMsg, &sawDroppedTurn)...)
 	}
 
 	var out []materializedMsg
 	var hadGapBefore []bool
+	lastOutFoldedMissingID := false
 	for i := range stage {
 		cur := stage[i]
-		if len(cur.msg.parts) > 0 || cur.originallyEmpty {
+		if cur.fromMissingToolResultID {
+			if len(out) > 0 && canMergeMaterializedUserTurns(out[len(out)-1], cur.msg) {
+				prev := &out[len(out)-1]
+				prev.parts = append(prev.parts, cur.msg.parts...)
+				prev.idRewritten = prev.idRewritten || cur.msg.idRewritten
+				prev.partsReordered = prev.partsReordered || cur.msg.partsReordered
+			} else {
+				out = append(out, cur.msg)
+				hadGapBefore = append(hadGapBefore, cur.hadDroppedBefore)
+			}
+			lastOutFoldedMissingID = true
+			continue
+		}
+
+		if lastOutFoldedMissingID && (len(cur.msg.parts) > 0 || cur.originallyEmpty) &&
+			len(out) > 0 && canMergeMaterializedUserTurns(out[len(out)-1], cur.msg) {
+			prev := &out[len(out)-1]
+			prev.parts = append(prev.parts, cur.msg.parts...)
+			prev.idRewritten = prev.idRewritten || cur.msg.idRewritten
+			prev.partsReordered = prev.partsReordered || cur.msg.partsReordered
+			lastOutFoldedMissingID = false
+		} else if len(cur.msg.parts) > 0 || cur.originallyEmpty {
 			out = append(out, cur.msg)
 			hadGapBefore = append(hadGapBefore, cur.hadDroppedBefore)
+			lastOutFoldedMissingID = false
 		}
 		if len(cur.movedMedia) == 0 {
 			continue
@@ -1506,6 +1498,7 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 				parts: cur.movedMedia,
 			})
 			hadGapBefore = append(hadGapBefore, false)
+			lastOutFoldedMissingID = false
 		}
 	}
 
@@ -1529,6 +1522,135 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 		out = coalesced
 	}
 	return out
+}
+
+// expandTrackedMessageToPending compacts one trackedMsg into zero or more
+// pendingMsg entries in part order, splitting RoleTool turns at any
+// missingIDToUser part so ID-less tool_result text materializes as RoleUser.
+// Tombstoned non-empty turns set *sawDroppedTurn true and return nil.
+func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool, sawDroppedTurn *bool) []pendingMsg {
+	origEmpty := len(m.parts) == 0
+	var out []pendingMsg
+	var liveParts []trackedPart
+	var moved []trackedPart
+	var relocatedCallIDs []string
+
+	flushLive := func() {
+		if len(liveParts) == 0 && len(moved) == 0 {
+			return
+		}
+		out = append(out, pendingMsg{
+			msg: materializedMsg{
+				role:           m.role,
+				id:             m.id,
+				parts:          liveParts,
+				hasExtra:       m.hasExtra,
+				idRewritten:    m.idRewritten,
+				partsReordered: m.partsReordered,
+			},
+			movedMedia:       moved,
+			relocatedCallIDs: relocatedCallIDs,
+			hadDroppedBefore: *sawDroppedTurn,
+		})
+		liveParts = nil
+		moved = nil
+		relocatedCallIDs = nil
+		*sawDroppedTurn = false
+	}
+
+	for _, tp := range m.parts {
+		if tp.dropped {
+			continue
+		}
+		if tp.missingIDToUser {
+			flushLive()
+			var texts []string
+			for _, child := range tp.nestedContent {
+				if !child.dropped && child.part.Kind == ir.PartText && child.part.Text != "" {
+					texts = append(texts, child.part.Text)
+				}
+			}
+			var userParts []trackedPart
+			if joined := strings.Join(texts, ""); joined != "" {
+				userParts = []trackedPart{{
+					part: ir.EssencePart{
+						Kind: ir.PartText,
+						Text: joined,
+					},
+				}}
+			}
+			out = append(out, pendingMsg{
+				msg: materializedMsg{
+					role:        ir.RoleUser,
+					id:          m.id,
+					parts:       userParts,
+					hasExtra:    m.hasExtra,
+					idRewritten: m.idRewritten,
+				},
+				hadDroppedBefore:        *sawDroppedTurn,
+				fromMissingToolResultID: true,
+			})
+			*sawDroppedTurn = false
+			continue
+		}
+
+		copied := tp
+		if copied.part.Result != nil {
+			var keptContent []ir.EssencePart
+			sawMoved := false
+			for _, child := range copied.nestedContent {
+				if child.dropped {
+					continue
+				}
+				if copied.relocateMedia && child.part.Kind == ir.PartMedia {
+					moved = append(moved, trackedPart{part: child.part})
+					sawMoved = true
+					continue
+				}
+				keptContent = append(keptContent, child.part)
+			}
+			if sawMoved && copied.part.Result.CallID != "" {
+				relocatedCallIDs = append(relocatedCallIDs, copied.part.Result.CallID)
+			}
+			resCopy := *copied.part.Result
+			resCopy.Content = keptContent
+			copied.part.Result = &resCopy
+		}
+		liveParts = append(liveParts, copied)
+	}
+	flushLive()
+
+	if len(out) == 0 {
+		if origEmpty && dstHasEmptyMsg {
+			out = append(out, pendingMsg{
+				msg: materializedMsg{
+					role:           m.role,
+					id:             m.id,
+					hasExtra:       m.hasExtra,
+					idRewritten:    m.idRewritten,
+					partsReordered: m.partsReordered,
+				},
+				hadDroppedBefore: *sawDroppedTurn,
+				originallyEmpty:  true,
+			})
+			*sawDroppedTurn = false
+			return out
+		}
+		*sawDroppedTurn = true
+		return nil
+	}
+	return out
+}
+
+// canMergeMaterializedUserTurns reports whether two adjacent materializedMsg
+// values are both RoleUser turns without surviving unrewritten IDs or Extra
+// payloads. Turns carrying preserved IDs or Extra fields return false.
+func canMergeMaterializedUserTurns(a, b materializedMsg) bool {
+	return a.role == ir.RoleUser &&
+		b.role == ir.RoleUser &&
+		(a.id == "" || a.idRewritten) &&
+		(b.id == "" || b.idRewritten) &&
+		!a.hasExtra && !b.hasExtra
 }
 
 // coalesceAdjacentMaterializedTurns merges adjacent same-role source turns that

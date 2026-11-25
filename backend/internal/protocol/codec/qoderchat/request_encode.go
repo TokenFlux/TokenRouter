@@ -731,11 +731,13 @@ func encodeQoderMessages(msgs []ir.Message, maxNameBytes int, statelessResponses
 //
 // Identified tool_result items and valid assistant tool calls stay in place even
 // when one side of the pair is absent from client history. When a Messages
-// tool_result block omits tool_use_id, its readable text folds into a user turn
-// with LossToolPairingRepaired instead of inventing an unlinked call identifier.
+// tool_result block omits tool_use_id, its readable text folds into the
+// surrounding user turn with LossToolPairingRepaired while keeping ordinary
+// consecutive Chat user messages separate.
 func encodeChronologicalQoderMessages(msgs []ir.Message, maxNameBytes int, losses *[]ir.Loss) []qoder.Message {
 	invalidCallIDs := make(map[string]bool)
 	var out []qoder.Message
+	lastUserFromMissingID := false
 
 	for mIdx, msg := range msgs {
 		if msg.Role == ir.RoleSystem || msg.Role == ir.RoleDeveloper {
@@ -767,6 +769,7 @@ func encodeChronologicalQoderMessages(msgs []ir.Message, maxNameBytes int, losse
 					})
 					joined := extractToolResultPlainText(p.Result.Content, pPath, losses)
 					appendMissingIDToolResultAsUser(&out, joined)
+					lastUserFromMissingID = true
 					continue
 				}
 				if invalidCallIDs[callID] {
@@ -786,6 +789,7 @@ func encodeChronologicalQoderMessages(msgs []ir.Message, maxNameBytes int, losse
 					result:   *p.Clone().Result,
 				}
 				out = append(out, encodeToolReplyTurn(slot, maxNameBytes, losses))
+				lastUserFromMissingID = false
 			}
 			continue
 		}
@@ -817,10 +821,16 @@ func encodeChronologicalQoderMessages(msgs []ir.Message, maxNameBytes int, losse
 		case ir.RoleAssistant:
 			if asstMsg, keep := encodeAssistantTurn(st, st.candidates, losses); keep {
 				out = append(out, asstMsg)
+				lastUserFromMissingID = false
 			}
 		case ir.RoleUser:
 			if userMsg, keep := encodeUserTurn(st, losses); keep {
-				out = append(out, userMsg)
+				if lastUserFromMissingID && len(out) > 0 && out[len(out)-1].Role == "user" {
+					mergeUserMessageIntoLast(&out[len(out)-1], userMsg)
+				} else {
+					out = append(out, userMsg)
+				}
+				lastUserFromMissingID = false
 			}
 		}
 	}
@@ -829,6 +839,22 @@ func encodeChronologicalQoderMessages(msgs []ir.Message, maxNameBytes int, losse
 		return nil
 	}
 	return out
+}
+
+// mergeUserMessageIntoLast appends next.TextBlocks and non-empty next.Text onto
+// dst when an ID-less tool_result split a single Anthropic user turn across IR
+// messages. Empty trailing user segments leave dst's existing text unchanged.
+func mergeUserMessageIntoLast(dst *qoder.Message, next qoder.Message) {
+	if len(next.TextBlocks) > 0 {
+		dst.TextBlocks = append(dst.TextBlocks, next.TextBlocks...)
+	}
+	if next.Text != "" {
+		if dst.Text == "" {
+			dst.Text = next.Text
+		} else {
+			dst.Text += "\n" + next.Text
+		}
+	}
 }
 
 // extractToolResultPlainText concatenates non-empty text parts inside content

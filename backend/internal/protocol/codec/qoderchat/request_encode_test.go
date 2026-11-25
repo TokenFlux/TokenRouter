@@ -370,4 +370,40 @@ func TestEncodeRequestChatAndMessagesStatelessExemptions(t *testing.T) {
 		Path:   "messages[0].parts[0]",
 		Detail: "missing_tool_call_id",
 	})
+	dstMissingIR, err := qoderchat.DecodePayloadRequest(encodedMissing)
+	require.NoError(t, err)
+	diffsMissing, err := testkit.VerifyEssence(ir.Essence(missingIDReq), ir.Essence(dstMissingIR), missingLosses)
+	require.NoError(t, err)
+	require.Empty(t, diffsMissing, testkit.FormatJSONDiff(diffsMissing))
+
+	bracketedReq := &ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "before"}}},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID:  "",
+						Content: []ir.Part{{Kind: ir.PartText, Text: "file.txt"}},
+					},
+				}},
+			},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "after"}}},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "separate_turn"}}},
+		},
+	}
+	encBracketed, bracketedLosses, err := qoderchat.EncodeRequest(bracketedReq, ir.Dialect{StatelessResponses: false})
+	require.NoError(t, err)
+	parsedBracketed, err := qoder.DecodePayload(encBracketed)
+	require.NoError(t, err)
+	require.Len(t, parsedBracketed.Messages, 2)
+	require.Equal(t, "before\nfile.txt\nafter", parsedBracketed.Messages[0].Text)
+	require.Equal(t, "separate_turn", parsedBracketed.Messages[1].Text)
+	dstBracketedIR, err := qoderchat.DecodePayloadRequest(encBracketed)
+	require.NoError(t, err)
+	diffsBracketed, err := testkit.VerifyEssence(ir.Essence(bracketedReq), ir.Essence(dstBracketedIR), bracketedLosses)
+	require.NoError(t, err)
+	require.Empty(t, diffsBracketed, testkit.FormatJSONDiff(diffsBracketed))
 }

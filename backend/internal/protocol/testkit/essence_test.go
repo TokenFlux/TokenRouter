@@ -883,3 +883,114 @@ func TestVerifyEssenceInlineImageMarkdownAndSignedTextCarrier(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, chatDiffs, FormatJSONDiff(chatDiffs))
 }
+
+// TestVerifyEssenceMissingToolCallIDFoldedIntoUserTurn exercises
+// LossToolPairingRepaired with Detail="missing_tool_call_id" across standalone,
+// empty, and user-bracketed ID-less tool_result turns. It verifies that
+// surviving text folds into adjacent RoleUser turns without collapsing separate
+// trailing user turns and rejects non-empty CallIDs.
+func TestVerifyEssenceMissingToolCallIDFoldedIntoUserTurn(t *testing.T) {
+	srcStandalone := ir.Essence(&ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{{
+			Role: ir.RoleTool,
+			Parts: []ir.Part{{
+				Kind: ir.PartToolResult,
+				Result: &ir.ToolResult{
+					CallID: "",
+					Content: []ir.Part{
+						{Kind: ir.PartText, Text: "line1\n"},
+						{Kind: ir.PartText, Text: "line2"},
+						{Kind: ir.PartMedia, Media: &ir.Media{Type: ir.MediaImage, MIME: "image/png", Source: ir.MediaSourceBase64, Data: "iVBORw=="}},
+					},
+				},
+			}},
+		}},
+	})
+	dstStandalone := ir.Essence(&ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{{
+			Role:  ir.RoleUser,
+			Parts: []ir.Part{{Kind: ir.PartText, Text: "line1\nline2"}},
+		}},
+	})
+	diffs, err := VerifyEssence(srcStandalone, dstStandalone, []ir.Loss{
+		{Kind: ir.LossToolPairingRepaired, Path: "messages[0].parts[0]", Detail: "missing_tool_call_id"},
+		{Kind: ir.LossMediaUnsupported, Path: "messages[0].parts[0].result.content[2]"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+
+	srcEmpty := ir.Essence(&ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{{
+			Role: ir.RoleTool,
+			Parts: []ir.Part{{
+				Kind:   ir.PartToolResult,
+				Result: &ir.ToolResult{CallID: "", Content: []ir.Part{}},
+			}},
+		}},
+	})
+	dstEmpty := ir.Essence(&ir.Request{
+		Model:    "auto",
+		Messages: []ir.Message{{Role: ir.RoleUser}},
+	})
+	diffsEmpty, err := VerifyEssence(srcEmpty, dstEmpty, []ir.Loss{
+		{Kind: ir.LossToolPairingRepaired, Path: "messages[0].parts[0]", Detail: "missing_tool_call_id"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, diffsEmpty, FormatJSONDiff(diffsEmpty))
+
+	srcBracketed := ir.Essence(&ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "before"}}},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID:  "",
+						Content: []ir.Part{{Kind: ir.PartText, Text: "file.txt"}},
+					},
+				}},
+			},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "after"}}},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "separate_turn"}}},
+		},
+	})
+	dstBracketed := ir.Essence(&ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{
+			{
+				Role: ir.RoleUser,
+				Parts: []ir.Part{
+					{Kind: ir.PartText, Text: "before"},
+					{Kind: ir.PartText, Text: "file.txt"},
+					{Kind: ir.PartText, Text: "after"},
+				},
+			},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "separate_turn"}}},
+		},
+	})
+	diffsBracketed, err := VerifyEssence(srcBracketed, dstBracketed, []ir.Loss{
+		{Kind: ir.LossToolPairingRepaired, Path: "messages[1].parts[0]", Detail: "missing_tool_call_id"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, diffsBracketed, FormatJSONDiff(diffsBracketed))
+
+	srcNonEmptyID := ir.Essence(&ir.Request{
+		Model: "auto",
+		Messages: []ir.Message{{
+			Role: ir.RoleTool,
+			Parts: []ir.Part{{
+				Kind:   ir.PartToolResult,
+				Result: &ir.ToolResult{CallID: "call_present", Content: []ir.Part{{Kind: ir.PartText, Text: "x"}}},
+			}},
+		}},
+	})
+	_, err = VerifyEssence(srcNonEmptyID, dstStandalone, []ir.Loss{
+		{Kind: ir.LossToolPairingRepaired, Path: "messages[0].parts[0]", Detail: "missing_tool_call_id"},
+	})
+	require.ErrorContains(t, err, "missing_tool_call_id requires tool_result with empty call_id")
+}

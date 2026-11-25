@@ -1639,6 +1639,51 @@ func TestExchangeQoderChatUpstreamRegistrationErrorsStreamAndBuffer(t *testing.T
 			Path:   "messages[0].parts[0]",
 			Detail: "missing_tool_call_id",
 		})
+		srcMissingIR, err := DecodeRequest(protocol.ProtocolAnthropicMessages, msgMissingID)
+		require.NoError(t, err)
+		dstMissingIR, err := qoderchat.DecodePayloadRequest(upMsgMissingID)
+		require.NoError(t, err)
+		missingDiffs, err := testkit.VerifyEssence(ir.Essence(srcMissingIR), ir.Essence(dstMissingIR), exMsgMissingID.Losses())
+		require.NoError(t, err)
+		require.Empty(t, missingDiffs, testkit.FormatJSONDiff(missingDiffs))
+
+		for _, tc := range []struct {
+			body     []byte // Anthropic Messages client JSON payload
+			wantText string // expected single merged user message text
+		}{
+			{
+				body:     []byte(`{"model":"auto","messages":[{"role":"user","content":[{"type":"tool_result","content":"lead.txt"},{"type":"text","text":"tail"}]}]}`),
+				wantText: "lead.txt\ntail",
+			},
+			{
+				body:     []byte(`{"model":"auto","messages":[{"role":"user","content":[{"type":"text","text":"before"},{"type":"tool_result","content":"file.txt"},{"type":"text","text":"after"}]}]}`),
+				wantText: "before\nfile.txt\nafter",
+			},
+		} {
+			exMerged, mErr := NewExchange(tc.body, Options{
+				Route: Route{
+					Client:   protocol.ProtocolAnthropicMessages,
+					Upstream: protocol.ProtocolQoderChat,
+				},
+				Runtime: newDeterministicRuntime(),
+			})
+			require.NoError(t, mErr)
+			upMerged, mErr := exMerged.UpstreamRequest()
+			require.NoError(t, mErr)
+			parsedMerged, mErr := qoder.DecodePayload(upMerged)
+			require.NoError(t, mErr)
+			require.Len(t, parsedMerged.Messages, 1)
+			require.Equal(t, "user", parsedMerged.Messages[0].Role)
+			require.Equal(t, tc.wantText, parsedMerged.Messages[0].Text)
+
+			srcMergedIR, mErr := DecodeRequest(protocol.ProtocolAnthropicMessages, tc.body)
+			require.NoError(t, mErr)
+			dstMergedIR, mErr := qoderchat.DecodePayloadRequest(upMerged)
+			require.NoError(t, mErr)
+			mergedDiffs, mErr := testkit.VerifyEssence(ir.Essence(srcMergedIR), ir.Essence(dstMergedIR), exMerged.Losses())
+			require.NoError(t, mErr)
+			require.Empty(t, mergedDiffs, testkit.FormatJSONDiff(mergedDiffs))
+		}
 	})
 
 	t.Run("Responses custom tool lowers to Qoder and restores across Stream and Buffer", func(t *testing.T) {

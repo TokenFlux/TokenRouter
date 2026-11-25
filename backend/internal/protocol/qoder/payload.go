@@ -22,8 +22,8 @@ import (
 // discrete user text blocks, explicit session identifiers, unredacted billing
 // headers, and allowed-function subsets inside PayloadRequest lets codec
 // conversion stay stateless and deterministic while upstream execution resolves
-// account model controls, normalizes volatile billing checksums for session
-// fingerprinting, and maps local RequestError rejections to HTTP 400 without
+// account model controls, normalizes volatile billing checksums through
+// NormalizedSystem, and maps local RequestError rejections to HTTP 400 without
 // triggering provider failover or health penalties.
 
 const (
@@ -308,10 +308,10 @@ func (r *PayloadRequest) ExplicitSession() string {
 	return strings.TrimSpace(r.ConversationID)
 }
 
-// NormalizedSystem returns r.System with volatile five-hex Anthropic billing
-// header checksums replaced by the stable "cch=<cch>;" fingerprint marker. Nil
-// receivers return an empty string without allocating, while raw r.System stays
-// untouched for outbound wire payload construction.
+// NormalizedSystem returns a copy of r.System with five-hex Anthropic billing
+// header checksums replaced by the stable "cch=<cch>;" marker without mutating
+// r.System in place. Nil receivers return an empty string, while callers and
+// DecodePayloadRequest can still read the unmodified r.System field as stored.
 func (r *PayloadRequest) NormalizedSystem() string {
 	if r == nil {
 		return ""

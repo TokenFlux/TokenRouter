@@ -507,6 +507,31 @@ func buildConformanceRequests() []conformanceRequestCase {
 			},
 		},
 		{
+			name:    "non_responses_missing_id_tool_result_bracketed_by_user_text",
+			dialect: ir.Dialect{StatelessResponses: false},
+			req: &ir.Request{
+				Model: "qwen3.8-max",
+				Messages: []ir.Message{
+					{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "before"}}},
+					{
+						Role: ir.RoleTool,
+						Parts: []ir.Part{{
+							Kind: ir.PartToolResult,
+							Result: &ir.ToolResult{
+								CallID: "",
+								Content: []ir.Part{
+									{Kind: ir.PartText, Text: "file.txt"},
+									{Kind: ir.PartMedia, Media: &ir.Media{Type: ir.MediaImage, MIME: "image/png", Source: ir.MediaSourceBase64, Data: "iVBORw=="}},
+								},
+							},
+						}},
+					},
+					{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "after"}}},
+					{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "next_turn"}}},
+				},
+			},
+		},
+		{
 			name:           "stateful_store_rejected_in_responses_mode",
 			dialect:        ir.Dialect{StatelessResponses: true},
 			wantRequestErr: true,
