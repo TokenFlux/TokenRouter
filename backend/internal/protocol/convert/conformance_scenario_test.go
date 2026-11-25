@@ -638,9 +638,11 @@ func collectRouteStreamLosses(t *testing.T, spec routeSpec) []lossReportEntry {
 	return entries
 }
 
-// selectClientRequestForStream picks the matching scenario request when present
-// (ensuring Chat include_usage is enabled for usage assertions) or falls back to
-// tool_single for Qoder text/envelope get_weather fixtures and minimalClientRequest otherwise.
+// selectClientRequestForStream selects the client wire request JSON matching
+// scenario from byScenario, remapping Qoder text-encoded and envelope get_weather
+// streams to tool_single when no dedicated request file exists. Missing
+// scenarios fall back to minimalClientRequest, and Chat Completions requests
+// always enable stream_options.include_usage so usage tail chunks emit.
 func selectClientRequestForStream(
 	clientProto protocol.ProtocolID,
 	scenario string,

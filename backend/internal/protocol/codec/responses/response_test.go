@@ -12,6 +12,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
+// response_test.go verifies buffered OpenAI Responses decoding and encoding
+// across malformed function arguments, free-text custom tool calls, echoed
+// client request metadata, and punctuated client tool identifiers. Fuzz targets
+// protect round-trip determinism and Law S4 Essence reconciliation.
+
 // TestDecodeResponseToolArgValidationAndEmptyBlockParity reproduces buffered
 // Responses payloads containing truncated or duplicate-key function_call
 // arguments, free-text custom_tool_call inputs, and empty assistant text blocks.
@@ -133,6 +138,54 @@ func TestEncodeResponseEchoesAllNineClientRequestFields(t *testing.T) {
 		require.Contains(t, wireMap, key, "EncodeResponse must echo %s from ClientView.Request", key)
 	}
 	require.Contains(t, string(encoded), `"encrypted_content":"raw_upstream_tok"`)
+}
+
+// TestEncodeResponsePreservesPunctuatedClientToolNames encodes a buffered
+// response containing restored custom and function calls with dots and slashes
+// in their client-visible names. Both output items must retain exact client
+// names without hash suffixes, record zero losses, and round-trip through
+// DecodeResponse with balanced ResponseEssence.
+func TestEncodeResponsePreservesPunctuatedClientToolNames(t *testing.T) {
+	resp := &ir.Response{
+		ID:        "resp_punct_1",
+		Model:     "gpt-5",
+		CreatedAt: 1760000000,
+		Parts: []ir.Part{
+			{
+				Kind: ir.PartToolCall,
+				ID:   "ctc_1",
+				Call: &ir.ToolCall{
+					CallID:    "call_exec_1",
+					Tool:      ir.ToolRef{Kind: ir.ToolCustom, Name: "code.exec"},
+					Arguments: "ls -la",
+				},
+			},
+			{
+				Kind: ir.PartToolCall,
+				ID:   "fc_2",
+				Call: &ir.ToolCall{
+					CallID:    "call_mcp_2",
+					Tool:      ir.ToolRef{Kind: ir.ToolFunction, Namespace: "mcp.srv", Name: "search.docs"},
+					Arguments: `{"q":"ir"}`,
+				},
+			},
+		},
+		Finish: ir.Finish{Reason: ir.FinishToolCalls},
+	}
+
+	encoded, losses, err := EncodeResponse(resp, ir.ClientView{
+		Model:   "gpt-5",
+		Runtime: newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	require.Empty(t, losses)
+	require.Contains(t, string(encoded), `"name":"code.exec"`)
+	require.Contains(t, string(encoded), `"name":"search.docs"`)
+	require.NotContains(t, string(encoded), "code_exec_")
+
+	redecoded, err := DecodeResponse(encoded)
+	require.NoError(t, err)
+	require.Equal(t, ir.ResponseEssence(resp), ir.ResponseEssence(redecoded))
 }
 
 // FuzzResponseDecode feeds arbitrary and fixture-seeded JSON bytes into

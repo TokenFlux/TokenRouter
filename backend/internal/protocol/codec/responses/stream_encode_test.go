@@ -13,6 +13,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
+// stream_encode_test.go verifies incremental OpenAI Responses SSE encoding
+// across prefix-guarded argument flushes, Semantic and Terminal frame flags,
+// echoed client request fields, and punctuated client tool names.
+
 // TestStreamEncoderHasPrefixSuffixGuardAndSemanticFlags exercises StreamEncoder
 // on mismatched versus extending EventPartEnd tool-argument snapshots. Non-prefix
 // final snapshots must not emit corrupted suffix deltas, argument deltas must
@@ -146,4 +150,60 @@ func TestStreamEncoderEchoesAllNineClientRequestFields(t *testing.T) {
 		}
 	}
 	require.Equal(t, 3, checkedLifecycles)
+}
+
+// TestStreamEncoderPreservesPunctuatedClientToolNames streams a restored
+// custom_tool_call ("code.exec") and namespaced function_call ("search.docs")
+// through StreamEncoder and decodes the emitted SSE frames via StreamDecoder.
+// Both response.output_item.added and response.output_item.done frames must
+// preserve exact client tool names with zero losses and strict grammar validity.
+func TestStreamEncoderPreservesPunctuatedClientToolNames(t *testing.T) {
+	events := []ir.Event{
+		{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "resp_stream_punct", Model: "gpt-5", CreatedAt: 1760000000}},
+		{
+			Kind:  ir.EventPartStart,
+			Index: 0,
+			Part:  &ir.Part{Kind: ir.PartToolCall, ID: "ctc_1", Call: &ir.ToolCall{CallID: "call_exec_1", Tool: ir.ToolRef{Kind: ir.ToolCustom, Name: "code.exec"}}},
+		},
+		{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Arguments: "pwd"}},
+		{
+			Kind:  ir.EventPartEnd,
+			Index: 0,
+			Part:  &ir.Part{Kind: ir.PartToolCall, ID: "ctc_1", Call: &ir.ToolCall{CallID: "call_exec_1", Tool: ir.ToolRef{Kind: ir.ToolCustom, Name: "code.exec"}, Arguments: "pwd"}},
+		},
+		{
+			Kind:  ir.EventPartStart,
+			Index: 1,
+			Part:  &ir.Part{Kind: ir.PartToolCall, ID: "fc_2", Call: &ir.ToolCall{CallID: "call_mcp_2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Namespace: "mcp.srv", Name: "search.docs"}}},
+		},
+		{Kind: ir.EventPartDelta, Index: 1, Delta: &ir.Delta{Arguments: `{"q":"ir"}`}},
+		{
+			Kind:  ir.EventPartEnd,
+			Index: 1,
+			Part:  &ir.Part{Kind: ir.PartToolCall, ID: "fc_2", Call: &ir.ToolCall{CallID: "call_mcp_2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Namespace: "mcp.srv", Name: "search.docs"}, Arguments: `{"q":"ir"}`}},
+		},
+		{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishToolCalls}},
+	}
+
+	frames, losses := encodeFullEventStream(t, ir.ClientView{
+		Model:   "gpt-5",
+		Runtime: newDeterministicRuntime(),
+	}, events)
+	require.Empty(t, losses)
+	require.Empty(t, testkit.ValidateResponsesStream(frames, testkit.GrammarOptions{}))
+
+	dec := NewStreamDecoder()
+	var decodedEvents []ir.Event
+	for _, f := range frames {
+		require.NotContains(t, string(f.Data), "code_exec_")
+		batch, err := dec.Decode(f)
+		require.NoError(t, err)
+		decodedEvents = append(decodedEvents, batch...)
+	}
+	decodedEvents = append(decodedEvents, dec.Close(nil)...)
+	resp, err := ir.Accumulate(decodedEvents)
+	require.NoError(t, err)
+	require.Len(t, resp.Parts, 2)
+	require.Equal(t, ir.ToolRef{Kind: ir.ToolCustom, Name: "code.exec"}, resp.Parts[0].Call.Tool)
+	require.Equal(t, ir.ToolRef{Kind: ir.ToolFunction, Namespace: "mcp.srv", Name: "search.docs"}, resp.Parts[1].Call.Tool)
 }

@@ -541,7 +541,7 @@
           "upstream_alias": "CODE_EXEC",
           "lowered_name": "code_exec",
           "client_kind": "custom",
-          "client_name": "code_exec_05394d75"
+          "client_name": "code.exec"
         },
         {
           "upstream_alias": "ENTERPRISE_OBSERVABILITY_TELEMETRY_CONNECTOR__QUERY_DI__5375327D",

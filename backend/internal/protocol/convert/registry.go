@@ -249,6 +249,17 @@ func DecodeRequest(proto protocol.ProtocolID, body []byte) (*ir.Request, error) 
 	return c.DecodeRequest(body)
 }
 
+// DecodeUpstreamRequest parses a converted upstream request JSON body back into
+// a validated ir.Request for Law Q4 semantic verification. Bidirectional
+// protocols delegate to DecodeRequest, while ProtocolQoderChat decodes via
+// qoderchat.DecodePayloadRequest without exposing leaf codec packages.
+func DecodeUpstreamRequest(proto protocol.ProtocolID, body []byte) (*ir.Request, error) {
+	if proto == protocol.ProtocolQoderChat {
+		return qoderchat.DecodePayloadRequest(body)
+	}
+	return DecodeRequest(proto, body)
+}
+
 // EncodeRequest serializes req into deterministic target wire JSON bytes using
 // the registered upstream codec for proto under dialect. Unregistered protocol
 // identifiers or invalid IR trees return an error without partial output.

@@ -568,8 +568,8 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 		e.activeCallID = callID
 		e.activeToolKind = kind
 		e.activeToolNS = p.Call.Tool.Namespace
-		sanitizedName, _ := sanitizeResponsesToolName(p.Call.Tool.Name, defaultResponsesToolNameMaxBytes)
-		e.activeToolName = sanitizedName
+		callName, _ := resolveResponseToolCallName(p.Call.Tool.Name)
+		e.activeToolName = callName
 
 		var rawAdded []byte
 		var err error
@@ -581,7 +581,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 				Status:    "in_progress",
 				CallID:    callID,
 				Namespace: e.activeToolNS,
-				Name:      sanitizedName,
+				Name:      callName,
 				Input:     "",
 			})
 		case ir.ToolClientSearch:
@@ -600,7 +600,7 @@ func (e *StreamEncoder) handlePartStart(ev ir.Event, frames *[]sse.Frame) error 
 				Status:    "in_progress",
 				CallID:    callID,
 				Namespace: e.activeToolNS,
-				Name:      sanitizedName,
+				Name:      callName,
 				Arguments: "",
 			})
 		}

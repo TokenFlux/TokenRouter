@@ -509,9 +509,10 @@ func decodeRawStreamToResponse(t *testing.T, proto protocol.ProtocolID, rawSSE [
 }
 
 // validateUpstreamRequestInvariants runs strict wire request validation for
-// public downstream protocols or verifies PayloadRequest decoding, allowed-tool
+// public downstream protocols through testkit.ValidateRequestRules. On
+// ProtocolQoderChat routes, it verifies PayloadRequest decoding, allowed-tool
 // consistency, identifier bounds, JSON schema/argument syntax, stateless tool
-// pairing, and IR round-trip validity for ProtocolQoderChat.
+// pairing when statelessResponses is true, and IR round-trip validity.
 func validateUpstreamRequestInvariants(
 	proto protocol.ProtocolID,
 	upBytes []byte,
@@ -656,18 +657,17 @@ func isValidQoderIdentifier(name string) bool {
 	return true
 }
 
-// decodeTargetRequestForQ4 decodes a converted upstream request back into IR,
-// dispatching ProtocolQoderChat payloads through qoderchat.DecodePayloadRequest.
+// decodeTargetRequestForQ4 decodes a converted upstream request back into IR
+// through DecodeUpstreamRequest for Law Q4 semantic verification. Malformed
+// JSON or invalid reconstructed IR structures return a non-nil error.
 func decodeTargetRequestForQ4(proto protocol.ProtocolID, upBytes []byte) (*ir.Request, error) {
-	if proto == protocol.ProtocolQoderChat {
-		return qoderchat.DecodePayloadRequest(upBytes)
-	}
-	return DecodeRequest(proto, upBytes)
+	return DecodeUpstreamRequest(proto, upBytes)
 }
 
 // upstreamGoldenStreamFixtures returns deterministic wire stream fixtures used
-// when recording route loss goldens for proto, supplying Qoder's synthetic SSE
-// suite when proto is ProtocolQoderChat.
+// when recording route loss goldens for proto. Public downstream protocols load
+// testkit wire streams, whereas ProtocolQoderChat supplies its deterministic
+// wrapped SSE suite.
 func upstreamGoldenStreamFixtures(t *testing.T, proto protocol.ProtocolID) []testkit.Fixture {
 	t.Helper()
 	if proto == protocol.ProtocolQoderChat {
@@ -680,9 +680,10 @@ func upstreamGoldenStreamFixtures(t *testing.T, proto protocol.ProtocolID) []tes
 	return wireStreams
 }
 
-// upstreamStreamAndResponseFixtures returns all stream fixtures and scenario-keyed
-// buffered response fixtures for proto, combining wire and recorded corpus streams
-// on public protocols or Qoder's wrapped SSE and JSON fixtures on ProtocolQoderChat.
+// upstreamStreamAndResponseFixtures returns all stream fixtures and
+// scenario-keyed buffered response fixtures for proto. Public protocols combine
+// wire and recorded corpus streams with wire responses, whereas
+// ProtocolQoderChat returns Qoder's wrapped SSE and buffered JSON fixtures.
 func upstreamStreamAndResponseFixtures(
 	t *testing.T,
 	proto protocol.ProtocolID,
@@ -709,8 +710,9 @@ func upstreamStreamAndResponseFixtures(
 	return streams, respByScenario
 }
 
-// wrapQoderSSEInners formats inner Qoder JSON strings into wrapped SSE frames
-// and appends a terminal wrapped [DONE] sentinel when appendDone is true.
+// wrapQoderSSEInners formats inner Qoder JSON strings into wrapped SSE data
+// frames. When appendDone is true, it appends a terminal wrapped [DONE] frame
+// so StreamDecoder observes explicit stream completion.
 func wrapQoderSSEInners(inners []string, appendDone bool) []byte {
 	var buf bytes.Buffer
 	for _, inner := range inners {
@@ -735,10 +737,11 @@ func wrapQoderBufferedJSON(inner string) []byte {
 // tools, Anthropic-shaped envelopes, cache usage, wrapped APIError frames, and
 // truncated streams.
 func qoderUpstreamFixtures() ([]testkit.Fixture, map[string]testkit.Fixture) {
+	// qoderSpec pairs a Qoder scenario name with its wrapped SSE and buffered JSON payloads.
 	type qoderSpec struct {
-		scenario    string
-		sseBytes    []byte
-		wrappedResp []byte
+		scenario    string // scenario fixture identifier
+		sseBytes    []byte // wrapped Qoder SSE stream payload
+		wrappedResp []byte // optional paired HTTP 200 buffered JSON envelope
 	}
 	specs := []qoderSpec{
 		{

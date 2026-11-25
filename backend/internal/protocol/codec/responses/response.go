@@ -796,8 +796,9 @@ func buildCompletedReasoningOutputJSON(itemID string, p ir.Part, path string, lo
 
 // buildCompletedToolCallOutputJSON serializes a completed function_call,
 // custom_tool_call, or tool_search_call output item for buffered and SSE responses.
-// Blank completed function arguments and blank or non-object tool_search_call
-// arguments fall back to "{}" on the wire.
+// Non-blank client tool names are preserved verbatim without hash suffixes, while
+// blank names fall back to "tool" and blank completed function or non-object
+// tool_search_call arguments fall back to "{}" on the wire.
 func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
@@ -810,8 +811,8 @@ func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path str
 
 	switch call.Tool.Kind {
 	case ir.ToolCustom:
-		name, changed := sanitizeResponsesToolName(call.Tool.Name, defaultResponsesToolNameMaxBytes)
-		if changed {
+		name, defaulted := resolveResponseToolCallName(call.Tool.Name)
+		if defaulted {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: path})
 		}
 		raw, err := marshalDeterministic(wireResponseCustomCallWrite{
@@ -855,8 +856,8 @@ func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path str
 		return jsontext.Value(raw), err
 
 	default:
-		name, changed := sanitizeResponsesToolName(call.Tool.Name, defaultResponsesToolNameMaxBytes)
-		if changed {
+		name, defaulted := resolveResponseToolCallName(call.Tool.Name)
+		if defaulted {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: path})
 		}
 		args := call.Arguments
@@ -875,6 +876,16 @@ func buildCompletedToolCallOutputJSON(itemID, callID string, p ir.Part, path str
 		})
 		return jsontext.Value(raw), err
 	}
+}
+
+// resolveResponseToolCallName returns raw untouched when non-blank so client-declared
+// or ToolMap-restored custom and function names survive response encoding verbatim.
+// Whitespace-only or empty names fall back to "tool" and report defaulted=true.
+func resolveResponseToolCallName(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "tool", true
+	}
+	return raw, false
 }
 
 // callItemIDPrefix returns the standard OpenAI item ID prefix for kind.
