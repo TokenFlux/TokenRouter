@@ -11,17 +11,20 @@ import (
 // diff_ledger_test.go verifies DiffLedger schema validation, D1-through-D14
 // category enforcement, mandatory D3 rule or protocol specification citations,
 // D12, D13, D14, and stream_flags surface constraints, duplicate detection,
-// deterministic sorting, and multi-scope atomic golden merging in diff_ledger.go.
+// deterministic sorting, and multi-scope or direction-filtered atomic golden
+// merging in diff_ledger.go.
 //
 // Exercising both positive multi-scope round-trips and negative schema edge
 // cases ensures uncategorized or malformed diff entries cannot land in
 // testkit/testdata/diff_ledger.json across Stages 1 through 7.
 
-// TestDiffLedgerValidationAndScopedPersistence reproduces multi-scope golden
-// updates alongside malformed categories, missing D3 citations, invalid D12,
-// D13, D14, or stream_flags surfaces, multiline summaries, and duplicate tuples.
-// BuildDiffLedger, ValidateDiffLedger, and AssertDiffLedgerScope must reject
-// invalid entries while preserving sibling stage scopes across atomic writes.
+// TestDiffLedgerValidationAndScopedPersistence reproduces multi-scope and
+// direction-partitioned golden updates alongside malformed categories, missing
+// D3 citations, invalid D12, D13, D14, or stream_flags surfaces, multiline
+// summaries, and duplicate tuples. BuildDiffLedger, ValidateDiffLedger,
+// AssertDiffLedgerScope, and AssertDiffLedgerScopeDirections must reject
+// invalid entries while preserving sibling scopes and unowned directions across
+// atomic writes.
 func TestDiffLedgerValidationAndScopedPersistence(t *testing.T) {
 	require.Len(t, AllDiffCategories(), 14)
 	require.True(t, DiffD1.IsValid())

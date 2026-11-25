@@ -50,7 +50,7 @@ import (
 
 const (
 	// Tool name byte caps bound converted function declarations and historical calls per upstream wire specification.
-	openAIToolNameMaxBytes   = 64  // OpenAI, Gemini, and Qoder function name byte limit
+	openAIToolNameMaxBytes   = 64  // OpenAI, Gemini, Antigravity, and Qoder function name byte limit
 	messagesToolNameMaxBytes = 128 // Anthropic Messages tool name byte limit
 
 	// antigravityNonClaudeOutputLimit caps converted non-Claude Messages and

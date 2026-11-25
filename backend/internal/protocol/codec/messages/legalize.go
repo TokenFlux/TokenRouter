@@ -340,7 +340,7 @@ func encodeSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value
 	case ir.PartText:
 		if p.Text == "" {
 			// Drop empty system text blocks because Anthropic rejects empty system
-			// text entries, and report cache, Extra, and placeholder drops.
+			// text entries, and report replay token, cache, Extra, and placeholder drops.
 			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
 		}
@@ -396,8 +396,8 @@ func encodeRelocatedSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsont
 	switch p.Kind {
 	case ir.PartText, ir.PartRefusal:
 		if p.Text == "" {
-			// Omit empty relocated system text blocks and record cache, Extra,
-			// and placeholder losses so MSG-EMPTY-TEXT and Law Q4 both hold.
+			// Omit empty relocated system text blocks and record replay token, cache,
+			// Extra, and placeholder losses so MSG-EMPTY-TEXT and Law Q4 both hold.
 			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
 		}
@@ -942,8 +942,8 @@ func serializeAssistantTurnBlocks(
 				*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: tp.path})
 			}
 			if p.Text == "" {
-				// Omit empty assistant text blocks and report cache, Extra, and
-				// placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
+				// Omit empty assistant text blocks and report replay token, cache,
+				// Extra, and placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
 				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
 			}
@@ -1081,8 +1081,8 @@ func serializeUserTurnBlocks(parts []trackedReqPart, losses *[]ir.Loss) ([]seria
 		switch p.Kind {
 		case ir.PartText, ir.PartRefusal:
 			if p.Text == "" {
-				// Omit empty user text blocks and report cache, Extra, and
-				// placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
+				// Omit empty user text blocks and report replay token, cache, Extra,
+				// and placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
 				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
 			}

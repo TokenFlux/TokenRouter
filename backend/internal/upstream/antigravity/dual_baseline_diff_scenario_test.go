@@ -38,8 +38,8 @@ import (
 // predicate with zero unclassified items and zero pending adjudications, every
 // converted payload must satisfy Laws Q3, Q4, Q5, and D14 Option A invariants,
 // and both testdata/golden/stage4_dual_baseline_diff.json and the
-// stage4_antigravity scope inside protocol/testkit/testdata/diff_ledger.json
-// are verified deterministically.
+// request-direction stage4_antigravity entries inside
+// protocol/testkit/testdata/diff_ledger.json are verified deterministically.
 
 const (
 	// testAntigravityProjectID is the fixed GCP project identifier passed to
@@ -48,7 +48,8 @@ const (
 
 	// stage4AntigravityLedgerScope and stage4DiffLedgerTestdataDir configure the
 	// ledger scope name and relative testdata directory passed to
-	// testkit.AssertDiffLedgerScope when verifying or updating Stage 4 D14 entries.
+	// testkit.AssertDiffLedgerScopeDirections when verifying or updating Stage 4
+	// request-direction D14 entries.
 	stage4AntigravityLedgerScope = "stage4_antigravity"
 	stage4DiffLedgerTestdataDir  = "../../protocol/testkit/testdata"
 
@@ -402,7 +403,8 @@ func (m *memCallStore) Recall(clientCallID string) (convert.CallBinding, bool) {
 // (section 6.2.4 category D14 across AG1 through AG11). Any unclassified diff
 // item, pending adjudication, or Option A invariant violation fails the test
 // immediately, and both testdata/golden/stage4_dual_baseline_diff.json and the
-// stage4_antigravity scope inside diff_ledger.json must match exactly.
+// request-direction stage4_antigravity entries inside diff_ledger.json must
+// match exactly.
 func TestStage4AntigravityDualBaselineCorpusDiff(t *testing.T) {
 	groups := []dualBaselineRouteGroup{
 		{

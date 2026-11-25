@@ -26,7 +26,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
-// legacy_diff_scenario_test.go executes section 6.2.4, 6.4, and 6.6 legacy
+// legacy_diff_scenario_test.go executes section 6.2.4, 6.4, 6.5, and 6.6 legacy
 // differential verification across exchange.go, stream.go, buffer.go,
 // registry.go, dialect.go, tools_lower.go, tools_raise.go, tools_map.go,
 // tools_responses.go, carriers.go, native_replay.go, markers.go, and
@@ -37,15 +37,17 @@ import (
 // all wire and recorded corpus fixtures.
 //
 // Request comparisons decode both converted upstream payloads into IR to diff
-// EssenceDoc summaries alongside normalized wire JSON, stream comparisons diff
-// accumulated ResponseEssence, Finish, client-visible Usage, and per-frame
-// Semantic/Terminal flag sequences, billing usage comparisons enforce strictly
-// zero TokenUsage divergence against legacy accumulators, and tool-name
-// comparisons emit a deterministic golden report. Across Stage 1 (stage1_text),
-// Stage 3 (stage3_gemini), and Stage 5 (stage5_responses_tools), every observed
-// difference must belong to categories D1 through D13 in
-// testkit/testdata/diff_ledger.json with verified programmatic acceptance
-// conditions, zero uncategorized diffs, and zero pending-confirmation items.
+// EssenceDoc summaries alongside normalized wire JSON, stream and buffered
+// comparisons diff accumulated ResponseEssence, Finish, client-visible Usage,
+// and per-frame Semantic/Terminal flag sequences, billing usage comparisons
+// enforce strictly zero TokenUsage divergence against legacy accumulators, and
+// tool-name comparisons emit a deterministic golden report. Across Stage 1
+// (stage1_text), Stage 3 (stage3_gemini), Stage 4 non-request surfaces
+// (stage4_antigravity; request D14 lives in upstream/antigravity), and Stage 5
+// (stage5_responses_tools), every observed difference must belong to categories
+// D1 through D13 in testkit/testdata/diff_ledger.json with verified
+// programmatic acceptance conditions, zero uncategorized diffs, and zero
+// pending-confirmation items.
 
 const (
 	// stage1LedgerScope, stage3LedgerScope, stage4LedgerScope, stage5LedgerScope,
@@ -160,7 +162,9 @@ type toolNameDiffReport struct {
 // stage scope across differential subtests and merges distinct summaries on
 // shared ledger keys.
 type ledgerAccumulator struct {
-	scope      string                    // target DiffLedger scope ("stage1_text", "stage3_gemini", or "stage5_responses_tools")
+	// scope names the target DiffLedger partition ("stage1_text",
+	// "stage3_gemini", "stage4_antigravity", or "stage5_responses_tools").
+	scope      string
 	entries    []testkit.DiffLedgerEntry // collected ledger entries
 	indexByKey map[string]int            // entry index keyed by category|route|dir|fixture
 }
@@ -2205,9 +2209,10 @@ func evalStreamContentDiffs(
 }
 
 // evalStreamFlagDiffs compares per-frame role and (Semantic, Terminal) flag
-// sequences between legacy CompatOutputMeaning and convert/output_meaning.go.
-// Per section 6.2.4, stream_flags ledger entries must belong exclusively to D3
-// or D12, and shared frame flags must match 1-to-1 after authorized alignment.
+// sequences between legacy CompatOutputMeaning or Antigravity observedSink
+// classifiers and convert/output_meaning.go. Per section 6.2.4, stream_flags
+// ledger entries must belong exclusively to D3 or D12, and shared frame flags
+// must match 1-to-1 after authorized alignment.
 func evalStreamFlagDiffs(
 	t *testing.T,
 	acc *ledgerAccumulator,
@@ -2640,8 +2645,8 @@ func verifyStreamLedgerAcceptance(t *testing.T, entry testkit.DiffLedgerEntry, c
 
 // diffStage1ToolNames evaluates the full cross-stage tool-name differential
 // suite against testdata/golden/diff/tool_names.json and records Stage 1 D8
-// ledger entries into acc. Stage 3 and Stage 5 D8 entries returned by the
-// shared suite remain isolated for their own stage assertions.
+// ledger entries into acc. Stage 3, Stage 4, and Stage 5 D8 entries returned by
+// the shared suite remain isolated for their own stage assertions.
 func diffStage1ToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	stage1D8, _, _, _ := runFullToolNameDiffSuite(t)
@@ -3204,10 +3209,10 @@ func verifyNativeReplayD10Acceptance(
 }
 
 // legacyConvertRequest drives the legacy protocol/bridge request converters
-// matching production gateway defaults across all Stage 1 text and Stage 3
-// Gemini route slugs. It returns the encoded upstream JSON body, any Responses
-// client-tool mapping, whether Chat stream_options.include_usage was enabled,
-// and any conversion error.
+// matching production gateway defaults across all Stage 1 text, Stage 3 Gemini,
+// and Stage 4 Antigravity route slugs. It returns the encoded upstream JSON
+// body, any Responses client-tool mapping, whether Chat
+// stream_options.include_usage was enabled, and any conversion error.
 func legacyConvertRequest(slug string, clientBody []byte) ([]byte, bridge.ResponsesClientToolMapping, bool, error) {
 	switch slug {
 	case "messages_to_responses":
@@ -3462,9 +3467,10 @@ func legacyIndexPlaintextReasoning(rawInput json.RawMessage) map[string]string {
 }
 
 // legacyRunStream drives the legacy protocol/bridge streaming state machines
-// across Stage 1 text and Stage 3 Gemini route slugs, stamping every emitted
-// client SSE frame with bridge.CompatOutputMeaning. Unrecognized route slugs
-// return an error without emitting frames.
+// across Stage 1 text, Stage 3 Gemini, and Stage 4 Antigravity route slugs,
+// stamping Stage 1 and Stage 3 frames with bridge.CompatOutputMeaning and
+// Stage 4 frames with annotateLegacyAntigravityObservedSink. Unrecognized route
+// slugs return an error without emitting frames.
 func legacyRunStream(
 	slug string,
 	clientMdl string,
@@ -6703,9 +6709,11 @@ func diffStage3GeminiStreamsAndUsage(t *testing.T, acc *ledgerAccumulator) {
 	}
 }
 
-// diffStage3GeminiToolNames evaluates the shared tool-name differential suite
-// and records all Stage 3 Gemini D8 tool-name entries into acc. Stage 1 D8
-// entries returned by the shared suite are ignored here so scope slices stay disjoint.
+// diffStage3GeminiToolNames evaluates the shared cross-stage tool-name
+// differential suite against testdata/golden/diff/tool_names.json and records
+// all Stage 3 Gemini D8 tool-name entries into acc. Stage 1, Stage 4, and
+// Stage 5 D8 entries returned by the shared suite remain isolated in their own
+// scope slices.
 func diffStage3GeminiToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	_, stage3D8, _, _ := runFullToolNameDiffSuite(t)
@@ -7845,8 +7853,8 @@ func diffStage5ResponsesToolStreamsAndBuffered(t *testing.T, acc *ledgerAccumula
 
 // diffStage5ResponsesToolNames evaluates the shared cross-stage tool-name
 // differential suite against testdata/golden/diff/tool_names.json and records
-// all Stage 5 D8 tool-name entries into acc. Stage 1 and Stage 3 D8 entries
-// returned by the shared suite are ignored here so scope slices stay disjoint.
+// all Stage 5 D8 tool-name entries into acc. Stage 1, Stage 3, and Stage 4 D8
+// entries returned by the shared suite remain isolated in their own scope slices.
 func diffStage5ResponsesToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	_, _, _, stage5D8 := runFullToolNameDiffSuite(t)
@@ -7984,8 +7992,10 @@ func isStage4AntigravityRoute(slug string) bool {
 }
 
 // diffStage4AntigravityToolNames evaluates the shared cross-stage tool-name
-// suite and records all Stage 4 Antigravity D8 entries into acc. Stage 1,
-// Stage 3, and Stage 5 D8 entries remain isolated in their own scope slices.
+// differential suite against testdata/golden/diff/tool_names.json and records
+// all Stage 4 Antigravity D8 tool-name entries into acc. Stage 1, Stage 3, and
+// Stage 5 D8 entries returned by the shared suite remain isolated in their own
+// scope slices.
 func diffStage4AntigravityToolNames(t *testing.T, acc *ledgerAccumulator) {
 	t.Helper()
 	_, _, stage4D8, _ := runFullToolNameDiffSuite(t)

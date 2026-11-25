@@ -21,12 +21,13 @@ import (
 // registered DiffCategory with a concrete single-line summary and verified
 // acceptance checks before stage 7 switches traffic.
 //
-// Because Stages 1, 3, 4, 5, and 6 populate separate protocol scopes inside one
-// shared diff_ledger.json snapshot, AssertDiffLedgerScope coordinates updates
+// Because Stages 1, 3, 4, 5, and 6 populate separate protocol scopes and
+// direction slices inside one shared diff_ledger.json snapshot,
+// AssertDiffLedgerScope and AssertDiffLedgerScopeDirections coordinate updates
 // under TOKENROUTER_UPDATE_GOLDEN=1 using an exclusive directory lockfile and
-// atomic sibling rename. Merging unrelated scopes before writing preserves
-// entries recorded by other stages while read-only test runs verify both full
-// ledger invariants and exact per-scope equality.
+// atomic sibling rename. Merging unrelated scopes and unowned directions before
+// writing preserves entries recorded by other packages while read-only test
+// runs verify both full ledger invariants and exact slice equality.
 
 const (
 	// DiffLedgerVersion identifies the current JSON schema version required on
@@ -34,7 +35,8 @@ const (
 	DiffLedgerVersion = 1 // current schema version for DiffLedger snapshots
 
 	// DiffLedgerFile names the canonical acceptance ledger file stored beneath
-	// testkit/testdata/ and verified by AssertDiffLedgerScope.
+	// testkit/testdata/ and verified by AssertDiffLedgerScope and
+	// AssertDiffLedgerScopeDirections.
 	DiffLedgerFile = "diff_ledger.json" // canonical ledger filename inside testkit/testdata
 
 	// diffLedgerLockTimeout bounds exclusive lockfile polling when concurrent

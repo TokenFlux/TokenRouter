@@ -15,15 +15,20 @@ import (
 )
 
 // multi_turn_scenario_test.go verifies Law M1 (two-turn conversion and replay
-// continuity) across all nine Stage 1 and Stage 3 cross-protocol routes over
-// applicable wire scenarios, recorded client corpus fixtures, and client SDK
-// replay variants. It exercises Gemini trc1:gemini reasoning envelopes,
-// CallMemory thoughtSignature and upstream call ID recall, late signature
-// backfill, unsigned parallel call preservation (4b05d79a5), cross-scheme and
-// cross-account switches, legacy_history turns, and Turn 2 PrepareNativeReplay
-// across exchange.go, stream.go, buffer.go, registry.go, dialect.go,
-// tools_lower.go, tools_raise.go, tools_map.go, tools_responses.go,
-// carriers.go, native_replay.go, markers.go, and output_meaning.go.
+// continuity) across all nine Stage 1 and Stage 3 cross-protocol routes and all
+// six Stage 4 Antigravity {Messages, Responses, Chat} x {claude-*, gemini-*}
+// model-family routes over applicable wire scenarios, recorded client corpus
+// fixtures, and client SDK replay variants across exchange.go, stream.go,
+// buffer.go, registry.go, dialect.go, tools_lower.go, tools_raise.go,
+// tools_map.go, tools_responses.go, carriers.go, native_replay.go, markers.go,
+// and output_meaning.go.
+//
+// Multi-turn checks exercise trc1:gemini and trc1:antigravity_claude reasoning
+// and plain-text signature envelopes, CallMemory thoughtSignature and upstream
+// call ID recall, late signature backfill, unsigned parallel call preservation
+// (4b05d79a5), Antigravity cross-family isolation and unsigned Claude thinking
+// text downgrade, inline response image Markdown data URL replay, cross-account
+// switches, legacy_history turns, and Turn 2 PrepareNativeReplay passthrough.
 
 var (
 	// m1ExcludedWireScenarios lists single-turn abnormal or native-only wire
@@ -35,8 +40,9 @@ var (
 		"reasoning_carrier_native": true,
 	}
 
-	// turn2Targets enumerates all Turn 2 upstream dialects, covering same-scheme,
-	// cross-account, foreign-scheme, passback, function-only, and DeepSeek targets.
+	// turn2Targets enumerates all Turn 2 upstream dialects, covering Anthropic
+	// strict and passback, OpenAI same-account and cross-account, xAI function-only,
+	// DeepSeek thinking, Gemini signature, and Antigravity claude-* and gemini-* targets.
 	turn2Targets = []turn2Target{
 		{
 			name:     "anthropic_strict",
@@ -226,7 +232,7 @@ func TestLawM1_MultiTurnReplayAcrossAllRoutesSchemesAndNative(t *testing.T) {
 				})
 			}
 
-			// T4 recorded client corpus replay across all Stage 1 client corpora.
+			// T4 recorded client corpus replay across all client-protocol corpus requests.
 			corpusReqs, err := testkit.CorpusRequests(spec.route.Client)
 			require.NoError(t, err)
 			require.NotEmpty(t, corpusReqs)

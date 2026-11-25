@@ -143,8 +143,9 @@ func TestCorpusUnmodeledFieldCensusGolden(t *testing.T) {
 // TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens evaluates Laws Q3 (strict
 // target request validation), Q4 (Essence loss accounting), and Q5 (byte
 // determinism) across all Stage 1 and Stage 3 Gemini routes over every wire and
-// corpus request fixture, plus restricted dialect variants. Reported route loss
-// inventories must also match testdata/golden/loss/*.json.
+// corpus request fixture, plus restricted Responses, passback Messages, Gemini
+// budget, and Stage 4 Antigravity claude-* and gemini-* dialect variants.
+// Reported route loss inventories must also match testdata/golden/loss/*.json.
 func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
 	for _, spec := range activeConversionRoutes {
 		t.Run(spec.slug, func(t *testing.T) {
@@ -193,7 +194,6 @@ func TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens(t *testing.T) {
 					require.True(t, bytes.Equal(up1, up2), "Law Q5 byte non-determinism on %s (%s)", fix.Path, spec.slug)
 					require.Equal(t, losses1, ex2.Losses())
 
-					// Verify restricted dialect variants on Responses and Messages targets.
 					verifyDialectVariantsQ3Q4(t, spec, fix)
 				})
 
