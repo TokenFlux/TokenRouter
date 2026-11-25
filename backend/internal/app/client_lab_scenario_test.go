@@ -2062,7 +2062,6 @@ func stage7RemainingClientLabRoutes() []clientLabRoute {
 	}
 
 	return []clientLabRoute{
-		// Anthropic OAuth, Setup Token, Bedrock, and Vertex service_account (lines 7-10, 13-16)
 		makeCustomClientLabRoute("codex", anthropicOAuth),
 		makeCustomClientLabRoute("pi_chat", anthropicOAuth),
 		makeCustomClientLabRoute("codex", anthropicSetupToken),
@@ -2071,36 +2070,29 @@ func stage7RemainingClientLabRoutes() []clientLabRoute {
 		makeCustomClientLabRoute("pi_chat", anthropicBedrock),
 		makeCustomClientLabRoute("codex", anthropicVertex),
 		makeCustomClientLabRoute("pi_chat", anthropicVertex),
-		// OpenAI OAuth (lines 17-18)
 		makeCustomClientLabRoute("claude_bare", openAIOAuth),
 		makeCustomClientLabRoute("pi_chat", openAIOAuth),
-		// Gemini OAuth and Vertex Chat (lines 23-25, 31)
 		makeCustomClientLabRoute("claude_bare", geminiOAuth),
 		makeCustomClientLabRoute("codex", geminiOAuth),
 		makeCustomClientLabRoute("pi_chat", geminiOAuth),
 		makeCustomClientLabRoute("pi_chat", geminiVertexFlash),
-		// Grok OAuth and API Key Chat Completions (lines 36-37, 40-41)
 		makeCustomClientLabRoute("claude_bare", grokOAuthChat),
 		makeCustomClientLabRoute("codex", grokOAuthChat),
 		makeCustomClientLabRoute("claude_bare", grokAPIKeyChat),
 		makeCustomClientLabRoute("codex", grokAPIKeyChat),
-		// Kimi API Key across Responses, Chat, and Messages (lines 46-51)
 		makeCustomClientLabRoute("pi_messages", kimiResponses),
 		makeCustomClientLabRoute("pi_chat", kimiResponses),
 		makeCustomClientLabRoute("pi_messages", kimiChat),
 		makeCustomClientLabRoute("pi_responses", kimiChat),
 		makeCustomClientLabRoute("pi_responses", kimiMessages),
 		makeCustomClientLabRoute("pi_chat", kimiMessages),
-		// Zhipu API Key across Chat and Messages (lines 52-55)
 		makeCustomClientLabRoute("pi_messages", zhipuChat),
 		makeCustomClientLabRoute("pi_responses", zhipuChat),
 		makeCustomClientLabRoute("pi_responses", zhipuMessages),
 		makeCustomClientLabRoute("pi_chat", zhipuMessages),
-		// DeepSeek API Key remaining Responses and Chat-to-Messages routes (lines 56, 59, 61)
 		makeCustomClientLabRoute("pi_messages", deepseekResponses),
 		makeCustomClientLabRoute("pi_chat", deepseekResponses),
 		makeCustomClientLabRoute("pi_chat", deepseekMessages),
-		// OpenCode API Key across Responses, Chat, and Messages (lines 62-63, 65-66, 68-69)
 		makeCustomClientLabRoute("pi_messages", openCodeResponses),
 		makeCustomClientLabRoute("pi_chat", openCodeResponses),
 		makeCustomClientLabRoute("pi_messages", openCodeChat),
@@ -2116,29 +2108,48 @@ func formatStage7RouteKey(clientProto protocol.ProtocolID, platform, providerTyp
 	return fmt.Sprintf("%s|%s|%s|%s", clientProto, platform, providerType, upstreamProto)
 }
 
-// collectAllScriptedClientLabRouteKeys returns the set of four-part [route_table]
-// keys exercised across all IR scripted T6 test suites in this file.
-func collectAllScriptedClientLabRouteKeys() map[string]bool {
-	keys := make(map[string]bool)
-	record := func(r clientLabRoute) {
+// buildStage7ScriptedT6RouteIndex constructs a deterministic map from each
+// four-part [route_table] key to the ordered list of "internal/app:<TestFunc>"
+// scripted T6 suites that actually execute real CLI subprocesses on that route.
+// Native passthrough control routes are excluded so only cross-protocol cells appear.
+func buildStage7ScriptedT6RouteIndex() map[string][]string {
+	index := make(map[string][]string)
+	bind := func(testRef string, r clientLabRoute) {
 		if r.isNative {
 			return
 		}
-		keys[formatStage7RouteKey(
+		key := formatStage7RouteKey(
 			r.profile.clientProtocol,
 			r.provider.platform,
 			r.provider.providerType,
 			r.provider.upstreamProtocol,
-		)] = true
+		)
+		if !slices.Contains(index[key], testRef) {
+			index[key] = append(index[key], testRef)
+		}
 	}
 
 	for _, r := range buildClientLabRoutes() {
-		record(r)
+		switch r.provider.kind {
+		case "openai":
+			bind("internal/app:TestClientLabIRResponsesUpstreamScenarios", r)
+		case "openai_chat":
+			bind("internal/app:TestClientLabIRChatUpstreamScenarios", r)
+		case "anthropic":
+			bind("internal/app:TestClientLabIRMessagesUpstreamScenarios", r)
+		}
 	}
-	for _, spec := range grokLabProviderSpecs() {
-		record(makeCustomClientLabRoute("claude_default", spec))
-		record(makeCustomClientLabRoute("pi_chat", spec))
+
+	for _, prof := range clientLabProfiles {
+		if prof.clientProtocol != protocol.ProtocolOpenAIChatCompletions &&
+			prof.clientProtocol != protocol.ProtocolAnthropicMessages {
+			continue
+		}
+		for _, spec := range grokLabProviderSpecs() {
+			bind("internal/app:TestClientLabIRGrokResponsesUpstreamScenarios", makeCustomClientLabRoute(prof.slug, spec))
+		}
 	}
+
 	deepseekChatSpec := labProviderKindSpec{
 		kind:             "deepseek_chat",
 		platform:         capability.PlatformDeepseek,
@@ -2147,20 +2158,62 @@ func collectAllScriptedClientLabRouteKeys() map[string]bool {
 		upstreamModel:    "deepseek-reasoner",
 		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
 	}
-	record(makeCustomClientLabRoute("codex", deepseekChatSpec))
-	record(makeCustomClientLabRoute("claude_bare", deepseekChatSpec))
-	record(makeCustomClientLabRoute("codex", findLabProviderKind("deepseek_anthropic")))
+	grokOAuthSpec := grokLabProviderSpecs()[0]
+	for _, r := range stage2ClientLabExtendedRoutes() {
+		bind("internal/app:TestClientLabIRStage2ExtendedScenarios", r)
+	}
+	for _, r := range []clientLabRoute{
+		makeCustomClientLabRoute("codex", deepseekChatSpec),
+		makeCustomClientLabRoute("codex", findLabProviderKind("deepseek_anthropic")),
+		makeCustomClientLabRoute("claude_default", grokOAuthSpec),
+		makeCustomClientLabRoute("claude_bare", deepseekChatSpec),
+		makeCustomClientLabRoute("pi_responses", deepseekChatSpec),
+		makeCustomClientLabRoute("pi_chat", grokOAuthSpec),
+		makeCustomClientLabRoute("pi_messages", deepseekChatSpec),
+	} {
+		bind("internal/app:TestClientLabIRStage2ExtendedScenarios", r)
+	}
 
 	vertexFlash := vertexGeminiFlashLabSpec()
+	vertexPro := vertexGeminiLabSpec()
 	openCodeGem := openCodeGeminiLabSpec()
-	record(makeCustomClientLabRoute("codex", vertexFlash))
-	record(makeCustomClientLabRoute("claude_bare", vertexFlash))
-	record(makeCustomClientLabRoute("pi_chat", openCodeGem))
-	record(makeCustomClientLabRoute("pi_responses", openCodeGem))
-	record(makeCustomClientLabRoute("pi_messages", openCodeGem))
+	for _, r := range stage3ClientLabGeminiRoutes() {
+		bind("internal/app:TestClientLabIRGeminiUpstreamScenarios", r)
+		bind("internal/app:TestClientLabIRStage3GeminiExtendedScenarios", r)
+	}
+	for _, r := range []clientLabRoute{
+		makeCustomClientLabRoute("codex", vertexFlash),
+		makeCustomClientLabRoute("claude_bare", vertexFlash),
+		makeCustomClientLabRoute("pi_chat", openCodeGem),
+		makeCustomClientLabRoute("pi_responses", openCodeGem),
+		makeCustomClientLabRoute("pi_messages", openCodeGem),
+	} {
+		bind("internal/app:TestClientLabIRGeminiUpstreamScenarios", r)
+	}
+	for _, r := range []clientLabRoute{
+		makeCustomClientLabRoute("codex", vertexPro),
+		makeCustomClientLabRoute("claude_default", vertexPro),
+		makeCustomClientLabRoute("codex", openCodeGem),
+		makeCustomClientLabRoute("claude_bare", openCodeGem),
+		makeCustomClientLabRoute("pi_chat", openCodeGem),
+		makeCustomClientLabRoute("pi_responses", openCodeGem),
+	} {
+		bind("internal/app:TestClientLabIRStage3GeminiExtendedScenarios", r)
+	}
 
 	for _, r := range stage7RemainingClientLabRoutes() {
-		record(r)
+		bind("internal/app:TestClientLabIRStage7RouteMatrixScenarios", r)
+	}
+	return index
+}
+
+// collectAllScriptedClientLabRouteKeys returns the set of four-part [route_table]
+// keys exercised across all IR scripted T6 test suites in this file.
+func collectAllScriptedClientLabRouteKeys() map[string]bool {
+	index := buildStage7ScriptedT6RouteIndex()
+	keys := make(map[string]bool, len(index))
+	for k := range index {
+		keys[k] = true
 	}
 	return keys
 }
@@ -2202,8 +2255,10 @@ func parseLiveCanaryConfigFromEnv(getenv func(string) string) liveCanaryConfig {
 	}
 }
 
-// applyLiveEndpointModel returns a copy of base with upstreamModel overridden
-// whenever ep.model is non-empty. Empty ep.model values preserve base.upstreamModel unchanged.
+// applyLiveEndpointModel returns a shallow copy of base with its target model
+// overridden when ep supplies a non-empty model string from the live canary
+// environment. Blank model overrides leave the default upstream model configured
+// on base untouched for downstream provider assembly.
 func applyLiveEndpointModel(base labProviderKindSpec, ep liveProviderEndpoint) labProviderKindSpec {
 	if ep.model != "" {
 		base.upstreamModel = ep.model

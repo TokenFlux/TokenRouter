@@ -49,7 +49,11 @@ docker run --rm \
   -e TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_API_KEY \
   -e TOKENROUTER_CLIENTLAB_LIVE_GEMINI_BASE_URL \
   -e TOKENROUTER_CLIENTLAB_LIVE_GEMINI_API_KEY \
+  -e TOKENROUTER_CLIENTLAB_LIVE_GROK_BASE_URL \
+  -e TOKENROUTER_CLIENTLAB_LIVE_GROK_API_KEY \
+  -e TOKENROUTER_CLIENTLAB_LIVE_DEEPSEEK_BASE_URL \
+  -e TOKENROUTER_CLIENTLAB_LIVE_DEEPSEEK_API_KEY \
   tokenrouter-clientlab
 ```
 
-Upstream API keys stay on the proxy side and are not passed to the CLI agent subprocesses, which always authenticate to the local gateway with a synthetic lab key.
+Each family also accepts an optional `TOKENROUTER_CLIENTLAB_LIVE_<PROVIDER>_MODEL` (`OPENAI`, `ANTHROPIC`, `GEMINI`, `GROK`, `DEEPSEEK`) override when testing a specific upstream model ID. Upstream API keys stay on the proxy side and are not passed to the CLI agent subprocesses, which always authenticate to the local gateway with a synthetic lab key.

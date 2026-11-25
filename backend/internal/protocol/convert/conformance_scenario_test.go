@@ -23,12 +23,13 @@ import (
 // conformance_scenario_test.go verifies T3 cross-protocol conversion laws and
 // T4 recorded client and upstream corpus replay laws (Q3, Q4, Q5, S3, S4, S5,
 // S6, S7, S8) across Stage 1 text routes, Stage 3 Gemini routes, Stage 4
-// Antigravity request dialects, and Stage 6 Qoder routes alongside section 3.4
-// Extra.Members and gjson/sjson source scans. It also checks unmodeled field
-// census and route loss goldens across exchange.go, stream.go, buffer.go,
-// registry.go, dialect.go, tools_lower.go, tools_raise.go, tools_map.go,
-// tools_responses.go, carriers.go, native_replay.go, markers.go, and
-// output_meaning.go.
+// Antigravity request dialects, Stage 6 Qoder routes, and Stage 7 off-table
+// Cursor input, Gemini count_tokens, Grok OmitStoreAndInclude, and DeepSeek
+// HistoryToolTurns dialects alongside section 3.4 Extra.Members and gjson/sjson
+// source scans. It also checks unmodeled field census and route loss goldens
+// across exchange.go, stream.go, buffer.go, registry.go, dialect.go,
+// tools_lower.go, tools_raise.go, tools_map.go, tools_responses.go, carriers.go,
+// native_replay.go, markers.go, and output_meaning.go.
 
 // lossReportEntry records all reported conversion losses for one fixture on one route.
 type lossReportEntry struct {
@@ -1521,7 +1522,6 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 				require.NoError(t, exErr)
 				require.True(t, bytes.Equal(up1, up2))
 
-				// Verify Law S3 stream conversion back into Chat Completions SSE.
 				stream := ex1.Stream()
 				rdr := sse.NewReader(strings.NewReader(tc.streamSSE))
 				var outFrames []sse.Frame

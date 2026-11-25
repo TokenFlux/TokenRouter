@@ -6,7 +6,7 @@
     {
       "file": "internal/gateway/forward/conversion.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "AdaptResponsesClientTools",
@@ -15,8 +15,10 @@
         "ResponsesClientToolMapping",
         "ResponsesToAnthropicRequest"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy forward.AsAnthropic and forward.AsResponses request conversion helpers; replaced by forward.AsConverted (conversion_ir.go)."
+      "target_packages": [
+        "internal/protocol/convert"
+      ],
+      "replacement_notes": "Retain forward.AsConverted, ExtractEffort, and byte-level Messages header/body helpers; delete legacy AsResponses, AsChat, AdaptResponsesClientToolsForAnthropic, LiftResponsesAdditionalTools, ConversionOptionsForModel, and handleConversionHTTPError."
     },
     {
       "file": "internal/gateway/forward/conversion_output.go",
@@ -39,7 +41,7 @@
         "RestoreResponsesClientToolPayload"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy Anthropic/Responses/Chat SSE output state machines; replaced by openaiforward/anthropic_converted.go and upstream/openai/response_converted.go."
+      "replacement_notes": "Delete legacy Anthropic/Responses/Chat SSE output state machines; replaced by anthropic_converted.go and response_converted.go."
     },
     {
       "file": "internal/gateway/forward/conversion_output_test.go",
@@ -51,7 +53,7 @@
         "Runtime"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete unit tests for retired forward/conversion_output.go."
+      "replacement_notes": "Delete unit tests for retired conversion_output.go."
     },
     {
       "file": "internal/gateway/forward/conversion_test.go",
@@ -66,19 +68,23 @@
         "ResponsesToAnthropicRequest",
         "ResponsesToChatCompletionsRequestWithOptions"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete unit tests for retired forward/conversion.go."
+      "target_packages": [
+        "internal/gateway/forward"
+      ],
+      "replacement_notes": "Remove legacy AsResponses and AsChat unit tests while retaining ExtractEffort tests for conversion.go."
     },
     {
       "file": "internal/gateway/forward/output.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete forward.Output interface after migrating writeTextResponsesError out of openai_native_anthropic_ports.go."
+      "target_packages": [
+        "internal/gateway/forward"
+      ],
+      "replacement_notes": "Retain Lines and Response (removing Response.Runtime); delete Output interface after migrating writeTextResponsesError locally into openai_native_anthropic_ports.go and deleting forward_conversion_output.go."
     },
     {
       "file": "internal/gateway/httpapi/count_tokens_selected.go",
@@ -135,7 +141,7 @@
         "internal/protocol/openai",
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Update retained boundary tests to protocol/openai and protocol/convert; delete legacy ForwardConversionOutput assertions."
+      "replacement_notes": "Update retained boundary tests to protocol/openai and protocol/convert; delete legacy forward_conversion_output.go assertions."
     },
     {
       "file": "internal/gateway/httpapi/openai_chat_execution_ports.go",
@@ -188,7 +194,7 @@
       "target_packages": [
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Delete legacy AnthropicToResponses port method; openaiforward/responses_converted.go handles Messages -> Responses."
+      "replacement_notes": "Delete legacy AnthropicToResponses port method; responses_converted.go handles Messages -> Responses."
     },
     {
       "file": "internal/gateway/httpapi/openai_messages_response_output.go",
@@ -214,7 +220,7 @@
       "target_packages": [
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Keep IRConvertedAnthropicPorts and move writeTextResponsesError locally; delete legacy bridge conversion port methods and ForwardConversionOutput."
+      "replacement_notes": "Keep IRConvertedAnthropicPorts and move writeTextResponsesError locally; delete legacy bridge conversion port methods and forward_conversion_output.go."
     },
     {
       "file": "internal/gateway/httpapi/openai_passthrough_execution_ports.go",
@@ -227,7 +233,7 @@
       "target_packages": [
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Remove legacy AdaptOpenAIResponsesClientTools port method; passthrough uses convert.AdaptResponsesTools."
+      "replacement_notes": "Remove legacy AdaptOpenAIResponsesClientTools and NewResponsesClientToolStreamBody port methods; passthrough uses convert.AdaptResponsesTools and NewResponsesToolStream."
     },
     {
       "file": "internal/gateway/httpapi/openai_raw_fallback_ports.go",
@@ -298,13 +304,15 @@
     {
       "file": "internal/gateway/httpapi/output_openai_anthropic_output_adapter.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete ForwardConversionOutput adapter alongside forward.Output after migrating writeTextResponsesError."
+      "target_packages": [
+        "internal/protocol/convert"
+      ],
+      "replacement_notes": "Retain native AnthropicDirectOptions and IR ConvertedAnthropicOptions and convertedAnthropicStreamFailure; delete legacy AnthropicOptions."
     },
     {
       "file": "internal/gateway/httpapi/output_openai_anthropic_output_adapter_test.go",
@@ -314,8 +322,10 @@
       "symbols": [
         "ResponsesClientToolMapping"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete unit tests for retired ForwardConversionOutput adapter."
+      "target_packages": [
+        "internal/gateway/httpapi"
+      ],
+      "replacement_notes": "Remove legacy AnthropicOptions subtests while keeping AnthropicDirectOptions and ConvertedAnthropicOptions tests."
     },
     {
       "file": "internal/gateway/httpapi/output_openai_messages.go",
@@ -373,7 +383,7 @@
       "target_packages": [
         "internal/gateway/httpapi"
       ],
-      "replacement_notes": "Remove legacy ForwardConversionOutput keepalive subtests while retaining IR and native keepalive tests."
+      "replacement_notes": "Remove legacy forward_conversion_output.go keepalive subtests while retaining IR and native keepalive tests."
     },
     {
       "file": "internal/gateway/httpapi/textattempt/native_gemini_attempts.go",
@@ -425,7 +435,11 @@
         "ResponsesToAnthropicRequest"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy Antigravity Chat/Responses conversion entry points; replaced by antigravity_converted.go."
+      "moved_retained_symbols": {
+        "antigravityCompatProxyURL": "internal/gateway/provider/googleforward/antigravity_converted.go",
+        "antigravityCredentialRejectedError": "internal/gateway/provider/googleforward/antigravity_converted.go"
+      },
+      "replacement_notes": "Move antigravityCompatProxyURL and antigravityCredentialRejectedError into antigravity_converted.go, then delete legacy Antigravity Chat/Responses conversion file antigravity_openai.go."
     },
     {
       "file": "internal/gateway/provider/googleforward/antigravity_response_external_test.go",
@@ -435,8 +449,10 @@
       "symbols": [
         "ResponsesClientToolMapping"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete or update legacy Antigravity response external tests once antigravity_converted.go is sole path."
+      "target_packages": [
+        "internal/gateway/provider/googleforward"
+      ],
+      "replacement_notes": "Update external response tests to antigravity_converted.go and remove legacy bridge.ResponsesClientToolMapping cases."
     },
     {
       "file": "internal/gateway/provider/googleforward/gemini_attempts.go",
@@ -453,7 +469,7 @@
         "internal/protocol/gemini",
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Keep ForwardNative (repointing NativeEnsureGeminiFunctionCallThoughtSignatures to internal/protocol/gemini) and ForwardConvertedGemini; delete legacy ForwardMessages."
+      "replacement_notes": "Keep ForwardNative (repointing NativeEnsureGeminiFunctionCallThoughtSignatures to internal/protocol/gemini) and ForwardConverted; delete legacy ForwardMessages."
     },
     {
       "file": "internal/gateway/provider/googleforward/gemini_openai.go",
@@ -468,7 +484,7 @@
         "ResponsesToAnthropicRequest"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy Gemini Chat/Responses conversion entry points; replaced by gemini_converted.go."
+      "replacement_notes": "Delete legacy Gemini Chat/Responses conversion entry points in gemini_openai.go and clean gemini_openai_external_test.go from catalog.go; replaced by gemini_converted.go."
     },
     {
       "file": "internal/gateway/provider/googleforward/gemini_response.go",
@@ -545,7 +561,7 @@
         "Runtime"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy Anthropic/Vertex ForwardResponses and ForwardChatCompletions; replaced by messageforward/conversion_ir.go."
+      "replacement_notes": "Delete legacy Anthropic/Vertex ForwardResponses and ForwardChatCompletions; replaced by conversion_ir.go."
     },
     {
       "file": "internal/gateway/provider/model_attributes.go",
@@ -610,13 +626,15 @@
     {
       "file": "internal/gateway/provider/openaiforward/anthropic_flow_ports.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "ResponsesClientToolMapping"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy AnthropicFlowPorts interface; replaced by ConvertedAnthropicPorts in anthropic_converted.go."
+      "target_packages": [
+        "internal/gateway/provider/openaiforward"
+      ],
+      "replacement_notes": "Retain NativeAnthropicPorts and NativeMessagesReplayPreparer for anthropic_flows.go ForwardNative; remove legacy AdaptResponsesTools method from NativeAnthropicPorts."
     },
     {
       "file": "internal/gateway/provider/openaiforward/anthropic_flows_test.go",
@@ -630,8 +648,10 @@
         "ResponsesToAnthropicRequest",
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete unit tests for retired legacy openaiforward/messages.go flows."
+      "target_packages": [
+        "internal/gateway/provider/openaiforward"
+      ],
+      "replacement_notes": "Remove legacy bridge conversion tests while keeping ForwardNative unit tests."
     },
     {
       "file": "internal/gateway/provider/openaiforward/anthropic_output.go",
@@ -671,7 +691,7 @@
       "target_packages": [
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Remove legacy ReadAnthropicAsResponses/Chat tests while keeping ReadConvertedAnthropic* tests."
+      "replacement_notes": "Remove legacy ReadAnthropicAsResponses/Chat tests while keeping ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered tests."
     },
     {
       "file": "internal/gateway/provider/openaiforward/messages.go",
@@ -683,11 +703,9 @@
         "TrimCompatResponsesInputToLatestTurn"
       ],
       "target_packages": [
-        "internal/protocol/convert",
-        "internal/protocol/openai",
-        "internal/protocol/anthropic"
+        "internal/protocol/convert"
       ],
-      "replacement_notes": "Dispatch directly to ForwardConvertedAnthropic (which uses protocol/openai and protocol/anthropic byte-level continuation/replay guards) and delete legacy bridge flows."
+      "replacement_notes": "Dispatch RunMessages directly to RunConvertedResponses in responses_converted.go and delete legacy Messages-to-Responses bridge flow."
     },
     {
       "file": "internal/gateway/provider/openaiforward/passthrough.go",
@@ -757,7 +775,7 @@
         "internal/protocol/openai",
         "internal/protocol/convert"
       ],
-      "replacement_notes": "Keep CodexToolNameReverse, IRToolMap, and native ResponsesNamespaceName (moved to internal/protocol/openai); delete ResponsesClientToolMapping state."
+      "replacement_notes": "Keep CodexToolNameReverse, IRToolMap, and native ResponsesNamespaceName (moved to protocol/openai); delete ResponsesClientToolMapping state."
     },
     {
       "file": "internal/gateway/session/reasoning_history.go",
@@ -938,7 +956,7 @@
       "target_packages": [
         "internal/upstream/antigravity"
       ],
-      "replacement_notes": "Update Antigravity cache usage scenario tests to ReadConvertedStream / ReadConvertedBuffered."
+      "replacement_notes": "Update Antigravity cache usage scenario tests to ReadConvertedStreaming and ReadConvertedBuffered."
     },
     {
       "file": "internal/upstream/antigravity/dual_baseline_diff_scenario_test.go",
@@ -1025,7 +1043,7 @@
       "file": "internal/upstream/antigravity/request_transformer.go",
       "is_test": false,
       "category": "category_d_deleted_or_test_migrated",
-      "stage8_step": "6.9 Step 2",
+      "stage8_step": "6.9 Step 2 & Step 4",
       "symbols": [
         "BuildContents",
         "BuildInternalGeminiGenerationConfig",
@@ -1037,7 +1055,12 @@
         "InternalHasWebSearchTool"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy TransformClaudeToGeminiWithOptions request transformer; replaced by codec/generatecontent + antigravity_converted.go."
+      "moved_retained_symbols": {
+        "DummyThoughtSignature": "internal/protocol/gemini",
+        "GetDefaultIdentityPatch": "internal/upstream/antigravity/payload.go",
+        "MaxTokensBudgetPadding": "internal/upstream/antigravity/payload.go"
+      },
+      "replacement_notes": "Move MaxTokensBudgetPadding and GetDefaultIdentityPatch into payload.go and repoint thinking_request.go DummyThoughtSignature to internal/protocol/gemini, then delete legacy request_transformer.go."
     },
     {
       "file": "internal/upstream/antigravity/request_transformer_test.go",
@@ -1086,7 +1109,7 @@
         "Runtime"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy streaming Antigravity Chat/Responses reader; replaced by ReadConvertedStream in response_converted.go."
+      "replacement_notes": "Delete legacy streaming Antigravity Chat/Responses reader; replaced by ReadConvertedStreaming in response_converted.go."
     },
     {
       "file": "internal/upstream/antigravity/response_converted.go",
@@ -1106,14 +1129,16 @@
     {
       "file": "internal/upstream/antigravity/response_stream.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
-      "stage8_step": "6.9 Step 2",
+      "category": "category_c_native_symbol_migration",
+      "stage8_step": "6.9 Step 2 & Step 4",
       "symbols": [
         "NativeExtractGeminiUsage",
         "NativeUsageProjection"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy Antigravity Messages stream reader; replaced by ReadConvertedStream in response_converted.go."
+      "target_packages": [
+        "internal/protocol/gemini"
+      ],
+      "replacement_notes": "Retain ResponseOptions, ResponseAdapter, StreamResult, ClientWriter, HandleGeminiStreamingResponse, HandleGeminiStreamToNonStreaming, HandleStreamReadError, ExtractImageInputSize, and UnwrapV1InternalResponse (repointing NativeExtractGeminiUsage and NativeUsageProjection to internal/protocol/gemini); delete CollectClaudeStreamResponse, HandleClaudeStreamToNonStreaming, and HandleClaudeStreamingResponse."
     },
     {
       "file": "internal/upstream/antigravity/response_transformer.go",
@@ -1126,7 +1151,7 @@
         "NewGeminiToAnthropicResponseProcessor"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy GeminiToAnthropicResponseProcessor wrapper; replaced by response_converted.go."
+      "replacement_notes": "Delete legacy GeminiToAnthropicResponseProcessor wrapper; replaced by ReadConvertedBuffered in response_converted.go."
     },
     {
       "file": "internal/upstream/antigravity/stream_transformer.go",
@@ -1139,7 +1164,7 @@
         "NewGeminiToAnthropicStreamProcessor"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy GeminiToAnthropicStreamProcessor wrapper; replaced by response_converted.go."
+      "replacement_notes": "Delete legacy GeminiToAnthropicStreamProcessor wrapper; replaced by ReadConvertedStreaming in response_converted.go."
     },
     {
       "file": "internal/upstream/client_tools_stream.go",
@@ -1151,7 +1176,11 @@
         "ResponsesClientToolMapping"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy NewResponsesClientToolStreamBody; replaced by convert.NewResponsesToolStream."
+      "moved_retained_symbols": {
+        "DefaultSSELineLimit": "internal/upstream/responses_tool_stream.go",
+        "responsesClientToolStreamBody": "internal/upstream/responses_tool_stream.go"
+      },
+      "replacement_notes": "Move DefaultSSELineLimit and responsesClientToolStreamBody (with Close) into responses_tool_stream.go, then delete legacy NewResponsesClientToolStreamBody in client_tools_stream.go."
     },
     {
       "file": "internal/upstream/client_tools_stream_test.go",
@@ -1162,7 +1191,7 @@
         "ResponsesClientToolMapping"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete unit tests for retired upstream/client_tools_stream.go."
+      "replacement_notes": "Delete unit tests for retired client_tools_stream.go."
     },
     {
       "file": "internal/upstream/gemini/cache_usage_scenario_test.go",
@@ -1175,19 +1204,21 @@
       "target_packages": [
         "internal/upstream/gemini"
       ],
-      "replacement_notes": "Update Gemini cache usage scenario tests to ReadConvertedStream / ReadConvertedBuffered and ReadNative*."
+      "replacement_notes": "Update Gemini cache usage scenario tests to ReadConvertedStreaming, ReadConvertedBuffered, and ReadNative*."
     },
     {
       "file": "internal/upstream/gemini/exchange_messages.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "NativeConvertClaudeMessagesToGeminiGenerateContent",
         "NativeGeminiOptions"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy PrepareMessagesRequest; replaced by googleforward/gemini_converted.go."
+      "target_packages": [
+        "internal/upstream/gemini"
+      ],
+      "replacement_notes": "Retain shared ExchangeOptions, ExchangeResult, and ExchangeNotice used by exchange_converted.go, exchange_native.go, execute.go, and gemini_exchange.go; delete legacy ExchangeMessages."
     },
     {
       "file": "internal/upstream/gemini/execute.go",
@@ -1267,7 +1298,7 @@
     {
       "file": "internal/upstream/gemini/response_openai.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "AnthropicEventToResponsesEvents",
@@ -1287,8 +1318,10 @@
         "RestoreResponsesClientToolPayload",
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy ReadOpenAIStreaming and ReadOpenAIBuffered; replaced by ReadConvertedStream and ReadConvertedBuffered in response_converted.go."
+      "target_packages": [
+        "internal/upstream/gemini"
+      ],
+      "replacement_notes": "Retain OpenAICompatProtocol, OpenAICompatResponses, and OpenAICompatChatCompletions constants; delete legacy OpenAI compatibility response and stream handlers superseded by ReadConvertedStreaming and ReadConvertedBuffered in response_converted.go."
     },
     {
       "file": "internal/upstream/grok/request_patch.go",
@@ -1347,7 +1380,7 @@
     {
       "file": "internal/upstream/openai/response_chat.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "BufferedResponseAccumulator",
@@ -1358,8 +1391,10 @@
         "ResponsesToChatCompletions",
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy ReadChatStreaming and ReadChatBuffered; replaced by response_converted.go."
+      "target_packages": [
+        "internal/upstream/openai"
+      ],
+      "replacement_notes": "Retain CompatResponseResult, ChatFailure, and NewCompatStreamHeaderWriter used by response_converted.go and response_raw_chat.go; delete legacy ChatResponseOptions, ReadChatBuffered, and ReadChatStreaming."
     },
     {
       "file": "internal/upstream/openai/response_messages.go",
@@ -1374,7 +1409,7 @@
         "ResponsesToAnthropic"
       ],
       "target_packages": [],
-      "replacement_notes": "Delete legacy ReadMessagesStreaming and ReadMessagesBuffered; replaced by response_converted.go."
+      "replacement_notes": "Delete legacy MessagesResponseOptions, ReadMessagesStreaming, and ReadMessagesBuffered; replaced by response_converted.go."
     },
     {
       "file": "internal/upstream/openai/response_nonstream.go",
@@ -1408,7 +1443,7 @@
     {
       "file": "internal/upstream/openai/response_raw_chat.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "ChatCompletionsChunkToAnthropicEvents",
@@ -1424,8 +1459,11 @@
         "ResponsesEventToSSE",
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy ReadRawChatStreaming and ReadRawChatBuffered; replaced by response_raw_chat_converted.go."
+      "target_packages": [
+        "internal/protocol/convert",
+        "internal/upstream/openai"
+      ],
+      "replacement_notes": "Retain IR ConvertedRawChatOptions, ReadRawChatConvertedBuffered, and ReadRawChatConvertedStreaming plus native RawResponseOptions (dropping Runtime), ReadRawChatStreaming, and ReadRawChatBuffered; delete legacy ReadCCAsResponsesBuffered, ReadCCAsResponsesStreaming, ReadCCAsMessagesBuffered, and ReadCCAsMessagesStreaming."
     },
     {
       "file": "internal/upstream/openai/response_stream.go",
@@ -1453,18 +1491,20 @@
       "target_packages": [
         "internal/upstream/openai"
       ],
-      "replacement_notes": "Update usage accounting scenario tests to ReadConvertedStreaming/Buffered and ReadConvertedRawChat*."
+      "replacement_notes": "Update usage accounting scenario tests to ReadConvertedStreaming, ReadConvertedBuffered, ReadRawChatConvertedStreaming, and ReadRawChatConvertedBuffered."
     },
     {
       "file": "internal/upstream/qoder/output_observation.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "CompatOutputMeaning"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy qoderCompatOutputMeaning wrapper once Qoder execute.go uses ReadConvertedStream and ReadConvertedBuffered exclusively."
+      "target_packages": [
+        "internal/upstream/qoder"
+      ],
+      "replacement_notes": "Retain executionOutput used by execute.go and remove legacy qoderOutputMeaning (bridge.CompatOutputMeaning) once execute.go dispatches solely through ReadConvertedStreaming and ReadConvertedBuffered in response_converted.go."
     },
     {
       "file": "internal/upstream/qoder/payload.go",
@@ -1478,20 +1518,22 @@
       "target_packages": [
         "internal/upstream/qoder"
       ],
-      "replacement_notes": "Retain non-bridge Qoder PayloadRequest helpers if still referenced or delete legacy ParseQoder*Payload parsers replaced by codec/qoderchat."
+      "replacement_notes": "Retain non-bridge Qoder PayloadRequest helpers still referenced by execute.go and delete legacy ParseQoder*Payload parsers replaced by payload_converted.go."
     },
     {
       "file": "internal/upstream/qoder/stream_conversion.go",
       "is_test": false,
-      "category": "category_d_deleted_or_test_migrated",
+      "category": "category_a_switch_gated_cutover",
       "stage8_step": "6.9 Step 2",
       "symbols": [
         "AnthropicToResponsesResponse",
         "ResponsesEventToSSE",
         "Runtime"
       ],
-      "target_packages": [],
-      "replacement_notes": "Delete legacy WriteQoder*StreamResponse and buffered builders; replaced by response_converted.go."
+      "target_packages": [
+        "internal/upstream/qoder"
+      ],
+      "replacement_notes": "Retain shared QoderMessage, QoderToolNameMapper, StreamQoderEvents, MergeQoderUsageEvent, CloseQoderResponse, FirstNonEmptyQoder, QoderResponsesID, QoderAnySlice, QoderDefaultMaxTokens, QoderConversationTTL, GjsonBool, GjsonString, and defaultMaxLineSize; delete legacy WriteQoder*StreamResponse and BuildQoder* conversion writers."
     },
     {
       "file": "internal/upstream/sse_heartbeat_test.go",
@@ -1504,7 +1546,7 @@
       "target_packages": [
         "internal/upstream"
       ],
-      "replacement_notes": "Remove retired client_tools_stream subtest while keeping SSE heartbeat wrapper tests."
+      "replacement_notes": "Remove retired client_tools_stream.go subtest while keeping SSE heartbeat wrapper tests."
     }
   ],
   "indirect_callers": [
@@ -1521,6 +1563,34 @@
       "ready_package": "internal/upstream/antigravity",
       "ready_symbol": "BuildClaudeTestRequestIR",
       "destination_behavior": "Antigravity connectivity probe calls antigravity.BuildClaudeTestRequest, which switches to BuildClaudeTestRequestIR in Step 1."
+    },
+    {
+      "file": "internal/gateway/provider/googleforward/antigravity_messages.go",
+      "stage8_step": "6.9 Step 2",
+      "ready_package": "internal/gateway/provider/googleforward",
+      "ready_symbol": "Antigravity",
+      "destination_behavior": "Delete legacy ForwardMessages (which calls antigravity.TransformClaudeToGeminiWithOptions) in antigravity_messages.go once Antigravity.ForwardConverted in antigravity_converted.go is the sole path."
+    },
+    {
+      "file": "internal/gateway/provider/googleforward/antigravity_options.go",
+      "stage8_step": "6.9 Step 2",
+      "ready_package": "internal/gateway/provider/googleforward",
+      "ready_symbol": "Antigravity",
+      "destination_behavior": "Delete legacy getClaudeTransformOptions (returning antigravity.TransformOptions) from antigravity_options.go while retaining error body and project ID helpers."
+    },
+    {
+      "file": "internal/gateway/provider/openaiforward/messages_ports.go",
+      "stage8_step": "6.9 Step 2",
+      "ready_package": "internal/gateway/provider/openaiforward",
+      "ready_symbol": "ConvertedResponsesPorts",
+      "destination_behavior": "Remove legacy MessagesOptions (openai.MessagesResponseOptions) and AnthropicToResponses methods from MessagesPorts once RunConvertedResponses is sole Messages-to-Responses path."
+    },
+    {
+      "file": "internal/gateway/provider/thinking_request.go",
+      "stage8_step": "6.9 Step 4",
+      "ready_package": "internal/protocol/bridge",
+      "ready_symbol": "DummyThoughtSignature",
+      "destination_behavior": "Repoint antigravity.DummyThoughtSignature in thinkingRequestOptions (thinking_request.go) to internal/protocol/gemini.DummyThoughtSignature before deleting request_transformer.go."
     },
     {
       "file": "internal/gateway/httpapi/openai_forward_http_adapter.go",
@@ -1555,7 +1625,7 @@
       "stage8_step": "6.9 Step 1",
       "ready_package": "internal/gateway/provider",
       "ready_symbol": "NormalizeOpenAIResponsesLegacyIngressIR",
-      "destination_behavior": "NormalizeOpenAIResponsesWebsocketIngress delegates to NormalizeOpenAIResponsesLegacyIngress, which switches to NormalizeOpenAIResponsesLegacyIngressIR in Step 1."
+      "destination_behavior": "NormalizeOpenAIResponsesCompatibilityBodyWithOptions delegates to NormalizeOpenAIResponsesLegacyIngress, which switches to NormalizeOpenAIResponsesLegacyIngressIR in Step 1."
     },
     {
       "file": "internal/gateway/httpapi/openai_count_tokens.go",
@@ -1663,7 +1733,7 @@
         "internal/gateway/provider/googleforward/antigravity_converted.go",
         "internal/gateway/provider/model_attributes.go"
       ],
-      "migration_notes": "Move skip_thought_signature_validator constant to internal/protocol/gemini for both native Gemini/Antigravity attempts and ConversionDialect."
+      "migration_notes": "Move skip_thought_signature_validator constant to internal/protocol/gemini for native Gemini/Antigravity attempts, ConversionDialect, and thinking_request.go."
     },
     {
       "symbol": "NativeExtractGeminiUsage",
@@ -1672,6 +1742,7 @@
       "retained_consumers": [
         "internal/upstream/antigravity/execute.go",
         "internal/upstream/antigravity/response_converted.go",
+        "internal/upstream/antigravity/response_stream.go",
         "internal/upstream/gemini/response.go"
       ],
       "migration_notes": "Move Gemini usageMetadata extractor (with NativeAsInt) to internal/protocol/gemini."
@@ -1683,9 +1754,10 @@
       "retained_consumers": [
         "internal/upstream/antigravity/execute.go",
         "internal/upstream/antigravity/response_converted.go",
+        "internal/upstream/antigravity/response_stream.go",
         "internal/upstream/gemini/response.go"
       ],
-      "migration_notes": "Move disjoint prompt/cached/thought/output usage projection helper to internal/protocol/gemini."
+      "migration_notes": "Move disjoint prompt/cached/thought/output usage projection helper to internal/protocol/gemini and add internal/protocol to leafDependencies[\"internal/protocol/gemini\"].Production in catalog.go."
     },
     {
       "symbol": "NativeGeminiUsage",
@@ -1745,5 +1817,9 @@
   "architecture_catalogs": [
     "tools/architecture/catalog.go",
     "tools/architecture/policy_test.go"
+  ],
+  "stage8_architecture_notes": [
+    "Stage 8 Step 4: add \"internal/protocol\" to leafDependencies[\"internal/protocol/gemini\"].Production in tools/architecture/catalog.go when migrating NativeUsageProjection (which returns *protocol.TokenUsage).",
+    "Stage 8 Step 6 & Step 7: remove googleforward/gemini_openai_external_test.go from filePermissions in tools/architecture/catalog.go when deleting googleforward/gemini_openai.go and its external test."
   ]
 }

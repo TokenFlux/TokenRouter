@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -34,20 +35,21 @@ import (
 
 // stage7_verification_scenario_test.go locks Stage 7 pre-cutover verification
 // across http_routes.go, gateway_openai_text_execution.go,
-// gateway_messages_execution.go, gateway_google.go, gateway_grok_execution.go,
-// gateway_openai_ws_http.go, qoder_runtime.go, gateway_count_tokens.go,
-// gateway_openai_tokens.go, provider_antigravity.go, and provider_qoder.go.
-// Single-release cutover in Stage 8 deletes internal/protocol/bridge without a
-// runtime fallback flag, so every direct and indirect bridge dependency and
-// every conversion route must be verified in code before cutover begins.
+// gateway_response_output.go, gateway_messages_execution.go, gateway_google.go,
+// gateway_grok_execution.go, gateway_openai_ws_http.go, qoder_runtime.go,
+// gateway_count_tokens.go, gateway_openai_tokens.go,
+// provider_antigravity_probe.go, and provider_qoder.go. Single-release cutover
+// in Stage 8 deletes internal/protocol/bridge without a runtime fallback flag,
+// so every direct and indirect bridge dependency and every conversion route
+// must be verified in code before cutover begins.
 //
 // AST-driven source audits scan backend/internal to confirm that every
-// internal/protocol/bridge importer, indirect caller, and retained native
-// helper symbol has an existing or mapped Stage 8 destination in
-// stage7_bridge_importers.json. Route matrix verification executes every
-// [route_table] and [off_table] line from testdata/golden/routes.txt with
-// UseIRConversion enabled and binds all 77 lines to AST-verified T3, T5, and T6
-// test entry points inside stage7_routes_coverage.json.
+// internal/protocol/bridge importer, indirect caller, whole-file deletion
+// candidate, and retained native helper symbol has an existing or mapped Stage 8
+// destination in stage7_bridge_importers.json. Route matrix verification
+// executes every [route_table] and [off_table] line from
+// testdata/golden/routes.txt with UseIRConversion enabled and binds all 77 lines
+// to exact T3, T5, and T6 test entry points inside stage7_routes_coverage.json.
 
 const (
 	// Import path and Stage 7 golden filenames anchor programmatic bridge and
@@ -58,10 +60,10 @@ const (
 
 	// Stage 8 file disposition categories classify each bridge importer by its
 	// Section 6.9 cutover action.
-	stage8CategorySwitchGated       = "category_a_switch_gated_cutover"       // wired behind UseIRConversion; Stage 8 removes switch and legacy branch
+	stage8CategorySwitchGated       = "category_a_switch_gated_cutover"       // retained file dropping legacy bridge branches or switches in Stage 8
 	stage8CategorySwitchlessReady   = "category_b_switchless_counterpart_set" // switchless helper with *IR counterpart ready for Stage 8 Step 1 cutover
 	stage8CategoryNativeMigration   = "category_c_native_symbol_migration"    // retained native/shared file whose bridge symbols move to protocol/*
-	stage8CategoryDeletedOrMigrated = "category_d_deleted_or_test_migrated"   // legacy conversion file deleted or test updated/removed in Stage 8
+	stage8CategoryDeletedOrMigrated = "category_d_deleted_or_test_migrated"   // whole-file deleted legacy production file or updated/removed test file
 
 	// Stage 7 T6 coverage status values distinguish real CLI subprocess coverage
 	// from documented non-CLI exemptions in stage7_routes_coverage.json.
@@ -69,16 +71,21 @@ const (
 	stage7T6Exempt  = "exempt"  // exempted by Section 6.8 Step 2 or non-CLI wire mechanism
 )
 
+// goFilenameTokenPattern matches standalone *.go filenames inside audit notes
+// and scenario overview comments so tests verify every cited file exists.
+var goFilenameTokenPattern = regexp.MustCompile(`\b[a-z0-9_]+\.go\b`)
+
 // stage7BridgeImporterEntry records one Go file importing internal/protocol/bridge
 // together with its referenced bridge symbols and verified Stage 8 destination.
 type stage7BridgeImporterEntry struct {
-	File             string   `json:"file"`              // slash-normalized path relative to backend/
-	IsTest           bool     `json:"is_test"`           // whether File is a *_test.go file
-	Category         string   `json:"category"`          // Stage 8 disposition category (a, b, c, or d)
-	Stage8Step       string   `json:"stage8_step"`       // Section 6.9 step executing the cutover or removal
-	Symbols          []string `json:"symbols"`           // sorted bridge.<Ident> selectors referenced in File
-	TargetPackages   []string `json:"target_packages"`   // replacement packages used in Stage 8 (empty when deleted)
-	ReplacementNotes string   `json:"replacement_notes"` // concrete Stage 8 cutover or symbol retention note
+	File                 string            `json:"file"`                            // slash-normalized path relative to backend/
+	IsTest               bool              `json:"is_test"`                         // whether File is a *_test.go file
+	Category             string            `json:"category"`                        // Stage 8 disposition category (a, b, c, or d)
+	Stage8Step           string            `json:"stage8_step"`                     // Section 6.9 step executing the cutover or removal
+	Symbols              []string          `json:"symbols"`                         // sorted bridge.<Ident> selectors referenced in File
+	TargetPackages       []string          `json:"target_packages"`                 // replacement packages used in Stage 8 (empty when deleted)
+	MovedRetainedSymbols map[string]string `json:"moved_retained_symbols,omitzero"` // symbol-to-file relocations executed before deleting File
+	ReplacementNotes     string            `json:"replacement_notes"`               // concrete Stage 8 cutover or symbol retention note
 }
 
 // stage7IndirectCallerEntry records a non-bridge-importing caller whose upstream
@@ -87,7 +94,7 @@ type stage7IndirectCallerEntry struct {
 	File                string `json:"file"`                 // slash-normalized path relative to backend/
 	Stage8Step          string `json:"stage8_step"`          // Section 6.9 step switching this caller
 	ReadyPackage        string `json:"ready_package"`        // package holding the ready Stage 8 replacement symbol
-	ReadySymbol         string `json:"ready_symbol"`         // AST-verified replacement function or method name
+	ReadySymbol         string `json:"ready_symbol"`         // AST-verified replacement symbol name
 	DestinationBehavior string `json:"destination_behavior"` // Stage 8 call-site transition summary
 }
 
@@ -104,13 +111,14 @@ type stage7NativeSymbolMigration struct {
 // stage7BridgeAuditReport is the deterministic JSON manifest written to
 // testdata/golden/stage7_bridge_importers.json.
 type stage7BridgeAuditReport struct {
-	TotalImporters       int                           `json:"total_importers"`       // total .go files outside bridge importing internal/protocol/bridge
-	ProductionImporters  int                           `json:"production_importers"`  // count of non-test importer files
-	TestImporters        int                           `json:"test_importers"`        // count of *_test.go importer files
-	Importers            []stage7BridgeImporterEntry   `json:"importers"`             // sorted per-file importer audit entries
-	IndirectCallers      []stage7IndirectCallerEntry   `json:"indirect_callers"`      // verified indirect callers from Sections 6.9 and 10.4
-	NativeSymbolMoves    []stage7NativeSymbolMigration `json:"native_symbol_moves"`   // complete Stage 8 Step 4 native symbol migration map
-	ArchitectureCatalogs []string                      `json:"architecture_catalogs"` // tools/architecture files dropping bridge allowlists in Step 7
+	TotalImporters          int                           `json:"total_importers"`           // total .go files outside bridge importing internal/protocol/bridge
+	ProductionImporters     int                           `json:"production_importers"`      // count of non-test importer files
+	TestImporters           int                           `json:"test_importers"`            // count of *_test.go importer files
+	Importers               []stage7BridgeImporterEntry   `json:"importers"`                 // sorted per-file importer audit entries
+	IndirectCallers         []stage7IndirectCallerEntry   `json:"indirect_callers"`          // verified indirect callers from Sections 6.9 and 10.4
+	NativeSymbolMoves       []stage7NativeSymbolMigration `json:"native_symbol_moves"`       // complete Stage 8 Step 4 native symbol migration map
+	ArchitectureCatalogs    []string                      `json:"architecture_catalogs"`     // tools/architecture files dropping bridge allowlists in Step 7
+	Stage8ArchitectureNotes []string                      `json:"stage8_architecture_notes"` // verified leafDependencies and filePermissions edits needed in Stage 8
 }
 
 // stage7ParsedRouteLine represents one effective non-comment line from
@@ -156,20 +164,25 @@ type stage7PlatformTypePair struct {
 // stage7ImporterMeta holds static Stage 8 disposition metadata for one
 // registered internal/protocol/bridge importer file.
 type stage7ImporterMeta struct {
-	Category         string   // Stage 8 disposition category
-	Stage8Step       string   // Section 6.9 step executing cutover or removal
-	TargetPackages   []string // replacement packages after Stage 8 (nil when deleted)
-	ReplacementNotes string   // concrete Stage 8 action description
+	Category             string            // Stage 8 disposition category
+	Stage8Step           string            // Section 6.9 step executing cutover or removal
+	TargetPackages       []string          // replacement packages after Stage 8 (nil when deleted)
+	MovedRetainedSymbols map[string]string // retained symbols moved to destination files before deletion
+	ReplacementNotes     string            // concrete Stage 8 action description
 }
 
 // TestStage7BridgeImporterInventoryAndDestinations scans every Go file under
 // backend/internal outside internal/protocol/bridge, verifies that every direct
-// importer, indirect caller, and retained native bridge.* symbol has a ready
-// Stage 8 destination, and snapshots testdata/golden/stage7_bridge_importers.json.
-// Any newly added or uncategorized protocol/bridge dependency fails immediately.
+// importer, indirect caller, whole-file deletion candidate, and retained native
+// bridge.* symbol has a ready Stage 8 destination, and snapshots
+// testdata/golden/stage7_bridge_importers.json. Any unregistered importer,
+// unmoved symbol inside a deleted production file, or non-existent *.go filename
+// inside an audit note fails immediately.
 func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 	backendRoot := resolveStage7BackendRoot(t)
 	repoRoot := filepath.Dir(backendRoot)
+
+	verifyStage7ScenarioOverviewFilesExist(t, backendRoot)
 
 	expectedImporters := stage7ExpectedBridgeImporterCatalog()
 	observed := scanBridgeImportersInInternal(t, backendRoot)
@@ -193,6 +206,7 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 	require.Empty(t, staleRegisteredFiles, "registered importer files no longer import internal/protocol/bridge: %v", staleRegisteredFiles)
 
 	bridgeExports := scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "protocol", "bridge"), false)
+	allExistingGoBasenames := collectAllRepoGoBasenames(t, repoRoot)
 
 	files := make([]string, 0, len(observed))
 	for f := range observed {
@@ -221,23 +235,40 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 		require.NotEmpty(t, meta.Category, "missing Stage 8 category for %s", file)
 		require.NotEmpty(t, meta.Stage8Step, "missing Stage 8 step for %s", file)
 		require.NotEmpty(t, meta.ReplacementNotes, "missing Stage 8 replacement notes for %s", file)
+		verifyCitedGoFilenamesExist(t, file, meta.ReplacementNotes, allExistingGoBasenames)
+
 		if meta.Category != stage8CategoryDeletedOrMigrated {
 			require.NotEmpty(t, meta.TargetPackages, "non-deleted importer %s must declare target packages", file)
+			require.Empty(t, meta.MovedRetainedSymbols, "retained importer %s should not declare MovedRetainedSymbols", file)
 			for _, pkgRel := range meta.TargetPackages {
 				require.DirExists(t, filepath.Join(backendRoot, filepath.FromSlash(pkgRel)), "target package %s missing for %s", pkgRel, file)
+			}
+		} else if !isTest {
+			require.Empty(t, meta.TargetPackages, "whole-file deleted production importer %s must have empty TargetPackages", file)
+			for sym, destPath := range meta.MovedRetainedSymbols {
+				require.NotEmpty(t, sym)
+				fullDest := filepath.Join(backendRoot, filepath.FromSlash(destPath))
+				if strings.HasSuffix(destPath, ".go") {
+					require.FileExists(t, fullDest, "MovedRetainedSymbols destination file %s missing for %s.%s", destPath, file, sym)
+				} else {
+					require.DirExists(t, fullDest, "MovedRetainedSymbols destination dir %s missing for %s.%s", destPath, file, sym)
+				}
 			}
 		}
 
 		entries = append(entries, stage7BridgeImporterEntry{
-			File:             file,
-			IsTest:           isTest,
-			Category:         meta.Category,
-			Stage8Step:       meta.Stage8Step,
-			Symbols:          syms,
-			TargetPackages:   meta.TargetPackages,
-			ReplacementNotes: meta.ReplacementNotes,
+			File:                 file,
+			IsTest:               isTest,
+			Category:             meta.Category,
+			Stage8Step:           meta.Stage8Step,
+			Symbols:              syms,
+			TargetPackages:       meta.TargetPackages,
+			MovedRetainedSymbols: meta.MovedRetainedSymbols,
+			ReplacementNotes:     meta.ReplacementNotes,
 		})
 	}
+
+	verifyDeletedProductionFilesHaveNoUnmovedCallers(t, backendRoot, entries)
 
 	indirect := stage7ExpectedIndirectCallers()
 	for _, caller := range indirect {
@@ -245,6 +276,7 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 		require.FileExists(t, fullCallerPath, "indirect caller %s missing", caller.File)
 		_, importsBridge := observed[caller.File]
 		require.False(t, importsBridge, "indirect caller %s unexpectedly imports bridge directly", caller.File)
+		verifyCitedGoFilenamesExist(t, caller.File, caller.DestinationBehavior, allExistingGoBasenames)
 
 		readyDecls := scanPackageTopLevelDecls(t, filepath.Join(backendRoot, filepath.FromSlash(caller.ReadyPackage)), false)
 		require.True(t, readyDecls[caller.ReadySymbol],
@@ -252,8 +284,6 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 			caller.ReadyPackage, caller.ReadySymbol, caller.File)
 	}
 
-	// Verify switchless Category B production importers already have their *IR
-	// counterparts compiled in the same package before Stage 8 Step 1 begins.
 	categoryBReadySymbols := []struct {
 		pkg    string // package directory relative to backend/
 		symbol string // required Stage 8 Step 1 *IR function name
@@ -274,6 +304,7 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 	for _, m := range nativeMoves {
 		require.True(t, bridgeExports[m.Symbol], "native migration symbol bridge.%s does not exist", m.Symbol)
 		require.DirExists(t, filepath.Join(backendRoot, filepath.FromSlash(m.TargetPackage)), "target package %s missing", m.TargetPackage)
+		verifyCitedGoFilenamesExist(t, "native_symbol:"+m.Symbol, m.MigrationNotes, allExistingGoBasenames)
 		for _, consumer := range m.RetainedConsumers {
 			syms, ok := observed[consumer]
 			require.True(t, ok, "retained consumer %s for bridge.%s is not a bridge importer", consumer, m.Symbol)
@@ -282,9 +313,6 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 		moveBySymbol[m.Symbol] = m
 	}
 
-	// Every symbol referenced by a pure Category C retained-native file must be
-	// registered in nativeMoves (unless it belongs to a legacy conversion branch
-	// inside a mixed file that is deleted in Stage 8 Step 2).
 	legacyBranchSymbolsInMixedFiles := map[string][]string{
 		"internal/gateway/httpapi/response_tool_restoration.go":      {"ResponsesClientToolMapping", "RestoreResponsesClientToolPayload"},
 		"internal/gateway/provider/googleforward/gemini_attempts.go": {"GeminiThinkingConfig", "NativeConvertClaudeMessagesToGeminiGenerateContent", "NativeGeminiOptions"},
@@ -321,14 +349,26 @@ func TestStage7BridgeImporterInventoryAndDestinations(t *testing.T) {
 		require.Contains(t, string(raw), "internal/protocol/bridge", "%s expected to hold temporary bridge allowlist until Stage 8 Step 7", rel)
 	}
 
+	catalogBytes, err := os.ReadFile(filepath.Join(repoRoot, "tools", "architecture", "catalog.go"))
+	require.NoError(t, err)
+	catalogText := string(catalogBytes)
+	require.Contains(t, catalogText, `"internal/protocol/gemini":               {Production: "internal/protocol/gemini", Tests: ""}`)
+	require.Contains(t, catalogText, "gemini_openai_external_test.go")
+
+	archNotes := []string{
+		`Stage 8 Step 4: add "internal/protocol" to leafDependencies["internal/protocol/gemini"].Production in tools/architecture/catalog.go when migrating NativeUsageProjection (which returns *protocol.TokenUsage).`,
+		`Stage 8 Step 6 & Step 7: remove googleforward/gemini_openai_external_test.go from filePermissions in tools/architecture/catalog.go when deleting googleforward/gemini_openai.go and its external test.`,
+	}
+
 	report := stage7BridgeAuditReport{
-		TotalImporters:       len(entries),
-		ProductionImporters:  prodCount,
-		TestImporters:        testCount,
-		Importers:            entries,
-		IndirectCallers:      indirect,
-		NativeSymbolMoves:    nativeMoves,
-		ArchitectureCatalogs: archCatalogFiles,
+		TotalImporters:          len(entries),
+		ProductionImporters:     prodCount,
+		TestImporters:           testCount,
+		Importers:               entries,
+		IndirectCallers:         indirect,
+		NativeSymbolMoves:       nativeMoves,
+		ArchitectureCatalogs:    archCatalogFiles,
+		Stage8ArchitectureNotes: archNotes,
 	}
 	testkit.GoldenJSON(t, stage7BridgeImportersOut, report)
 }
@@ -365,15 +405,18 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 }
 
 // TestStage7RoutesLineByLineCoverage parses every effective line of
-// testdata/golden/routes.txt, verifies that all 77 lines map to AST-verified T3
-// law tests, T5 gateway scenario tests, and T6 scripted clientlab tests (or
-// documented Antigravity, Qoder, and non-CLI off-table exemptions), and writes
+// testdata/golden/routes.txt and binds all 77 lines to AST-verified T3 law
+// tests, T5 gateway scenario tests, and T6 scripted clientlab tests. Each
+// route-table line's T5 and T6 test lists derive directly from the exact route
+// constructors of those suites, and the verified manifest must match
 // testdata/golden/stage7_routes_coverage.json.
 func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 	backendRoot := resolveStage7BackendRoot(t)
 	rawBytes, err := os.ReadFile(filepath.Join(backendRoot, "internal", "app", "testdata", "golden", "routes.txt"))
 	require.NoError(t, err)
 
+	routeRows, _, err := parseConversionRoutesGolden(string(rawBytes))
+	require.NoError(t, err)
 	parsedLines := parseStage7RoutesWithLineNumbers(t, string(rawBytes))
 	require.Len(t, parsedLines, 77)
 
@@ -396,7 +439,8 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 		}
 	}
 
-	t6ScriptedKeys := collectAllScriptedClientLabRouteKeys()
+	t5RouteIndex := buildStage7T5RouteIndex(routeRows)
+	t6RouteIndex := buildStage7ScriptedT6RouteIndex()
 
 	var (
 		entries        = make([]stage7RouteCoverageEntry, 0, len(parsedLines))
@@ -406,7 +450,7 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 		t6ExemptCount  int
 	)
 	for _, pl := range parsedLines {
-		cov := buildStage7CoverageForLine(t, pl, t6ScriptedKeys)
+		cov := buildStage7CoverageForLine(t, pl, t5RouteIndex, t6RouteIndex)
 		assertTestRefsExist(pl.LineNumber, "T3", cov.T3Tests)
 		assertTestRefsExist(pl.LineNumber, "T5", cov.T5Tests)
 		switch cov.T6Status {
@@ -424,6 +468,16 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 
 		if pl.Section == routesSectionRouteTable {
 			routeLineCount++
+			routeKey := formatStage7RouteKey(
+				protocol.ProtocolID(pl.Columns[0]),
+				pl.Columns[1],
+				pl.Columns[2],
+				protocol.ProtocolID(pl.Columns[3]),
+			)
+			require.Equal(t, t5RouteIndex[routeKey], cov.T5Tests, "T5 index mismatch on line %d (%s)", pl.LineNumber, routeKey)
+			if cov.T6Status == stage7T6Covered {
+				require.Equal(t, t6RouteIndex[routeKey], cov.T6Tests, "T6 index mismatch on line %d (%s)", pl.LineNumber, routeKey)
+			}
 		} else {
 			offLineCount++
 		}
@@ -458,9 +512,308 @@ func resolveStage7BackendRoot(tb testing.TB) string {
 	return root
 }
 
-// scanBridgeImportersInInternal walks backend/internal (excluding
-// internal/protocol/bridge itself) and returns a map from slash-normalized file
-// path to the sorted slice of bridge.<Ident> symbols referenced in that file.
+// verifyStage7ScenarioOverviewFilesExist parses this scenario test file's own
+// overview comment and verifies that every covered *.go source file named in
+// the first paragraph exists inside backend/internal/app. Missing or misspelled
+// filenames fail tb immediately to enforce Section 10.2's scenario header rule.
+func verifyStage7ScenarioOverviewFilesExist(tb testing.TB, backendRoot string) {
+	tb.Helper()
+	_, selfPath, _, ok := runtime.Caller(0)
+	require.True(tb, ok)
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, selfPath, nil, parser.ParseComments)
+	require.NoError(tb, err)
+
+	selfBase := filepath.Base(selfPath)
+	appDir := filepath.Join(backendRoot, "internal", "app")
+	checked := 0
+	for _, cg := range f.Comments {
+		txt := cg.Text()
+		if !strings.HasPrefix(txt, selfBase+" ") {
+			continue
+		}
+		firstPara, _, _ := strings.Cut(txt, "\n\n")
+		for _, match := range goFilenameTokenPattern.FindAllString(firstPara, -1) {
+			if match == selfBase {
+				continue
+			}
+			checked++
+			require.FileExists(tb, filepath.Join(appDir, match), "scenario overview references non-existent app file %s", match)
+		}
+		break
+	}
+	require.GreaterOrEqual(tb, checked, 10, "expected scenario overview to cite covered internal/app source files")
+}
+
+// collectAllRepoGoBasenames walks backend/ and tools/ to collect the set of all
+// existing *.go base filenames in the repository. Audit note validators use the
+// resulting set to reject typos or non-existent replacement filenames.
+func collectAllRepoGoBasenames(tb testing.TB, repoRoot string) map[string]bool {
+	tb.Helper()
+	names := make(map[string]bool)
+	for _, sub := range []string{"backend/internal", "tools"} {
+		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(sub)), func(_ string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !d.IsDir() && strings.HasSuffix(d.Name(), ".go") {
+				names[d.Name()] = true
+			}
+			return nil
+		})
+		require.NoError(tb, err)
+	}
+	return names
+}
+
+// verifyCitedGoFilenamesExist checks every *.go token inside note against
+// existingBasenames and fails tb when any cited filename does not exist in the
+// repository. Notes without *.go tokens return without error.
+func verifyCitedGoFilenamesExist(tb testing.TB, owner, note string, existingBasenames map[string]bool) {
+	tb.Helper()
+	for _, tokenName := range goFilenameTokenPattern.FindAllString(note, -1) {
+		require.True(tb, existingBasenames[tokenName], "%s cites non-existent Go file %q in note: %s", owner, tokenName, note)
+	}
+}
+
+// verifyDeletedProductionFilesHaveNoUnmovedCallers parses every non-test Go file
+// under backend/internal and checks references into whole-file-deleted
+// (Category D) production files. Any package-level function, type, constant, or
+// variable referenced outside MovedRetainedSymbols and scheduled Stage 8 cleanup
+// callers fails tb immediately.
+func verifyDeletedProductionFilesHaveNoUnmovedCallers(
+	tb testing.TB,
+	backendRoot string,
+	entries []stage7BridgeImporterEntry,
+) {
+	tb.Helper()
+	deletedProd := make(map[string]stage7BridgeImporterEntry)
+	for _, e := range entries {
+		if !e.IsTest && e.Category == stage8CategoryDeletedOrMigrated {
+			deletedProd[e.File] = e
+		}
+	}
+	require.NotEmpty(tb, deletedProd)
+
+	// Stage 8 Steps 1-3 also clean up legacy branches inside these non-deleted
+	// files simultaneously with deleting their target Category D files.
+	scheduledSameStepCleanupCallers := map[string][]string{
+		"internal/gateway/forward/conversion_output.go": {
+			"internal/gateway/forward/conversion.go",
+			"internal/gateway/provider/openaiforward/anthropic_output.go",
+		},
+		"internal/gateway/httpapi/openai_chat_response_output.go":       {"internal/gateway/httpapi/chat_response_reader.go", "internal/gateway/httpapi/openai_chat_execution_ports.go"},
+		"internal/gateway/httpapi/openai_messages_response_output.go":   {"internal/gateway/httpapi/messages_response_reader.go", "internal/gateway/httpapi/openai_messages_execution_ports.go"},
+		"internal/gateway/provider/googleforward/antigravity_openai.go": {"internal/gateway/httpapi/google_antigravity_attempts.go"},
+		"internal/gateway/provider/googleforward/gemini_openai.go":      {"internal/gateway/httpapi/google_gemini_attempts.go"},
+		"internal/gateway/provider/messageforward/conversion.go":        {"internal/gateway/provider/messageforward/runtime.go"},
+		"internal/gateway/session/reasoning_history.go": {
+			"internal/app/gateway_openai_text_execution.go",
+			"internal/app/gateway_response_output.go",
+			"internal/app/gateway_execution_wire.go",
+			"internal/app/wire_gen.go",
+			"internal/gateway/httpapi/openai_chat_execution_ports.go",
+			"internal/gateway/httpapi/openai_raw_fallback_ports.go",
+			"internal/gateway/httpapi/openai_raw_response_output.go",
+			"internal/gateway/httpapi/openai_response_output.go",
+		},
+		"internal/upstream/antigravity/request_transformer.go": {
+			"internal/gateway/provider/googleforward/antigravity_messages.go",
+			"internal/gateway/provider/googleforward/antigravity_options.go",
+			"internal/upstream/antigravity/probe.go",
+			"internal/upstream/antigravity/recovery_claude.go",
+		},
+		"internal/upstream/antigravity/response_compat_nonstream.go": {"internal/upstream/antigravity/execute.go"},
+		"internal/upstream/antigravity/response_compat_stream.go":    {"internal/upstream/antigravity/execute.go"},
+		"internal/upstream/antigravity/response_transformer.go":      {"internal/upstream/antigravity/response_stream.go"},
+		"internal/upstream/antigravity/stream_transformer.go":        {"internal/upstream/antigravity/response_stream.go"},
+		"internal/upstream/client_tools_stream.go": {
+			"internal/gateway/httpapi/openai_forward_http_adapter.go",
+			"internal/gateway/httpapi/openai_passthrough_execution_ports.go",
+			"internal/gateway/ws/httpapi/openai_ws_http_bridge.go",
+			"internal/upstream/grok/responses_execute.go",
+		},
+		"internal/upstream/openai/response_messages.go": {
+			"internal/gateway/httpapi/messages_response_reader.go",
+			"internal/gateway/httpapi/openai_messages_execution_ports.go",
+			"internal/gateway/provider/openaiforward/messages.go",
+			"internal/gateway/provider/openaiforward/messages_ports.go",
+		},
+	}
+
+	fset := token.NewFileSet()
+	// deletedPkgDecls maps pkgRelDir -> symbolName -> sourceFileRel.
+	deletedPkgDecls := make(map[string]map[string]string)
+	for relFile := range deletedProd {
+		fullPath := filepath.Join(backendRoot, filepath.FromSlash(relFile))
+		f, err := parser.ParseFile(fset, fullPath, nil, 0)
+		require.NoError(tb, err)
+		pkgDir := filepath.ToSlash(filepath.Dir(relFile))
+		if deletedPkgDecls[pkgDir] == nil {
+			deletedPkgDecls[pkgDir] = make(map[string]string)
+		}
+		for _, d := range f.Decls {
+			switch node := d.(type) {
+			case *ast.FuncDecl:
+				if node.Recv == nil {
+					deletedPkgDecls[pkgDir][node.Name.Name] = relFile
+				}
+			case *ast.GenDecl:
+				for _, sp := range node.Specs {
+					switch spec := sp.(type) {
+					case *ast.TypeSpec:
+						deletedPkgDecls[pkgDir][spec.Name.Name] = relFile
+					case *ast.ValueSpec:
+						for _, n := range spec.Names {
+							deletedPkgDecls[pkgDir][n.Name] = relFile
+						}
+					}
+				}
+			}
+		}
+	}
+
+	const modulePrefix = "github.com/TokenFlux/TokenRouter/"
+	internalRoot := filepath.Join(backendRoot, "internal")
+	bridgeDir := filepath.Join(internalRoot, "protocol", "bridge")
+
+	err := filepath.WalkDir(internalRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if path == bridgeDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		relFileBytes, relErr := filepath.Rel(backendRoot, path)
+		require.NoError(tb, relErr)
+		relFile := filepath.ToSlash(relFileBytes)
+		if _, isDeleted := deletedProd[relFile]; isDeleted {
+			return nil
+		}
+
+		f, parseErr := parser.ParseFile(fset, path, nil, 0)
+		require.NoError(tb, parseErr)
+		callerPkgDir := filepath.ToSlash(filepath.Dir(relFile))
+
+		// Same-package check for unqualified references into deleted sibling files.
+		if sibDecls, hasDeletedSibs := deletedPkgDecls[callerPkgDir]; hasDeletedSibs {
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.Field:
+					// Inspect only the field/parameter type expression rather than declared
+					// field or parameter identifiers that may share a name with a deleted type.
+					ast.Inspect(node.Type, func(inner ast.Node) bool {
+						id, ok := inner.(*ast.Ident)
+						if ok {
+							checkDeletedSymbolRef(tb, relFile, id.Name, sibDecls, deletedProd, scheduledSameStepCleanupCallers)
+						}
+						return true
+					})
+					return false
+				case *ast.SelectorExpr:
+					// Inspect receiver X, but skip field/method name Sel so struct field
+					// names coinciding with type names do not false-positive.
+					ast.Inspect(node.X, func(inner ast.Node) bool {
+						id, ok := inner.(*ast.Ident)
+						if ok {
+							checkDeletedSymbolRef(tb, relFile, id.Name, sibDecls, deletedProd, scheduledSameStepCleanupCallers)
+						}
+						return true
+					})
+					return false
+				case *ast.KeyValueExpr:
+					if _, isIdentKey := node.Key.(*ast.Ident); isIdentKey {
+						ast.Inspect(node.Value, func(inner ast.Node) bool {
+							id, ok := inner.(*ast.Ident)
+							if ok {
+								checkDeletedSymbolRef(tb, relFile, id.Name, sibDecls, deletedProd, scheduledSameStepCleanupCallers)
+							}
+							return true
+						})
+						return false
+					}
+				case *ast.Ident:
+					checkDeletedSymbolRef(tb, relFile, node.Name, sibDecls, deletedProd, scheduledSameStepCleanupCallers)
+				}
+				return true
+			})
+		}
+
+		// Cross-package check for <alias>.<ExportedSym> references into deleted files.
+		importedDeletedPkgs := make(map[string]string)
+		for _, imp := range f.Imports {
+			impPath := strings.Trim(imp.Path.Value, `"`)
+			if !strings.HasPrefix(impPath, modulePrefix) {
+				continue
+			}
+			targetPkgDir := strings.TrimPrefix(impPath, modulePrefix)
+			if _, hasDel := deletedPkgDecls[targetPkgDir]; !hasDel {
+				continue
+			}
+			alias := filepath.Base(targetPkgDir)
+			if imp.Name != nil && imp.Name.Name != "" {
+				alias = imp.Name.Name
+			}
+			importedDeletedPkgs[alias] = targetPkgDir
+		}
+		if len(importedDeletedPkgs) > 0 {
+			ast.Inspect(f, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				pkgIdent, ok := sel.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if targetPkgDir, matched := importedDeletedPkgs[pkgIdent.Name]; matched {
+					checkDeletedSymbolRef(tb, relFile, sel.Sel.Name, deletedPkgDecls[targetPkgDir], deletedProd, scheduledSameStepCleanupCallers)
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	require.NoError(tb, err)
+}
+
+// checkDeletedSymbolRef verifies that sym referenced by callerFile is absent
+// from declsToDeletedFile, registered in MovedRetainedSymbols, or called from a
+// scheduled Stage 8 cleanup site. Unregistered references into a deleted
+// production file fail tb immediately with the caller and source file paths.
+func checkDeletedSymbolRef(
+	tb testing.TB,
+	callerFile string,
+	sym string,
+	declsToDeletedFile map[string]string,
+	deletedProd map[string]stage7BridgeImporterEntry,
+	scheduledCallers map[string][]string,
+) {
+	tb.Helper()
+	srcDeletedFile, ok := declsToDeletedFile[sym]
+	if !ok {
+		return
+	}
+	entry := deletedProd[srcDeletedFile]
+	if _, moved := entry.MovedRetainedSymbols[sym]; moved {
+		return
+	}
+	if slices.Contains(scheduledCallers[srcDeletedFile], callerFile) {
+		return
+	}
+	tb.Fatalf("retained production file %s references unmoved symbol %s declared in deleted file %s", callerFile, sym, srcDeletedFile)
+}
+
+// scanBridgeImportersInInternal walks backend/internal outside
+// internal/protocol/bridge and maps each importing file path to its sorted
+// bridge.<Ident> selector list. Parse failures or filesystem errors fail tb
+// immediately instead of returning partial inventories.
 func scanBridgeImportersInInternal(tb testing.TB, backendRoot string) map[string][]string {
 	tb.Helper()
 	fset := token.NewFileSet()
@@ -579,8 +932,8 @@ func scanPackageTopLevelDecls(tb testing.TB, dir string, testsOnly bool) map[str
 
 // runStage7RouteTableGatewayCell executes one streaming generation turn across
 // newProtocolLabRouter with UseIRConversion enabled for a single [route_table]
-// row from testdata/golden/routes.txt, validating both outbound upstream bytes
-// and inbound client SSE grammar plus UsageLog settlement.
+// row from testdata/golden/routes.txt. It asserts HTTP 200 status, zero strict
+// upstream request violations, valid client SSE stream grammar, and one settled UsageLog.
 func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 	t.Helper()
 	clientSpec := stage7ClientSpecForProtocol(row.ClientProtocol)
@@ -691,9 +1044,10 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 }
 
 // runStage7OffTableClientToolLoweringScopes exercises every HTTP and WebSocket
-// scope listed on routes.txt [off_table] lines 75 through 79 by sending a
-// Responses request declaring an apply_patch custom tool and verifying
-// function-only lowering upstream and custom_tool_call restoration downstream.
+// scope listed on routes.txt [off_table] lines 75 through 79 with UseIRConversion
+// enabled. Each scope sends an apply_patch custom tool request and asserts
+// function-only lowering upstream, custom_tool_call restoration downstream, and
+// single UsageLog settlement.
 func runStage7OffTableClientToolLoweringScopes(t *testing.T, offRows []offTableConversionEntry) {
 	t.Helper()
 	respClient := stage7ClientSpecForProtocol(protocol.ProtocolOpenAIResponses)
@@ -790,6 +1144,7 @@ func runStage7OffTableClientToolLoweringScopes(t *testing.T, offRows []offTableC
 // runStage7OffTableCursorInputScopes exercises every platform and provider_type
 // scope listed on routes.txt [off_table] lines 80 through 82 by sending a
 // Cursor input-shaped /v1/chat/completions request with UseIRConversion enabled.
+// Each scope asserts HTTP 200 Chat SSE output, zero target violations, and one UsageLog.
 func runStage7OffTableCursorInputScopes(t *testing.T, offRows []offTableConversionEntry) {
 	t.Helper()
 	cursorReq := []byte(`{
@@ -989,7 +1344,8 @@ func runStage7OffTableCountTokensAndEstimationScopes(t *testing.T, offRows []off
 // runStage7OffTableLegacyResponsesIngressScopes exercises every HTTP and
 // WebSocket scope on routes.txt [off_table] lines 86 and 87 by sending
 // Responses payloads carrying legacy Chat-shaped messages arrays with
-// UseIRConversion enabled.
+// UseIRConversion enabled. Each scope verifies normalized upstream execution,
+// valid Responses client events, and single UsageLog settlement.
 func runStage7OffTableLegacyResponsesIngressScopes(t *testing.T, offRows []offTableConversionEntry) {
 	t.Helper()
 	legacyHTTPBody := []byte(`{
@@ -1097,9 +1453,10 @@ func runStage7OffTableLegacyResponsesIngressScopes(t *testing.T, offRows []offTa
 	}
 }
 
-// expandStage7PlatformTypeScopes parses scope strings such as
-// "openai:oauth;anthropic:oauth,setup-token,apikey" into ordered pairs.
-// Malformed segments without a colon or empty provider_type tokens fail tb immediately.
+// expandStage7PlatformTypeScopes splits semicolon-separated platform groups and
+// comma-separated provider_type lists from testdata/golden/routes.txt into
+// ordered pairs. Segments lacking a colon separator or containing empty
+// platform or provider_type names fail tb immediately.
 func expandStage7PlatformTypeScopes(tb testing.TB, scope string) []stage7PlatformTypePair {
 	tb.Helper()
 	var out []stage7PlatformTypePair
@@ -1119,9 +1476,10 @@ func expandStage7PlatformTypeScopes(tb testing.TB, scope string) []stage7Platfor
 	return out
 }
 
-// stage7ClientSpecForProtocol looks up the canonical labClientSpec matching
-// clientProto in protocolLabClients. Unsupported client protocol identifiers
-// panic immediately so unregistered test client protocols fail fast.
+// stage7ClientSpecForProtocol looks up the canonical labClientSpec descriptor
+// matching clientProto inside protocolLabClients for T5 route execution.
+// Passing an unregistered client protocol identifier panics immediately so
+// unsupported ingress protocols never fall back to silent zero values.
 func stage7ClientSpecForProtocol(clientProto protocol.ProtocolID) labClientSpec {
 	for _, c := range protocolLabClients {
 		if c.protocol == clientProto {
@@ -1285,13 +1643,118 @@ func parseStage7RoutesWithLineNumbers(tb testing.TB, content string) []stage7Par
 	return out
 }
 
+// buildStage7T5RouteIndex builds a deterministic reverse index mapping each
+// four-part [route_table] key to the exact "internal/app:<TestFunc>" T5 suites
+// whose route constructors execute that conversion cell under UseIRConversion.
+// Native passthrough control combinations are omitted from the returned map.
+func buildStage7T5RouteIndex(routeRows []conversionRouteEntry) map[string][]string {
+	index := make(map[string][]string, len(routeRows))
+	bindKey := func(testRef, key string) {
+		if !slices.Contains(index[key], testRef) {
+			index[key] = append(index[key], testRef)
+		}
+	}
+	bindCombo := func(testRef string, combo labRouteCombo) {
+		if combo.client.protocol == combo.provider.upstreamProtocol {
+			return
+		}
+		bindKey(testRef, formatStage7RouteKey(
+			combo.client.protocol,
+			combo.provider.platform,
+			combo.provider.providerType,
+			combo.provider.upstreamProtocol,
+		))
+	}
+
+	for _, row := range routeRows {
+		bindKey("internal/app:TestProtocolLabStage7RouteMatrixComplete", formatStage7RouteKey(
+			row.ClientProtocol,
+			row.Platform,
+			row.ProviderType,
+			row.UpstreamProtocol,
+		))
+	}
+
+	for _, combo := range activeLabRouteCombos() {
+		switch combo.slug {
+		case "messages_via_openai", "chat_via_openai":
+			bindCombo("internal/app:TestProtocolLabIRResponsesUpstreamMatrix", combo)
+		case "messages_via_openai_chat", "responses_via_openai_chat":
+			bindCombo("internal/app:TestProtocolLabIRChatUpstreamMatrix", combo)
+		case "responses_via_anthropic", "chat_via_anthropic",
+			"responses_via_deepseek_anthropic", "chat_via_deepseek_anthropic":
+			bindCombo("internal/app:TestProtocolLabIRMessagesUpstreamMatrix", combo)
+		case "messages_via_gemini", "responses_via_gemini", "chat_via_gemini":
+			bindCombo("internal/app:TestProtocolLabIRGeminiUpstreamMatrix", combo)
+		}
+	}
+	// TestProtocolLabIRMessagesUpstreamMatrix also runs explicit Vertex Claude
+	// (Responses) and AWS Bedrock (Responses and Chat) conversion subtests.
+	bindKey("internal/app:TestProtocolLabIRMessagesUpstreamMatrix", formatStage7RouteKey(
+		protocol.ProtocolOpenAIResponses, capability.PlatformAnthropic, capability.ProviderTypeServiceAccount, protocol.ProtocolAnthropicMessages,
+	))
+	bindKey("internal/app:TestProtocolLabIRMessagesUpstreamMatrix", formatStage7RouteKey(
+		protocol.ProtocolOpenAIResponses, capability.PlatformAnthropic, capability.ProviderTypeBedrock, protocol.ProtocolAnthropicMessages,
+	))
+	bindKey("internal/app:TestProtocolLabIRMessagesUpstreamMatrix", formatStage7RouteKey(
+		protocol.ProtocolOpenAIChatCompletions, capability.PlatformAnthropic, capability.ProviderTypeBedrock, protocol.ProtocolAnthropicMessages,
+	))
+
+	for _, client := range protocolLabClients {
+		if client.protocol != protocol.ProtocolAnthropicMessages && client.protocol != protocol.ProtocolOpenAIChatCompletions {
+			continue
+		}
+		for _, spec := range grokLabProviderSpecs() {
+			bindCombo("internal/app:TestProtocolLabIRGrokChatResponsesMatrix", labRouteCombo{
+				client:   client,
+				provider: spec,
+			})
+		}
+	}
+
+	for _, upProto := range []protocol.ProtocolID{
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolAnthropicMessages,
+	} {
+		for _, client := range protocolLabClients[:3] {
+			if client.protocol == upProto {
+				continue
+			}
+			bindKey("internal/app:TestProtocolLabIRStage2MixedGroupAndOpenCodeMatrix", formatStage7RouteKey(
+				client.protocol, capability.PlatformOpenCode, capability.ProviderTypeAPIKey, upProto,
+			))
+		}
+	}
+
+	vertexSpec := vertexGeminiLabSpec()
+	openCodeGem := openCodeGeminiLabSpec()
+	for _, client := range protocolLabClients[:3] {
+		bindCombo("internal/app:TestProtocolLabIRGeminiUpstreamMatrix", labRouteCombo{client: client, provider: vertexSpec})
+		bindCombo("internal/app:TestProtocolLabIRGeminiUpstreamMatrix", labRouteCombo{client: client, provider: openCodeGem})
+	}
+	bindKey("internal/app:TestProtocolLabIRGeminiUpstreamMatrix", formatStage7RouteKey(
+		protocol.ProtocolOpenAIResponses, capability.PlatformGemini, capability.ProviderTypeOAuth, protocol.ProtocolGeminiGenerateContent,
+	))
+
+	for _, client := range protocolLabClients[:3] {
+		for _, agSpec := range antigravityLabProviderSpecs() {
+			bindCombo("internal/app:TestProtocolLabIRAntigravityUpstreamMatrix", labRouteCombo{client: client, provider: agSpec})
+		}
+		bindCombo("internal/app:TestProtocolLabIRQoderUpstreamMatrix", labRouteCombo{client: client, provider: stage6QoderLabProviderSpec()})
+	}
+
+	return index
+}
+
 // buildStage7CoverageForLine maps one parsed routes.txt line to its T3, T5, and
-// T6 test entry points and validates scripted T6 membership when covered.
-// Unhandled off-table categories or missing T6 route keys fail tb immediately.
+// T6 test entry points using t5RouteIndex and t6RouteIndex. Unhandled off-table
+// categories or missing T5/T6 index entries fail tb immediately.
 func buildStage7CoverageForLine(
 	tb testing.TB,
 	pl stage7ParsedRouteLine,
-	t6ScriptedKeys map[string]bool,
+	t5RouteIndex map[string][]string,
+	t6RouteIndex map[string][]string,
 ) stage7RouteCoverageEntry {
 	tb.Helper()
 	if pl.Section == routesSectionRouteTable {
@@ -1299,6 +1762,7 @@ func buildStage7CoverageForLine(
 		platform := pl.Columns[1]
 		providerType := pl.Columns[2]
 		upstreamProto := protocol.ProtocolID(pl.Columns[3])
+		routeKey := formatStage7RouteKey(clientProto, platform, providerType, upstreamProto)
 
 		t3 := []string{
 			"internal/protocol/convert:TestLawsQ3Q4Q5_CrossProtocolRequestsAndLossGoldens",
@@ -1320,28 +1784,8 @@ func buildStage7CoverageForLine(
 			)
 		}
 
-		t5 := []string{
-			"internal/app:TestProtocolLabStage7RouteMatrixComplete",
-		}
-		switch {
-		case platform == capability.PlatformAntigravity:
-			t5 = append(t5, "internal/app:TestProtocolLabIRAntigravityUpstreamMatrix")
-		case platform == capability.PlatformQoder:
-			t5 = append(t5, "internal/app:TestProtocolLabIRQoderUpstreamMatrix")
-		case platform == capability.PlatformGrok && upstreamProto == protocol.ProtocolOpenAIResponses:
-			t5 = append(t5, "internal/app:TestProtocolLabIRGrokChatResponsesMatrix")
-		case upstreamProto == protocol.ProtocolGeminiGenerateContent:
-			t5 = append(t5, "internal/app:TestProtocolLabIRGeminiUpstreamMatrix")
-		case upstreamProto == protocol.ProtocolOpenAIResponses:
-			t5 = append(t5, "internal/app:TestProtocolLabIRResponsesUpstreamMatrix")
-		case upstreamProto == protocol.ProtocolOpenAIChatCompletions:
-			t5 = append(t5, "internal/app:TestProtocolLabIRChatUpstreamMatrix")
-		case upstreamProto == protocol.ProtocolAnthropicMessages:
-			t5 = append(t5,
-				"internal/app:TestProtocolLabIRMessagesUpstreamMatrix",
-				"internal/app:TestProtocolLabIRStage2MixedGroupAndOpenCodeMatrix",
-			)
-		}
+		t5 := t5RouteIndex[routeKey]
+		require.NotEmpty(tb, t5, "routes.txt line %d (%s) missing from T5 route index", pl.LineNumber, routeKey)
 
 		switch platform {
 		case capability.PlatformAntigravity:
@@ -1366,10 +1810,8 @@ func buildStage7CoverageForLine(
 			}
 		}
 
-		routeKey := formatStage7RouteKey(clientProto, platform, providerType, upstreamProto)
-		require.True(tb, t6ScriptedKeys[routeKey], "routes.txt line %d (%s) missing from scripted T6 route set", pl.LineNumber, routeKey)
-
-		t6 := stage7SelectT6TestsForRouteRow(platform, providerType, upstreamProto)
+		t6 := t6RouteIndex[routeKey]
+		require.NotEmpty(tb, t6, "routes.txt line %d (%s) missing from scripted T6 route index", pl.LineNumber, routeKey)
 		return stage7RouteCoverageEntry{
 			LineNumber: pl.LineNumber,
 			Section:    pl.Section,
@@ -1381,7 +1823,6 @@ func buildStage7CoverageForLine(
 		}
 	}
 
-	// [off_table] coverage bindings (lines 75 through 87).
 	category := pl.Columns[0]
 	switch category {
 	case offTableResponsesClientTools:
@@ -1416,7 +1857,6 @@ func buildStage7CoverageForLine(
 			},
 			T5Tests: []string{
 				"internal/app:TestProtocolLabStage7RouteMatrixComplete",
-				"internal/app:TestProtocolLabIRGrokChatResponsesMatrix",
 			},
 			T6Status:       stage7T6Exempt,
 			T6ExemptReason: "Cursor IDE closed-source desktop client sends input-shaped /v1/chat/completions payloads not emitted by standalone Codex, Claude Code, or pi CLIs; verified end-to-end in T3 and T5.",
@@ -1493,55 +1933,9 @@ func buildStage7CoverageForLine(
 	}
 }
 
-// stage7SelectT6TestsForRouteRow returns the scripted T6 test functions that
-// execute real CLI subprocesses for a non-exempt [route_table] row.
-func stage7SelectT6TestsForRouteRow(platform, providerType string, upstreamProto protocol.ProtocolID) []string {
-	switch {
-	case platform == capability.PlatformAnthropic && providerType == capability.ProviderTypeAPIKey:
-		return []string{
-			"internal/app:TestClientLabIRMessagesUpstreamScenarios",
-			"internal/app:TestClientLabIRStage2ExtendedScenarios",
-		}
-	case platform == capability.PlatformOpenAI && providerType == capability.ProviderTypeAPIKey && upstreamProto == protocol.ProtocolOpenAIResponses:
-		return []string{
-			"internal/app:TestClientLabIRResponsesUpstreamScenarios",
-			"internal/app:TestClientLabIRStage2ExtendedScenarios",
-		}
-	case platform == capability.PlatformOpenAI && providerType == capability.ProviderTypeAPIKey && upstreamProto == protocol.ProtocolOpenAIChatCompletions:
-		return []string{
-			"internal/app:TestClientLabIRChatUpstreamScenarios",
-			"internal/app:TestClientLabIRStage2ExtendedScenarios",
-		}
-	case platform == capability.PlatformGemini && providerType == capability.ProviderTypeAPIKey:
-		return []string{
-			"internal/app:TestClientLabIRGeminiUpstreamScenarios",
-			"internal/app:TestClientLabIRStage3GeminiExtendedScenarios",
-		}
-	case platform == capability.PlatformGemini && providerType == capability.ProviderTypeServiceAccount:
-		return []string{
-			"internal/app:TestClientLabIRGeminiUpstreamScenarios",
-			"internal/app:TestClientLabIRStage7RouteMatrixScenarios",
-		}
-	case platform == capability.PlatformGrok && upstreamProto == protocol.ProtocolOpenAIResponses:
-		return []string{
-			"internal/app:TestClientLabIRGrokResponsesUpstreamScenarios",
-			"internal/app:TestClientLabIRStage2ExtendedScenarios",
-		}
-	case platform == capability.PlatformOpenCode && upstreamProto == protocol.ProtocolGeminiGenerateContent:
-		return []string{
-			"internal/app:TestClientLabIRGeminiUpstreamScenarios",
-			"internal/app:TestClientLabIRStage3GeminiExtendedScenarios",
-		}
-	default:
-		return []string{
-			"internal/app:TestClientLabIRStage7RouteMatrixScenarios",
-		}
-	}
-}
-
-// stage7ExpectedIndirectCallers returns the indirect non-bridge-importing
+// stage7ExpectedIndirectCallers returns the twelve indirect non-bridge-importing
 // callers audited under Sections 6.9 and 10.4 along with their AST-verified
-// Stage 8 replacement symbols.
+// Stage 8 replacement symbols. Each entry names an existing source file and symbol.
 func stage7ExpectedIndirectCallers() []stage7IndirectCallerEntry {
 	return []stage7IndirectCallerEntry{
 		{
@@ -1557,6 +1951,34 @@ func stage7ExpectedIndirectCallers() []stage7IndirectCallerEntry {
 			ReadyPackage:        "internal/upstream/antigravity",
 			ReadySymbol:         "BuildClaudeTestRequestIR",
 			DestinationBehavior: "Antigravity connectivity probe calls antigravity.BuildClaudeTestRequest, which switches to BuildClaudeTestRequestIR in Step 1.",
+		},
+		{
+			File:                "internal/gateway/provider/googleforward/antigravity_messages.go",
+			Stage8Step:          "6.9 Step 2",
+			ReadyPackage:        "internal/gateway/provider/googleforward",
+			ReadySymbol:         "Antigravity",
+			DestinationBehavior: "Delete legacy ForwardMessages (which calls antigravity.TransformClaudeToGeminiWithOptions) in antigravity_messages.go once Antigravity.ForwardConverted in antigravity_converted.go is the sole path.",
+		},
+		{
+			File:                "internal/gateway/provider/googleforward/antigravity_options.go",
+			Stage8Step:          "6.9 Step 2",
+			ReadyPackage:        "internal/gateway/provider/googleforward",
+			ReadySymbol:         "Antigravity",
+			DestinationBehavior: "Delete legacy getClaudeTransformOptions (returning antigravity.TransformOptions) from antigravity_options.go while retaining error body and project ID helpers.",
+		},
+		{
+			File:                "internal/gateway/provider/openaiforward/messages_ports.go",
+			Stage8Step:          "6.9 Step 2",
+			ReadyPackage:        "internal/gateway/provider/openaiforward",
+			ReadySymbol:         "ConvertedResponsesPorts",
+			DestinationBehavior: "Remove legacy MessagesOptions (openai.MessagesResponseOptions) and AnthropicToResponses methods from MessagesPorts once RunConvertedResponses is sole Messages-to-Responses path.",
+		},
+		{
+			File:                "internal/gateway/provider/thinking_request.go",
+			Stage8Step:          "6.9 Step 4",
+			ReadyPackage:        "internal/protocol/bridge",
+			ReadySymbol:         "DummyThoughtSignature",
+			DestinationBehavior: "Repoint antigravity.DummyThoughtSignature in thinkingRequestOptions (thinking_request.go) to internal/protocol/gemini.DummyThoughtSignature before deleting request_transformer.go.",
 		},
 		{
 			File:                "internal/gateway/httpapi/openai_forward_http_adapter.go",
@@ -1591,7 +2013,7 @@ func stage7ExpectedIndirectCallers() []stage7IndirectCallerEntry {
 			Stage8Step:          "6.9 Step 1",
 			ReadyPackage:        "internal/gateway/provider",
 			ReadySymbol:         "NormalizeOpenAIResponsesLegacyIngressIR",
-			DestinationBehavior: "NormalizeOpenAIResponsesWebsocketIngress delegates to NormalizeOpenAIResponsesLegacyIngress, which switches to NormalizeOpenAIResponsesLegacyIngressIR in Step 1.",
+			DestinationBehavior: "NormalizeOpenAIResponsesCompatibilityBodyWithOptions delegates to NormalizeOpenAIResponsesLegacyIngress, which switches to NormalizeOpenAIResponsesLegacyIngressIR in Step 1.",
 		},
 		{
 			File:                "internal/gateway/httpapi/openai_count_tokens.go",
@@ -1697,7 +2119,7 @@ func stage7ExpectedNativeSymbolMigrations() []stage7NativeSymbolMigration {
 				"internal/gateway/provider/googleforward/antigravity_converted.go",
 				"internal/gateway/provider/model_attributes.go",
 			},
-			MigrationNotes: "Move skip_thought_signature_validator constant to internal/protocol/gemini for both native Gemini/Antigravity attempts and ConversionDialect.",
+			MigrationNotes: "Move skip_thought_signature_validator constant to internal/protocol/gemini for native Gemini/Antigravity attempts, ConversionDialect, and thinking_request.go.",
 		},
 		{
 			Symbol:           "NativeExtractGeminiUsage",
@@ -1706,6 +2128,7 @@ func stage7ExpectedNativeSymbolMigrations() []stage7NativeSymbolMigration {
 			RetainedConsumers: []string{
 				"internal/upstream/antigravity/execute.go",
 				"internal/upstream/antigravity/response_converted.go",
+				"internal/upstream/antigravity/response_stream.go",
 				"internal/upstream/gemini/response.go",
 			},
 			MigrationNotes: "Move Gemini usageMetadata extractor (with NativeAsInt) to internal/protocol/gemini.",
@@ -1717,9 +2140,10 @@ func stage7ExpectedNativeSymbolMigrations() []stage7NativeSymbolMigration {
 			RetainedConsumers: []string{
 				"internal/upstream/antigravity/execute.go",
 				"internal/upstream/antigravity/response_converted.go",
+				"internal/upstream/antigravity/response_stream.go",
 				"internal/upstream/gemini/response.go",
 			},
-			MigrationNotes: "Move disjoint prompt/cached/thought/output usage projection helper to internal/protocol/gemini.",
+			MigrationNotes: "Move disjoint prompt/cached/thought/output usage projection helper to internal/protocol/gemini and add internal/protocol to leafDependencies[\"internal/protocol/gemini\"].Production in catalog.go.",
 		},
 		{
 			Symbol:            "NativeGeminiUsage",
@@ -1769,6 +2193,8 @@ func stage7ExpectedNativeSymbolMigrations() []stage7NativeSymbolMigration {
 // stage7ExpectedBridgeImporterCatalog returns the complete 100-entry Stage 8
 // disposition catalog (71 production files and 29 test files) for every Go file
 // outside internal/protocol/bridge that currently imports internal/protocol/bridge.
+// Whole-file deleted production entries also record MovedRetainedSymbols when
+// shared constants or helpers relocate into retained neighbor files first.
 func stage7ExpectedBridgeImporterCatalog() map[string]stage7ImporterMeta {
 	catA := func(step string, pkgs []string, notes string) stage7ImporterMeta {
 		return stage7ImporterMeta{Category: stage8CategorySwitchGated, Stage8Step: step, TargetPackages: pkgs, ReplacementNotes: notes}
@@ -1782,130 +2208,131 @@ func stage7ExpectedBridgeImporterCatalog() map[string]stage7ImporterMeta {
 	catD := func(step string, pkgs []string, notes string) stage7ImporterMeta {
 		return stage7ImporterMeta{Category: stage8CategoryDeletedOrMigrated, Stage8Step: step, TargetPackages: pkgs, ReplacementNotes: notes}
 	}
+	catDMoved := func(step string, moved map[string]string, notes string) stage7ImporterMeta {
+		return stage7ImporterMeta{Category: stage8CategoryDeletedOrMigrated, Stage8Step: step, MovedRetainedSymbols: moved, ReplacementNotes: notes}
+	}
 
 	return map[string]stage7ImporterMeta{
-		// --- gateway/forward (3 prod + 2 test) ---
-		"internal/gateway/forward/conversion.go":             catD("6.9 Step 2", nil, "Delete legacy forward.AsAnthropic and forward.AsResponses request conversion helpers; replaced by forward.AsConverted (conversion_ir.go)."),
-		"internal/gateway/forward/conversion_output.go":      catD("6.9 Step 2", nil, "Delete legacy Anthropic/Responses/Chat SSE output state machines; replaced by openaiforward/anthropic_converted.go and upstream/openai/response_converted.go."),
-		"internal/gateway/forward/output.go":                 catD("6.9 Step 2", nil, "Delete forward.Output interface after migrating writeTextResponsesError out of openai_native_anthropic_ports.go."),
-		"internal/gateway/forward/conversion_output_test.go": catD("6.9 Step 6", nil, "Delete unit tests for retired forward/conversion_output.go."),
-		"internal/gateway/forward/conversion_test.go":        catD("6.9 Step 6", nil, "Delete unit tests for retired forward/conversion.go."),
+		"internal/gateway/forward/conversion.go":             catA("6.9 Step 2", []string{"internal/protocol/convert"}, "Retain forward.AsConverted, ExtractEffort, and byte-level Messages header/body helpers; delete legacy AsResponses, AsChat, AdaptResponsesClientToolsForAnthropic, LiftResponsesAdditionalTools, ConversionOptionsForModel, and handleConversionHTTPError."),
+		"internal/gateway/forward/conversion_output.go":      catD("6.9 Step 2", nil, "Delete legacy Anthropic/Responses/Chat SSE output state machines; replaced by anthropic_converted.go and response_converted.go."),
+		"internal/gateway/forward/output.go":                 catA("6.9 Step 2", []string{"internal/gateway/forward"}, "Retain Lines and Response (removing Response.Runtime); delete Output interface after migrating writeTextResponsesError locally into openai_native_anthropic_ports.go and deleting forward_conversion_output.go."),
+		"internal/gateway/forward/conversion_output_test.go": catD("6.9 Step 6", nil, "Delete unit tests for retired conversion_output.go."),
+		"internal/gateway/forward/conversion_test.go":        catD("6.9 Step 6", []string{"internal/gateway/forward"}, "Remove legacy AsResponses and AsChat unit tests while retaining ExtractEffort tests for conversion.go."),
 
-		// --- gateway/httpapi (15 prod + 7 test) ---
 		"internal/gateway/httpapi/count_tokens_selected.go":                       catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert", "internal/gateway/tokenestimate"}, "Remove shouldUseGeminiCountIRConversion and shouldUseGrokCountIRConversion switches; keep forwardGeminiMessagesCountIR and tokenestimate.AnthropicIR."),
 		"internal/gateway/httpapi/grok_chat_execution.go":                         catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove UseIRConversion switch in GrokExecutor.ChatResponses; keep chatResponsesIR."),
 		"internal/gateway/httpapi/grok_forward_execution.go":                      catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove legacy bridge.ResponsesClientToolMapping plumbing; keep convert.ToolMap on Grok Responses forward execution."),
 		"internal/gateway/httpapi/openai_chat_execution_ports.go":                 catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Delete legacy ChatCompletionsToResponses and ResponsesToChatCompletionsRequestWithOptions methods once UseIRConversion switch is removed."),
 		"internal/gateway/httpapi/openai_chat_response_output.go":                 catD("6.9 Step 2", nil, "Delete legacy ChatOptions and chatStreamFailure; replaced by openai_response_converted_output.go."),
 		"internal/gateway/httpapi/openai_forward_prelude_adapter.go":              catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove legacy AdaptOpenAIResponsesClientTools port method; prelude uses convert.AdaptResponsesTools."),
-		"internal/gateway/httpapi/openai_messages_execution_ports.go":             catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Delete legacy AnthropicToResponses port method; openaiforward/responses_converted.go handles Messages -> Responses."),
+		"internal/gateway/httpapi/openai_messages_execution_ports.go":             catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Delete legacy AnthropicToResponses port method; responses_converted.go handles Messages -> Responses."),
 		"internal/gateway/httpapi/openai_messages_response_output.go":             catD("6.9 Step 2", nil, "Delete legacy MessagesOptions and messagesStreamFailure; replaced by openai_response_converted_output.go."),
-		"internal/gateway/httpapi/openai_native_anthropic_ports.go":               catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Keep IRConvertedAnthropicPorts and move writeTextResponsesError locally; delete legacy bridge conversion port methods and ForwardConversionOutput."),
-		"internal/gateway/httpapi/openai_passthrough_execution_ports.go":          catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove legacy AdaptOpenAIResponsesClientTools port method; passthrough uses convert.AdaptResponsesTools."),
+		"internal/gateway/httpapi/openai_native_anthropic_ports.go":               catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Keep IRConvertedAnthropicPorts and move writeTextResponsesError locally; delete legacy bridge conversion port methods and forward_conversion_output.go."),
+		"internal/gateway/httpapi/openai_passthrough_execution_ports.go":          catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove legacy AdaptOpenAIResponsesClientTools and NewResponsesClientToolStreamBody port methods; passthrough uses convert.AdaptResponsesTools and NewResponsesToolStream."),
 		"internal/gateway/httpapi/openai_raw_fallback_ports.go":                   catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Keep IRConvertedRawChatPorts; delete legacy AnthropicToChatCompletionsRequest and ReasoningHistory callback bindings."),
 		"internal/gateway/httpapi/openai_raw_response_output.go":                  catA("6.9 Step 1 & Step 3", []string{"internal/protocol/convert"}, "Keep ConvertedRawChatOptions; delete legacy RawChatOptions bridge.Runtime and ReasoningHistory bindings."),
-		"internal/gateway/httpapi/output_openai_anthropic_output_adapter.go":      catD("6.9 Step 2", nil, "Delete ForwardConversionOutput adapter alongside forward.Output after migrating writeTextResponsesError."),
+		"internal/gateway/httpapi/output_openai_anthropic_output_adapter.go":      catA("6.9 Step 2", []string{"internal/protocol/convert"}, "Retain native AnthropicDirectOptions and IR ConvertedAnthropicOptions and convertedAnthropicStreamFailure; delete legacy AnthropicOptions."),
 		"internal/gateway/httpapi/output_openai_messages.go":                      catA("6.9 Step 2", []string{"internal/gateway/httpapi"}, "Retain RecordMessagesStreamError (used by openai_response_converted_output.go without bridge) and delete legacy ReadBufferedTerminal and BufferedOptions."),
 		"internal/gateway/httpapi/response_tool_restoration.go":                   catC("6.9 Step 2 & Step 4", []string{"internal/protocol/openai", "internal/protocol/convert"}, "Retain CodexToolNameReverse and native namespace flattening (FlattenResponsesNamespacesExcept, RestoreResponsesNamespaceCalls, ResponsesNamespaceName moved to protocol/openai); delete ResponsesClientToolMapping methods."),
-		"internal/gateway/httpapi/messages_forward_boundary_test.go":              catD("6.9 Step 4 & Step 6", []string{"internal/protocol/openai", "internal/protocol/convert"}, "Update retained boundary tests to protocol/openai and protocol/convert; delete legacy ForwardConversionOutput assertions."),
+		"internal/gateway/httpapi/messages_forward_boundary_test.go":              catD("6.9 Step 4 & Step 6", []string{"internal/protocol/openai", "internal/protocol/convert"}, "Update retained boundary tests to protocol/openai and protocol/convert; delete legacy forward_conversion_output.go assertions."),
 		"internal/gateway/httpapi/openai_response_output_test.go":                 catD("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint ReconstructResponseOutputFromSSE and ResponsesNamespaceName imports to internal/protocol/openai."),
 		"internal/gateway/httpapi/openai_response_passthrough_options_test.go":    catD("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint ResponsesNamespaceName import to internal/protocol/openai."),
 		"internal/gateway/httpapi/openai_responses_execution_test.go":             catD("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint ResponsesNamespaceName import to internal/protocol/openai."),
-		"internal/gateway/httpapi/output_openai_anthropic_output_adapter_test.go": catD("6.9 Step 6", nil, "Delete unit tests for retired ForwardConversionOutput adapter."),
+		"internal/gateway/httpapi/output_openai_anthropic_output_adapter_test.go": catD("6.9 Step 6", []string{"internal/gateway/httpapi"}, "Remove legacy AnthropicOptions subtests while keeping AnthropicDirectOptions and ConvertedAnthropicOptions tests."),
 		"internal/gateway/httpapi/response_tool_restoration_test.go":              catD("6.9 Step 4 & Step 6", []string{"internal/protocol/convert"}, "Remove legacy ResponsesClientToolMapping test cases while keeping IR ToolMap and CodexToolNameReverse tests."),
-		"internal/gateway/httpapi/sse_keepalive_test.go":                          catD("6.9 Step 6", []string{"internal/gateway/httpapi"}, "Remove legacy ForwardConversionOutput keepalive subtests while retaining IR and native keepalive tests."),
+		"internal/gateway/httpapi/sse_keepalive_test.go":                          catD("6.9 Step 6", []string{"internal/gateway/httpapi"}, "Remove legacy forward_conversion_output.go keepalive subtests while retaining IR and native keepalive tests."),
 
-		// --- gateway/httpapi/textattempt (1 prod) ---
 		"internal/gateway/httpapi/textattempt/native_gemini_attempts.go": catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature to internal/protocol/gemini."),
 
-		// --- gateway/provider & subpackages (17 prod + 6 test) ---
-		"internal/gateway/provider/googleforward/antigravity_attempt.go":                catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature to internal/protocol/gemini."),
-		"internal/gateway/provider/googleforward/antigravity_converted.go":              catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature in IR Antigravity fallback helper to internal/protocol/gemini."),
-		"internal/gateway/provider/googleforward/antigravity_openai.go":                 catD("6.9 Step 2", nil, "Delete legacy Antigravity Chat/Responses conversion entry points; replaced by antigravity_converted.go."),
-		"internal/gateway/provider/googleforward/antigravity_response_external_test.go": catD("6.9 Step 6", nil, "Delete or update legacy Antigravity response external tests once antigravity_converted.go is sole path."),
-		"internal/gateway/provider/googleforward/gemini_attempts.go":                    catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini", "internal/protocol/convert"}, "Keep ForwardNative (repointing NativeEnsureGeminiFunctionCallThoughtSignatures to internal/protocol/gemini) and ForwardConvertedGemini; delete legacy ForwardMessages."),
-		"internal/gateway/provider/googleforward/gemini_openai.go":                      catD("6.9 Step 2", nil, "Delete legacy Gemini Chat/Responses conversion entry points; replaced by gemini_converted.go."),
+		"internal/gateway/provider/googleforward/antigravity_attempt.go":   catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature to internal/protocol/gemini."),
+		"internal/gateway/provider/googleforward/antigravity_converted.go": catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature in IR Antigravity fallback helper to internal/protocol/gemini."),
+		"internal/gateway/provider/googleforward/antigravity_openai.go": catDMoved("6.9 Step 2", map[string]string{
+			"antigravityCompatProxyURL":          "internal/gateway/provider/googleforward/antigravity_converted.go",
+			"antigravityCredentialRejectedError": "internal/gateway/provider/googleforward/antigravity_converted.go",
+		}, "Move antigravityCompatProxyURL and antigravityCredentialRejectedError into antigravity_converted.go, then delete legacy Antigravity Chat/Responses conversion file antigravity_openai.go."),
+		"internal/gateway/provider/googleforward/antigravity_response_external_test.go": catD("6.9 Step 6", []string{"internal/gateway/provider/googleforward"}, "Update external response tests to antigravity_converted.go and remove legacy bridge.ResponsesClientToolMapping cases."),
+		"internal/gateway/provider/googleforward/gemini_attempts.go":                    catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini", "internal/protocol/convert"}, "Keep ForwardNative (repointing NativeEnsureGeminiFunctionCallThoughtSignatures to internal/protocol/gemini) and ForwardConverted; delete legacy ForwardMessages."),
+		"internal/gateway/provider/googleforward/gemini_openai.go":                      catD("6.9 Step 2", nil, "Delete legacy Gemini Chat/Responses conversion entry points in gemini_openai.go and clean gemini_openai_external_test.go from catalog.go; replaced by gemini_converted.go."),
 		"internal/gateway/provider/googleforward/gemini_response.go":                    catA("6.9 Step 2", []string{"internal/upstream/gemini"}, "Keep native Gemini stream/response dispatch; delete legacy NativeGeminiOptions and NativeGeminiToolCall conversion plumbing."),
 		"internal/gateway/provider/grokforward/contracts.go":                            catA("6.9 Step 2", []string{"internal/protocol/convert"}, "Remove legacy ClientTools (*bridge.ResponsesClientToolMapping) field; keep IRToolMap (*convert.ToolMap) and UseIRConversion cleanup."),
 		"internal/gateway/provider/grokforward/responses.go":                            catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove UseIRConversion branch in ForwardGrokResponses; keep convert.AdaptResponsesTools and PrepareNativeReplay path."),
 		"internal/gateway/provider/grokforward/responses_test.go":                       catD("6.9 Step 6", []string{"internal/protocol/convert"}, "Remove legacy bridge.ResponsesClientToolMapping subtests while retaining IR ToolMap and Compact tests."),
 		"internal/gateway/provider/input_tokens.go":                                     catB("6.9 Step 1", []string{"internal/protocol/convert"}, "Switch PrepareAnthropicInputTokens to PrepareAnthropicInputTokensIR / PrepareAnthropicInputTokensWithAttributes and always run PrepareNativeInputTokensIR."),
-		"internal/gateway/provider/messageforward/conversion.go":                        catD("6.9 Step 2", nil, "Delete legacy Anthropic/Vertex ForwardResponses and ForwardChatCompletions; replaced by messageforward/conversion_ir.go."),
+		"internal/gateway/provider/messageforward/conversion.go":                        catD("6.9 Step 2", nil, "Delete legacy Anthropic/Vertex ForwardResponses and ForwardChatCompletions; replaced by conversion_ir.go."),
 		"internal/gateway/provider/model_attributes.go":                                 catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini", "internal/protocol/convert"}, "Keep ConversionDialect (repointing DummyThoughtSignature to internal/protocol/gemini); delete legacy ModelConversionOptions and GeminiThinking helpers."),
 		"internal/gateway/provider/model_attributes_test.go":                            catD("6.9 Step 4 & Step 6", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature to internal/protocol/gemini and delete legacy ModelConversionOptions tests."),
 		"internal/gateway/provider/openai_responses_ingress_compat.go":                  catB("6.9 Step 1", []string{"internal/protocol/convert"}, "Switch NormalizeOpenAIResponsesLegacyIngress to NormalizeOpenAIResponsesLegacyIngressIR and delete legacy convertLegacyResponsesMessages."),
 		"internal/gateway/provider/openaiforward/anthropic_converted_test.go":           catD("6.9 Step 6", []string{"internal/protocol/convert"}, "Delete legacy-vs-IR differential subtests importing bridge while keeping ForwardConvertedAnthropic unit tests."),
-		"internal/gateway/provider/openaiforward/anthropic_flow_ports.go":               catD("6.9 Step 2", nil, "Delete legacy AnthropicFlowPorts interface; replaced by ConvertedAnthropicPorts in anthropic_converted.go."),
-		"internal/gateway/provider/openaiforward/anthropic_flows_test.go":               catD("6.9 Step 6", nil, "Delete unit tests for retired legacy openaiforward/messages.go flows."),
+		"internal/gateway/provider/openaiforward/anthropic_flow_ports.go":               catA("6.9 Step 2", []string{"internal/gateway/provider/openaiforward"}, "Retain NativeAnthropicPorts and NativeMessagesReplayPreparer for anthropic_flows.go ForwardNative; remove legacy AdaptResponsesTools method from NativeAnthropicPorts."),
+		"internal/gateway/provider/openaiforward/anthropic_flows_test.go":               catD("6.9 Step 6", []string{"internal/gateway/provider/openaiforward"}, "Remove legacy bridge conversion tests while keeping ForwardNative unit tests."),
 		"internal/gateway/provider/openaiforward/anthropic_output.go":                   catA("6.9 Step 2", []string{"internal/protocol/convert"}, "Retain ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered (zero bridge usage); delete legacy ReadAnthropicAsResponses and ReadAnthropicAsChat."),
-		"internal/gateway/provider/openaiforward/anthropic_output_test.go":              catD("6.9 Step 6", []string{"internal/protocol/convert"}, "Remove legacy ReadAnthropicAsResponses/Chat tests while keeping ReadConvertedAnthropic* tests."),
-		"internal/gateway/provider/openaiforward/messages.go":                           catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert", "internal/protocol/openai", "internal/protocol/anthropic"}, "Dispatch directly to ForwardConvertedAnthropic (which uses protocol/openai and protocol/anthropic byte-level continuation/replay guards) and delete legacy bridge flows."),
+		"internal/gateway/provider/openaiforward/anthropic_output_test.go":              catD("6.9 Step 6", []string{"internal/protocol/convert"}, "Remove legacy ReadAnthropicAsResponses/Chat tests while keeping ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered tests."),
+		"internal/gateway/provider/openaiforward/messages.go":                           catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Dispatch RunMessages directly to RunConvertedResponses in responses_converted.go and delete legacy Messages-to-Responses bridge flow."),
 		"internal/gateway/provider/openaiforward/passthrough.go":                        catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove UseIRConversion switch; always run PrepareNativeReplay and convert.AdaptResponsesTools on API Key passthrough."),
 		"internal/gateway/provider/openaiforward/prelude.go":                            catC("6.9 Step 1, Step 2 & Step 4", []string{"internal/protocol/openai", "internal/protocol/convert"}, "Repoint StripOpenAIResponsesInputNamespaces to internal/protocol/openai and keep IR AdaptResponsesTools + PrepareNativeReplay."),
 		"internal/gateway/provider/openaiforward/raw_fallback.go":                       catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Dispatch directly to ForwardConvertedRawChat (raw_fallback_converted.go) and delete legacy bridge Chat conversion branches."),
 		"internal/gateway/provider/responses_namespace_policy_test.go":                  catD("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint StripOpenAIResponsesInputNamespaces import to internal/protocol/openai."),
 
-		// --- gateway/requeststate, session, tokenestimate, ws (4 prod + 2 test) ---
-		"internal/gateway/requeststate/response_tools.go":                 catC("6.9 Step 2 & Step 4", []string{"internal/protocol/openai", "internal/protocol/convert"}, "Keep CodexToolNameReverse, IRToolMap, and native ResponsesNamespaceName (moved to internal/protocol/openai); delete ResponsesClientToolMapping state."),
+		"internal/gateway/requeststate/response_tools.go":                 catC("6.9 Step 2 & Step 4", []string{"internal/protocol/openai", "internal/protocol/convert"}, "Keep CodexToolNameReverse, IRToolMap, and native ResponsesNamespaceName (moved to protocol/openai); delete ResponsesClientToolMapping state."),
 		"internal/gateway/session/reasoning_history.go":                   catD("6.9 Step 3", nil, "Delete ReasoningHistory and reasoning_content: Redis cache integration; replaced by stateless trc1:plain carriers."),
 		"internal/gateway/tokenestimate/estimate.go":                      catB("6.9 Step 1", []string{"internal/protocol/convert"}, "Switch tokenestimate.Anthropic to tokenestimate.AnthropicIR and delete legacy bridge.AnthropicToResponses estimator."),
 		"internal/gateway/tokenestimate/estimate_test.go":                 catD("6.9 Step 6", []string{"internal/gateway/tokenestimate"}, "Delete legacy bridge differential assertions while keeping tokenestimate.AnthropicIR and Responses tests."),
 		"internal/gateway/ws/httpapi/openai_ws_http_bridge.go":            catA("6.9 Step 1 & Step 2", []string{"internal/protocol/convert"}, "Remove UseIRConversion switch on WS HTTP bridge; always run PrepareNativeReplay, convert.AdaptResponsesTools, and NewResponsesToolStream."),
 		"internal/gateway/ws/httpapi/passthrough_policy_scenario_test.go": catD("6.9 Step 4", []string{"internal/protocol/convert"}, "Replace legacy bridge.AnthropicToResponses test helper call with convert.NewExchange."),
 
-		// --- protocol/convert differential & benchmark tests (2 test) ---
 		"internal/protocol/convert/benchmark_scenario_test.go":   catD("6.9 Step 6", []string{"internal/protocol/convert"}, "Remove legacy bridge comparison benchmarks in Stage 8 Step 6 while retaining codec and convert benchmarks."),
 		"internal/protocol/convert/legacy_diff_scenario_test.go": catD("6.9 Step 6", nil, "Delete Stage 1-6 legacy-vs-IR differential harness alongside diff_ledger.json in Stage 8 Step 6."),
 
-		// --- upstream root (1 prod + 2 test) ---
-		"internal/upstream/client_tools_stream.go":      catD("6.9 Step 2", nil, "Delete legacy NewResponsesClientToolStreamBody; replaced by convert.NewResponsesToolStream."),
-		"internal/upstream/client_tools_stream_test.go": catD("6.9 Step 6", nil, "Delete unit tests for retired upstream/client_tools_stream.go."),
-		"internal/upstream/sse_heartbeat_test.go":       catD("6.9 Step 6", []string{"internal/upstream"}, "Remove retired client_tools_stream subtest while keeping SSE heartbeat wrapper tests."),
+		"internal/upstream/client_tools_stream.go": catDMoved("6.9 Step 2", map[string]string{
+			"DefaultSSELineLimit":           "internal/upstream/responses_tool_stream.go",
+			"responsesClientToolStreamBody": "internal/upstream/responses_tool_stream.go",
+		}, "Move DefaultSSELineLimit and responsesClientToolStreamBody (with Close) into responses_tool_stream.go, then delete legacy NewResponsesClientToolStreamBody in client_tools_stream.go."),
+		"internal/upstream/client_tools_stream_test.go": catD("6.9 Step 6", nil, "Delete unit tests for retired client_tools_stream.go."),
+		"internal/upstream/sse_heartbeat_test.go":       catD("6.9 Step 6", []string{"internal/upstream"}, "Remove retired client_tools_stream.go subtest while keeping SSE heartbeat wrapper tests."),
 
-		// --- upstream/antigravity (10 prod + 4 test) ---
-		"internal/upstream/antigravity/execute.go":                                catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini"}, "Keep ModeGeminiResponse (repointing NativeExtractGeminiUsage and NativeUsageProjection to internal/protocol/gemini and CompatJSONHasContent/CompatOutputMeaning to gemini.ObservePayload); delete legacy compat modes."),
-		"internal/upstream/antigravity/payload.go":                                catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint CleanJSONSchema and DeepCleanUndefined in CleanGeminiRequest to internal/protocol/gemini."),
-		"internal/upstream/antigravity/recovery_claude.go":                        catA("6.9 Step 2 & Step 5", []string{"internal/protocol/convert", "internal/protocol/ir"}, "Keep RecoverClaudeIR and delete legacy RecoverClaude (ClaudeRequest + GeminiThinkingConfig) before removing claude_types.go."),
-		"internal/upstream/antigravity/request_transformer.go":                    catD("6.9 Step 2", nil, "Delete legacy TransformClaudeToGeminiWithOptions request transformer; replaced by codec/generatecontent + antigravity_converted.go."),
+		"internal/upstream/antigravity/execute.go":         catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini"}, "Keep ModeGeminiResponse (repointing NativeExtractGeminiUsage and NativeUsageProjection to internal/protocol/gemini and CompatJSONHasContent/CompatOutputMeaning to gemini.ObservePayload); delete legacy compat modes."),
+		"internal/upstream/antigravity/payload.go":         catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint CleanJSONSchema and DeepCleanUndefined in CleanGeminiRequest to internal/protocol/gemini."),
+		"internal/upstream/antigravity/recovery_claude.go": catA("6.9 Step 2 & Step 5", []string{"internal/protocol/convert", "internal/protocol/ir"}, "Keep RecoverClaudeIR and delete legacy RecoverClaude (ClaudeRequest + GeminiThinkingConfig) before removing claude_types.go."),
+		"internal/upstream/antigravity/request_transformer.go": catDMoved("6.9 Step 2 & Step 4", map[string]string{
+			"MaxTokensBudgetPadding":  "internal/upstream/antigravity/payload.go",
+			"GetDefaultIdentityPatch": "internal/upstream/antigravity/payload.go",
+			"DummyThoughtSignature":   "internal/protocol/gemini",
+		}, "Move MaxTokensBudgetPadding and GetDefaultIdentityPatch into payload.go and repoint thinking_request.go DummyThoughtSignature to internal/protocol/gemini, then delete legacy request_transformer.go."),
 		"internal/upstream/antigravity/response_compat_nonstream.go":              catD("6.9 Step 2", nil, "Delete legacy buffered Antigravity Chat/Responses reader; replaced by ReadConvertedBuffered in response_converted.go."),
-		"internal/upstream/antigravity/response_compat_stream.go":                 catD("6.9 Step 2", nil, "Delete legacy streaming Antigravity Chat/Responses reader; replaced by ReadConvertedStream in response_converted.go."),
+		"internal/upstream/antigravity/response_compat_stream.go":                 catD("6.9 Step 2", nil, "Delete legacy streaming Antigravity Chat/Responses reader; replaced by ReadConvertedStreaming in response_converted.go."),
 		"internal/upstream/antigravity/response_converted.go":                     catC("6.9 Step 4", []string{"internal/protocol/gemini", "internal/protocol/convert"}, "Repoint NativeExtractGeminiUsage and NativeUsageProjection in merged IR Antigravity readers to internal/protocol/gemini."),
-		"internal/upstream/antigravity/response_stream.go":                        catD("6.9 Step 2", nil, "Delete legacy Antigravity Messages stream reader; replaced by ReadConvertedStream in response_converted.go."),
-		"internal/upstream/antigravity/response_transformer.go":                   catD("6.9 Step 2", nil, "Delete legacy GeminiToAnthropicResponseProcessor wrapper; replaced by response_converted.go."),
-		"internal/upstream/antigravity/stream_transformer.go":                     catD("6.9 Step 2", nil, "Delete legacy GeminiToAnthropicStreamProcessor wrapper; replaced by response_converted.go."),
-		"internal/upstream/antigravity/cache_usage_scenario_test.go":              catD("6.9 Step 6", []string{"internal/upstream/antigravity"}, "Update Antigravity cache usage scenario tests to ReadConvertedStream / ReadConvertedBuffered."),
+		"internal/upstream/antigravity/response_stream.go":                        catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini"}, "Retain ResponseOptions, ResponseAdapter, StreamResult, ClientWriter, HandleGeminiStreamingResponse, HandleGeminiStreamToNonStreaming, HandleStreamReadError, ExtractImageInputSize, and UnwrapV1InternalResponse (repointing NativeExtractGeminiUsage and NativeUsageProjection to internal/protocol/gemini); delete CollectClaudeStreamResponse, HandleClaudeStreamToNonStreaming, and HandleClaudeStreamingResponse."),
+		"internal/upstream/antigravity/response_transformer.go":                   catD("6.9 Step 2", nil, "Delete legacy GeminiToAnthropicResponseProcessor wrapper; replaced by ReadConvertedBuffered in response_converted.go."),
+		"internal/upstream/antigravity/stream_transformer.go":                     catD("6.9 Step 2", nil, "Delete legacy GeminiToAnthropicStreamProcessor wrapper; replaced by ReadConvertedStreaming in response_converted.go."),
+		"internal/upstream/antigravity/cache_usage_scenario_test.go":              catD("6.9 Step 6", []string{"internal/upstream/antigravity"}, "Update Antigravity cache usage scenario tests to ReadConvertedStreaming and ReadConvertedBuffered."),
 		"internal/upstream/antigravity/dual_baseline_diff_scenario_test.go":       catD("6.9 Step 6", nil, "Delete Stage 4 dual-legacy differential test in Stage 8 Step 6."),
 		"internal/upstream/antigravity/native_thought_signature_scenario_test.go": catD("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature import to internal/protocol/gemini."),
 		"internal/upstream/antigravity/request_transformer_test.go":               catD("6.9 Step 6", nil, "Delete unit tests for retired request_transformer.go."),
 
-		// --- upstream/gemini (7 prod + 1 test) ---
-		"internal/upstream/gemini/exchange_messages.go":         catD("6.9 Step 2", nil, "Delete legacy PrepareMessagesRequest; replaced by googleforward/gemini_converted.go."),
+		"internal/upstream/gemini/exchange_messages.go":         catA("6.9 Step 2", []string{"internal/upstream/gemini"}, "Retain shared ExchangeOptions, ExchangeResult, and ExchangeNotice used by exchange_converted.go, exchange_native.go, execute.go, and gemini_exchange.go; delete legacy ExchangeMessages."),
 		"internal/upstream/gemini/execute.go":                   catA("6.9 Step 2", []string{"internal/upstream/gemini"}, "Retain native Gemini HTTP execution and delete legacy ModeMessages / ModeOpenAI branches and ResponsesClientToolMapping."),
 		"internal/upstream/gemini/image_observation.go":         catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint NativeIsGeminiInlineImageMIMEType to internal/protocol/gemini."),
 		"internal/upstream/gemini/request.go":                   catC("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint NativeNormalizeGeminiRequestForAIStudio to internal/protocol/gemini."),
 		"internal/upstream/gemini/response.go":                  catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini"}, "Keep ReadNativeStreaming and ReadNativeBuffered (repointing NativeExtractGeminiUsage, NativeUsageProjection, NativeGeminiUsage to internal/protocol/gemini); delete ReadMessages*."),
 		"internal/upstream/gemini/response_completion.go":       catC("6.9 Step 2", []string{"internal/protocol/gemini"}, "CompleteNative already uses geminiwire.ObservePayload; delete legacy CompleteMessages and CompleteOpenAI."),
-		"internal/upstream/gemini/response_openai.go":           catD("6.9 Step 2", nil, "Delete legacy ReadOpenAIStreaming and ReadOpenAIBuffered; replaced by ReadConvertedStream and ReadConvertedBuffered in response_converted.go."),
-		"internal/upstream/gemini/cache_usage_scenario_test.go": catD("6.9 Step 6", []string{"internal/upstream/gemini"}, "Update Gemini cache usage scenario tests to ReadConvertedStream / ReadConvertedBuffered and ReadNative*."),
+		"internal/upstream/gemini/response_openai.go":           catA("6.9 Step 2", []string{"internal/upstream/gemini"}, "Retain OpenAICompatProtocol, OpenAICompatResponses, and OpenAICompatChatCompletions constants; delete legacy OpenAI compatibility response and stream handlers superseded by ReadConvertedStreaming and ReadConvertedBuffered in response_converted.go."),
+		"internal/upstream/gemini/cache_usage_scenario_test.go": catD("6.9 Step 6", []string{"internal/upstream/gemini"}, "Update Gemini cache usage scenario tests to ReadConvertedStreaming, ReadConvertedBuffered, and ReadNative*."),
 
-		// --- upstream/grok (2 prod + 1 test) ---
 		"internal/upstream/grok/request_patch.go":      catA("6.9 Step 2", []string{"internal/upstream/grok"}, "Keep PatchGrokResponsesBody (zero bridge usage, used by IR Grok path) and delete legacy PatchGrokResponsesBodyWithClientTools."),
 		"internal/upstream/grok/request_patch_test.go": catD("6.9 Step 6", []string{"internal/upstream/grok"}, "Remove legacy PatchGrokResponsesBodyWithClientTools subtests while keeping PatchGrokResponsesBody tests."),
 		"internal/upstream/grok/responses_execute.go":  catA("6.9 Step 2", []string{"internal/protocol/convert"}, "Remove legacy ClientTools (*bridge.ResponsesClientToolMapping) branch; keep IRToolMap (*convert.ToolMap) with convert.NewResponsesToolStream and RestoreResponsesTools."),
 
-		// --- upstream/openai (7 prod + 1 test) ---
 		"internal/upstream/openai/response_buffered.go":              catC("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint BufferedResponseAccumulator and NewBufferedResponseAccumulator to internal/protocol/openai."),
-		"internal/upstream/openai/response_chat.go":                  catD("6.9 Step 2", nil, "Delete legacy ReadChatStreaming and ReadChatBuffered; replaced by response_converted.go."),
-		"internal/upstream/openai/response_messages.go":              catD("6.9 Step 2", nil, "Delete legacy ReadMessagesStreaming and ReadMessagesBuffered; replaced by response_converted.go."),
+		"internal/upstream/openai/response_chat.go":                  catA("6.9 Step 2", []string{"internal/upstream/openai"}, "Retain CompatResponseResult, ChatFailure, and NewCompatStreamHeaderWriter used by response_converted.go and response_raw_chat.go; delete legacy ChatResponseOptions, ReadChatBuffered, and ReadChatStreaming."),
+		"internal/upstream/openai/response_messages.go":              catD("6.9 Step 2", nil, "Delete legacy MessagesResponseOptions, ReadMessagesStreaming, and ReadMessagesBuffered; replaced by response_converted.go."),
 		"internal/upstream/openai/response_nonstream.go":             catC("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint ReconstructResponseOutputFromSSE to internal/protocol/openai."),
 		"internal/upstream/openai/response_passthrough.go":           catC("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint NewBufferedResponseAccumulator, NewResponsesStreamOutputItems, NormalizeResponsesStreamingTerminalOutput, and ReconstructResponseOutputFromSSE to internal/protocol/openai."),
-		"internal/upstream/openai/response_raw_chat.go":              catD("6.9 Step 2", nil, "Delete legacy ReadRawChatStreaming and ReadRawChatBuffered; replaced by response_raw_chat_converted.go."),
+		"internal/upstream/openai/response_raw_chat.go":              catA("6.9 Step 2", []string{"internal/protocol/convert", "internal/upstream/openai"}, "Retain IR ConvertedRawChatOptions, ReadRawChatConvertedBuffered, and ReadRawChatConvertedStreaming plus native RawResponseOptions (dropping Runtime), ReadRawChatStreaming, and ReadRawChatBuffered; delete legacy ReadCCAsResponsesBuffered, ReadCCAsResponsesStreaming, ReadCCAsMessagesBuffered, and ReadCCAsMessagesStreaming."),
 		"internal/upstream/openai/response_stream.go":                catC("6.9 Step 4", []string{"internal/protocol/openai"}, "Repoint NewBufferedResponseAccumulator, NewResponsesStreamOutputItems, and NormalizeResponsesStreamingTerminalOutput to internal/protocol/openai."),
-		"internal/upstream/openai/usage_accounting_scenario_test.go": catD("6.9 Step 6", []string{"internal/upstream/openai"}, "Update usage accounting scenario tests to ReadConvertedStreaming/Buffered and ReadConvertedRawChat*."),
+		"internal/upstream/openai/usage_accounting_scenario_test.go": catD("6.9 Step 6", []string{"internal/upstream/openai"}, "Update usage accounting scenario tests to ReadConvertedStreaming, ReadConvertedBuffered, ReadRawChatConvertedStreaming, and ReadRawChatConvertedBuffered."),
 
-		// --- upstream/qoder (3 prod) ---
-		"internal/upstream/qoder/output_observation.go": catD("6.9 Step 2", nil, "Delete legacy qoderCompatOutputMeaning wrapper once Qoder execute.go uses ReadConvertedStream and ReadConvertedBuffered exclusively."),
-		"internal/upstream/qoder/payload.go":            catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain non-bridge Qoder PayloadRequest helpers if still referenced or delete legacy ParseQoder*Payload parsers replaced by codec/qoderchat."),
-		"internal/upstream/qoder/stream_conversion.go":  catD("6.9 Step 2", nil, "Delete legacy WriteQoder*StreamResponse and buffered builders; replaced by response_converted.go."),
+		"internal/upstream/qoder/output_observation.go": catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain executionOutput used by execute.go and remove legacy qoderOutputMeaning (bridge.CompatOutputMeaning) once execute.go dispatches solely through ReadConvertedStreaming and ReadConvertedBuffered in response_converted.go."),
+		"internal/upstream/qoder/payload.go":            catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain non-bridge Qoder PayloadRequest helpers still referenced by execute.go and delete legacy ParseQoder*Payload parsers replaced by payload_converted.go."),
+		"internal/upstream/qoder/stream_conversion.go":  catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain shared QoderMessage, QoderToolNameMapper, StreamQoderEvents, MergeQoderUsageEvent, CloseQoderResponse, FirstNonEmptyQoder, QoderResponsesID, QoderAnySlice, QoderDefaultMaxTokens, QoderConversationTTL, GjsonBool, GjsonString, and defaultMaxLineSize; delete legacy WriteQoder*StreamResponse and BuildQoder* conversion writers."),
 	}
 }
