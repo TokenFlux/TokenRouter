@@ -142,9 +142,9 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 
 | 场景 | 客户端方向封装行为 |
 | --- | --- |
-| Messages 客户端 | 有令牌推理写入 `thinking.signature` 或 `redacted_thinking.data`（普通文本附带签名时追加空 `thinking` 块承载），无令牌明文推理封装为 `plain` 信封 |
-| Responses 客户端 | 有令牌推理（含普通文本附带签名生成的空 `reasoning` 条目）与无令牌明文推理均封装进 `reasoning.encrypted_content`，支持仅回传密文的续聊轮次恢复文本 |
-| Chat 客户端 | 无不透明线字段，丢弃推理令牌并记录 `replay_token_dropped`，可见推理照常写入 `reasoning_content` |
+| Messages 客户端 | 有令牌推理写入 `thinking.signature` 或 `redacted_thinking.data`（普通文本附带签名时追加空 `thinking` 块承载，空文本仅含签名时只输出该空 `thinking` 块），无令牌明文推理封装为 `plain` 信封 |
+| Responses 客户端 | 有令牌推理（含普通文本附带签名生成的空 `reasoning` 条目，空文本仅含签名时不产生空 `message` 条目）与无令牌明文推理均封装进 `reasoning.encrypted_content`，支持仅回传密文的续聊轮次恢复文本 |
+| Chat 客户端 | 无不透明线字段，丢弃推理与文本签名令牌并记录 `replay_token_dropped`，可见推理照常写入 `reasoning_content` |
 | 调用级令牌与上游调用 ID | 三种客户端协议均无逐调用不透明字段，统一经网关注入的 `CallMemory` 按客户端调用 ID 存取 |
 
 上游方向上，`openCarriers` 将无法通过 `ParseCarrier` 校验的客户端令牌一律标为 `unknown`（不做前缀猜测），`selectReplayTokens` 按下表裁决：

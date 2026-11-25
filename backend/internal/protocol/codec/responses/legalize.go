@@ -101,6 +101,9 @@ func legalizeSystemInstructions(sys []ir.Part, losses *[]ir.Loss) string {
 		_ = restoreOrDropExtra(p.Extra, sPath, losses)
 		switch p.Kind {
 		case ir.PartText:
+			if p.Token != nil {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: sPath})
+			}
 			if p.Text == "" {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossClientMarkerDropped, Path: sPath})
 				continue
@@ -602,6 +605,9 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 
 	switch p.Kind {
 	case ir.PartText:
+		if p.Token != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
+		}
 		partType := "input_text"
 		var anns []wireAnnotation
 		if role == ir.RoleAssistant {
@@ -1399,11 +1405,12 @@ func encodeAnnotation(a ir.Annotation, path string, losses *[]ir.Loss) wireAnnot
 }
 
 // isPlainMetadataFreeText reports whether p is a PartText carrying no wire ID,
-// annotations, cache breakpoint, or Extra members.
+// annotations, replay token, cache breakpoint, or Extra members.
 func isPlainMetadataFreeText(p ir.Part) bool {
 	return p.Kind == ir.PartText &&
 		p.ID == "" &&
 		len(p.Annotations) == 0 &&
+		p.Token == nil &&
 		p.Cache == nil &&
 		p.Extra.IsZero()
 }

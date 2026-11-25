@@ -305,11 +305,14 @@ func mergeUnknownMaps(base, extra map[string]jsontext.Value) map[string]jsontext
 	return merged
 }
 
-// recordDroppedEmptyTextLosses records cache, Extra, and empty-placeholder
-// losses when an empty PartText or PartRefusal is omitted under MSG-EMPTY-TEXT.
-// Recording metadata losses before LossClientMarkerDropped keeps VerifyEssence
-// slot tombstoning aligned with original IR part coordinates.
+// recordDroppedEmptyTextLosses records replay token, cache, Extra, and
+// empty-placeholder losses when an empty PartText or PartRefusal is omitted
+// under MSG-EMPTY-TEXT. Recording metadata losses before LossClientMarkerDropped
+// keeps VerifyEssence slot tombstoning aligned with original IR part coordinates.
 func recordDroppedEmptyTextLosses(p ir.Part, path string, losses *[]ir.Loss) {
+	if p.Token != nil {
+		*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
+	}
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
 	}
@@ -340,6 +343,9 @@ func encodeSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value
 			// text entries, and report cache, Extra, and placeholder drops.
 			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
+		}
+		if p.Token != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
 		}
 		raw, err := marshalDeterministic(wireTextBlock{
 			Type:         "text",
@@ -394,6 +400,9 @@ func encodeRelocatedSystemPart(p ir.Part, path string, losses *[]ir.Loss) (jsont
 			// and placeholder losses so MSG-EMPTY-TEXT and Law Q4 both hold.
 			recordDroppedEmptyTextLosses(p, path, losses)
 			return nil, false, nil
+		}
+		if p.Token != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
 		}
 		if p.Kind == ir.PartRefusal {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: path})
@@ -938,6 +947,9 @@ func serializeAssistantTurnBlocks(
 				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
 			}
+			if p.Token != nil {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: tp.path})
+			}
 			if p.Kind == ir.PartRefusal {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: tp.path})
 			}
@@ -1073,6 +1085,9 @@ func serializeUserTurnBlocks(parts []trackedReqPart, losses *[]ir.Loss) ([]seria
 				// placeholder drops so MSG-EMPTY-TEXT and Law Q4 both hold.
 				recordDroppedEmptyTextLosses(p, tp.path, losses)
 				continue
+			}
+			if p.Token != nil {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: tp.path})
 			}
 			if p.Kind == ir.PartRefusal {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossRefusalInlined, Path: tp.path})

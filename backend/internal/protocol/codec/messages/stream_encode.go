@@ -484,6 +484,9 @@ func (e *StreamEncoder) handlePartEnd(ev ir.Event, frames *[]sse.Frame, losses *
 		if len(p.Annotations) > 0 {
 			*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: pPath})
 		}
+		if p.Token != nil {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+		}
 
 		// Open lazily when non-empty text, cache_control, or same-origin Extra
 		// arrived only on the completed part_end snapshot.

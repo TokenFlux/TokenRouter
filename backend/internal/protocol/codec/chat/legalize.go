@@ -1116,9 +1116,10 @@ func shouldRetainAssistantReasoning(mode ir.HistoryMode, hasToolCalls bool) bool
 	}
 }
 
-// recordPartMetadataLosses emits cache_mark_dropped, id_rewritten, and
-// annotation_dropped losses for part metadata unsupported on Chat wire messages.
-// Callers pass checkID=false when the enclosing part kind handles IDs separately.
+// recordPartMetadataLosses emits cache_mark_dropped, id_rewritten,
+// annotation_dropped, and replay_token_dropped losses for part metadata
+// unsupported on Chat wire messages. Callers pass checkID=false when the
+// enclosing part kind handles IDs separately.
 func recordPartMetadataLosses(p ir.Part, path string, checkID bool, losses *[]ir.Loss) {
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
@@ -1128,6 +1129,9 @@ func recordPartMetadataLosses(p ir.Part, path string, checkID bool, losses *[]ir
 	}
 	if len(p.Annotations) > 0 {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: path})
+	}
+	if p.Token != nil {
+		*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
 	}
 }
 

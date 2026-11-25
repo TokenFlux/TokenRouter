@@ -1050,7 +1050,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/legacy_history.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1060,7 +1060,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_carrier_roundtrip.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1070,7 +1070,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_encrypted_only.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1080,7 +1080,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/reasoning_summary.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -1110,7 +1110,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/refusal.sse",
-      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks. Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+      "summary": "Emits semantic refusal content frames instead of dropping streamed refusal blocks."
     },
     {
       "scope": "stage1_text",
@@ -1232,7 +1232,7 @@
       "upstream": "openai_chat_completions",
       "direction": "stream_flags",
       "fixture": "wire/openai_chat_completions/stream/upstream_sse_quirks.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF. Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
+      "summary": "Emits a trc1:plain continuity signature_delta(Semantic=true,Terminal=false) frame before closing tokenless thinking blocks."
     },
     {
       "scope": "stage1_text",
@@ -7352,7 +7352,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
-      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory. Populates valid \"{}\" tool_use.input JSON objects in buffered Anthropic Messages responses when upstream Gemini functionCall omits args, whereas legacy GeminiToAnthropicResponseProcessor omitted input.",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -7504,7 +7504,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream_flags",
       "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+      "summary": "Flushes a canonical input_json_delta(\"{}\")(Semantic=true,Terminal=false) frame before closing Gemini functionCall blocks that omitted args."
     },
     {
       "scope": "stage4_antigravity",
@@ -8107,7 +8107,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream",
       "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
-      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory.",
+      "summary": "Omits non-standard signature field from Anthropic Messages tool_use content_block_start while retaining call-bound thoughtSignature in CallMemory. Populates valid \"{}\" tool_use.input JSON objects in buffered Anthropic Messages responses when upstream Gemini functionCall omits args, whereas legacy GeminiToAnthropicResponseProcessor omitted input.",
       "reference": "https://docs.anthropic.com/en/api/messages"
     },
     {
@@ -8259,7 +8259,7 @@
       "upstream": "gemini_generate_content",
       "direction": "stream_flags",
       "fixture": "wire/gemini_generate_content/stream/tool_args_empty.sse",
-      "summary": "Streams input_json_delta(Semantic=true,Terminal=false) frames live as upstream Chat tool_calls arrive instead of buffering until EOF."
+      "summary": "Flushes a canonical input_json_delta(\"{}\")(Semantic=true,Terminal=false) frame before closing Gemini functionCall blocks that omitted args."
     },
     {
       "scope": "stage4_antigravity",

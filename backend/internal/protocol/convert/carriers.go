@@ -59,7 +59,12 @@ type streamCarrierSealer struct {
 	activeOrigIdx     int            // currently open source part index, or -1
 	activeOutIdx      int            // currently open output part index, or -1
 	activeInlineImg   bool           // true when open PartMedia renders as Markdown data URL text
-	callSeq           int            // monotonic fallback counter for synthesized CallIDs
+	// deferredText and deferredTextOrig buffer a metadata-free empty PartText
+	// start on foreign non-Gemini routes until non-empty text arrives or
+	// EventPartEnd resolves signature-only suppression; deferredTextOrig is -1 when inactive.
+	deferredText     *ir.Part // buffered empty PartText start skeleton
+	deferredTextOrig int      // source part index of deferredText, or -1
+	callSeq          int      // monotonic fallback counter for synthesized CallIDs
 }
 
 // newStreamCarrierSealer constructs a per-stream sealer for route, calls, and runtime.
@@ -74,14 +79,15 @@ func newStreamCarrierSealer(route Route, calls CallMemory, runtime Runtime) *str
 		origToOutIdx:      make(map[int]int),
 		activeOrigIdx:     -1,
 		activeOutIdx:      -1,
+		deferredTextOrig:  -1,
 	}
 }
 
-// openCarriers unpacks trc1 continuity envelopes on historical reasoning and
-// tool_call parts inside req, classifies bare non-envelope tokens as
-// SchemeUnknown, and recalls upstream call IDs and call tokens from calls.
-// Returned recalledSlots marks [msgIdx][partIdx] positions whose Call.Token
-// came from CallMemory rather than incoming wire JSON.
+// openCarriers unpacks trc1 continuity envelopes on historical reasoning,
+// assistant text, and tool_call parts inside req, classifies bare non-envelope
+// tokens as SchemeUnknown, and recalls upstream call IDs and call tokens from
+// calls. Returned recalledSlots marks [msgIdx][partIdx] positions whose
+// Call.Token came from CallMemory rather than incoming wire JSON.
 //
 // When CallMemory recalls an original UpstreamID that differs from the client's
 // CallID under a matching active replay scheme, correlated downstream
@@ -341,11 +347,12 @@ func rewriteCorrelatedResultCallID(msgs []ir.Message, startMsg, startPart int, o
 	}
 }
 
-// selectReplayTokens evaluates unpacked reasoning and tool_call tokens against
-// route, retaining matching issuer tokens and clearing plain token markers so
-// target encoders apply HistoryMode. Token-only reasoning blocks emptied by
-// foreign or cross-account stripping are removed while updating coords and
-// reporting LossReplayTokenDropped against original client coordinates.
+// selectReplayTokens evaluates unpacked reasoning, assistant text, and
+// tool_call tokens against route, retaining matching issuer tokens and clearing
+// plain token markers so target encoders apply HistoryMode. Token-only
+// reasoning blocks emptied by foreign or cross-account stripping are removed
+// while updating coords and reporting LossReplayTokenDropped against original
+// client coordinates.
 //
 // Tokens recalled from CallMemory that do not match the current target dialect
 // clear silently without reporting LossReplayTokenDropped because the incoming
@@ -523,7 +530,7 @@ func schemeAndProviderMatch(scheme string, providerID int64, dialect Dialect) bo
 }
 
 // tagUpstreamResponseTokens stamps dialect.ReplayScheme and account-bound
-// ProviderID onto bare upstream reasoning and tool-call tokens in resp.
+// ProviderID onto bare upstream reasoning, text, and tool-call tokens in resp.
 func tagUpstreamResponseTokens(resp *ir.Response, dialect Dialect) {
 	if resp == nil {
 		return
@@ -592,6 +599,17 @@ func formatInlineImageMarkdown(m ir.Media) string {
 	return fmt.Sprintf("![image](data:%s;base64,%s)", m.MIME, m.Data)
 }
 
+// isMetadataFreeEmptyText reports whether p is an empty PartText carrying no
+// wire ID, annotations, cache directive, or Extra members after Token removal.
+func isMetadataFreeEmptyText(p ir.Part) bool {
+	return p.Kind == ir.PartText &&
+		p.ID == "" &&
+		p.Text == "" &&
+		len(p.Annotations) == 0 &&
+		p.Cache == nil &&
+		p.Extra.IsZero()
+}
+
 // sealResponseCarriers records tool-call identities into calls, renders
 // cross-protocol inline base64 images as Markdown data URLs, preserves
 // text-attached replay signatures in trailing reasoning blocks, and wraps
@@ -599,9 +617,12 @@ func formatInlineImageMarkdown(m ir.Media) string {
 // return (nil, nil) immediately, while non-nil responses return the
 // output-to-source part index table for remapping downstream encoder losses.
 //
-// Endpoints whose Dialect.ReplayScheme is empty drop bare upstream tokens with
-// LossReplayTokenDropped before sealing, and Chat clients drop text-attached and
-// reasoning tokens because Chat Completions exposes no opaque reasoning field.
+// Metadata-free empty text parts carrying a replay token omit the empty PartText
+// from client output so signature-only Gemini parts produce only the signed
+// reasoning carrier or LossReplayTokenDropped. Endpoints whose
+// Dialect.ReplayScheme is empty drop bare upstream tokens before sealing, and
+// Chat clients drop text-attached and reasoning tokens because Chat Completions
+// exposes no opaque reasoning field.
 func sealResponseCarriers(
 	resp *ir.Response,
 	route Route,
@@ -661,8 +682,12 @@ func sealResponseCarriers(
 			if foreignNonGemini && p.Token != nil && p.Token.Data != "" {
 				tok := p.Token
 				p.Token = nil
-				outParts = append(outParts, p)
-				outPartToOrig = append(outPartToOrig, origIdx)
+				synthOrig := origIdx
+				if !isMetadataFreeEmptyText(p) {
+					outParts = append(outParts, p)
+					outPartToOrig = append(outPartToOrig, origIdx)
+					synthOrig = -1
+				}
 				// Preserve non-thought text thoughtSignatures by emitting a trailing
 				// empty signed reasoning carrier on Messages and Responses while
 				// dropping tokens cleanly on Chat or unschemed endpoints.
@@ -685,7 +710,7 @@ func sealResponseCarriers(
 					Kind:      ir.PartReasoning,
 					Reasoning: &synthReasoning,
 				})
-				outPartToOrig = append(outPartToOrig, -1)
+				outPartToOrig = append(outPartToOrig, synthOrig)
 				continue
 			}
 			outParts = append(outParts, p)
@@ -701,6 +726,33 @@ func sealResponseCarriers(
 	return outPartToOrig, nil
 }
 
+// openDeferredText allocates the next sequential output slot for s.deferredText,
+// appends its EventPartStart onto out, and activates s.activeOutIdx for
+// subsequent deltas. Calling openDeferredText when s.deferredText is nil is a
+// no-op that leaves stream indices unchanged.
+func (s *streamCarrierSealer) openDeferredText(out *[]ir.Event) {
+	if s.deferredText == nil {
+		return
+	}
+	origIdx := s.deferredTextOrig
+	startPart := s.deferredText.Clone()
+	s.deferredText = nil
+	s.deferredTextOrig = -1
+
+	outIdx := s.nextOutIdx
+	s.nextOutIdx++
+	s.activeOrigIdx = origIdx
+	s.activeOutIdx = outIdx
+	s.activeInlineImg = false
+	s.origToOutIdx[origIdx] = outIdx
+	s.outPartToOrig = append(s.outPartToOrig, origIdx)
+	*out = append(*out, ir.Event{
+		Kind:  ir.EventPartStart,
+		Index: outIdx,
+		Part:  &startPart,
+	})
+}
+
 // sealEvents transforms sequential upstream IR events for s.route, synthesizing
 // missing client CallIDs when CallMemory is configured, recording upstream
 // CallBindings on EventPartEnd, and sealing cross-protocol reasoning tokens
@@ -708,11 +760,11 @@ func sealResponseCarriers(
 // carrier formatting error while appending incurred losses onto losses.
 //
 // On non-Gemini cross-protocol client targets, base64 image parts convert into
-// streamed Markdown data URL text deltas with LossMediaUnsupported, and plain
-// text parts carrying a non-empty Token append a synthesized signed reasoning
-// lifecycle at the next contiguous output index (or drop with
-// LossReplayTokenDropped on Chat and unschemed routes) while s.outPartToOrig
-// preserves original part coordinates for encoder loss remapping.
+// streamed Markdown data URL text deltas with LossMediaUnsupported, and
+// metadata-free empty PartText skeletons defer EventPartStart until non-empty
+// text arrives so signature-only text parts emit only the synthesized signed
+// reasoning lifecycle (or LossReplayTokenDropped on Chat and unschemed routes)
+// while s.outPartToOrig preserves original part coordinates for encoder loss remapping.
 func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) ([]ir.Event, error) {
 	foreignNonGemini := rendersForeignResponseParts(s.route)
 	out := make([]ir.Event, 0, len(events))
@@ -721,8 +773,25 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) (
 		ev := events[i]
 		switch ev.Kind {
 		case ir.EventPartStart:
+			if s.deferredText != nil {
+				s.openDeferredText(&out)
+			}
 			origIdx := ev.Index
 			origPath := fmt.Sprintf("parts[%d]", origIdx)
+			if foreignNonGemini && ev.Part != nil && ev.Part.Kind == ir.PartText {
+				cp := ev.Part.Clone()
+				cp.Token = nil
+				if isMetadataFreeEmptyText(cp) {
+					s.deferredText = &cp
+					s.deferredTextOrig = origIdx
+					s.activeOrigIdx = -1
+					s.activeOutIdx = -1
+					s.activeInlineImg = false
+					continue
+				}
+				ev.Part = &cp
+			}
+
 			outIdx := s.nextOutIdx
 			s.nextOutIdx++
 			s.activeOrigIdx = origIdx
@@ -747,11 +816,6 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) (
 					})
 					continue
 				}
-				if foreignNonGemini && ev.Part.Kind == ir.PartText && ev.Part.Token != nil {
-					cp := ev.Part.Clone()
-					cp.Token = nil
-					ev.Part = &cp
-				}
 				if ev.Part.Kind == ir.PartToolCall && ev.Part.Call != nil && ev.Part.Call.Tool.Kind != ir.ToolHosted && s.calls != nil {
 					if ev.Part.Call.CallID == "" {
 						s.callSeq++
@@ -770,6 +834,12 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) (
 			out = append(out, ev)
 
 		case ir.EventPartDelta:
+			if s.deferredText != nil {
+				if ev.Delta == nil || ev.Delta.Text == "" {
+					continue
+				}
+				s.openDeferredText(&out)
+			}
 			if s.activeOutIdx >= 0 {
 				ev.Index = s.activeOutIdx
 			}
@@ -778,6 +848,72 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) (
 		case ir.EventPartEnd:
 			origIdx := ev.Index
 			origPath := fmt.Sprintf("parts[%d]", origIdx)
+			if s.deferredText != nil && origIdx == s.deferredTextOrig {
+				if ev.Part != nil && ev.Part.Kind == ir.PartText && ev.Part.Token != nil && ev.Part.Token.Data != "" {
+					tok := ev.Part.Token
+					cp := ev.Part.Clone()
+					cp.Token = nil
+					synthOrig := origIdx
+					if !isMetadataFreeEmptyText(cp) {
+						s.openDeferredText(&out)
+						endIdx := s.activeOutIdx
+						s.activeOrigIdx = -1
+						s.activeOutIdx = -1
+						out = append(out, ir.Event{
+							Kind:  ir.EventPartEnd,
+							Index: endIdx,
+							Part:  &cp,
+						})
+						synthOrig = -1
+					} else {
+						s.deferredText = nil
+						s.deferredTextOrig = -1
+					}
+					if !ir.IsCarrierScheme(s.route.Dialect.ReplayScheme) ||
+						s.route.Client == protocol.ProtocolOpenAIChatCompletions {
+						*losses = append(*losses, ir.Loss{
+							Kind: ir.LossReplayTokenDropped,
+							Path: origPath,
+						})
+						continue
+					}
+					synthIdx := s.nextOutIdx
+					s.nextOutIdx++
+					s.outPartToOrig = append(s.outPartToOrig, synthOrig)
+					synthReasoning := ir.Reasoning{
+						Summary: true,
+						Token:   tok,
+					}
+					if err := sealReasoningPart(&synthReasoning, s.route, origPath, losses); err != nil {
+						return nil, err
+					}
+					startSynth := ir.Part{
+						Kind:      ir.PartReasoning,
+						Reasoning: &ir.Reasoning{Summary: true},
+					}
+					endSynth := ir.Part{
+						Kind:      ir.PartReasoning,
+						Reasoning: &synthReasoning,
+					}
+					out = append(out,
+						ir.Event{
+							Kind:  ir.EventPartStart,
+							Index: synthIdx,
+							Part:  &startSynth,
+						},
+						ir.Event{
+							Kind:  ir.EventPartEnd,
+							Index: synthIdx,
+							Part:  &endSynth,
+						},
+					)
+					continue
+				}
+				// Unsigned or metadata-bearing deferred text parts materialize at
+				// EventPartEnd so empty unsigned text behavior remains unchanged.
+				s.openDeferredText(&out)
+			}
+
 			outIdx := s.activeOutIdx
 			if outIdx < 0 {
 				if mapped, ok := s.origToOutIdx[origIdx]; ok {
@@ -902,6 +1038,17 @@ func (s *streamCarrierSealer) sealEvents(events []ir.Event, losses *[]ir.Loss) (
 			}
 
 			ev.Index = outIdx
+			out = append(out, ev)
+
+		case ir.EventError:
+			if s.deferredText != nil {
+				s.openDeferredText(&out)
+			}
+			out = append(out, ev)
+
+		case ir.EventResponseEnd:
+			s.deferredText = nil
+			s.deferredTextOrig = -1
 			out = append(out, ev)
 
 		default:

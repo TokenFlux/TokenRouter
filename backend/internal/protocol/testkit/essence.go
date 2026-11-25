@@ -60,16 +60,17 @@ type irPathStep struct {
 // trackedPart wraps an ir.EssencePart with tombstone and deferred alignment flags
 // so sibling indices stay fixed throughout phase-one loss recording.
 type trackedPart struct {
-	part            ir.EssencePart   // current normalized part state
-	nestedContent   []trackedPart    // tracked Result.Content slots for tool_result parts
-	inlinedMedia    *ir.EssenceMedia // expected base64 image descriptor after markdown_data_url
-	dropped         bool             // true when a loss omitted this part
-	inlined         bool             // true after reasoning_text_inlined converted this part
-	toolLowered     bool             // true when tool_lowered targeted this call or result
-	wasCustom       bool             // true when a lowered call originated as ToolCustom
-	partIDRewritten bool             // true when id_rewritten targeted Part.ID
-	callIDRewritten bool             // true when id_rewritten targeted CallID on call or result
-	relocateMedia   bool             // true when media_relocated targeted this tool_result
+	part             ir.EssencePart   // current normalized part state
+	nestedContent    []trackedPart    // tracked Result.Content slots for tool_result parts
+	inlinedMedia     *ir.EssenceMedia // expected base64 image descriptor after markdown_data_url
+	dropped          bool             // true when a loss omitted this part
+	textTokenDropped bool             // true when replay_token_dropped cleared a text-attached token
+	inlined          bool             // true after reasoning_text_inlined converted this part
+	toolLowered      bool             // true when tool_lowered targeted this call or result
+	wasCustom        bool             // true when a lowered call originated as ToolCustom
+	partIDRewritten  bool             // true when id_rewritten targeted Part.ID
+	callIDRewritten  bool             // true when id_rewritten targeted CallID on call or result
+	relocateMedia    bool             // true when media_relocated targeted this tool_result
 }
 
 // trackedMsg wraps an ir.EssenceMessage with fixed part slots and turn-level flags.
@@ -129,7 +130,8 @@ type materializedMsg struct {
 	partsReordered bool          // whether parts inside this turn may be reordered
 }
 
-// markdownDataURLSpan holds one parsed ![image](data:<mime>;base64,<b64>) span.
+// markdownDataURLSpan holds the raw Markdown substring, MIME type, and base64
+// payload extracted from one inline image data URL.
 type markdownDataURLSpan struct {
 	raw  string // complete "![image](data:<mime>;base64,<b64>)" substring
 	mime string // extracted MIME string before ";base64,"
@@ -560,9 +562,7 @@ func recordReplayTokenDropped(doc *trackedDoc, loss ir.Loss) error {
 		return nil
 	case tp.part.Kind == ir.PartText && tp.part.Token != nil:
 		tp.part.Token = nil
-		if tp.part.Text == "" && len(tp.part.Annotations) == 0 && tp.part.CacheTTL == "" && !tp.part.HasExtra {
-			tp.dropped = true
-		}
+		tp.textTokenDropped = true
 		return nil
 	default:
 		if isDirectDroppedReasoningSlot(doc, steps) {
@@ -2097,7 +2097,8 @@ func reconcileRootResponseParts(rootParts []trackedPart, dstParts []ir.EssencePa
 			if tp.part.Kind == ir.PartText && tp.part.Token != nil {
 				tok := tp.part.Token
 				tp.part.Token = nil
-				if tp.part.Text != "" || len(tp.part.Annotations) > 0 || tp.part.CacheTTL != "" || tp.part.HasExtra {
+				keptText := tp.part.ID != "" || tp.part.Text != "" || len(tp.part.Annotations) > 0 || tp.part.CacheTTL != "" || tp.part.HasExtra
+				if keptText {
 					expanded = append(expanded, tp)
 				}
 				dReasoning := findNthPartOfKind(dstParts, ir.PartReasoning, reasoningOrd)
@@ -2108,7 +2109,7 @@ func reconcileRootResponseParts(rootParts []trackedPart, dstParts []ir.EssencePa
 							Token: tok,
 						},
 					},
-					partIDRewritten: dReasoning != nil && dReasoning.ID != "",
+					partIDRewritten: (!keptText && tp.partIDRewritten) || (dReasoning != nil && dReasoning.ID != ""),
 				}
 				reasoningOrd++
 				expanded = append(expanded, synth)
@@ -2120,6 +2121,19 @@ func reconcileRootResponseParts(rootParts []trackedPart, dstParts []ir.EssencePa
 	}
 
 	wantTextCount := countPartsOfKind(dstParts, ir.PartText)
+	if countTrackedPartsOfKind(rootParts, ir.PartText) > wantTextCount {
+		filtered := make([]trackedPart, 0, len(rootParts))
+		for i, tp := range rootParts {
+			if tp.part.Kind == ir.PartText && tp.textTokenDropped &&
+				tp.part.ID == "" && tp.part.Text == "" && len(tp.part.Annotations) == 0 &&
+				tp.part.CacheTTL == "" && !tp.part.HasExtra &&
+				countTrackedPartsOfKind(filtered, ir.PartText)+countTrackedPartsOfKind(rootParts[i+1:], ir.PartText) >= wantTextCount {
+				continue
+			}
+			filtered = append(filtered, tp)
+		}
+		rootParts = filtered
+	}
 	if countTrackedPartsOfKind(rootParts, ir.PartText) > wantTextCount && wantTextCount > 0 {
 		coalesced := make([]trackedPart, 0, len(rootParts))
 		for i, tp := range rootParts {

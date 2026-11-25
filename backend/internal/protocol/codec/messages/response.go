@@ -254,6 +254,9 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 			if len(p.Annotations) > 0 {
 				losses = append(losses, ir.Loss{Kind: ir.LossAnnotationDropped, Path: pPath})
 			}
+			if p.Token != nil {
+				losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+			}
 			cache := encodeCacheControl(p.Cache, pPath+".cache", &losses)
 			pUnknown := restoreOrDropExtra(p.Extra, pPath, &losses)
 			if p.Text == "" && cache == nil && len(pUnknown) == 0 {

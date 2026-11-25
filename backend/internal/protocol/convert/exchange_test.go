@@ -1015,3 +1015,402 @@ func TestExchangeInlineBase64ImageAndSignedNonThoughtTextParity(t *testing.T) {
 		}
 	}
 }
+
+// TestExchangeEmptySignedNonThoughtTextSuppressionAndReplay exercises upstream
+// Gemini responses and SSE streams that emit metadata-free empty PartText blocks
+// carrying thoughtSignature values without preceding unsigned text, both after a
+// functionCall and standalone. Cross-protocol conversion must omit residual
+// empty text blocks, satisfy Laws S3, S4, and S6 across schemed and unschemed
+// routes, emit no empty Responses message items, and replay signatures cleanly on Turn 2.
+func TestExchangeEmptySignedNonThoughtTextSuppressionAndReplay(t *testing.T) {
+	yes := true
+	dialects := []struct {
+		name   string
+		scheme string
+		d      Dialect
+	}{
+		{
+			name:   "antigravity_claude",
+			scheme: ir.SchemeAntigravityClaude,
+			d: Dialect{
+				Name:             "antigravity",
+				Tools:            ToolSupportFunction,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     ir.SchemeAntigravityClaude,
+				ReasoningHistory: HistoryNone,
+				SchemaDialect:    SchemaAntigravity,
+				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true, ForceBudget: true},
+			},
+		},
+		{
+			name:   "gemini",
+			scheme: ir.SchemeGemini,
+			d: Dialect{
+				Name:             "gemini",
+				Tools:            ToolSupportFunction,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     ir.SchemeGemini,
+				ReasoningHistory: HistoryNone,
+				SchemaDialect:    SchemaGemini,
+				PlaceholderToken: geminiPlaceholderSignature,
+				Reasoning:        ReasoningCapabilities{ControlsKnown: true, Supported: &yes, Toggle: true, Budget: true},
+			},
+		},
+		{
+			name:   "unschemed",
+			scheme: "",
+			d: Dialect{
+				Name:             "unschemed_gemini_proxy",
+				Tools:            ToolSupportFunction,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     "",
+				ReasoningHistory: HistoryNone,
+				SchemaDialect:    SchemaGemini,
+			},
+		},
+	}
+
+	shapes := []struct {
+		name    string
+		sig     string
+		hasCall bool
+		rawSSE  []byte
+		rawJSON []byte
+	}{
+		{
+			name:    "after_function_call",
+			sig:     "sig_after_fc_99",
+			hasCall: true,
+			rawSSE: []byte(
+				"data: {\"responseId\":\"gem_empty_sig_fc\",\"modelVersion\":\"gemini-3-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call_fc_sig_1\",\"name\":\"get_weather\",\"args\":{\"city\":\"Tokyo\"}}}]}}]}\n\n" +
+					"data: {\"responseId\":\"gem_empty_sig_fc\",\"modelVersion\":\"gemini-3-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\",\"thoughtSignature\":\"sig_after_fc_99\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":8,\"totalTokenCount\":18}}\n\n",
+			),
+			rawJSON: []byte(`{
+				"responseId":"gem_empty_sig_fc",
+				"modelVersion":"gemini-3-pro",
+				"candidates":[{
+					"index":0,
+					"content":{"role":"model","parts":[
+						{"functionCall":{"id":"call_fc_sig_1","name":"get_weather","args":{"city":"Tokyo"}}},
+						{"text":"","thoughtSignature":"sig_after_fc_99"}
+					]},
+					"finishReason":"STOP"
+				}],
+				"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":8,"totalTokenCount":18}
+			}`),
+		},
+		{
+			name:    "standalone",
+			sig:     "sig_standalone_77",
+			hasCall: false,
+			rawSSE: []byte(
+				"data: {\"responseId\":\"gem_empty_sig_only\",\"modelVersion\":\"gemini-3-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\",\"thoughtSignature\":\"sig_standalone_77\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":1,\"totalTokenCount\":10}}\n\n",
+			),
+			rawJSON: []byte(`{
+				"responseId":"gem_empty_sig_only",
+				"modelVersion":"gemini-3-pro",
+				"candidates":[{
+					"index":0,
+					"content":{"role":"model","parts":[
+						{"text":"","thoughtSignature":"sig_standalone_77"}
+					]},
+					"finishReason":"STOP"
+				}],
+				"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":1,"totalTokenCount":10}
+			}`),
+		},
+	}
+
+	clients := []struct {
+		proto protocol.ProtocolID
+		model string
+	}{
+		{proto: protocol.ProtocolAnthropicMessages, model: "claude-sonnet-4-5"},
+		{proto: protocol.ProtocolOpenAIResponses, model: "gpt-5"},
+		{proto: protocol.ProtocolOpenAIChatCompletions, model: "gpt-4o"},
+	}
+
+	for _, sh := range shapes {
+		for _, dl := range dialects {
+			for _, cl := range clients {
+				t.Run(sh.name+"_"+dl.name+"_"+string(cl.proto), func(t *testing.T) {
+					reqBytes := minimalClientRequestWithWeatherTool(cl.proto)
+					route := Route{
+						Client:   cl.proto,
+						Upstream: protocol.ProtocolGeminiGenerateContent,
+						Dialect:  dl.d,
+					}
+					mem := newMemCallMemory()
+					exStream, err := NewExchange(reqBytes, Options{
+						Route:       route,
+						Calls:       mem,
+						ClientModel: cl.model,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+
+					fixStream := testkit.Fixture{
+						Name:     sh.name,
+						Scenario: sh.name,
+						Protocol: protocol.ProtocolGeminiGenerateContent,
+						Kind:     testkit.FixtureStream,
+						Data:     sh.rawSSE,
+					}
+					if !sh.hasCall && (dl.scheme == "" || cl.proto == protocol.ProtocolOpenAIChatCompletions) {
+						fixStream.Scenario = "empty_response"
+					}
+					rawFrames, err := fixStream.Frames()
+					require.NoError(t, err)
+
+					st := exStream.Stream()
+					var outFrames []sse.Frame
+					for _, f := range rawFrames {
+						batch, wErr := st.Write(f)
+						require.NoError(t, wErr)
+						outFrames = append(outFrames, batch...)
+					}
+					tail, err := st.Close(nil)
+					require.NoError(t, err)
+					outFrames = append(outFrames, tail...)
+
+					require.Empty(t, testkit.ValidateStreamGrammar(cl.proto, outFrames, testkit.GrammarOptions{}))
+					rawClientSSE := string(formatSSEFrames(outFrames))
+					if cl.proto == protocol.ProtocolOpenAIResponses {
+						require.NotContains(t, rawClientSSE, `"type":"message"`, "signature-only empty text must not emit an empty Responses message item")
+					}
+
+					_, srcResp := decodeRawStreamToResponse(t, protocol.ProtocolGeminiGenerateContent, sh.rawSSE)
+					tagUpstreamResponseTokens(srcResp, exStream.route.Dialect)
+					_, dstResp := decodeRawStreamToResponse(t, cl.proto, formatSSEFrames(outFrames))
+					essDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), st.Losses())
+					require.NoError(t, err)
+					require.Empty(t, essDiffs, testkit.FormatJSONDiff(essDiffs))
+
+					fixResp := testkit.Fixture{
+						Name:     sh.name,
+						Scenario: fixStream.Scenario,
+						Protocol: protocol.ProtocolGeminiGenerateContent,
+						Kind:     testkit.FixtureResponse,
+						Data:     sh.rawJSON,
+					}
+					spec := routeSpec{slug: dl.name + "_" + string(cl.proto), route: route, clientMdl: cl.model}
+					verifyLawS6StreamBufferResponseParity(t, spec, reqBytes, fixStream, fixResp, outFrames, dstResp)
+
+					// Verify buffered Response also omits empty Responses message items and passes S4.
+					exBuf, err := NewExchange(reqBytes, Options{
+						Route:       route,
+						ClientModel: cl.model,
+						Runtime:     newDeterministicRuntime(),
+					})
+					require.NoError(t, err)
+					_, err = exBuf.UpstreamRequest()
+					require.NoError(t, err)
+					reqLossCount := len(exBuf.Losses())
+					clientJSON, err := exBuf.Response(sh.rawJSON)
+					require.NoError(t, err)
+					if cl.proto == protocol.ProtocolOpenAIResponses {
+						require.NotContains(t, string(clientJSON), `"type":"message"`)
+					}
+					decodedBufResp, err := DecodeResponse(cl.proto, clientJSON)
+					require.NoError(t, err)
+					bufDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(decodedBufResp), exBuf.Losses()[reqLossCount:])
+					require.NoError(t, err)
+					require.Empty(t, bufDiffs, testkit.FormatJSONDiff(bufDiffs))
+
+					// Verify Law M1 Turn 2 signature replay without spurious empty {"text":""} parts.
+					if dl.scheme != "" && cl.proto != protocol.ProtocolOpenAIChatCompletions {
+						turn2ClientReq, err := testkit.SimulateNextTurn(cl.proto, testkit.TurnInput{
+							PrevRequest:              reqBytes,
+							ResponseFrames:           outFrames,
+							SynthesizeMissingOutputs: true,
+							FollowUpUserText:         "Continue.",
+						})
+						require.NoError(t, err)
+						ex2, err := NewExchange(turn2ClientReq, Options{
+							Route:       route,
+							Calls:       mem,
+							ClientModel: cl.model,
+							Runtime:     newDeterministicRuntime(),
+						})
+						require.NoError(t, err)
+						upReq2, err := ex2.UpstreamRequest()
+						require.NoError(t, err)
+						require.Contains(t, string(upReq2), `"thoughtSignature":"`+sh.sig+`"`)
+						decodedUp2, err := DecodeRequest(protocol.ProtocolGeminiGenerateContent, upReq2)
+						require.NoError(t, err)
+						wantMsgCount := 3
+						if sh.hasCall {
+							wantMsgCount = 4
+						}
+						require.Len(t, decodedUp2.Messages, wantMsgCount)
+						for _, mp := range decodedUp2.Messages[1].Parts {
+							require.NotEqual(t, ir.PartText, mp.Kind, "Turn 2 assistant turn must not contain a residual empty PartText")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// minimalClientRequestWithWeatherTool constructs a minimal valid single-turn
+// client request declaring get_weather so tool-call replies replay cleanly.
+func minimalClientRequestWithWeatherTool(proto protocol.ProtocolID) []byte {
+	switch proto {
+	case protocol.ProtocolAnthropicMessages:
+		return []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"tools":[{"name":"get_weather","description":"Weather lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],"messages":[{"role":"user","content":"Check Tokyo."}]}`)
+	case protocol.ProtocolOpenAIResponses:
+		return []byte(`{"model":"gpt-5","stream":true,"tools":[{"type":"function","name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Check Tokyo."}]}]}`)
+	default:
+		return []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"get_weather","description":"Weather lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}],"messages":[{"role":"user","content":"Check Tokyo."}]}`)
+	}
+}
+
+// TestDirectForeignCodecsReportPartTextReplayTokenLoss exercises direct calls to
+// EncodeRequest, EncodeResponse, and NewStreamEncoder across Chat, Messages, and
+// Responses codecs when legal IR carries PartText.Token. Every non-Gemini codec
+// must report LossReplayTokenDropped at the exact part coordinate and pass VerifyEssence.
+func TestDirectForeignCodecsReportPartTextReplayTokenLoss(t *testing.T) {
+	protos := []protocol.ProtocolID{
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+	}
+	tok := &ir.ReplayToken{
+		Scheme: ir.SchemeGemini,
+		Data:   "sig_direct_codec_text_token",
+	}
+
+	for _, proto := range protos {
+		t.Run(string(proto)+"_request_nonempty_and_empty_signed_text", func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				text string
+			}{
+				{name: "nonempty", text: "Signed assistant reply."},
+				{name: "empty_with_call", text: ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					asstParts := []ir.Part{{
+						Kind:  ir.PartText,
+						Text:  tc.text,
+						Token: &ir.ReplayToken{Scheme: tok.Scheme, Data: tok.Data},
+					}}
+					msgs := []ir.Message{
+						{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "Hello"}}},
+					}
+					if tc.text == "" {
+						asstParts = append(asstParts, ir.Part{
+							Kind: ir.PartToolCall,
+							Call: &ir.ToolCall{
+								CallID:    "call_1",
+								Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "ping"},
+								Arguments: `{}`,
+							},
+						})
+						msgs = append(msgs,
+							ir.Message{Role: ir.RoleAssistant, Parts: asstParts},
+							ir.Message{Role: ir.RoleTool, Parts: []ir.Part{{
+								Kind: ir.PartToolResult,
+								Result: &ir.ToolResult{
+									CallID:  "call_1",
+									Tool:    ir.ToolRef{Kind: ir.ToolFunction, Name: "ping"},
+									Content: []ir.Part{{Kind: ir.PartText, Text: "pong"}},
+								},
+							}}},
+						)
+					} else {
+						msgs = append(msgs,
+							ir.Message{Role: ir.RoleAssistant, Parts: asstParts},
+							ir.Message{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "Follow up"}}},
+						)
+					}
+					maxOut := int64(128)
+					req := &ir.Request{
+						Model:           "test-model",
+						MaxOutputTokens: &maxOut,
+						Messages:        msgs,
+					}
+					require.NoError(t, ir.Validate(req))
+
+					wireBytes, losses, err := EncodeRequest(proto, req.Clone(), Dialect{Tools: ToolSupportFunction})
+					require.NoError(t, err)
+					require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[1].parts[0]"})
+
+					decoded, err := DecodeRequest(proto, wireBytes)
+					require.NoError(t, err)
+					diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(decoded), losses)
+					require.NoError(t, err)
+					require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+				})
+			}
+		})
+
+		t.Run(string(proto)+"_response_and_stream_signed_text", func(t *testing.T) {
+			for _, textVal := range []string{"Visible answer", ""} {
+				name := "nonempty"
+				if textVal == "" {
+					name = "empty"
+				}
+				t.Run(name, func(t *testing.T) {
+					srcResp := &ir.Response{
+						ID:    "resp_direct_tok",
+						Model: "test-model",
+						Parts: []ir.Part{{
+							Kind:  ir.PartText,
+							Text:  textVal,
+							Token: &ir.ReplayToken{Scheme: tok.Scheme, Data: tok.Data},
+						}},
+						Finish: ir.Finish{Reason: ir.FinishStop},
+					}
+					require.NoError(t, ir.ValidateResponse(srcResp))
+
+					view := ClientView{Model: "test-model", Runtime: newDeterministicRuntime()}
+					respBytes, respLosses, err := EncodeResponse(proto, srcResp.Clone(), view)
+					require.NoError(t, err)
+					require.Contains(t, respLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "parts[0]"})
+
+					dstResp, err := DecodeResponse(proto, respBytes)
+					require.NoError(t, err)
+					diffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(dstResp), respLosses)
+					require.NoError(t, err)
+					require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+					events := []ir.Event{
+						{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{ID: "resp_direct_tok", Model: "test-model"}},
+						{Kind: ir.EventPartStart, Index: 0, Part: &ir.Part{Kind: ir.PartText}},
+					}
+					if textVal != "" {
+						events = append(events, ir.Event{Kind: ir.EventPartDelta, Index: 0, Delta: &ir.Delta{Text: textVal}})
+					}
+					events = append(events,
+						ir.Event{Kind: ir.EventPartEnd, Index: 0, Part: &ir.Part{
+							Kind:  ir.PartText,
+							Text:  textVal,
+							Token: &ir.ReplayToken{Scheme: tok.Scheme, Data: tok.Data},
+						}},
+						ir.Event{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishStop}},
+					)
+					require.NoError(t, ir.ValidateStream(events))
+
+					enc, err := NewStreamEncoder(proto, ClientView{Model: "test-model", Runtime: newDeterministicRuntime()})
+					require.NoError(t, err)
+					var frames []sse.Frame
+					var streamLosses []ir.Loss
+					for _, ev := range events {
+						fBatch, lBatch, encErr := enc.Encode(ev.Clone())
+						require.NoError(t, encErr)
+						frames = append(frames, fBatch...)
+						streamLosses = append(streamLosses, lBatch...)
+					}
+					require.Contains(t, streamLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "parts[0]"})
+
+					_, decodedStreamResp := decodeRawStreamToResponse(t, proto, formatSSEFrames(frames))
+					sDiffs, err := testkit.VerifyEssence(ir.ResponseEssence(srcResp), ir.ResponseEssence(decodedStreamResp), streamLosses)
+					require.NoError(t, err)
+					require.Empty(t, sDiffs, testkit.FormatJSONDiff(sDiffs))
+				})
+			}
+		})
+	}
+}

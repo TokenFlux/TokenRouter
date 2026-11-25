@@ -2292,8 +2292,8 @@ func evalStreamFlagDiffs(
 		d12ChatResponsesQuirks: !ctx.abnormal && ctx.scenario == "upstream_sse_quirks" &&
 			ctx.spec.slug == "chat_to_responses",
 		d12LiveToolInputDeltas: !ctx.abnormal &&
-			(ctx.spec.slug == "messages_to_chat" ||
-				(isStage4AntigravityRoute(ctx.spec.slug) && ctx.spec.route.Client == protocol.ProtocolAnthropicMessages && hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames))),
+			ctx.spec.slug == "messages_to_chat" &&
+			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
 		d12PlainSignatureDelta: !ctx.abnormal &&
 			(ctx.spec.slug == "messages_to_chat" || ctx.spec.slug == "messages_to_gemini" ||
 				ctx.spec.slug == "antigravity_messages_claude" || ctx.spec.slug == "antigravity_messages_gemini") &&
@@ -2311,7 +2311,9 @@ func evalStreamFlagDiffs(
 		d12AntigravityGroundingMerge: !ctx.abnormal && ctx.scenario == "tools_hosted_search" &&
 			isStage4AntigravityRoute(ctx.spec.slug),
 		d12OmittedArgsInputDelta: !ctx.abnormal &&
-			ctx.spec.slug == "messages_to_gemini" &&
+			(ctx.spec.slug == "messages_to_gemini" ||
+				ctx.spec.slug == "antigravity_messages_claude" ||
+				ctx.spec.slug == "antigravity_messages_gemini") &&
 			ctx.scenario == "tool_args_empty" &&
 			hasMessagesToolUseDeltaCountDiff(ctx.legFrames, ctx.newFrames),
 		d12GeminiSignatureDelta: !ctx.abnormal &&
@@ -5358,12 +5360,6 @@ func assertAlignedFrameFlagsMatch(
 	omitChatRoleOnQuirk := plan.d12ChatResponsesQuirks &&
 		countWireFrameRole(protocol.ProtocolOpenAIChatCompletions, ctx.legFrames, "chat_role") == 0
 
-	if plan.d3AntigravityQuirkDupReplay {
-		// Legacy GeminiToAnthropicStreamProcessor re-emitted cumulative text and
-		// duplicate-ID functionCall batches; verify new stream flags via invariants.
-		return
-	}
-
 	legCanon := projectAlignedFrameTokens(t, ctx, ctx.legFrames, plan, true, false)
 	newCanon := projectAlignedFrameTokens(t, ctx, ctx.newFrames, plan, false, omitChatRoleOnQuirk)
 
@@ -5540,6 +5536,9 @@ func exciseAuthorizedSegmentFrames(
 	isLegacy bool,
 ) []sse.Frame {
 	t.Helper()
+	if isLegacy && plan.d3AntigravityQuirkDupReplay {
+		frames = exciseDuplicateLegacyToolBlocks(clientProto, frames)
+	}
 	switch clientProto {
 	case protocol.ProtocolAnthropicMessages:
 		if isLegacy && plan.d12HostedSearchOpaque {
@@ -5795,6 +5794,117 @@ func filterMessagesBlocks(frames []sse.Frame, dropPred func(blockType, name stri
 		out = append(out, f)
 	}
 	return out
+}
+
+// exciseDuplicateLegacyToolBlocks drops only replayed duplicate-ID tool-call
+// block segments from legacy Antigravity SSE streams when upstream Gemini
+// re-sent an already-emitted explicit functionCall ID. First-seen tool blocks,
+// assistant text deltas, and envelope lifecycle frames remain untouched so
+// shared frames align 1-to-1 against ir.Sequencer output.
+func exciseDuplicateLegacyToolBlocks(clientProto protocol.ProtocolID, frames []sse.Frame) []sse.Frame {
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		seenIDs := make(map[string]bool)
+		var out []sse.Frame
+		dropping := false
+		for _, f := range frames {
+			ev := strings.TrimSpace(f.Event)
+			if ev == "content_block_start" {
+				var p struct {
+					ContentBlock struct {
+						Type string `json:"type"`
+						ID   string `json:"id"`
+					} `json:"content_block"`
+				}
+				_ = jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true))
+				if p.ContentBlock.Type == "tool_use" && p.ContentBlock.ID != "" {
+					if seenIDs[p.ContentBlock.ID] {
+						dropping = true
+						continue
+					}
+					seenIDs[p.ContentBlock.ID] = true
+				}
+			}
+			if dropping {
+				if ev == "content_block_stop" {
+					dropping = false
+				}
+				continue
+			}
+			out = append(out, f)
+		}
+		return out
+
+	case protocol.ProtocolOpenAIResponses:
+		seenCallIDs := make(map[string]bool)
+		dupOutputIdx := make(map[int]bool)
+		for _, f := range frames {
+			lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
+			if lbl != "response.output_item.added" {
+				continue
+			}
+			var p struct {
+				OutputIndex *int `json:"output_index"`
+				Item        struct {
+					Type   string `json:"type"`
+					CallID string `json:"call_id"`
+				} `json:"item"`
+			}
+			if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) == nil &&
+				p.OutputIndex != nil && p.Item.Type == "function_call" && p.Item.CallID != "" {
+				if seenCallIDs[p.Item.CallID] {
+					dupOutputIdx[*p.OutputIndex] = true
+				} else {
+					seenCallIDs[p.Item.CallID] = true
+				}
+			}
+		}
+		var out []sse.Frame
+		for _, f := range frames {
+			var probe struct {
+				OutputIndex *int `json:"output_index"`
+			}
+			if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &probe, jsontext.AllowInvalidUTF8(true)) == nil &&
+				probe.OutputIndex != nil && dupOutputIdx[*probe.OutputIndex] {
+				continue
+			}
+			out = append(out, f)
+		}
+		return out
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		seenIDs := make(map[string]bool)
+		dupToolIdx := make(map[int]bool)
+		var out []sse.Frame
+		for _, f := range frames {
+			var p struct {
+				Choices []struct {
+					Delta struct {
+						ToolCalls []struct {
+							Index int    `json:"index"`
+							ID    string `json:"id"`
+						} `json:"tool_calls"`
+					} `json:"delta"`
+				} `json:"choices"`
+			}
+			if jsonv2.Unmarshal(bytes.TrimSpace(f.Data), &p, jsontext.AllowInvalidUTF8(true)) == nil &&
+				len(p.Choices) == 1 && len(p.Choices[0].Delta.ToolCalls) == 1 {
+				tc := p.Choices[0].Delta.ToolCalls[0]
+				if tc.ID != "" {
+					if seenIDs[tc.ID] {
+						dupToolIdx[tc.Index] = true
+						continue
+					}
+					seenIDs[tc.ID] = true
+				} else if dupToolIdx[tc.Index] {
+					continue
+				}
+			}
+			out = append(out, f)
+		}
+		return out
+	}
+	return frames
 }
 
 // groupResponsesFramesByOutputIndex groups interleaved legacy Responses item
@@ -7867,7 +7977,8 @@ func TestLegacyDiffStage4AntigravityScenarios(t *testing.T) {
 	)
 }
 
-// isStage4AntigravityRoute reports whether slug belongs to stage4AntigravityRoutes.
+// isStage4AntigravityRoute reports whether slug names one of the six Stage 4
+// Antigravity differential conversion routes.
 func isStage4AntigravityRoute(slug string) bool {
 	return strings.HasPrefix(slug, "antigravity_")
 }
@@ -8049,7 +8160,7 @@ func diffStage4AntigravityStreamsBufferedAndUsage(t *testing.T, acc *ledgerAccum
 				evalStreamContentDiffs(t, acc, ctx, legViol, legDecErr)
 
 				if pairedBufJSON, hasBuf := respByScenario[sFix.Scenario]; hasBuf {
-					verifyStage4AntigravityBufferedParity(t, spec, reqBytes, mapping, unwrappedFrames, pairedBufJSON, newResp)
+					verifyStage4AntigravityBufferedParity(t, acc, ctx, reqBytes, mapping, unwrappedFrames, pairedBufJSON, newResp)
 				}
 			} else {
 				verifyNewStreamFlagInvariants(t, ctx)
@@ -8065,10 +8176,11 @@ func diffStage4AntigravityStreamsBufferedAndUsage(t *testing.T, acc *ledgerAccum
 // Exchange.Response against legacy GeminiToAnthropicResponseProcessor (+ compat
 // Responses/Chat buffered adapters) on paired non-streaming fixtures. Visible
 // text, visible reasoning, and tool calls must match zero-diff outside D2
-// grounding citations.
+// grounding citations, while legacy buffered schema violations require explicit D3 ledgering.
 func verifyStage4AntigravityBufferedParity(
 	t *testing.T,
-	spec routeSpec,
+	acc *ledgerAccumulator,
+	ctx streamEvalContext,
 	reqBytes []byte,
 	mapping bridge.ResponsesClientToolMapping,
 	rawFrames []sse.Frame,
@@ -8076,6 +8188,7 @@ func verifyStage4AntigravityBufferedParity(
 	streamDecodedResp *ir.Response,
 ) {
 	t.Helper()
+	spec := ctx.spec
 	exBuf, err := NewExchange(reqBytes, Options{
 		Route:       spec.route,
 		ClientModel: spec.clientMdl,
@@ -8108,9 +8221,32 @@ func verifyStage4AntigravityBufferedParity(
 	legBufBytes, err := legacyConvertAntigravityBufferedResponse(spec.slug, spec.clientMdl, mapping, upstreamJSON)
 	require.NoError(t, err)
 	legBufResp, legErr := DecodeResponse(spec.route.Client, legBufBytes)
-	if legErr != nil {
+	if ctx.scenario == "tool_args_empty" && spec.route.Client == protocol.ProtocolAnthropicMessages && legErr != nil {
+		require.ErrorContains(t, legErr, "tool_use.input must be a valid JSON object",
+			"unexpected legacy buffered decode error on %s (%s)", ctx.fixturePath, spec.slug)
+		require.NotNil(t, ctx.legResp)
+		require.Equal(t, extractVisibleText(ctx.legResp), extractVisibleText(newBufResp))
+		require.Equal(t, extractVisibleReasoningText(ctx.legResp), extractVisibleReasoningText(newBufResp))
+		require.True(t, equalVisibleToolCalls(
+			extractVisibleToolCallsForRoute(ctx.legResp, false, true),
+			extractVisibleToolCallsForRoute(newBufResp, false, true),
+		))
+		d3BufEntry := testkit.DiffLedgerEntry{
+			Scope:     acc.scope,
+			Category:  testkit.DiffD3,
+			Route:     spec.slug,
+			Client:    spec.route.Client,
+			Upstream:  spec.route.Upstream,
+			Direction: testkit.DiffDirStream,
+			Fixture:   ctx.fixturePath,
+			Summary:   "Populates valid \"{}\" tool_use.input JSON objects in buffered Anthropic Messages responses when upstream Gemini functionCall omits args, whereas legacy GeminiToAnthropicResponseProcessor omitted input.",
+			Reference: refAnthropicSpec,
+		}
+		verifyStreamLedgerAcceptance(t, d3BufEntry, ctx)
+		acc.add(d3BufEntry)
 		return
 	}
+	require.NoError(t, legErr, "legacy buffered response failed DecodeResponse on %s (%s)", ctx.fixturePath, spec.slug)
 	require.Equal(t, extractVisibleText(legBufResp), extractVisibleText(newBufResp),
 		"Stage 4 buffered visible text mismatch on %s", spec.slug)
 	require.Equal(t, extractVisibleReasoningText(legBufResp), extractVisibleReasoningText(newBufResp),
@@ -8557,9 +8693,11 @@ func legacyConvertAntigravityBufferedResponse(
 	return nil, fmt.Errorf("unknown Antigravity route %q", slug)
 }
 
-// annotateLegacyAntigravityObservedSink computes per-frame Semantic and Terminal
-// flags using the exact observedSink.Emit combination in upstream/antigravity/execute.go:
-// bridge.CompatOutputMeaning, protocolanthropic.ObserveEvent, and protocolgemini.ObservePayload.
+// annotateLegacyAntigravityObservedSink populates Semantic and Terminal flags
+// on frames in place using the observedSink.Emit combination from
+// upstream/antigravity/execute.go: bridge.CompatOutputMeaning,
+// protocolanthropic.ObserveEvent, and protocolgemini.ObservePayload. It mutates
+// each element of frames directly and returns the same slice.
 func annotateLegacyAntigravityObservedSink(frames []sse.Frame) []sse.Frame {
 	for i := range frames {
 		wire := sse.Append(nil, frames[i])
@@ -8630,9 +8768,10 @@ func isLegacyMeaningfulCompatEvent(event *bridge.AnthropicStreamEvent) bool {
 	return false
 }
 
-// isEmptyMessagesThinkingDeltaFrame reports whether f is a Messages
-// content_block_delta carrying an empty thinking_delta (""). Non-delta events
-// and malformed JSON payloads return false.
+// isEmptyMessagesThinkingDeltaFrame reports whether f is an Anthropic Messages
+// content_block_delta SSE frame carrying an empty thinking_delta("") string.
+// Non-delta event names, non-empty thinking chunks, and malformed JSON payloads
+// return false.
 func isEmptyMessagesThinkingDeltaFrame(f sse.Frame) bool {
 	if strings.TrimSpace(f.Event) != "content_block_delta" {
 		return false
@@ -8721,10 +8860,11 @@ func isEmptyLegacyResponsesReasoningDoneFrame(f sse.Frame) (int, bool) {
 	return *p.OutputIndex, true
 }
 
-// isSecondGroundingTextBlockToken reports whether f is one of the block-split
-// boundary frames (closing content index 0 and immediately opening content
-// index 1) emitted by legacy GeminiToAnthropicStreamProcessor when appending a
-// groundingMetadata footer after visible model text.
+// isSecondGroundingTextBlockToken reports whether f is a block-split boundary
+// frame closing content index 0 or opening content index 1 when legacy
+// GeminiToAnthropicStreamProcessor appended a groundingMetadata footer.
+// Malformed JSON payloads and client protocols other than Messages or Responses
+// return false.
 func isSecondGroundingTextBlockToken(clientProto protocol.ProtocolID, f sse.Frame, lbl string) bool {
 	trimmed := bytes.TrimSpace(f.Data)
 	switch clientProto {
@@ -8754,6 +8894,7 @@ func isSecondGroundingTextBlockToken(clientProto protocol.ProtocolID, f sse.Fram
 // hasLegacyNonStandardMessagesToolSignature reports whether frames contains an
 // Anthropic Messages content_block_start tool_use block carrying a non-standard
 // "signature" member emitted by legacy GeminiToAnthropicStreamProcessor.
+// Non-start events and malformed JSON payloads are skipped and return false.
 func hasLegacyNonStandardMessagesToolSignature(frames []sse.Frame) bool {
 	for _, f := range frames {
 		if strings.TrimSpace(f.Event) != "content_block_start" {

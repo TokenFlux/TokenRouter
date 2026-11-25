@@ -148,14 +148,17 @@ type Part struct {
 	ID          string       `json:"id,omitzero"`          // wire item identifier when assigned
 	Text        string       `json:"text,omitzero"`        // payload for text and refusal parts
 	Annotations []Annotation `json:"annotations,omitzero"` // structured citations attached to text
-	Token       *ReplayToken `json:"token,omitzero"`       // replay token attached to assistant text parts
-	Reasoning   *Reasoning   `json:"reasoning,omitzero"`   // payload for reasoning parts
-	Call        *ToolCall    `json:"call,omitzero"`        // payload for tool_call parts
-	Result      *ToolResult  `json:"result,omitzero"`      // payload for tool_result parts
-	Media       *Media       `json:"media,omitzero"`       // payload for media parts
-	Opaque      *OpaqueItem  `json:"opaque,omitzero"`      // payload for opaque parts
-	Cache       *CacheMark   `json:"cache,omitzero"`       // prompt cache breakpoint directive
-	Extra       Extra        `json:"extra,omitzero"`       // unmodeled part or item members
+	// Token holds a replay continuity signature attached to a PartText inside an
+	// assistant message or response/stream output; validation rejects non-nil
+	// values on non-text parts, system instructions, tool results, and user turns.
+	Token     *ReplayToken `json:"token,omitzero"`
+	Reasoning *Reasoning   `json:"reasoning,omitzero"` // payload for reasoning parts
+	Call      *ToolCall    `json:"call,omitzero"`      // payload for tool_call parts
+	Result    *ToolResult  `json:"result,omitzero"`    // payload for tool_result parts
+	Media     *Media       `json:"media,omitzero"`     // payload for media parts
+	Opaque    *OpaqueItem  `json:"opaque,omitzero"`    // payload for opaque parts
+	Cache     *CacheMark   `json:"cache,omitzero"`     // prompt cache breakpoint directive
+	Extra     Extra        `json:"extra,omitzero"`     // unmodeled part or item members
 }
 
 // Annotation represents a citation or grounding span attached to a text Part.
@@ -193,9 +196,9 @@ type Reasoning struct {
 	Token    *ReplayToken `json:"token,omitzero"`    // continuity token or carrier data
 }
 
-// ReplayToken holds opaque continuity data issued by an upstream reasoning or
-// tool-call signature scheme. Codecs copy wire strings into Data verbatim while
-// the conversion engine assigns Scheme and ProviderID.
+// ReplayToken holds opaque continuity data issued by an upstream reasoning,
+// assistant text, or tool-call signature scheme. Codecs copy wire strings into
+// Data verbatim while the conversion engine assigns Scheme and ProviderID.
 type ReplayToken struct {
 	Scheme     string `json:"scheme,omitzero"`      // continuity scheme label assigned by convert
 	ProviderID int64  `json:"provider_id,omitzero"` // issuing provider ID for account-bound schemes

@@ -225,7 +225,7 @@ func (e *StreamEncoder) encodePartEnd(
 			return []sse.Frame{frame}, *losses, nil
 		}
 		// When visible deltas already streamed, emit a trailing empty-text part
-		// only if Part.Extra carried a thoughtSignature or vendor fields.
+		// only if Part.Token or Part.Extra carried a thoughtSignature or vendor fields.
 		var wp wirePart
 		if err := unmarshalJSONObject(rawPart, &wp); err != nil {
 			return nil, nil, err

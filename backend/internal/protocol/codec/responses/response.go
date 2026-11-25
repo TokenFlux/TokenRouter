@@ -725,6 +725,9 @@ func encodeResponseOutputItems(parts []ir.Part, rt ir.Runtime, losses *[]ir.Loss
 // block into deterministic JSON bytes. Output text blocks always initialize an
 // empty non-nil annotations array so strict client SDKs never encounter null citations.
 func marshalResponseContentPartWrite(p ir.Part, path string, losses *[]ir.Loss) (jsontext.Value, error) {
+	if p.Token != nil {
+		*losses = append(*losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: path})
+	}
 	pUnk := restoreOrDropExtra(p.Extra, path, losses)
 	if p.Kind == ir.PartRefusal {
 		raw, err := marshalDeterministic(wireRefusalPartWrite{
