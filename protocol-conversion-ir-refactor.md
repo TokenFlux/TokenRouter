@@ -2035,3 +2035,48 @@ make check-docs
 | `AG9` | `generationConfig` 默认停止词、`maxOutputTokens` 默认值与思考预算余量抬升、禁用思考控制与结构化输出 | 未设 `OmitStopSequences` 时硬编码注入 `DefaultStopSequences`（`["<\|user\|>", "<\|endoftext\|>", "<\|end_of_turn\|>", "\n\nHuman:"]`）并覆盖忽略客户端 `stop_sequences`；客户端未传上限时默认写 `maxOutputTokens: 64000`；客户端显式传入上限且低于思考预算时抬升至 `thinkingBudget + 1000`（OpenAI 来源因中间 `ResponsesToAnthropicRequest` 先叠加 `+4096` 产生二次膨胀，如 `4096 -> 14336`）；思考禁用时省略 `thinkingConfig`；丢弃结构化输出 schema | 透传客户端 `stop_sequences`（OpenAI 串联桥接丢失部分 `stop`）；OpenAI 来源未传上限时继承中间 Anthropic 默认值 `maxOutputTokens: 8192`；`applyGeminiModelParameters` 未对显式 `maxOutputTokens` 执行 `thinkingBudget + 1000` 余量抬升（保留 `4096`）；思考禁用时省略 `thinkingConfig`；丢弃结构化输出 schema | 仅在客户端显式提供且 `!OmitStopSequences` 时写出 `stopSequences`；客户端未传上限时省略 `maxOutputTokens`，显式传入正上限时直接按 `max(maxOutputTokens, thinkingBudget + 1000)` 抬升并受 `64000`/`65000` 与目录上限封顶（无中间桥 `+4096` 膨胀，如 `4096 -> 11240`）；`Toggle: true` 模型显式关闭思考时写 `{"includeThoughts": false, "thinkingBudget": 0}`；完整保留 `responseMimeType` 与 `responseSchema`/`responseJsonSchema`（命中 A `280` 项、B `57` 项，涉及 239 个分组夹具） | `wire/*/request/stop_sequence.json`、`wire/*/request/structured_output.json`、`probe/*/opus_4_6_adaptive_budget`、`probe/*/gemini_3_1_pro_high_controls`、`corpus/clients/*` | 已裁决采用选项 A：仅透传客户端 `stopSequences`、未传输出上限时省略 `maxOutputTokens`、显式上限直接按 `+1000` 余量抬升并保留结构化输出 |
 | `AG10` | 多模态 URL/PDF、拒答内联、`OpaqueItem` 清理、Cursor `input` Chat 与回合归并 | 丢弃远程图片 URL、OpenAI 桥上的 PDF 文档与单跳 `refusal`；Cursor 无 `messages` 带顶层 `input` 的 Chat 请求丢失全部输入产出 `contents: null`；OpenAI 桥用 `"\n\n"` 合并同轮多段文本 | 丢弃远程图片 URL 与 PDF 文档；将未知 Anthropic 块（`server_tool_use`、`web_search_tool_result`）序列化为模型原始 JSON 文本；Cursor 顶层 `input` Chat 产出空字符串用户消息；OpenAI 桥用 `"\n\n"` 合并多段文本 | 保留远程图片 URL 为 `fileData`、base64 PDF 为 `inlineData`、拒答内联为文本、单跳保留 Cursor 顶层 `input` Chat 内容与离散文本分块；跨协议干净丢弃 `OpaqueItem`；修复孤儿工具调用/结果配对与相邻同角色回合归并（命中 A `58` 项、B `62` 项，涉及 22 个分组夹具） | `probe/openai_chat_completions/cursor_input_without_messages`、`wire/*/request/{image_input,document_input,refusal,tools_hosted_search,system_roles}.json` | 已裁决采用选项 A：保留第 4.4 节无损多模态、拒答、Cursor 单跳 Chat、`OpaqueItem` 丢弃与回合合法化语义 |
 | `AG11` | 网关层 OpenAI 兼容入口 `prepareAntigravityCompatTools` 工具名混淆改写 | `antigravity_messages.go` 不执行该改写；`antigravity_openai.go` 在 `Responses` 与 `Chat` 入口调用 `anthropic.BuildToolNameRewriteFromBody` 将 `sessions_*` 改写为 `cc_sess_*` 并在工具数超过 5 个时注入哈希前缀别名，响应侧再经 `attempt.ToolNames` 反解 | 同左（位于 `antigravity_openai.go:166,229` 网关前置步骤，在进入旧基线 A 或 B 之前执行） | 统一入口 `Antigravity.ForwardConverted` 不再对 Antigravity（Gemini `v1internal` 上游，非 Anthropic OAuth 上游）套用 Anthropic OAuth 专用的 `cc_sess_*` 工具名混淆，保持原工具名直发并由 `convert` 的 `ToolMap` 负责客户端工具降级与还原（已由 `dual_baseline_diff_scenario_test.go` 与 `googleforward/antigravity_converted_external_test.go` 验证；`UseIRConversion == false` 旧入口原样保留） | `probe/gateway_openai_compat/sessions_lookup_and_multi_tool_passthrough`、`googleforward/antigravity_converted_external_test.go` | 已裁决采用选项 A：Antigravity 新路径不再执行 Anthropic OAuth 专用的 `BuildToolNameRewriteFromBody` 工具名混淆 |
+
+### 阶段 7 第 6 步：阶段 8 upgrade_notes.md 升级说明要点汇总
+
+阶段 8 切换时，按 `docs/operations/upgrade_notes.md` 现有体例在 `## 未发布与近期升级` 下新增锚点 `<a id="ir_protocol_conversion"></a>` 与条目 `### 未发布：协议转换引擎统一为 IR 管线（无数据库迁移）`。以下六个方面覆盖阶段 8 编写升级说明所需的全部事实。
+
+#### 1. 转换引擎整体替换与无运行时回退开关
+
+四个文本协议（`anthropic_messages`、`openai_responses`、`openai_chat_completions`、`gemini_generate_content`）之间的跨协议转换，Antigravity 与 Qoder 上游转换，以及同协议 OpenAI Responses 客户端工具降级（OpenAI API Key、Grok、DeepSeek 与 Responses WebSocket HTTP 桥上的 `custom`、`namespace`、`tool_search`）在同一发布版本内统一切换至 `internal/protocol/convert` 与各协议编解码器。旧 `internal/protocol/bridge` 及逐对串联转换代码随同一版本删除。
+
+本次切换不设运行时配置项、环境变量或请求头引擎开关，生产环境不同时保留新旧两套转换实现。升级与回退均按单实例前后端同版本整体切换执行。
+
+#### 2. 升级边界与存量会话兼容后果
+
+升级前由旧引擎写入客户端会话历史的裸签名或密文（例如曾写入 Messages `thinking.signature` 的 Grok 或 OpenAI `encrypted_content`）不含 `trc1:` 信封前缀。升级后首轮跨协议请求会将这类非信封令牌识别为 `unknown` 并在本地丢弃（记 `replay_token_dropped`），同时按 `legacy_history` 合法化规则补齐消息结构，请求照常完成，不会触发崩溃或上游 HTTP 400，但跨升级边界当轮会丢失该段历史推理连续性。不涉及信封的同协议透传路径继续原样转发裸令牌。
+
+升级前生成且客户端仅保留 `encrypted_content`（`summary` 为空）的历史 Responses 推理条目，在升级后走 Responses 转 Chat 路线时无法再从 Redis 取回旧明文推理，表现与升级前 Redis 缓存未命中相同。新生成的无令牌推理条目改由客户端侧 `trc1:plain` 信封自包含携带。
+
+客户端若将包含 `trc1:` 信封的网关会话历史直接绕过网关发往官方上游 API，官方 API 会因无法识别网关信封拒绝校验，这一边界与旧引擎向客户端历史写入异源裸令牌时的行为一致。
+
+#### 3. 客户端与运维可感知的验收差异（6.2.4 节）
+
+| 类别 | 可感知行为变化 | 客户端与运维影响 |
+| --- | --- | --- |
+| `D6` | 跨协议转换统一在客户端不透明令牌字段（Messages 的 `thinking.signature` 与 `redacted_thinking.data`、Responses 的 `reasoning.encrypted_content`）写入无填充 `base64url` 编码的 `trc1:<scheme>:<payload>` 信封，方案枚举为 `anthropic`、`antigravity_claude`、`openai`、`xai`、`gemini`、`plain`。Gemini 推理签名与无令牌明文推理（Chat `reasoning_content`、无签名 Gemini 思考摘要、`passback` Messages 思考）同样封装写出 | 客户端可见正文、工具调用与计费用量不变；Claude Code、Codex 与 `pi` 原样保存并在下一轮带回信封，Messages 客户端不再收到空串 `signature` |
+| `D7` | 出站令牌不再凭 `gAAAA` 前缀猜测归属，也不再把 Messages 历史裸签名写进 Responses `encrypted_content`。账号绑定的 `openai` 与 `xai` 信封携带签发提供商 ID `p`，同分组切到其他提供商账号时在网关本地直接剥离；`passback` Messages 上游（`deepseek-*`、`kimi-*`、`glm-*`、`minimax-m*`、`qwen*-thinking`）在工具轮回传无签名明文 `thinking` 块 | 消除跨账号切换时必败的上游 `400 invalid_encrypted_content` 往返；同方案同账号续聊完整保留上游推理状态 |
+| `D8` | `custom`、`namespace`、`tool_search` 降级函数名及非法起始字符、超长工具名的清洗结果在跨版本升级时可能变化一次 | 同版本内相同工具声明与历史生成的名字确定稳定，响应侧始终按 `ToolMap` 向客户端还原原始工具名与工具类型 |
+| `D9` | Responses 客户端转 Chat 上游时直接从 `reasoning.encrypted_content` 中的 `trc1:plain` 信封恢复历史 `reasoning_content` | 取消服务端 Redis 推理文本存取依赖，支持 `deepseek-thinking` 等强制工具轮携带 `reasoning_content` 的上游 |
+| `D10` | 原生 Messages 路径（含 Anthropic 各认证类型、Bedrock、Vertex、兼容端点与 `/v1/messages/count_tokens`）和原生 Responses 路径（HTTP、`/v1/responses/input_tokens`、专用 WS、连接池 WS 与 WS HTTP 桥）在协议令牌路径含 `trc1:` 信封时执行 `PrepareNativeReplay`，解封同方案同账号令牌并剥离异源或跨账号信封 | 混合分组在转换路径与原生路径之间切号时无需客户端干预即可续聊；协议令牌路径不含 `trc1:` 的原生请求（含用户或工具正文出现字面量 `"trc1:"` 的请求）保持逐字节不变 |
+| `D11` | Messages 显式关闭思考（`thinking.type == "disabled"`、`budget_tokens == 0` 或 `effort == "none"`）转往 Responses 或 Chat 时按 `Dialect.Reasoning` 模型能力裁决（支持 `"none"` 时发 `effort="none"` 且省略 `summary`，支持 `"minimal"` 时回退 `"minimal"`，纯推理模型取最低档位，仅开关控制、非推理或未知目录模型直接省略努力度）；Chat 转往 `HistoryNone` 上游时丢弃无令牌历史 `reasoning_content` | 避免向不支持禁用思考或努力度参数的上游误发 `effort` 引发 400 或意外开启思考，也不再向历史助手正文拼接 `<thinking>` 标签 |
+| `D13` | 跨协议发往 `!AllowBillingHeader` 上游（含 Gemini、Antigravity、OpenAI 兼容平台；Qoder 仍保留并归一化 `cch=<cch>;`）时统一剥离 `x-anthropic-billing-header:` 系统提示块 | 避免 Claude Code 客户端内部计费遥测头泄漏进非 Anthropic 上游的 `systemInstruction` 或 `developer` 指令 |
+| `D14` | Antigravity 将 Messages、Responses、Chat 合并为单跳 `v1internal` 管线（`AG1` 至 `AG11` 选项 A）：两模型族统一生效管理员自定义 `identity_patch_prompt` 与 `CleanAntigravitySchema`，按客户端显式 `tool_choice` 与 `stop_sequences` 映射，未传输出上限时省略 `maxOutputTokens`，省略 `request.sessionId` 并固定 `requestType: "agent"`，OpenAI 兼容入口保持原工具名直发（取消 Anthropic OAuth 专用的 `cc_sess_*` 混淆），并拆分 `trc1:antigravity_claude` 与 `trc1:gemini` 信封方案 | 消除旧双管线在 `claude-*` 与 `gemini-*` 之间的参数膨胀、强制 `VALIDATED` 工具模式与停止词覆盖差异，同分组下 Antigravity `gemini-*` 与标准 Gemini 可安全互通重放签名，且与 `claude-*` 严格隔离 |
+
+#### 4. 升级后首轮提示缓存命中行为
+
+存量长会话在升级后的首轮请求中，若命中降级工具名调整、消息块顺序保留或确定性 JSON 成员序列化变化，上游前缀可能出现一次提示缓存未命中。进入新版本后的后续轮次对相同输入生成逐字节确定的请求体，提示缓存恢复稳定命中。
+
+#### 5. 数据库、Redis 与进程内状态影响
+
+1. 数据库与配置：本次变更无 PostgreSQL schema 迁移，不改变 `config.yaml` 配置版本与字段，计费用量（`TokenUsage` 与 `usage_logs` 各缓存分档列）结算口径保持不变。
+2. Redis 遗留键：旧引擎写入的 `reasoning_content:` 前缀键（原 TTL 为 7 天）在升级后停止读写，无需执行人工清理脚本，随原有 TTL 在 7 天内自然过期。
+3. 进程内状态：`gateway/session.GeminiToolCalls`（承载 Gemini 与 Antigravity 工具调用 ID 及 `thoughtSignature` 的进程内 `CallMemory`，1 小时有效期）与 Responses WebSocket 连接内 `ToolMap` 在升级重启后自然清空，随新请求自动建立。
+
+#### 6. 回退限制（2.4 节）
+
+本次升级不涉及数据库结构变更，需要回退时停止新版本进程并切回上一版本前后端二进制即可。旧版本二进制不识别 `trc1:` 信封格式；升级运行期间已经把 `trc1:` 信封写入客户端历史的活跃跨协议或混合分组会话，在回退到旧版本后会被当作无法校验的裸签名或密文处理，按各上游既有容错逻辑触发一次签名剥离重试或需由客户端新开会话，不会造成 PostgreSQL 或 Redis 持久化数据损坏。
