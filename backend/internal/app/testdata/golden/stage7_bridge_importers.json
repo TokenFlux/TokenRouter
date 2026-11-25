@@ -1,7 +1,7 @@
 {
-  "total_importers": 100,
+  "total_importers": 101,
   "production_importers": 71,
-  "test_importers": 29,
+  "test_importers": 30,
   "importers": [
     {
       "file": "internal/gateway/forward/conversion.go",
@@ -849,6 +849,7 @@
       "category": "category_d_deleted_or_test_migrated",
       "stage8_step": "6.9 Step 6",
       "symbols": [
+        "AdaptResponsesClientToolsJSONWithMapping",
         "AnthropicEventToResponsesEvents",
         "AnthropicStreamEvent",
         "ChatCompletionsChunk",
@@ -860,9 +861,12 @@
         "FinalizeChatCompletionsResponsesStream",
         "FinalizeResponsesAnthropicStream",
         "FinalizeResponsesChatStream",
+        "NativeGeminiRuntime",
         "NewAnthropicEventToResponsesState",
         "NewChatCompletionsToAnthropicStreamState",
         "NewChatCompletionsToResponsesStreamState",
+        "NewNativeGeminiCompatStream",
+        "NewNativeGeminiMessagesStream",
         "NewResponsesClientToolStreamRestorer",
         "NewResponsesEventToAnthropicState",
         "NewResponsesEventToChatState",
@@ -944,6 +948,31 @@
       ],
       "target_packages": [],
       "replacement_notes": "Delete Stage 1-6 legacy-vs-IR differential harness alongside diff_ledger.json in Stage 8 Step 6."
+    },
+    {
+      "file": "internal/upstream/antigravity/benchmark_scenario_test.go",
+      "is_test": true,
+      "category": "category_d_deleted_or_test_migrated",
+      "stage8_step": "6.9 Step 6",
+      "symbols": [
+        "AdaptResponsesClientToolsJSON",
+        "ChatCompletionsToResponses",
+        "DummyThoughtSignature",
+        "GeminiThinkingConfig",
+        "GeminiThinkingOptions",
+        "NativeConvertClaudeMessagesToGeminiGenerateContent",
+        "NativeEnsureGeminiFunctionCallThoughtSignatures",
+        "NativeGeminiOptions",
+        "ParseGeminiThinkingInput",
+        "RequestOptions",
+        "ResolveGeminiThinking",
+        "ResponsesClientToolMapping",
+        "ResponsesToAnthropicRequest"
+      ],
+      "target_packages": [
+        "internal/upstream/antigravity"
+      ],
+      "replacement_notes": "Remove legacy bridge comparison benchmarks in Stage 8 Step 6 while retaining IR Antigravity benchmarks."
     },
     {
       "file": "internal/upstream/antigravity/cache_usage_scenario_test.go",

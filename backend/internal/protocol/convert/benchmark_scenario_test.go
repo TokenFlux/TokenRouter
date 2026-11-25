@@ -19,34 +19,37 @@ import (
 )
 
 // benchmark_scenario_test.go benchmarks cross-protocol request and streaming
-// conversion across exchange.go, stream.go, registry.go, dialect.go,
-// tools_lower.go, tools_raise.go, tools_map.go, carriers.go, markers.go, and
+// conversion and same-protocol client-tool adaptation across exchange.go,
+// stream.go, registry.go, dialect.go, tools_lower.go, tools_raise.go,
+// tools_map.go, tools_responses.go, carriers.go, markers.go, and
 // output_meaning.go against the legacy protocol/bridge pipeline on all six
-// Stage 1 text routes. Each benchmark constructs deterministic wire payloads
-// once during setup and compares per-operation latency, byte throughput, and
-// heap allocations.
+// Stage 1 text routes, all three Stage 3 Gemini GenerateContent routes, and
+// Stage 5 same-protocol OpenAI Responses client-tool adaptation. Each benchmark
+// constructs deterministic wire payloads once during setup and compares
+// per-operation latency, byte throughput, and heap allocations.
 //
 // Request benchmarks convert 2 MiB multi-turn client payloads containing system
-// prompts, tool schemas, continuity carriers, and paired tool calls, while
-// streaming benchmarks convert 5,000-frame upstream SSE streams carrying
-// reasoning deltas, visible text deltas, fragmented tool arguments, and
-// terminal usage. TestBenchmarkPayloadsValid runs during normal unit tests so
-// payload sizes, frame counts, and strict protocol rules stay verified outside
-// benchmark runs.
+// prompts, tool schemas, continuity carriers, lowered custom/namespace/search
+// tools, and paired tool calls, while streaming benchmarks convert 5,000-frame
+// upstream SSE streams carrying reasoning deltas, visible text deltas,
+// fragmented or structured tool arguments, and terminal usage.
+// TestBenchmarkPayloadsValid runs during normal unit tests so payload sizes,
+// frame counts, strict protocol rules, and cross-iteration slice bounds stay
+// verified outside benchmark runs.
 
 const (
 	// benchMinRequestBytes, benchSerializationMarginBytes, and benchStreamFrameCount
-	// govern payload sizing for the Stage 1 2 MiB request and 5,000-frame
-	// streaming conversion benchmarks.
+	// govern payload sizing for the 2 MiB request and 5,000-frame streaming
+	// conversion and tool-adaptation benchmarks.
 	benchMinRequestBytes          = 2 * 1024 * 1024 // minimum 2 MiB serialized client request payload
 	benchSerializationMarginBytes = 65536           // extra turn target keeping marshaled JSON comfortably above 2 MiB
 	benchStreamFrameCount         = 5000            // exact upstream SSE frame count per stream benchmark
 )
 
 // benchRouteAssets caches the prebuilt 2 MiB client request, 5,000-frame raw
-// upstream SSE stream, and lowered legacy tool mapping for one Stage 1 route.
+// upstream SSE stream, and lowered legacy tool mapping for one cross-protocol route.
 type benchRouteAssets struct {
-	spec         routeSpec                         // Stage 1 route configuration and client model
+	spec         routeSpec                         // cross-protocol route configuration and client model
 	requestBody  []byte                            // >= 2 MiB valid client request JSON payload
 	rawStreamSSE []byte                            // 5,000-frame valid upstream SSE wire stream
 	streamReq    []byte                            // compact client request initializing stream state
@@ -54,13 +57,26 @@ type benchRouteAssets struct {
 	includeUsage bool                              // whether Chat client stream includes terminal usage
 }
 
+// benchStage5Assets caches the prebuilt 2 MiB client request, 5,000-frame
+// upstream Responses SSE stream, and lowered tool mappings for Stage 5
+// same-protocol Responses client-tool adaptation benchmarks.
+type benchStage5Assets struct {
+	dialect      Dialect                           // function-only target Responses dialect
+	requestBody  []byte                            // >= 2 MiB Responses request mixing client tools and non-tool items
+	rawStreamSSE []byte                            // 5,000-frame lowered upstream Responses SSE stream
+	newToolMap   *ToolMap                          // precomputed convert ToolMap for stream restoration
+	legMapping   bridge.ResponsesClientToolMapping // precomputed legacy mapping for stream restoration
+}
+
 // TestBenchmarkPayloadsValid builds the 2 MiB request payloads and 5,000-frame
-// upstream SSE streams across all six Stage 1 text conversion routes. Every
-// payload must meet its size or frame-count target, convert without error on
-// both engines, and pass strict target request and stream grammar validators.
+// upstream SSE streams across all six Stage 1 text routes, all three Stage 3
+// Gemini routes, and Stage 5 same-protocol Responses client-tool adaptation.
+// Every payload must meet its size or frame-count target, convert without error
+// on both engines, pass strict target request and stream grammar validators, and
+// keep per-iteration Exchange and stream slices bounded across repeated runs.
 func TestBenchmarkPayloadsValid(t *testing.T) {
 	assets := buildAllBenchRouteAssets(t)
-	require.Len(t, assets, len(stage1Routes))
+	require.Len(t, assets, len(stage1Routes)+len(stage3GeminiRoutes))
 
 	for _, item := range assets {
 		t.Run(item.spec.slug, func(t *testing.T) {
@@ -86,9 +102,18 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 				Runtime:     newDeterministicRuntime(),
 			})
 			require.NoError(t, err)
-			newStreamBytes, err := runNewStreamConversion(ex, item.rawStreamSSE)
-			require.NoError(t, err)
-			require.NotEmpty(t, newStreamBytes)
+			ex.ensureUpstreamPrepared()
+			reqLossLen := len(ex.recordedLosses)
+
+			var newStreamBytes []byte
+			for range 2 {
+				newStreamBytes, err = runNewStreamConversion(ex, item.rawStreamSSE)
+				require.NoError(t, err)
+				require.NotEmpty(t, newStreamBytes)
+				ex.recordedLosses = ex.recordedLosses[:reqLossLen]
+				require.Len(t, ex.Losses(), reqLossLen,
+					"Exchange.recordedLosses must not grow across repeated stream benchmark iterations on %s", item.spec.slug)
+			}
 
 			outFrames := parseFramesForValidation(t, newStreamBytes)
 			gramViol := testkit.ValidateStreamGrammar(item.spec.route.Client, outFrames, testkit.GrammarOptions{})
@@ -99,12 +124,82 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 			require.NotEmpty(t, legStreamBytes)
 		})
 	}
+
+	t.Run(stage5ResponsesRouteSlug, func(t *testing.T) {
+		s5 := buildStage5BenchAssets(t)
+		require.GreaterOrEqual(t, len(s5.requestBody), benchMinRequestBytes,
+			"Stage 5 Responses request payload must be at least 2 MiB")
+		require.Equal(t, benchStreamFrameCount, countRawSSEFrames(s5.rawStreamSSE),
+			"Stage 5 Responses upstream stream must contain exactly 5,000 SSE frames")
+
+		newReqBytes, newTM, _, err := AdaptResponsesTools(s5.requestBody, s5.dialect, nil)
+		require.NoError(t, err)
+		require.NotNil(t, newTM)
+		require.True(t, newTM.HasRestorations())
+		reqViol := testkit.ValidateRequestRules(protocol.ProtocolOpenAIResponses, newReqBytes, testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		})
+		require.Empty(t, reqViol, "Stage 5 adapted 2 MiB request violated function-only rules: %v", reqViol)
+
+		legReqBytes, legMap, err := bridge.AdaptResponsesClientToolsJSONWithMapping(
+			s5.requestBody,
+			"OpenAI",
+			bridge.ResponsesClientToolMapping{},
+		)
+		require.NoError(t, err)
+		require.NotEmpty(t, legReqBytes)
+		require.True(t, legMap.ToolSearch)
+
+		var newStreamBytes []byte
+		var firstStreamLen int
+		for iter := range 2 {
+			newStreamBytes, err = runNewStage5StreamAdaptation(s5.newToolMap, s5.rawStreamSSE)
+			require.NoError(t, err)
+			require.NotEmpty(t, newStreamBytes)
+			if iter == 0 {
+				firstStreamLen = len(newStreamBytes)
+			} else {
+				require.Equal(t, firstStreamLen, len(newStreamBytes),
+					"Stage 5 restored stream output must remain stable across iterations")
+			}
+		}
+
+		outFrames := parseFramesForValidation(t, newStreamBytes)
+		gramViol := testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, outFrames, testkit.GrammarOptions{})
+		require.Empty(t, gramViol, "Stage 5 restored 5,000-frame stream violated Responses grammar: %v", gramViol)
+
+		decodedResp, err := tryDecodeClientStream(protocol.ProtocolOpenAIResponses, outFrames)
+		require.NoError(t, err)
+		var sawCustom, sawSearch, sawNamespace bool
+		for _, p := range decodedResp.Parts {
+			if p.Call == nil {
+				continue
+			}
+			switch p.Call.Tool.Kind {
+			case ir.ToolCustom:
+				sawCustom = p.Call.Tool.Name == "apply_patch"
+			case ir.ToolClientSearch:
+				sawSearch = true
+			case ir.ToolFunction:
+				if p.Call.Tool.Namespace == "collaboration" && p.Call.Tool.Name == "spawn_agent" {
+					sawNamespace = true
+				}
+			}
+		}
+		require.True(t, sawCustom && sawSearch && sawNamespace,
+			"Stage 5 5,000-frame stream must restore custom, tool_search, and namespaced function calls")
+
+		legStreamBytes, err := runLegacyStage5StreamAdaptation(s5.legMapping, s5.rawStreamSSE)
+		require.NoError(t, err)
+		require.NotEmpty(t, legStreamBytes)
+	})
 }
 
 // BenchmarkRequestConversion2MB drives 2 MiB multi-turn client request payloads
 // through convert.Exchange and legacy protocol/bridge across all six Stage 1
-// text routes. Each sub-benchmark reports per-operation latency, byte
-// throughput, and heap allocations against the Stage 1 2x acceptance ceiling.
+// text routes and all three Stage 3 Gemini routes. Each sub-benchmark reports
+// per-operation latency, byte throughput, and heap allocations against the 2x
+// acceptance ceiling.
 func BenchmarkRequestConversion2MB(b *testing.B) {
 	assets := buildAllBenchRouteAssets(b)
 
@@ -136,11 +231,11 @@ func BenchmarkRequestConversion2MB(b *testing.B) {
 }
 
 // BenchmarkStreamConversion5000Frames streams 5,000-frame upstream SSE payloads
-// containing reasoning, text, and fragmented tool-call deltas through
-// convert.Stream and legacy protocol/bridge state machines. Each sub-benchmark
-// measures end-to-end frame scanning, conversion, semantic classification, and
-// SSE wire serialization while resetting per-iteration response losses on the
-// shared Exchange.
+// containing reasoning, text, and tool-call deltas through convert.Stream and
+// legacy protocol/bridge state machines across all six Stage 1 text routes and
+// all three Stage 3 Gemini routes. Each sub-benchmark measures end-to-end frame
+// scanning, conversion, semantic classification, and SSE wire serialization
+// while resetting per-iteration response losses on the shared Exchange.
 func BenchmarkStreamConversion5000Frames(b *testing.B) {
 	assets := buildAllBenchRouteAssets(b)
 
@@ -189,6 +284,77 @@ func BenchmarkStreamConversion5000Frames(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkResponsesToolAdaptation2MB compares Stage 5 lightweight same-protocol
+// Responses client-tool lowering (AdaptResponsesTools) against legacy
+// bridge.AdaptResponsesClientToolsJSONWithMapping on a 2 MiB payload mixing
+// custom, namespace, and tool_search items with large non-tool turns. Each
+// sub-benchmark measures per-operation latency, throughput, and heap allocations.
+func BenchmarkResponsesToolAdaptation2MB(b *testing.B) {
+	s5 := buildStage5BenchAssets(b)
+
+	b.Run(stage5ResponsesRouteSlug+"/new", func(b *testing.B) {
+		b.SetBytes(int64(len(s5.requestBody)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			out, tm, _, err := AdaptResponsesTools(s5.requestBody, s5.dialect, nil)
+			if err != nil || len(out) == 0 || tm == nil {
+				b.Fatalf("AdaptResponsesTools failed: %v", err)
+			}
+		}
+	})
+
+	b.Run(stage5ResponsesRouteSlug+"/legacy", func(b *testing.B) {
+		b.SetBytes(int64(len(s5.requestBody)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			out, _, err := bridge.AdaptResponsesClientToolsJSONWithMapping(
+				s5.requestBody,
+				"OpenAI",
+				bridge.ResponsesClientToolMapping{},
+			)
+			if err != nil || len(out) == 0 {
+				b.Fatalf("AdaptResponsesClientToolsJSONWithMapping failed: %v", err)
+			}
+		}
+	})
+}
+
+// BenchmarkResponsesToolStream5000Frames compares Stage 5 NewResponsesToolStream
+// against legacy bridge.NewResponsesClientToolStreamRestorer and
+// CompatOutputMeaning on a 5,000-frame upstream Responses SSE stream carrying
+// reasoning, message text, and lowered custom, tool_search, and namespace calls.
+// Each sub-benchmark measures end-to-end SSE scanning, restoration, semantic
+// classification, and wire serialization against the 2x acceptance ceiling.
+func BenchmarkResponsesToolStream5000Frames(b *testing.B) {
+	s5 := buildStage5BenchAssets(b)
+
+	b.Run(stage5ResponsesRouteSlug+"/new", func(b *testing.B) {
+		b.SetBytes(int64(len(s5.rawStreamSSE)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			out, err := runNewStage5StreamAdaptation(s5.newToolMap, s5.rawStreamSSE)
+			if err != nil || len(out) == 0 {
+				b.Fatalf("NewResponsesToolStream failed: %v", err)
+			}
+		}
+	})
+
+	b.Run(stage5ResponsesRouteSlug+"/legacy", func(b *testing.B) {
+		b.SetBytes(int64(len(s5.rawStreamSSE)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			out, err := runLegacyStage5StreamAdaptation(s5.legMapping, s5.rawStreamSSE)
+			if err != nil || len(out) == 0 {
+				b.Fatalf("ResponsesClientToolStreamRestorer failed: %v", err)
+			}
+		}
+	})
 }
 
 // runNewRequestConversion executes one complete client-to-upstream request
@@ -487,6 +653,138 @@ func runLegacyStreamConversion(
 		}
 		appendFrame(sse.Frame{Data: []byte("[DONE]")})
 
+	case "messages_to_gemini":
+		gemRT := bridge.NativeGeminiRuntime{
+			MessageID: func() string { return "msg_legacy_gemini" },
+			RandomHex: func(n int) string {
+				buf := make([]byte, max(n, 1))
+				_, _ = rt.ReadRandom(buf)
+				return fmt.Sprintf("%x", buf)
+			},
+		}
+		st := bridge.NewNativeGeminiMessagesStream(gemRT)
+		for ev := range st.Begin("msg_legacy_gemini", clientMdl) {
+			if ev.Name == "" {
+				continue
+			}
+			raw, _ := json.Marshal(ev.Data)
+			appendFrame(sse.Frame{Event: ev.Name, Data: raw})
+		}
+		var mergedUsage map[string]json.RawMessage
+		for rd.Scan() {
+			payload, rawData, skip, done, _, _, hasErr := legacyGeminiFrameStep(rd.Frame(), &mergedUsage)
+			if skip || hasErr {
+				continue
+			}
+			if done {
+				break
+			}
+			for ev := range st.Process(payload, rawData) {
+				if ev.Name == "" {
+					continue
+				}
+				raw, _ := json.Marshal(ev.Data)
+				appendFrame(sse.Frame{Event: ev.Name, Data: raw})
+			}
+		}
+		if len(mergedUsage) > 0 {
+			usageBytes, _ := json.Marshal(map[string]any{"usageMetadata": mergedUsage})
+			var usagePayload map[string]any
+			_ = json.Unmarshal(usageBytes, &usagePayload)
+			for range st.Process(usagePayload, usageBytes) {
+			}
+		}
+		for ev := range st.Finish() {
+			if ev.Name == "" {
+				continue
+			}
+			raw, _ := json.Marshal(ev.Data)
+			appendFrame(sse.Frame{Event: ev.Name, Data: raw})
+		}
+
+	case "responses_to_gemini", "chat_to_gemini":
+		gemRT := bridge.NativeGeminiRuntime{
+			MessageID: func() string { return "msg_legacy_gemini" },
+			RandomHex: func(n int) string {
+				buf := make([]byte, max(n, 1))
+				_, _ = rt.ReadRandom(buf)
+				return fmt.Sprintf("%x", buf)
+			},
+		}
+		st := bridge.NewNativeGeminiCompatStream(gemRT)
+		anthState := bridge.NewAnthropicEventToResponsesState(rt)
+		anthState.Model = clientMdl
+		ccState := bridge.NewResponsesEventToChatState(rt)
+		ccState.Model = clientMdl
+		ccState.IncludeUsage = includeUsage
+		restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
+
+		emitResponsesEvent := func(resEvt bridge.ResponsesStreamEvent) {
+			if slug == "responses_to_gemini" {
+				raw, _ := json.Marshal(resEvt)
+				restored, _, _ := restorer.RestoreEvent(raw)
+				for _, r := range restored {
+					var hdr struct {
+						Type string `json:"type"` // restored Responses SSE event type
+					}
+					_ = json.Unmarshal(r, &hdr)
+					appendFrame(sse.Frame{Event: hdr.Type, Data: r})
+				}
+				return
+			}
+			for _, ch := range bridge.ResponsesEventToChatChunks(&resEvt, ccState) {
+				raw, _ := json.Marshal(ch)
+				appendFrame(sse.Frame{Data: raw})
+			}
+		}
+		emitAnthropicEvent := func(evt *bridge.AnthropicStreamEvent) {
+			for _, resEvt := range bridge.AnthropicEventToResponsesEvents(rt, evt, anthState) {
+				emitResponsesEvent(resEvt)
+			}
+		}
+
+		for ev := range st.Begin("msg_legacy_gemini", clientMdl) {
+			emitAnthropicEvent(ev)
+		}
+		var mergedUsage map[string]json.RawMessage
+		for rd.Scan() {
+			payload, rawData, skip, done, _, _, hasErr := legacyGeminiFrameStep(rd.Frame(), &mergedUsage)
+			if skip || hasErr {
+				continue
+			}
+			if done {
+				break
+			}
+			for ev := range st.Process(payload, rawData) {
+				emitAnthropicEvent(ev)
+			}
+		}
+		if len(mergedUsage) > 0 {
+			usageBytes, _ := json.Marshal(map[string]any{"usageMetadata": mergedUsage})
+			var usagePayload map[string]any
+			_ = json.Unmarshal(usageBytes, &usagePayload)
+			for range st.Process(usagePayload, usageBytes) {
+			}
+		}
+		for ev := range st.Finish() {
+			if ev.Type == "message_delta" {
+				u := st.Usage()
+				anthState.InputTokens = u.InputTokens
+				anthState.CacheReadInputTokens = u.CacheReadInputTokens
+			}
+			emitAnthropicEvent(ev)
+		}
+		for _, resEvt := range bridge.FinalizeAnthropicResponsesStream(anthState) {
+			emitResponsesEvent(resEvt)
+		}
+		if slug == "chat_to_gemini" {
+			for _, ch := range bridge.FinalizeResponsesChatStream(ccState) {
+				raw, _ := json.Marshal(ch)
+				appendFrame(sse.Frame{Data: raw})
+			}
+			appendFrame(sse.Frame{Data: []byte("[DONE]")})
+		}
+
 	default:
 		return nil, fmt.Errorf("unknown route %q", slug)
 	}
@@ -497,9 +795,92 @@ func runLegacyStreamConversion(
 	return out, nil
 }
 
+// runNewStage5StreamAdaptation scans rawStreamSSE with sse.NewReader, restores
+// lowered client tool calls through NewResponsesToolStream, and serializes
+// client SSE frames via sse.Append. Any scanner or restoration error returns
+// immediately without partial output.
+func runNewStage5StreamAdaptation(tm *ToolMap, rawStreamSSE []byte) ([]byte, error) {
+	stream := NewResponsesToolStream(tm)
+	rd := sse.NewReader(bytes.NewReader(rawStreamSSE))
+	out := make([]byte, 0, len(rawStreamSSE))
+
+	for rd.Scan() {
+		frames, err := stream.Write(rd.Frame())
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range frames {
+			out = sse.Append(out, f)
+		}
+	}
+	if err := rd.Err(); err != nil {
+		return nil, err
+	}
+	tail, err := stream.Close(nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range tail {
+		out = sse.Append(out, f)
+	}
+	return out, nil
+}
+
+// runLegacyStage5StreamAdaptation scans rawStreamSSE with sse.NewReader, drives
+// legacy bridge.NewResponsesClientToolStreamRestorer, classifies emitted frames
+// via bridge.CompatOutputMeaning, and appends serialized SSE wire bytes.
+// Scanner errors return an error immediately.
+func runLegacyStage5StreamAdaptation(
+	mapping bridge.ResponsesClientToolMapping,
+	rawStreamSSE []byte,
+) ([]byte, error) {
+	restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
+	rd := sse.NewReader(bytes.NewReader(rawStreamSSE))
+	out := make([]byte, 0, len(rawStreamSSE))
+
+	for rd.Scan() {
+		f := rd.Frame()
+		trimmed := bytes.TrimSpace(f.Data)
+		if len(trimmed) == 0 {
+			continue
+		}
+		payloads, _, err := restorer.RestoreEvent(f.Data)
+		if err != nil {
+			return nil, err
+		}
+		hadHeader := strings.TrimSpace(f.Event) != ""
+		for _, p := range payloads {
+			hdr := ""
+			if hadHeader {
+				var env struct {
+					Type string `json:"type"` // restored Responses SSE event type
+				}
+				// Suppress unmarshal errors on restored event headers so non-object
+				// sentinels fall back to the incoming SSE event header without failing.
+				_ = json.Unmarshal(p, &env)
+				if env.Type != "" {
+					hdr = env.Type
+				} else {
+					hdr = f.Event
+				}
+			}
+			start := len(out)
+			out = sse.Append(out, sse.Frame{Event: hdr, Data: p})
+			// Suppress CompatOutputMeaning parse errors to match legacy stream
+			// observation on unparseable or sentinel frames.
+			_, _ = bridge.CompatOutputMeaning(out[start:])
+		}
+	}
+	if err := rd.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // buildAllBenchRouteAssets constructs deterministic 2 MiB client request bodies
-// and 5,000-frame upstream SSE streams for all six Stage 1 routes. Any fixture
-// marshaling or legacy tool-mapping setup failure aborts tb immediately.
+// and 5,000-frame upstream SSE streams for all six Stage 1 text routes and all
+// three Stage 3 Gemini routes. Any fixture marshaling or legacy tool-mapping
+// setup failure aborts tb immediately.
 func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 	tb.Helper()
 
@@ -512,10 +893,15 @@ func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 		protocol.ProtocolAnthropicMessages:     buildBenchMessagesStream5000(tb),
 		protocol.ProtocolOpenAIResponses:       buildBenchResponsesStream5000(tb),
 		protocol.ProtocolOpenAIChatCompletions: buildBenchChatStream5000(tb),
+		protocol.ProtocolGeminiGenerateContent: buildBenchGeminiStream5000(tb),
 	}
 
-	out := make([]benchRouteAssets, 0, len(stage1Routes))
-	for _, spec := range stage1Routes {
+	allSpecs := make([]routeSpec, 0, len(stage1Routes)+len(stage3GeminiRoutes))
+	allSpecs = append(allSpecs, stage1Routes...)
+	allSpecs = append(allSpecs, stage3GeminiRoutes...)
+
+	out := make([]benchRouteAssets, 0, len(allSpecs))
+	for _, spec := range allSpecs {
 		streamReq := buildStreamInitRequest(spec.route.Client)
 		_, mapping, _, err := legacyConvertRequest(spec.slug, streamReq)
 		if err != nil {
@@ -531,6 +917,39 @@ func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 		})
 	}
 	return out
+}
+
+// buildStage5BenchAssets constructs deterministic 2 MiB client request and
+// 5,000-frame upstream SSE stream fixtures alongside precomputed restoration
+// mappings for Stage 5 same-protocol Responses client-tool benchmarks. Any
+// setup error aborts tb immediately.
+func buildStage5BenchAssets(tb testing.TB) benchStage5Assets {
+	tb.Helper()
+	dialect := Dialect{
+		Name:             "openai-apikey",
+		Tools:            ToolSupportFunction,
+		ToolNameMaxBytes: defaultOpenAIToolNameMaxBytes,
+	}
+	reqBody := buildBenchStage5ResponsesToolsRequest2MB(tb)
+	_, newTM, _, err := AdaptResponsesTools(reqBody, dialect, nil)
+	if err != nil {
+		tb.Fatalf("AdaptResponsesTools setup failed: %v", err)
+	}
+	_, legMap, err := bridge.AdaptResponsesClientToolsJSONWithMapping(
+		reqBody,
+		"OpenAI",
+		bridge.ResponsesClientToolMapping{},
+	)
+	if err != nil {
+		tb.Fatalf("AdaptResponsesClientToolsJSONWithMapping setup failed: %v", err)
+	}
+	return benchStage5Assets{
+		dialect:      dialect,
+		requestBody:  reqBody,
+		rawStreamSSE: buildBenchStage5ResponsesToolsStream5000(tb),
+		newToolMap:   newTM,
+		legMapping:   legMap,
+	}
 }
 
 // buildStreamInitRequest returns a compact client request declaring lookup_doc
@@ -1138,6 +1557,541 @@ func buildBenchChatStream5000(tb testing.TB) []byte {
 	emitData(`{"id":"chatcmpl_bench_5000","object":"chat.completion.chunk","created":1760000000,"model":"gpt-4o","choices":[],"usage":{"prompt_tokens":2560,"prompt_tokens_details":{"cached_tokens":512},"completion_tokens":4990,"completion_tokens_details":{"reasoning_tokens":1000},"total_tokens":7550}}`)
 	// Frame 5,000: [DONE] sentinel.
 	emitData("[DONE]")
+	return out
+}
+
+// buildBenchGeminiStream5000 builds a Google Gemini GenerateContent upstream
+// SSE stream with exactly 5,000 frames (1,000 thought chunks + 3,990 visible
+// text chunks + 8 functionCall chunks + 1 finishReason chunk + 1 sparse
+// usageMetadata tail chunk). Distinct per-chunk prefixes keep cumulative-prefix
+// deduplication from suppressing incremental deltas on either engine.
+func buildBenchGeminiStream5000(tb testing.TB) []byte {
+	tb.Helper()
+	var out []byte
+	emitData := func(data string) {
+		out = sse.Append(out, sse.Frame{Data: []byte(data)})
+	}
+
+	// Frames 1..999: 999 incremental thought chunks.
+	for i := range 999 {
+		emitData(fmt.Sprintf(`{"responseId":"gem_bench_5000","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"s%04d ","thought":true}]}}]}`, i))
+	}
+	// Frame 1,000: signed final thought chunk.
+	emitData(`{"responseId":"gem_bench_5000","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"s0999 ","thought":true,"thoughtSignature":"gem_sig_bench_5000"}]}}]}`)
+
+	// Frames 1,001..4,990: 3,990 incremental visible text chunks.
+	for i := range 3990 {
+		emitData(fmt.Sprintf(`{"responseId":"gem_bench_5000","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"t%04d "}]}}]}`, i))
+	}
+
+	// Frames 4,991..4,998: 8 functionCall chunks (step-initial call carries thoughtSignature).
+	for i := range 8 {
+		sigField := ""
+		if i == 0 {
+			sigField = `,"thoughtSignature":"gem_fc_sig_bench_1"`
+		}
+		emitData(fmt.Sprintf(`{"responseId":"gem_bench_5000","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_gem_stream_%d","name":"lookup_doc","args":{"items":["doc_%02d_a","doc_%02d_b"]}}%s}]}}]}`, i+1, i, i, sigField))
+	}
+
+	// Frame 4,999: finishReason chunk with initial usageMetadata.
+	emitData(`{"responseId":"gem_bench_5000","modelVersion":"gemini-2.5-pro","candidates":[{"index":0,"content":{"role":"model","parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2560,"cachedContentTokenCount":512,"candidatesTokenCount":4000,"totalTokenCount":6560}}`)
+
+	// Frame 5,000: sparse usageMetadata tail frame updating output and thought counts.
+	emitData(`{"responseId":"gem_bench_5000","modelVersion":"gemini-2.5-pro","usageMetadata":{"candidatesTokenCount":4990,"thoughtsTokenCount":1000,"totalTokenCount":8550}}`)
+	return out
+}
+
+// buildBenchStage5ResponsesToolsRequest2MB builds a >= 2 MiB OpenAI Responses
+// JSON request mixing custom, namespace, and tool_search client tools and
+// historical calls with large untouched message, reasoning, and compaction items.
+// Any marshaling error aborts tb immediately.
+func buildBenchStage5ResponsesToolsRequest2MB(tb testing.TB) []byte {
+	tb.Helper()
+
+	userChunk := strings.Repeat("Same-protocol Responses passthrough context slice preserving item-level cache breakpoints and big integers. ", 75)
+	toolOutChunk := strings.Repeat("Workspace verification output across pure leaf codecs, lossless raw JSON members, and deterministic tool lowering. ", 85)
+	assistantChunk := strings.Repeat("Confirmed client tool declarations and multi-turn call outputs round-trip without mutating unrelated payload items. ", 50)
+
+	var input []map[string]any
+	sizeEst := 0
+	turn := 0
+	// Pad estimated turn bytes by 64 KiB so marshaled JSON always exceeds 2 MiB.
+	for sizeEst < benchMinRequestBytes+benchSerializationMarginBytes {
+		turn++
+		uText := fmt.Sprintf("Turn %d user request:\n%s", turn, userChunk)
+		tRes := fmt.Sprintf("Turn %d tool output:\n%s", turn, toolOutChunk)
+		aText := fmt.Sprintf("Turn %d assistant synthesis:\n%s", turn, assistantChunk)
+
+		input = append(input,
+			map[string]any{
+				"type": "message",
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "input_text", "text": uText},
+				},
+			},
+			map[string]any{
+				"type":              "reasoning",
+				"id":                fmt.Sprintf("rs_s5_%04d", turn),
+				"encrypted_content": fmt.Sprintf("gAAAAABm_raw_native_reasoning_token_%04d", turn),
+				"summary": []map[string]any{
+					{"type": "summary_text", "text": "Planning client tool invocations and preserving raw token bytes."},
+				},
+			},
+		)
+
+		switch turn % 3 {
+		case 1:
+			callID := fmt.Sprintf("call_s5_patch_%04d", turn)
+			patchInput := fmt.Sprintf("*** Begin Patch\n*** Update File: internal/mod_%03d/file.go\n+verified\n*** End Patch\n", turn)
+			input = append(input,
+				map[string]any{
+					"type":    "custom_tool_call",
+					"id":      fmt.Sprintf("ctc_s5_%04d", turn),
+					"call_id": callID,
+					"name":    "apply_patch",
+					"input":   patchInput,
+				},
+				map[string]any{
+					"type":    "custom_tool_call_output",
+					"call_id": callID,
+					"output":  tRes,
+				},
+			)
+		case 2:
+			callID := fmt.Sprintf("call_s5_ns_%04d", turn)
+			nsArgs := fmt.Sprintf(`{"task":"audit_module_%03d"}`, turn)
+			input = append(input,
+				map[string]any{
+					"type":      "function_call",
+					"id":        fmt.Sprintf("fc_s5_ns_%04d", turn),
+					"call_id":   callID,
+					"namespace": "collaboration",
+					"name":      "spawn_agent",
+					"arguments": nsArgs,
+				},
+				map[string]any{
+					"type":    "function_call_output",
+					"call_id": callID,
+					"output":  tRes,
+				},
+			)
+		default:
+			searchID := fmt.Sprintf("call_s5_search_%04d", turn)
+			fnID := fmt.Sprintf("call_s5_doc_%04d", turn)
+			input = append(input,
+				map[string]any{
+					"type":      "tool_search_call",
+					"id":        fmt.Sprintf("tsc_s5_%04d", turn),
+					"call_id":   searchID,
+					"execution": "client",
+					"arguments": map[string]any{"query": "incident", "limit": 2},
+				},
+				map[string]any{
+					"type":      "tool_search_output",
+					"call_id":   searchID,
+					"status":    "completed",
+					"execution": "client",
+					"tools": []map[string]any{
+						{
+							"type":        "namespace",
+							"name":        "pager",
+							"description": "Incident paging connector.",
+							"tools": []map[string]any{
+								{
+									"type":        "function",
+									"name":        "list_incidents",
+									"description": "List active incidents.",
+									"parameters": map[string]any{
+										"type":       "object",
+										"properties": map[string]any{"severity": map[string]any{"type": "string"}},
+									},
+								},
+							},
+						},
+					},
+				},
+				map[string]any{
+					"type":      "function_call",
+					"id":        fmt.Sprintf("fc_s5_doc_%04d", turn),
+					"call_id":   fnID,
+					"name":      "read_module_doc",
+					"arguments": fmt.Sprintf(`{"path":"docs/mod_%03d.md","limit":64}`, turn),
+				},
+				map[string]any{
+					"type":    "function_call_output",
+					"call_id": fnID,
+					"output":  tRes,
+				},
+			)
+		}
+
+		input = append(input, map[string]any{
+			"type": "message",
+			"role": "assistant",
+			"content": []map[string]any{
+				{"type": "output_text", "text": aText},
+			},
+		})
+		sizeEst += len(uText) + len(tRes) + len(aText) + 768
+	}
+
+	input = append(input, map[string]any{
+		"type": "message",
+		"role": "user",
+		"content": []map[string]any{
+			{"type": "input_text", "text": "Summarize all adapted client tool findings."},
+		},
+	})
+
+	payload := map[string]any{
+		"model":               "gpt-5.3-codex",
+		"stream":              true,
+		"store":               false,
+		"prompt_cache_key":    "bench_stage5_cache_key",
+		"instructions":        "You are a precision software architecture auditor.",
+		"parallel_tool_calls": true,
+		"tools": []map[string]any{
+			{
+				"type":        "function",
+				"name":        "read_module_doc",
+				"description": "Read a repository source or documentation slice.",
+				"strict":      true,
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path":  map[string]any{"type": "string"},
+						"limit": map[string]any{"type": "integer"},
+					},
+					"required":             []string{"path", "limit"},
+					"additionalProperties": false,
+				},
+			},
+			{
+				"type":        "custom",
+				"name":        "apply_patch",
+				"description": "Apply a structured workspace patch.",
+			},
+			{
+				"type":        "namespace",
+				"name":        "collaboration",
+				"description": "Multi-agent task delegation tools.",
+				"tools": []map[string]any{
+					{
+						"type":        "function",
+						"name":        "spawn_agent",
+						"description": "Spawn a worker agent for a bounded task.",
+						"parameters": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"task": map[string]any{"type": "string"},
+							},
+							"required":             []string{"task"},
+							"additionalProperties": false,
+						},
+					},
+				},
+			},
+			{
+				"type": "tool_search",
+			},
+			{
+				"type":          "function",
+				"name":          "archive_audit_log",
+				"description":   "Archive audit findings.",
+				"defer_loading": true,
+				"parameters": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"summary": map[string]any{"type": "string"}},
+				},
+			},
+		},
+		"input": input,
+	}
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		tb.Fatalf("marshal Stage 5 bench responses request: %v", err)
+	}
+	return raw
+}
+
+// buildBenchStage5ResponsesToolsStream5000 builds an OpenAI Responses upstream
+// SSE stream with exactly 5,000 frames (2 lifecycle + 995 reasoning + 3,000
+// message text + 500 lowered custom apply_patch + 6 lowered tool_search + 496
+// lowered namespaced collaboration__spawn_agent + 1 response.completed). Any
+// event marshaling failure aborts tb immediately.
+func buildBenchStage5ResponsesToolsStream5000(tb testing.TB) []byte {
+	tb.Helper()
+	var out []byte
+	seq := 0
+	emit := func(event string, payload map[string]any) {
+		payload["sequence_number"] = seq
+		seq++
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			tb.Fatalf("marshal Stage 5 stream event %s: %v", event, err)
+		}
+		out = sse.Append(out, sse.Frame{Event: event, Data: raw})
+	}
+
+	baseResp := func(status string) map[string]any {
+		return map[string]any{
+			"id":         "resp_s5_bench_5000",
+			"object":     "response",
+			"created_at": 1760000000,
+			"status":     status,
+			"model":      "gpt-5.3-codex",
+			"output":     []any{},
+		}
+	}
+
+	emit("response.created", map[string]any{"type": "response.created", "response": baseResp("in_progress")})
+	emit("response.in_progress", map[string]any{"type": "response.in_progress", "response": baseResp("in_progress")})
+
+	// Output 0: reasoning (1 added + 1 part.added + 990 delta + 1 text.done + 1 part.done + 1 item.done = 995 frames).
+	emit("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 0,
+		"item":         map[string]any{"id": "rs_s5_stream_1", "type": "reasoning", "summary": []any{}},
+	})
+	emit("response.reasoning_summary_part.added", map[string]any{
+		"type":          "response.reasoning_summary_part.added",
+		"item_id":       "rs_s5_stream_1",
+		"output_index":  0,
+		"summary_index": 0,
+		"part":          map[string]any{"type": "summary_text", "text": ""},
+	})
+	fullReasoning := strings.Repeat("step ", 990)
+	for range 990 {
+		emit("response.reasoning_summary_text.delta", map[string]any{
+			"type":          "response.reasoning_summary_text.delta",
+			"item_id":       "rs_s5_stream_1",
+			"output_index":  0,
+			"summary_index": 0,
+			"delta":         "step ",
+		})
+	}
+	emit("response.reasoning_summary_text.done", map[string]any{
+		"type":          "response.reasoning_summary_text.done",
+		"item_id":       "rs_s5_stream_1",
+		"output_index":  0,
+		"summary_index": 0,
+		"text":          fullReasoning,
+	})
+	emit("response.reasoning_summary_part.done", map[string]any{
+		"type":          "response.reasoning_summary_part.done",
+		"item_id":       "rs_s5_stream_1",
+		"output_index":  0,
+		"summary_index": 0,
+		"part":          map[string]any{"type": "summary_text", "text": fullReasoning},
+	})
+	reasoningDoneItem := map[string]any{
+		"id":                "rs_s5_stream_1",
+		"type":              "reasoning",
+		"encrypted_content": "gAAAAABm_s5_stream_5000",
+		"summary":           []any{map[string]any{"type": "summary_text", "text": fullReasoning}},
+	}
+	emit("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": 0,
+		"item":         reasoningDoneItem,
+	})
+
+	// Output 1: assistant message (1 added + 1 part.added + 2,995 delta + 1 text.done + 1 part.done + 1 item.done = 3,000 frames).
+	emit("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 1,
+		"item":         map[string]any{"id": "msg_s5_stream_1", "type": "message", "status": "in_progress", "role": "assistant", "content": []any{}},
+	})
+	emit("response.content_part.added", map[string]any{
+		"type":          "response.content_part.added",
+		"item_id":       "msg_s5_stream_1",
+		"output_index":  1,
+		"content_index": 0,
+		"part":          map[string]any{"type": "output_text", "text": "", "annotations": []any{}},
+	})
+	fullText := strings.Repeat("token ", 2995)
+	for range 2995 {
+		emit("response.output_text.delta", map[string]any{
+			"type":          "response.output_text.delta",
+			"item_id":       "msg_s5_stream_1",
+			"output_index":  1,
+			"content_index": 0,
+			"delta":         "token ",
+		})
+	}
+	emit("response.output_text.done", map[string]any{
+		"type":          "response.output_text.done",
+		"item_id":       "msg_s5_stream_1",
+		"output_index":  1,
+		"content_index": 0,
+		"text":          fullText,
+	})
+	emit("response.content_part.done", map[string]any{
+		"type":          "response.content_part.done",
+		"item_id":       "msg_s5_stream_1",
+		"output_index":  1,
+		"content_index": 0,
+		"part":          map[string]any{"type": "output_text", "text": fullText, "annotations": []any{}},
+	})
+	msgDoneItem := map[string]any{
+		"id":      "msg_s5_stream_1",
+		"type":    "message",
+		"status":  "completed",
+		"role":    "assistant",
+		"content": []any{map[string]any{"type": "output_text", "text": fullText, "annotations": []any{}}},
+	}
+	emit("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": 1,
+		"item":         msgDoneItem,
+	})
+
+	// Output 2: lowered custom tool apply_patch (1 added + 497 delta + 1 args.done + 1 item.done = 500 frames).
+	emit("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 2,
+		"item": map[string]any{
+			"id":        "fc_s5_patch_1",
+			"type":      "function_call",
+			"status":    "in_progress",
+			"call_id":   "call_s5_patch_stream_1",
+			"name":      "apply_patch",
+			"arguments": "",
+		},
+	})
+	patchFrags := make([]string, 0, 497)
+	patchFrags = append(patchFrags, `{"input":"*** Begin Patch\n`)
+	for i := range 495 {
+		patchFrags = append(patchFrags, fmt.Sprintf(`+line_%04d\n`, i))
+	}
+	patchFrags = append(patchFrags, `*** End Patch"}`)
+	fullPatchArgs := strings.Join(patchFrags, "")
+	for _, frag := range patchFrags {
+		emit("response.function_call_arguments.delta", map[string]any{
+			"type":         "response.function_call_arguments.delta",
+			"item_id":      "fc_s5_patch_1",
+			"output_index": 2,
+			"delta":        frag,
+		})
+	}
+	emit("response.function_call_arguments.done", map[string]any{
+		"type":         "response.function_call_arguments.done",
+		"item_id":      "fc_s5_patch_1",
+		"output_index": 2,
+		"arguments":    fullPatchArgs,
+	})
+	patchDoneItem := map[string]any{
+		"id":        "fc_s5_patch_1",
+		"type":      "function_call",
+		"status":    "completed",
+		"call_id":   "call_s5_patch_stream_1",
+		"name":      "apply_patch",
+		"arguments": fullPatchArgs,
+	}
+	emit("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": 2,
+		"item":         patchDoneItem,
+	})
+
+	// Output 3: lowered tool_search proxy (1 added + 3 delta + 1 args.done + 1 item.done = 6 frames).
+	emit("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 3,
+		"item": map[string]any{
+			"id":        "fc_s5_search_1",
+			"type":      "function_call",
+			"status":    "in_progress",
+			"call_id":   "call_s5_search_stream_1",
+			"name":      "tool_search",
+			"arguments": "",
+		},
+	})
+	searchFrags := []string{`{"query":`, `"incident",`, `"limit":2}`}
+	fullSearchArgs := strings.Join(searchFrags, "")
+	for _, frag := range searchFrags {
+		emit("response.function_call_arguments.delta", map[string]any{
+			"type":         "response.function_call_arguments.delta",
+			"item_id":      "fc_s5_search_1",
+			"output_index": 3,
+			"delta":        frag,
+		})
+	}
+	emit("response.function_call_arguments.done", map[string]any{
+		"type":         "response.function_call_arguments.done",
+		"item_id":      "fc_s5_search_1",
+		"output_index": 3,
+		"arguments":    fullSearchArgs,
+	})
+	searchDoneItem := map[string]any{
+		"id":        "fc_s5_search_1",
+		"type":      "function_call",
+		"status":    "completed",
+		"call_id":   "call_s5_search_stream_1",
+		"name":      "tool_search",
+		"arguments": fullSearchArgs,
+	}
+	emit("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": 3,
+		"item":         searchDoneItem,
+	})
+
+	// Output 4: lowered namespace call collaboration__spawn_agent (1 added + 493 delta + 1 args.done + 1 item.done = 496 frames).
+	emit("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 4,
+		"item": map[string]any{
+			"id":        "fc_s5_ns_1",
+			"type":      "function_call",
+			"status":    "in_progress",
+			"call_id":   "call_s5_ns_stream_1",
+			"name":      "collaboration__spawn_agent",
+			"arguments": "",
+		},
+	})
+	nsFrags := buildFragmentedItemsJSON(493)
+	fullNSArgs := strings.Join(nsFrags, "")
+	for _, frag := range nsFrags {
+		emit("response.function_call_arguments.delta", map[string]any{
+			"type":         "response.function_call_arguments.delta",
+			"item_id":      "fc_s5_ns_1",
+			"output_index": 4,
+			"delta":        frag,
+		})
+	}
+	emit("response.function_call_arguments.done", map[string]any{
+		"type":         "response.function_call_arguments.done",
+		"item_id":      "fc_s5_ns_1",
+		"output_index": 4,
+		"arguments":    fullNSArgs,
+	})
+	nsDoneItem := map[string]any{
+		"id":        "fc_s5_ns_1",
+		"type":      "function_call",
+		"status":    "completed",
+		"call_id":   "call_s5_ns_stream_1",
+		"name":      "collaboration__spawn_agent",
+		"arguments": fullNSArgs,
+	}
+	emit("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": 4,
+		"item":         nsDoneItem,
+	})
+
+	completed := baseResp("completed")
+	completed["output"] = []any{reasoningDoneItem, msgDoneItem, patchDoneItem, searchDoneItem, nsDoneItem}
+	completed["usage"] = map[string]any{
+		"input_tokens":          2560,
+		"input_tokens_details":  map[string]any{"cached_tokens": 512},
+		"output_tokens":         4990,
+		"output_tokens_details": map[string]any{"reasoning_tokens": 990},
+		"total_tokens":          7550,
+	}
+	emit("response.completed", map[string]any{"type": "response.completed", "response": completed})
 	return out
 }
 

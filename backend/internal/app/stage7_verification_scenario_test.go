@@ -2190,8 +2190,8 @@ func stage7ExpectedNativeSymbolMigrations() []stage7NativeSymbolMigration {
 	}
 }
 
-// stage7ExpectedBridgeImporterCatalog returns the complete 100-entry Stage 8
-// disposition catalog (71 production files and 29 test files) for every Go file
+// stage7ExpectedBridgeImporterCatalog returns the complete 101-entry Stage 8
+// disposition catalog (71 production files and 30 test files) for every Go file
 // outside internal/protocol/bridge that currently imports internal/protocol/bridge.
 // Whole-file deleted production entries also record MovedRetainedSymbols when
 // shared constants or helpers relocate into retained neighbor files first.
@@ -2304,6 +2304,7 @@ func stage7ExpectedBridgeImporterCatalog() map[string]stage7ImporterMeta {
 		"internal/upstream/antigravity/response_stream.go":                        catC("6.9 Step 2 & Step 4", []string{"internal/protocol/gemini"}, "Retain ResponseOptions, ResponseAdapter, StreamResult, ClientWriter, HandleGeminiStreamingResponse, HandleGeminiStreamToNonStreaming, HandleStreamReadError, ExtractImageInputSize, and UnwrapV1InternalResponse (repointing NativeExtractGeminiUsage and NativeUsageProjection to internal/protocol/gemini); delete CollectClaudeStreamResponse, HandleClaudeStreamToNonStreaming, and HandleClaudeStreamingResponse."),
 		"internal/upstream/antigravity/response_transformer.go":                   catD("6.9 Step 2", nil, "Delete legacy GeminiToAnthropicResponseProcessor wrapper; replaced by ReadConvertedBuffered in response_converted.go."),
 		"internal/upstream/antigravity/stream_transformer.go":                     catD("6.9 Step 2", nil, "Delete legacy GeminiToAnthropicStreamProcessor wrapper; replaced by ReadConvertedStreaming in response_converted.go."),
+		"internal/upstream/antigravity/benchmark_scenario_test.go":                catD("6.9 Step 6", []string{"internal/upstream/antigravity"}, "Remove legacy bridge comparison benchmarks in Stage 8 Step 6 while retaining IR Antigravity benchmarks."),
 		"internal/upstream/antigravity/cache_usage_scenario_test.go":              catD("6.9 Step 6", []string{"internal/upstream/antigravity"}, "Update Antigravity cache usage scenario tests to ReadConvertedStreaming and ReadConvertedBuffered."),
 		"internal/upstream/antigravity/dual_baseline_diff_scenario_test.go":       catD("6.9 Step 6", nil, "Delete Stage 4 dual-legacy differential test in Stage 8 Step 6."),
 		"internal/upstream/antigravity/native_thought_signature_scenario_test.go": catD("6.9 Step 4", []string{"internal/protocol/gemini"}, "Repoint DummyThoughtSignature import to internal/protocol/gemini."),
