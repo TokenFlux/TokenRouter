@@ -644,7 +644,15 @@ func encodeSingleResponsePart(
 		return jsontext.Value(raw), true, nil
 
 	case ir.PartMedia:
-		return encodeMediaPart(p, pPath, losses)
+		outPart, ok := encodeMediaPart(p, pPath, losses)
+		if !ok {
+			return nil, false, nil
+		}
+		raw, err := marshalDeterministic(outPart.part)
+		if err != nil {
+			return nil, false, err
+		}
+		return jsontext.Value(raw), true, nil
 
 	case ir.PartOpaque:
 		if p.ID != "" {

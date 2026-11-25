@@ -111,9 +111,9 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, []ir.Loss, erro
 		return nil, nil, err
 	}
 
-	var sysInstruction *wireSystemInstruction
+	var sysInstruction *wireOutSystemInstruction
 	if len(legalized.systemParts) > 0 {
-		sysInstruction = &wireSystemInstruction{
+		sysInstruction = &wireOutSystemInstruction{
 			Parts:   legalized.systemParts,
 			Unknown: sysUnknown,
 		}

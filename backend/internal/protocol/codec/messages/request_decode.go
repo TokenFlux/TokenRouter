@@ -5,8 +5,10 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -25,6 +27,26 @@ import (
 // tool_result blocks with text or media split into contiguous RoleTool and
 // RoleUser turns in original block appearance order so same-protocol round
 // trips reconstruct the exact wire block sequence.
+
+// arrayDecoderPool reuses jsontext.Decoder instances and bytes.Reader state
+// when slicing JSON content arrays into borrowed element spans without cloning.
+var arrayDecoderPool = sync.Pool{
+	New: newPooledArrayDecoder,
+}
+
+// pooledArrayDecoder bundles a reusable bytes.Reader and jsontext.Decoder so
+// content-array span extraction avoids per-message decoder buffer allocations.
+type pooledArrayDecoder struct {
+	reader bytes.Reader      // resettable byte reader backed by the caller slice
+	dec    *jsontext.Decoder // token scanner configured with AllowInvalidUTF8(true)
+}
+
+// newPooledArrayDecoder constructs a fresh pooledArrayDecoder for arrayDecoderPool.
+func newPooledArrayDecoder() any {
+	p := &pooledArrayDecoder{}
+	p.dec = jsontext.NewDecoder(&p.reader, jsontext.AllowInvalidUTF8(true))
+	return p
+}
 
 // DecodeRequest parses an Anthropic Messages JSON request body into a validated
 // ir.Request. Malformed JSON, duplicate object member names, non-object roots,
@@ -195,11 +217,15 @@ func decodeSystemField(raw jsontext.Value) ([]ir.Part, error) {
 	out := make([]ir.Part, 0, len(rawBlocks))
 	for i, elem := range rawBlocks {
 		elemTrim := bytes.TrimSpace(elem)
-		var probe wireTypeProbe
-		if err := unmarshalJSONObject(elemTrim, &probe); err != nil {
-			return nil, fmt.Errorf("decode system[%d]: %w", i, err)
+		blockType, fastOK := peekKnownBlockType(elemTrim)
+		if !fastOK {
+			var probe wireTypeProbe
+			if err := unmarshalJSONObject(elemTrim, &probe); err != nil {
+				return nil, fmt.Errorf("decode system[%d]: %w", i, err)
+			}
+			blockType = probe.Type
 		}
-		switch probe.Type {
+		switch blockType {
 		case "text":
 			var tb wireTextBlock
 			if err := unmarshalJSONObject(elemTrim, &tb); err != nil {
@@ -225,11 +251,17 @@ func decodeSystemField(raw jsontext.Value) ([]ir.Part, error) {
 			return nil, fmt.Errorf("decode system[%d]: empty block type", i)
 
 		default:
+			if fastOK {
+				var probe wireTypeProbe
+				if err := unmarshalJSONObject(elemTrim, &probe); err != nil {
+					return nil, fmt.Errorf("decode system[%d]: %w", i, err)
+				}
+			}
 			out = append(out, ir.Part{
 				Kind: ir.PartOpaque,
 				Opaque: &ir.OpaqueItem{
 					Origin: protocol.ProtocolAnthropicMessages,
-					Type:   probe.Type,
+					Type:   blockType,
 					Raw:    compactRawJSON(elemTrim),
 				},
 			})
@@ -554,14 +586,15 @@ func decodeUserInboundMessage(m wireInboundMessage) ([]ir.Message, error) {
 		return nil, errors.New("user content must be string or array")
 	}
 
-	var rawBlocks []jsontext.Value
-	if err := unmarshalJSONValue(trimmed, &rawBlocks); err != nil {
+	var stackSpans [16][]byte
+	rawBlocks, err := appendJSONArrayElementSpans(stackSpans[:0], trimmed)
+	if err != nil {
 		return nil, fmt.Errorf("decode user content array: %w", err)
 	}
 
 	decoded := make([]ir.Part, 0, len(rawBlocks))
 	for i, elem := range rawBlocks {
-		part, keep, err := decodeRequestBlock(elem, ir.RoleUser)
+		part, keep, err := decodeRequestBlock(jsontext.Value(elem), ir.RoleUser)
 		if err != nil {
 			return nil, fmt.Errorf("content[%d]: %w", i, err)
 		}
@@ -633,14 +666,15 @@ func decodeRoleInboundMessage(role ir.Role, m wireInboundMessage) (ir.Message, e
 		return ir.Message{}, fmt.Errorf("%s content must be string or array", role)
 	}
 
-	var rawBlocks []jsontext.Value
-	if err := unmarshalJSONValue(trimmed, &rawBlocks); err != nil {
+	var stackSpans [16][]byte
+	rawBlocks, err := appendJSONArrayElementSpans(stackSpans[:0], trimmed)
+	if err != nil {
 		return ir.Message{}, fmt.Errorf("decode %s content array: %w", role, err)
 	}
 
 	parts := make([]ir.Part, 0, len(rawBlocks))
 	for i, elem := range rawBlocks {
-		part, keep, err := decodeRequestBlock(elem, role)
+		part, keep, err := decodeRequestBlock(jsontext.Value(elem), role)
 		if err != nil {
 			return ir.Message{}, fmt.Errorf("content[%d]: %w", i, err)
 		}
@@ -660,12 +694,16 @@ func decodeRoleInboundMessage(role ir.Role, m wireInboundMessage) (ir.Message, e
 // keep=false so client empty-text quirks do not produce empty IR text parts.
 func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
-	var probe wireTypeProbe
-	if err := unmarshalJSONObject(trimmed, &probe); err != nil {
-		return ir.Part{}, false, err
+	blockType, fastOK := peekKnownBlockType(trimmed)
+	if !fastOK {
+		var probe wireTypeProbe
+		if err := unmarshalJSONObject(trimmed, &probe); err != nil {
+			return ir.Part{}, false, err
+		}
+		blockType = probe.Type
 	}
 
-	switch probe.Type {
+	switch blockType {
 	case "text":
 		var tb wireTextBlock
 		if err := unmarshalJSONObject(trimmed, &tb); err != nil {
@@ -694,12 +732,12 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 		return decodeMediaRequestBlock(trimmed, ir.MediaDocument, true)
 
 	case "thinking":
-		if msgRole != ir.RoleAssistant {
-			return ir.Part{}, false, fmt.Errorf("thinking block is not allowed in %s message", msgRole)
-		}
 		var th wireThinkingBlock
 		if err := unmarshalJSONObject(trimmed, &th); err != nil {
 			return ir.Part{}, false, err
+		}
+		if msgRole != ir.RoleAssistant {
+			return ir.Part{}, false, fmt.Errorf("thinking block is not allowed in %s message", msgRole)
 		}
 		cache, err := decodeCacheControl(th.CacheControl)
 		if err != nil {
@@ -724,12 +762,12 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 		}, true, nil
 
 	case "redacted_thinking":
-		if msgRole != ir.RoleAssistant {
-			return ir.Part{}, false, fmt.Errorf("redacted_thinking block is not allowed in %s message", msgRole)
-		}
 		var rt wireRedactedThinkingBlock
 		if err := unmarshalJSONObject(trimmed, &rt); err != nil {
 			return ir.Part{}, false, err
+		}
+		if msgRole != ir.RoleAssistant {
+			return ir.Part{}, false, fmt.Errorf("redacted_thinking block is not allowed in %s message", msgRole)
 		}
 		if rt.Data == "" {
 			return ir.Part{}, false, errors.New("redacted_thinking block requires non-empty data")
@@ -749,12 +787,12 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 		}, true, nil
 
 	case "tool_use":
-		if msgRole != ir.RoleAssistant {
-			return ir.Part{}, false, fmt.Errorf("tool_use block is only allowed in assistant messages, got %s", msgRole)
-		}
 		var tu wireToolUseBlock
 		if err := unmarshalJSONObject(trimmed, &tu); err != nil {
 			return ir.Part{}, false, err
+		}
+		if msgRole != ir.RoleAssistant {
+			return ir.Part{}, false, fmt.Errorf("tool_use block is only allowed in assistant messages, got %s", msgRole)
 		}
 		if strings.TrimSpace(tu.Name) == "" {
 			return ir.Part{}, false, errors.New("tool_use block requires non-empty name")
@@ -779,6 +817,10 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 
 	case "tool_result":
 		if msgRole != ir.RoleUser {
+			var tr wireToolResultBlock
+			if err := unmarshalJSONObject(trimmed, &tr); err != nil {
+				return ir.Part{}, false, err
+			}
 			return ir.Part{}, false, fmt.Errorf("tool_result block is only allowed in user messages, got %s", msgRole)
 		}
 		return decodeToolResultBlock(trimmed)
@@ -791,7 +833,7 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 			Kind: ir.PartOpaque,
 			Opaque: &ir.OpaqueItem{
 				Origin: protocol.ProtocolAnthropicMessages,
-				Type:   probe.Type,
+				Type:   blockType,
 				Raw:    compactRawJSON(trimmed),
 			},
 		}, true, nil
@@ -901,13 +943,14 @@ func decodeToolResultBlock(trimmed []byte) (ir.Part, bool, error) {
 		}
 
 	case innerTrim[0] == '[':
-		var rawInner []jsontext.Value
-		if err := unmarshalJSONValue(innerTrim, &rawInner); err != nil {
+		var stackSpans [8][]byte
+		rawInner, err := appendJSONArrayElementSpans(stackSpans[:0], innerTrim)
+		if err != nil {
 			return ir.Part{}, false, fmt.Errorf("decode tool_result content array: %w", err)
 		}
 		contentParts = make([]ir.Part, 0, len(rawInner))
 		for i, elem := range rawInner {
-			child, keep, err := decodeToolResultInnerBlock(elem)
+			child, keep, err := decodeToolResultInnerBlock(jsontext.Value(elem))
 			if err != nil {
 				return ir.Part{}, false, fmt.Errorf("tool_result.content[%d]: %w", i, err)
 			}
@@ -938,11 +981,15 @@ func decodeToolResultBlock(trimmed []byte) (ir.Part, bool, error) {
 // ToolResult.Content slices always satisfy ir.Validate.
 func decodeToolResultInnerBlock(raw jsontext.Value) (ir.Part, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
-	var probe wireTypeProbe
-	if err := unmarshalJSONObject(trimmed, &probe); err != nil {
-		return ir.Part{}, false, err
+	blockType, fastOK := peekKnownBlockType(trimmed)
+	if !fastOK {
+		var probe wireTypeProbe
+		if err := unmarshalJSONObject(trimmed, &probe); err != nil {
+			return ir.Part{}, false, err
+		}
+		blockType = probe.Type
 	}
-	switch probe.Type {
+	switch blockType {
 	case "text":
 		var tb wireTextBlock
 		if err := unmarshalJSONObject(trimmed, &tb); err != nil {
@@ -971,6 +1018,196 @@ func decodeToolResultInnerBlock(raw jsontext.Value) (ir.Part, bool, error) {
 		return decodeMediaRequestBlock(trimmed, ir.MediaDocument, false)
 
 	default:
-		return ir.Part{}, false, fmt.Errorf("unsupported tool_result inner block type %q", probe.Type)
+		if fastOK {
+			var probe wireTypeProbe
+			if err := unmarshalJSONObject(trimmed, &probe); err != nil {
+				return ir.Part{}, false, err
+			}
+		}
+		return ir.Part{}, false, fmt.Errorf("unsupported tool_result inner block type %q", blockType)
 	}
+}
+
+// appendJSONArrayElementSpans slices a validated JSON array in trimmed into
+// borrowed element byte slices appended to dst without cloning each element.
+// Non-array inputs, malformed element syntax, or trailing tokens return an error.
+func appendJSONArrayElementSpans(dst [][]byte, trimmed []byte) ([][]byte, error) {
+	pooled, ok := arrayDecoderPool.Get().(*pooledArrayDecoder)
+	if !ok {
+		pooled = &pooledArrayDecoder{}
+		pooled.dec = jsontext.NewDecoder(&pooled.reader, jsontext.AllowInvalidUTF8(true))
+	}
+	pooled.reader.Reset(trimmed)
+	pooled.dec.Reset(&pooled.reader)
+	defer func() {
+		pooled.reader.Reset(nil)
+		arrayDecoderPool.Put(pooled)
+	}()
+
+	tok, err := pooled.dec.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+	if tok.Kind() != '[' {
+		return nil, errors.New("expected JSON array")
+	}
+	for pooled.dec.PeekKind() != ']' {
+		eStart := int(pooled.dec.InputOffset())
+		if err := pooled.dec.SkipValue(); err != nil {
+			return nil, err
+		}
+		eEnd := int(pooled.dec.InputOffset())
+		span := bytes.TrimSpace(trimmed[eStart:eEnd])
+		if len(span) > 0 && span[0] == ',' {
+			span = bytes.TrimSpace(span[1:])
+		}
+		dst = append(dst, span)
+	}
+	if _, err := pooled.dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	if _, err := pooled.dec.ReadToken(); err != io.EOF {
+		return nil, errors.New("unexpected trailing JSON token after array")
+	}
+	return dst, nil
+}
+
+// peekKnownBlockType extracts an unescaped "type" string constant when "type"
+// is either the leading or the trailing top-level member of trimmed and matches
+// one of the seven modeled Anthropic request content block kinds. Checking both
+// ends covers struct-ordered SDK payloads ("type" first) and sorted-map JSON
+// payloads ("type" last) with zero allocations while falling back to full
+// wireTypeProbe decoding for escaped, middle-positioned, or unknown types.
+func peekKnownBlockType(trimmed []byte) (string, bool) {
+	if len(trimmed) < 10 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return "", false
+	}
+	if typ, ok := peekLeadingKnownBlockType(trimmed); ok {
+		return typ, true
+	}
+	return peekTrailingKnownBlockType(trimmed)
+}
+
+// peekLeadingKnownBlockType checks whether the first member of trimmed is an
+// unescaped "type" key matching one of the seven modeled content block kinds.
+func peekLeadingKnownBlockType(trimmed []byte) (string, bool) {
+	i := skipJSONSpace(trimmed, 1)
+	const typeKey = `"type"`
+	if i+len(typeKey) >= len(trimmed) || string(trimmed[i:i+len(typeKey)]) != typeKey {
+		return "", false
+	}
+	i = skipJSONSpace(trimmed, i+len(typeKey))
+	if i >= len(trimmed) || trimmed[i] != ':' {
+		return "", false
+	}
+	i = skipJSONSpace(trimmed, i+1)
+	if i >= len(trimmed) || trimmed[i] != '"' {
+		return "", false
+	}
+	valStart := i + 1
+	for valEnd := valStart; valEnd < len(trimmed); valEnd++ {
+		ch := trimmed[valEnd]
+		if ch == '"' {
+			return matchKnownBlockType(trimmed[valStart:valEnd])
+		}
+		if ch == '\\' || ch < 0x20 {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// peekTrailingKnownBlockType checks whether the last top-level member right
+// before trimmed's closing '}' brace is an unescaped "type" key matching one of
+// the seven modeled content block kinds.
+func peekTrailingKnownBlockType(trimmed []byte) (string, bool) {
+	j := skipJSONSpaceBack(trimmed, len(trimmed)-2)
+	if j <= 0 || trimmed[j] != '"' {
+		return "", false
+	}
+	valEnd := j
+	openValQuote := -1
+	for k := j - 1; k > 0; k-- {
+		ch := trimmed[k]
+		if ch == '"' {
+			openValQuote = k
+			break
+		}
+		if ch == '\\' || ch < 0x20 {
+			return "", false
+		}
+	}
+	if openValQuote <= 0 {
+		return "", false
+	}
+	typ, ok := matchKnownBlockType(trimmed[openValQuote+1 : valEnd])
+	if !ok {
+		return "", false
+	}
+	j = skipJSONSpaceBack(trimmed, openValQuote-1)
+	if j <= 0 || trimmed[j] != ':' {
+		return "", false
+	}
+	j = skipJSONSpaceBack(trimmed, j-1)
+	const typeKey = `"type"`
+	keyStart := j - len(typeKey) + 1
+	if keyStart <= 0 || string(trimmed[keyStart:j+1]) != typeKey {
+		return "", false
+	}
+	prev := skipJSONSpaceBack(trimmed, keyStart-1)
+	if prev < 0 || (trimmed[prev] != ',' && trimmed[prev] != '{') {
+		return "", false
+	}
+	return typ, true
+}
+
+// matchKnownBlockType maps raw unescaped block type bytes to a compile-time
+// string constant without heap allocation.
+func matchKnownBlockType(raw []byte) (string, bool) {
+	switch string(raw) {
+	case "text":
+		return "text", true
+	case "image":
+		return "image", true
+	case "document":
+		return "document", true
+	case "thinking":
+		return "thinking", true
+	case "redacted_thinking":
+		return "redacted_thinking", true
+	case "tool_use":
+		return "tool_use", true
+	case "tool_result":
+		return "tool_result", true
+	default:
+		return "", false
+	}
+}
+
+// skipJSONSpace advances idx past RFC 8259 ASCII whitespace bytes in raw and
+// returns the first non-whitespace index or len(raw).
+func skipJSONSpace(raw []byte, idx int) int {
+	for idx < len(raw) {
+		switch raw[idx] {
+		case ' ', '\t', '\n', '\r':
+			idx++
+		default:
+			return idx
+		}
+	}
+	return idx
+}
+
+// skipJSONSpaceBack rewinds idx past RFC 8259 ASCII whitespace bytes in raw and
+// returns the rightmost non-whitespace index or -1.
+func skipJSONSpaceBack(raw []byte, idx int) int {
+	for idx >= 0 {
+		switch raw[idx] {
+		case ' ', '\t', '\n', '\r':
+			idx--
+		default:
+			return idx
+		}
+	}
+	return -1
 }

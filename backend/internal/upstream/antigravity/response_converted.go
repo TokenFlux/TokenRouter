@@ -46,10 +46,23 @@ import (
 // disconnected clients stop downstream writes while continuing to drain
 // upstream usage for billing.
 
-// ErrAmbiguousUsagePayload marks upstream response frames rejected by wirejson
-// duplicate-key or case-colliding usageMetadata validation so failure policy
-// treats them as non-retryable parse errors rather than empty streams.
-var ErrAmbiguousUsagePayload = errors.New("ambiguous upstream usage payload")
+var (
+	// ErrAmbiguousUsagePayload marks upstream response frames rejected by wirejson
+	// duplicate-key or case-colliding usageMetadata validation so failure policy
+	// treats them as non-retryable parse errors rather than empty streams.
+	ErrAmbiguousUsagePayload = errors.New("ambiguous upstream usage payload")
+
+	// jsonDecoderPool reuses jsontext.Decoder instances across SSE frame scans so
+	// v1internal unwrapping validates nested duplicate keys without per-frame
+	// decoder buffer allocations.
+	jsonDecoderPool = sync.Pool{
+		New: func() any {
+			p := &pooledJSONDecoder{}
+			p.dec = jsontext.NewDecoder(&p.reader, jsontext.AllowInvalidUTF8(true))
+			return p
+		},
+	}
+)
 
 // ConvertedStreamFailure carries either a pre-semantic failover or fallback
 // error or the resolved client error metadata from single-pass stream failure
@@ -95,11 +108,18 @@ type ConvertedOptions struct {
 	ClassifyStreamFailure func(ctx context.Context, err *upstream.GeminiStreamError, clientOutputStarted bool) ConvertedStreamFailure
 }
 
+// pooledJSONDecoder pairs a resettable bytes.Reader with a reusable
+// jsontext.Decoder for pooled single-pass object scanning.
+type pooledJSONDecoder struct {
+	reader bytes.Reader      // resettable byte reader backing dec
+	dec    *jsontext.Decoder // reusable streaming JSON token scanner
+}
+
 // rawJSONObjectMember preserves exact JSON member order and raw value bytes
 // during lossless jsontext v1internal unwrapping and sparse usage merging.
 type rawJSONObjectMember struct {
 	name  string         // decoded object member key
-	value jsontext.Value // cloned raw JSON member value
+	value jsontext.Value // validated raw JSON member slice
 }
 
 // antigravityRawUsageAccumulator merges present non-null usageMetadata fields
@@ -626,18 +646,25 @@ func unwrapV1InternalConvertedPayload(body []byte) ([]byte, error) {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return body, nil
 	}
-	if err := validateAntigravityUsagePayload(trimmed); err != nil {
+	if err := wirejson.ValidateUsageEnvelope(trimmed); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, err)
 	}
 
-	outerMembers, parseErr := parseOrderedJSONObject(trimmed)
+	var outerStack [8]rawJSONObjectMember
+	outerMembers, parseErr := appendOrderedJSONObjectSpans(outerStack[:0], trimmed)
 	if parseErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, parseErr)
+	}
+	if err := validateUsageMetadataMember(outerMembers); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, err)
 	}
 
 	respIdx := -1
 	outerResponseID := ""
 	outerModelVersion := ""
+	// Ignore non-string decode errors on optional outer metadata fields because
+	// appendOrderedJSONObjectSpans already verified JSON syntax and non-string
+	// values leave outerResponseID and outerModelVersion unset.
 	for i, m := range outerMembers {
 		switch m.name {
 		case "response":
@@ -656,7 +683,16 @@ func unwrapV1InternalConvertedPayload(body []byte) ([]byte, error) {
 	if len(innerRaw) == 0 || innerRaw[0] != '{' {
 		return bytes.Clone(innerRaw), nil
 	}
-	if err := validateAntigravityUsagePayload(innerRaw); err != nil {
+	if err := wirejson.ValidateUsageEnvelope(innerRaw); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, err)
+	}
+
+	var innerStack [8]rawJSONObjectMember
+	innerMembers, innerErr := appendOrderedJSONObjectSpans(innerStack[:0], innerRaw)
+	if innerErr != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, innerErr)
+	}
+	if err := validateUsageMetadataMember(innerMembers); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, err)
 	}
 
@@ -664,15 +700,12 @@ func unwrapV1InternalConvertedPayload(body []byte) ([]byte, error) {
 		return bytes.Clone(innerRaw), nil
 	}
 
-	innerMembers, innerErr := parseOrderedJSONObject(innerRaw)
-	if innerErr != nil {
-		return nil, fmt.Errorf("%w: %w", ErrAmbiguousUsagePayload, innerErr)
-	}
-
 	changed := false
 	innerRespIDIdx := -1
 	innerModelIdx := -1
 	innerModelVal := ""
+	// Ignore non-string inner modelVersion decode errors so null or non-string
+	// placeholders are treated as blank and backfilled by outerModelVersion.
 	for i, m := range innerMembers {
 		switch m.name {
 		case "responseId":
@@ -684,7 +717,7 @@ func unwrapV1InternalConvertedPayload(body []byte) ([]byte, error) {
 	}
 
 	if outerResponseID != "" {
-		encID, err := json.Marshal(outerResponseID)
+		encID, err := json.Marshal(outerResponseID, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return nil, err
 		}
@@ -703,7 +736,7 @@ func unwrapV1InternalConvertedPayload(body []byte) ([]byte, error) {
 	}
 
 	if outerModelVersion != "" && innerModelVal == "" {
-		encModel, err := json.Marshal(outerModelVersion)
+		encModel, err := json.Marshal(outerModelVersion, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return nil, err
 		}
@@ -721,7 +754,7 @@ func unwrapV1InternalConvertedPayload(body []byte) ([]byte, error) {
 	if !changed {
 		return bytes.Clone(innerRaw), nil
 	}
-	return encodeOrderedJSONObject(innerMembers)
+	return encodeOrderedJSONObject(innerMembers, len(innerRaw)+64)
 }
 
 // validateAntigravityUsagePayload enforces wirejson envelope uniqueness on
@@ -736,10 +769,18 @@ func validateAntigravityUsagePayload(payload []byte) error {
 	if err := wirejson.ValidateUsageEnvelope(trimmed); err != nil {
 		return err
 	}
-	members, err := parseOrderedJSONObject(trimmed)
+	var stack [8]rawJSONObjectMember
+	members, err := appendOrderedJSONObjectSpans(stack[:0], trimmed)
 	if err != nil {
 		return err
 	}
+	return validateUsageMetadataMember(members)
+}
+
+// validateUsageMetadataMember checks any non-null usageMetadata member in
+// members with wirejson.ValidateUsageObject to reject case-colliding counters.
+// Objects without usageMetadata or with an explicit null value return nil.
+func validateUsageMetadataMember(members []rawJSONObjectMember) error {
 	for _, m := range members {
 		if m.name == "usageMetadata" {
 			val := bytes.TrimSpace(m.value)
@@ -771,10 +812,15 @@ func extractAntigravityBillingUsage(data []byte) *upstream.TokenUsage {
 // validation and returns the cumulative native billing TokenUsage snapshot.
 // Ambiguous or non-usage payloads return (nil, false) without mutating a.fields.
 func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*upstream.TokenUsage, bool) {
-	if err := validateAntigravityUsagePayload(unwrappedBody); err != nil {
+	trimmed := bytes.TrimSpace(unwrappedBody)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, false
 	}
-	topMembers, err := parseOrderedJSONObject(unwrappedBody)
+	if err := wirejson.ValidateUsageEnvelope(trimmed); err != nil {
+		return nil, false
+	}
+	var topStack [8]rawJSONObjectMember
+	topMembers, err := appendOrderedJSONObjectSpans(topStack[:0], trimmed)
 	if err != nil {
 		return nil, false
 	}
@@ -788,7 +834,11 @@ func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*upstrea
 	if len(rawUsage) == 0 || bytes.Equal(rawUsage, []byte("null")) {
 		return nil, false
 	}
-	usageMembers, err := parseOrderedJSONObject(rawUsage)
+	if err := wirejson.ValidateUsageObject(rawUsage); err != nil {
+		return nil, false
+	}
+	var usageStack [8]rawJSONObjectMember
+	usageMembers, err := appendOrderedJSONObjectSpans(usageStack[:0], rawUsage)
 	if err != nil {
 		return nil, false
 	}
@@ -798,101 +848,171 @@ func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*upstrea
 		if len(val) == 0 || bytes.Equal(val, []byte("null")) {
 			continue
 		}
+		cloned := jsontext.Value(bytes.Clone(val))
 		replaced := false
 		for i := range a.fields {
 			if a.fields[i].name == um.name {
-				a.fields[i].value = um.value
+				a.fields[i].value = cloned
 				replaced = true
 				break
 			}
 		}
 		if !replaced {
-			a.fields = append(a.fields, um)
+			a.fields = append(a.fields, rawJSONObjectMember{
+				name:  um.name,
+				value: cloned,
+			})
 		}
 	}
 
-	usageObjBytes, err := encodeOrderedJSONObject(a.fields)
+	usageObjBytes, err := encodeOrderedJSONObject(a.fields, 192)
 	if err != nil {
 		return nil, true
 	}
 	envelopeBytes, err := encodeOrderedJSONObject([]rawJSONObjectMember{{
 		name:  "usageMetadata",
 		value: jsontext.Value(usageObjBytes),
-	}})
+	}}, len(usageObjBytes)+24)
 	if err != nil {
 		return nil, true
 	}
 	return bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(envelopeBytes)), true
 }
 
-// parseOrderedJSONObject scans a top-level JSON object from raw into ordered
+// parseOrderedJSONObject scans a top-level JSON object from raw into detached
 // rawJSONObjectMember entries while tolerating invalid UTF-8 in string values
 // and enforcing jsontext duplicate-key rejection across nested values.
-// Non-object roots, syntax errors, duplicate keys, or trailing tokens return an error.
+// Non-object roots, malformed syntax, duplicate keys, or trailing tokens return
+// an error without partial results.
 func parseOrderedJSONObject(raw []byte) ([]rawJSONObjectMember, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
+	members, err := appendOrderedJSONObjectSpans(nil, raw)
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		members[i].value = members[i].value.Clone()
+	}
+	return members, nil
+}
+
+// appendOrderedJSONObjectSpans scans a top-level JSON object from raw into dst
+// while tolerating invalid UTF-8 in string values and enforcing jsontext
+// duplicate-key rejection across nested values. Member value slices borrow raw
+// directly, and member names detach from the pooled decoder buffer before return.
+func appendOrderedJSONObjectSpans(dst []rawJSONObjectMember, raw []byte) ([]rawJSONObjectMember, error) {
+	pooled, ok := jsonDecoderPool.Get().(*pooledJSONDecoder)
+	if !ok || pooled == nil {
+		pooled = &pooledJSONDecoder{}
+		pooled.dec = jsontext.NewDecoder(&pooled.reader, jsontext.AllowInvalidUTF8(true))
+	}
+	pooled.reader.Reset(raw)
+	pooled.dec.Reset(&pooled.reader, jsontext.AllowInvalidUTF8(true))
+	defer func() {
+		pooled.reader.Reset(nil)
+		jsonDecoderPool.Put(pooled)
+	}()
+
+	tok, err := pooled.dec.ReadToken()
 	if err != nil {
 		return nil, err
 	}
 	if tok.Kind() != '{' {
 		return nil, errors.New("expected JSON object")
 	}
-	var members []rawJSONObjectMember
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
+	members := dst
+	for pooled.dec.PeekKind() != '}' {
+		kTok, kErr := pooled.dec.ReadToken()
 		if kErr != nil {
 			return nil, kErr
 		}
-		key := kTok.String()
-		val, vErr := dec.ReadValue()
-		if vErr != nil {
+		key := internAntigravityEnvelopeKey(kTok.String())
+		vStart := int(pooled.dec.InputOffset())
+		if vErr := pooled.dec.SkipValue(); vErr != nil {
 			return nil, vErr
+		}
+		vEnd := int(pooled.dec.InputOffset())
+		span := bytes.TrimSpace(raw[vStart:vEnd])
+		if len(span) > 0 && span[0] == ':' {
+			span = bytes.TrimSpace(span[1:])
 		}
 		members = append(members, rawJSONObjectMember{
 			name:  key,
-			value: val.Clone(),
+			value: jsontext.Value(span),
 		})
 	}
-	if _, err := dec.ReadToken(); err != nil {
+	if _, err := pooled.dec.ReadToken(); err != nil {
 		return nil, err
 	}
-	if _, err := dec.ReadToken(); err != io.EOF {
+	if _, err := pooled.dec.ReadToken(); err != io.EOF {
 		return nil, errors.New("unexpected trailing JSON token")
 	}
 	return members, nil
 }
 
-// encodeOrderedJSONObject serializes members into a compact JSON object while
-// preserving each member's exact raw value bytes and tolerating invalid UTF-8
-// byte sequences. Trailing encoder newlines are trimmed, while invalid raw
-// member values return a jsontext encoding error.
-func encodeOrderedJSONObject(members []rawJSONObjectMember) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
+// internAntigravityEnvelopeKey maps standard Gemini and v1internal envelope keys
+// to static string constants and clones unrecognized keys. Returning detached
+// strings lets appendOrderedJSONObjectSpans recycle its pooled decoder safely.
+func internAntigravityEnvelopeKey(rawKey string) string {
+	switch rawKey {
+	case "response":
+		return "response"
+	case "responseId":
+		return "responseId"
+	case "modelVersion":
+		return "modelVersion"
+	case "candidates":
+		return "candidates"
+	case "usageMetadata":
+		return "usageMetadata"
+	case "error":
+		return "error"
+	case "promptFeedback":
+		return "promptFeedback"
+	case "promptTokenCount":
+		return "promptTokenCount"
+	case "candidatesTokenCount":
+		return "candidatesTokenCount"
+	case "cachedContentTokenCount":
+		return "cachedContentTokenCount"
+	case "thoughtsTokenCount":
+		return "thoughtsTokenCount"
+	case "totalTokenCount":
+		return "totalTokenCount"
+	case "candidatesTokensDetails":
+		return "candidatesTokensDetails"
+	default:
+		return strings.Clone(rawKey)
 	}
-	for _, m := range members {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
+}
+
+// encodeOrderedJSONObject serializes validated rawJSONObjectMember entries into
+// a compact JSON object while preserving each member's exact raw value bytes and
+// tolerating invalid UTF-8 byte sequences. Positive sizeHint values preallocate
+// the output buffer, while nonpositive values use default buffer growth.
+func encodeOrderedJSONObject(members []rawJSONObjectMember, sizeHint int) ([]byte, error) {
+	out := make([]byte, 0, max(sizeHint, 2))
+	out = append(out, '{')
+	for i, m := range members {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		keyBytes, err := json.Marshal(m.name, jsontext.AllowInvalidUTF8(true))
+		if err != nil {
 			return nil, err
 		}
-		if err := enc.WriteValue(m.value); err != nil {
-			return nil, err
-		}
+		out = append(out, keyBytes...)
+		out = append(out, ':')
+		out = append(out, m.value...)
 	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+	out = append(out, '}')
+	return out, nil
 }
 
 // unmarshalJSONString decodes a JSON string token from raw into dst using
 // encoding/json/v2 while tolerating invalid UTF-8 byte sequences. Non-string
 // JSON tokens or malformed syntax return a decode error without overwriting *dst.
 func unmarshalJSONString(raw jsontext.Value, dst *string) error {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
-	return json.UnmarshalDecode(dec, dst)
+	return json.Unmarshal(raw, dst, jsontext.AllowInvalidUTF8(true))
 }
 
 // coerceAntigravityStreamError extracts an existing GeminiStreamError from err

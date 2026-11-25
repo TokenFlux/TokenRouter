@@ -91,8 +91,8 @@ type StreamDecoder struct {
 	nextSlot      int                       // next sequential part index allocated for Sequencer
 	activeSlot    int                       // sequential part index of currently open part
 	openKind      openChannelKind           // kind of the currently open part
-	seenText      string                    // cumulative text observed across open PartText deltas
-	seenThinking  string                    // cumulative text observed across open PartReasoning deltas
+	seenText      []byte                    // cumulative UTF-8 bytes observed across open PartText deltas
+	seenThinking  []byte                    // cumulative UTF-8 bytes observed across open PartReasoning deltas
 	openSig       string                    // pending thoughtSignature for open text or thought part
 	openUnknown   map[string]jsontext.Value // pending Extra members for open text or thought part
 	activeTool    *toolRecord               // currently open tool call awaiting completion
@@ -496,7 +496,7 @@ func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) er
 			return err
 		}
 		d.openKind = openThought
-		d.seenThinking = ""
+		d.seenThinking = d.seenThinking[:0]
 		d.openSig = ""
 		d.openUnknown = nil
 		slot := d.allocatePartSlot()
@@ -511,8 +511,8 @@ func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) er
 		})...)
 	}
 
-	delta, updatedSeen := computeGeminiTextDelta(d.seenThinking, *wp.Text)
-	d.seenThinking = updatedSeen
+	var delta string
+	delta, d.seenThinking = computeGeminiTextDelta(d.seenThinking, *wp.Text)
 	if wp.ThoughtSignature != "" {
 		d.openSig = wp.ThoughtSignature
 	}
@@ -544,7 +544,7 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 			return err
 		}
 		d.openKind = openText
-		d.seenText = ""
+		d.seenText = d.seenText[:0]
 		d.openSig = ""
 		d.openUnknown = nil
 		slot := d.allocatePartSlot()
@@ -556,8 +556,8 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 		})...)
 	}
 
-	delta, updatedSeen := computeGeminiTextDelta(d.seenText, *wp.Text)
-	d.seenText = updatedSeen
+	var delta string
+	delta, d.seenText = computeGeminiTextDelta(d.seenText, *wp.Text)
 	if wp.ThoughtSignature != "" {
 		d.openSig = wp.ThoughtSignature
 	}
@@ -576,17 +576,17 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 
 // isCumulativeTextContinuation reports whether incoming continues seen under
 // cumulative prefix streaming after stripping a single trailing NUL byte. Empty
-// incoming chunks return true, whereas empty seen strings with non-empty
+// incoming chunks return true, whereas empty seen buffers with non-empty
 // incoming chunks return false.
-func isCumulativeTextContinuation(seen, incoming string) bool {
+func isCumulativeTextContinuation(seen []byte, incoming string) bool {
 	cleaned := strings.TrimSuffix(incoming, "\u0000")
 	if cleaned == "" {
 		return true
 	}
-	if seen == "" {
+	if len(seen) == 0 {
 		return false
 	}
-	return strings.HasPrefix(cleaned, seen) || strings.HasPrefix(seen, cleaned)
+	return stringHasBytesPrefix(cleaned, seen) || bytesHaveStringPrefix(seen, cleaned)
 }
 
 // processStreamFunctionCall reconciles incoming functionCall parts against
@@ -812,7 +812,7 @@ func (d *StreamDecoder) flushNormalCompletion(events *[]ir.Event) error {
 	if footer != "" || len(anns) > 0 {
 		if d.openKind == openText {
 			if footer != "" {
-				d.seenText += footer
+				d.seenText = append(d.seenText, footer...)
 				*events = append(*events, d.seq.Push(ir.Event{
 					Kind:  ir.EventPartDelta,
 					Index: d.activeSlot,
@@ -867,8 +867,8 @@ func (d *StreamDecoder) closeCurrentOpenPart(events *[]ir.Event) error {
 
 	case openThought:
 		var segs []string
-		if d.seenThinking != "" {
-			segs = []string{d.seenThinking}
+		if len(d.seenThinking) > 0 {
+			segs = []string{string(d.seenThinking)}
 		}
 		var tok *ir.ReplayToken
 		if d.openSig != "" {
@@ -889,7 +889,7 @@ func (d *StreamDecoder) closeCurrentOpenPart(events *[]ir.Event) error {
 			Part:  &endPart,
 		})...)
 		d.openKind = openNone
-		d.seenThinking = ""
+		d.seenThinking = d.seenThinking[:0]
 		d.openSig = ""
 		d.openUnknown = nil
 		return nil
@@ -992,7 +992,7 @@ func (d *StreamDecoder) closeTextPartWithAnnotations(events *[]ir.Event, anns []
 	}
 	endPart := ir.Part{
 		Kind:        ir.PartText,
-		Text:        d.seenText,
+		Text:        string(d.seenText),
 		Annotations: anns,
 		Token:       tok,
 		Extra:       toExtra(d.openUnknown),
@@ -1003,7 +1003,7 @@ func (d *StreamDecoder) closeTextPartWithAnnotations(events *[]ir.Event, anns []
 		Part:  &endPart,
 	})...)
 	d.openKind = openNone
-	d.seenText = ""
+	d.seenText = d.seenText[:0]
 	d.openSig = ""
 	d.openUnknown = nil
 	return nil
@@ -1024,8 +1024,8 @@ func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 		_ = d.closeTextPartWithAnnotations(events, nil)
 	case openThought:
 		var segs []string
-		if d.seenThinking != "" {
-			segs = []string{d.seenThinking}
+		if len(d.seenThinking) > 0 {
+			segs = []string{string(d.seenThinking)}
 		}
 		var tok *ir.ReplayToken
 		if d.openSig != "" {
@@ -1045,6 +1045,9 @@ func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 			Index: d.activeSlot,
 			Part:  &endPart,
 		})...)
+		d.seenThinking = d.seenThinking[:0]
+		d.openSig = ""
+		d.openUnknown = nil
 	case openTool:
 		if d.activeTool != nil {
 			d.reopenAndCloseIncompleteTool(events, d.activeSlot, d.activeTool)
@@ -1055,25 +1058,57 @@ func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 }
 
 // computeGeminiTextDelta ports NativeComputeGeminiTextDelta to reconcile mixed
-// cumulative and incremental Gemini text or thought stream payloads. It strips a
-// single trailing NUL byte from incoming and retains seen unchanged when empty.
+// cumulative and incremental Gemini text or thought stream payloads without
+// quadratic string reallocations across multi-thousand-frame streams. It strips
+// a single trailing NUL byte from incoming and retains seen unchanged when empty.
 //
 // When incoming extends seen as a cumulative prefix, computeGeminiTextDelta
-// returns only the newly added suffix; when incoming is a shorter or equal
-// prefix of seen, it suppresses duplicate or rewound output; otherwise it treats
-// incoming as an incremental fragment and appends it onto seen.
-func computeGeminiTextDelta(seen, incoming string) (string, string) {
+// returns only the newly added suffix and overwrites seen in place; when
+// incoming is a shorter or equal prefix of seen, it suppresses duplicate or
+// rewound output; otherwise it treats incoming as an incremental fragment and
+// appends its bytes onto seen.
+func computeGeminiTextDelta(seen []byte, incoming string) (string, []byte) {
 	incoming = strings.TrimSuffix(incoming, "\u0000")
 	if incoming == "" {
 		return "", seen
 	}
-	if after, ok := strings.CutPrefix(incoming, seen); ok {
-		return after, incoming
+	if stringHasBytesPrefix(incoming, seen) {
+		delta := incoming[len(seen):]
+		seen = append(seen[:0], incoming...)
+		return delta, seen
 	}
 	// Suppress shorter or equal incoming prefixes emitted by duplicate or rewound
 	// cumulative SSE relays while retaining the longest observed seen history.
-	if strings.HasPrefix(seen, incoming) {
+	if bytesHaveStringPrefix(seen, incoming) {
 		return "", seen
 	}
-	return incoming, seen + incoming
+	return incoming, append(seen, incoming...)
+}
+
+// stringHasBytesPrefix reports whether s starts with the exact byte sequence in prefix
+// without allocating a temporary string or byte slice.
+func stringHasBytesPrefix(s string, prefix []byte) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i, b := range prefix {
+		if s[i] != b {
+			return false
+		}
+	}
+	return true
+}
+
+// bytesHaveStringPrefix reports whether b starts with the exact UTF-8 bytes of prefix
+// without allocating a temporary byte slice.
+func bytesHaveStringPrefix(b []byte, prefix string) bool {
+	if len(b) < len(prefix) {
+		return false
+	}
+	for i := range len(prefix) {
+		if b[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
 }

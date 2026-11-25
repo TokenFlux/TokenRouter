@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -193,13 +194,20 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 			if priorRaw != nil {
 				priorRaw(raw)
 			}
-			data := strings.TrimSpace(string(raw))
-			if after, ok0 := strings.CutPrefix(data, "data:"); ok0 {
-				data = strings.TrimSpace(after)
+			data := bytes.TrimSpace(raw)
+			if after, ok0 := bytes.CutPrefix(data, []byte("data:")); ok0 {
+				data = bytes.TrimSpace(after)
 			}
-			body, unwrapErr := unwrapV1InternalConvertedPayload([]byte(data))
-			if unwrapErr != nil {
-				return
+			body := data
+			// ReadGeminiStream already unwraps event.Data before invoking ObserveRaw;
+			// only unwrap payloads still carrying a wrapper "response" key, and discard
+			// ambiguous envelopes before recording model or billing usage observations.
+			if bytes.Contains(data, []byte(`"response"`)) || bytes.Contains(data, []byte(`"Response"`)) {
+				unwrapped, unwrapErr := unwrapV1InternalConvertedPayload(data)
+				if unwrapErr != nil {
+					return
+				}
+				body = unwrapped
 			}
 			modelObserver.ObserveGemini(body)
 			observed := geminiwire.ObservePayload(body)

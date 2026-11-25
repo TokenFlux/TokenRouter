@@ -53,15 +53,39 @@ type wireInboundRequest struct {
 
 // wireOutRequest serializes a legalized outgoing Gemini GenerateContent request body.
 type wireOutRequest struct {
-	SystemInstruction *wireSystemInstruction    `json:"systemInstruction,omitzero"` // merged system and developer instructions
-	Contents          []wireContent             `json:"contents"`                   // non-empty user and model conversation turns
+	SystemInstruction *wireOutSystemInstruction `json:"systemInstruction,omitzero"` // merged system and developer instructions
+	Contents          []wireOutContent          `json:"contents"`                   // non-empty user and model conversation turns
 	Tools             []jsontext.Value          `json:"tools,omitzero"`             // serialized functionDeclarations and hosted tools
 	ToolConfig        *wireToolConfig           `json:"toolConfig,omitzero"`        // serialized functionCallingConfig and server flags
 	GenerationConfig  *wireGenerationConfig     `json:"generationConfig,omitzero"`  // serialized sampling, thinking, and output config
 	Unknown           map[string]jsontext.Value `json:",embed"`                     // preserved same-origin top-level Extra members
 }
 
-// wireSystemInstruction decodes and serializes the top-level systemInstruction Content object.
+// wireOutSystemInstruction serializes the top-level systemInstruction Content
+// object on outgoing Gemini requests without pre-marshaling individual parts.
+type wireOutSystemInstruction struct {
+	Parts   []wireOutPart             `json:"parts"`  // ordered text, media, or opaque instruction parts
+	Unknown map[string]jsontext.Value `json:",embed"` // optional role or vendor systemInstruction members
+}
+
+// wireOutContent serializes one user or model turn inside an outgoing Gemini
+// request contents array without intermediate per-part JSON buffers.
+type wireOutContent struct {
+	Role    string                    `json:"role,omitzero"` // "user" or "model" speaker role
+	Parts   []wireOutPart             `json:"parts"`         // non-empty ordered Gemini Part entries
+	Unknown map[string]jsontext.Value `json:",embed"`        // preserved same-origin Content Extra members
+}
+
+// wireOutPart holds either a typed wirePart or a compacted raw JSON object for
+// same-origin opaque parts so EncodeRequest serializes typed parts in one pass.
+type wireOutPart struct {
+	// part and raw form a two-branch representation: raw is populated only for
+	// same-origin PartOpaque values, while all modeled branches populate part.
+	part wirePart       // typed Gemini part union fields when raw is empty
+	raw  jsontext.Value // verbatim compacted JSON object for same-origin opaque parts
+}
+
+// wireSystemInstruction decodes the top-level systemInstruction Content object.
 type wireSystemInstruction struct {
 	Parts   []jsontext.Value          `json:"parts"`  // ordered text, media, or opaque instruction parts
 	Unknown map[string]jsontext.Value `json:",embed"` // optional role or vendor systemInstruction members
@@ -74,7 +98,7 @@ type wireInboundContent struct {
 	Unknown map[string]jsontext.Value `json:",embed"`         // unmodeled Content-level members
 }
 
-// wireContent serializes one user or model turn inside contents or candidate content.
+// wireContent serializes one model turn inside buffered or streamed candidate content.
 type wireContent struct {
 	Role    string                    `json:"role,omitzero"` // "user" or "model" speaker role
 	Parts   []jsontext.Value          `json:"parts"`         // ordered serialized Gemini Part objects
@@ -287,6 +311,28 @@ func (Codec) NewStreamDecoder() *StreamDecoder {
 // must allocate a separate encoder instance per downstream client stream.
 func (Codec) NewStreamEncoder(view ir.ClientView) *StreamEncoder {
 	return NewStreamEncoder(view)
+}
+
+// MarshalJSONTo writes p directly into enc so EncodeRequest avoids allocating
+// and reparsing intermediate jsontext.Value buffers for every conversation part.
+// Opaque raw parts write verbatim via WriteValue while typed parts encode with
+// deterministic map ordering and invalid-UTF-8 tolerance matching marshalDeterministic.
+func (p *wireOutPart) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if len(p.raw) > 0 {
+		return enc.WriteValue(p.raw)
+	}
+	return json.MarshalEncode(enc, &p.part, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+}
+
+// UnmarshalJSONFrom decodes a JSON part object from dec into p so package tests
+// that inspect encoded wireOutRequest values can round-trip parts directly.
+func (p *wireOutPart) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	val, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	p.raw = val.Clone()
+	return unmarshalJSONObject(p.raw, &p.part)
 }
 
 // marshalDeterministic encodes v with sorted map keys so identical IR inputs

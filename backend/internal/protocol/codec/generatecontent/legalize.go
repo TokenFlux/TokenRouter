@@ -112,29 +112,29 @@ type stageAssistantItem struct {
 // legalizedConversation bundles the legalized system parts, contents turns, and
 // whether antigravity_claude downgraded any unsigned historical reasoning block.
 type legalizedConversation struct {
-	systemParts      []jsontext.Value // serialized systemInstruction.parts entries
-	contents         []wireContent    // alternating legalized user and model turns
+	systemParts      []wireOutPart    // outgoing systemInstruction.parts entries
+	contents         []wireOutContent // alternating legalized user and model turns
 	strippedThinking bool             // true when antigravity_claude inlined unsigned thinking
 }
 
-// stagedOutTurn holds serialized Gemini parts before final adjacent same-role merging.
+// stagedOutTurn holds outgoing Gemini parts before final adjacent same-role merging.
 type stagedOutTurn struct {
 	role         string                    // "user" or "model"
 	irRole       ir.Role                   // originating IR Role (RoleUser, RoleTool, RoleAssistant)
 	msgPath      string                    // original IR message coordinate
 	extraMsgPath string                    // original IR message coordinate owning unknown
-	parts        []jsontext.Value          // non-empty serialized Gemini Part objects
+	parts        []wireOutPart             // non-empty outgoing Gemini Part entries
 	unknown      map[string]jsontext.Value // preserved same-origin Content Extra members
 }
 
-// mergedContentTurn tracks an accumulated wireContent turn and which IR role
+// mergedContentTurn tracks an accumulated wireOutContent turn and which IR role
 // runs contributed to it during coalesceStagedOutTurns.
 type mergedContentTurn struct {
-	wire         wireContent // accumulated Gemini user or model Content object
-	sawUserRun   bool        // true after merging at least one RoleUser stage
-	sawToolRun   bool        // true after merging at least one RoleTool stage
-	sawModelRun  bool        // true after merging at least one RoleAssistant stage
-	extraMsgPath string      // original IR message coordinate owning wire.Unknown
+	wire         wireOutContent // accumulated Gemini user or model Content object
+	sawUserRun   bool           // true after merging at least one RoleUser stage
+	sawToolRun   bool           // true after merging at least one RoleTool stage
+	sawModelRun  bool           // true after merging at least one RoleAssistant stage
+	extraMsgPath string         // original IR message coordinate owning wire.Unknown
 }
 
 // legalizeRequestConversation converts req.System and req.Messages into Gemini
@@ -162,12 +162,8 @@ func legalizeRequestConversation(
 
 	for i, p := range req.System {
 		sPath := fmt.Sprintf("system[%d]", i)
-		rawPart, ok, err := encodeSystemOrUserPart(p, sPath, losses)
-		if err != nil {
-			return out, err
-		}
-		if ok {
-			out.systemParts = append(out.systemParts, rawPart)
+		if outPart, ok := encodeSystemOrUserPart(p, sPath, losses); ok {
+			out.systemParts = append(out.systemParts, outPart)
 		}
 	}
 
@@ -192,12 +188,8 @@ func legalizeRequestConversation(
 			dropMessageExtraOnRelocate(msg.Extra, mPath, losses)
 			for pIdx, p := range msg.Parts {
 				pPath := fmt.Sprintf("%s.parts[%d]", mPath, pIdx)
-				rawPart, ok, err := encodeRelocatedSystemPart(p, pPath, losses)
-				if err != nil {
-					return out, err
-				}
-				if ok {
-					out.systemParts = append(out.systemParts, rawPart)
+				if outPart, ok := encodeRelocatedSystemPart(p, pPath, losses); ok {
+					out.systemParts = append(out.systemParts, outPart)
 				}
 			}
 			continue
@@ -517,9 +509,9 @@ func rawReplayTokenData(tok *ir.ReplayToken) string {
 }
 
 // pairAndSerializeStages pairs assistant functionCall candidates against the
-// immediately following window of RoleTool slots, serializes surviving parts,
+// immediately following window of RoleTool slots, stages surviving parts,
 // and coalesces adjacent same-role Gemini turns. It returns the legalized
-// wireContent slice and whether any unsigned reasoning block inlined under
+// wireOutContent slice and whether any unsigned reasoning block inlined under
 // antigravity_claude.
 //
 // Unanswered calls and unclaimed or invalidated tool results prune with
@@ -533,7 +525,7 @@ func pairAndSerializeStages(
 	maxNameBytes int,
 	invalidCallIDs map[string]bool,
 	losses *[]ir.Loss,
-) ([]wireContent, bool, error) {
+) ([]wireOutContent, bool, error) {
 	var staged []stagedOutTurn
 	strippedThinking := false
 	finalModelStepOrd := 0
@@ -610,10 +602,7 @@ func pairAndSerializeStages(
 				survivingCallCount++
 			}
 
-			modelParts, turnStripped, err := serializeAssistantTurnItems(st.items, matchedCalls, dialect, losses)
-			if err != nil {
-				return nil, false, err
-			}
+			modelParts, turnStripped := serializeAssistantTurnItems(st.items, matchedCalls, dialect, losses)
 			if turnStripped {
 				strippedThinking = true
 			}
@@ -671,14 +660,10 @@ func pairAndSerializeStages(
 			i = runEnd
 
 		case ir.RoleUser:
-			var uParts []jsontext.Value
+			uParts := make([]wireOutPart, 0, len(st.userParts))
 			for _, tp := range st.userParts {
-				rawPart, ok, err := encodeSystemOrUserPart(tp.part, tp.path, losses)
-				if err != nil {
-					return nil, false, err
-				}
-				if ok {
-					uParts = append(uParts, rawPart)
+				if outPart, ok := encodeSystemOrUserPart(tp.part, tp.path, losses); ok {
+					uParts = append(uParts, outPart)
 				}
 			}
 			if len(uParts) > 0 {
@@ -712,9 +697,9 @@ func pairAndSerializeStages(
 	return merged, strippedThinking, nil
 }
 
-// serializeAssistantTurnItems encodes surviving assistant reasoning, text, media,
+// serializeAssistantTurnItems converts surviving assistant reasoning, text, media,
 // opaque, and paired functionCall items into ordered Gemini model parts. It
-// returns the serialized part slice and whether antigravity_claude downgraded
+// returns the outgoing part slice and whether antigravity_claude downgraded
 // any unsigned historical reasoning block to plain text.
 //
 // Contiguous paired functionCall items form a single invocation step tracked by
@@ -727,8 +712,8 @@ func serializeAssistantTurnItems(
 	matchedCalls map[int]bool,
 	dialect ir.Dialect,
 	losses *[]ir.Loss,
-) ([]jsontext.Value, bool, error) {
-	var parts []jsontext.Value
+) ([]wireOutPart, bool) {
+	parts := make([]wireOutPart, 0, len(items))
 	strippedThinking := false
 	inFunctionStep := false
 
@@ -754,15 +739,13 @@ func serializeAssistantTurnItems(
 				Args:    cand.args,
 				Unknown: cand.callUnknown,
 			}
-			raw, err := marshalDeterministic(wirePart{
-				ThoughtSignature: sig,
-				FunctionCall:     fc,
-				Unknown:          cand.partUnknown,
+			parts = append(parts, wireOutPart{
+				part: wirePart{
+					ThoughtSignature: sig,
+					FunctionCall:     fc,
+					Unknown:          cand.partUnknown,
+				},
 			})
-			if err != nil {
-				return nil, false, err
-			}
-			parts = append(parts, jsontext.Value(raw))
 			continue
 		}
 
@@ -770,32 +753,25 @@ func serializeAssistantTurnItems(
 		tp := item.part
 		switch tp.part.Kind {
 		case ir.PartReasoning:
-			rawPart, keep, inlined, err := encodeAssistantReasoningPart(tp.part, tp.path, dialect, losses)
-			if err != nil {
-				return nil, false, err
-			}
+			outPart, keep, inlined := encodeAssistantReasoningPart(tp.part, tp.path, dialect, losses)
 			if inlined {
 				strippedThinking = true
 			}
 			if keep {
-				parts = append(parts, rawPart)
+				parts = append(parts, outPart)
 			}
 
 		default:
-			rawPart, keep, err := encodeSystemOrUserPart(tp.part, tp.path, losses)
-			if err != nil {
-				return nil, false, err
-			}
-			if keep {
-				parts = append(parts, rawPart)
+			if outPart, keep := encodeSystemOrUserPart(tp.part, tp.path, losses); keep {
+				parts = append(parts, outPart)
 			}
 		}
 	}
-	return parts, strippedThinking, nil
+	return parts, strippedThinking
 }
 
-// encodeAssistantReasoningPart serializes one historical assistant PartReasoning
-// into a Gemini wirePart and reports (rawPart, keep, inlined, err). Callers must
+// encodeAssistantReasoningPart converts one historical assistant PartReasoning
+// into a wireOutPart and reports (outPart, keep, inlined). Callers must
 // suppress generationConfig.thinkingConfig for the whole request whenever
 // inlined returns true.
 //
@@ -810,7 +786,7 @@ func encodeAssistantReasoningPart(
 	pPath string,
 	dialect ir.Dialect,
 	losses *[]ir.Loss,
-) (jsontext.Value, bool, bool, error) {
+) (wireOutPart, bool, bool) {
 	if p.ID != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
 	}
@@ -819,7 +795,7 @@ func encodeAssistantReasoningPart(
 	}
 	if p.Reasoning == nil {
 		_ = restoreOrDropExtra(p.Extra, pPath, losses)
-		return nil, false, false, nil
+		return wireOutPart{}, false, false
 	}
 
 	joined := strings.Join(p.Reasoning.Segments, "")
@@ -838,16 +814,14 @@ func encodeAssistantReasoningPart(
 		}
 		unknown := restoreOrDropExtra(p.Extra, pPath, losses)
 		stripModeledPartKeys(unknown)
-		raw, err := marshalDeterministic(wirePart{
-			Text:             &txt,
-			Thought:          true,
-			ThoughtSignature: sig,
-			Unknown:          unknown,
-		})
-		if err != nil {
-			return nil, false, false, err
-		}
-		return jsontext.Value(raw), true, false, nil
+		return wireOutPart{
+			part: wirePart{
+				Text:             &txt,
+				Thought:          true,
+				ThoughtSignature: sig,
+				Unknown:          unknown,
+			},
+		}, true, false
 	}
 
 	// Unsigned historical thinking under antigravity_claude downgrades to plain
@@ -864,20 +838,18 @@ func encodeAssistantReasoningPart(
 				Kind: ir.LossReasoningTextDropped,
 				Path: pPath,
 			})
-			return nil, false, true, nil
+			return wireOutPart{}, false, true
 		}
 		*losses = append(*losses, ir.Loss{
 			Kind: ir.LossReasoningTextInlined,
 			Path: pPath,
 		})
-		raw, err := marshalDeterministic(wirePart{
-			Text:    &inlinedText,
-			Unknown: unknown,
-		})
-		if err != nil {
-			return nil, false, true, err
-		}
-		return jsontext.Value(raw), true, true, nil
+		return wireOutPart{
+			part: wirePart{
+				Text:    &inlinedText,
+				Unknown: unknown,
+			},
+		}, true, true
 	}
 
 	// Standard Gemini omits unsigned historical reasoning blocks so thinking
@@ -887,7 +859,7 @@ func encodeAssistantReasoningPart(
 		Kind: ir.LossReasoningTextDropped,
 		Path: pPath,
 	})
-	return nil, false, false, nil
+	return wireOutPart{}, false, false
 }
 
 // serializeToolResultRun converts a contiguous slice of RoleTool stage slots
@@ -989,8 +961,8 @@ func serializeToolResultRun(
 		}
 	}
 
-	var respParts []jsontext.Value
-	var relocatedMedia []jsontext.Value
+	respParts := make([]wireOutPart, 0, len(surviving))
+	var relocatedMedia []wireOutPart
 
 	for _, slot := range surviving {
 		p := slot.part
@@ -1030,20 +1002,18 @@ func serializeToolResultRun(
 		}
 		stripModeledPartKeys(partUnknown)
 
-		rawPart, err := marshalDeterministic(wirePart{
-			ThoughtSignature: sig,
-			FunctionResponse: &wireFunctionResponse{
-				ID:       slot.wireID,
-				Name:     name,
-				Response: respObj,
-				Unknown:  frUnknown,
+		respParts = append(respParts, wireOutPart{
+			part: wirePart{
+				ThoughtSignature: sig,
+				FunctionResponse: &wireFunctionResponse{
+					ID:       slot.wireID,
+					Name:     name,
+					Response: respObj,
+					Unknown:  frUnknown,
+				},
+				Unknown: partUnknown,
 			},
-			Unknown: partUnknown,
 		})
-		if err != nil {
-			return nil, err
-		}
-		respParts = append(respParts, jsontext.Value(rawPart))
 	}
 
 	cleanedInherited := stripModeledContentKeys(inheritedUnknown)
@@ -1081,9 +1051,9 @@ func buildFunctionResponsePayload(
 	dialect ir.Dialect,
 	pPath string,
 	losses *[]ir.Loss,
-) (jsontext.Value, []jsontext.Value, error) {
+) (jsontext.Value, []wireOutPart, error) {
 	var textPieces []string
-	var relocatedMedia []jsontext.Value
+	var relocatedMedia []wireOutPart
 	recordedMediaLoss := false
 
 	for cIdx, child := range res.Content {
@@ -1100,11 +1070,7 @@ func buildFunctionResponsePayload(
 			textPieces = append(textPieces, child.Text)
 
 		case ir.PartMedia:
-			mediaVal, ok, err := encodeMediaPart(child, cPath, losses)
-			if err != nil {
-				return nil, nil, err
-			}
-			if ok {
+			if mediaVal, ok := encodeMediaPart(child, cPath, losses); ok {
 				if !recordedMediaLoss {
 					recordedMediaLoss = true
 					*losses = append(*losses, ir.Loss{
@@ -1177,7 +1143,7 @@ func isReservedResponseEnvelope(objBytes []byte) bool {
 // message into a systemInstruction part. Reasoning parts cannot appear inside
 // systemInstruction, so they return keep==false and record LossReplayTokenDropped
 // or LossReasoningTextDropped as applicable.
-func encodeRelocatedSystemPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
+func encodeRelocatedSystemPart(p ir.Part, pPath string, losses *[]ir.Loss) (wireOutPart, bool) {
 	switch p.Kind {
 	case ir.PartReasoning:
 		if p.ID != "" {
@@ -1195,17 +1161,17 @@ func encodeRelocatedSystemPart(p ir.Part, pPath string, losses *[]ir.Loss) (json
 				*losses = append(*losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
 			}
 		}
-		return nil, false, nil
+		return wireOutPart{}, false
 	default:
 		return encodeSystemOrUserPart(p, pPath, losses)
 	}
 }
 
-// encodeSystemOrUserPart serializes a PartText, PartRefusal, PartMedia, or
-// PartOpaque into a Gemini wirePart JSON value while recording incurred losses.
-// Foreign opaque items and unsupported part kinds return keep==false without
-// emitting empty Gemini part objects.
-func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
+// encodeSystemOrUserPart converts a PartText, PartRefusal, PartMedia, or
+// PartOpaque into a wireOutPart while recording incurred losses. Foreign opaque
+// items and unsupported part kinds return keep==false without emitting empty
+// Gemini part objects.
+func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (wireOutPart, bool) {
 	switch p.Kind {
 	case ir.PartText, ir.PartRefusal:
 		if p.ID != "" {
@@ -1230,15 +1196,13 @@ func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontex
 		}
 		stripModeledPartKeys(unknown)
 		txt := p.Text
-		raw, err := marshalDeterministic(wirePart{
-			Text:             &txt,
-			ThoughtSignature: sig,
-			Unknown:          unknown,
-		})
-		if err != nil {
-			return nil, false, err
-		}
-		return jsontext.Value(raw), true, nil
+		return wireOutPart{
+			part: wirePart{
+				Text:             &txt,
+				ThoughtSignature: sig,
+				Unknown:          unknown,
+			},
+		}, true
 
 	case ir.PartMedia:
 		return encodeMediaPart(p, pPath, losses)
@@ -1252,7 +1216,7 @@ func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontex
 		}
 		_ = restoreOrDropExtra(p.Extra, pPath, losses)
 		if p.Opaque != nil && p.Opaque.Origin == protocol.ProtocolGeminiGenerateContent {
-			return compactRawJSON(p.Opaque.Raw), true, nil
+			return wireOutPart{raw: compactRawJSON(p.Opaque.Raw)}, true
 		}
 		detail := ""
 		if p.Opaque != nil {
@@ -1263,18 +1227,18 @@ func encodeSystemOrUserPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontex
 			Path:   pPath,
 			Detail: detail,
 		})
-		return nil, false, nil
+		return wireOutPart{}, false
 
 	default:
-		return nil, false, nil
+		return wireOutPart{}, false
 	}
 }
 
-// encodeMediaPart serializes an ir.PartMedia into Gemini inlineData for base64
+// encodeMediaPart converts an ir.PartMedia into Gemini inlineData for base64
 // payloads or fileData for URL and file_id sources while appending losses. Empty
 // or nil media payloads return keep==false with LossMediaUnsupported, whereas
 // base64 attachments lacking an explicit MIME string fall back to defaultModalityMIME.
-func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value, bool, error) {
+func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (wireOutPart, bool) {
 	if p.ID != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: pPath + ".id"})
 	}
@@ -1288,7 +1252,7 @@ func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value
 			Path:   pPath,
 			Detail: "empty_media",
 		})
-		return nil, false, nil
+		return wireOutPart{}, false
 	}
 
 	partUnknown := restoreOrDropExtra(p.Extra, pPath, losses)
@@ -1308,37 +1272,33 @@ func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (jsontext.Value
 		inlineUnknown, _ := extractSubObjectUnknown(partUnknown, "inlineData", "mimeType", "data")
 		delete(partUnknown, "inlineData")
 		stripModeledPartKeys(partUnknown)
-		raw, err := marshalDeterministic(wirePart{
-			ThoughtSignature: sig,
-			InlineData: &wireInlineData{
-				MimeType: mime,
-				Data:     p.Media.Data,
-				Unknown:  inlineUnknown,
+		return wireOutPart{
+			part: wirePart{
+				ThoughtSignature: sig,
+				InlineData: &wireInlineData{
+					MimeType: mime,
+					Data:     p.Media.Data,
+					Unknown:  inlineUnknown,
+				},
+				Unknown: partUnknown,
 			},
-			Unknown: partUnknown,
-		})
-		if err != nil {
-			return nil, false, err
-		}
-		return jsontext.Value(raw), true, nil
+		}, true
 	}
 
 	fileUnknown, _ := extractSubObjectUnknown(partUnknown, "fileData", "mimeType", "fileUri")
 	delete(partUnknown, "fileData")
 	stripModeledPartKeys(partUnknown)
-	raw, err := marshalDeterministic(wirePart{
-		ThoughtSignature: sig,
-		FileData: &wireFileData{
-			MimeType: mime,
-			FileURI:  p.Media.Data,
-			Unknown:  fileUnknown,
+	return wireOutPart{
+		part: wirePart{
+			ThoughtSignature: sig,
+			FileData: &wireFileData{
+				MimeType: mime,
+				FileURI:  p.Media.Data,
+				Unknown:  fileUnknown,
+			},
+			Unknown: partUnknown,
 		},
-		Unknown: partUnknown,
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	return jsontext.Value(raw), true, nil
+	}, true
 }
 
 // defaultModalityMIME supplies a canonical fallback MIME type when a
@@ -1363,7 +1323,7 @@ func defaultModalityMIME(t ir.MediaType) string {
 // turn keep the first RoleUser run's Content.Extra, whereas coalescing two
 // same-IR-role turns drops Content.Extra with LossExtraDropped so VerifyEssence
 // turn coalescing and splitDecodedUserTurn re-decoding stay aligned.
-func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireContent {
+func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireOutContent {
 	var merged []mergedContentTurn
 
 	for _, t := range turns {
@@ -1435,7 +1395,7 @@ func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireCont
 		}
 
 		merged = append(merged, mergedContentTurn{
-			wire: wireContent{
+			wire: wireOutContent{
 				Role:    t.role,
 				Parts:   t.parts,
 				Unknown: t.unknown,
@@ -1447,7 +1407,7 @@ func coalesceStagedOutTurns(turns []stagedOutTurn, losses *[]ir.Loss) []wireCont
 		})
 	}
 
-	out := make([]wireContent, len(merged))
+	out := make([]wireOutContent, len(merged))
 	for i, m := range merged {
 		out[i] = m.wire
 	}
