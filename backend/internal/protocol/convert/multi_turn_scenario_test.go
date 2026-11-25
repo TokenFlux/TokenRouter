@@ -15,20 +15,25 @@ import (
 )
 
 // multi_turn_scenario_test.go verifies Law M1 (two-turn conversion and replay
-// continuity) across all nine Stage 1 and Stage 3 cross-protocol routes and all
-// six Stage 4 Antigravity {Messages, Responses, Chat} x {claude-*, gemini-*}
-// model-family routes over applicable wire scenarios, recorded client corpus
-// fixtures, and client SDK replay variants across exchange.go, stream.go,
-// buffer.go, registry.go, dialect.go, tools_lower.go, tools_raise.go,
-// tools_map.go, tools_responses.go, carriers.go, native_replay.go, markers.go,
-// and output_meaning.go.
+// continuity) across exchange.go, stream.go, buffer.go, registry.go,
+// dialect.go, tools_lower.go, tools_raise.go, tools_map.go, tools_responses.go,
+// carriers.go, native_replay.go, markers.go, and output_meaning.go. Matrix
+// runs execute Turn 1 across all nine Stage 1 and Stage 3 cross-protocol routes
+// over applicable wire scenarios, recorded client corpus fixtures, and all
+// client SDK replay variants, then validate Turn 2 across every cross-protocol
+// target dialect (including Stage 4 Antigravity claude-* and gemini-* targets)
+// and native PrepareNativeReplay passthrough.
 //
-// Multi-turn checks exercise trc1:gemini and trc1:antigravity_claude reasoning
-// and plain-text signature envelopes, CallMemory thoughtSignature and upstream
-// call ID recall, late signature backfill, unsigned parallel call preservation
-// (4b05d79a5), Antigravity cross-family isolation and unsigned Claude thinking
-// text downgrade, inline response image Markdown data URL replay, cross-account
-// switches, legacy_history turns, and Turn 2 PrepareNativeReplay passthrough.
+// Targeted two-turn suites additionally exercise Stage 3 Gemini continuity
+// (including legacy_history wire checks) and all six Stage 4 Antigravity
+// {Messages, Responses, Chat} x {claude-*, gemini-*} routes over synthetic
+// request and single-frame or two-frame SSE fixtures with default client turn
+// simulation. Those scenarios cover trc1:gemini and trc1:antigravity_claude
+// reasoning and plain-text signature envelopes, CallMemory thoughtSignature and
+// upstream call ID recall, late signature backfill, unsigned parallel call
+// preservation (4b05d79a5), Antigravity cross-family isolation, unsigned Claude
+// thinking text downgrade without thinkingConfig, and inline response image
+// Markdown data URL replay.
 
 var (
 	// m1ExcludedWireScenarios lists single-turn abnormal or native-only wire

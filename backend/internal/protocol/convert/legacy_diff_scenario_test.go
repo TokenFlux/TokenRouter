@@ -94,7 +94,7 @@ type streamEvalContext struct {
 	scenario           string                  // scenario slug when derived from wire fixtures
 	abnormal           bool                    // true for intentional stream_truncated / stream_error_event scenarios
 	clientIncludeUsage bool                    // whether the client request enabled stream_options.include_usage
-	legFrames          []sse.Frame             // legacy client SSE frames annotated by CompatOutputMeaning
+	legFrames          []sse.Frame             // legacy client SSE frames annotated by CompatOutputMeaning or Antigravity observedSink
 	newFrames          []sse.Frame             // convert.Stream client SSE frames
 	newLosses          []ir.Loss               // reported request and stream IR losses after Close
 	legResp            *ir.Response            // decoded legacy client response when parseable
@@ -162,8 +162,10 @@ type toolNameDiffReport struct {
 // stage scope across differential subtests and merges distinct summaries on
 // shared ledger keys.
 type ledgerAccumulator struct {
-	// scope names the target DiffLedger partition ("stage1_text",
-	// "stage3_gemini", "stage4_antigravity", or "stage5_responses_tools").
+	// scope identifies the target DiffLedger partition ("stage1_text",
+	// "stage3_gemini", "stage4_antigravity", or "stage5_responses_tools"). In
+	// add, a non-empty scope overrides entry.Scope, whereas an empty scope
+	// falls back to stage1LedgerScope when entry.Scope is also empty.
 	scope      string
 	entries    []testkit.DiffLedgerEntry // collected ledger entries
 	indexByKey map[string]int            // entry index keyed by category|route|dir|fixture
@@ -191,7 +193,7 @@ type nativeReplaySpec struct {
 // streamFlagAlignmentPlan records the exact verified D3 and D12 causes
 // authorized to align frame sequences on one stream evaluation.
 type streamFlagAlignmentPlan struct {
-	d3FlagBug                    bool // D3: legacy CompatOutputMeaning misflagged frames or emitted trailing [DONE]
+	d3FlagBug                    bool // D3: legacy CompatOutputMeaning or Antigravity observedSink misflagged frames or emitted trailing [DONE]
 	d3AbnormalLifecycle          bool // D3: legacy fault stream violated structural ValidateStreamGrammar rules
 	d3AbnormalMissingError       bool // D3: legacy swallowed upstream fault into normal completion
 	d3SummaryPartLifecycle       bool // D3: legacy omitted reasoning_summary_part.added/done wrappers
@@ -207,12 +209,12 @@ type streamFlagAlignmentPlan struct {
 	d12HostedSearchOpaque        bool // D12: foreign hosted web_search_call dropped as OpaqueItem
 	d12ChatResponsesQuirks       bool // D12: one-shot response.output_item.done text recovered on chat_to_responses
 	d12LiveToolInputDeltas       bool // D12: messages_to_chat streams input_json_delta chunks live vs legacy EOF join
-	d12PlainSignatureDelta       bool // D12: messages_to_chat or messages_to_gemini emits trc1:plain signature_delta frame
+	d12PlainSignatureDelta       bool // D12: messages_to_{chat,gemini} or antigravity_messages_{claude,gemini} emits trc1:plain signature_delta frame
 	d12RedactedCarrierItem       bool // D12: responses_to_messages emits summary-less trc1:anthropic:r reasoning item
 	d12SequentialItemClosure     bool // D12: responses_to_chat closes active output_index before opening next item
 	d12GroundingSourcesFooter    bool // D12: Gemini groundingMetadata appends Markdown "Sources:" delta frame
 	d12ScopedCustomRestore       bool // D12: Stage 5 expands restored scoped custom_tool_call input.delta/done frames vs legacy unmapped function_call
-	d12OmittedArgsInputDelta     bool // D12: messages_to_gemini flushes input_json_delta("{}") on omitted-args functionCall
+	d12OmittedArgsInputDelta     bool // D12: messages_to_gemini or antigravity_messages_{claude,gemini} flushes input_json_delta("{}") on omitted-args functionCall
 	d12GeminiSignatureDelta      bool // D12: messages_to_gemini emits trc1:gemini signature_delta frame ahead of stop
 	d12AntigravityReasoningItem  bool // D12: antigravity_responses_* emits reasoning output_item.added/done carrying trc1 carrier vs legacy dropped signature
 	d12AntigravityGroundingMerge bool // D12: Antigravity grounding footer appends onto open text block instead of opening a second text block

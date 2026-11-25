@@ -48,7 +48,7 @@ const (
 
 	// Default tool name byte caps and cross-protocol Responses output floors
 	// align converted requests with upstream endpoint validation rules.
-	defaultOpenAIToolNameMaxBytes   = 64  // maximum byte length for OpenAI function names
+	defaultOpenAIToolNameMaxBytes   = 64  // default function name byte limit for OpenAI, Gemini, Antigravity, and fallback upstreams
 	defaultMessagesToolNameMaxBytes = 128 // maximum byte length for Anthropic Messages tool names
 	minResponsesMaxOutputTokens     = 128 // minimum positive max_output_tokens sent to Responses
 )

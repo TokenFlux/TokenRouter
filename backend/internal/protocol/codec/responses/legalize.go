@@ -86,8 +86,8 @@ func effectiveToolSupport(dialect ir.Dialect) ir.ToolSupport {
 
 // legalizeSystemInstructions flattens req.System into a top-level instructions
 // string joined by newline separators. Dropped cache marks, foreign extras,
-// annotations, media attachments, opaque blocks, empty client markers, and
-// multi-block merges each append their corresponding ir.Loss entry.
+// replay tokens, annotations, media attachments, opaque blocks, empty client
+// markers, and multi-block merges each append their corresponding ir.Loss entry.
 func legalizeSystemInstructions(sys []ir.Part, losses *[]ir.Loss) string {
 	if len(sys) == 0 {
 		return ""

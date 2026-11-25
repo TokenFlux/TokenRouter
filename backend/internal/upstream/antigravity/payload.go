@@ -24,8 +24,11 @@ import (
 // outside the Gemini request object. The envelope carries the model supplied by
 // the caller alongside a new agent request ID and a fixed client identity.
 //
-// Identity injection and schema cleanup decode mutable JSON maps and reencode
-// when their conditions require changes. Existing camelCase declaration arrays take
+// InjectIdentityPatchToGeminiRequestWithPrompt prepends custom or default
+// identity instructions through lossless jsontext member rewriting, whereas
+// legacy InjectIdentityPatchToGeminiRequest, CleanGeminiRequest, and
+// EnableMixedGeminiToolInvocations decode mutable JSON maps and reencode when
+// their conditions require changes. Existing camelCase declaration arrays take
 // precedence, and mixed Search/function declarations enable server-side
 // invocations. Token limits preserve max_completion_tokens presence precedence
 // even when its value prevents a positive override. Directly supplied schema

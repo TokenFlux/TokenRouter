@@ -9,16 +9,21 @@ import (
 )
 
 // markers.go strips protocol-specific client markers from system instructions
-// during cross-protocol conversion and maintains original-request coordinate
-// tables across multi-pass IR mutations. Removing leading client markers,
-// dropping incompatible reasoning blocks, or promoting discovered search tools
-// shifts slice indices inside the working ir.Request before the target codec's
-// EncodeRequest runs.
+// during cross-protocol conversion and remaps request, response, and stream
+// Loss.Path coordinates back to decoded source indices. Removing leading client
+// markers, dropping incompatible reasoning blocks, relocating system prompts, or
+// promoting discovered search tools shifts slice positions inside the working
+// ir.Request before EncodeRequest runs, while response carrier sealing can split
+// signed text parts or suppress signature-only empty text parts before client
+// encoding.
 //
-// Recording origin indices for System parts, Messages, Message.Parts, and Tools
-// lets remapEncoderLosses translate every codec-emitted Loss.Path back to exact
-// decoded client coordinates while filtering synthetic losses on newly promoted
-// discovery tools that did not exist on the incoming request.
+// Request-side sourceCoords records origin indices for System parts, Messages,
+// Message.Parts, and Tools so remapEncoderLosses translates codec-emitted paths
+// back to decoded client coordinates and omits losses on promoted discovery
+// tools (toolIdx == -1) absent from the incoming request. Response-side and
+// stream-side remapResponseLosses translates client encoder parts[i] paths
+// through outPartToOrig back to decoded upstream response coordinates and drops
+// internal losses on synthesized trailing reasoning blocks (origIdx < 0).
 
 const (
 	// anthropicBillingHeaderPrefix marks Claude Code billing fingerprint blocks
