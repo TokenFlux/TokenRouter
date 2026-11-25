@@ -35,12 +35,17 @@ import (
 
 // protocol_lab_stage6_scenario_test.go exercises Stage 6 Qoder COSY upstream
 // request conversion, session planning, capability gating, response reading,
-// failover, and multi-turn carrier continuity through the assembled gateway
-// router. Three public text entry points (Anthropic Messages, OpenAI Responses,
-// and OpenAI Chat Completions, including input-shaped Cursor Chat turns) share
-// one convert.Exchange request pipeline and one streaming or buffered Qoder
-// COSY response reader behind UseIRConversion while wiring gateway/testkit's
-// Qoder capture client and protocolLabQoderClient into T5.
+// failover, and multi-turn carrier continuity across http_routes.go,
+// gateway_middleware.go, gateway_selection.go, gateway_openai_text_http.go,
+// gateway_openai_text_execution.go, gateway_openai_attempts.go,
+// gateway_response_output.go, gateway_completion.go, gateway_messages_http.go,
+// gateway_messages_execution.go, gateway_openai_ws_http.go,
+// gateway_ws_connections.go, qoder_runtime.go, and provider_qoder.go. Three
+// public text entry points (Anthropic Messages, OpenAI Responses, and OpenAI
+// Chat Completions, including input-shaped Cursor Chat turns) share one
+// convert.Exchange request pipeline and one streaming or buffered Qoder COSY
+// response reader behind UseIRConversion while wiring gateway/testkit's Qoder
+// capture client and protocolLabQoderClient into T5.
 //
 // Paired side-by-side runs evaluate both UseIRConversion=false (legacy
 // ParseQoder*Payload and WriteQoder*StreamResponse) and UseIRConversion=true
@@ -89,10 +94,60 @@ const (
 	ruleQoderSessionFingerprintDrift = "qoder_session_fingerprint_drift" // volatile cch checksum broke two-turn Qoder session_id reuse
 )
 
-// rawUnnormalizedCCHPattern matches un-normalized 5-hex-digit cch checksums
-// inside x-anthropic-billing-header system lines so outbound Qoder payload
-// checks verify NormalizeBillingHeader ran before fingerprinting.
-var rawUnnormalizedCCHPattern = regexp.MustCompile(`(?i)\bcch=[0-9a-f]{5};`)
+var (
+	// rawUnnormalizedCCHPattern matches un-normalized 5-hex-digit cch checksums
+	// inside x-anthropic-billing-header system lines so outbound Qoder payload
+	// checks verify NormalizeBillingHeader ran before fingerprinting.
+	rawUnnormalizedCCHPattern = regexp.MustCompile(`(?i)\bcch=[0-9a-f]{5};`)
+
+	// expectedStage6QoderDefectBranches enumerates every live attribution branch in
+	// describeStage6QoderDefect so TestProtocolLabStage6QoderLegacyVsIR verifies
+	// that no dead or unreachable attribution cases remain.
+	expectedStage6QoderDefectBranches = []string{
+		"msg_stream_missing_tool_use_id",
+		"chat_stream_missing_tool_call_id",
+		"msg_stream_plain_carrier_missing",
+		"chat_stream_plain_carrier_missing",
+		"msg_stream_media_400",
+		"msg_stream_hosted_search_400",
+		"resp_stream_tool_search_400",
+		"msg_stream_finish_length",
+		"chat_stream_finish_length",
+		"msg_stream_truncated",
+		"msg_stream_error_event",
+		"chat_stream_truncated",
+		"resp_stream_lowered_tools",
+		"resp_stream_error_event",
+		"resp_stream_truncated",
+		"resp_stream_reasoning_tool",
+		"resp_stream_reasoning_summary",
+		"resp_stream_finish_length",
+		"resp_stream_tool_delta_name",
+		"resp_stream_text_wrappers",
+		"resp_stream_usage_details",
+		"msg_usage_media_rejected",
+		"msg_usage_hosted_search_rejected",
+		"resp_usage_tool_search_rejected",
+		"resp_buffer_usage_details",
+		"msg_buffer_reasoning_length",
+		"resp_buffer_reasoning_length",
+		"chat_buffer_reasoning_length",
+		"msg_tools_overlong_alias",
+		"resp_tools_lowered_alias",
+		"msg_chat_tools_sparse_envelope",
+		"resp_tools_sparse_envelope",
+		"resp_tools_text_markup",
+		"chat_gate_cursor_stateless",
+		"qoder_session_cch_unnormalized",
+		"qoder_failover_pre_byte",
+		"resp_midstream_disconnect",
+		"qoder_error_format_401",
+		"msg_switch_to_native",
+		"resp_switch_to_native",
+		"chat_switch_to_native",
+		"resp_switch_from_native",
+	}
+)
 
 // stage6QoderSummary aggregates cell counts and legacy-vs-IR defect resolution
 // counters for one Qoder route or across all three Stage 6 Qoder routes.
@@ -265,6 +320,7 @@ func TestProtocolLabStage6QoderLegacyVsIR(t *testing.T) {
 	report := stage6QoderLegacyVsIRReport{Stage: 6}
 	var regressedDetails []string
 	var unresolvedDetails []string
+	hitBranches := make(map[string]bool, len(expectedStage6QoderDefectBranches))
 
 	for _, client := range protocolLabClients[:3] {
 		combo := labRouteCombo{
@@ -298,6 +354,7 @@ func TestProtocolLabStage6QoderLegacyVsIR(t *testing.T) {
 				got,
 				&regressedDetails,
 				&unresolvedDetails,
+				hitBranches,
 			)
 		}
 
@@ -328,6 +385,15 @@ func TestProtocolLabStage6QoderLegacyVsIR(t *testing.T) {
 			"defect[%d] resolution must be single-line", i)
 	}
 	require.Empty(t, unaudited, "unaudited Stage 6 legacy defects:\n  %s", strings.Join(unaudited, "\n  "))
+
+	var deadBranches []string
+	for _, b := range expectedStage6QoderDefectBranches {
+		if !hitBranches[b] {
+			deadBranches = append(deadBranches, b)
+		}
+	}
+	require.Empty(t, deadBranches, "unhit describeStage6QoderDefect branches: %v", deadBranches)
+	require.Len(t, hitBranches, len(expectedStage6QoderDefectBranches))
 
 	raw, err := testkit.MarshalDeterministicIndent(report)
 	require.NoError(t, err)
@@ -1125,6 +1191,9 @@ func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRout
 	status, ct, respBytes := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
 
 	var rules []string
+	if capture.BodyCount() != 1 || len(validateStage6QoderDesktopPayload(capture.BodyAt(0), nil)) > 0 {
+		rules = appendUniqueLabRule(rules, ruleQoderDesktopWireInvalid)
+	}
 	if status != http.StatusOK || !strings.Contains(strings.ToLower(ct), "application/json") {
 		rules = appendUniqueLabRule(rules, ruleQoderBufferedJSONInvalid)
 	} else {
@@ -1169,10 +1238,12 @@ func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRout
 }
 
 // runStage6QoderToolScenarioCell evaluates streaming and buffered Qoder tool
-// decoding and restoration across XML/JSON/DSML text-encoded tool calls,
-// Anthropic-shaped Qoder envelopes, and QoderToolNameMapper alias reversal
-// stacked with client tool raising. Any un-decoded markup, invalid SSE grammar,
-// or un-restored tool identity records a failure rule on the returned entry.
+// decoding, outbound desktop wire validity, usage parity, and client tool
+// restoration across XML/JSON/DSML text-encoded tool calls, Anthropic-shaped
+// Qoder envelopes (with sparse message_delta usage), and QoderToolNameMapper
+// alias reversal stacked with client tool raising. Any wire violation,
+// un-decoded markup, invalid SSE grammar, usage mismatch, or un-restored tool
+// identity records a failure rule on the returned entry.
 func runStage6QoderToolScenarioCell(
 	t *testing.T,
 	combo labRouteCombo,
@@ -1193,12 +1264,8 @@ func runStage6QoderToolScenarioCell(
 		rules = runStage6ToolAliasAndClientRestorationChecks(t, combo, useIR)
 	} else {
 		ssePayload := stage6QoderSSEForScenario(scenario)
+		wantFresh, wantCacheRead, wantOutput := stage6ExpectedToolScenarioUsage(scenario)
 		for _, streamMode := range []bool{true, false} {
-			// Skip buffered mode on scenarioStage6AnthropicEnvelope because its
-			// sparse message_delta usage frames specifically target streaming SSE decoders.
-			if !streamMode && scenario == scenarioStage6AnthropicEnvelope {
-				continue
-			}
 			capture := &gatewaytestkit.QoderClient{Body: string(ssePayload)}
 			lab := newProtocolLabRouter(t, labOptions{
 				Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
@@ -1210,6 +1277,9 @@ func runStage6QoderToolScenarioCell(
 			status, ct, respBytes := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
 			gwSrv.Close()
 
+			if capture.BodyCount() != 1 || len(validateStage6QoderDesktopPayload(capture.BodyAt(0), nil)) > 0 {
+				rules = appendUniqueLabRule(rules, ruleQoderDesktopWireInvalid)
+			}
 			if status != http.StatusOK {
 				rules = appendUniqueLabRule(rules, fmt.Sprintf("gateway_http_%d", status))
 				continue
@@ -1231,10 +1301,21 @@ func runStage6QoderToolScenarioCell(
 				}
 				rules = append(rules, compareClientAndSettledUsage(combo.client.protocol, frames, lab.UsageLogs())...)
 			} else {
-				if !strings.Contains(strings.ToLower(ct), "application/json") ||
-					!clientPayloadHasDecodedWeatherToolCall(combo.client.protocol, false, respBytes, nil) {
+				if !strings.Contains(strings.ToLower(ct), "application/json") {
+					rules = appendUniqueLabRule(rules, ruleQoderBufferedJSONInvalid)
+					continue
+				}
+				if !clientPayloadHasDecodedWeatherToolCall(combo.client.protocol, false, respBytes, nil) {
 					rules = appendUniqueLabRule(rules, ruleQoderTextToolNotDecoded)
 				}
+				rules = append(rules, compareBufferedClientAndSettledUsage(
+					combo.client.protocol,
+					respBytes,
+					lab.UsageLogs(),
+					wantFresh,
+					wantCacheRead,
+					wantOutput,
+				)...)
 			}
 		}
 	}
@@ -1246,6 +1327,24 @@ func runStage6QoderToolScenarioCell(
 		entry.Status = testkit.BaselineStatusPass
 	}
 	return entry
+}
+
+// stage6ExpectedToolScenarioUsage returns the expected fresh input, cache_read,
+// and output token buckets for Qoder tool-decoding scenario fixtures.
+// Unrecognized scenario slugs return zeroes across all three token counters.
+func stage6ExpectedToolScenarioUsage(scenario string) (int, int, int) {
+	switch scenario {
+	case scenarioStage6ToolXMLText:
+		return 36, 0, 14
+	case scenarioStage6ToolJSONText:
+		return 38, 0, 15
+	case scenarioStage6ToolDSMLText:
+		return 40, 0, 16
+	case scenarioStage6AnthropicEnvelope:
+		return 30, 20, 11
+	default:
+		return 0, 0, 0
+	}
 }
 
 // runStage6ToolAliasAndClientRestorationChecks verifies QoderToolNameMapper
@@ -3185,7 +3284,8 @@ func dedupStage6Rules(in []string) []string {
 }
 
 // recordStage6QoderComparison updates summary counters for one paired
-// legacy-vs-IR Qoder cell and appends a verified stage6QoderDefect whenever
+// legacy-vs-IR Qoder cell, records matched attribution branch IDs in
+// hitBranches, and appends a verified stage6QoderDefect whenever
 // UseIRConversion=false failed. Any legacy-pass regression or Stage 6 IR
 // failure also appends a diagnostic line to regressedDetails or unresolvedDetails.
 func recordStage6QoderComparison(
@@ -3194,6 +3294,7 @@ func recordStage6QoderComparison(
 	routeSlug string,
 	leg, got testkit.LegacyBaselineEntry,
 	regressedDetails, unresolvedDetails *[]string,
+	hitBranches map[string]bool,
 ) {
 	summary.TotalCells++
 	switch leg.Status {
@@ -3224,6 +3325,11 @@ func recordStage6QoderComparison(
 		return
 	}
 
+	legReason, fixedRes, branchID := describeStage6QoderDefect(routeSlug, leg)
+	if branchID != "" && hitBranches != nil {
+		hitBranches[branchID] = true
+	}
+
 	rec := stage6QoderDefect{
 		Route:        routeSlug,
 		Client:       leg.Client,
@@ -3231,12 +3337,12 @@ func recordStage6QoderComparison(
 		Scenario:     leg.Scenario,
 		Law:          leg.Law,
 		LegacyRules:  slices.Clone(leg.Rules),
-		LegacyReason: describeStage6QoderLegacyReason(routeSlug, leg),
+		LegacyReason: legReason,
 	}
 	if got.Status == testkit.BaselineStatusPass {
 		summary.Fixed++
 		rec.Stage6Status = "fixed"
-		rec.Resolution = describeStage6QoderFixedResolution(routeSlug, leg)
+		rec.Resolution = fixedRes
 	} else {
 		summary.StillPresent++
 		rec.Stage6Status = "still_present"
@@ -3261,196 +3367,267 @@ func addStage6QoderSummaries(a, b stage6QoderSummary) stage6QoderSummary {
 	}
 }
 
-// describeStage6QoderLegacyReason returns a verified single-line call-chain
-// root cause for a failing UseIRConversion=false Qoder T5 cell. Unrecognized
-// rule combinations return "" so assertions catch unaudited cases immediately.
-func describeStage6QoderLegacyReason(routeSlug string, leg testkit.LegacyBaselineEntry) string {
+// describeStage6QoderDefect returns the verified single-line legacy call-chain
+// root cause, Stage 6 IR resolution mechanism, and branch identifier for a
+// failing UseIRConversion=false Qoder T5 cell. Unrecognized combinations return
+// empty strings so TestProtocolLabStage6QoderLegacyVsIR catches unaudited
+// defects immediately.
+func describeStage6QoderDefect(routeSlug string, leg testkit.LegacyBaselineEntry) (string, string, string) {
 	switch leg.Law {
 	case lawT5Stream:
 		switch {
+		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{"missing_tool_use_id"}):
+			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter.flushPendingToolCalls) emits tool_use content_block_start frames with id=\"\" when Qoder delta.tool_calls omits id.",
+				"codec/qoderchat.StreamDecoder synthesizes deterministic fallback call IDs while convert.Stream and codec/messages.StreamEncoder emit spec-compliant Anthropic tool_use SSE blocks via upstream/qoder.ReadConvertedStreaming.",
+				"msg_stream_missing_tool_use_id"
+
+		case routeSlug == "chat_via_qoder" && slices.Equal(leg.Rules, []string{"missing_tool_call_id"}):
+			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse (QoderOpenAIToolCallDelta) omits the tool_calls delta id field when Qoder delta.tool_calls omits id.",
+				"codec/qoderchat.StreamDecoder synthesizes deterministic fallback call IDs while convert.Stream and codec/chat.StreamEncoder emit spec-compliant Chat tool_calls SSE chunks via upstream/qoder.ReadConvertedStreaming.",
+				"chat_stream_missing_tool_call_id"
+
+		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing}):
+			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter) omits both the thinking block signature field and any signature_delta event instead of sealing reasoning text inside a trc1:plain signature_delta.",
+				"codec/qoderchat.StreamDecoder, convert.Stream (streamCarrierSealer.sealEvents trc1:plain), and codec/messages.StreamEncoder emit signed Anthropic thinking blocks via upstream/qoder.ReadConvertedStreaming.",
+				"msg_stream_plain_carrier_missing"
+
+		case routeSlug == "chat_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing}):
+			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse ignores reasoning_delta events instead of emitting Chat Completions delta.reasoning_content chunks.",
+				"codec/qoderchat.StreamDecoder, convert.Stream, and codec/chat.StreamEncoder preserve Qoder reasoning_content deltas in client SSE chunks via upstream/qoder.ReadConvertedStreaming.",
+				"chat_stream_plain_carrier_missing"
+
 		case routeSlug == "messages_via_qoder" &&
 			(leg.Scenario == "image_input" || leg.Scenario == "document_input") &&
 			slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image and document content blocks with HTTP 400 unsupported_content_block instead of preserving user text turns."
+			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload (QoderMessagesFromAnthropicMessage) returns \"unsupported content block type\" on image and document blocks, which Executor.Execute wraps as RequestError{Code:\"invalid_request\"} and httpapi.UnifiedTextExecutor.native writes as HTTP 400.",
+				"codec/messages.DecodeRequest decodes image and document blocks into ir.PartMedia, and codec/qoderchat.EncodeRequest (encodeUserTurn) drops unsupported PartMedia with LossMediaUnsupported while preserving adjacent user text turns.",
+				"msg_stream_media_400"
+
 		case routeSlug == "messages_via_qoder" &&
 			leg.Scenario == "tools_hosted_search" &&
 			slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects Anthropic server_tool_use and web_search_tool_result blocks with HTTP 400 unsupported_content_block."
+			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload (QoderMessagesFromAnthropicMessage and QoderAnthropicMessageTextAndRaw) returns \"unsupported content block type\" on server_tool_use and web_search_tool_result blocks, which Executor.Execute and httpapi.UnifiedTextExecutor.native return as HTTP 400 invalid_request.",
+				"codec/messages.DecodeRequest decodes hosted server_tool_use and web_search_tool_result blocks into ir.PartOpaque, and codec/qoderchat.EncodeRequest (encodeUserTurn and encodeAssistantTurn) drops PartOpaque with LossOpaqueItemDropped while preserving text turns.",
+				"msg_stream_hosted_search_400"
+
 		case routeSlug == "responses_via_qoder" &&
 			leg.Scenario == "tools_search" &&
 			slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "Legacy upstream/qoder.ParseQoderResponsesPayload unmarshals tool_search_call.arguments into a Go string, failing with HTTP 400 when client history carries an object-valued arguments field."
-		case slices.Equal(leg.Rules, []string{ruleQoderDesktopWireInvalid}):
-			return "Legacy upstream/qoder.ParseQoderChatCompletionsPayload and ParseQoderResponsesPayload forward raw empty-ID or unlowered tool calls onto payload.messages without synthesizing IDs."
-		case slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing}):
-			if leg.Client == protocol.ProtocolAnthropicMessages {
-				return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits thinking_delta blocks with empty signature strings instead of sealing reasoning text inside a trc1:plain signature_delta."
-			}
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse drops Qoder delta.reasoning_content instead of emitting Chat Completions delta.reasoning_content chunks."
-		case slices.Equal(leg.Rules, []string{ruleQoderFinishLengthMismatch}):
-			return "Legacy upstream/qoder stream writers (WriteQoderAnthropicStreamResponse and WriteQoderOpenAIStreamResponse) hardcode end_turn/stop instead of mapping Qoder finish_reason=length to max_tokens/length."
-		case slices.Equal(leg.Rules, []string{"empty_tool_call_id"}) ||
-			slices.Equal(leg.Rules, []string{"missing_tool_use_id"}) ||
-			slices.Equal(leg.Rules, []string{"missing_tool_call_id"}):
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse and WriteQoderOpenAIStreamResponse emit tool call blocks with empty id=\"\" when Qoder delta.tool_calls omits id."
-		case slices.Equal(leg.Rules, []string{"invalid_tool_arguments_json"}):
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse emits empty string function.arguments=\"\" on parameterless Qoder tool calls instead of valid \"{}\" JSON."
-		case slices.Equal(leg.Rules, []string{"dangling_block_before_error"}) ||
-			slices.Equal(leg.Rules, []string{"missing_event_type", "unclosed_content_block", "missing_terminal_event", ruleMissingFaultErrorTermination}):
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits event: error on mid-stream truncation or wrapped APIError without first closing the open content block via content_block_stop."
-		case slices.Equal(leg.Rules, []string{"missing_terminal_event", ruleMissingFaultErrorTermination}):
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse returns wrapped Qoder APIError mid-stream without emitting an Anthropic event: error terminal frame before closing."
-		case slices.Equal(leg.Rules, []string{"invalid_tool_arguments_json", ruleMissingFaultErrorTermination}) ||
-			slices.Equal(leg.Rules, []string{"missing_done_marker", "invalid_tool_arguments_json", ruleMissingFaultErrorTermination}):
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse finishes truncated tool-call JSON with [DONE] instead of emitting a Chat SSE error frame, leaving invalid tool arguments unflagged."
-		case slices.Equal(leg.Rules, []string{"missing_done_marker", ruleMissingFaultErrorTermination}):
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse returns mid-stream wrapped Qoder APIError without emitting a client SSE error frame before closing."
+			return "Legacy upstream/qoder.ParseQoderResponsesPayload (QoderMessagesFromResponsesInput) unmarshals ResponsesInputItem.Arguments into a Go string, failing on object-valued tool_search_call.arguments so Executor.Execute and httpapi.UnifiedTextExecutor.native return HTTP 400 invalid_request.",
+				"codec/responses.DecodeRequest decodes object-argument tool_search_call and tool_search_output items into ir.ToolClientSearch parts, convert.lowerTools lowers them into proxy function calls with LossToolLowered, and convert.Stream restores client Responses tool_search items.",
+				"resp_stream_tool_search_400"
+
+		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderFinishLengthMismatch}):
+			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter.stopReason) returns only \"end_turn\" or \"tool_use\" instead of mapping Qoder finish_reason=\"length\" to \"max_tokens\".",
+				"codec/qoderchat.StreamDecoder decodes finish_reason=\"length\" into ir.FinishLength and codec/messages.StreamEncoder emits delta.stop_reason=\"max_tokens\" via upstream/qoder.ReadConvertedStreaming.",
+				"msg_stream_finish_length"
+
+		case routeSlug == "chat_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderFinishLengthMismatch}):
+			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse hardcodes terminal finish_reason to \"stop\" or \"tool_calls\" instead of forwarding Qoder finish_reason=\"length\".",
+				"codec/qoderchat.StreamDecoder decodes finish_reason=\"length\" into ir.FinishLength and codec/chat.StreamEncoder emits finish_reason=\"length\" via upstream/qoder.ReadConvertedStreaming.",
+				"chat_stream_finish_length"
+
+		case routeSlug == "messages_via_qoder" &&
+			leg.Scenario == "stream_truncated" &&
+			slices.Equal(leg.Rules, []string{"dangling_block_before_error"}):
+			return "On silent EOF without [DONE], legacy upstream/qoder.WriteQoderAnthropicStreamResponse runs finish -> flushPendingToolCalls, emitting tool_use content_block_start before failing QoderAnthropicToolInput on truncated JSON without content_block_stop, and openaiattempt (openAIMessageAttemptBridge.OtherFailure -> Support.EnsureAnthropicErrorResponse) appends event: error over the open block.",
+				"upstream/qoder.ReadConvertedStreaming detects missing Qoder [DONE], closes open Anthropic content blocks via convert.Stream.Close(io.ErrUnexpectedEOF), and emits a terminal event: error frame via WriteRawTerminalSSE.",
+				"msg_stream_truncated"
+
+		case routeSlug == "messages_via_qoder" &&
+			leg.Scenario == "stream_error_event" &&
+			slices.Equal(leg.Rules, []string{"dangling_block_before_error"}):
+			return "On mid-stream wrapped *qoder.APIError, legacy upstream/qoder.WriteQoderAnthropicStreamResponse returns early without emitting content_block_stop for the open text block, and openaiattempt (openAIMessageAttemptBridge.OtherFailure -> Support.EnsureAnthropicErrorResponse) appends event: error over the unclosed block.",
+				"upstream/qoder.ReadConvertedStreaming closes open Anthropic content blocks via convert.Stream.Close(cause) before emitting a terminal event: error frame via WriteRawTerminalSSE.",
+				"msg_stream_error_event"
+
+		case routeSlug == "chat_via_qoder" &&
+			leg.Scenario == "stream_truncated" &&
+			slices.Equal(leg.Rules, []string{"invalid_tool_arguments_json", ruleMissingFaultErrorTermination}):
+			return "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil and WriteQoderOpenAIStreamResponse calls finish(), appending finish_reason=\"tool_calls\" and [DONE] over truncated tool-call JSON instead of a Chat SSE error frame.",
+				"upstream/qoder.ReadConvertedStreaming treats missing Qoder [DONE] / message_stop as io.ErrUnexpectedEOF, closing convert.Stream with cause and emitting a terminal Chat SSE error frame via WriteRawTerminalSSE.",
+				"chat_stream_truncated"
+
 		case leg.Client == protocol.ProtocolOpenAIResponses:
 			switch {
 			case slices.Contains(leg.Rules, ruleQoderToolNotRestored):
-				return "Legacy upstream/qoder.ParseQoderResponsesPayload drops custom/namespace tool metadata and WriteQoderResponsesStreamResponse emits non-standard name fields on function_call_arguments.delta while omitting usage detail objects."
+				return "Legacy upstream/qoder.ParseQoderResponsesPayload (QoderResponsesToolsToQoderTools) drops custom and namespace tool metadata, and WriteQoderResponsesStreamResponse sets non-standard name on response.function_call_arguments.delta while omitting usage detail objects on response.completed.",
+					"convert.lowerTools lowers custom and namespace tools into Qoder function definitions, and convert.Stream (toolStreamRaiser.Raise) plus codec/responses.StreamEncoder restore client tool shapes and usage details via upstream/qoder.ReadConvertedStreaming.",
+					"resp_stream_lowered_tools"
+
 			case slices.Contains(leg.Rules, "dangling_item_before_failed"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added on message items and emits an unnumbered response.failed event without closing the open output item on mid-stream APIError."
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added on message items and returns early on mid-stream *qoder.APIError leaving the message item unclosed, after which openaiattempt (responsesAttemptBridge.OtherFailure -> httpapi.WriteResponsesFailedSSE) appends an unnumbered response.failed frame.",
+					"upstream/qoder.ReadConvertedStreaming wraps message parts properly, closes open Responses output items via convert.Stream.Close(cause), and emits a sequenced terminal response.failed frame via WriteRawTerminalSSE.",
+					"resp_stream_error_event"
+
 			case slices.Contains(leg.Rules, ruleMissingFaultErrorTermination):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and closes silent mid-stream EOF as response.completed instead of response.failed."
+				return "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil so WriteQoderResponsesStreamResponse runs finish() and emits response.completed (while omitting content_part wrappers, setting name on arguments deltas, and omitting usage detail objects) instead of response.failed.",
+					"upstream/qoder.ReadConvertedStreaming detects missing Qoder [DONE], closes open items via convert.Stream.Close(io.ErrUnexpectedEOF), and emits a sequenced response.failed terminal SSE frame via WriteRawTerminalSSE.",
+					"resp_stream_truncated"
+
 			case slices.Contains(leg.Rules, ruleQoderPlainCarrierMissing) && slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits trc1:plain encrypted_content on reasoning items, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects."
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits trc1:plain encrypted_content on reasoning items, sets non-standard name fields on response.function_call_arguments.delta, and omits input_tokens_details and output_tokens_details on response.completed.",
+					"codec/qoderchat.StreamDecoder, convert.Stream (streamCarrierSealer.sealEvents trc1:plain), and codec/responses.StreamEncoder seal reasoning carriers and emit spec-compliant function_call and usage frames via upstream/qoder.ReadConvertedStreaming.",
+					"resp_stream_reasoning_tool"
+
 			case slices.Contains(leg.Rules, ruleQoderPlainCarrierMissing):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, leaves reasoning.encrypted_content empty instead of sealing trc1:plain, and omits terminal usage detail objects."
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, omits trc1:plain encrypted_content on reasoning items, and omits input_tokens_details and output_tokens_details on response.completed.",
+					"codec/qoderchat.StreamDecoder, convert.Stream (streamCarrierSealer.sealEvents trc1:plain), and codec/responses.StreamEncoder seal reasoning carriers and emit wrapped content parts and usage details via upstream/qoder.ReadConvertedStreaming.",
+					"resp_stream_reasoning_summary"
+
 			case slices.Contains(leg.Rules, ruleQoderFinishLengthMismatch):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, hardcodes response.completed instead of response.incomplete on finish_reason=length, and omits terminal usage detail objects."
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, hardcodes terminal status=\"completed\" (response.completed) on finish_reason=\"length\", and omits usage detail objects.",
+					"codec/qoderchat.StreamDecoder decodes finish_reason=\"length\" into ir.FinishLength and codec/responses.StreamEncoder emits response.incomplete with incomplete_details.reason=\"max_output_tokens\" and complete usage details.",
+					"resp_stream_finish_length"
+
 			case slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed."
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+					"codec/qoderchat.StreamDecoder, convert.Stream, and codec/responses.StreamEncoder emit spec-compliant function_call argument deltas and complete response.completed usage details via upstream/qoder.ReadConvertedStreaming.",
+					"resp_stream_tool_delta_name"
+
 			case slices.Contains(leg.Rules, "content_delta_index_mismatch"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits output_text deltas and done events without response.content_part.added/done wrappers and omits required usage detail objects on response.completed."
-			default:
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits required input_tokens_details and output_tokens_details objects on response.completed."
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits response.output_text.delta and response.output_text.done without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+					"codec/qoderchat.StreamDecoder, convert.Stream, and codec/responses.StreamEncoder wrap output_text parts with response.content_part.added/done and populate usage detail objects via upstream/qoder.ReadConvertedStreaming.",
+					"resp_stream_text_wrappers"
+
+			case slices.Equal(leg.Rules, []string{"missing_input_tokens_details", "missing_output_tokens_details"}):
+				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits required input_tokens_details and output_tokens_details objects on response.completed.",
+					"codec/qoderchat.StreamDecoder, convert.Stream, and codec/responses.StreamEncoder populate complete input_tokens_details and output_tokens_details objects on response.completed via upstream/qoder.ReadConvertedStreaming.",
+					"resp_stream_usage_details"
 			}
 		}
 
 	case lawT5Usage:
 		if slices.Equal(leg.Rules, []string{ruleRequestRejectedBeforeStream}) {
-			if routeSlug == "messages_via_qoder" {
-				return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image, document, and server_tool_use blocks with HTTP 400 before Qoder streaming or usage settlement starts."
+			switch {
+			case routeSlug == "messages_via_qoder" && (leg.Scenario == "image_input" || leg.Scenario == "document_input"):
+				return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image and document blocks via RequestError{Code:\"invalid_request\"} (HTTP 400) before Qoder streaming or UsageLog settlement begins.",
+					"codec/messages.DecodeRequest and codec/qoderchat.EncodeRequest drop unsupported PartMedia items with LossMediaUnsupported while upstream/qoder.ReadConvertedStreaming completes the stream and aligns client SSE usage with UsageLog.",
+					"msg_usage_media_rejected"
+
+			case routeSlug == "messages_via_qoder" && leg.Scenario == "tools_hosted_search":
+				return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects server_tool_use and web_search_tool_result blocks via RequestError{Code:\"invalid_request\"} (HTTP 400) before Qoder streaming or UsageLog settlement begins.",
+					"codec/messages.DecodeRequest and codec/qoderchat.EncodeRequest drop hosted PartOpaque blocks with LossOpaqueItemDropped while upstream/qoder.ReadConvertedStreaming completes the stream and aligns client SSE usage with UsageLog.",
+					"msg_usage_hosted_search_rejected"
+
+			case routeSlug == "responses_via_qoder" && leg.Scenario == "tools_search":
+				return "Legacy upstream/qoder.ParseQoderResponsesPayload fails unmarshaling object-valued tool_search_call.arguments into ResponsesInputItem.Arguments (HTTP 400 invalid_request) before Qoder streaming or UsageLog settlement begins.",
+					"codec/responses.DecodeRequest and convert.lowerTools lower client tool_search history into Qoder function calls while upstream/qoder.ReadConvertedStreaming aligns client Responses usage with UsageLog.",
+					"resp_usage_tool_search_rejected"
 			}
-			return "Legacy upstream/qoder.ParseQoderResponsesPayload fails on object-valued tool_search_call.arguments with HTTP 400 before Qoder streaming or usage settlement starts."
 		}
 
 	case lawT5QoderBuffer:
 		switch {
 		case slices.Equal(leg.Rules, []string{"missing_output_tokens_details"}):
-			return "Legacy upstream/qoder.BuildQoderResponsesResponseWithID omits mandatory usage.output_tokens_details.reasoning_tokens on buffered OpenAI Responses payloads."
+			return "Legacy upstream/qoder.BuildQoderResponsesResponseWithID routes through BuildQoderAnthropicMessage and bridge.AnthropicToResponsesResponse, omitting mandatory usage.output_tokens_details.reasoning_tokens on buffered OpenAI Responses payloads.",
+				"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer and codec/responses.EncodeResponse, populating complete input_tokens_details and output_tokens_details objects.",
+				"resp_buffer_usage_details"
+
 		case slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing, ruleQoderFinishLengthMismatch}):
 			switch leg.Client {
 			case protocol.ProtocolAnthropicMessages:
-				return "Legacy upstream/qoder.BuildQoderAnthropicMessage leaves thinking.signature empty instead of sealing trc1:plain and hardcodes stop_reason=\"end_turn\" on finish_reason=\"length\"."
+				return "Legacy upstream/qoder.BuildQoderAnthropicMessage (QoderAnthropicContentBlocksFromEvents) omits the thinking block signature field instead of sealing trc1:plain and hardcodes stop_reason=\"end_turn\" on finish_reason=\"length\".",
+					"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer (sealResponseCarriers trc1:plain) and codec/messages.EncodeResponse, sealing thinking.signature and mapping finish_reason=\"length\" to stop_reason=\"max_tokens\".",
+					"msg_buffer_reasoning_length"
+
 			case protocol.ProtocolOpenAIResponses:
-				return "Legacy upstream/qoder.BuildQoderResponsesResponseWithID omits trc1:plain encrypted_content on reasoning items and hardcodes status=\"completed\" on finish_reason=\"length\"."
-			default:
-				return "Legacy upstream/qoder.BuildQoderOpenAICompletion drops reasoning_content on message output and hardcodes finish_reason=\"stop\" on Qoder finish_reason=\"length\"."
+				return "Legacy upstream/qoder.BuildQoderResponsesResponseWithID omits trc1:plain encrypted_content on reasoning items and maps stop_reason=\"end_turn\" to status=\"completed\" on finish_reason=\"length\".",
+					"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer (sealResponseCarriers trc1:plain) and codec/responses.EncodeResponse, sealing encrypted_content and mapping finish_reason=\"length\" to status=\"incomplete\" (max_output_tokens).",
+					"resp_buffer_reasoning_length"
+
+			case protocol.ProtocolOpenAIChatCompletions:
+				return "Legacy upstream/qoder.BuildQoderOpenAICompletion ignores reasoning_delta events on message output and hardcodes finish_reason=\"stop\" on Qoder finish_reason=\"length\".",
+					"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer and codec/chat.EncodeResponse, preserving message.reasoning_content and finish_reason=\"length\".",
+					"chat_buffer_reasoning_length"
 			}
 		}
 
 	case lawT5QoderTools:
 		switch {
-		case slices.Contains(leg.Rules, ruleQoderDesktopWireInvalid) || slices.Contains(leg.Rules, ruleQoderToolNotRestored):
-			if leg.Client == protocol.ProtocolOpenAIResponses {
-				return "Legacy upstream/qoder.ParseQoderResponsesPayload drops custom and namespace tool declarations while WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers and usage detail objects."
-			}
-			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload forwards >64-byte tool identifiers verbatim onto Qoder tools without deterministic <=64-byte truncation and ToolMap restoration."
+		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderDesktopWireInvalid}):
+			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload forwards >64-byte tool identifiers verbatim onto payload.tools without deterministic <=64-byte truncation.",
+				"convert.lowerTools deterministically truncates >64-byte tool identifiers into valid Qoder function names before codec/qoderchat.EncodeRequest, while QoderDeclaredToolNameMapper and convert.ToolMap restore original client tool names on responses.",
+				"msg_tools_overlong_alias"
+
+		case routeSlug == "responses_via_qoder" && slices.Contains(leg.Rules, ruleQoderToolNotRestored):
+			return "Legacy upstream/qoder.ParseQoderResponsesPayload (QoderResponsesToolsToQoderTools) drops custom and namespace tool declarations while WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers and usage detail objects.",
+				"convert.lowerTools lowers custom and namespace tools into Qoder function definitions before codec/qoderchat.EncodeRequest, while QoderDeclaredToolNameMapper, convert.ToolMap, and codec/responses restore client tool shapes and usage details.",
+				"resp_tools_lowered_alias"
+
+		case leg.Scenario == scenarioStage6AnthropicEnvelope &&
+			slices.Equal(leg.Rules, []string{ruleUsageInputMismatch, ruleUsageCacheReadMismatch}):
+			return "Legacy upstream/qoder.QoderUsageFromEvents (MergeQoderUsageEvent) overwrites previously observed InputTokens and CacheReadInputTokens with zero when a trailing sparse message_delta frame reports output_tokens alone.",
+				"codec/qoderchat.StreamDecoder (mergeEnvelopeUsage) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone.",
+				"msg_chat_tools_sparse_envelope"
+
+		case leg.Scenario == scenarioStage6AnthropicEnvelope && leg.Client == protocol.ProtocolOpenAIResponses:
+			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits content_part wrappers, sets name on arguments deltas, and omits usage details, while MergeQoderUsageEvent zeroes InputTokens and CacheReadInputTokens on trailing sparse message_delta frames.",
+				"codec/qoderchat.StreamDecoder and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve input and cached tokens across sparse message_delta frames while codec/responses emits spec-compliant streaming and buffered Responses payloads.",
+				"resp_tools_sparse_envelope"
+
 		case leg.Client == protocol.ProtocolOpenAIResponses:
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on function_call_arguments.delta, and omits terminal usage detail objects."
+			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on response.function_call_arguments.delta, and omits terminal usage detail objects.",
+				"codec/qoderchat.StreamDecoder decodes split XML, JSON, and DSML tool-call markup into structured IR tool calls while codec/responses.StreamEncoder emits spec-compliant Responses SSE wrappers and usage detail objects.",
+				"resp_tools_text_markup"
 		}
 
 	case lawT5QoderGate:
-		if slices.Contains(leg.Rules, ruleQoderStatelessGateBypassed) || slices.Contains(leg.Rules, ruleQoderCursorInputRejected) {
-			return "Legacy upstream/qoder.ParseQoderChatCompletionsPayload decodes only ChatCompletionsRequest.Messages, silently ignoring Cursor top-level input plus stateful store/previous_response_id/conversation/item_reference/orphan-output fields and dispatching empty Qoder messages upstream."
-		}
-		if slices.Equal(leg.Rules, []string{ruleQoderCommittedSSEMissingErr}) {
-			return "Legacy httpapi.UnifiedTextExecutor.native returns raw *qoder.APIError without invoking writeQoderCommittedTerminalError, leaving Responses/Chat keepalive-committed SSE streams without a proper terminal error event."
+		if routeSlug == "chat_via_qoder" &&
+			(slices.Contains(leg.Rules, ruleQoderStatelessGateBypassed) || slices.Contains(leg.Rules, ruleQoderCursorInputRejected)) {
+			return "Legacy upstream/qoder.ParseQoderChatCompletionsPayload decodes only ChatCompletionsRequest.Messages, ignoring Cursor top-level input plus stateful store, previous_response_id, conversation, item_reference, and orphan function_call_output fields and dispatching empty Qoder messages upstream.",
+				"convert.NewExchange sets Dialect.StatelessResponses on input-shaped Cursor Chat requests so codec/qoderchat.EncodeRequest returns *protocol/qoder.RequestError, which upstream/qoder.executeConverted and httpapi.UnifiedTextExecutor.forwardQoderConverted map to local HTTP 400 via writeLocalTextError while allowing valid stateless Cursor input turns.",
+				"chat_gate_cursor_stateless"
 		}
 
 	case lawT5QoderSession:
 		if slices.Equal(leg.Rules, []string{ruleQoderDesktopWireInvalid}) {
-			return "Legacy upstream/qoder.ParseQoderResponsesPayload and ParseQoderChatCompletionsPayload leave volatile 5-hex x-anthropic-billing-header cch checksums un-normalized in outbound system messages instead of rewriting them to cch=<cch>;."
+			return "Legacy upstream/qoder.ParseQoderResponsesPayload and ParseQoderChatCompletionsPayload leave volatile 5-hex x-anthropic-billing-header cch checksums un-normalized in outbound system messages instead of rewriting them to cch=<cch>;.",
+				"upstream/qoder.PayloadRequestFromIR calls protocol/qoder.PayloadRequest.NormalizedSystem across all three client routes, normalizing volatile 5-hex cch checksums to cch=<cch>; in both session fingerprints and outbound system messages.",
+				"qoder_session_cch_unnormalized"
 		}
 
 	case lawT5Failover:
-		return "Legacy httpapi.UnifiedTextExecutor.native returns *qoder.APIError directly without wrapping switchable pre-output errors in forward.UpstreamFailoverError, so openaiattempt skips provider failover and returns HTTP 502."
+		return "Legacy httpapi.UnifiedTextExecutor.native returns *qoder.APIError directly without wrapping switchable pre-output errors in forward.UpstreamFailoverError, so openaiattempt skips provider failover and returns HTTP 502.",
+			"httpapi.UnifiedTextExecutor.forwardQoderConverted promotes pre-semantic MaySwitchAttempt errors into buildQoderFailoverError (*forward.UpstreamFailoverError) so openaiattempt fails over to Provider 2.",
+			"qoder_failover_pre_byte"
 
 	case lawT5MidstreamTruncate:
-		switch leg.Client {
-		case protocol.ProtocolAnthropicMessages:
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits event: error on mid-stream EOF without first closing open content blocks via content_block_stop."
-		case protocol.ProtocolOpenAIResponses:
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets name on arguments deltas, and emits an unnumbered response.failed event without closing open items on mid-stream EOF."
-		default:
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse finishes mid-stream EOF on partial tool-call arguments with [DONE] instead of emitting a Chat SSE error frame."
+		if leg.Client == protocol.ProtocolOpenAIResponses {
+			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets name on arguments deltas, and returns early on mid-stream EOF leaving the function_call item unclosed before openaiattempt (responsesAttemptBridge.OtherFailure -> httpapi.WriteResponsesFailedSSE) appends an unnumbered response.failed frame.",
+				"upstream/qoder.ReadConvertedStreaming wraps content parts properly, closes open items via convert.Stream.Close(cause), and emits a sequenced response.failed frame via WriteRawTerminalSSE while executeConverted retains partial Usage when Served && HasUsage.",
+				"resp_midstream_disconnect"
 		}
 
 	case lawT5ErrorFormat:
-		return "Legacy httpapi.UnifiedTextExecutor.native does not format non-switchable *qoder.APIError via gateway/provider.DescribeQoderError, causing openaiattempt.OtherFailure to mask HTTP 401 as generic HTTP 502."
+		return "Legacy httpapi.UnifiedTextExecutor.native does not format non-switchable *qoder.APIError via gateway/provider.DescribeQoderError, causing openaiattempt.OtherFailure to mask HTTP 401 as generic HTTP 502.",
+			"httpapi.UnifiedTextExecutor.forwardQoderConverted classifies non-switchable *qoder.APIError via gateway/provider.DescribeQoderError and writes a 401 client-protocol JSON error envelope.",
+			"qoder_error_format_401"
 
 	case lawT5SwitchToNative:
 		switch leg.Client {
 		case protocol.ProtocolAnthropicMessages:
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse emits unsigned thinking blocks (signature=\"\"), causing Turn 2 strict native Anthropic Messages validation (MSG-THINKING) to fail, while native passthrough lacks PrepareNativeReplay."
+			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter) omits thinking block signatures and signature_delta frames on Turn 1, leaving Turn 2 active tool-loop history without a leading signed thinking block required by MSG-THINKING while native passthrough lacks PrepareNativeReplay.",
+				"convert.Stream (streamCarrierSealer.sealEvents) seals Qoder reasoning text in a trc1:plain signature_delta on Turn 1, and convert.PrepareNativeReplay strips the foreign carrier and downgrades active tool-loop thinking controls cleanly on Turn 2 native Anthropic Messages.",
+				"msg_switch_to_native"
+
 		case protocol.ProtocolOpenAIResponses:
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on Turn 1 function_call_arguments.delta and omits required usage detail objects on response.completed."
+			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on Turn 1 response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
+				"codec/responses.StreamEncoder and upstream/qoder.ReadConvertedStreaming emit spec-compliant Turn 1 function_call argument deltas and usage detail objects while sealing trc1:plain reasoning carriers, and convert.PrepareNativeReplay strips foreign encrypted_content on Turn 2 native Responses.",
+				"resp_switch_to_native"
+
 		case protocol.ProtocolOpenAIChatCompletions:
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse drops Qoder delta.reasoning_content on Turn 1, leaving Turn 2 assistant tool-call history without reasoning_content required by CHAT-DEEPSEEK-THINKING."
+			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse ignores reasoning_delta events on Turn 1, leaving Turn 2 assistant tool-call history without reasoning_content required by CHAT-DEEPSEEK-THINKING.",
+				"codec/qoderchat.StreamDecoder and codec/chat.StreamEncoder preserve Qoder reasoning_content deltas on Turn 1 so Turn 2 assistant tool-call history satisfies CHAT-DEEPSEEK-THINKING.",
+				"chat_switch_to_native"
 		}
 
 	case lawT5SwitchFromNative:
 		if leg.Client == protocol.ProtocolOpenAIResponses {
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits Turn 2 output_text deltas without response.content_part.added/done wrappers and omits required usage detail objects on response.completed."
+			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits Turn 2 response.output_text.delta and response.output_text.done without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
+				"convert.openCarriers and selectReplayTokens strip foreign native replay tokens before codec/qoderchat.EncodeRequest while codec/responses.StreamEncoder and upstream/qoder.ReadConvertedStreaming emit spec-compliant Turn 2 Responses SSE frames.",
+				"resp_switch_from_native"
 		}
 	}
-	return ""
-}
-
-// describeStage6QoderFixedResolution returns a verified single-line explanation
-// of how Stage 6's IR pipeline resolved leg under UseIRConversion=true.
-// Unrecognized laws return an empty string so unaudited defect entries fail the test.
-func describeStage6QoderFixedResolution(_ string, leg testkit.LegacyBaselineEntry) string {
-	switch leg.Law {
-	case lawT5Stream:
-		switch {
-		case slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "convert.NewExchange decodes multimodal, hosted-tool opaque, and object-argument tool_search_call history into IR and drops unsupported items with explicit Loss accounting before codec/qoderchat.EncodeRequest."
-		case slices.Equal(leg.Rules, []string{ruleQoderDesktopWireInvalid}):
-			return "codec/chat, codec/responses, and codec/qoderchat.EncodeRequest synthesize deterministic call IDs and lower client tools into <=64-byte Qoder function definitions."
-		case slices.Contains(leg.Rules, ruleMissingFaultErrorTermination) ||
-			slices.Contains(leg.Rules, "dangling_block_before_error") ||
-			slices.Contains(leg.Rules, "dangling_item_before_failed"):
-			return "upstream/qoder.ReadConvertedStreaming closes open blocks/items via convert.Stream.Close(cause) and emits a grammar-valid client terminal SSE error frame via WriteRawTerminalSSE."
-		default:
-			return "codec/qoderchat.StreamDecoder, convert.Stream (sealCarriers trc1:plain + MapUpstreamToolName + raiseTools), and upstream/qoder.ReadConvertedStreaming emit spec-compliant client SSE frames."
-		}
-	case lawT5Usage:
-		return "convert.NewExchange accepts multimodal, opaque, and tool_search history while upstream/qoder.ReadConvertedStreaming aligns client SSE usage counters with settled UsageLog buckets."
-	case lawT5QoderBuffer:
-		return "upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer, sealing trc1:plain carriers, preserving Chat reasoning_content, mapping finish_reason=length, and populating complete usage details."
-	case lawT5QoderTools:
-		return "codec/qoderchat.StreamDecoder parses XML/JSON/DSML and Anthropic envelopes while QoderDeclaredToolNameMapper and convert.ToolMap restore <=64-byte sanitized and lowered client tool identities."
-	case lawT5QoderGate:
-		return "convert.NewExchange sets Dialect.StatelessResponses on Responses and input-shaped Cursor Chat requests, returning *qoder.RequestError mapped to local 400, while writeQoderCommittedTerminalError closes committed SSE streams cleanly."
-	case lawT5QoderSession:
-		return "upstream/qoder.PayloadRequestFromIR calls protocol/qoder.PayloadRequest.NormalizedSystem across all three client routes, normalizing volatile 5-hex cch checksums to cch=<cch>; in both session fingerprints and outbound system messages."
-	case lawT5Failover:
-		return "httpapi.UnifiedTextExecutor.forwardQoderConverted promotes pre-semantic MaySwitchAttempt errors into buildQoderFailoverError (*forward.UpstreamFailoverError) so openaiattempt fails over to Provider 2."
-	case lawT5MidstreamTruncate:
-		return "upstream/qoder.ReadConvertedStreaming closes open blocks via convert.Stream.Close(cause) and WriteRawTerminalSSE while executeConverted retains partial Usage when Served && HasUsage."
-	case lawT5ErrorFormat:
-		return "httpapi.UnifiedTextExecutor.forwardQoderConverted classifies non-switchable *qoder.APIError via gateway/provider.DescribeQoderError and writes a 401 client-protocol JSON error envelope."
-	case lawT5SwitchToNative:
-		if leg.Client == protocol.ProtocolOpenAIChatCompletions {
-			return "codec/qoderchat.StreamDecoder and codec/chat.StreamEncoder preserve Qoder reasoning_content deltas on Turn 1 so Turn 2 assistant tool-call history satisfies CHAT-DEEPSEEK-THINKING."
-		}
-		return "convert.sealCarriers wraps Qoder plaintext reasoning in trc1:plain envelopes on Turn 1 and convert.PrepareNativeReplay strips or downgrades them cleanly on Turn 2 native paths."
-	case lawT5SwitchFromNative:
-		return "convert.openCarriers and selectReplayTokens strip foreign native replay tokens before codec/qoderchat.EncodeRequest while ReadConvertedStreaming emits grammar-valid Turn 2 SSE."
-	default:
-		return ""
-	}
+	return "", "", ""
 }

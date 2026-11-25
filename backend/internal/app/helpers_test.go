@@ -1050,7 +1050,8 @@ type protocolLabQoderClient struct {
 	timeout time.Duration            // response header timeout
 	// mu, capture, baseURLBySession, and fallbackBaseURL coordinate thread-safe
 	// request capture and per-provider endpoint lookup across StreamRequestContext,
-	// StreamRequestContextWithDoer, SetProviders, and Qoder capture accessors.
+	// StreamRequestContextWithDoer, SetProviders, and protocolLabRouter Qoder
+	// capture accessors.
 	mu               sync.Mutex                       // capture and endpoint map lock
 	capture          *gatewaytestkit.QoderClient      // underlying gateway/testkit Qoder capture fixture
 	baseURLBySession map[*qoder.SessionContext]string // provider-scoped Qoder upstream base URLs
@@ -1064,8 +1065,9 @@ type protocolLabAttributeRepo struct {
 	routing.ModelAttributeRepository // unused administrative persistence methods
 
 	groupID int64 // owning laboratory group identifier
-	// mu serializes concurrent ForGroup and ForGroups reads of rules against live
-	// rule replacements in SetModelAttributeRules.
+	// mu and rules synchronize concurrent ForGroup and ForGroups profile reads
+	// against initial seeding in newProtocolLabAttributeRepo and live slice
+	// replacements in setRules when callers invoke protocolLabRouter.SetModelAttributeRules.
 	mu    sync.RWMutex                 // rule slice access lock
 	rules []routing.ModelAttributeRule // active group model-attribute rules
 }
@@ -5016,6 +5018,10 @@ func (c *protocolLabQoderClient) StreamRequestContextWithDoer(
 		if path == "" {
 			path = qoder.GenerationPath
 		}
+		// Preserve Qoder's canonical api1.qoder.sh origin when targetDoer is provided
+		// so provideradapter.QoderRequestDoer rewrites the request to the selected
+		// provider's local base_url via protocolLabTransport.localEndpointOverride;
+		// direct pool fallback dials base directly when targetDoer is nil.
 		targetURL := "https://api1.qoder.sh/" + strings.TrimLeft(path, "/")
 		if targetDoer == nil {
 			targetURL = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
