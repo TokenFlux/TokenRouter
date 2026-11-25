@@ -115,7 +115,9 @@ func forwardQoderAttempt(
 // writeQoderCommittedTerminalError emits an untimed terminal SSE error frame in
 // the inbound client wire protocol when HTTP 200 text/event-stream headers were
 // already committed before Qoder produced semantic output. Nil contexts or
-// streams that already delivered a terminal SSE frame return immediately.
+// streams that already delivered a terminal SSE frame return immediately, and
+// every emitted frame marks the Gin response committed so outer attempt loops
+// skip duplicate error fallbacks and local-capability health penalties.
 func writeQoderCommittedTerminalError(
 	c *gin.Context,
 	wire protocol.ProtocolID,
@@ -138,11 +140,10 @@ func writeQoderCommittedTerminalError(
 		if !WriteResponsesFailedSSE(c, errType, code, message, ErrorRequestID(c), model) {
 			writeOpenAIGenericErrorSSE(c, errType, code, message)
 		}
-		MarkResponseCommitted(c)
 	default:
 		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, false)
-		MarkResponseCommitted(c)
 	}
+	MarkResponseCommitted(c)
 }
 
 // QoderRequestMetadata snapshots request headers and detected client identity

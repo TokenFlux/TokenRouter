@@ -404,6 +404,9 @@ func (e *Executor) executeConverted(
 
 // qoderMessagesFromIRPayload converts normalized protocol/qoder messages into
 // QoderMessage values matching Qoder's desktop wire and fingerprinting shapes.
+// Empty input slices return a non-nil empty slice, user turns retain discrete
+// text blocks when non-blank or cache-marked, and assistant or tool turns keep
+// scalar content unless tool blocks carry cache_control markers.
 func qoderMessagesFromIRPayload(messages []protocolqoder.Message) []QoderMessage {
 	if len(messages) == 0 {
 		return []QoderMessage{}
@@ -486,7 +489,8 @@ func qoderMessagesFromIRPayload(messages []protocolqoder.Message) []QoderMessage
 }
 
 // hasIRTextBlockCacheControl reports whether any block in blocks carries a
-// non-nil CacheControl breakpoint.
+// non-nil CacheControl with a non-blank Type string. Empty slices or blocks
+// whose CacheControl is nil or blank return false.
 func hasIRTextBlockCacheControl(blocks []protocolqoder.TextBlock) bool {
 	for _, b := range blocks {
 		if b.CacheControl != nil && strings.TrimSpace(b.CacheControl.Type) != "" {
@@ -497,7 +501,9 @@ func hasIRTextBlockCacheControl(blocks []protocolqoder.TextBlock) bool {
 }
 
 // qoderTextBlocksToMaps converts discrete protocol/qoder TextBlock values into
-// freshly allocated Qoder content block maps with optional cache_control types.
+// freshly allocated Qoder content block maps. Blocks carrying a non-blank
+// CacheControl.Type attach a copied cache_control map so downstream mutation
+// never alters caller-owned slices.
 func qoderTextBlocksToMaps(blocks []protocolqoder.TextBlock) []map[string]any {
 	out := make([]map[string]any, 0, len(blocks))
 	for _, b := range blocks {
@@ -516,8 +522,10 @@ func qoderTextBlocksToMaps(blocks []protocolqoder.TextBlock) []map[string]any {
 }
 
 // qoderToolsFromIRPayload converts normalized protocol/qoder function tool
-// definitions into the Qoder payload tool representation while preserving raw
-// JSON Schema parameter bytes without float64 unmarshaling.
+// definitions into Qoder's outbound tool slice while preserving raw JSON Schema
+// parameter bytes without float64 unmarshaling. Empty tool lists return a
+// non-nil empty slice, blank function names are skipped, and missing or null
+// schemas default to an empty JSON object schema.
 func qoderToolsFromIRPayload(tools []protocolqoder.Tool) []any {
 	if len(tools) == 0 {
 		return []any{}
@@ -557,9 +565,9 @@ func qoderToolsFromIRPayload(tools []protocolqoder.Tool) []any {
 }
 
 // translateProtocolQoderError converts protocol/qoder RequestError and APIError
-// values into upstream/qoder's concrete error types so gateway error handlers,
-// refresh checks, failover classifiers, and health observers inspect one set of
-// types across legacy and IR conversion modes.
+// values into upstream/qoder's concrete error types for unified gateway
+// classification. Nil inputs and errors outside those protocol types return
+// unchanged so context cancellation and transport errors stay intact.
 func translateProtocolQoderError(err error) error {
 	if err == nil {
 		return nil

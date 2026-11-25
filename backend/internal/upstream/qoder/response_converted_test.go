@@ -20,14 +20,19 @@ import (
 // QoderToolNameMapper restoration, trc1:plain carriers, pre-semantic staging,
 // keepalive-committed terminal SSE errors, and post-disconnect usage draining.
 
-// recordingOutputSink captures downstream OutputHead and OutputEvent writes and
-// optionally simulates client socket disconnection after failAfterEmits writes.
+// recordingOutputSink captures downstream OutputHead and OutputEvent writes,
+// exposes pre-initialization OutputState metadata, and simulates client socket
+// disconnection after failAfterEmits writes.
 type recordingOutputSink struct {
-	begun          bool                // whether Begin was invoked
-	head           upstream.OutputHead // captured response head
-	emits          int                 // number of Emit calls attempted
-	failAfterEmits int                 // 1-based Emit call index at which io.ErrClosedPipe returns
-	buf            bytes.Buffer        // concatenated emitted payload bytes
+	begun     bool                // whether Begin was invoked
+	head      upstream.OutputHead // captured response head from Begin
+	liveState upstream.OutputHead // live commitment state returned by OutputState
+	// emits and failAfterEmits coordinate simulated downstream write disconnects:
+	// Emit increments emits on every call and returns io.ErrClosedPipe once
+	// failAfterEmits is positive and emits reaches that threshold.
+	emits          int          // 1-based count of Emit calls attempted
+	failAfterEmits int          // Emit call threshold triggering io.ErrClosedPipe, or 0
+	buf            bytes.Buffer // concatenated emitted payload bytes
 }
 
 // TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers
@@ -186,9 +191,10 @@ func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *
 }
 
 // TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure
-// verifies pre-semantic frame staging before retryable *APIError failures,
-// untimed terminal SSE errors when CommittedSSE is true, mid-stream failure
-// block closure with partial usage settlement, and post-disconnect draining.
+// exercises streaming failure and disconnect paths behind UseIRConversion=true.
+// It verifies pre-semantic frame staging for failover, CommittedSSE and
+// OutputState terminal error emission, mid-stream block closure with partial
+// usage, and post-disconnect upstream usage draining.
 func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *testing.T) {
 	t.Run("pre-semantic wrapped 115 agent limit stages preamble and leaves sink uncommitted for failover", func(t *testing.T) {
 		// Emit a usage-only non-semantic frame (which opens response_start / message_start
@@ -281,6 +287,49 @@ func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *
 				}
 			})
 		}
+	})
+
+	t.Run("pre-committed sink OutputState triggers local terminal error through executionOutput when Target.CommittedSSE is nil", func(t *testing.T) {
+		errSSE := "data: {\"statusCodeValue\":502,\"body\":\"{\\\"code\\\":\\\"500\\\",\\\"message\\\":\\\"Gateway upstream error\\\"}\"}\n\n"
+		localTerminalCalls := 0
+		var gotStatus int
+		var gotType string
+		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		target := &Target{
+			ProviderID: 25,
+			Site:       SiteGlobal,
+			WriteLocalTerminalError: func(status int, errType, _, _ string) {
+				localTerminalCalls++
+				gotStatus = status
+				gotType = errType
+			},
+			Session: func(context.Context) (*SessionContext, error) { return &SessionContext{}, nil },
+			Client: func() (StreamClient, error) {
+				return qoderCaptureClientFunc(func(context.Context, *SessionContext, string, []byte, map[string]string) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{},
+						Body:       io.NopCloser(strings.NewReader(errSSE)),
+					}, nil
+				}), nil
+			},
+		}
+		sink := &recordingOutputSink{
+			liveState: upstream.OutputHead{
+				Status:    http.StatusOK,
+				Committed: true,
+			},
+		}
+		_, err := executor.Execute(context.Background(), upstream.AttemptInput{
+			Protocol: protocol.ProtocolAnthropicMessages,
+			Target:   target,
+			Body:     []byte(`{"model":"auto","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+			Stream:   true,
+		}, sink)
+		require.Error(t, err)
+		require.Equal(t, 1, localTerminalCalls)
+		require.Equal(t, http.StatusBadGateway, gotStatus)
+		require.Equal(t, "upstream_error", gotType)
 	})
 
 	t.Run("mid-stream failure closes open blocks via WriteRawTerminalSSE and returns partial usage", func(t *testing.T) {
@@ -381,6 +430,11 @@ func (s *recordingOutputSink) Begin(h upstream.OutputHead) error {
 	s.begun = true
 	s.head = h
 	return nil
+}
+
+// OutputState returns s.liveState so NewDeferredOutputContext observes pre-committed SSE state through executionOutput.
+func (s *recordingOutputSink) OutputState() upstream.OutputHead {
+	return s.liveState
 }
 
 // Emit appends event.Data into s.buf or returns io.ErrClosedPipe once failAfterEmits is reached.

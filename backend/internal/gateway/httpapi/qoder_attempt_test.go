@@ -130,7 +130,9 @@ type qoderFailingHTTPWriter struct {
 
 // qoderIRHealthRecorder counts SetRateLimited and SetOverloaded calls during Qoder IR tests.
 type qoderIRHealthRecorder struct {
-	mu          sync.Mutex // guards rateLimited and overloaded counters
+	// mu serializes concurrent health-observer callbacks and test reads across
+	// rateLimited and overloaded so asynchronous cooldown writes stay race-free.
+	mu          sync.Mutex // lock guarding rateLimited and overloaded
 	rateLimited int        // count of SetRateLimited invocations
 	overloaded  int        // count of SetOverloaded invocations
 }
@@ -4648,19 +4650,29 @@ func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
 
 	t.Run("keepalive-committed SSE streams receive untimed protocol terminal error on local or non-switchable failures", func(t *testing.T) {
 		for _, tc := range []struct {
-			name     string
-			path     string
-			source   protocolcore.ProtocolID
-			body     string
-			sseBody  string
-			wantText string
+			name         string
+			path         string
+			source       protocolcore.ProtocolID
+			body         string
+			sseBody      string
+			wantText     string
+			wantLocal400 bool
 		}{
 			{
-				name:     "responses local rejection on committed SSE emits response.failed",
-				path:     "/v1/responses",
-				source:   protocolcore.ProtocolOpenAIResponses,
-				body:     `{"model":"ultimate","stream":true,"input":"hi","store":true}`,
-				wantText: `"type":"response.failed"`,
+				name:         "responses local rejection on committed SSE emits response.failed",
+				path:         "/v1/responses",
+				source:       protocolcore.ProtocolOpenAIResponses,
+				body:         `{"model":"ultimate","stream":true,"input":"hi","store":true}`,
+				wantText:     `"type":"response.failed"`,
+				wantLocal400: true,
+			},
+			{
+				name:         "messages local rejection on committed SSE emits anthropic error event and marks response committed",
+				path:         "/v1/messages",
+				source:       protocolcore.ProtocolAnthropicMessages,
+				body:         `{"model":"ultimate","max_tokens":64,"stream":true,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`,
+				wantText:     `"type":"error"`,
+				wantLocal400: true,
 			},
 			{
 				name:     "messages non-switchable 401 on committed SSE emits anthropic error event",
@@ -4680,7 +4692,7 @@ func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				row, fixture, client, _ := newIRRuntime(nil)
+				row, fixture, client, health := newIRRuntime(nil)
 				if tc.sseBody != "" {
 					client.Body = tc.sseBody
 				}
@@ -4701,6 +4713,15 @@ func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Contains(t, rec.Body.String(), tc.wantText)
 				require.True(t, TerminalSSEDelivered(c))
+				require.True(t, IsResponseCommitted(c), "committed SSE terminal error must mark response committed so outer OtherFailure skips duplicate fallback and schedule penalty")
+				if tc.wantLocal400 {
+					require.True(t, routing.IsModelAttributeError(err))
+					require.True(t, qoder.IsRequestError(err))
+					require.Zero(t, client.BodyCount())
+					require.Zero(t, health.totalCalls())
+					_, hasStatus := c.Get(OpsUpstreamStatusCodeKey)
+					require.False(t, hasStatus)
+				}
 			})
 		}
 	})

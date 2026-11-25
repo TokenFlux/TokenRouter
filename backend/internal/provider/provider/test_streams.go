@@ -284,6 +284,8 @@ func (s TestStreamOutput) QoderIR(c *TestRun, body io.ReadCloser) error {
 	if body == nil {
 		return s.Error(c, "Qoder response body is nil")
 	}
+	// Ignore response-body close errors on exit because stream event parsing and
+	// scanner state determine the connection probe outcome.
 	defer func() { _ = body.Close() }()
 
 	exchange, err := convert.NewExchange(
@@ -352,8 +354,8 @@ func (s TestStreamOutput) QoderIR(c *TestRun, body io.ReadCloser) error {
 	if err := reader.Err(); err != nil {
 		return s.Error(c, fmt.Sprintf("Qoder stream read error: %s", err.Error()))
 	}
-	// Flush any buffered text suffix at clean EOF and permit completion when at
-	// least one valid Qoder event arrived prior to EOF.
+	// Flush any buffered text suffix at clean EOF while ignoring missing-terminal
+	// Close errors so Qoder probes still succeed after at least one parsed event.
 	if tail, closeErr := stream.Close(nil); closeErr == nil {
 		_ = emitChatChunkDeltas(tail)
 	}

@@ -1821,10 +1821,11 @@ func TestExchangeQoderChatLawsQ4AndQ5AcrossWireAndClientCorpus(t *testing.T) {
 	}
 }
 
-// TestExchange_MapUpstreamToolNameComposesWithLoweredTools verifies that
-// Options.MapUpstreamToolName rewrites upstream alias tool names back to lowered
-// declaration names before raiseTools restores custom, namespaced, and
-// tool_search client identities across Stream, Buffer, and unary Response paths.
+// TestExchange_MapUpstreamToolNameComposesWithLoweredTools exercises
+// Options.MapUpstreamToolName on Qoder streaming, buffered SSE folding, and
+// unary Chat response paths carrying lowered client tools. It verifies that
+// upstream alias tool names map back to lowered declaration names before
+// raiseTools restores custom, namespaced, and tool_search client identities.
 func TestExchange_MapUpstreamToolNameComposesWithLoweredTools(t *testing.T) {
 	clientBody := []byte(`{
 		"model":"auto",

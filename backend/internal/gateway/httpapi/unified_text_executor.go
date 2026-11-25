@@ -359,13 +359,15 @@ func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Con
 
 // forwardQoderConverted executes one Qoder exchange through protocol/convert
 // while preserving same-target credential refresh, local RequestError 400
-// rejection without failover or health penalties, and pre-semantic provider
-// failover on switchable upstream errors.
+// rejection, and pre-semantic provider failover. Switchable upstream failures
+// observed before any non-heartbeat client bytes are written return an
+// UpstreamFailoverError so outer attempt loops advance to the next provider.
 //
 // When a waiting keepalive heartbeat has already committed HTTP 200 SSE headers,
 // unrecoverable local or upstream failures emit an untimed client-protocol
-// terminal SSE error frame instead of trailing JSON, while retryable pre-output
-// errors stay unwritten so refresh or outer provider failover can proceed.
+// terminal SSE error frame instead of trailing JSON. Retryable pre-output
+// errors remain unwritten during that initial attempt so credential refresh or
+// provider failover can still take over the open event stream.
 func (e *UnifiedTextExecutor) forwardQoderConverted(
 	ctx context.Context,
 	c *gin.Context,

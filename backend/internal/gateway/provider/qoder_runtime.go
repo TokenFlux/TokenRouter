@@ -164,6 +164,9 @@ func (r *QoderRuntime) prepareQoderTargetConverted(
 	target := r.Target(metadata, value)
 	target.IngressError = ingressErr
 
+	// Synchronize per-attempt attribute resolution under cacheMu so Target.Dialect
+	// and Target.Attributes reuse one resolved snapshot for the same model and wire
+	// protocol without querying ModelAttributeService twice.
 	var (
 		cacheMu    sync.Mutex
 		hasCached  bool
@@ -337,7 +340,8 @@ func mapQoderRequestModel(value *provider.Record, body []byte) []byte {
 
 // mapQoderRequestModelIR applies one nonempty effort-aware provider model
 // mapping using jsontext-extracted model and protocol-aware reasoning effort
-// without decoding the request through map[string]any or gjson.
+// without decoding through map[string]any or gjson. Nil or non-Qoder records,
+// empty bodies or models, and unchanged target names return body untouched.
 func mapQoderRequestModelIR(value *provider.Record, body []byte, model, effort string) []byte {
 	if value == nil || !value.IsQoder() || len(body) == 0 || model == "" {
 		return body

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +15,7 @@ import (
 
 	"go.uber.org/zap"
 
-	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -74,8 +74,11 @@ type QoderConvertedResult struct {
 // wireConvertedSSEWrapper decodes the outer Qoder COSY SSE JSON envelope via
 // json/v2 without coercing body payloads through map[string]any.
 type wireConvertedSSEWrapper struct {
-	Body            string         `json:"body,omitzero"`            // stringified inner JSON payload or "[DONE]"
-	StatusCodeValue jsontext.Value `json:"statusCodeValue,omitzero"` // numeric or string wrapper HTTP status
+	Body string `json:"body,omitzero"` // stringified inner JSON payload or "[DONE]"
+	// StatusCodeValue, StatusCode, and Status carry wrapper HTTP status codes
+	// across Qoder gateway versions; parseConvertedWrapperStatus inspects them in
+	// declaration order and selects the first positive integer status.
+	StatusCodeValue jsontext.Value `json:"statusCodeValue,omitzero"` // primary wrapper HTTP status
 	StatusCode      jsontext.Value `json:"statusCode,omitzero"`      // fallback wrapper status code or label
 	Status          jsontext.Value `json:"status,omitzero"`          // secondary wrapper status code or label
 }
@@ -99,6 +102,9 @@ type wireConvertedMessageDelta struct {
 // wireConvertedUsage decodes Qoder prompt, completion, and cached token fields
 // using raw JSON values so string, integer, and float tokens parse losslessly.
 type wireConvertedUsage struct {
+	// PromptTokens, InputTokens, CompletionTokens, and OutputTokens carry OpenAI
+	// and Anthropic token count spellings; mergeUsageJSON prefers PromptTokens
+	// and CompletionTokens when positive before falling back to InputTokens and OutputTokens.
 	PromptTokens        jsontext.Value `json:"prompt_tokens,omitzero"`         // OpenAI-style inclusive prompt token count
 	InputTokens         jsontext.Value `json:"input_tokens,omitzero"`          // Anthropic-style fallback input token count
 	CompletionTokens    jsontext.Value `json:"completion_tokens,omitzero"`     // OpenAI-style completion token count
@@ -115,6 +121,8 @@ type wireConvertedPromptDetails struct {
 // qoderRawFrameObserver accumulates raw native billing usage and captures the
 // first non-empty upstream-declared model string before IR conversion runs.
 type qoderRawFrameObserver struct {
+	// usage and sawUsage track merged native billing buckets independently of
+	// nonzero token totals so an explicit zero-count usage envelope still reports HasUsage.
 	usage         upstream.TokenUsage // merged disjoint billing token buckets
 	sawUsage      bool                // whether at least one non-null usage object arrived
 	upstreamModel string              // first non-empty raw model declared by Qoder
@@ -123,20 +131,26 @@ type qoderRawFrameObserver struct {
 // qoderScanStep carries one SSE frame read or terminal scanner status from
 // qoderFrameScanner to its owning reader goroutine.
 type qoderScanStep struct {
-	frame sse.Frame // scanned SSE frame when ok is true and err is nil
-	err   error     // scanner I/O or line-limit error when non-nil
-	ok    bool      // true when frame holds a newly scanned SSE event
+	// frame, err, and ok encode one reader.Scan outcome: ok is true with nil err
+	// when frame holds a scanned SSE event, whereas ok is false at clean EOF or
+	// alongside a non-nil scanner err.
+	frame sse.Frame // scanned SSE frame when ok is true
+	err   error     // scanner I/O or line-limit failure
+	ok    bool      // true when frame holds a newly scanned event
 }
 
 // qoderFrameScanner steps sse.Reader one frame at a time on demand so normal
 // stream completion and frame-level errors stop scanning before resp.Body closes
 // while blocked reads still unblock on context cancellation.
 type qoderFrameScanner struct {
-	wantNext chan struct{}      // unbuffered token requesting one reader.Scan step
+	// wantNext, out, stop, done, and inFlight coordinate single-step SSE reads:
+	// the owner sends on wantNext, sets inFlight until out delivers, and closes
+	// stop during close while the scanner goroutine closes done on exit.
+	wantNext chan struct{}      // unbuffered request token for one scan step
 	out      chan qoderScanStep // unbuffered channel delivering the completed step
-	stop     chan struct{}      // closed by owner to terminate a parked scanner goroutine
-	done     chan struct{}      // closed when the scanner goroutine exits
-	inFlight bool               // true only while a requested reader.Scan has not yet returned
+	stop     chan struct{}      // owner-closed signal terminating a parked scanner
+	done     chan struct{}      // scanner-closed signal confirming goroutine exit
+	inFlight bool               // true while a requested Scan step awaits out
 }
 
 // ReadConvertedStreaming reads a Qoder COSY SSE response stream through
@@ -207,7 +221,7 @@ func ReadConvertedStreaming(
 		c.NextEvent(f.Semantic, f.Terminal)
 		if _, err := c.Writer.Write(raw); err != nil {
 			clientDisconnected = true
-			logger.L().Info("qoder converted stream: client disconnected, continuing to drain upstream for billing",
+			logging.L().Info("qoder converted stream: client disconnected, continuing to drain upstream for billing",
 				zap.String("request_id", opts.RequestID),
 			)
 			return false
@@ -361,6 +375,8 @@ func ReadConvertedStreaming(
 
 	if readErr != nil {
 		if clientOutputStarted {
+			// Ignore secondary Close errors after a started stream read failure so open
+			// blocks flush and accumulated Losses commit onto opts.Exchange while preserving readErr.
 			closingFrames, _ := stream.Close(readErr)
 			logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
 			deliverStartedAbortFrames(closingFrames)
@@ -372,6 +388,8 @@ func ReadConvertedStreaming(
 				ClientDisconnect:      clientDisconnected,
 			}, readErr
 		}
+		// Discard buffered non-semantic preamble frames before downstream headers commit
+		// and ignore secondary Close errors so pre-output failures stay eligible for failover.
 		stagedFrames = nil
 		_, _ = stream.Close(readErr)
 		logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
@@ -394,6 +412,8 @@ func ReadConvertedStreaming(
 				ClientDisconnect:      clientDisconnected,
 			}, translated
 		}
+		// Drop buffered non-semantic preamble frames when stream finalization fails
+		// before semantic output so unstarted streams never emit partial envelopes.
 		stagedFrames = nil
 		emitPreOutputCommittedTerminalError(translated)
 		return &QoderConvertedResult{
@@ -414,6 +434,8 @@ func ReadConvertedStreaming(
 				ClientDisconnect:      clientDisconnected,
 			}, truncErr
 		}
+		// Drop buffered non-semantic preamble frames on pre-semantic silent
+		// truncation so unstarted streams remain uncommitted for outer failover.
 		stagedFrames = nil
 		emitPreOutputCommittedTerminalError(truncErr)
 		return &QoderConvertedResult{
@@ -464,43 +486,34 @@ func ReadConvertedBuffered(
 
 	buf := opts.Exchange.Buffer()
 	var rawObs qoderRawFrameObserver
+	abortBuffered := func(cause error) (*QoderConvertedResult, error) {
+		// Ignore secondary Buffer.Close errors during abort cleanup so conversion
+		// losses commit onto opts.Exchange without masking the primary stream failure.
+		_, _ = buf.Close(cause)
+		logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
+		return &QoderConvertedResult{
+			UpstreamResponseModel: rawObs.upstreamModel,
+		}, cause
+	}
 
 	for {
 		step, ctxErr := scanner.next(ctx)
 		if ctxErr != nil {
-			_, _ = buf.Close(ctxErr)
-			logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
-			return &QoderConvertedResult{
-				UpstreamResponseModel: rawObs.upstreamModel,
-			}, ctxErr
+			return abortBuffered(ctxErr)
 		}
 		if step.err != nil {
-			_, _ = buf.Close(step.err)
-			logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
-			return &QoderConvertedResult{
-				UpstreamResponseModel: rawObs.upstreamModel,
-			}, step.err
+			return abortBuffered(step.err)
 		}
 		if !step.ok {
 			break
 		}
 
 		if obsErr := rawObs.observe(step.frame); obsErr != nil {
-			translated := translateProtocolQoderError(obsErr)
-			_, _ = buf.Close(translated)
-			logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
-			return &QoderConvertedResult{
-				UpstreamResponseModel: rawObs.upstreamModel,
-			}, translated
+			return abortBuffered(translateProtocolQoderError(obsErr))
 		}
 
 		if wErr := buf.Write(step.frame); wErr != nil {
-			translated := translateProtocolQoderError(wErr)
-			_, _ = buf.Close(translated)
-			logQoderExchangeLossesDebug(opts.Exchange, opts.RequestID)
-			return &QoderConvertedResult{
-				UpstreamResponseModel: rawObs.upstreamModel,
-			}, translated
+			return abortBuffered(translateProtocolQoderError(wErr))
 		}
 
 		if isQoderExplicitDoneFrame(step.frame) {
@@ -598,11 +611,15 @@ func newQoderFrameScanner(body io.Reader) *qoderFrameScanner {
 	return s
 }
 
-// next requests one SSE frame scan step from the background reader and waits
-// for either the completed step or ctx cancellation. When ctx cancels while
-// reader.Scan is blocked on a live stream, inFlight stays true so close closes
-// resp.Body first to unblock the underlying read without hanging on done.
-// Callers invoke next serially from the owning response-reader goroutine.
+// next requests one SSE frame scan step from the background reader goroutine
+// and returns the scanned frame, EOF status, or context cancellation error.
+// Callers invoke next serially from the owning response-reader goroutine until
+// step.ok is false, step.err is non-nil, or an explicit Qoder done marker arrives.
+//
+// Sending on wantNext marks inFlight true until the matching step arrives from
+// out. When ctx cancels while reader.Scan is blocked on a live network or pipe
+// stream, inFlight remains true so close closes resp.Body first to unblock the
+// read instead of waiting on a blocked scanner goroutine.
 func (s *qoderFrameScanner) next(ctx context.Context) (qoderScanStep, error) {
 	select {
 	case <-ctx.Done():
@@ -658,6 +675,8 @@ func (o *qoderRawFrameObserver) observe(frame sse.Frame) error {
 
 	bodyBytes := []byte(wrapper.Body)
 	var inner wireConvertedSSEInner
+	// Skip pre-conversion model and usage inspection when inner JSON is malformed
+	// so StreamDecoder reports the canonical inner wire error on the same frame.
 	if err := unmarshalConvertedPermissive(bodyBytes, &inner); err != nil {
 		return nil
 	}
@@ -717,6 +736,8 @@ func (o *qoderRawFrameObserver) mergeUsageJSON(raw []byte) {
 	o.sawUsage = true
 
 	var u wireConvertedUsage
+	// Retain previously merged token counts while keeping sawUsage true when a
+	// non-null usage token fails object decoding, matching legacy QoderSSEUsage behavior.
 	if unmarshalConvertedPermissive(raw, &u) != nil {
 		return
 	}
@@ -778,8 +799,9 @@ func (o *qoderRawFrameObserver) mergeUsageJSON(raw []byte) {
 }
 
 // isQoderExplicitDoneFrame reports whether frame carries Qoder's explicit
-// [DONE], {"body":"[DONE]"}, or inner message_stop termination marker so the
-// step scanner stops reading before EOF just like legacy ScanQoderEvents.
+// [DONE], {"body":"[DONE]"}, or inner message_stop termination marker. Blank
+// heartbeats, ordinary content frames, and malformed JSON payloads return false
+// so the caller continues scanning or surfaces decode errors normally.
 func isQoderExplicitDoneFrame(frame sse.Frame) bool {
 	trimmed := bytes.TrimSpace(frame.Data)
 	if bytes.Equal(trimmed, []byte("[DONE]")) {
@@ -789,6 +811,8 @@ func isQoderExplicitDoneFrame(frame sse.Frame) bool {
 		return false
 	}
 	var wrapper wireConvertedSSEWrapper
+	// Treat malformed wrapper or inner JSON as non-terminal here so the caller's
+	// converter step surfaces the decode failure instead of stopping early at EOF.
 	if unmarshalConvertedPermissive(trimmed, &wrapper) != nil {
 		return false
 	}
@@ -805,10 +829,12 @@ func isQoderExplicitDoneFrame(frame sse.Frame) bool {
 	return FirstNonEmptyQoder(inner.Event, inner.Type) == "message_stop"
 }
 
-// unmarshalConvertedPermissive decodes Qoder upstream JSON with duplicate keys
-// and invalid UTF-8 permitted, matching codec/qoderchat's upstream tolerance.
+// unmarshalConvertedPermissive decodes Qoder upstream JSON bytes into dst with
+// duplicate object member names and invalid UTF-8 string bytes permitted. This
+// matches codec/qoderchat's upstream tolerance while structural syntax errors
+// still return a non-nil error.
 func unmarshalConvertedPermissive(data []byte, dst any) error {
-	return jsonv2.Unmarshal(
+	return json.Unmarshal(
 		data,
 		dst,
 		jsontext.AllowDuplicateNames(true),
@@ -817,7 +843,9 @@ func unmarshalConvertedPermissive(data []byte, dst any) error {
 }
 
 // parseConvertedWrapperStatus extracts the first positive HTTP status code from
-// wrapper's statusCodeValue, statusCode, or status fields.
+// wrapper's StatusCodeValue, StatusCode, or Status fields in priority order.
+// Missing, null, non-numeric, or non-positive status tokens return zero so
+// normal 200 wrapper frames proceed to inner payload inspection.
 func parseConvertedWrapperStatus(wrapper wireConvertedSSEWrapper) int {
 	for _, raw := range []jsontext.Value{wrapper.StatusCodeValue, wrapper.StatusCode, wrapper.Status} {
 		if code := parseConvertedFlexibleInt(raw); code > 0 {
@@ -827,8 +855,9 @@ func parseConvertedWrapperStatus(wrapper wireConvertedSSEWrapper) int {
 	return 0
 }
 
-// parseConvertedFlexibleInt parses a JSON number or quoted numeric string into
-// an int, returning zero for empty, null, or non-numeric tokens.
+// parseConvertedFlexibleInt parses a JSON integer, floating-point number, or
+// quoted numeric string into an int. Empty, null, or unparseable tokens return
+// zero, and floating-point values truncate toward zero to match Qoder usage counters.
 func parseConvertedFlexibleInt(raw jsontext.Value) int {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -859,9 +888,11 @@ func parseConvertedFlexibleInt(raw jsontext.Value) int {
 	return 0
 }
 
-// classifyQoderLocalTerminalError maps a pre-semantic Qoder failure onto HTTP
-// status, client error type, optional error code, and sanitized message for
-// untimed terminal SSE error emission on already-committed event streams.
+// classifyQoderLocalTerminalError maps a pre-semantic Qoder failure onto an
+// intended HTTP status, client error type, optional error code, and sanitized
+// message for untimed terminal SSE error emission. Nil or unrecognized errors
+// fall back to a generic 502 upstream_error classification, while deadlines map
+// to 504 timeout.
 func classifyQoderLocalTerminalError(err error) (int, string, string, string) {
 	if err == nil {
 		return http.StatusBadGateway, "upstream_error", "", "Upstream request failed"
@@ -890,8 +921,9 @@ func classifyQoderLocalTerminalError(err error) (int, string, string, string) {
 	return http.StatusBadGateway, "upstream_error", "", "Upstream request failed"
 }
 
-// logQoderExchangeLossesDebug emits one debug-level log entry summarizing total
-// request and response ir.Loss count recorded on exchange when non-empty.
+// logQoderExchangeLossesDebug emits one debug-level log entry summarizing the
+// cumulative request and response ir.Loss count recorded on exchange. Nil
+// exchanges or conversions with zero recorded losses return immediately without logging.
 func logQoderExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 	if exchange == nil {
 		return
@@ -900,7 +932,7 @@ func logQoderExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 	if len(losses) == 0 {
 		return
 	}
-	logger.L().Debug("qoder converted exchange losses",
+	logging.L().Debug("qoder converted exchange losses",
 		zap.String("request_id", requestID),
 		zap.Int("loss_count", len(losses)),
 	)

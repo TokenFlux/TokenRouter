@@ -29,9 +29,10 @@ type qoderRuntimeStubClient func(context.Context, *qoder.SessionContext, string,
 // qoderNoopOutputSink discards output headers and payload bytes during runtime target tests.
 type qoderNoopOutputSink struct{}
 
-// TestQoderRuntime_PrepareQoderTargetConverted verifies UseIRConversion wiring
-// from QoderRuntimeOptions to qoder.Executor, ConversionDialect injection
-// (including AllowBillingHeader and pre-mapping StripEffort), and legacy
+// TestQoderRuntime_PrepareQoderTargetConverted exercises QoderRuntime target
+// preparation when UseIRConversion is enabled with model attributes and
+// effort_model_mapping configured. It verifies executor flag propagation,
+// ConversionDialect AllowBillingHeader and StripEffort injection, and legacy
 // Responses messages ingress normalization.
 func TestQoderRuntime_PrepareQoderTargetConverted(t *testing.T) {
 	t.Run("propagates UseIRConversion and injects ConversionDialect with pre-mapped StripEffort", func(t *testing.T) {

@@ -5,11 +5,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// output_observation.go classifies Qoder output frames and records downstream
-// write failures around the execution sink. Frame inspection supplements the
-// converter's semantic and terminal flags before forwarding. Failed Begin or
-// Emit calls retain disconnect evidence while the converter can continue
-// collecting upstream usage for completion.
+// output_observation.go classifies Qoder output frames, forwards sink
+// commitment queries, and records downstream write failures around the
+// execution sink. Legacy paths supplement semantic and terminal flags via
+// protocol/bridge before forwarding, while InitialOutput and OutputState expose
+// pre-existing HTTP and content commitment to standard and deferred writers.
+// Failed Begin or Emit calls retain disconnect evidence while the converter can
+// continue collecting upstream usage for completion.
 
 // executionOutput supplements frame classification and disconnect evidence around
 // one serialized output sink.
@@ -69,6 +71,20 @@ func (o *executionOutput) InitialOutput() upstream.OutputHead {
 		InitialOutput() upstream.OutputHead
 	}); ok {
 		return source.InitialOutput()
+	}
+	return upstream.OutputHead{}
+}
+
+// OutputState forwards live commitment metadata from o.sink without initializing
+// deferred response headers. Sinks that do not implement the optional state
+// interface return a zero OutputHead so uninitialized writers report uncommitted output.
+func (o *executionOutput) OutputState() upstream.OutputHead {
+	if state, ok := o.sink.(interface {
+		// OutputState reports current HTTP and content commitment without mutating
+		// response headers or stopping waiting keepalive heartbeats.
+		OutputState() upstream.OutputHead
+	}); ok {
+		return state.OutputState()
 	}
 	return upstream.OutputHead{}
 }

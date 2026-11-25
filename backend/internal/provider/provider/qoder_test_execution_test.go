@@ -42,15 +42,19 @@ type qoderProbeSessionStub struct {
 // qoderProbeUserInfoStub implements qoderProviderTestOAuthClient for Global
 // site user-info verification tests.
 type qoderProbeUserInfoStub struct {
-	calls int             // count of GetUserInfo invocations
-	info  *qoder.UserInfo // user identity returned on success
-	err   error           // error returned when non-nil
+	calls int // count of GetUserInfo invocations
+	// info and err configure the fixed GetUserInfo response: a non-nil err fails
+	// the Global user-info probe before stream dispatch, whereas info fills absent identity hints.
+	info *qoder.UserInfo // user identity returned on success
+	err  error           // error returned when non-nil
 }
 
 // qoderProbeStreamClientStub records outbound payload bytes and headers while
 // returning a fresh SSE body per probe run.
 type qoderProbeStreamClientStub struct {
-	sseBody string              // raw Qoder SSE stream body returned for each call
+	sseBody string // raw Qoder SSE stream body returned for each call
+	// bodies and headers append one cloned entry at matching indices on each
+	// StreamRequestContext call so differential assertions inspect paired request captures.
 	bodies  [][]byte            // captured JSON request payloads
 	headers []map[string]string // captured request header maps
 }
@@ -94,8 +98,9 @@ func (s *qoderProbeStreamClientStub) StreamRequestContext(_ context.Context, _ *
 }
 
 // normalizeQoderProbePayloadForDiff replaces per-call random UUIDs and begin_at
-// timestamps with fixed placeholders so legacy and IR probe payloads can be
-// compared structurally across every deterministic field.
+// timestamps with fixed placeholders in a decoded probe payload map. Callers
+// supply valid JSON bytes and compare the returned map across every remaining
+// deterministic field.
 func normalizeQoderProbePayloadForDiff(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	var payload map[string]any
@@ -111,8 +116,10 @@ func normalizeQoderProbePayloadForDiff(t *testing.T, raw []byte) map[string]any 
 	return payload
 }
 
-// newQoderTestRecord constructs a COSY provider record populated with an active
-// Qoder model catalog snapshot for connection probe tests.
+// newQoderTestRecord constructs an active COSY provider record populated with a
+// prepared Qoder model catalog snapshot and public-alias mapping for probe
+// tests. Non-empty pat inputs attach a PAT credential so callers can exercise
+// pre-probe session cache invalidation.
 func newQoderTestRecord(id int64, site string, pat string) *providercore.Record {
 	creds := map[string]any{
 		"site": site,
@@ -160,10 +167,11 @@ func newQoderTestRecord(id int64, site string, pat string) *providercore.Record 
 	return rec
 }
 
-// TestBuildQoderTestPayloadIR_MatchesLegacyBuilder compares BuildQoderTestPayloadIR
-// against legacy ParseQoderChatCompletionsPayload + BuildQoderPayloadWithOptions
-// across Global and CN sites, selectable context windows, vision flags, and
-// default thinking directives.
+// TestBuildQoderTestPayloadIR_MatchesLegacyBuilder builds COSY connection-probe
+// payloads through both legacy ParseQoderChatCompletionsPayload and
+// BuildQoderTestPayloadIR across Global and CN sites. Every deterministic
+// message, capability, context-window, vision, and thinking field must match
+// after masking per-request UUIDs and timestamps.
 func TestBuildQoderTestPayloadIR_MatchesLegacyBuilder(t *testing.T) {
 	catalog := qodermodel.NewCatalog("v1", []qodermodel.Model{
 		{
@@ -220,8 +228,9 @@ func TestBuildQoderTestPayloadIR_MatchesLegacyBuilder(t *testing.T) {
 
 // TestQoderProviderTest_ExecuteIRMatchesLegacyExecute runs legacy Execute and
 // IR-backed ExecuteIR side by side across Global and CN sites, PAT session
-// invalidation, [DONE] streams, EOF-after-event streams without [DONE], wrapped
-// API errors, and empty streams.
+// invalidation, and varied SSE termination shapes. Both paths must emit
+// identical probe events, outbound payloads, headers, and redacted upstream
+// error messages.
 func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
 	cases := []struct {
 		name           string
