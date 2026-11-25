@@ -3431,7 +3431,7 @@ func describeStage6QoderDefect(routeSlug string, leg testkit.LegacyBaselineEntry
 			leg.Scenario == "stream_truncated" &&
 			slices.Equal(leg.Rules, []string{"dangling_block_before_error"}):
 			return "On silent EOF without [DONE], legacy upstream/qoder.WriteQoderAnthropicStreamResponse runs finish -> flushPendingToolCalls, emitting tool_use content_block_start before failing QoderAnthropicToolInput on truncated JSON without content_block_stop, and openaiattempt (openAIMessageAttemptBridge.OtherFailure -> Support.EnsureAnthropicErrorResponse) appends event: error over the open block.",
-				"upstream/qoder.ReadConvertedStreaming detects missing Qoder [DONE], closes open Anthropic content blocks via convert.Stream.Close(io.ErrUnexpectedEOF), and emits a terminal event: error frame via WriteRawTerminalSSE.",
+				"upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, closes open Anthropic blocks, and emits ir.EventError so ReadConvertedStreaming writes a terminal event: error frame via deliverStartedAbortFrames (WriteRawTerminalSSE).",
 				"msg_stream_truncated"
 
 		case routeSlug == "messages_via_qoder" &&
@@ -3445,7 +3445,7 @@ func describeStage6QoderDefect(routeSlug string, leg testkit.LegacyBaselineEntry
 			leg.Scenario == "stream_truncated" &&
 			slices.Equal(leg.Rules, []string{"invalid_tool_arguments_json", ruleMissingFaultErrorTermination}):
 			return "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil and WriteQoderOpenAIStreamResponse calls finish(), appending finish_reason=\"tool_calls\" and [DONE] over truncated tool-call JSON instead of a Chat SSE error frame.",
-				"upstream/qoder.ReadConvertedStreaming treats missing Qoder [DONE] / message_stop as io.ErrUnexpectedEOF, closing convert.Stream with cause and emitting a terminal Chat SSE error frame via WriteRawTerminalSSE.",
+				"upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, marks the unfinished tool call Incomplete, and emits ir.EventError so ReadConvertedStreaming writes a terminal Chat SSE error frame via deliverStartedAbortFrames (WriteRawTerminalSSE).",
 				"chat_stream_truncated"
 
 		case leg.Client == protocol.ProtocolOpenAIResponses:
@@ -3462,7 +3462,7 @@ func describeStage6QoderDefect(routeSlug string, leg testkit.LegacyBaselineEntry
 
 			case slices.Contains(leg.Rules, ruleMissingFaultErrorTermination):
 				return "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil so WriteQoderResponsesStreamResponse runs finish() and emits response.completed (while omitting content_part wrappers, setting name on arguments deltas, and omitting usage detail objects) instead of response.failed.",
-					"upstream/qoder.ReadConvertedStreaming detects missing Qoder [DONE], closes open items via convert.Stream.Close(io.ErrUnexpectedEOF), and emits a sequenced response.failed terminal SSE frame via WriteRawTerminalSSE.",
+					"upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, closes open Responses items, and emits ir.EventError so ReadConvertedStreaming writes a sequenced response.failed terminal SSE frame via deliverStartedAbortFrames (WriteRawTerminalSSE).",
 					"resp_stream_truncated"
 
 			case slices.Contains(leg.Rules, ruleQoderPlainCarrierMissing) && slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
@@ -3558,12 +3558,12 @@ func describeStage6QoderDefect(routeSlug string, leg testkit.LegacyBaselineEntry
 		case leg.Scenario == scenarioStage6AnthropicEnvelope &&
 			slices.Equal(leg.Rules, []string{ruleUsageInputMismatch, ruleUsageCacheReadMismatch}):
 			return "Legacy upstream/qoder.QoderUsageFromEvents (MergeQoderUsageEvent) overwrites previously observed InputTokens and CacheReadInputTokens with zero when a trailing sparse message_delta frame reports output_tokens alone.",
-				"codec/qoderchat.StreamDecoder (mergeEnvelopeUsage) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone.",
+				"codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone.",
 				"msg_chat_tools_sparse_envelope"
 
 		case leg.Scenario == scenarioStage6AnthropicEnvelope && leg.Client == protocol.ProtocolOpenAIResponses:
 			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits content_part wrappers, sets name on arguments deltas, and omits usage details, while MergeQoderUsageEvent zeroes InputTokens and CacheReadInputTokens on trailing sparse message_delta frames.",
-				"codec/qoderchat.StreamDecoder and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve input and cached tokens across sparse message_delta frames while codec/responses emits spec-compliant streaming and buffered Responses payloads.",
+				"codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve input and cached tokens across sparse message_delta frames while codec/responses emits spec-compliant streaming and buffered Responses payloads.",
 				"resp_tools_sparse_envelope"
 
 		case leg.Client == protocol.ProtocolOpenAIResponses:

@@ -210,7 +210,7 @@
       ],
       "legacy_reason": "On silent EOF without [DONE], legacy upstream/qoder.WriteQoderAnthropicStreamResponse runs finish -> flushPendingToolCalls, emitting tool_use content_block_start before failing QoderAnthropicToolInput on truncated JSON without content_block_stop, and openaiattempt (openAIMessageAttemptBridge.OtherFailure -> Support.EnsureAnthropicErrorResponse) appends event: error over the open block.",
       "stage6_status": "fixed",
-      "resolution": "upstream/qoder.ReadConvertedStreaming detects missing Qoder [DONE], closes open Anthropic content blocks via convert.Stream.Close(io.ErrUnexpectedEOF), and emits a terminal event: error frame via WriteRawTerminalSSE."
+      "resolution": "upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, closes open Anthropic blocks, and emits ir.EventError so ReadConvertedStreaming writes a terminal event: error frame via deliverStartedAbortFrames (WriteRawTerminalSSE)."
     },
     {
       "route": "messages_via_qoder",
@@ -264,7 +264,7 @@
       ],
       "legacy_reason": "Legacy upstream/qoder.QoderUsageFromEvents (MergeQoderUsageEvent) overwrites previously observed InputTokens and CacheReadInputTokens with zero when a trailing sparse message_delta frame reports output_tokens alone.",
       "stage6_status": "fixed",
-      "resolution": "codec/qoderchat.StreamDecoder (mergeEnvelopeUsage) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone."
+      "resolution": "codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone."
     },
     {
       "route": "messages_via_qoder",
@@ -772,7 +772,7 @@
       ],
       "legacy_reason": "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil so WriteQoderResponsesStreamResponse runs finish() and emits response.completed (while omitting content_part wrappers, setting name on arguments deltas, and omitting usage detail objects) instead of response.failed.",
       "stage6_status": "fixed",
-      "resolution": "upstream/qoder.ReadConvertedStreaming detects missing Qoder [DONE], closes open items via convert.Stream.Close(io.ErrUnexpectedEOF), and emits a sequenced response.failed terminal SSE frame via WriteRawTerminalSSE."
+      "resolution": "upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, closes open Responses items, and emits ir.EventError so ReadConvertedStreaming writes a sequenced response.failed terminal SSE frame via deliverStartedAbortFrames (WriteRawTerminalSSE)."
     },
     {
       "route": "responses_via_qoder",
@@ -931,7 +931,7 @@
       ],
       "legacy_reason": "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits content_part wrappers, sets name on arguments deltas, and omits usage details, while MergeQoderUsageEvent zeroes InputTokens and CacheReadInputTokens on trailing sparse message_delta frames.",
       "stage6_status": "fixed",
-      "resolution": "codec/qoderchat.StreamDecoder and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve input and cached tokens across sparse message_delta frames while codec/responses emits spec-compliant streaming and buffered Responses payloads."
+      "resolution": "codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve input and cached tokens across sparse message_delta frames while codec/responses emits spec-compliant streaming and buffered Responses payloads."
     },
     {
       "route": "responses_via_qoder",
@@ -1085,7 +1085,7 @@
       ],
       "legacy_reason": "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil and WriteQoderOpenAIStreamResponse calls finish(), appending finish_reason=\"tool_calls\" and [DONE] over truncated tool-call JSON instead of a Chat SSE error frame.",
       "stage6_status": "fixed",
-      "resolution": "upstream/qoder.ReadConvertedStreaming treats missing Qoder [DONE] / message_stop as io.ErrUnexpectedEOF, closing convert.Stream with cause and emitting a terminal Chat SSE error frame via WriteRawTerminalSSE."
+      "resolution": "upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, marks the unfinished tool call Incomplete, and emits ir.EventError so ReadConvertedStreaming writes a terminal Chat SSE error frame via deliverStartedAbortFrames (WriteRawTerminalSSE)."
     },
     {
       "route": "chat_via_qoder",
@@ -1113,7 +1113,7 @@
       ],
       "legacy_reason": "Legacy upstream/qoder.QoderUsageFromEvents (MergeQoderUsageEvent) overwrites previously observed InputTokens and CacheReadInputTokens with zero when a trailing sparse message_delta frame reports output_tokens alone.",
       "stage6_status": "fixed",
-      "resolution": "codec/qoderchat.StreamDecoder (mergeEnvelopeUsage) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone."
+      "resolution": "codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone."
     },
     {
       "route": "chat_via_qoder",
