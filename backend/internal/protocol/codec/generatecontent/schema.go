@@ -18,14 +18,15 @@ import (
 // parameters reject Draft-07/2020-12 keywords such as $schema, $ref, $defs, and
 // additionalProperties, while Antigravity enforces a strict seven-key whitelist.
 //
-// CleanGeminiSchema ports NativeCleanToolSchema onto json/v2 lossless numbers:
-// stripping unsupported keywords while keeping user-defined property names inside
-// properties maps intact, converting type strings to uppercase, selecting the
-// first non-null branch of type arrays, normalizing scalar enum entries to JSON
-// strings, and folding integer exclusiveMinimum bounds into inclusive minimum.
-// CleanAntigravitySchema ports CleanJSONSchema with bounded $ref expansion,
-// allOf merging, ranked anyOf/oneOf and tuple-items branch selection, constraint
-// description hints, empty-object reason injection, and [undefined] pruning.
+// CleanGeminiSchema rewrites standard Gemini schemas while preserving json/v2
+// lossless numbers: stripping unsupported keywords while keeping user-defined
+// property names inside properties maps intact, converting type strings to
+// uppercase, selecting the first non-null branch of type arrays, normalizing
+// scalar enum entries to JSON strings, and folding integer exclusiveMinimum
+// bounds into inclusive minimum. CleanAntigravitySchema rewrites Antigravity
+// schemas with bounded $ref expansion, allOf merging, ranked anyOf/oneOf and
+// tuple-items branch selection, constraint description hints, empty-object
+// reason injection, and [undefined] pruning.
 
 const (
 	// maxSchemaRefDepth bounds recursive $ref definition expansion so cyclic

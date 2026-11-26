@@ -16,11 +16,11 @@ import (
 
 // inspect.go recognizes upstream protocol endpoints from HTTP request paths,
 // decodes registered text protocols into ir.Request values via convert, and
-// retains wire-level turn inspection for protocols whose codecs have not yet
-// landed. Scripted upstreams match testkit.Turn predicates by historical
-// assistant message count, tool result count, model prefix, and declared tools
-// without relying on global request counters that client background requests
-// would desynchronize.
+// retains fallback wire-level turn inspection when InspectRequest is called
+// directly or an unregistered protocol ID is queried. Scripted upstreams match
+// testkit.Turn predicates by historical assistant message count, tool result
+// count, model prefix, and declared tools without relying on global request
+// counters that client background requests would desynchronize.
 //
 // DecodeAndSummarizeRequest delegates to convert.DecodeRequest whenever a
 // client codec is registered so Turn.Expect checks inspect normalized IR trees,
@@ -58,7 +58,7 @@ type RequestSummary struct {
 }
 
 // messagesInspectWire captures the top-level Anthropic Messages fields needed
-// for Stage 0 lightweight turn inspection.
+// for lightweight wire-level turn inspection.
 type messagesInspectWire struct {
 	Model    string                   `json:"model"`    // requested Claude or compatible model
 	Stream   bool                     `json:"stream"`   // whether SSE streaming was requested
@@ -78,7 +78,7 @@ type messagesInspectBlock struct {
 }
 
 // responsesInspectWire captures the top-level OpenAI Responses fields needed
-// for Stage 0 lightweight turn inspection.
+// for lightweight wire-level turn inspection.
 type responsesInspectWire struct {
 	Model  string           `json:"model"`  // requested Responses model identifier
 	Stream bool             `json:"stream"` // whether SSE streaming was requested
@@ -95,7 +95,7 @@ type responsesInspectItem struct {
 }
 
 // chatInspectWire captures the top-level OpenAI Chat Completions fields needed
-// for Stage 0 lightweight turn inspection.
+// for lightweight wire-level turn inspection.
 type chatInspectWire struct {
 	Model     string               `json:"model"`     // requested Chat model identifier
 	Stream    bool                 `json:"stream"`    // whether SSE streaming was requested
@@ -110,7 +110,7 @@ type chatInspectMessage struct {
 }
 
 // geminiInspectWire captures the top-level Google Gemini GenerateContent fields
-// needed for Stage 0 lightweight turn inspection.
+// needed for lightweight wire-level turn inspection.
 type geminiInspectWire struct {
 	Model    string                 `json:"model"`    // optional body model override when present
 	Tools    []jsontext.Value       `json:"tools"`    // Gemini Tool objects containing declarations

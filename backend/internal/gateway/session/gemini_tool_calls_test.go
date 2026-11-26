@@ -500,9 +500,10 @@ func TestGeminiCallMemoryTTLExpirationAndEvictionLimits(t *testing.T) {
 	})
 }
 
-// TestGeminiCallMemoryConcurrentReadWrite stresses concurrent Remember, Recall,
-// and legacy Remember/Lookup operations across overlapping and distinct scopes.
-// Running with -race verifies mutex synchronization and exact byte accounting.
+// TestGeminiCallMemoryConcurrentReadWrite stresses concurrent CallMemory
+// Remember/Recall and direct Remember/Lookup operations across overlapping
+// and distinct scopes. Running with -race verifies mutex synchronization and
+// exact byte accounting.
 func TestGeminiCallMemoryConcurrentReadWrite(t *testing.T) {
 	var calls GeminiToolCalls
 	const workers = 12

@@ -594,7 +594,7 @@ func isInlineBase64ImageComplete(m *ir.Media) bool {
 }
 
 // formatInlineImageMarkdown formats m as a Markdown image with an inline base64
-// data URL matching legacy Antigravity response rendering.
+// data URL for non-Gemini client protocols.
 func formatInlineImageMarkdown(m ir.Media) string {
 	return fmt.Sprintf("![image](data:%s;base64,%s)", m.MIME, m.Data)
 }

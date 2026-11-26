@@ -22,8 +22,9 @@ import (
 // CleanAntigravitySchema (seven-key whitelist with constraint hints and empty-object
 // reason injection) from Dialect.SchemaDialect while keeping same-protocol
 // JSON Schema round trips lossless under parametersJsonSchema and responseJsonSchema.
-// Generation settings apply ResolveGeminiThinking, EnsureMaxTokensGreaterThanBudget
-// headroom padding, and per-parameter sampling or stop-sequence omission rules.
+// Generation settings resolve thinking budgets or levels from Dialect.Reasoning,
+// pad maxOutputTokens above positive thinking budgets, and apply per-parameter
+// sampling or stop-sequence omission rules.
 
 const (
 	// defaultBudgetHeadroomTokens provides the default output token margin added
@@ -330,7 +331,7 @@ func encodeRequestTools(
 }
 
 // isLegacyPromotedWebSearchName reports whether name matches one of the three
-// legacy Claude search function names promoted by BuildInternalGeminiTools.
+// Claude search function names that encodeRequestTools promotes into googleSearch.
 func isLegacyPromotedWebSearchName(name string) bool {
 	switch strings.TrimSpace(name) {
 	case "web_search", "google_search", "web_search_20250305":
@@ -1148,9 +1149,9 @@ func selectCompatibleGeminiEffort(effort string, allowed []string) (string, erro
 }
 
 // defaultGeminiEffortBudget maps canonical effort labels onto fixed Gemini
-// thinkingBudget token allowances matching defaultThinkingBudget. Unrecognized
-// or default effort labels fall back to 10240 tokens so positive budget conversion
-// stays consistent with legacy Gemini thinking resolution.
+// thinkingBudget token allowances. Unrecognized or empty effort labels default
+// to 10240 tokens when resolving a positive token budget for budget-controlled
+// models.
 func defaultGeminiEffortBudget(effort string) int64 {
 	switch effort {
 	case "low":

@@ -45,7 +45,7 @@ type GeminiToolScope struct {
 }
 
 // GeminiToolCalls stores process-local, destination-scoped tool-call replay
-// bindings for legacy Gemini adapters and IR conversion CallMemory sessions.
+// bindings for Gemini and Antigravity multi-turn CallMemory sessions.
 type GeminiToolCalls struct {
 	// mu serializes access to entries, order, bytes, and now together so
 	// expiration, FIFO eviction, and late-signature replacement keep index
@@ -140,14 +140,14 @@ func (m *geminiCallMemory) Recall(clientCallID string) (convert.CallBinding, boo
 }
 
 // Remember stores the original Gemini call ID and thought signature under
-// (scope, clientID) before a tool call can be replayed on legacy conversion
-// routes. Nil receivers, invalid scopes, empty clientID values, and entries
-// exceeding the 32 MiB string budget leave the store unchanged.
+// (scope, clientID) for direct string-keyed callers. Nil receivers, invalid
+// scopes, empty clientID values, and entries exceeding the 32 MiB string
+// budget leave the store unchanged.
 //
 // Recording evicts expired or oldest FIFO entries while holding s.mu so
 // concurrent lookups never observe an entry after it leaves the index. Empty
 // upstreamID and signature strings still record an observed unsigned call so
-// legacy converters reserve compatibility signatures for unknown calls.
+// Recall and Lookup distinguish known unsigned calls from cache misses.
 func (s *GeminiToolCalls) Remember(scope GeminiToolScope, clientID, upstreamID, signature string) {
 	if s == nil {
 		return

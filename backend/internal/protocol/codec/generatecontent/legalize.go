@@ -1043,9 +1043,8 @@ func serializeToolResultRun(
 // functionResponse.response and extracts nested media parts for sibling
 // user-turn relocation with LossMediaRelocated. Non-error single-part JSON
 // objects pass through directly unless they match reserved wrapper keys,
-// whereas plain text wraps inside {"content":...} on standard Gemini (matching
-// NativeConvertClaudeMessagesToGeminiContents) or {"result":...} under
-// SchemaAntigravity, and errors wrap inside {"error":...}.
+// whereas plain text wraps inside {"content":...} under standard Gemini or
+// {"result":...} under SchemaAntigravity, and errors wrap inside {"error":...}.
 func buildFunctionResponsePayload(
 	res ir.ToolResult,
 	dialect ir.Dialect,

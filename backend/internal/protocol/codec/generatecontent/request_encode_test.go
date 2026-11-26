@@ -162,11 +162,11 @@ func TestEncodeRequestLevelOnlyModelAndUnsupportedThinkingErrors(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts checks
-// ResolveGeminiThinking parity on metadata-only ReasoningConfig values and
-// unlisted upstream models with ControlsKnown=false. Configs carrying only
-// IncludeEncrypted or Summary must omit thinkingConfig without error, while
-// enabled upstream thinking emits includeThoughts=true without unrequested budgets.
+// TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts supplies
+// metadata-only ReasoningConfig values and unlisted upstream models with
+// ControlsKnown=false. Configs carrying only IncludeEncrypted or Summary must
+// omit thinkingConfig without error, while enabled upstream thinking emits
+// includeThoughts=true without unrequested budgets.
 func TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts(t *testing.T) {
 	msgs := []ir.Message{
 		{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "Plain prompt"}}},
@@ -239,11 +239,10 @@ func TestEncodeRequestThinkingMetadataGuardAndUpstreamIncludeThoughts(t *testing
 	require.NotContains(t, string(encUnlistedAdaptive), `"thinkingBudget"`)
 }
 
-// TestEncodeRequestResolveGeminiThinkingTableParity ports the legacy
-// TestResolveGeminiThinkingWireControls fixture matrix (gemini_thinking_test.go)
-// alongside dual-capability adaptive-effort and unlisted budget-plus-effort cases.
-// Every case must produce the exact serialized thinkingConfig JSON or error
-// produced by ResolveGeminiThinking.
+// TestEncodeRequestResolveGeminiThinkingTableParity exercises Gemini
+// thinkingConfig encoding across budget-only, level-only, dual-capability
+// adaptive-effort, and unlisted budget-plus-effort cases. Every case must
+// produce the expected serialized thinkingConfig JSON or unsupported-control error.
 func TestEncodeRequestResolveGeminiThinkingTableParity(t *testing.T) {
 	yes := true
 	output := 64000

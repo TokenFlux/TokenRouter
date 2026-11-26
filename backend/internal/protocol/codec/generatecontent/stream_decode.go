@@ -1057,10 +1057,10 @@ func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 	d.activeTool = nil
 }
 
-// computeGeminiTextDelta ports NativeComputeGeminiTextDelta to reconcile mixed
-// cumulative and incremental Gemini text or thought stream payloads without
-// quadratic string reallocations across multi-thousand-frame streams. It strips
-// a single trailing NUL byte from incoming and retains seen unchanged when empty.
+// computeGeminiTextDelta reconciles mixed cumulative and incremental Gemini
+// text or thought stream payloads without quadratic string reallocations across
+// multi-thousand-frame streams. It strips a single trailing NUL byte from
+// incoming and retains seen unchanged when incoming becomes empty.
 //
 // When incoming extends seen as a cumulative prefix, computeGeminiTextDelta
 // returns only the newly added suffix and overwrites seen in place; when

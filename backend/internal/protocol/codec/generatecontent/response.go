@@ -53,10 +53,10 @@ func (g *groundingState) observe(gm *wireGroundingMetadata) {
 	}
 }
 
-// format builds the legacy Markdown grounding footer text matching
-// buildGroundingText and extracts structured url_citation Annotations from
-// captured web chunks. When neither queries nor web chunks were observed,
-// format returns ("", nil) so ungrounded replies receive no trailing text.
+// format builds the Markdown grounding footer text for search queries and web
+// sources, and extracts structured url_citation Annotations from captured web
+// chunks. When neither queries nor web chunks were observed, format returns
+// ("", nil) so ungrounded replies receive no trailing text.
 func (g *groundingState) format() (string, []ir.Annotation) {
 	if len(g.queries) == 0 && len(g.chunks) == 0 {
 		return "", nil

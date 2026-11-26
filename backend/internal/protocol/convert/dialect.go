@@ -384,7 +384,7 @@ func applyMessagesToChatReasoningDefaults(req *ir.Request, dialect Dialect) {
 		effort = "medium"
 	} else if effort == "max" && dialect.Reasoning.ControlsKnown && !containsEffortFold(dialect.Reasoning.Efforts, "max") {
 		// Downgrade max effort to xhigh when catalog controls are known and omit max,
-		// preserving max when ControlsKnown is false to match legacy SupportsMaxEffort.
+		// while preserving max for unlisted models whose ControlsKnown is false.
 		effort = "xhigh"
 	}
 	req.Reasoning.Effort = effort
@@ -472,7 +472,7 @@ func applyMessagesToResponsesReasoningDefaults(req *ir.Request, dialect Dialect)
 			effort = "medium"
 		} else if effort == "max" && dialect.Reasoning.ControlsKnown && !containsEffortFold(dialect.Reasoning.Efforts, "max") {
 			// Downgrade max effort to xhigh when catalog controls are known and omit max,
-			// preserving max when ControlsKnown is false to match legacy SupportsMaxEffort.
+			// while preserving max for unlisted models whose ControlsKnown is false.
 			effort = "xhigh"
 		}
 		req.Reasoning.Effort = effort

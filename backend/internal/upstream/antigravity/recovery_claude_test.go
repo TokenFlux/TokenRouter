@@ -87,7 +87,7 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 	require.Contains(t, string(initialGemini), `9007199254740993`)
 
 	// Verify Exchange.ReencodeUpstream preserves >53-bit integer literals verbatim
-	// prior to legacy CleanGeminiRequest and WrapV1InternalRequest post-processing.
+	// prior to CleanGeminiRequest and WrapV1InternalRequest post-processing.
 	stage1Reencoded, stage1Changed, stage1Err := ex.ReencodeUpstream(stripIRThinkingForClaudeRecovery)
 	require.NoError(t, stage1Err)
 	require.True(t, stage1Changed)

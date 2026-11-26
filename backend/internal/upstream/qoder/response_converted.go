@@ -724,7 +724,7 @@ func (o *qoderRawFrameObserver) observe(frame sse.Frame) error {
 // mergeUsageJSON merges one non-null Qoder usage JSON object into o.usage while
 // splitting cached_tokens out of inclusive prompt_tokens and keeping CacheWrite
 // at zero. Malformed usage objects still mark sawUsage true while leaving prior
-// token counters intact, matching legacy QoderSSEUsage tolerance.
+// token counters intact, matching QoderSSEUsage tolerance.
 //
 // Sparse trailing message_delta updates that report completion output tokens
 // alone retain earlier input and cache_read counts, while summary frames that
@@ -737,7 +737,7 @@ func (o *qoderRawFrameObserver) mergeUsageJSON(raw []byte) {
 
 	var u wireConvertedUsage
 	// Retain previously merged token counts while keeping sawUsage true when a
-	// non-null usage token fails object decoding, matching legacy QoderSSEUsage behavior.
+	// non-null usage token fails object decoding, matching QoderSSEUsage.UnmarshalJSON.
 	if unmarshalConvertedPermissive(raw, &u) != nil {
 		return
 	}

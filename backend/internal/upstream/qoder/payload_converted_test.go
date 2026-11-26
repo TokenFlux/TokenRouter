@@ -21,7 +21,7 @@ import (
 // billing-header cch fingerprint normalization, Cursor input-shaped Chat
 // routing, and local RequestError capability gating before upstream dispatch.
 // Standalone Executor probes also protect default billing-header normalization
-// and description-less tool fingerprint parity with legacy Qoder parsers.
+// and description-less tool fingerprint stability when Dialect is omitted.
 
 // qoderCaptureClientFunc adapts a function into a StreamClient for converted
 // request and response unit tests.

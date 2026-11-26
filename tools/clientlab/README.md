@@ -19,7 +19,7 @@ cd tools/clientlab && npm ci
 TOKENROUTER_CLIENTLAB=1 go -C backend test ./internal/app -run '^TestClientLab' -count=1 -timeout 30m -v
 ```
 
-Ordinary `go test ./...` runs skip subprocess execution when `TOKENROUTER_CLIENTLAB` is unset, while still running template, output-parser, baseline, and safety-gate unit tests.
+Ordinary `go test ./...` runs skip subprocess execution when `TOKENROUTER_CLIENTLAB` is unset, while still running template, output-parser, route-matrix, and safety-gate unit tests.
 
 ## Record client corpus
 
