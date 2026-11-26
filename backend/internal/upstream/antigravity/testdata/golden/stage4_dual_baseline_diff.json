@@ -96,8 +96,8 @@
       "native_gemini_behavior": "Drops all historical thinking blocks while retaining request thinkingConfig, writes skip_thought_signature_validator on every unsigned parallel functionCall on gemini-*, and converts OpenAI Chat reasoning_content into <thinking> text tags.",
       "new_ir_behavior": "Unpacks matching-scheme trc1 carriers (dropping bare/foreign tokens), downgrades unsigned thinking to text + clears thinkingConfig on claude-*, omits unsigned thinking on gemini-* without <thinking> tags, and writes skip_thought_signature_validator only on step-first or unknown-unsigned gemini-* calls while keeping CallMemory known-unsigned siblings clean.",
       "acceptance_rule": "Never leaks trc1 envelopes or <thinking> tags; unpacks matching antigravity_claude or gemini carriers, downgrades unsigned claude-* thinking to text while clearing thinkingConfig, and restricts skip_thought_signature_validator to step-first or unknown-unsigned gemini-* calls.",
-      "hits_vs_transform": 162,
-      "hits_vs_native_gemini": 179,
+      "hits_vs_transform": 160,
+      "hits_vs_native_gemini": 177,
       "fixtures_affected": 46
     },
     {
@@ -141,9 +141,9 @@
       "native_gemini_behavior": "Forwards client stop_sequences (losing Chat stop across intermediate bridges), inherits maxOutputTokens=8192 from OpenAI->Anthropic defaults when unset, does not raise explicit maxOutputTokens above thinkingBudget+1000 in applyGeminiModelParameters, and drops structured output.",
       "new_ir_behavior": "Forwards client stop/stop_sequences only when supplied (unless OmitStopSequences), omits maxOutputTokens when unset, raises explicit positive maxOutputTokens to thinkingBudget+1000 capped by OutputLimit without intermediate +4096 inflation, emits includeThoughts=false with thinkingBudget=0 on explicit disabled toggle models, and preserves responseMimeType/responseSchema/responseJsonSchema.",
       "acceptance_rule": "Forwards only client-supplied stopSequences, omits maxOutputTokens when unset, applies direct +1000 thinking budget padding capped by OutputLimit, emits disabled thinkingConfig on toggle models, and preserves structured output schemas.",
-      "hits_vs_transform": 284,
-      "hits_vs_native_gemini": 58,
-      "fixtures_affected": 240
+      "hits_vs_transform": 286,
+      "hits_vs_native_gemini": 60,
+      "fixtures_affected": 242
     },
     {
       "id": "AG10_multimodal_refusal_and_turn_structure",
@@ -997,7 +997,7 @@
         },
         {
           "dimension_id": "AG6_thinking_history_and_thought_signatures",
-          "diff_item_count": 45,
+          "diff_item_count": 44,
           "fixture_count": 8,
           "sample_fixtures": [
             "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json",
@@ -1031,14 +1031,14 @@
         },
         {
           "dimension_id": "AG9_generation_config_defaults_and_controls",
-          "diff_item_count": 51,
-          "fixture_count": 42,
+          "diff_item_count": 52,
+          "fixture_count": 43,
           "sample_fixtures": [
             "corpus/clients/codex/0.171.0/lab_reasoning_tool/1.request.json",
             "corpus/clients/pi/1.6.0/lab_text_responses/1.request.json",
             "corpus/clients/pi/1.6.0/lab_tool_responses/1.request.json",
             "corpus/clients/pi/1.6.0/lab_tool_responses/2.request.json",
-            "probe/openai_responses/custom_identity_patch_prompt"
+            "probe/openai_responses/call_memory_json_and_empty_results"
           ],
           "sample_paths": [
             "$.request.generationConfig",
@@ -1141,7 +1141,7 @@
         },
         {
           "dimension_id": "AG6_thinking_history_and_thought_signatures",
-          "diff_item_count": 64,
+          "diff_item_count": 63,
           "fixture_count": 16,
           "sample_fixtures": [
             "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json",
@@ -1190,14 +1190,14 @@
         },
         {
           "dimension_id": "AG9_generation_config_defaults_and_controls",
-          "diff_item_count": 9,
-          "fixture_count": 8,
+          "diff_item_count": 10,
+          "fixture_count": 9,
           "sample_fixtures": [
             "corpus/clients/codex/0.171.0/lab_reasoning_tool/1.request.json",
+            "probe/openai_responses/call_memory_json_and_empty_results",
             "probe/openai_responses/custom_identity_patch_prompt",
             "probe/openai_responses/mcp_opencode_metadata_schema",
-            "probe/openai_responses/opus_4_6_adaptive_budget",
-            "probe/openai_responses/premarked_identity_and_tool_choice_any"
+            "probe/openai_responses/opus_4_6_adaptive_budget"
           ],
           "sample_paths": [
             "$.request.generationConfig",
@@ -1646,7 +1646,7 @@
         },
         {
           "dimension_id": "AG6_thinking_history_and_thought_signatures",
-          "diff_item_count": 5,
+          "diff_item_count": 4,
           "fixture_count": 2,
           "sample_fixtures": [
             "probe/openai_chat_completions/call_memory_json_and_empty_results",
@@ -1655,7 +1655,6 @@
           "sample_paths": [
             "$.request.contents[1].parts[0].text",
             "$.request.contents[1].parts[1].thoughtSignature",
-            "$.request.generationConfig",
             "$.request.generationConfig.thinkingConfig"
           ]
         },
@@ -1672,14 +1671,14 @@
         },
         {
           "dimension_id": "AG9_generation_config_defaults_and_controls",
-          "diff_item_count": 42,
-          "fixture_count": 33,
+          "diff_item_count": 43,
+          "fixture_count": 34,
           "sample_fixtures": [
             "corpus/clients/pi/1.6.0/lab_text_chat/1.request.json",
             "corpus/clients/pi/1.6.0/lab_tool_chat/1.request.json",
             "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
-            "probe/openai_chat_completions/cursor_input_without_messages",
-            "probe/openai_chat_completions/custom_identity_patch_prompt"
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
+            "probe/openai_chat_completions/cursor_input_without_messages"
           ],
           "sample_paths": [
             "$.request.generationConfig",
@@ -1779,7 +1778,7 @@
         },
         {
           "dimension_id": "AG6_thinking_history_and_thought_signatures",
-          "diff_item_count": 13,
+          "diff_item_count": 12,
           "fixture_count": 7,
           "sample_fixtures": [
             "corpus/clients/pi/1.6.0/lab_tool_chat/2.request.json",
@@ -1826,14 +1825,14 @@
         },
         {
           "dimension_id": "AG9_generation_config_defaults_and_controls",
-          "diff_item_count": 11,
-          "fixture_count": 9,
+          "diff_item_count": 12,
+          "fixture_count": 10,
           "sample_fixtures": [
+            "probe/openai_chat_completions/call_memory_json_and_empty_results",
             "probe/openai_chat_completions/cursor_input_without_messages",
             "probe/openai_chat_completions/custom_identity_patch_prompt",
             "probe/openai_chat_completions/mcp_opencode_metadata_schema",
-            "probe/openai_chat_completions/opus_4_6_adaptive_budget",
-            "probe/openai_chat_completions/premarked_identity_and_tool_choice_any"
+            "probe/openai_chat_completions/opus_4_6_adaptive_budget"
           ],
           "sample_paths": [
             "$.request.generationConfig",

@@ -447,8 +447,7 @@ func reconcileNativePreparedCountingDiff(t *testing.T, f testkit.Fixture, legByt
 		return true
 	})
 
-	switch f.Scenario {
-	case "reasoning_carrier_native", "reasoning_carrier_roundtrip", "reasoning_encrypted_only", "reasoning_token_foreign":
+	if bytes.Contains(f.Data, []byte("trc1:")) {
 		// D10: PrepareNativeReplay unpacks matching ProviderID=101 trc1:openai:
 		// carriers or strips cross-account and foreign trc1: items inside $.input,
 		// while {model, instructions, tool_choice} remain identical.
@@ -464,8 +463,7 @@ func reconcileNativePreparedCountingDiff(t *testing.T, f testkit.Fixture, legByt
 		} else {
 			require.NotContains(t, string(irBytes), `"encrypted_content"`)
 		}
-
-	default:
+	} else {
 		// Every non-carrier native Responses wire and client corpus fixture must
 		// match legacy {model, instructions, input, tool_choice} with zero JSONDiff.
 		legFour := projectSelectedCountingMembersForTest(t, legBytes, "model", "instructions", "input", "tool_choice")

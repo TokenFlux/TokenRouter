@@ -1,11 +1,11 @@
 {
   "version": 1,
   "summary": {
-    "total": 1208,
+    "total": 1205,
     "by_category": {
       "D1": 1,
       "D10": 8,
-      "D11": 24,
+      "D11": 22,
       "D12": 74,
       "D13": 6,
       "D14": 249,
@@ -14,7 +14,7 @@
       "D4": 1,
       "D5": 8,
       "D6": 80,
-      "D7": 14,
+      "D7": 13,
       "D8": 20,
       "D9": 3
     }
@@ -3108,16 +3108,6 @@
     },
     {
       "scope": "stage1_text",
-      "category": "D11",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_reasoning_tool/1.request.json",
-      "summary": "Maps Responses reasoning.effort=medium onto Messages output_config.effort without fabricating a 4096-token thinking.budget_tokens floor when no token budget was requested."
-    },
-    {
-      "scope": "stage1_text",
       "category": "D2",
       "route": "responses_to_messages",
       "client": "openai_responses",
@@ -3136,16 +3126,6 @@
       "fixture": "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json",
       "summary": "New request satisfies strict anthropic_messages validation whereas legacy output violated [MSG-THINKING].",
       "reference": "MSG-THINKING"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D11",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json",
-      "summary": "Maps Responses reasoning.effort=medium onto Messages output_config.effort without fabricating a 4096-token thinking.budget_tokens floor when no token budget was requested."
     },
     {
       "scope": "stage1_text",
@@ -3305,16 +3285,6 @@
       "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
       "summary": "New request satisfies strict anthropic_messages validation whereas legacy output violated [MSG-MAX-TOKENS].",
       "reference": "MSG-MAX-TOKENS"
-    },
-    {
-      "scope": "stage1_text",
-      "category": "D7",
-      "route": "responses_to_messages",
-      "client": "openai_responses",
-      "upstream": "anthropic_messages",
-      "direction": "request",
-      "fixture": "wire/openai_responses/request/reasoning_token_foreign.json",
-      "summary": "Drops foreign trc1:openai carrier targeting Anthropic Messages with replay_token_dropped."
     },
     {
       "scope": "stage1_text",
@@ -6012,7 +5982,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "probe/openai_chat_completions/call_memory_json_and_empty_results",
-      "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG1_function_response_shape, AG2_function_call_and_response_id, AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG6_thinking_history_and_thought_signatures]."
+      "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG1_function_response_shape, AG2_function_call_and_response_id, AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG6_thinking_history_and_thought_signatures, AG9_generation_config_defaults_and_controls]."
     },
     {
       "scope": "stage4_antigravity",
@@ -8472,7 +8442,7 @@
       "upstream": "gemini_generate_content",
       "direction": "request",
       "fixture": "probe/openai_responses/call_memory_json_and_empty_results",
-      "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG1_function_response_shape, AG2_function_call_and_response_id, AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG6_thinking_history_and_thought_signatures]."
+      "summary": "Adopts Antigravity Option A single-hop v1internal conversion across [AG1_function_response_shape, AG2_function_call_and_response_id, AG3_tool_config_mode_and_choice, AG4_system_instruction_and_mcp_xml, AG5_session_id_and_envelope_request_type, AG6_thinking_history_and_thought_signatures, AG9_generation_config_defaults_and_controls]."
     },
     {
       "scope": "stage4_antigravity",

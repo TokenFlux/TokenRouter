@@ -337,3 +337,231 @@ func TestQoderToolStrictDefaultByClientProtocol(t *testing.T) {
 		})
 	}
 }
+
+// TestCrossProtocolMessagesThinkingActivationAndLawQ2 converts OpenAI Responses
+// and Chat Completions requests into Anthropic Messages across unknown-control,
+// dual budget-and-effort, effort-only adaptive, stripped, and
+// thinking-unsupported dialects alongside same-protocol Messages replay.
+// Medium-and-above cross-protocol efforts must activate extended thinking and
+// pass strict validation and Law Q4, while low efforts and single-protocol
+// Messages Law Q2 omit unrequested thinking fields.
+func TestCrossProtocolMessagesThinkingActivationAndLawQ2(t *testing.T) {
+	yes := true
+	no := false
+
+	clientSources := []struct {
+		name     string
+		proto    protocol.ProtocolID
+		makeBody func(effort string) []byte
+	}{
+		{
+			name:  "responses",
+			proto: protocol.ProtocolOpenAIResponses,
+			makeBody: func(effort string) []byte {
+				return []byte(`{"model":"gpt-5","reasoning":{"effort":"` + effort + `"},"input":"ping"}`)
+			},
+		},
+		{
+			name:  "chat",
+			proto: protocol.ProtocolOpenAIChatCompletions,
+			makeBody: func(effort string) []byte {
+				return []byte(`{"model":"gpt-5","reasoning_effort":"` + effort + `","messages":[{"role":"user","content":"ping"}]}`)
+			},
+		},
+	}
+
+	dialects := []struct {
+		name             string
+		dialect          Dialect
+		effort           string
+		wantThinkingJSON string
+		wantEffortJSON   string
+	}{
+		{
+			name:             "unknown controls low omits thinking",
+			dialect:          Dialect{Name: "anthropic"},
+			effort:           "low",
+			wantThinkingJSON: "",
+			wantEffortJSON:   `"effort":"low"`,
+		},
+		{
+			name:             "unknown controls minimal maps to low without thinking",
+			dialect:          Dialect{Name: "anthropic"},
+			effort:           "minimal",
+			wantThinkingJSON: "",
+			wantEffortJSON:   `"effort":"low"`,
+		},
+		{
+			name:             "unknown controls medium enables 4096 budget",
+			dialect:          Dialect{Name: "anthropic"},
+			effort:           "medium",
+			wantThinkingJSON: `"thinking":{"type":"enabled","budget_tokens":4096}`,
+			wantEffortJSON:   `"effort":"medium"`,
+		},
+		{
+			name:             "unknown controls high enables 10240 budget",
+			dialect:          Dialect{Name: "anthropic"},
+			effort:           "high",
+			wantThinkingJSON: `"thinking":{"type":"enabled","budget_tokens":10240}`,
+			wantEffortJSON:   `"effort":"high"`,
+		},
+		{
+			name:             "unknown controls max enables 32768 budget",
+			dialect:          Dialect{Name: "anthropic"},
+			effort:           "max",
+			wantThinkingJSON: `"thinking":{"type":"enabled","budget_tokens":32768}`,
+			wantEffortJSON:   `"effort":"max"`,
+		},
+		{
+			name: "claude-opus-4-6 dual budget and effort medium",
+			dialect: Dialect{
+				Name: "anthropic",
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     &yes,
+					Budget:        true,
+					BudgetMin:     1024,
+					Efforts:       []string{"low", "medium", "high", "max"},
+				},
+			},
+			effort:           "medium",
+			wantThinkingJSON: `"thinking":{"type":"enabled","budget_tokens":4096}`,
+			wantEffortJSON:   `"effort":"medium"`,
+		},
+		{
+			name: "claude-sonnet-4-6 dual budget and effort xhigh clamps effort to high",
+			dialect: Dialect{
+				Name: "anthropic",
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     &yes,
+					Budget:        true,
+					BudgetMin:     1024,
+					Efforts:       []string{"low", "medium", "high", "max"},
+				},
+			},
+			effort:           "xhigh",
+			wantThinkingJSON: `"thinking":{"type":"enabled","budget_tokens":32768}`,
+			wantEffortJSON:   `"effort":"high"`,
+		},
+		{
+			name: "claude-opus-4-7 effort-only adaptive high",
+			dialect: Dialect{
+				Name:            "anthropic",
+				DropTemperature: true,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     &yes,
+					Efforts:       []string{"low", "medium", "high", "xhigh", "max"},
+				},
+			},
+			effort:           "high",
+			wantThinkingJSON: `"thinking":{"type":"adaptive"}`,
+			wantEffortJSON:   `"effort":"high"`,
+		},
+		{
+			name: "claude-sonnet-5 effort-only adaptive medium",
+			dialect: Dialect{
+				Name:            "anthropic",
+				DropTemperature: true,
+				Reasoning: ReasoningCapabilities{
+					ControlsKnown: true,
+					Supported:     &yes,
+					Toggle:        true,
+					Efforts:       []string{"low", "medium", "high", "xhigh", "max"},
+				},
+			},
+			effort:           "medium",
+			wantThinkingJSON: `"thinking":{"type":"adaptive"}`,
+			wantEffortJSON:   `"effort":"medium"`,
+		},
+		{
+			name: "strip effort suppresses both thinking and output_config",
+			dialect: Dialect{
+				Name:        "anthropic",
+				StripEffort: true,
+			},
+			effort:           "high",
+			wantThinkingJSON: "",
+			wantEffortJSON:   "",
+		},
+	}
+
+	for _, src := range clientSources {
+		for _, dc := range dialects {
+			t.Run(src.name+"_"+dc.name, func(t *testing.T) {
+				body := src.makeBody(dc.effort)
+				ex, err := NewExchange(body, Options{
+					Route: Route{
+						Client:   src.proto,
+						Upstream: protocol.ProtocolAnthropicMessages,
+						Dialect:  dc.dialect,
+					},
+				})
+				require.NoError(t, err)
+				upBytes, err := ex.UpstreamRequest()
+				require.NoError(t, err)
+				require.Empty(t, testkit.ValidateMessagesRequest(upBytes, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+				if dc.wantThinkingJSON == "" {
+					require.NotContains(t, string(upBytes), `"thinking"`, string(upBytes))
+				} else {
+					require.Contains(t, string(upBytes), dc.wantThinkingJSON, string(upBytes))
+				}
+				if dc.wantEffortJSON == "" {
+					require.NotContains(t, string(upBytes), `"output_config"`, string(upBytes))
+				} else {
+					require.Contains(t, string(upBytes), dc.wantEffortJSON, string(upBytes))
+				}
+
+				srcIR, err := DecodeRequest(src.proto, body)
+				require.NoError(t, err)
+				dstIR, err := DecodeRequest(protocol.ProtocolAnthropicMessages, upBytes)
+				require.NoError(t, err)
+				diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex.Losses())
+				require.NoError(t, err)
+				require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+			})
+		}
+
+		// Targets declaring Supported=false reject active cross-protocol effort tiers cleanly.
+		t.Run(src.name+"_unsupported_thinking_rejected", func(t *testing.T) {
+			ex, err := NewExchange(src.makeBody("medium"), Options{
+				Route: Route{
+					Client:   src.proto,
+					Upstream: protocol.ProtocolAnthropicMessages,
+					Dialect: Dialect{
+						Name: "anthropic",
+						Reasoning: ReasoningCapabilities{
+							ControlsKnown: true,
+							Supported:     &no,
+						},
+					},
+				},
+			})
+			require.NoError(t, err)
+			_, err = ex.UpstreamRequest()
+			require.ErrorContains(t, err, "selected model does not support thinking")
+		})
+	}
+
+	// Same-protocol Messages -> Messages preserves absent thinking when output_config.effort=medium is present.
+	msgNative := []byte(`{"model":"claude-opus-4-6","max_tokens":2048,"output_config":{"effort":"medium"},"messages":[{"role":"user","content":"ping"}]}`)
+	exSame, err := NewExchange(msgNative, Options{
+		Route: Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolAnthropicMessages,
+		},
+	})
+	require.NoError(t, err)
+	upSame, err := exSame.UpstreamRequest()
+	require.NoError(t, err)
+	require.NotContains(t, string(upSame), `"thinking"`)
+	require.Contains(t, string(upSame), `"output_config":{"effort":"medium"}`)
+	require.Empty(t, exSame.Losses())
+	dec1, err := DecodeRequest(protocol.ProtocolAnthropicMessages, msgNative)
+	require.NoError(t, err)
+	dec2, err := DecodeRequest(protocol.ProtocolAnthropicMessages, upSame)
+	require.NoError(t, err)
+	require.Equal(t, dec1, dec2)
+}

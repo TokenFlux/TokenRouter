@@ -825,11 +825,6 @@ func matchRequestDiffs(
 				"Drops foreign trc1:xai carrier targeting OpenAI Responses and records replay_token_dropped.", "",
 				pathStartsWith("$.messages"), pathStartsWith("$.input"))
 		}
-		if spec.slug == "responses_to_messages" {
-			addLedger(testkit.DiffD7,
-				"Drops foreign trc1:openai carrier targeting Anthropic Messages with replay_token_dropped.", "",
-				pathStartsWith("$.messages"), pathStartsWith("$.messages", "$.thinking"))
-		}
 
 	case "reasoning_tool_replay":
 		if spec.slug == "messages_to_responses" {
@@ -1052,12 +1047,6 @@ func matchSingleHopRequestContractDiffs(
 			"Drops unsigned historical Chat reasoning_content under HistoryNone with reasoning_text_dropped instead of injecting <thinking>...</thinking> assistant text tags.",
 			pathStartsWith("$.messages[1].parts"),
 			pathStartsWith("$.input"))
-	}
-	if spec.slug == "responses_to_messages" && scenario == "lab_reasoning_tool" {
-		addLedger(testkit.DiffD11,
-			"Maps Responses reasoning.effort=medium onto Messages output_config.effort without fabricating a 4096-token thinking.budget_tokens floor when no token budget was requested.",
-			nil,
-			pathStartsWith("$.thinking"))
 	}
 
 	// D2: Single-hop historical refusal turn preservation.
@@ -1783,15 +1772,6 @@ func verifyRequestLedgerAcceptance(
 				"D11 HistoryNone conversion must not inject <thinking> tags on %s", entry.Fixture)
 			require.True(t, hasLossKind(ctx.newLosses, ir.LossReasoningTextDropped),
 				"D11 HistoryNone conversion must record reasoning_text_dropped on %s", entry.Fixture)
-
-		case ctx.spec.route.Client == protocol.ProtocolOpenAIResponses &&
-			ctx.spec.route.Upstream == protocol.ProtocolAnthropicMessages:
-			require.NotNil(t, srcIR.Reasoning, "D11 Responses-to-Messages entry requires source Reasoning on %s", entry.Fixture)
-			require.NotEmpty(t, srcIR.Reasoning.Effort, "D11 Responses-to-Messages entry requires effort on %s", entry.Fixture)
-			require.Nil(t, srcIR.Reasoning.BudgetTokens, "D11 Responses-to-Messages entry applies when source omits explicit BudgetTokens on %s", entry.Fixture)
-			require.NotNil(t, newIR.Reasoning, "D11 Responses-to-Messages output must preserve Reasoning effort on %s", entry.Fixture)
-			require.Equal(t, srcIR.Reasoning.Effort, newIR.Reasoning.Effort, "D11 Responses-to-Messages output must preserve effort on %s", entry.Fixture)
-			require.Nil(t, newIR.Reasoning.BudgetTokens, "D11 Responses-to-Messages output must not fabricate BudgetTokens when unrequested on %s", entry.Fixture)
 
 		default:
 			t.Fatalf("unexpected D11 route combination %s -> %s on %s", ctx.spec.route.Client, ctx.spec.route.Upstream, entry.Fixture)

@@ -25,7 +25,7 @@
     "ledger_version": 1,
     "ledger_valid": true,
     "embedded_matches_disk": true,
-    "total_entries": 1208,
+    "total_entries": 1205,
     "scope_count": 5,
     "unknown_scopes": 0,
     "unclassified_diffs": 0,
@@ -35,7 +35,7 @@
     "by_category": {
       "D1": 1,
       "D10": 8,
-      "D11": 24,
+      "D11": 22,
       "D12": 74,
       "D13": 6,
       "D14": 249,
@@ -44,13 +44,13 @@
       "D4": 1,
       "D5": 8,
       "D6": 80,
-      "D7": 14,
+      "D7": 13,
       "D8": 20,
       "D9": 3
     },
     "by_direction": {
       "native_replay": 8,
-      "request": 491,
+      "request": 488,
       "stream": 353,
       "stream_flags": 337,
       "tool_names": 19
@@ -58,23 +58,23 @@
     "scopes": [
       {
         "scope": "stage1_text",
-        "total": 391,
+        "total": 388,
         "by_category": {
           "D1": 1,
           "D10": 8,
-          "D11": 23,
+          "D11": 21,
           "D12": 31,
           "D2": 71,
           "D3": 207,
           "D5": 5,
           "D6": 28,
-          "D7": 11,
+          "D7": 10,
           "D8": 3,
           "D9": 3
         },
         "by_direction": {
           "native_replay": 8,
-          "request": 142,
+          "request": 139,
           "stream": 113,
           "stream_flags": 125,
           "tool_names": 3

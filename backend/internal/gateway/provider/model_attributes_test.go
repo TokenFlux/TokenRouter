@@ -2265,3 +2265,139 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 		require.Equal(t, "a1", gjson.GetBytes(upMismatchGem, "contents.1.parts.0.text").String())
 	})
 }
+
+// TestConversionDialect_CrossProtocolMessagesThinkingRealCatalogModels resolves
+// real embedded catalog entries and unlisted Claude names through OfflineView,
+// ConversionDialect, convert.NewExchange, and ApplyModelAttributeParameters for
+// OpenAI Responses and Chat Completions requests targeting Anthropic Messages.
+// Medium-and-above efforts must emit budget thinking on claude-haiku-4-5,
+// claude-opus-4-6, claude-sonnet-4-6, and unlisted models, and adaptive
+// thinking without budget_tokens on claude-opus-4-7 and claude-sonnet-5.
+func TestConversionDialect_CrossProtocolMessagesThinkingRealCatalogModels(t *testing.T) {
+	view := testkit.OfflineView()
+	anthProvider := &ExecutionProvider{
+		Record: providercore.Record{
+			ID:       301,
+			Platform: "anthropic",
+			Type:     "apikey",
+		},
+	}
+
+	sources := []struct {
+		name           string
+		proto          protocol.ProtocolID
+		clientProtoKey string
+		body           []byte
+	}{
+		{
+			name:           "responses",
+			proto:          protocol.ProtocolOpenAIResponses,
+			clientProtoKey: "openai_responses",
+			body:           []byte(`{"model":"gpt-5.4","temperature":0.7,"reasoning":{"effort":"medium","summary":"auto"},"input":"ping"}`),
+		},
+		{
+			name:           "chat",
+			proto:          protocol.ProtocolOpenAIChatCompletions,
+			clientProtoKey: "openai_chat_completions",
+			body:           []byte(`{"model":"gpt-5.4","temperature":0.7,"reasoning_effort":"medium","messages":[{"role":"user","content":"ping"}]}`),
+		},
+	}
+
+	models := []struct {
+		model         string
+		wantThinkType string
+		wantBudget    int64
+		wantHasBudget bool
+		wantEffort    string
+		wantKnown     bool
+	}{
+		{
+			model:         "claude-haiku-4-5",
+			wantThinkType: "enabled",
+			wantBudget:    4096,
+			wantHasBudget: true,
+			wantEffort:    "",
+			wantKnown:     true,
+		},
+		{
+			model:         "claude-opus-4-6",
+			wantThinkType: "enabled",
+			wantBudget:    4096,
+			wantHasBudget: true,
+			wantEffort:    "medium",
+			wantKnown:     true,
+		},
+		{
+			model:         "claude-sonnet-4-6",
+			wantThinkType: "enabled",
+			wantBudget:    4096,
+			wantHasBudget: true,
+			wantEffort:    "medium",
+			wantKnown:     true,
+		},
+		{
+			model:         "claude-opus-4-7",
+			wantThinkType: "adaptive",
+			wantHasBudget: false,
+			wantEffort:    "medium",
+			wantKnown:     true,
+		},
+		{
+			model:         "claude-sonnet-5",
+			wantThinkType: "adaptive",
+			wantHasBudget: false,
+			wantEffort:    "medium",
+			wantKnown:     true,
+		},
+		{
+			model:         "claude-custom-unlisted",
+			wantThinkType: "enabled",
+			wantBudget:    4096,
+			wantHasBudget: true,
+			wantEffort:    "medium",
+			wantKnown:     false,
+		},
+	}
+
+	for _, src := range sources {
+		for _, mc := range models {
+			t.Run(src.name+"_"+mc.model, func(t *testing.T) {
+				res := view.Resolve(modelrules.Target{
+					Platform:         "anthropic",
+					ProviderType:     "apikey",
+					Model:            mc.model,
+					ClientProtocol:   src.clientProtoKey,
+					UpstreamProtocol: "anthropic_messages",
+				}, modelcatalog.Attributes{}).ForRequest(ModelRequestState(src.body))
+				dialect := ConversionDialect(t.Context(), anthProvider, res, protocol.ProtocolAnthropicMessages)
+				require.Equal(t, mc.wantKnown, dialect.Reasoning.ControlsKnown)
+				require.True(t, dialect.DropTemperature, "active Claude thinking must drop temperature on %s", mc.model)
+
+				ex, err := convert.NewExchange(src.body, convert.Options{
+					Route: convert.Route{
+						Client:   src.proto,
+						Upstream: protocol.ProtocolAnthropicMessages,
+						Dialect:  dialect,
+					},
+				})
+				require.NoError(t, err)
+				upBytes, err := ex.UpstreamRequest()
+				require.NoError(t, err)
+				prepared, err := ApplyModelAttributeParameters(upBytes, res)
+				require.NoError(t, err)
+
+				require.Equal(t, mc.wantThinkType, gjson.GetBytes(prepared, "thinking.type").String(), string(prepared))
+				require.Equal(t, mc.wantHasBudget, gjson.GetBytes(prepared, "thinking.budget_tokens").Exists(), string(prepared))
+				if mc.wantHasBudget {
+					require.Equal(t, mc.wantBudget, gjson.GetBytes(prepared, "thinking.budget_tokens").Int(), string(prepared))
+				}
+				if mc.wantEffort == "" {
+					require.False(t, gjson.GetBytes(prepared, "output_config").Exists(), string(prepared))
+				} else {
+					require.Equal(t, mc.wantEffort, gjson.GetBytes(prepared, "output_config.effort").String(), string(prepared))
+				}
+				require.False(t, gjson.GetBytes(prepared, "temperature").Exists(), string(prepared))
+			})
+		}
+	}
+}

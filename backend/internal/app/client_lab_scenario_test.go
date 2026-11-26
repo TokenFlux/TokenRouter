@@ -786,6 +786,68 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		partialGroups := buildStage7LiveCanaryGroups(partialCfg)
 		require.True(t, partialGroups[0].pairs[0].canRunReasoningTool())
 		require.False(t, partialGroups[0].pairs[0].canRunSwitchProvider())
+
+		// Verify group1_codex_to_anthropic (claude-haiku-4-5) gateway upstream
+		// request bytes are byte-for-byte identical before and after cross-protocol
+		// Mode="enabled" activation because claude-haiku-4-5 already resolves as a
+		// budget-only model (Budget=true, len(Efforts)==0) in the embedded catalog.
+		haikuCfg := parseLiveCanaryConfigFromEnv(func(k string) string {
+			switch k {
+			case "TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_BASE_URL":
+				return "http://127.0.0.1:19911"
+			case "TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_API_KEY":
+				return "synthetic-anthropic-key"
+			case "TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_MODEL":
+				return "claude-haiku-4-5"
+			default:
+				return ""
+			}
+		})
+		group1Pair := buildStage7LiveCanaryGroups(haikuCfg)[0].pairs[0]
+		require.Equal(t, "codex_to_anthropic", group1Pair.slug)
+		require.Equal(t, "claude-haiku-4-5", group1Pair.turn1Provider.upstreamModel)
+
+		anthCarrier, carrErr := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAnthropic,
+			Data:   "EqQBCgIYAhIMc2lnX2hhaWt1XzAx",
+			Text:   "Need to inspect workspace status first.",
+		})
+		require.NoError(t, carrErr)
+
+		codexTurn1Body := []byte(`{"model":"gpt-5.4","stream":true,"reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"exec_command","description":"Run shell command","parameters":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Check status."}]}]}`)
+		codexTurn2Body := []byte(`{"model":"gpt-5.4","stream":true,"reasoning":{"effort":"medium","summary":"auto"},"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"exec_command","description":"Run shell command","parameters":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Check status."}]},{"id":"rs_haiku_1","type":"reasoning","summary":[{"type":"summary_text","text":"Need to inspect workspace status first."}],"encrypted_content":"` + anthCarrier + `"},{"id":"fc_haiku_1","type":"function_call","call_id":"call_haiku_1","name":"exec_command","arguments":"{\"cmd\":\"pwd\"}"},{"type":"function_call_output","call_id":"call_haiku_1","output":"/workspace"}]}`)
+
+		haikuSSE := buildUpstreamTextSSE(protocol.ProtocolAnthropicMessages, "claude-haiku-4-5", "haiku_guard", "status_ok")
+		haikuMock := mockupstream.NewWithConfig(mockupstream.Config{
+			Validation: testkit.RequestValidationOptions{StrictTopLevel: true},
+			Script: testkit.Script{
+				Name:    "group1_haiku_byte_invariance",
+				Default: testkit.Reply{Raw: haikuSSE},
+			},
+		})
+		haikuSrv := httptest.NewServer(haikuMock)
+		haikuLab := buildLiveCanaryProviderSpec(301, haikuSrv.URL, group1Pair.turn1Provider, group1Pair.turn1Endpoint.apiKey)
+		haikuRouter := newProtocolLabRouter(t, labOptions{
+			Providers:       []labProvider{haikuLab},
+			Pricing:         liveCanaryPricingMap(haikuLab),
+			UseIRConversion: true,
+		})
+		haikuGwSrv := httptest.NewServer(haikuRouter)
+		codexSpec := stage7ClientSpecForProtocol(protocol.ProtocolOpenAIResponses)
+		st1, _, rb1 := sendLabClientRequest(t, haikuGwSrv, codexSpec, codexTurn1Body)
+		st2, _, rb2 := sendLabClientRequest(t, haikuGwSrv, codexSpec, codexTurn2Body)
+		haikuGwSrv.Close()
+		haikuSrv.Close()
+		require.Equal(t, http.StatusOK, st1, string(rb1))
+		require.Equal(t, http.StatusOK, st2, string(rb2))
+		require.Empty(t, haikuMock.Violations())
+		recordedReqs := haikuMock.Requests()
+		require.Len(t, recordedReqs, 2)
+
+		wantTurn1GatewayBody := `{"model":"claude-haiku-4-5","max_tokens":8192,"messages":[{"role":"user","content":[{"type":"text","text":"Check status."}]}],"tools":[{"name":"exec_command","description":"Run shell command","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}`
+		wantTurn2GatewayBody := `{"model":"claude-haiku-4-5","max_tokens":8192,"messages":[{"role":"user","content":[{"type":"text","text":"Check status."}]},{"role":"assistant","content":[{"type":"thinking","thinking":"Need to inspect workspace status first.","signature":"EqQBCgIYAhIMc2lnX2hhaWt1XzAx"},{"type":"tool_use","id":"call_haiku_1","name":"exec_command","input":{"cmd":"pwd"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_haiku_1","content":"/workspace"}]}],"tools":[{"name":"exec_command","description":"Run shell command","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}],"thinking":{"type":"enabled","budget_tokens":4096},"stream":true}`
+		require.Equal(t, wantTurn1GatewayBody, string(recordedReqs[0].Body))
+		require.Equal(t, wantTurn2GatewayBody, string(recordedReqs[1].Body))
 	})
 
 	t.Run("scripted T6 route inventory covers every non-Antigravity non-Qoder route_table row", func(t *testing.T) {

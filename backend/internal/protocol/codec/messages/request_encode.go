@@ -349,11 +349,15 @@ func encodeMessagesSamplingAndStop(req *ir.Request, dialect ir.Dialect, out *wir
 
 // resolveMessagesThinkingAndEffort resolves rc against dialect.Reasoning into an
 // optional Messages thinking object and an optional output_config.effort string.
+// Nil configs return (nil, "", nil), and StripEffort clears incoming effort
+// labels before validation.
 //
 // Explicit "ultra" efforts always return an error, whereas "max" survives when
 // ControlsKnown is false. Disabled modes and effort="none" resolve to
-// thinking.type="disabled" when toggling is permitted, while budget-only models
-// lower effort labels into bounded thinking.budget_tokens values.
+// thinking.type="disabled" when toggling is permitted. Budget-capable or
+// unknown-control models emit bounded thinking.budget_tokens on enabled or
+// effort-lowered requests, while effort-only adaptive models emit
+// thinking.type="adaptive" alongside output_config.effort without inflating max_tokens.
 func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect) (*wireThinking, string, error) {
 	if rc == nil {
 		return nil, "", nil
@@ -390,8 +394,8 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 			if rc.Mode == "disabled" || (rc.BudgetTokens != nil && *rc.BudgetTokens == 0) {
 				return nil, "", errors.New("selected model does not support disabling thinking")
 			}
-			// Effort "none" from OpenAI clients omits thinking on non-toggle models
-			// rather than failing cross-protocol requests.
+			// OpenAI effort="none" omits the thinking object on non-toggle models so
+			// cross-protocol requests succeed without sending an unsupported disable toggle.
 			return nil, "", nil
 		}
 		return &wireThinking{Type: "disabled"}, outEffort, nil
@@ -410,7 +414,7 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 
 	var outThinking *wireThinking
 	useBudget := caps.ForceBudget ||
-		(caps.Budget && (rc.BudgetTokens != nil || len(caps.Efforts) == 0)) ||
+		(caps.Budget && (rc.Mode == "enabled" || rc.BudgetTokens != nil || len(caps.Efforts) == 0)) ||
 		(!caps.ControlsKnown && (rc.Mode == "enabled" || rc.BudgetTokens != nil))
 
 	switch {
@@ -427,14 +431,20 @@ func resolveMessagesThinkingAndEffort(rc *ir.ReasoningConfig, dialect ir.Dialect
 			Type:         "enabled",
 			BudgetTokens: &bounded,
 		}
+
+	case rc.Mode == "enabled":
+		// Effort-only adaptive models omit budget_tokens support in catalog controls,
+		// so activate extended thinking via type="adaptive" without inflating max_tokens.
+		outThinking = &wireThinking{Type: "adaptive"}
 	}
 
 	outEffort, err := resolveMessagesOutputEffort(effort, caps)
 	if err != nil {
 		return nil, "", err
 	}
-	if outEffort == "" && outThinking == nil && rc.BudgetTokens != nil && *rc.BudgetTokens > 0 && caps.ControlsKnown && len(caps.Efforts) > 0 {
-		// Level-only models map positive client budgets onto supported effort ranks.
+	if outEffort == "" && (outThinking == nil || outThinking.BudgetTokens == nil) && rc.BudgetTokens != nil && *rc.BudgetTokens > 0 && caps.ControlsKnown && len(caps.Efforts) > 0 {
+		// Effort-only models omit budget_tokens in catalog controls, so map positive
+		// client token budgets onto the closest supported effort rank.
 		mapped := budgetToEffortTier(*rc.BudgetTokens)
 		selected, err := selectSupportedClaudeEffort(mapped, caps.Efforts)
 		if err != nil {

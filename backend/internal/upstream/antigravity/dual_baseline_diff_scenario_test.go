@@ -2346,6 +2346,7 @@ func classifyGenerationConfigDiffItem(
 			return dimThinkingAndSignatures, true
 		}
 		if p == "$.request.generationConfig" &&
+			decodedGenerationConfigHasKey(wantDoc, "thinkingConfig") &&
 			decodedGenerationConfigHasOnlyKeys(wantDoc, "thinkingConfig", "maxOutputTokens", "stopSequences") {
 			return dimThinkingAndSignatures, true
 		}
@@ -2354,7 +2355,7 @@ func classifyGenerationConfigDiffItem(
 	switch {
 	case p == "$.request.generationConfig":
 		if item.Kind == testkit.DiffRemoved &&
-			jsonObjectHasOnlyKeys(item.Want, "maxOutputTokens", "stopSequences") {
+			decodedGenerationConfigHasOnlyKeys(wantDoc, "maxOutputTokens", "stopSequences") {
 			return dimGenerationConfig, true
 		}
 		if item.Kind == testkit.DiffAdded &&
@@ -2768,6 +2769,23 @@ func jsonObjectHasOnlyKeys(raw string, allowedKeys ...string) bool {
 		}
 	}
 	return true
+}
+
+// decodedGenerationConfigHasKey inspects the untruncated
+// request.generationConfig map in doc and reports whether key exists.
+// Nil documents, missing request containers, or non-object generationConfig
+// values return false without panicking.
+func decodedGenerationConfigHasKey(doc map[string]any, key string) bool {
+	reqMap, ok := doc["request"].(map[string]any)
+	if !ok {
+		return false
+	}
+	genCfg, ok := reqMap["generationConfig"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, exists := genCfg[key]
+	return exists
 }
 
 // decodedGenerationConfigHasOnlyKeys inspects the untruncated

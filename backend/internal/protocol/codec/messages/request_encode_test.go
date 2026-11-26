@@ -129,3 +129,133 @@ func TestEncodeRequestDialectReasoningSamplingAndTools(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
+
+// TestEncodeRequestThinkingModesAndSingleProtocolLawQ2 exercises enabled
+// thinking resolution across unknown-control models, dual budget-and-effort
+// models, and effort-only adaptive models alongside single-protocol Law Q2
+// round-trips. Enabled modes must emit bounded budget_tokens or adaptive
+// thinking without inflating max_tokens on effort-only models, while native
+// Messages output_config.effort without thinking remains unchanged.
+func TestEncodeRequestThinkingModesAndSingleProtocolLawQ2(t *testing.T) {
+	yes := true
+	base := &ir.Request{
+		Model:    "claude-opus-4-6",
+		Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "ping"}}}},
+	}
+
+	// 1. ControlsKnown == false with Mode="enabled" emits bounded budget_tokens + effort.
+	for _, tc := range []struct {
+		effort     string
+		wantBudget string
+		wantMax    string
+	}{
+		{effort: "medium", wantBudget: `"budget_tokens":4096`, wantMax: `"max_tokens":8192`},
+		{effort: "high", wantBudget: `"budget_tokens":10240`, wantMax: `"max_tokens":14336`},
+		{effort: "xhigh", wantBudget: `"budget_tokens":32768`, wantMax: `"max_tokens":36864`},
+		{effort: "max", wantBudget: `"budget_tokens":32768`, wantMax: `"max_tokens":36864`},
+	} {
+		req := base.Clone()
+		req.Reasoning = &ir.ReasoningConfig{Mode: "enabled", Effort: tc.effort}
+		encoded, losses, err := EncodeRequest(req, ir.Dialect{})
+		require.NoError(t, err, tc.effort)
+		require.Nil(t, losses, tc.effort)
+		require.Empty(t, testkit.ValidateMessagesRequest(encoded, testkit.RequestValidationOptions{StrictTopLevel: true}), tc.effort)
+		require.Contains(t, string(encoded), `"type":"enabled"`, tc.effort)
+		require.Contains(t, string(encoded), tc.wantBudget, tc.effort)
+		require.Contains(t, string(encoded), tc.wantMax, tc.effort)
+		require.Contains(t, string(encoded), `"effort":"`+tc.effort+`"`, tc.effort)
+	}
+
+	// 2. Dual Budget + Efforts (claude-opus-4-6 / claude-sonnet-4-6) emits both budget thinking and effort when Mode="enabled".
+	dualDialect := ir.Dialect{
+		Reasoning: ir.ReasoningCapabilities{
+			ControlsKnown: true,
+			Supported:     &yes,
+			Budget:        true,
+			BudgetMin:     1024,
+			Efforts:       []string{"low", "medium", "high", "max"},
+		},
+	}
+	dualEnabled := base.Clone()
+	dualEnabled.Reasoning = &ir.ReasoningConfig{Mode: "enabled", Effort: "xhigh"}
+	dualBytes, _, err := EncodeRequest(dualEnabled, dualDialect)
+	require.NoError(t, err)
+	require.Empty(t, testkit.ValidateMessagesRequest(dualBytes, testkit.RequestValidationOptions{StrictTopLevel: true}))
+	require.Contains(t, string(dualBytes), `"thinking":{"type":"enabled","budget_tokens":32768}`)
+	require.Contains(t, string(dualBytes), `"output_config":{"effort":"high"}`)
+
+	// Single-protocol Mode="" on dual Budget + Efforts keeps thinking absent.
+	dualEffortOnly := base.Clone()
+	dualEffortOnly.Reasoning = &ir.ReasoningConfig{Effort: "medium"}
+	dualEffortOnlyBytes, _, err := EncodeRequest(dualEffortOnly, dualDialect)
+	require.NoError(t, err)
+	require.NotContains(t, string(dualEffortOnlyBytes), `"thinking"`)
+	require.Contains(t, string(dualEffortOnlyBytes), `"output_config":{"effort":"medium"}`)
+
+	// 3. Effort-only adaptive models (claude-opus-4-7 / claude-sonnet-5) emit thinking={"type":"adaptive"} without budget_tokens or max_tokens inflation.
+	adaptiveDialect := ir.Dialect{
+		Reasoning: ir.ReasoningCapabilities{
+			ControlsKnown: true,
+			Supported:     &yes,
+			Toggle:        true,
+			Efforts:       []string{"low", "medium", "high", "xhigh", "max"},
+		},
+	}
+	cap4096 := int64(4096)
+	adaptiveReq := base.Clone()
+	adaptiveReq.Model = "claude-opus-4-7"
+	adaptiveReq.MaxOutputTokens = &cap4096
+	adaptiveReq.Reasoning = &ir.ReasoningConfig{Mode: "enabled", Effort: "high"}
+	adaptiveBytes, _, err := EncodeRequest(adaptiveReq, adaptiveDialect)
+	require.NoError(t, err)
+	require.Empty(t, testkit.ValidateMessagesRequest(adaptiveBytes, testkit.RequestValidationOptions{StrictTopLevel: true}))
+	require.Contains(t, string(adaptiveBytes), `"thinking":{"type":"adaptive"}`)
+	require.NotContains(t, string(adaptiveBytes), `"budget_tokens"`)
+	require.Contains(t, string(adaptiveBytes), `"max_tokens":4096`)
+	require.Contains(t, string(adaptiveBytes), `"output_config":{"effort":"high"}`)
+
+	// Explicit client token budget on an effort-only adaptive model maps onto effort alongside adaptive thinking.
+	budget4096 := int64(4096)
+	adaptiveFromBudget := base.Clone()
+	adaptiveFromBudget.Model = "claude-sonnet-5"
+	adaptiveFromBudget.Reasoning = &ir.ReasoningConfig{Mode: "enabled", BudgetTokens: &budget4096}
+	adaptiveFromBudgetBytes, _, err := EncodeRequest(adaptiveFromBudget, adaptiveDialect)
+	require.NoError(t, err)
+	require.Empty(t, testkit.ValidateMessagesRequest(adaptiveFromBudgetBytes, testkit.RequestValidationOptions{StrictTopLevel: true}))
+	require.Contains(t, string(adaptiveFromBudgetBytes), `"thinking":{"type":"adaptive"}`)
+	require.Contains(t, string(adaptiveFromBudgetBytes), `"output_config":{"effort":"medium"}`)
+
+	// 4. Budget-only claude-haiku-4-5 produces byte-for-byte identical wire output for Mode="" and Mode="enabled".
+	haikuDialect := ir.Dialect{
+		Reasoning: ir.ReasoningCapabilities{
+			ControlsKnown: true,
+			Supported:     &yes,
+			Budget:        true,
+			BudgetMin:     1024,
+		},
+	}
+	haikuPre := base.Clone()
+	haikuPre.Model = "claude-haiku-4-5"
+	haikuPre.Reasoning = &ir.ReasoningConfig{Effort: "medium"}
+	haikuPost := haikuPre.Clone()
+	haikuPost.Reasoning.Mode = "enabled"
+	haikuPreBytes, _, err := EncodeRequest(haikuPre, haikuDialect)
+	require.NoError(t, err)
+	haikuPostBytes, _, err := EncodeRequest(haikuPost, haikuDialect)
+	require.NoError(t, err)
+	require.Equal(t, haikuPreBytes, haikuPostBytes)
+
+	// 5. Single-protocol Messages Law Q2 fixed point with output_config.effort and no thinking.
+	for _, effort := range []string{"low", "medium", "high", "max"} {
+		wireBody := []byte(`{"model":"claude-opus-4-6","max_tokens":2048,"output_config":{"effort":"` + effort + `"},"messages":[{"role":"user","content":"ping"}]}`)
+		dec1, decErr := DecodeRequest(wireBody)
+		require.NoError(t, decErr, effort)
+		reencoded, q2Losses, encErr := EncodeRequest(dec1, ir.Dialect{})
+		require.NoError(t, encErr, effort)
+		require.Nil(t, q2Losses, effort)
+		require.NotContains(t, string(reencoded), `"thinking"`, effort)
+		dec2, dec2Err := DecodeRequest(reencoded)
+		require.NoError(t, dec2Err, effort)
+		require.Equal(t, dec1, dec2, "Law Q2 violated for native Messages effort=%s", effort)
+	}
+}

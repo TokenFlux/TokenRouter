@@ -18,10 +18,11 @@ import (
 // Separating cross-protocol default injection from codec-level EncodeRequest
 // preserves single-protocol round-trip fixed points under Law Q2 while ensuring
 // converted requests carry target-required output floors, encrypted continuity
-// flags, capability-guarded disabled-thinking effort fallbacks, and
-// model-attribute sampling or effort restrictions. Every dropped sampling
-// parameter or custom stop sequence appends an original-coordinate ir.Loss
-// record so essence verification accounts for target dialect pruning.
+// flags, medium-and-above Anthropic thinking activation, capability-guarded
+// disabled-thinking effort fallbacks, and model-attribute sampling or effort
+// restrictions. Every dropped sampling parameter or custom stop sequence
+// appends an original-coordinate ir.Loss record so essence verification
+// accounts for target dialect pruning.
 
 const (
 	// ToolSupport constants re-export bitmask flags describing which tool
@@ -165,10 +166,16 @@ func resolveEffectiveDialect(route Route) Dialect {
 }
 
 // applyDialectRequestAdjustments enforces StripEffort, sampling drops, stop
-// sequence omissions, and cross-protocol transport and tool defaults onto req
-// in place. Rejected reasoning effort tiers such as "ultra" return an error,
-// while dropped sampling, stop, or relocated system parameters return
-// original-coordinate ir.Loss records.
+// sequence omissions, and cross-protocol transport, reasoning, and tool
+// defaults onto req in place. Rejected reasoning effort tiers such as "ultra"
+// return an error, while dropped sampling, stop, or relocated system parameters
+// return original-coordinate ir.Loss records.
+//
+// Same-protocol routes return immediately after explicit dialect pruning so
+// single-protocol round-trips satisfy Law Q2 without synthetic defaults.
+// Cross-protocol routes normalize non-strict tool defaults, strip incompatible
+// Anthropic user fingerprints, and apply target-specific Responses, Messages,
+// Chat, and Qoder request rules.
 func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route Route) ([]ir.Loss, error) {
 	var losses []ir.Loss
 	dialect := route.Dialect
@@ -239,6 +246,7 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 		if req.ParallelToolCalls != nil && *req.ParallelToolCalls {
 			req.ParallelToolCalls = nil
 		}
+		applyCrossProtocolMessagesReasoningDefaults(req, dialect)
 
 	case protocol.ProtocolOpenAIChatCompletions:
 		if req.Stream && req.IncludeUsage == nil {
@@ -302,6 +310,31 @@ func normalizeCrossProtocolToolStrict(req *ir.Request, coords *sourceCoords, rou
 		}
 	}
 	return losses
+}
+
+// applyCrossProtocolMessagesReasoningDefaults enables Anthropic extended
+// thinking on cross-protocol requests carrying medium, high, xhigh, or max
+// reasoning effort without an explicit thinking mode or token budget.
+//
+// Nil requests, StripEffort routes, explicit Mode or BudgetTokens inputs, low
+// or disabled effort tiers, and targets declaring Supported=false leave
+// req.Reasoning.Mode unchanged. Keeping cross-protocol activation here
+// preserves single-protocol Law Q2 round-trips and low-effort output_config
+// mappings inside codec/messages.
+func applyCrossProtocolMessagesReasoningDefaults(req *ir.Request, dialect Dialect) {
+	if req == nil || req.Reasoning == nil || dialect.StripEffort {
+		return
+	}
+	if req.Reasoning.Mode != "" || req.Reasoning.BudgetTokens != nil {
+		return
+	}
+	if dialect.Reasoning.Supported != nil && !*dialect.Reasoning.Supported {
+		return
+	}
+	switch protocol.NormalizeReasoningEffort(req.Reasoning.Effort) {
+	case "medium", "high", "xhigh", "max":
+		req.Reasoning.Mode = "enabled"
+	}
 }
 
 // injectMessagesToChatDefaults populates cross-protocol Chat Completions
