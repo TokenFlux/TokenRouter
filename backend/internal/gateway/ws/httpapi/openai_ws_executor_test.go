@@ -23,11 +23,11 @@ func TestNewOpenAIGatewayService_InitializesOpenAIWSResolver(t *testing.T) {
 	require.Equal(t, "protocol_http", decision.Reason)
 }
 
-// TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion constructs a
-// WebSocket executor bound to a live Runtime and UseIRConversion enabled, then
-// snapshots turn parameters via forTurn. The copied turn executor must apply
-// the updated ReadTimeoutSeconds snapshot while keeping UseIRConversion true.
-func TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion(t *testing.T) {
+// TestOpenAIWebSocketExecutor_ForTurnSnapshotsRuntimeParameters constructs a
+// WebSocket executor bound to a live Runtime, then snapshots turn parameters
+// via forTurn. The copied turn executor must apply the updated
+// ReadTimeoutSeconds snapshot while sharing the bound Selection dependency.
+func TestOpenAIWebSocketExecutor_ForTurnSnapshotsRuntimeParameters(t *testing.T) {
 	defaults := gatewayws.DefaultParameters()
 	defaults.ReadTimeoutSeconds = 42
 	runtime := gatewayws.NewRuntime(defaults, nil, nil)
@@ -35,12 +35,11 @@ func TestOpenAIWebSocketExecutor_ForTurnPreservesUseIRConversion(t *testing.T) {
 	fixture := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}})
 	deps := fixture.OpenAIWSDependencies
 	deps.Runtime = runtime
-	deps.UseIRConversion = true
 
 	svc := NewOpenAIWebSocketExecutor(deps)
 	turn := svc.forTurn()
 	require.NotSame(t, svc, turn)
-	require.True(t, turn.UseIRConversion)
+	require.Same(t, svc.Selection, turn.Selection)
 	require.NotNil(t, turn.Options)
 	require.Equal(t, 42, turn.Options.ReadTimeoutSeconds)
 }

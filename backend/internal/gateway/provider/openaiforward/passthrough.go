@@ -19,7 +19,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -235,20 +234,12 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	// retaining request-local mappings so response wrappers can restore the
 	// caller's tool representation.
 	if profile.OpenAI && profile.APIKey && !p.CompactPath() {
-		if irPorts, ok := p.(IRClientToolPassthroughPorts); ok && irPorts.UseIRClientToolAdaptation() {
-			adaptModel := strings.Clone(strings.TrimSpace(wirejson.ParseView(body).Get("model").String()))
-			if adaptModel == "" {
-				adaptModel = reqModel
-			}
-			if irPorts.NeedsClientToolAdaptationIR(ctx, adaptModel, body) {
-				adaptedBody, adaptErr := irPorts.AdaptClientToolsIR(ctx, adaptModel, body)
-				if adaptErr != nil {
-					return nil, adaptErr
-				}
-				body = adaptedBody
-			}
-		} else if protocolbridge.NeedsOpenAIResponsesClientToolAdaptation(body) {
-			adaptedBody, adaptErr := p.AdaptClientTools(body)
+		adaptModel := strings.Clone(strings.TrimSpace(wirejson.ParseView(body).Get("model").String()))
+		if adaptModel == "" {
+			adaptModel = reqModel
+		}
+		if p.NeedsClientToolAdaptation(ctx, adaptModel, body) {
+			adaptedBody, adaptErr := p.AdaptClientTools(ctx, adaptModel, body)
 			if adaptErr != nil {
 				return nil, adaptErr
 			}
@@ -316,16 +307,14 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	}
 
 	if !p.CompactPath() {
-		if preparer, ok := p.(NativeResponsesReplayPreparer); ok {
-			// Unpack matching trc1 encrypted_content or strip cross-account and
-			// foreign envelopes after store=false compatibility checks so retained
-			// reasoning summaries survive OpenAI API Key normalization intact.
-			rewritten, prepErr := preparer.PrepareNativeResponsesReplay(ctx, policyModel, body)
-			if prepErr != nil {
-				return nil, prepErr
-			}
-			body = rewritten
+		// Unpack matching trc1 encrypted_content or strip cross-account and
+		// foreign envelopes after store=false compatibility checks so retained
+		// reasoning summaries survive OpenAI API Key normalization intact.
+		rewritten, prepErr := p.PrepareNativeResponsesReplay(ctx, policyModel, body)
+		if prepErr != nil {
+			return nil, prepErr
 		}
+		body = rewritten
 	}
 
 	logging.LegacyPrintf(

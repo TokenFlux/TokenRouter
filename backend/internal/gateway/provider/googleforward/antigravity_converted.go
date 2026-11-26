@@ -35,9 +35,9 @@ import (
 // antigravity_converted.go executes protocol-agnostic IR request and response
 // conversion from Anthropic Messages, OpenAI Responses, and OpenAI Chat
 // Completions (including Cursor input-shaped Chat requests) onto Antigravity
-// OAuth v1internal upstreams behind UseIRConversion. One convert.Exchange
-// translates the inbound payload into Gemini GenerateContent JSON parameterized
-// by gatewayprovider.ConversionDialect and scoped session.GeminiToolCalls
+// OAuth v1internal upstreams. One convert.Exchange translates the inbound
+// payload into Gemini GenerateContent JSON parameterized by
+// gatewayprovider.ConversionDialect and scoped session.GeminiToolCalls
 // CallMemory, applies Antigravity's wire identity patch, CleanGeminiRequest
 // schema pass, and WrapV1InternalRequest envelope, and reads responses through
 // upstream/antigravity's merged ReadConvertedStreaming and ReadConvertedBuffered.
@@ -51,6 +51,42 @@ import (
 // recovery while switching onto the fallback model's Exchange after successful
 // 404 model fallback, and provider health policy evaluates at most once across
 // HTTP and HTTP 200 SSE stream failures.
+
+// Forward executes one Anthropic Messages request through a selected Antigravity
+// OAuth provider via ForwardConverted and returns Messages completion metadata.
+func (s *Antigravity) Forward(
+	ctx context.Context,
+	output Output,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	isStickySession bool,
+) (*forwardcore.MessagesResult, error) {
+	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolAnthropicMessages, body, isStickySession)
+}
+
+// ForwardAsChatCompletions converts one OpenAI Chat Completions body into a
+// selected Antigravity OAuth attempt via ForwardConverted.
+func (s *Antigravity) ForwardAsChatCompletions(
+	ctx context.Context,
+	output Output,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	_ *requeststate.ParsedRequest,
+) (*forwardcore.MessagesResult, error) {
+	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIChatCompletions, body, false)
+}
+
+// ForwardAsResponses converts one OpenAI Responses body into a selected
+// Antigravity OAuth attempt via ForwardConverted.
+func (s *Antigravity) ForwardAsResponses(
+	ctx context.Context,
+	output Output,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	_ *requeststate.ParsedRequest,
+) (*forwardcore.MessagesResult, error) {
+	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIResponses, body, false)
+}
 
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected Antigravity OAuth v1internal attempt
@@ -97,7 +133,7 @@ func (s *Antigravity) ForwardConverted(
 		// Normalize legacy Responses messages payloads via jsontext so mixed client
 		// inputs keep 64-bit integer literals and unknown extensions intact through
 		// ingress normalization and convert.NewExchange IR decoding.
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
+		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			const msg = "Failed to parse request body"
 			s.writeAntigravityConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", msg)
@@ -311,14 +347,13 @@ func (s *Antigravity) ForwardConverted(
 
 	var target *antigravity.Target
 	target = &antigravity.Target{
-		ProviderID:   targetProvider.Record.ID,
-		Model:        mappedModel,
-		Mode:         antigravity.ModeConvertedResponse,
-		StartedAt:    startTime,
-		IncludeUsage: info.IncludeUsage,
-		Response:     respOpts,
-		Converted:    convReaderOpts,
-		Enter:        s.Enter,
+		ProviderID: targetProvider.Record.ID,
+		Model:      mappedModel,
+		Mode:       antigravity.ModeConvertedResponse,
+		StartedAt:  startTime,
+		Response:   respOpts,
+		Converted:  convReaderOpts,
+		Enter:      s.Enter,
 		Exchange: func(context.Context) (*http.Response, error) {
 			res, loopErr := retry.AntigravityRetryLoop(params)
 			if loopErr != nil {
@@ -1140,4 +1175,32 @@ func (s *Antigravity) writeAntigravityConvertedClientError(
 		return
 	}
 	_ = c.AntigravityCompatError(status, errType, message)
+}
+
+// antigravityCompatProxyURL returns the attached provider proxy URL when both
+// references exist. Otherwise it returns empty for direct transport; callers
+// provide a selected provider before preparing the Antigravity call.
+func antigravityCompatProxyURL(provider *gatewayprovider.ExecutionProvider) string {
+	if provider.Record.ProxyID == nil || provider.Record.Proxy == nil {
+		return ""
+	}
+	return provider.Record.Proxy.URL()
+}
+
+// antigravityCredentialRejectedError returns provider-auth failure metadata
+// with cloned headers and shared diagnostic bytes. Outer handling receives
+// next-provider replay, safe status 502, and the credential-rejection client
+// message instead of raw authorization text.
+func antigravityCredentialRejectedError(resp *http.Response, body []byte) *forwardcore.UpstreamFailoverError {
+	return &forwardcore.UpstreamFailoverError{
+		StatusCode:         resp.StatusCode,
+		ResponseBody:       body,
+		ResponseHeaders:    resp.Header.Clone(),
+		Stage:              forwardcore.GatewayFailureStageProviderAuth,
+		Scope:              forwardcore.GatewayFailureScopeProvider,
+		Reason:             forwardcore.AntigravityCredentialRejectedReason,
+		NextProviderAction: forwardcore.NextProviderRetry,
+		ClientStatusCode:   http.StatusBadGateway,
+		ClientMessage:      forwardcore.AntigravityCredentialRejectedClientMessage,
+	}
 }

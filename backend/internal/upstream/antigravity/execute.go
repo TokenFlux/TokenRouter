@@ -13,7 +13,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	anthropicwire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -22,7 +21,7 @@ import (
 // execute.go executes Antigravity exchanges and adapts responses while
 // retaining usage and output observations.
 // Antigravity execution keeps upstream observation active while adapting one
-// exchange into Claude, Gemini, Chat, or Responses output. Raw usage fields
+// exchange into native Gemini or converted client output. Raw usage fields
 // accumulate across partial payloads, so a later observation containing only
 // output tokens does not erase earlier input tokens.
 //
@@ -30,17 +29,14 @@ import (
 // closing and selects output behavior independently from the accepted client
 // protocol. Successful adapter usage can replace raw accumulation, while a
 // read failure retains accumulated usage already seen. Semantic output and
-// retry commitment remain separate observations: any
-// nonempty emitted bytes can close the retry window, including keepalive
-// output that carries no model content.
+// retry commitment remain separate observations: any nonempty emitted bytes
+// can close the retry window, including keepalive output that carries no model
+// content.
 
 // Response modes choose the platform adapter representation independently from
 // the client protocol admitted by Executor.
 const (
-	ModeClaudeResponse    ResponseMode = iota // Messages response conversion mode
-	ModeGeminiResponse                        // Gemini response forwarding mode
-	ModeChatResponse                          // Chat Completions compatibility mode
-	ModeResponsesResponse                     // Responses API compatibility mode
+	ModeGeminiResponse    ResponseMode = iota // Gemini native response forwarding mode
 	ModeConvertedResponse                     // protocol/convert IR response mode
 )
 
@@ -61,12 +57,6 @@ type Target struct {
 	// StartedAt supplies the elapsed-time origin; zero selects the current time
 	// after optional lifecycle admission and before upstream exchange.
 	StartedAt time.Time
-	// IncludeUsage selects Chat stream usage output; other response modes use
-	// their own adapter usage behavior for collected observations.
-	IncludeUsage bool
-	// ClientTools supplies Responses return-name mappings shared with conversion;
-	// callers keep the mapping stable through this attempt output.
-	ClientTools bridge.ResponsesClientToolMapping
 	// Exchange returns the final upstream response using ctx; successful results
 	// require a nonnil body that Executor reads and closes. The callback cleans
 	// up any response returned together with an error.
@@ -79,7 +69,7 @@ type Target struct {
 	// ObserveRaw is chained with executor model and usage observation.
 	Response ResponseOptions
 	// Converted supplies protocol/convert exchange and error callbacks when Mode
-	// is ModeConvertedResponse; legacy response modes ignore this value.
+	// is ModeConvertedResponse.
 	Converted ConvertedOptions
 	// Enter optionally registers lifecycle ownership and returns a nonnil release
 	// callback on success, held until the final response body closes.
@@ -265,29 +255,11 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 	adapter := &ResponseAdapter{Options: options}
 	var stream *StreamResult
 	switch target.Mode {
-	case ModeClaudeResponse:
-		if input.Stream {
-			stream, err = adapter.HandleClaudeStreamingResponse(output, resp, started, input.ResponseModel)
-		} else {
-			stream, err = adapter.HandleClaudeStreamToNonStreaming(output, resp, started, input.ResponseModel)
-		}
 	case ModeGeminiResponse:
 		if input.Stream {
 			stream, err = adapter.HandleGeminiStreamingResponse(output, resp, started)
 		} else {
 			stream, err = adapter.HandleGeminiStreamToNonStreaming(output, resp, started)
-		}
-	case ModeChatResponse:
-		if input.Stream {
-			stream, err = adapter.HandleChatCompletionsStreamingFromAntigravity(output, resp, started, input.ResponseModel, target.IncludeUsage)
-		} else {
-			stream, err = adapter.HandleChatCompletionsNonStreamingFromAntigravity(output, resp, started, input.ResponseModel)
-		}
-	case ModeResponsesResponse:
-		if input.Stream {
-			stream, err = adapter.HandleResponsesStreamingFromAntigravity(output, resp, started, input.ResponseModel, target.ClientTools)
-		} else {
-			stream, err = adapter.HandleResponsesNonStreamingFromAntigravity(output, resp, started, input.ResponseModel, target.ClientTools)
 		}
 	case ModeConvertedResponse:
 		conv := target.Converted
@@ -329,21 +301,19 @@ func (s *observedSink) InitialOutput() upstream.OutputHead {
 	return upstream.OutputHead{}
 }
 
-// Emit supplements event meaning before passing the event to its underlying
-// synchronous sink. Buffered nonempty data is checked for client JSON content
-// and valid-JSON termination; streamed line checks combine compatible,
-// Messages, and Gemini observations.
+// Emit supplements native Gemini event meaning before passing the event to its
+// underlying synchronous sink. Buffered nonempty data is checked for Gemini
+// payload content and valid-JSON termination; streamed line checks inspect
+// Gemini payload observations.
 //
 // Existing semantic and terminal flags remain set as observations accumulate
 // across lines. Validated native Gemini streams use the reader's whole-response
 // terminal rather than inferring completion from an individual candidate. Any
-// nonempty data marks CommitForRetry even when it carries
-// only keepalive or framing text, so retry closure is independent from model
-// content. The underlying sink decides whether
-// writing succeeds, and its error returns unchanged.
+// nonempty data marks CommitForRetry even when it carries only keepalive or
+// framing text, so retry closure is independent from model content.
 func (s *observedSink) Emit(event upstream.OutputEvent) error {
 	if s.nonStream && len(event.Data) > 0 {
-		event.Semantic = event.Semantic || bridge.CompatJSONHasContent(event.Data) || anthropicwire.ObserveMessage(string(event.Data)).Semantic || geminiwire.ObservePayload(event.Data).Semantic
+		event.Semantic = event.Semantic || geminiwire.ObservePayload(event.Data).Semantic
 		event.Terminal = event.Terminal || json.Valid(event.Data)
 	}
 
@@ -352,11 +322,8 @@ func (s *observedSink) Emit(event upstream.OutputEvent) error {
 		if after, ok := strings.CutPrefix(line, "data:"); ok {
 			line = strings.TrimSpace(after)
 		}
-		semantic, terminal := bridge.CompatOutputMeaning([]byte("data: " + line + "\n\n"))
-		a := anthropicwire.ObserveEvent(line)
 		g := geminiwire.ObservePayload([]byte(line))
-		event.Semantic = event.Semantic || semantic || a.Semantic || g.Semantic
-		event.Terminal = event.Terminal || terminal || a.Terminal
+		event.Semantic = event.Semantic || g.Semantic
 		if !s.validatedGemini {
 			event.Terminal = event.Terminal || g.Terminal
 		}

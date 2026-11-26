@@ -9,15 +9,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 )
 
-// stubPreludePorts records legacy and IR client-tool prelude invocations while
-// satisfying PreludePorts and IRClientToolPreludePorts for unit tests.
+// stubPreludePorts records IR client-tool prelude invocations while satisfying
+// PreludePorts for unit tests.
 type stubPreludePorts struct {
-	useIR          bool   // UseIRClientToolAdaptation return value
 	mappedModel    string // MappedModel override when non-empty
-	legacyCalled   int    // AdaptClientTools call count
-	irNeedsCalled  int    // NeedsClientToolAdaptationIR call count
-	irAdaptCalled  int    // AdaptClientToolsIR call count
-	lastIRModel    string // model passed to NeedsClientToolAdaptationIR and AdaptClientToolsIR
+	needsCalled    int    // NeedsClientToolAdaptation call count
+	adaptCalled    int    // AdaptClientTools call count
+	lastModel      string // model passed to NeedsClientToolAdaptation and AdaptClientTools
 	adaptedPayload []byte // replacement payload returned by adaptation
 }
 
@@ -74,9 +72,17 @@ func (*stubPreludePorts) StripNamespacesRequired(TransportDecision, bool) bool {
 // KeepNamespaces reports false when historical input namespace stripping is disabled.
 func (*stubPreludePorts) KeepNamespaces(TransportDecision, bool, bool) bool { return false }
 
-// AdaptClientTools increments legacyCalled and returns s.adaptedPayload for legacy branch assertions.
-func (s *stubPreludePorts) AdaptClientTools([]byte) ([]byte, error) {
-	s.legacyCalled++
+// NeedsClientToolAdaptation increments needsCalled, records model, and reports true.
+func (s *stubPreludePorts) NeedsClientToolAdaptation(_ context.Context, model string, _ []byte) bool {
+	s.needsCalled++
+	s.lastModel = model
+	return true
+}
+
+// AdaptClientTools increments adaptCalled, records model, and returns s.adaptedPayload.
+func (s *stubPreludePorts) AdaptClientTools(_ context.Context, model string, _ []byte) ([]byte, error) {
+	s.adaptCalled++
+	s.lastModel = model
 	return s.adaptedPayload, nil
 }
 
@@ -101,29 +107,11 @@ func (s *stubPreludePorts) MappedModel(model string) string {
 	return model
 }
 
-// UseIRClientToolAdaptation returns s.useIR to select between IR and legacy prelude branches.
-func (s *stubPreludePorts) UseIRClientToolAdaptation() bool { return s.useIR }
-
-// NeedsClientToolAdaptationIR increments irNeedsCalled, records model, and reports true.
-func (s *stubPreludePorts) NeedsClientToolAdaptationIR(_ context.Context, model string, _ []byte) bool {
-	s.irNeedsCalled++
-	s.lastIRModel = model
-	return true
-}
-
-// AdaptClientToolsIR increments irAdaptCalled, records model, and returns s.adaptedPayload.
-func (s *stubPreludePorts) AdaptClientToolsIR(_ context.Context, model string, _ []byte) ([]byte, error) {
-	s.irAdaptCalled++
-	s.lastIRModel = model
-	return s.adaptedPayload, nil
-}
-
-// TestPreparePrelude_SwitchesBetweenLegacyAndIRClientToolAdaptation prepares
-// compatible API Key Responses requests that require client-tool encoding with
-// UseIRConversion disabled and enabled. It verifies legacy AdaptClientTools
-// selection when disabled and mapped-model IRClientToolPreludePorts delegation
-// with schema-cache invalidation when enabled.
-func TestPreparePrelude_SwitchesBetweenLegacyAndIRClientToolAdaptation(t *testing.T) {
+// TestPreparePrelude_AdaptsClientToolsWithMappedModel prepares a compatible API
+// Key Responses request that requires client-tool encoding. It verifies that
+// PreparePrelude resolves MappedModel for NeedsClientToolAdaptation and
+// AdaptClientTools and invalidates SanitizedToolSchemasPlatform after lowering.
+func TestPreparePrelude_AdaptsClientToolsWithMappedModel(t *testing.T) {
 	body := []byte(`{"model":"ds-alias","tools":[{"type":"custom","name":"exec"}],"input":"hi"}`)
 	adapted := []byte(`{"model":"ds-alias","tools":[{"type":"function","name":"exec","parameters":{"type":"object"}}],"input":"hi"}`)
 	profile := Profile{
@@ -133,22 +121,12 @@ func TestPreparePrelude_SwitchesBetweenLegacyAndIRClientToolAdaptation(t *testin
 		EncodeResponsesClientTools: true,
 	}
 
-	legacyPorts := &stubPreludePorts{useIR: false, mappedModel: "deepseek-chat", adaptedPayload: adapted}
-	gotLegacy, err := PreparePrelude(context.Background(), body, profile, legacyPorts)
+	ports := &stubPreludePorts{mappedModel: "deepseek-chat", adaptedPayload: adapted}
+	got, err := PreparePrelude(context.Background(), body, profile, ports)
 	require.NoError(t, err)
-	require.Equal(t, 1, legacyPorts.legacyCalled)
-	require.Zero(t, legacyPorts.irNeedsCalled)
-	require.Zero(t, legacyPorts.irAdaptCalled)
-	require.Equal(t, adapted, gotLegacy.Body)
-	require.Empty(t, gotLegacy.SanitizedToolSchemasPlatform)
-
-	irPorts := &stubPreludePorts{useIR: true, mappedModel: "deepseek-chat", adaptedPayload: adapted}
-	gotIR, err := PreparePrelude(context.Background(), body, profile, irPorts)
-	require.NoError(t, err)
-	require.Zero(t, irPorts.legacyCalled)
-	require.Equal(t, 1, irPorts.irNeedsCalled)
-	require.Equal(t, 1, irPorts.irAdaptCalled)
-	require.Equal(t, "deepseek-chat", irPorts.lastIRModel)
-	require.Equal(t, adapted, gotIR.Body)
-	require.Empty(t, gotIR.SanitizedToolSchemasPlatform)
+	require.Equal(t, 1, ports.needsCalled)
+	require.Equal(t, 1, ports.adaptCalled)
+	require.Equal(t, "deepseek-chat", ports.lastModel)
+	require.Equal(t, adapted, got.Body)
+	require.Empty(t, got.SanitizedToolSchemasPlatform)
 }

@@ -1162,9 +1162,9 @@ func (s *stubIdentityCache) SetMaskedSessionID(_ context.Context, _ int64, _ str
 
 // TestGatewayService_BuildMessagesAndCountRequests_PrepareNativeReplay exercises
 // buildRequest (OAuth and Vertex service_account) and buildCountRequest (ordinary
-// and passthrough) with UseIRConversion disabled and enabled. Disabled runtimes
-// leave trc1 envelopes untouched, literal user "trc1:" text stays byte-identical,
-// matching Anthropic envelopes restore signatures, and foreign envelopes strip cleanly.
+// and passthrough) native continuity-carrier replay. Literal user "trc1:" text
+// stays byte-identical, matching Anthropic envelopes restore signatures, and
+// foreign envelopes strip cleanly.
 func TestGatewayService_BuildMessagesAndCountRequests_PrepareNativeReplay(t *testing.T) {
 	anthCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemeAnthropic,
@@ -1211,26 +1211,15 @@ func TestGatewayService_BuildMessagesAndCountRequests_PrepareNativeReplay(t *tes
 		},
 	}
 
-	svcOff := NewRuntime(Dependencies{}, Options{Configured: true, UseIRConversion: false})
-	svcOn := NewRuntime(Dependencies{}, Options{Configured: true, UseIRConversion: true})
+	svc := NewRuntime(Dependencies{}, Options{Configured: true})
 
-	// Switch disabled: Vertex buildRequest and count_tokens leave trc1: carriers verbatim.
-	reqOff, _, err := svcOff.buildRequest(context.Background(), c, &AttemptState{}, vertexTarget, bodyWithCarriers, "vtx-tok", "service_account", "claude-sonnet-4-6@20260218", false, false)
-	require.NoError(t, err)
-	gotOff := readRequestBodyForTest(t, reqOff)
-	require.Equal(t, anthCarrier, gjson.GetBytes(gotOff, "messages.1.content.0.signature").String())
-
-	countOff, _, err := svcOff.buildCountRequest(context.Background(), c, &AttemptState{}, apikeyTarget, bodyWithCarriers, "sk-ant", "apikey", "", false, true)
-	require.NoError(t, err)
-	require.Equal(t, anthCarrier, gjson.GetBytes(readRequestBodyForTest(t, countOff), "messages.1.content.0.signature").String())
-
-	// Switch enabled without token-path carriers: passthrough count_tokens keeps exact byte slice.
-	countLit, _, err := svcOn.buildCountRequest(context.Background(), c, &AttemptState{}, apikeyTarget, literalOnly, "sk-ant", "apikey", "", false, true)
+	// Without token-path carriers: passthrough count_tokens keeps exact byte slice.
+	countLit, _, err := svc.buildCountRequest(context.Background(), c, &AttemptState{}, apikeyTarget, literalOnly, "sk-ant", "apikey", "", false, true)
 	require.NoError(t, err)
 	require.Equal(t, literalOnly, readRequestBodyForTest(t, countLit))
 
-	// Switch enabled on Vertex buildRequest: restores trc1:anthropic and strips trc1:openai.
-	reqVtx, _, err := svcOn.buildRequest(context.Background(), c, &AttemptState{}, vertexTarget, bodyWithCarriers, "vtx-tok", "service_account", "claude-sonnet-4-6@20260218", false, false)
+	// Vertex buildRequest restores trc1:anthropic and strips trc1:openai.
+	reqVtx, _, err := svc.buildRequest(context.Background(), c, &AttemptState{}, vertexTarget, bodyWithCarriers, "vtx-tok", "service_account", "claude-sonnet-4-6@20260218", false, false)
 	require.NoError(t, err)
 	gotVtx := readRequestBodyForTest(t, reqVtx)
 	require.Equal(t, "EqQBVertexAndOAuthSig", gjson.GetBytes(gotVtx, "messages.1.content.0.signature").String())
@@ -1238,20 +1227,20 @@ func TestGatewayService_BuildMessagesAndCountRequests_PrepareNativeReplay(t *tes
 	require.Equal(t, "text", gjson.GetBytes(gotVtx, "messages.1.content.1.type").String())
 	require.Contains(t, gjson.GetBytes(gotVtx, "messages.0.content").String(), "trc1:plain:demo")
 
-	// Switch enabled on OAuth buildRequest and ordinary + passthrough buildCountRequest.
-	reqOAuth, _, err := svcOn.buildRequest(context.Background(), c, &AttemptState{}, oauthTarget, bodyWithCarriers, "oauth-tok", "oauth", "claude-sonnet-4-6", false, false)
+	// OAuth buildRequest and ordinary + passthrough buildCountRequest.
+	reqOAuth, _, err := svc.buildRequest(context.Background(), c, &AttemptState{}, oauthTarget, bodyWithCarriers, "oauth-tok", "oauth", "claude-sonnet-4-6", false, false)
 	require.NoError(t, err)
 	gotOAuth := readRequestBodyForTest(t, reqOAuth)
 	require.Equal(t, "EqQBVertexAndOAuthSig", gjson.GetBytes(gotOAuth, "messages.1.content.0.signature").String())
 	require.Equal(t, "text", gjson.GetBytes(gotOAuth, "messages.1.content.1.type").String())
 
-	countOrd, _, err := svcOn.buildCountRequest(context.Background(), c, &AttemptState{}, oauthTarget, bodyWithCarriers, "oauth-tok", "oauth", "claude-sonnet-4-6", false, false)
+	countOrd, _, err := svc.buildCountRequest(context.Background(), c, &AttemptState{}, oauthTarget, bodyWithCarriers, "oauth-tok", "oauth", "claude-sonnet-4-6", false, false)
 	require.NoError(t, err)
 	gotCountOrd := readRequestBodyForTest(t, countOrd)
 	require.Equal(t, "EqQBVertexAndOAuthSig", gjson.GetBytes(gotCountOrd, "messages.1.content.0.signature").String())
 	require.Equal(t, "text", gjson.GetBytes(gotCountOrd, "messages.1.content.1.type").String())
 
-	countPass, _, err := svcOn.buildCountRequest(context.Background(), c, &AttemptState{}, apikeyTarget, bodyWithCarriers, "sk-ant", "apikey", "", false, true)
+	countPass, _, err := svc.buildCountRequest(context.Background(), c, &AttemptState{}, apikeyTarget, bodyWithCarriers, "sk-ant", "apikey", "", false, true)
 	require.NoError(t, err)
 	gotCountPass := readRequestBodyForTest(t, countPass)
 	require.Equal(t, "EqQBVertexAndOAuthSig", gjson.GetBytes(gotCountPass, "messages.1.content.0.signature").String())

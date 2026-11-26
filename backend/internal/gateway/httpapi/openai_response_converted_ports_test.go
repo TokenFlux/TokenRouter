@@ -13,12 +13,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// TestOpenAIConvertedResponsesAdapter_CarrierToggleAndCursorConversion checks
-// IRConvertedPorts activation under UseIRConversion alongside dialect-aware
-// conversion of input-shaped Cursor Chat requests. Enabled adapters preserve
-// hosted web_search support on Responses dialects and apply catalog sampling
-// rules such as dropping temperature and top_p on high-effort GPT-5.4 requests.
-func TestOpenAIConvertedResponsesAdapter_CarrierToggleAndCursorConversion(t *testing.T) {
+// TestOpenAIConvertedResponsesAdapter_DialectAndCursorConversion checks
+// dialect-aware conversion of input-shaped Cursor Chat requests on
+// openAIConvertedResponsesAdapter. Responses dialects preserve hosted
+// web_search support and apply catalog sampling rules such as dropping
+// temperature and top_p on high-effort GPT-5.4 requests.
+func TestOpenAIConvertedResponsesAdapter_DialectAndCursorConversion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -33,23 +33,15 @@ func TestOpenAIConvertedResponsesAdapter_CarrierToggleAndCursorConversion(t *tes
 	}
 	requests := newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests
 
-	execOff := &OpenAITextExecutor{Requests: requests, UseIRConversion: false}
-	adapterOff := execOff.newConvertedResponsesAdapter(c, prov, nil)
-	portsOff, okOff := adapterOff.IRConvertedPorts()
-	require.False(t, okOff)
-	require.Nil(t, portsOff)
+	exec := &OpenAITextExecutor{Requests: requests}
+	adapter := exec.newConvertedResponsesAdapter(c, prov, nil)
+	require.NotNil(t, adapter)
 
-	execOn := &OpenAITextExecutor{Requests: requests, UseIRConversion: true}
-	adapterOn := execOn.newConvertedResponsesAdapter(c, prov, nil)
-	portsOn, okOn := adapterOn.IRConvertedPorts()
-	require.True(t, okOn)
-	require.NotNil(t, portsOn)
-
-	dialect, err := adapterOn.ResolveResponsesDialect("gpt-5.4", []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}]}`))
+	dialect, err := adapter.ResolveResponsesDialect("gpt-5.4", []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}]}`))
 	require.NoError(t, err)
 	require.True(t, dialect.Tools.Has(convert.ToolSupportHostedWebSearch))
 
-	chatBytes, err := adapterOn.ConvertCursorResponsesToChat([]byte(`{"model":"gpt-5.4","temperature":0.7,"top_p":0.8,"reasoning_effort":"high","input":[{"type":"message","role":"user","content":"cursor input"}]}`))
+	chatBytes, err := adapter.ConvertCursorResponsesToChat([]byte(`{"model":"gpt-5.4","temperature":0.7,"top_p":0.8,"reasoning_effort":"high","input":[{"type":"message","role":"user","content":"cursor input"}]}`))
 	require.NoError(t, err)
 	require.Contains(t, string(chatBytes), `"messages":[`)
 	require.Contains(t, string(chatBytes), `"cursor input"`)

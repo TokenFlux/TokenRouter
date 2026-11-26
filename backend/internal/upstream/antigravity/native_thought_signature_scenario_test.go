@@ -10,11 +10,10 @@ import (
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 )
 
-// signature_cleaner.go in protocol/gemini replaces nested thought signatures
-// with the dummy value exposed by antigravity/request_transformer.go. These
-// fixtures check contents and cached parts alongside the unrelated signature
-// field and invalid source bytes; they call the cleaner directly rather than
-// executing the request transformer.
+// native_thought_signature_scenario_test.go covers payload.go and
+// protocol/gemini/signature_cleaner.go by checking nested thoughtSignature
+// replacement across contents and cachedContent parts alongside unrelated
+// signature fields and malformed JSON input.
 
 // TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures
 // supplies thought signatures in text, function-call, and cached-content
@@ -49,7 +48,7 @@ func TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures(t *t
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_1"`)
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_2"`)
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_3"`)
-	require.Contains(t, string(cleaned), `"thoughtSignature":"`+DummyThoughtSignature+`"`)
+	require.Contains(t, string(cleaned), `"thoughtSignature":"`+bridge.DummyThoughtSignature+`"`)
 	require.Contains(t, string(cleaned), `"signature":"keep_me"`)
 }
 

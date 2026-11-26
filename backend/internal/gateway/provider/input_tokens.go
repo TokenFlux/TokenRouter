@@ -12,12 +12,9 @@ import (
 	"net/url"
 	"strings"
 
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -27,27 +24,25 @@ import (
 )
 
 // input_tokens.go prepares counting requests while retaining client, billing,
-// and upstream model names.
-// Input-token queries can count a provider-mapped model while the caller still
-// needs the client's requested identity. Preparation retains both names before
-// replacing the counting request's model, so diagnostics and later request
-// handling can distinguish the input from the route submitted for counting.
+// and upstream model names. Input-token queries can count a provider-mapped
+// model while the caller still needs the client's requested identity, so
+// preparation retains both names before replacing the counting request's model.
 //
-// Legacy preparation converts Anthropic content through protocol/bridge, while
-// PrepareAnthropicInputTokensIR and PrepareNativeInputTokensIR convert and
-// project the five official /v1/responses/input_tokens fields {model,
-// instructions, input, tools, tool_choice} through protocol/convert and
-// jsontext with trc1 continuity-carrier unpacking. Provider type and endpoint
-// then determine whether counting stays local, including malformed custom URLs
-// that cannot establish the official OpenAI counting host.
+// PrepareAnthropicInputTokensWithAttributes and PrepareNativeInputTokens convert
+// and project the five official /v1/responses/input_tokens fields {model,
+// instructions, input, tools, tool_choice} through protocol/convert and jsontext
+// with trc1 continuity-carrier unpacking. Provider type and endpoint then
+// determine whether counting stays local, including malformed custom URLs that
+// cannot establish the official OpenAI counting host.
 
 // InputTokensPrepared combines counting input with the model names used during
 // preparation.
 type InputTokensPrepared struct {
-	Request tokenestimate.Request // converted upstream counting input for legacy callers
+	Request tokenestimate.Request // projected upstream counting view for callers inspecting fields
 	// Payload holds the lossless projected {model, instructions, input, tools,
-	// tool_choice} fields populated by IR/jsontext preparation; legacy callers
-	// leave Payload zero so MarshalBody and EstimateLocal fall back to Request.
+	// tool_choice} fields populated by IR and jsontext preparation; callers that
+	// construct Request directly leave Payload zero so MarshalBody and EstimateLocal
+	// fall back to Request.
 	Payload tokenestimate.CountingPayload
 	// OriginalModel and NormalizedModel describe ingress, while BillingModel and
 	// UpstreamModel record provider mapping and wire normalization. The counting
@@ -59,9 +54,9 @@ type InputTokensPrepared struct {
 }
 
 // MarshalBody serializes the prepared counting payload into compact JSON bytes
-// for upstream /v1/responses/input_tokens dispatch. IR-prepared values serialize
-// Payload directly to preserve raw tool schemas and 64-bit integer literals,
-// whereas legacy values fall back to wirejson.Marshal(p.Request).
+// for upstream /v1/responses/input_tokens dispatch. Prepared Payload values
+// serialize directly to preserve raw tool schemas and 64-bit integer literals,
+// whereas manually constructed Request values fall back to wirejson.Marshal.
 func (p *InputTokensPrepared) MarshalBody() ([]byte, error) {
 	if p == nil {
 		return nil, errors.New("prepared input_tokens request is nil")
@@ -73,9 +68,9 @@ func (p *InputTokensPrepared) MarshalBody() ([]byte, error) {
 }
 
 // EstimateLocal computes a local tiktoken input-token approximation for p. Nil
-// receivers return an error, IR-prepared values delegate to
-// tokenestimate.EstimateCountingPayload, and legacy values with a zero Payload
-// fall back to tokenestimate.Responses(p.Request).
+// receivers return an error, Payload-backed values delegate to
+// tokenestimate.EstimateCountingPayload, and zero-Payload values fall back to
+// tokenestimate.Responses(p.Request).
 func (p *InputTokensPrepared) EstimateLocal() (int, error) {
 	if p == nil {
 		return 0, errors.New("prepared input_tokens request is nil")
@@ -86,120 +81,17 @@ func (p *InputTokensPrepared) EstimateLocal() (int, error) {
 	return tokenestimate.Responses(p.Request)
 }
 
-// PrepareAnthropicInputTokens decodes an Anthropic count request and converts
-// its content to Responses counting fields. Decode or bridge conversion
-// failures return errors before a prepared value is available.
-//
-// Provider mapping uses a nonblank dispatch model before the request model,
-// then normalizes the counting identity. OriginalModel and NormalizedModel
-// retain the untrimmed Anthropic spelling, while BillingModel and UpstreamModel
-// record the later stages. Request.Model uses UpstreamModel, so callers can
-// submit the converted input while retaining the client's original name.
-func PrepareAnthropicInputTokens(
-	body []byte,
-	provider *ExecutionProvider,
-	defaultMappedModel string,
-) (*InputTokensPrepared, error) {
-	var anthropicReq protocolanthropic.AnthropicRequest
-	if err := json.Unmarshal(body, &anthropicReq); err != nil {
-		return nil, fmt.Errorf("parse anthropic count_tokens request: %w", err)
-	}
-
-	originalModel := anthropicReq.Model
-	normalizedModel := anthropicReq.Model
-	effort := requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolAnthropicMessages)
-	billingModel := ExecutionModelPolicy(provider).WithEffort(effort).ForwardModel(normalizedModel, strings.TrimSpace(defaultMappedModel))
-	upstreamModel := ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
-
-	// Count the converted Responses input, using the same Anthropic content and
-	// tool conversion as execution while keeping billing and client model names separate.
-	responsesReq, err := protocolbridge.AnthropicToResponses(&anthropicReq, protocolforward.ConversionOptionsForModel(anthropicReq.Model))
-	if err != nil {
-		return nil, fmt.Errorf("convert anthropic request to responses: %w", err)
-	}
-
-	return &InputTokensPrepared{
-		Request: tokenestimate.Request{
-			Model:        upstreamModel,
-			Instructions: responsesReq.Instructions,
-			Input:        responsesReq.Input,
-			Tools:        responsesReq.Tools,
-			ToolChoice:   responsesReq.ToolChoice,
-		},
-		OriginalModel:   originalModel,
-		NormalizedModel: normalizedModel,
-		BillingModel:    billingModel,
-		UpstreamModel:   upstreamModel,
-	}, nil
-}
-
-// PrepareNativeInputTokens decodes a Responses count request and requires a
-// nonblank model after trimming. Decode failure or a missing model returns an
-// error before provider mapping begins.
-//
-// The trimmed client name is saved before Request.Model receives the
-// provider-mapped and normalized identity. OriginalModel and NormalizedModel
-// retain that client name, BillingModel records mapping, and UpstreamModel
-// records normalization. Callers submit Request for counting and use the
-// retained stages when reporting the model that entered preparation.
-func PrepareNativeInputTokens(body []byte, provider *ExecutionProvider) (*InputTokensPrepared, error) {
-	var req tokenestimate.Request
-	if err := json.Unmarshal(body, &req); err != nil {
-		return nil, fmt.Errorf("parse responses input_tokens request: %w", err)
-	}
-	originalModel := strings.TrimSpace(req.Model)
-	if originalModel == "" {
-		return nil, fmt.Errorf("parse responses input_tokens request: model is required")
-	}
-	effort := requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolOpenAIResponses)
-	billingModel := ExecutionModelPolicy(provider).WithEffort(effort).ForwardModel(originalModel, "")
-	upstreamModel := ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
-	req.Model = upstreamModel
-	return &InputTokensPrepared{
-		Request:         req,
-		OriginalModel:   originalModel,
-		NormalizedModel: originalModel,
-		BillingModel:    billingModel,
-		UpstreamModel:   upstreamModel,
-	}, nil
-}
-
-// EstimateInputTokensLocally selects local counting for absent targets,
-// compatible platforms other than OpenAI, upstream-type targets, or custom API
-// Key targets. Non-API-Key targets and API Keys
-// with blank or official api.openai.com hosts use the upstream path; malformed
-// custom URLs choose local counting.
-func EstimateInputTokensLocally(provider *ExecutionProvider) bool {
-	if provider == nil || provider.View().IsOpenAICompatible() && !provider.View().IsOpenAI() || provider.Record.Type == capability.ProviderTypeUpstream {
-		return true
-	}
-	if provider.Record.Type != capability.ProviderTypeAPIKey {
-		return false
-	}
-	baseURL := strings.TrimSpace(provider.View().GetCredential("base_url"))
-	if baseURL == "" {
-		return false
-	}
-	// A malformed custom URL cannot establish the official counting endpoint
-	// identity, so parse failure selects local estimation along with other custom hosts.
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		return true
-	}
-	return !strings.EqualFold(parsed.Hostname(), "api.openai.com")
-}
-
-// PrepareAnthropicInputTokensIR converts an Anthropic Messages count_tokens
+// PrepareAnthropicInputTokens converts an Anthropic Messages count_tokens
 // request into the five official /v1/responses/input_tokens fields {model,
-// instructions, input, tools, tool_choice} via protocol/convert and jsontext.
-// Matching OpenAI trc1 continuity envelopes inside input unpack to raw
-// encrypted_content while cross-account and foreign envelopes are stripped.
+// instructions, input, tools, tool_choice} via protocol/convert and jsontext
+// using provider metadata rules. Matching OpenAI trc1 continuity envelopes
+// inside input unpack to raw encrypted_content while cross-account and foreign
+// envelopes are stripped.
 //
 // OriginalModel and NormalizedModel preserve the untrimmed Anthropic model
 // string, BillingModel records provider mapping, and UpstreamModel records
-// OpenAI wire normalization. Both Payload and Request receive UpstreamModel so
-// lossless and legacy consumers observe identical model identities.
-func PrepareAnthropicInputTokensIR(
+// OpenAI wire normalization. Both Payload and Request receive UpstreamModel.
+func PrepareAnthropicInputTokens(
 	body []byte,
 	provider *ExecutionProvider,
 	defaultMappedModel string,
@@ -276,7 +168,7 @@ func PrepareAnthropicInputTokensWithAttributes(
 	}, nil
 }
 
-// PrepareNativeInputTokensIR validates a native OpenAI Responses input_tokens
+// PrepareNativeInputTokens validates a native OpenAI Responses input_tokens
 // request via jsontext and projects {model, instructions, input, tools,
 // tool_choice} onto both Payload and Request. Non-object JSON roots, duplicate
 // object keys, or blank trimmed models return an error before provider mapping
@@ -288,7 +180,7 @@ func PrepareAnthropicInputTokensWithAttributes(
 // requests to unpack matching trc1:openai: carriers or strip cross-account and
 // foreign envelopes while retaining 64-bit integer literals and custom tool
 // grammars.
-func PrepareNativeInputTokensIR(body []byte, provider *ExecutionProvider) (*InputTokensPrepared, error) {
+func PrepareNativeInputTokens(body []byte, provider *ExecutionProvider) (*InputTokensPrepared, error) {
 	rawModel, err := extractCountingModelRaw(body)
 	if err != nil {
 		return nil, fmt.Errorf("parse responses input_tokens request: %w", err)
@@ -331,6 +223,31 @@ func PrepareNativeInputTokensIR(body []byte, provider *ExecutionProvider) (*Inpu
 		BillingModel:    billingModel,
 		UpstreamModel:   upstreamModel,
 	}, nil
+}
+
+// EstimateInputTokensLocally selects local counting for absent targets,
+// compatible platforms other than OpenAI, upstream-type targets, or custom API
+// Key targets. Non-API-Key targets and API Keys with blank or official
+// api.openai.com hosts use the upstream path; malformed custom URLs choose
+// local counting.
+func EstimateInputTokensLocally(provider *ExecutionProvider) bool {
+	if provider == nil || provider.View().IsOpenAICompatible() && !provider.View().IsOpenAI() || provider.Record.Type == capability.ProviderTypeUpstream {
+		return true
+	}
+	if provider.Record.Type != capability.ProviderTypeAPIKey {
+		return false
+	}
+	baseURL := strings.TrimSpace(provider.View().GetCredential("base_url"))
+	if baseURL == "" {
+		return false
+	}
+	// A malformed custom URL cannot establish the official counting endpoint
+	// identity, so parse failure selects local estimation along with other custom hosts.
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return true
+	}
+	return !strings.EqualFold(parsed.Hostname(), "api.openai.com")
 }
 
 // resolveAnthropicInputTokensDialect builds the OpenAI Responses convert.Dialect
@@ -400,10 +317,10 @@ func extractCountingModelRaw(body []byte) (string, error) {
 	return modelOnly.Model, nil
 }
 
-// countingPayloadToLegacyRequest populates a legacy tokenestimate.Request view
-// from p so existing callers inspecting Request fields stay compatible. Input
-// and ToolChoice receive independent byte copies while Payload owns lossless
-// upstream serialization and local estimation.
+// countingPayloadToLegacyRequest populates a tokenestimate.Request view from p
+// so callers inspecting Request fields stay compatible. Input and ToolChoice
+// receive independent byte copies while Payload owns lossless upstream
+// serialization and local estimation.
 func countingPayloadToLegacyRequest(p tokenestimate.CountingPayload) tokenestimate.Request {
 	req := tokenestimate.Request{
 		Model:        p.Model,
@@ -415,7 +332,7 @@ func countingPayloadToLegacyRequest(p tokenestimate.CountingPayload) tokenestima
 	if len(p.Tools) > 0 {
 		rawTools, err := jsonv2.Marshal(p.Tools, jsontext.AllowInvalidUTF8(true))
 		if err == nil {
-			// Best-effort legacy view population skips tool shapes that ResponsesTool
+			// Best-effort Request view population skips tool shapes that ResponsesTool
 			// cannot decode because MarshalBody and EstimateLocal read p.Payload directly.
 			_ = json.Unmarshal(rawTools, &req.Tools)
 		}

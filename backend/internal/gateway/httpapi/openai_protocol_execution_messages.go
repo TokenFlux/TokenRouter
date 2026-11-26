@@ -24,10 +24,7 @@ import (
 // and model capture; callers inspect both returned observation and error
 // before deciding completion or another provider.
 func (s *OpenAITextExecutor) Messages(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error) {
-	var ports openaiexecution.MessagesPorts = &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tlsRouterMatch}
-	if s != nil && s.UseIRConversion {
-		ports = s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
-	}
+	ports := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
 	result, err := openaiexecution.RunMessages(ctx, body, promptCacheKey, defaultMappedModel, ports)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)

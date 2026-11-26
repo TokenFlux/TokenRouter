@@ -52,12 +52,11 @@ import (
 //
 // Scripted runs execute inside isolated temporary directories with synthetic
 // lab API keys and deterministic or per-run random markers, verifying native
-// passthrough controls before evaluating cross-protocol conversion baselines in
-// legacy_baseline.json. Record mode captures untouched client requests at the
-// gateway ingress into testdata/corpus/_incoming/ for cmd/corpus sanitization,
-// while live mode proxies to real providers only when
-// TOKENROUTER_CLIENTLAB_CONTAINER=1 proves execution inside the disposable
-// tools/clientlab/Dockerfile container.
+// passthrough controls and cross-protocol IR conversion routes end-to-end.
+// Record mode captures untouched client requests at the gateway ingress into
+// testdata/corpus/_incoming/ for cmd/corpus sanitization, while live mode
+// proxies to real providers only when TOKENROUTER_CLIENTLAB_CONTAINER=1 proves
+// execution inside the disposable tools/clientlab/Dockerfile container.
 
 const (
 	// Environment variable names gate T6 subprocess execution, select scripted,
@@ -699,8 +698,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 				// Turn 2 must always land on the client's native protocol path.
 				require.Equal(t, pair.profile.clientProtocol, pair.turn2Native.upstreamProtocol, pair.slug)
 
-				// Verify router, dynamic Turn 2 pricing, and provider switching with
-				// UseIRConversion enabled against a local loopback fake upstream.
+				// Verify router, dynamic Turn 2 pricing, and provider switching
+				// against a local loopback fake upstream.
 				turn2SSE := buildUpstreamTextSSE(pair.turn2Native.upstreamProtocol, pair.turn2Native.upstreamModel, "canary_guard", "guard_ok")
 				turn2Mock := mockupstream.NewWithConfig(mockupstream.Config{
 					Script: testkit.Script{
@@ -712,9 +711,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 				turn1Lab := buildLiveCanaryProviderSpec(101, "http://127.0.0.1:19901", pair.turn1Provider, pair.turn1Endpoint.apiKey)
 				turn2Lab := buildLiveCanaryProviderSpec(202, turn2Srv.URL, pair.turn2Native, pair.turn2Endpoint.apiKey)
 				router := newProtocolLabRouter(t, labOptions{
-					Providers:       []labProvider{turn1Lab},
-					Pricing:         liveCanaryPricingMap(turn1Lab, turn2Lab),
-					UseIRConversion: true,
+					Providers: []labProvider{turn1Lab},
+					Pricing:   liveCanaryPricingMap(turn1Lab, turn2Lab),
 				})
 				router.SetProviders(t, []labProvider{turn2Lab})
 				gwSrv := httptest.NewServer(router)
@@ -828,9 +826,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		haikuSrv := httptest.NewServer(haikuMock)
 		haikuLab := buildLiveCanaryProviderSpec(301, haikuSrv.URL, group1Pair.turn1Provider, group1Pair.turn1Endpoint.apiKey)
 		haikuRouter := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{haikuLab},
-			Pricing:         liveCanaryPricingMap(haikuLab),
-			UseIRConversion: true,
+			Providers: []labProvider{haikuLab},
+			Pricing:   liveCanaryPricingMap(haikuLab),
 		})
 		haikuGwSrv := httptest.NewServer(haikuRouter)
 		codexSpec := stage7ClientSpecForProtocol(protocol.ProtocolOpenAIResponses)
@@ -872,8 +869,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 
 // TestClientLabScenarios executes real Codex CLI, Claude Code, and pi
 // subprocesses across lab_text and lab_tool when TOKENROUTER_CLIENTLAB=1 is set.
-// Native passthrough controls run first and must pass 100%, followed by legacy
-// cross-protocol conversion routes validated against legacy_baseline.json.
+// Both native passthrough controls and cross-protocol IR conversion routes must
+// pass 100% with zero gateway 5xx responses and exact usage settlement parity.
 func TestClientLabScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -906,8 +903,6 @@ func TestClientLabScenarios(t *testing.T) {
 		}
 	}
 
-	resultsByKey := make(map[string]testkit.LegacyBaselineEntry, len(routes)*len(clientLabScenarios))
-
 	// Phase 1: Native passthrough controls must succeed across every client and scenario.
 	t.Run("native_controls", func(t *testing.T) {
 		for _, route := range nativeRoutes {
@@ -919,94 +914,33 @@ func TestClientLabScenarios(t *testing.T) {
 						captureDir = incomingDir
 					}
 					entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, captureDir)
-					if entry.Status != testkit.BaselineStatusPass {
-						t.Fatalf("native control %s failed (rules=%v): %s", cellName, entry.Rules, diag)
-					}
-					resultsByKey[entry.Route+"|"+entry.Scenario] = entry
+					require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+						"native control %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 				})
 			}
 		}
 	})
 
-	var expectedByKey map[string]testkit.LegacyBaselineEntry
-	if !testkit.GoldenUpdateEnabled() {
-		onDiskBytes, readErr := os.ReadFile(filepath.Join(protocolLabBaselineDir, testkit.LegacyBaselineFile))
-		require.NoError(t, readErr)
-		var parsed testkit.LegacyBaseline
-		require.NoError(t, json.Unmarshal(onDiskBytes, &parsed))
-		require.NotNil(t, parsed.ClientLab, "legacy_baseline.json must contain client_lab; set %s=1 to populate", testkit.GoldenUpdateEnv)
-		expectedByKey = make(map[string]testkit.LegacyBaselineEntry, len(parsed.ClientLab.Entries))
-		for _, e := range parsed.ClientLab.Entries {
-			expectedByKey[e.Route+"|"+e.Scenario] = e
-		}
-	}
-
-	// Phase 2: Cross-protocol conversion routes run on the legacy engine and compare against legacy_baseline.json.
-	var unclassified []string
+	// Phase 2: Cross-protocol conversion routes run on the IR engine and must pass 100%.
 	t.Run("conversion_routes", func(t *testing.T) {
 		for _, route := range conversionRoutes {
 			for _, scenario := range clientLabScenarios {
 				cellName := route.slug + "/" + scenario
 				t.Run(cellName, func(t *testing.T) {
 					entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-					if entry.Status == testkit.BaselineStatusFail {
-						reason := describeLegacyClientLabFailureReason(entry.Route, entry.Scenario, entry.Rules)
-						if reason == "" {
-							unclassified = append(unclassified, fmt.Sprintf("%s rules=%v diag=%s", cellName, entry.Rules, diag))
-						}
-						entry.Reason = reason
-					}
-					if expectedByKey != nil {
-						want, ok := expectedByKey[entry.Route+"|"+entry.Scenario]
-						if !ok {
-							t.Fatalf("client_lab baseline cell %s missing from legacy_baseline.json; set %s=1 to update", cellName, testkit.GoldenUpdateEnv)
-						}
-						if entry.Status != want.Status || !slices.Equal(entry.Rules, want.Rules) {
-							t.Fatalf(
-								"legacy client_lab baseline mismatch for %s:\n  got:  status=%s rules=%v (%s)\n  want: status=%s rules=%v reason=%q",
-								cellName,
-								entry.Status, entry.Rules, diag,
-								want.Status, want.Rules, want.Reason,
-							)
-						}
-					}
-					resultsByKey[entry.Route+"|"+entry.Scenario] = entry
+					require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+						"conversion route %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 				})
 			}
 		}
 	})
-
-	if len(unclassified) > 0 {
-		t.Fatalf("unclassified T6 legacy conversion failures (%d):\n  %s", len(unclassified), strings.Join(unclassified, "\n  "))
-	}
-
-	// Assemble entries in canonical route-major order so legacy_baseline.json is deterministic.
-	var got testkit.LegacyClientLabBaseline
-	for _, route := range routes {
-		for _, scenario := range clientLabScenarios {
-			entry, ok := resultsByKey[route.slug+"|"+scenario]
-			require.True(t, ok, "missing result for %s/%s", route.slug, scenario)
-			got.Summary.Total++
-			switch entry.Status {
-			case testkit.BaselineStatusPass:
-				got.Summary.Passed++
-			case testkit.BaselineStatusFail:
-				got.Summary.Failed++
-			case testkit.BaselineStatusSkip:
-				got.Summary.Skipped++
-			}
-			got.Entries = append(got.Entries, entry)
-		}
-	}
-
-	testkit.AssertLegacyClientLabBaseline(t, protocolLabBaselineDir, got)
 }
 
 // TestClientLabIRResponsesUpstreamScenarios runs real Claude Code (--bare and
 // default) and pi (Chat and Messages) CLI subprocesses against the OpenAI
-// Responses upstream family with UseIRConversion enabled when
-// TOKENROUTER_CLIENTLAB=1 is set. Every Responses-upstream conversion cell must
-// pass with zero gateway 5xx responses and exact usage settlement parity.
+// Responses upstream family when TOKENROUTER_CLIENTLAB=1 is set. Every
+// Responses-upstream conversion cell must pass with zero gateway 5xx responses
+// and exact usage settlement parity.
 func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1028,7 +962,7 @@ func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
 		for _, scenario := range clientLabScenarios {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
-				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"IR T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
@@ -1038,9 +972,9 @@ func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
 
 // TestClientLabIRChatUpstreamScenarios runs real Codex CLI, Claude Code
 // (--bare and default), and pi (Responses and Messages) CLI subprocesses
-// against the OpenAI Chat Completions upstream family with UseIRConversion
-// enabled when TOKENROUTER_CLIENTLAB=1 is set. Every Chat-upstream conversion
-// cell must pass with zero gateway 5xx responses and exact usage settlement parity.
+// against the OpenAI Chat Completions upstream family when
+// TOKENROUTER_CLIENTLAB=1 is set. Every Chat-upstream conversion cell must pass
+// with zero gateway 5xx responses and exact usage settlement parity.
 func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1062,7 +996,7 @@ func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
 		for _, scenario := range clientLabScenarios {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
-				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"IR Chat T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
@@ -1072,9 +1006,8 @@ func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
 
 // TestClientLabIRMessagesUpstreamScenarios runs real Codex CLI and pi (Chat and
 // Responses) CLI subprocesses against the Anthropic Messages upstream family
-// (codex_via_anthropic, pi_chat_via_anthropic, pi_responses_via_anthropic) with
-// UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set. Every cell,
-// including codex_via_anthropic which failed under legacy conversion, must pass.
+// (codex_via_anthropic, pi_chat_via_anthropic, pi_responses_via_anthropic) when
+// TOKENROUTER_CLIENTLAB=1 is set. Every cell, including codex_via_anthropic, must pass.
 func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1100,20 +1033,20 @@ func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
 		for _, scenario := range clientLabScenarios {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
-				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"IR Messages T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
 		}
 	}
-	require.Equal(t, 1, visitedCodex, "codex_via_anthropic must be exercised under UseIRConversion")
+	require.Equal(t, 1, visitedCodex, "codex_via_anthropic must be exercised")
 }
 
 // TestClientLabIRGrokResponsesUpstreamScenarios runs real pi (Chat and Messages)
 // and Claude Code (--bare and default) CLI subprocesses against OAuth and API
-// Key Grok Responses upstreams with UseIRConversion enabled when
-// TOKENROUTER_CLIENTLAB=1 is set. Every cell must pass with zero gateway 5xx
-// responses, strict function-only request compliance, and exact usage parity.
+// Key Grok Responses upstreams when TOKENROUTER_CLIENTLAB=1 is set. Every cell
+// must pass with zero gateway 5xx responses, strict function-only request
+// compliance, and exact usage parity.
 func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1149,7 +1082,7 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 		for _, scenario := range clientLabScenarios {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
-				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"IR Grok Responses T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
@@ -1342,7 +1275,7 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 // TestClientLabIRGeminiUpstreamScenarios runs real Codex CLI, Claude Code
 // (--bare and default), and pi (Chat, Responses, Messages, and native Gemini)
 // CLI subprocesses against Google Gemini, Vertex Gemini, and OpenCode Gemini
-// GenerateContent upstreams with UseIRConversion enabled when
+// GenerateContent upstreams when
 // TOKENROUTER_CLIENTLAB=1 is set. Every base lab_text and lab_tool cell must
 // pass with zero gateway 5xx responses, zero upstream validation violations,
 // and exact usage settlement parity.
@@ -1380,7 +1313,7 @@ func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 		for _, scenario := range clientLabScenarios {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
-				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "", true)
+				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"IR Gemini T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
@@ -1580,9 +1513,9 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 // Codex CLI lab_custom_tool apply_patch workflow across same-protocol function-only
 // OpenAI Responses upstreams (OpenAI API Key passthrough, Grok OAuth and API Key,
 // and DeepSeek API Key Responses) as well as the Responses WebSocket HTTP bridge
-// when TOKENROUTER_CLIENTLAB=1 is enabled. Scripted runs verify both legacy and IR
-// adaptation paths with zero regressions and full function-only validation, while
-// record mode captures raw two-turn Codex apply_patch requests into _incoming/.
+// when TOKENROUTER_CLIENTLAB=1 is enabled. Scripted runs verify client-tool
+// adaptation with full function-only validation, while record mode captures raw
+// two-turn Codex apply_patch requests into _incoming/.
 func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1601,18 +1534,15 @@ func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
 		incomingDir := resolveClientLabIncomingDir(mode)
 		require.NoError(t, os.MkdirAll(incomingDir, 0o755))
 		nativeRoute := makeCustomClientLabRoute("codex", findLabProviderKind("openai"))
-		runStage5CodexCustomToolCell(t, labRoot, nativeRoute, mode, incomingDir, false, true)
+		runStage5CodexCustomToolCell(t, labRoot, nativeRoute, mode, incomingDir, false)
 		return
 	}
 
 	httpProviders := stage5FunctionOnlyResponsesProviders()
 	for _, provSpec := range httpProviders {
 		route := makeCustomClientLabRoute("codex", provSpec)
-		t.Run(route.slug+"/legacy", func(t *testing.T) {
-			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", false, false)
-		})
-		t.Run(route.slug+"/ir", func(t *testing.T) {
-			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", false, true)
+		t.Run(route.slug, func(t *testing.T) {
+			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", false)
 		})
 	}
 
@@ -1627,11 +1557,8 @@ func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
 			profile:  findClientLabProfile("codex"),
 			provider: provSpec,
 		}
-		t.Run(route.slug+"/legacy", func(t *testing.T) {
-			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", true, false)
-		})
-		t.Run(route.slug+"/ir", func(t *testing.T) {
-			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", true, true)
+		t.Run(route.slug, func(t *testing.T) {
+			runStage5CodexCustomToolCell(t, labRoot, route, mode, "", true)
 		})
 	}
 }
@@ -1640,8 +1567,8 @@ func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
 // and pi subprocesses across every remaining non-Antigravity, non-Qoder
 // [route_table] entry in testdata/golden/routes.txt (including Anthropic OAuth,
 // Setup Token, AWS Bedrock EventStream, and Vertex Claude, OpenAI OAuth, Gemini
-// OAuth and Vertex Chat, Grok Chat, Kimi, Zhipu, DeepSeek, and OpenCode) with
-// UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 is set in scripted mode.
+// OAuth and Vertex Chat, Grok Chat, Kimi, Zhipu, DeepSeek, and OpenCode) when
+// TOKENROUTER_CLIENTLAB=1 is set in scripted mode.
 // Every route executes a full two-turn lab_tool exchange and must pass with
 // zero gateway 5xx responses, zero strict request violations, and exact usage parity.
 func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
@@ -1663,7 +1590,7 @@ func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
 	for _, route := range routes {
 		cellName := route.slug + "/" + clientLabScenarioTool
 		t.Run(cellName, func(t *testing.T) {
-			entry, diag := executeClientLabScriptedCell(t, labRoot, route, clientLabScenarioTool, mode, "", true)
+			entry, diag := executeClientLabScriptedCell(t, labRoot, route, clientLabScenarioTool, mode, "")
 			require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 				"IR Stage 7 route matrix cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 		})
@@ -1671,7 +1598,7 @@ func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
 }
 
 // TestClientLabIRLiveCanaryScenarios executes Section 6.8 Step 4's five live
-// canary groups with UseIRConversion enabled when TOKENROUTER_CLIENTLAB=1 and
+// canary groups when TOKENROUTER_CLIENTLAB=1 and
 // TOKENROUTER_CLIENTLAB_MODE=live are set inside the disposable container.
 // Non-live modes return immediately without reading live provider environment
 // variables or initiating outbound network connections.
@@ -1784,12 +1711,17 @@ func clientBinaryPath(binDir, name string) string {
 }
 
 // buildClientLabRoutes expands clientLabProfiles across their configured
-// target provider kinds in deterministic order.
+// target provider kinds in deterministic order. Gemini routes target
+// toggle-capable gemini-2.5-flash so non-reasoning CLI templates encoding
+// effort="none" or MAX_THINKING_TOKENS=0 map cleanly to thinkingBudget=0.
 func buildClientLabRoutes() []clientLabRoute {
 	var out []clientLabRoute
 	for _, prof := range clientLabProfiles {
 		for _, provKind := range prof.providerKinds {
 			provSpec := findLabProviderKind(provKind)
+			if provSpec.upstreamProtocol == protocol.ProtocolGeminiGenerateContent {
+				provSpec.upstreamModel = "gemini-2.5-flash"
+			}
 			out = append(out, clientLabRoute{
 				slug:     prof.slug + "_via_" + provSpec.kind,
 				profile:  prof,
@@ -1813,7 +1745,6 @@ func executeClientLabScriptedCell(
 	scenario string,
 	mode clientLabMode,
 	captureDir string,
-	useIR ...bool,
 ) (testkit.LegacyBaselineEntry, string) {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1841,10 +1772,9 @@ func executeClientLabScriptedCell(
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		StallTimeout:    15 * time.Second,
-		HeaderTimeout:   15 * time.Second,
-		UseIRConversion: len(useIR) > 0 && useIR[0],
+		Providers:     []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
+		StallTimeout:  15 * time.Second,
+		HeaderTimeout: 15 * time.Second,
 	})
 
 	corpusScenario := scenario + route.profile.corpusScenarioSuffix
@@ -2034,7 +1964,7 @@ func newClientLabScriptedUpstreamServer(
 
 // stage7RemainingClientLabRoutes constructs the 37 scripted T6 routes that
 // complete 100% real-CLI coverage of every non-Antigravity, non-Qoder
-// [route_table] entry in testdata/golden/routes.txt under UseIRConversion.
+// [route_table] entry in testdata/golden/routes.txt.
 func stage7RemainingClientLabRoutes() []clientLabRoute {
 	anthropicOAuth := labProviderKindSpec{
 		kind:             "anthropic_oauth",
@@ -2749,7 +2679,7 @@ func inspectLeadingLiveCanarySSE(body io.Reader) ([]byte, bool) {
 }
 
 // runStage7LiveCanaries executes Section 6.8 Step 4's five live canary groups
-// via mockupstream's ModeProxyRecord with UseIRConversion enabled inside the
+// via mockupstream's ModeProxyRecord inside the
 // disposable container. Each configured pair runs lab_reasoning_tool and, when
 // its native Turn 2 endpoint is also configured, lab_switch_provider landing
 // Turn 2 on the client's native path; invoking live mode with zero configured
@@ -2793,7 +2723,7 @@ func runStage7LiveCanaries(t *testing.T, labRoot string) {
 }
 
 // runLiveReasoningToolCanary runs Section 6.8 Step 4's lab_reasoning_tool live
-// canary for pair with UseIRConversion enabled through ModeProxyRecord. It
+// canary for pair through ModeProxyRecord. It
 // asserts clean two-turn shell tool completion, Turn 2 tool-result replay, zero
 // leaked trc1: carriers on outbound requests, and exact UsageLog settlement parity.
 func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair liveCanaryPairSpec) {
@@ -2825,11 +2755,10 @@ func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair 
 
 	turn1Lab := buildLiveCanaryProviderSpec(101, upSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey)
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{turn1Lab},
-		Pricing:         liveCanaryPricingMap(turn1Lab),
-		StallTimeout:    150 * time.Second,
-		HeaderTimeout:   150 * time.Second,
-		UseIRConversion: true,
+		Providers:     []labProvider{turn1Lab},
+		Pricing:       liveCanaryPricingMap(turn1Lab),
+		StallTimeout:  150 * time.Second,
+		HeaderTimeout: 150 * time.Second,
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)
@@ -2871,7 +2800,7 @@ func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair 
 }
 
 // runLiveSwitchProviderCanary runs Section 6.8 Step 4's lab_switch_provider
-// live canary for pair with UseIRConversion enabled. Turn 1 executes on
+// live canary for pair. Turn 1 executes on
 // pair.turn1Provider and Turn 2 dynamically switches the active provider to
 // pair.turn2Native as soon as the client sends its tool result, verifying that
 // PrepareNativeReplay strips foreign trc1: carriers cleanly on the native path.
@@ -2926,11 +2855,10 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 	turn1Lab := buildLiveCanaryProviderSpec(101, firstSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey)
 	turn2Lab := buildLiveCanaryProviderSpec(202, secondSrv.URL, pair.turn2Native, pair.turn2Endpoint.apiKey)
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{turn1Lab},
-		Pricing:         liveCanaryPricingMap(turn1Lab, turn2Lab),
-		StallTimeout:    150 * time.Second,
-		HeaderTimeout:   150 * time.Second,
-		UseIRConversion: true,
+		Providers:     []labProvider{turn1Lab},
+		Pricing:       liveCanaryPricingMap(turn1Lab, turn2Lab),
+		StallTimeout:  150 * time.Second,
+		HeaderTimeout: 150 * time.Second,
 	})
 
 	var switched sync.Once
@@ -3839,39 +3767,6 @@ func summarizeLiveProxyExchanges(reqs []mockupstream.RecordedRequest) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// describeLegacyClientLabFailureReason maps each verified failing (route,
-// scenario, rules) tuple on the legacy bridge engine to a single-line root
-// cause stored in legacy_baseline.json. Unrecognized combinations return empty
-// so evaluate fails loudly rather than writing generic placeholder reasons.
-func describeLegacyClientLabFailureReason(route, scenario string, rules []string) string {
-	codexTextRules := []string{
-		"MSG-MAX-TOKENS",
-		"MSG-THINKING",
-		ruleT6ClientExitNonZero,
-		ruleT6ClientErrorEvent,
-		ruleT6MissingExpectedText,
-		ruleT6UsageSettlementMismatch,
-	}
-	codexToolRules := []string{
-		"MSG-MAX-TOKENS",
-		"MSG-THINKING",
-		ruleT6ClientExitNonZero,
-		ruleT6ClientErrorEvent,
-		ruleT6MissingExpectedText,
-		ruleT6ToolFileMismatch,
-		ruleT6ToolExecCountMismatch,
-		ruleT6MissingTurn2ToolResult,
-		ruleT6UsageSettlementMismatch,
-	}
-	if route == "codex_via_anthropic" && scenario == clientLabScenarioText && slices.Equal(rules, codexTextRules) {
-		return "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
-	}
-	if route == "codex_via_anthropic" && scenario == clientLabScenarioTool && slices.Equal(rules, codexToolRules) {
-		return "ResponsesToAnthropicRequest maps Codex CLI reasoning.effort \"none\" to output_config.effort \"none\" (rejected by MSG-THINKING) and sets thinking.budget_tokens 10240 above default max_tokens 8192 (rejected by MSG-MAX-TOKENS)."
-	}
-	return ""
-}
-
 // stage2ClientLabExtendedRoutes returns all 18 Stage 2 client-to-upstream
 // matrix cells (6 native controls and 12 cross-protocol conversion routes)
 // from buildClientLabRoutes(). Gemini client and Gemini upstream cells stay
@@ -3895,7 +3790,7 @@ func stage2ClientLabExtendedRoutes() []clientLabRoute {
 // native control) from buildClientLabRoutes() in deterministic profile order.
 // Each cell targets toggle-capable gemini-2.5-flash so non-reasoning CLI runs
 // configured with effort="none" or MAX_THINKING_TOKENS=0 encode thinkingBudget=0
-// under UseIRConversion while keeping protocolLabProviders' legacy model intact.
+// while keeping protocolLabProviders' legacy model intact.
 func stage3ClientLabGeminiRoutes() []clientLabRoute {
 	var out []clientLabRoute
 	for _, r := range buildClientLabRoutes() {
@@ -3948,7 +3843,7 @@ func makeCustomClientLabRoute(profileSlug string, provSpec labProviderKindSpec) 
 }
 
 // runExtendedParallelToolCell executes Section 5.7's lab_tool_parallel scenario
-// on route with UseIRConversion enabled. Turn 1 streams two parallel shell tool
+// on route. Turn 1 streams two parallel shell tool
 // calls writing markers to part_a.txt and part_b.txt, and Turn 2 verifies both
 // files, zero gateway 5xx responses, and single usage settlement per request.
 func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRoute) {
@@ -4005,8 +3900,7 @@ func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRo
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		UseIRConversion: true,
+		Providers: []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)
@@ -4043,7 +3937,7 @@ func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRo
 }
 
 // runExtendedReasoningToolCell executes Section 5.7's lab_reasoning_tool
-// scenario on route with UseIRConversion enabled. Turn 1 streams reasoning with
+// scenario on route. Turn 1 streams reasoning with
 // the upstream's continuity token plus a shell tool call, and Turn 2 enforces
 // strict dialect validation, zero leaked trc1: carriers, and single usage
 // settlement per request.
@@ -4087,8 +3981,7 @@ func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabR
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		UseIRConversion: true,
+		Providers: []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)
@@ -4197,8 +4090,7 @@ func runExtendedSwitchProviderCell(
 	defer secondSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, firstSrv.URL, turn1Spec)},
-		UseIRConversion: true,
+		Providers: []labProvider{makeLabProviderSpec(101, 0, firstSrv.URL, turn1Spec)},
 	})
 
 	var switched sync.Once
@@ -4315,7 +4207,6 @@ func runExtendedFailoverCell(t *testing.T, labRoot string, route clientLabRoute)
 			makeLabProviderSpec(102, 1, p2Srv.URL, route.provider),
 		},
 		MaxProviderSwitches: 2,
-		UseIRConversion:     true,
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)
@@ -4386,8 +4277,7 @@ func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		UseIRConversion: true,
+		Providers: []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)
@@ -4426,13 +4316,13 @@ func runExtendedTruncatedCell(t *testing.T, labRoot string, route clientLabRoute
 }
 
 // runExtendedCustomToolCell executes Section 5.7's lab_custom_tool scenario on
-// Codex CLI with UseIRConversion enabled. Turn 1 lowers apply_patch to a JSON
+// Codex CLI. Turn 1 lowers apply_patch to a JSON
 // function tool on Chat, Messages, Gemini GenerateContent, and function-only
 // Responses upstreams and restores a freeform custom_tool_call so Codex patches
 // target.txt before completing Turn 2.
 func runExtendedCustomToolCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
-	runStage5CodexCustomToolCell(t, labRoot, route, clientLabModeScripted, "", false, true)
+	runStage5CodexCustomToolCell(t, labRoot, route, clientLabModeScripted, "", false)
 }
 
 // stage5OpenAIAPIKeyPassthroughLabSpec returns an OpenAI API Key Responses
@@ -4496,7 +4386,6 @@ func runStage5CodexCustomToolCell(
 	mode clientLabMode,
 	captureDir string,
 	useWebSocket bool,
-	useIR bool,
 ) {
 	t.Helper()
 	token := generateClientLabMarker(t, mode, route.slug, clientLabScenarioCustomTool)
@@ -4542,7 +4431,6 @@ func runStage5CodexCustomToolCell(
 	lab := newProtocolLabRouter(t, labOptions{
 		Providers:        []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
 		AllowedProtocols: allowed,
-		UseIRConversion:  useIR,
 	})
 	gwRec := &clientLabGatewayRecorder{
 		next:       lab,
@@ -4604,7 +4492,7 @@ func runStage5CodexCustomToolCell(
 }
 
 // runExtendedLongStreamCell executes Section 5.7's lab_long_stream scenario on
-// route with UseIRConversion enabled. Turn 1 streams a 2 KiB shell payload
+// route. Turn 1 streams a 2 KiB shell payload
 // fragmented across 16 argument deltas and Turn 2 streams 32 text delta chunks,
 // verifying intact disk output and single usage settlement per request.
 func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRoute) {
@@ -4655,8 +4543,7 @@ func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRout
 	defer upSrv.Close()
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
-		UseIRConversion: true,
+		Providers: []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, route.provider)},
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)

@@ -3,7 +3,6 @@ package openaiforward
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -13,24 +12,19 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // fakeConvertedRawChatPorts provides controllable in-memory stubs implementing
-// both RawFallbackPorts and ConvertedRawChatPorts for Chat fallback runner tests.
+// ConvertedRawChatPorts for Chat fallback runner unit tests.
 type fakeConvertedRawChatPorts struct {
-	irEnabled       bool                // whether IRConvertedRawChatPorts returns true
 	profile         MessagesProfile     // provider profile snapshot
 	dialect         convert.Dialect     // target Chat dialect returned by ResolveChatDialect
 	mappedUpstream  string              // model returned by UpstreamModel when non-empty
 	preparedCalls   int                 // count of PrepareModel invocations
-	recacheCalled   bool                // true if legacy RecacheInput was invoked
-	lookupCalled    bool                // true if legacy ReasoningContent was invoked
 	grokUsageCalled bool                // true if UpdateGrokUsage was invoked
 	cyberMarked     bool                // returned by CyberPolicy
 	sentBodies      [][]byte            // outbound Chat request bodies sent via SendCC
@@ -65,21 +59,8 @@ func (s *rawChatTestSink) Emit(ev upstream.OutputEvent) error {
 	return nil
 }
 
-// IRConvertedRawChatPorts returns f and true when f.irEnabled is set on the
-// test stub. Disabled stubs return nil and false so MessagesViaRawChat and
-// ResponsesViaRawChat execute their legacy code paths.
-func (f *fakeConvertedRawChatPorts) IRConvertedRawChatPorts() (ConvertedRawChatPorts, bool) {
-	if !f.irEnabled {
-		return nil, false
-	}
-	return f, true
-}
-
 // Profile returns the configured MessagesProfile snapshot for the attempt.
 func (f *fakeConvertedRawChatPorts) Profile() MessagesProfile { return f.profile }
-
-// Error records the HTTP status code from legacy RawFallbackPorts error calls.
-func (f *fakeConvertedRawChatPorts) Error(status int, _, _ string) { f.errStatus = status }
 
 // SourceError records the client source protocol and HTTP status code on f.
 func (f *fakeConvertedRawChatPorts) SourceError(source protocol.ProtocolID, status int, _, _ string) {
@@ -133,16 +114,6 @@ func (f *fakeConvertedRawChatPorts) MessagesEffortValue(clientEffort, _, convert
 	return convertedEffort
 }
 
-// AnthropicToChat returns an empty ChatCompletionsRequest to satisfy legacy RawFallbackPorts.
-func (f *fakeConvertedRawChatPorts) AnthropicToChat(*protocolanthropic.AnthropicRequest) (*protocolopenai.ChatCompletionsRequest, error) {
-	return &protocolopenai.ChatCompletionsRequest{}, nil
-}
-
-// MessagesEffort returns converted unchanged to satisfy legacy RawFallbackPorts.
-func (f *fakeConvertedRawChatPorts) MessagesEffort(_ *protocolanthropic.AnthropicRequest, _, converted string) string {
-	return converted
-}
-
 // PrepareModel increments f.preparedCalls to record post-encoding model
 // attribute preparation during unit tests. Returned byte slices are cloned so
 // subsequent caller mutations never alias captured request payloads.
@@ -156,11 +127,6 @@ func (f *fakeConvertedRawChatPorts) ApplyEffort(_ context.Context, body []byte) 
 	return body, false, nil
 }
 
-// FastFallback returns body unchanged to satisfy legacy RawFallbackPorts.
-func (f *fakeConvertedRawChatPorts) FastFallback(_ context.Context, _ string, body []byte) ([]byte, error) {
-	return body, nil
-}
-
 // ApplySourceFast returns body unchanged with a nil error in default unit stubs.
 func (f *fakeConvertedRawChatPorts) ApplySourceFast(_ context.Context, _ protocol.ProtocolID, _ string, body []byte) ([]byte, error) {
 	return body, nil
@@ -168,15 +134,6 @@ func (f *fakeConvertedRawChatPorts) ApplySourceFast(_ context.Context, _ protoco
 
 // Debug discards structured debug log fields during unit tests.
 func (f *fakeConvertedRawChatPorts) Debug(string, ...zap.Field) {}
-
-// RecacheInput records legacy reasoning-cache writes so IR tests assert non-use.
-func (f *fakeConvertedRawChatPorts) RecacheInput(json.RawMessage) { f.recacheCalled = true }
-
-// ReasoningContent records legacy reasoning-cache reads so IR tests assert non-use.
-func (f *fakeConvertedRawChatPorts) ReasoningContent(string) string {
-	f.lookupCalled = true
-	return ""
-}
 
 // ObserveModel records the mapped upstream model string onto f.observedModel.
 func (f *fakeConvertedRawChatPorts) ObserveModel(m string) { f.observedModel = m }
@@ -213,18 +170,6 @@ func (f *fakeConvertedRawChatPorts) FailoverHTTP(context.Context, *http.Response
 	return f.failoverErr
 }
 
-// AnthropicError records ProtocolAnthropicMessages on f.errSource for legacy calls.
-func (f *fakeConvertedRawChatPorts) AnthropicError(_ *http.Response, model string) (*Result, error) {
-	f.errSource = protocol.ProtocolAnthropicMessages
-	return &Result{BillingModel: model}, nil
-}
-
-// ResponsesError records ProtocolOpenAIResponses on f.errSource for legacy calls.
-func (f *fakeConvertedRawChatPorts) ResponsesError(_ context.Context, _ *http.Response, _ []byte, model string) (*Result, error) {
-	f.errSource = protocol.ProtocolOpenAIResponses
-	return &Result{BillingModel: model}, nil
-}
-
 // SourceErrorResponse records source on f.errSource and returns a stub Result.
 func (f *fakeConvertedRawChatPorts) SourceErrorResponse(_ context.Context, source protocol.ProtocolID, _ *http.Response, _ []byte, model string) (*Result, error) {
 	f.errSource = source
@@ -239,11 +184,6 @@ func (f *fakeConvertedRawChatPorts) UpdateGrokUsage(context.Context, string, htt
 // Sink returns a rawChatTestSink writing captured bytes into f.sinkBuf.
 func (f *fakeConvertedRawChatPorts) Sink() upstream.OutputSink {
 	return &rawChatTestSink{owner: f}
-}
-
-// RawOptions returns zero-valued RawResponseOptions to satisfy legacy RawFallbackPorts.
-func (f *fakeConvertedRawChatPorts) RawOptions(*http.Response, string, string, *string) openai.RawResponseOptions {
-	return openai.RawResponseOptions{}
 }
 
 // ConvertedRawOptions builds ConvertedRawChatOptions selecting "api_error" for
@@ -267,9 +207,9 @@ func (f *fakeConvertedRawChatPorts) CyberPolicy() bool { return f.cyberMarked }
 
 // TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache
 // sends a summary-less Responses reasoning item carrying a trc1:plain carrier
-// through ResponsesViaRawChat with IR enabled. It verifies that reasoning_content
-// reaches the Chat upstream, PrepareModel runs after encoding, and neither
-// RecacheInput nor ReasoningContent is called.
+// through ResponsesViaRawChat. It verifies that reasoning_content reaches the
+// Chat upstream, PrepareModel runs after encoding, and Grok prompt_cache_key
+// fields are stripped before sending.
 func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(t *testing.T) {
 	plainCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemePlain,
@@ -286,7 +226,6 @@ func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(
 
 	sseReply := "data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"created\":1760001000,\"model\":\"deepseek-reasoner\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Migration complete.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":5,\"total_tokens\":45}}\n\ndata: [DONE]\n\n"
 	ports := &fakeConvertedRawChatPorts{
-		irEnabled:      true,
 		profile:        MessagesProfile{Profile: Profile{Platform: "grok", Grok: true}, GrokOAuth: true, ID: 7},
 		mappedUpstream: "grok-4",
 		resp: &http.Response{
@@ -299,9 +238,7 @@ func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(
 	res, err := ResponsesViaRawChat(t.Context(), []byte(reqBody), ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
-	require.False(t, ports.recacheCalled, "IR path must not call RecacheInput")
-	require.False(t, ports.lookupCalled, "IR path must not call ReasoningContent")
-	require.Equal(t, 1, ports.preparedCalls, "IR ResponsesViaRawChat must call PrepareModel after encoding")
+	require.Equal(t, 1, ports.preparedCalls, "ResponsesViaRawChat must call PrepareModel after encoding")
 	require.True(t, ports.grokUsageCalled)
 	require.Equal(t, RawChatEndpoint, res.UpstreamEndpoint)
 	require.Equal(t, "deepseek-reasoner", res.UpstreamResponseModel)
@@ -316,16 +253,14 @@ func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(
 }
 
 // TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel sends an
-// Anthropic Messages request with StripEffort=true through MessagesViaRawChat
-// when IR is enabled. It verifies post-encoding PrepareModel execution,
-// pre-stripped ReasoningEffort retention on Result, and source-protocol HTTP
-// >= 400 error routing.
+// Anthropic Messages request with StripEffort=true through MessagesViaRawChat.
+// It verifies post-encoding PrepareModel execution, pre-stripped
+// ReasoningEffort retention on Result, and source-protocol HTTP >= 400 error routing.
 func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *testing.T) {
 	reqBody := `{"model":"claude-sonnet-4-5","max_tokens":512,"stream":false,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"summarize"}]}`
 	jsonReply := `{"id":"chatcmpl_m1","object":"chat.completion","created":1760001100,"model":"glm-5","choices":[{"index":0,"message":{"role":"assistant","content":"Summary ready."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":6,"total_tokens":24}}`
 
 	ports := &fakeConvertedRawChatPorts{
-		irEnabled:      true,
 		profile:        MessagesProfile{Profile: Profile{Platform: "zhipu", OpenAI: false}, ID: 12},
 		dialect:        convert.Dialect{StripEffort: true},
 		mappedUpstream: "glm-5-high",
@@ -348,7 +283,6 @@ func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *test
 	require.Contains(t, ports.sinkBuf.String(), `"Summary ready."`)
 
 	errPorts := &fakeConvertedRawChatPorts{
-		irEnabled:      true,
 		profile:        MessagesProfile{Profile: Profile{Platform: "openai", OpenAI: true}, ID: 13},
 		mappedUpstream: "gpt-4o",
 		resp: &http.Response{
@@ -363,8 +297,7 @@ func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *test
 
 	disabledMaxReq := `{"model":"claude-sonnet-4-5","max_tokens":512,"stream":false,"thinking":{"type":"disabled"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"ping"}]}`
 	minPorts := &fakeConvertedRawChatPorts{
-		irEnabled: true,
-		profile:   MessagesProfile{Profile: Profile{Platform: "openai", OpenAI: true}, ID: 14},
+		profile: MessagesProfile{Profile: Profile{Platform: "openai", OpenAI: true}, ID: 14},
 		dialect: convert.Dialect{
 			Reasoning: convert.ReasoningCapabilities{
 				ControlsKnown: true,

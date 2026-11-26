@@ -49,10 +49,6 @@ type Options struct {
 	//
 	// upstream URL allowlist policy
 	URLValidation egress.ValidationOptions
-	// UseIRConversion enables protocol/convert for Messages cross-protocol
-	// conversion, Bedrock conversion, and native carrier replay independently of
-	// Configured; production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // AttemptState keeps beta policy and response restoration data for one attempt.
@@ -105,10 +101,6 @@ type HTTPBoundary interface {
 	// SearchOutput returns search-emulation presentation backed by the
 	// current HTTP request.
 	SearchOutput() searchtools.Output
-	// ConversionOutput binds Chat or Responses presentation to the supplied
-	// attempt state. Its reverse callback reads ToolNames during output, so
-	// callers retain that state until conversion finishes.
-	ConversionOutput(responses bool, state *AttemptState) forward.Output
 	// ReadResponseBody reads bounded upstream bytes and presents oversize
 	// errors in the selected BodyKind format. The reader remains
 	// caller-owned, and callers inspect the returned error before further

@@ -215,10 +215,10 @@ func TestNativeInputTokensDelayedFailureKeepsAttemptOwnership(t *testing.T) {
 }
 
 // TestForwardResponsesInputTokens_PrepareNativeReplay exercises native
-// /v1/responses/input_tokens preflight with UseIRConversion disabled and enabled.
-// Disabled executors leave trc1 envelopes untouched, literal user "trc1:" text
-// stays intact, same-account targets unpack encrypted_content, and cross-account
-// targets strip encrypted_content and synthetic store=false IDs before PrepareNativeInputTokens.
+// /v1/responses/input_tokens preflight across same-account and cross-account
+// targets. Literal user "trc1:" text stays intact, same-account targets unpack
+// encrypted_content, and cross-account targets strip encrypted_content and
+// synthetic store=false IDs before PrepareNativeInputTokens.
 func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 	carrierAcct7, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeOpenAI,
@@ -235,7 +235,7 @@ func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.4","store":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:plain:demo"},{"type":"reasoning","id":"rs_keep","summary":[{"type":"summary_text","text":"visible summary"}],"encrypted_content":"` + carrierAcct7 + `"},{"type":"reasoning","id":"rs_drop","summary":[],"encrypted_content":"` + foreignCarrier + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
 	literalClean := []byte(`{"model":"gpt-5.4","nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:plain:demo"}]}`)
 
-	runPreflight := func(providerID int64, useIR bool, reqBody []byte) []byte {
+	runPreflight := func(providerID int64, reqBody []byte) []byte {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
@@ -245,7 +245,6 @@ func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":31}`)),
 		}}
 		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
-		svc.Output.Options.UseIRConversion = useIR
 		target := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation,
@@ -261,30 +260,25 @@ func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 		return upstream.lastBody
 	}
 
-	// Disabled switch forwards trc1: envelopes verbatim.
-	gotOff := runPreflight(7, false, body)
-	require.Equal(t, carrierAcct7, gjson.GetBytes(gotOff, "input.1.encrypted_content").String())
-	require.Equal(t, foreignCarrier, gjson.GetBytes(gotOff, "input.2.encrypted_content").String())
-
-	// Literal user "trc1:" leaves prepareNativeInputTokensReplay byte-identical and matches legacy preflight bytes.
+	// Literal user "trc1:" leaves prepareNativeInputTokensReplay byte-identical.
 	auxSvc := newAuxiliaryFixture(auxiliaryFixtureInputs{})
-	auxSvc.Output.Options.UseIRConversion = true
 	directLit, err := auxSvc.prepareNativeInputTokensReplay(context.Background(), &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey},
 	}, literalClean)
 	require.NoError(t, err)
 	require.Equal(t, literalClean, directLit)
-	require.Equal(t, runPreflight(7, false, literalClean), runPreflight(7, true, literalClean))
+	gotLiteral := runPreflight(7, literalClean)
+	require.Equal(t, "literal trc1:plain:demo", gjson.GetBytes(gotLiteral, "input.0.content").String())
 
 	// Same-account (ID=7) unpacks gAAAA_count_acct_7 and drops empty trc1:plain item.
-	gotSame := runPreflight(7, true, body)
+	gotSame := runPreflight(7, body)
 	require.Equal(t, "gAAAA_count_acct_7", gjson.GetBytes(gotSame, "input.1.encrypted_content").String())
 	require.Equal(t, "message", gjson.GetBytes(gotSame, "input.2.type").String())
 	require.False(t, gjson.GetBytes(gotSame, "store").Exists())
 
 	// Cross-account (ID=8) sees store=false BEFORE PrepareNativeInputTokens deletes store,
 	// stripping both encrypted_content and synthetic id while keeping visible summary.
-	gotCross := runPreflight(8, true, body)
+	gotCross := runPreflight(8, body)
 	require.Equal(t, "reasoning", gjson.GetBytes(gotCross, "input.1.type").String())
 	require.Equal(t, "visible summary", gjson.GetBytes(gotCross, "input.1.summary.0.text").String())
 	require.False(t, gjson.GetBytes(gotCross, "input.1.encrypted_content").Exists())

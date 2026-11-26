@@ -62,10 +62,6 @@ type Options struct {
 	// policy.
 	AllowedHosts      []string // permitted upstream host patterns
 	AllowPrivateHosts bool     // private upstream host permission
-	// UseIRConversion enables protocol/convert and codec/generatecontent for
-	// Gemini and Antigravity cross-protocol conversion and count_tokens
-	// translation independently of Configured; production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // Output supplies synchronous HTTP presentation and request-local Google
@@ -329,14 +325,6 @@ func (o Options) ErrorDetail(body []byte) string {
 	return logredact.TruncateUTF8(string(body), n)
 }
 
-// UseIRConversion reports whether this Gemini runtime executes request and
-// response translations through protocol/convert and codec/generatecontent.
-// Nil receivers or disabled startup options return false so callers retain the
-// legacy bridge path without dereferencing options.
-func (s *Gemini) UseIRConversion() bool {
-	return s != nil && s.Options.UseIRConversion
-}
-
 // CallMemory returns a destination-scoped convert.CallMemory view backed by
 // s.ToolCalls when configured or s's embedded toolCalls store otherwise. Nil
 // receivers or scopes lacking a positive APIKeyID, positive ProviderID, or
@@ -356,14 +344,6 @@ func (s *Gemini) toolCallStore() *session.GeminiToolCalls {
 		return s.ToolCalls
 	}
 	return &s.toolCalls
-}
-
-// UseIRConversion reports whether this Antigravity runtime executes request and
-// response translations through protocol/convert and codec/generatecontent.
-// Nil receivers or disabled startup options return false so callers retain the
-// legacy Antigravity path without dereferencing options.
-func (s *Antigravity) UseIRConversion() bool {
-	return s != nil && s.Options.UseIRConversion
 }
 
 // CallMemory returns a destination-scoped convert.CallMemory view backed by

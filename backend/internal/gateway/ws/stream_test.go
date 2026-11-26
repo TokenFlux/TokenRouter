@@ -337,12 +337,11 @@ func (*streamReplayTestPort) Log(string) {}
 // Debug discards verbose per-frame diagnostics during in-memory unit tests.
 func (*streamReplayTestPort) Debug(string) {}
 
-// TestRelayTurn_PrepareNativeReplay exercises pooled WebSocket RelayTurn with
-// UseIRConversion disabled and enabled. Disabled turns forward trc1 envelopes
-// verbatim, literal user "trc1:" payloads stay byte-identical, same-account turns
-// unpack encrypted_content (and feed unpacked bytes into invalid_encrypted_content
-// digest lineage), and cross-account turns strip mismatched envelopes while keeping
-// ClientPayload.PayloadRaw intact for failover.
+// TestRelayTurn_PrepareNativeReplay exercises pooled WebSocket RelayTurn native
+// continuity-carrier replay. Literal user "trc1:" payloads stay byte-identical,
+// same-account turns unpack encrypted_content (and feed unpacked bytes into
+// invalid_encrypted_content digest lineage), and cross-account turns strip
+// mismatched envelopes while keeping ClientPayload.PayloadRaw intact for failover.
 func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 	carrierAcct42, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeOpenAI,
@@ -363,19 +362,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 	carrierPayload := []byte(`{"type":"response.create","model":"gpt-5.4","store":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:plain:demo"},{"type":"reasoning","id":"rs_keep","summary":[{"type":"summary_text","text":"pooled summary"}],"encrypted_content":"` + carrierAcct42 + `"},{"type":"reasoning","id":"rs_drop","summary":[],"encrypted_content":"` + foreignCarrier + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
 	literalPayload := []byte("{\n  \"type\": \"response.create\",\n  \"model\": \"gpt-5.4\",\n  \"nonce\": 9007199254740993,\n  \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"literal trc1:plain:demo\"}]\n}")
 
-	// 1. UseIRConversion=false forwards trc1: verbatim.
-	leaseOff := &streamReplayTestLease{events: [][]byte{completedFrame}}
-	portOff := &streamReplayTestPort{dialect: convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
-	_, err = RelayTurn(context.Background(), portOff, leaseOff, ClientPayload{
-		PayloadRaw:    carrierPayload,
-		PayloadBytes:  len(carrierPayload),
-		OriginalModel: "gpt-5.4",
-		RoutingModel:  "gpt-5.4",
-	}, 1, StreamOptions{ProviderID: 42, WriteTimeout: time.Second, ReadTimeout: time.Second, UseIRConversion: false}, nil)
-	require.NoError(t, err)
-	require.Equal(t, carrierAcct42, gjson.GetBytes(leaseOff.written[0], "input.1.encrypted_content").String())
-
-	// 2. Literal user "trc1:" without token-path carriers remains byte-for-byte identical.
+	// 1. Literal user "trc1:" without token-path carriers remains byte-for-byte identical.
 	leaseLit := &streamReplayTestLease{events: [][]byte{completedFrame}}
 	portLit := &streamReplayTestPort{dialect: convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
 	_, err = RelayTurn(context.Background(), portLit, leaseLit, ClientPayload{
@@ -383,11 +370,11 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 		PayloadBytes:  len(literalPayload),
 		OriginalModel: "gpt-5.4",
 		RoutingModel:  "gpt-5.4",
-	}, 1, StreamOptions{ProviderID: 42, WriteTimeout: time.Second, ReadTimeout: time.Second, UseIRConversion: true}, nil)
+	}, 1, StreamOptions{ProviderID: 42, WriteTimeout: time.Second, ReadTimeout: time.Second}, nil)
 	require.NoError(t, err)
 	require.Equal(t, literalPayload, leaseLit.written[0])
 
-	// 3. Same account (ID=42) unpacks carrierAcct42, drops empty foreign item, and passes unpacked outboundPayload to EncryptedDigests on invalid_encrypted_content.
+	// 2. Same account (ID=42) unpacks carrierAcct42, drops empty foreign item, and passes unpacked outboundPayload to EncryptedDigests on invalid_encrypted_content.
 	leaseSame := &streamReplayTestLease{events: [][]byte{invalidEncFrame}}
 	portSame := &streamReplayTestPort{dialect: convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
 	inSame := ClientPayload{
@@ -396,7 +383,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 		OriginalModel: "gpt-5.4",
 		RoutingModel:  "gpt-5.4",
 	}
-	_, err = RelayTurn(context.Background(), portSame, leaseSame, inSame, 1, StreamOptions{ProviderID: 42, WriteTimeout: time.Second, ReadTimeout: time.Second, UseIRConversion: true}, nil)
+	_, err = RelayTurn(context.Background(), portSame, leaseSame, inSame, 1, StreamOptions{ProviderID: 42, WriteTimeout: time.Second, ReadTimeout: time.Second}, nil)
 	require.Error(t, err)
 	require.Equal(t, "gAAAA_ws_stream_42", gjson.GetBytes(leaseSame.written[0], "input.1.encrypted_content").String())
 	require.Equal(t, "message", gjson.GetBytes(leaseSame.written[0], "input.2.type").String())
@@ -405,7 +392,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 	// ClientPayload.PayloadRaw must retain intact pre-replay trc1: envelope for failover.
 	require.Equal(t, carrierAcct42, gjson.GetBytes(inSame.PayloadRaw, "input.1.encrypted_content").String())
 
-	// 4. Cross account (ID=99) strips mismatched encrypted_content and synthetic store=false id while retaining summary.
+	// 3. Cross account (ID=99) strips mismatched encrypted_content and synthetic store=false id while retaining summary.
 	leaseCross := &streamReplayTestLease{events: [][]byte{completedFrame}}
 	portCross := &streamReplayTestPort{dialect: convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
 	_, err = RelayTurn(context.Background(), portCross, leaseCross, ClientPayload{
@@ -413,7 +400,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 		PayloadBytes:  len(carrierPayload),
 		OriginalModel: "gpt-5.4",
 		RoutingModel:  "gpt-5.4",
-	}, 1, StreamOptions{ProviderID: 99, WriteTimeout: time.Second, ReadTimeout: time.Second, UseIRConversion: true}, nil)
+	}, 1, StreamOptions{ProviderID: 99, WriteTimeout: time.Second, ReadTimeout: time.Second}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "pooled summary", gjson.GetBytes(leaseCross.written[0], "input.1.summary.0.text").String())
 	require.False(t, gjson.GetBytes(leaseCross.written[0], "input.1.encrypted_content").Exists())

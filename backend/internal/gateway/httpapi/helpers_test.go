@@ -1892,16 +1892,26 @@ func collectPassthroughArgsSSEDataPayloads(t *testing.T, body string) []string {
 // identity instead of returning usable event text.
 func findPassthroughArgsSSEEvent(t *testing.T, events []string, eventType, callID string) string {
 	t.Helper()
+	itemIDForCall := ""
+	if callID != "" {
+		for _, ev := range events {
+			if gjson.Get(ev, "type").String() == "response.output_item.added" &&
+				gjson.Get(ev, "item.call_id").String() == callID {
+				itemIDForCall = gjson.Get(ev, "item.id").String()
+				break
+			}
+		}
+	}
 	for _, event := range events {
 		if gjson.Get(event, "type").String() != eventType {
 			continue
 		}
-		// Accept the requested identity in either supported event shape
-		// so root-level argument deltas and nested output items can
-		// identify the same fixture call.
+		// Accept the requested identity via root call_id, nested item.call_id, or the
+		// item_id announced on response.output_item.added for that call_id.
 		if callID == "" ||
 			gjson.Get(event, "call_id").String() == callID ||
-			gjson.Get(event, "item.call_id").String() == callID {
+			gjson.Get(event, "item.call_id").String() == callID ||
+			(itemIDForCall != "" && gjson.Get(event, "item_id").String() == itemIDForCall) {
 			return event
 		}
 	}
@@ -1911,8 +1921,9 @@ func findPassthroughArgsSSEEvent(t *testing.T, events []string, eventType, callI
 
 // accumulateFunctionArgumentDeltas joins argument delta text for one exact call
 // ID in the supplied event order. It reads
-// response.function_call_arguments.delta events and compares the root call_id;
-// a blank requested ID also matches an absent or empty field.
+// response.function_call_arguments.delta events and compares the root call_id
+// or the item_id bound to callID in response.output_item.added; a blank
+// requested ID also matches an absent or empty field.
 //
 // Interleaved calls can contribute fragments to the same stream. Filtering by
 // identity before appending keeps another call's argument text out of this
@@ -1921,6 +1932,16 @@ func findPassthroughArgsSSEEvent(t *testing.T, events []string, eventType, callI
 // returns accumulated text without parsing it as an argument object.
 func accumulateFunctionArgumentDeltas(events []string, callID string) string {
 	var b strings.Builder
+	itemIDForCall := ""
+	if callID != "" {
+		for _, ev := range events {
+			if gjson.Get(ev, "type").String() == "response.output_item.added" &&
+				gjson.Get(ev, "item.call_id").String() == callID {
+				itemIDForCall = gjson.Get(ev, "item.id").String()
+				break
+			}
+		}
+	}
 	// Filter type and call identity before appending so interleaved tools
 	// retain separate argument strings while each matching fragment keeps
 	// its arrival order.
@@ -1928,7 +1949,9 @@ func accumulateFunctionArgumentDeltas(events []string, callID string) string {
 		if gjson.Get(event, "type").String() != "response.function_call_arguments.delta" {
 			continue
 		}
-		if gjson.Get(event, "call_id").String() != callID {
+		evCallID := gjson.Get(event, "call_id").String()
+		evItemID := gjson.Get(event, "item_id").String()
+		if evCallID != callID && (itemIDForCall == "" || evItemID != itemIDForCall) {
 			continue
 		}
 		_, _ = b.WriteString(gjson.Get(event, "delta").String())

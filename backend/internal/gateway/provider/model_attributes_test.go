@@ -122,18 +122,18 @@ func TestPrepareModelAttributeParametersImageToolOverrides(t *testing.T) {
 	}
 }
 
-// TestGeminiThinkingDistinguishesUnknownAndEmptyOptions compares unknown
-// controls with explicit empty or disabled reasoning capability. Effort/budget
-// input passes unknown options and returns errors when selectable controls are
-// explicitly unavailable.
-func TestGeminiThinkingDistinguishesUnknownAndEmptyOptions(t *testing.T) {
+// TestConversionDialectGeminiThinkingDistinguishesUnknownAndEmptyOptions
+// compares unknown reasoning controls with explicit empty or disabled reasoning
+// capability through ConversionDialect and convert.NewExchange. Effort and
+// budget input succeeds under unknown options and fails when selectable
+// controls are explicitly unavailable.
+func TestConversionDialectGeminiThinkingDistinguishesUnknownAndEmptyOptions(t *testing.T) {
 	yes, no := true, false
 	empty := []modelcatalog.ReasoningOption{}
 	for _, tc := range []struct {
-		name string // thinking capability scenario label
-		// configured thinking capability attributes
-		attrs modelcatalog.Attributes
-		fail  bool // expected control validation failure
+		name  string                  // thinking capability scenario label
+		attrs modelcatalog.Attributes // configured thinking capability attributes
+		fail  bool                    // expected control validation failure
 	}{
 		{"unknown", modelcatalog.Attributes{}, false},
 		{"reasoning known options unknown", modelcatalog.Attributes{Reasoning: &yes}, false},
@@ -143,25 +143,33 @@ func TestGeminiThinkingDistinguishesUnknownAndEmptyOptions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := testkit.OfflineView().Resolve(modelrules.Target{Platform: "gemini", Model: "private-model"}, tc.attrs)
 			for _, control := range []struct {
-				// name: control scenario label. body: input
-				// request JSON. effort: expected thinking
-				// level.
-				name, body, effort string
-				// expected thinking budget tokens
-				budget int
+				name   string              // control scenario label
+				client protocol.ProtocolID // client request protocol
+				body   string              // input request JSON
+				effort string              // expected thinkingLevel
+				budget int64               // expected thinkingBudget
 			}{
-				{"effort", `{"reasoning_effort":"high"}`, "high", 0},
-				{"budget", `{"thinking":{"type":"enabled","budget_tokens":4096}}`, "", 4096},
+				{"effort", protocol.ProtocolOpenAIChatCompletions, `{"model":"private-model","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high"}`, "high", 0},
+				{"budget", protocol.ProtocolAnthropicMessages, `{"model":"private-model","max_tokens":8192,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"enabled","budget_tokens":4096}}`, "", 4096},
 			} {
 				t.Run(control.name, func(t *testing.T) {
-					thinking, err := GeminiThinking(result, []byte(control.body))
+					dialect := ConversionDialect(t.Context(), nil, result.ForRequest(ModelRequestState([]byte(control.body))), protocol.ProtocolGeminiGenerateContent)
+					ex, err := convert.NewExchange([]byte(control.body), convert.Options{
+						Route: convert.Route{
+							Client:   control.client,
+							Upstream: protocol.ProtocolGeminiGenerateContent,
+							Dialect:  dialect,
+						},
+					})
+					require.NoError(t, err)
+					upBytes, err := ex.UpstreamRequest()
 					if tc.fail {
 						require.Error(t, err)
 						return
 					}
 					require.NoError(t, err)
-					require.Equal(t, control.effort, thinking.ThinkingLevel)
-					require.Equal(t, control.budget, thinking.ThinkingBudget)
+					require.Equal(t, control.effort, gjson.GetBytes(upBytes, "generationConfig.thinkingConfig.thinkingLevel").String())
+					require.Equal(t, control.budget, gjson.GetBytes(upBytes, "generationConfig.thinkingConfig.thinkingBudget").Int())
 				})
 			}
 		})

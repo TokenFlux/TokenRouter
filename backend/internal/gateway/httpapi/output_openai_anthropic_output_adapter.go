@@ -3,13 +3,11 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -23,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -36,32 +33,6 @@ import (
 // callbacks while their platform readers own buffering, terminal detection and
 // cancellation; selected provider observations remain tied to the retained
 // execution target.
-
-// AnthropicOptions binds conversion output to this HTTP request and supplied
-// error writer. Line-size and header-filter callbacks read bound output
-// settings when invoked; reverse-tool mapping reads current request state. The
-// upstream converter receives clock and entropy functions and owns
-// protocol conversion.
-func (p *OpenAIResponseOutput) AnthropicOptions(c *gin.Context, writeError func(*gin.Context, int, string, string)) forward.AnthropicOutputOptions {
-	return forward.AnthropicOutputOptions{
-		Runtime: bridge.Runtime{Now: time.Now, ReadRandom: rand.Read},
-		MaxLineSize: func() int {
-			if p.Options.Configured && p.Options.MaxLineSize > 0 {
-				return p.Options.MaxLineSize
-			}
-			return OpenAIResponseDefaultMaxLineSize
-		},
-		StreamInterval: p.TextStreamInterval,
-		CopyHeaders: func(dst, src http.Header) {
-			if p.Headers != nil {
-				egressadapter.WriteFilteredHeaders(dst, src, p.Headers)
-			}
-		},
-		ReverseTools: func(body []byte) []byte { return ReverseToolNamesIfPresent(c, body) },
-		Error:        func(status int, kind, message string) { writeError(c, status, kind, message) },
-		Warn:         func(msg string, fields ...zap.Field) { logging.L().Warn(msg, fields...) },
-	}
-}
 
 // AnthropicDirectOptions binds native Anthropic reading to the selected
 // provider and request. ProviderID is captured immediately, while observer

@@ -17,44 +17,36 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// openai_native_anthropic_ports.go binds native Anthropic execution to
-// client-specific conversions and HTTP output.
+// openai_native_anthropic_ports.go binds compatible Anthropic execution to
+// native Messages forwarding and IR-converted OpenAI protocols.
 // Native Anthropic execution uses the selected provider's protocol key, model
-// policy and proxy while the client may speak Messages, Chat or Responses. The
-// adapter's kind selects client errors and output conversion, and shared
-// attempt state supplies credentials, request observations and synchronous
-// output until the runner closes the upstream response.
+// policy, and proxy while the client may speak Messages, Chat, or Responses.
+// Shared attempt state supplies credentials, continuity carrier unpacking,
+// dialect resolution, request observations, and synchronous output until the
+// runner closes the upstream response.
 
-// Interface assertions guarantee openAINativeAnthropicAdapter satisfies
-// legacy NativeAnthropicPorts, native Messages carrier replay, and IR-converted
-// ConvertedAnthropicPorts contracts.
+// Interface assertions guarantee openAINativeAnthropicAdapter satisfies both
+// NativeAnthropicPorts and ConvertedAnthropicPorts contracts.
 var (
-	_ forward.NativeAnthropicPorts         = (*openAINativeAnthropicAdapter)(nil)
-	_ forward.NativeMessagesReplayPreparer = (*openAINativeAnthropicAdapter)(nil)
-	_ forward.ConvertedAnthropicCarrier    = (*openAINativeAnthropicAdapter)(nil)
-	_ forward.ConvertedAnthropicPorts      = (*openAINativeAnthropicAdapter)(nil)
+	_ forward.NativeAnthropicPorts    = (*openAINativeAnthropicAdapter)(nil)
+	_ forward.ConvertedAnthropicPorts = (*openAINativeAnthropicAdapter)(nil)
 )
 
-// openAINativeAnthropicAdapter binds native Anthropic exchange to shared text
-// attempt services.
+// openAINativeAnthropicAdapter binds compatible Anthropic exchange to shared
+// text attempt services.
 type openAINativeAnthropicAdapter struct {
 	// openAIMessagesExecutionAdapter shares this attempt's provider, services and
 	// HTTP state; the native runner borrows them until response handling ends.
 	*openAIMessagesExecutionAdapter
-	// kind selects the client error and conversion format. The native entry
-	// constructor supplies Messages, Chat or Responses for the current call.
+	// kind selects the client error format. The native entry constructor supplies
+	// Messages, Chat, or Responses for the current call.
 	kind forward.NativeAnthropicKind
-	// enabled activates native Messages carrier replay and IR-converted Chat and
-	// Responses forwarding when UseIRConversion is true on OpenAITextExecutor.
-	enabled bool
 }
 
 // errorWriter selects the client rejection writer from the native execution
@@ -188,30 +180,6 @@ func (p *openAINativeAnthropicAdapter) DirectOptions() forward.NativeAnthropicOp
 	return p.s.Output.AnthropicDirectOptions(p.c, p.provider)
 }
 
-// AdaptResponsesTools delegates Responses client-tool lowering for Anthropic
-// request conversion. It returns the converted bytes and restoration mapping,
-// or an error that prevents the native runner from forwarding an incompatible
-// tool representation.
-func (p *openAINativeAnthropicAdapter) AdaptResponsesTools(body []byte) ([]byte, bridge.ResponsesClientToolMapping, error) {
-	return protocolforward.AdaptResponsesClientToolsForAnthropic(body)
-}
-
-// ResponsesToAnthropic delegates pure Responses-to-Anthropic request
-// conversion for native execution. Conversion errors reach the runner before
-// request preparation, and subsequent model and protocol policies remain with
-// that runner and its adapter.
-func (p *openAINativeAnthropicAdapter) ResponsesToAnthropic(r *protocolopenai.ResponsesRequest) (*protocolanthropic.AnthropicRequest, error) {
-	return bridge.ResponsesToAnthropicRequest(r)
-}
-
-// ChatToResponses delegates Chat conversion using model-derived conversion
-// options for this request. The intermediate Responses representation then
-// feeds native Anthropic conversion; an error ends that conversion path before
-// the upstream exchange.
-func (p *openAINativeAnthropicAdapter) ChatToResponses(r *protocolopenai.ChatCompletionsRequest) (*protocolopenai.ResponsesRequest, error) {
-	return bridge.ChatCompletionsToResponses(r, protocolforward.ConversionOptionsForModel(r.Model))
-}
-
 // ResponsesEffort extracts and normalizes recorded effort from a
 // Responses-shaped body.
 func (p *openAINativeAnthropicAdapter) ResponsesEffort(body []byte, models ...string) *string {
@@ -229,28 +197,12 @@ func (p *openAINativeAnthropicAdapter) MapStatus(status int) int {
 	return protocolforward.MapStatus(status)
 }
 
-// OutputOptions binds Anthropic conversion output using the client-kind
-// rejection writer.
-func (p *openAINativeAnthropicAdapter) OutputOptions() forward.AnthropicOutputOptions {
-	return p.s.Output.AnthropicOptions(p.c, p.errorWriter())
-}
-
-// IRConvertedAnthropicPorts returns p and true when UseIRConversion is enabled
-// for this converted Chat or Responses attempt. Nil or disabled adapters return
-// nil and false so legacy Anthropic conversion paths stay active.
-func (p *openAINativeAnthropicAdapter) IRConvertedAnthropicPorts() (forward.ConvertedAnthropicPorts, bool) {
-	if p == nil || !p.enabled {
-		return nil, false
-	}
-	return p, true
-}
-
 // PrepareNativeMessagesReplay unpacks matching trc1 continuity envelopes or
-// strips incompatible blocks on compatible Anthropic endpoints when
-// UseIRConversion is enabled. Disabled adapters and carrier-free payloads
-// return body unchanged without resolving model catalog attributes.
+// strips incompatible blocks on compatible Anthropic endpoints. Nil adapters
+// and carrier-free payloads return body unchanged without resolving model
+// catalog attributes.
 func (p *openAINativeAnthropicAdapter) PrepareNativeMessagesReplay(ctx context.Context, model string, body []byte) ([]byte, error) {
-	if p == nil || !p.enabled {
+	if p == nil {
 		return body, nil
 	}
 	if ctx == nil {
@@ -399,11 +351,17 @@ func (p *openAINativeAnthropicAdapter) ConvertedOutputOptions(
 	return p.s.Output.ConvertedAnthropicOptions(p.c, p.provider, resp, source, original, billing, model, requestBodyLen)
 }
 
-// writeTextResponsesError writes a Responses conversion error and marks
-// terminal output committed. It delegates formatting to
-// ForwardConversionOutput with Responses enabled, so outer attempt handling
-// sees the dedicated protocol rejection before further fallback decisions.
+// writeTextResponsesError marks terminal output committed and writes a
+// Responses error as JSON, or emits an untimed streaming error frame when SSE
+// headers are already committed. Nil Gin contexts are ignored.
 func writeTextResponsesError(c *gin.Context, status int, code, message string) {
-	output := ForwardConversionOutput{Context: c, Responses: true, Commit: func() { MarkResponseCommitted(c) }}
-	output.Error(status, code, message)
+	if c == nil {
+		return
+	}
+	MarkResponseCommitted(c)
+	if CommittedSSE(c) {
+		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, code, code, message, true, false)
+		return
+	}
+	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 }

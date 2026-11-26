@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"net/http"
 	"time"
 
@@ -67,10 +69,6 @@ type OpenAIResponseOptions struct {
 	// ReadLimit bounds buffered upstream response bytes. Nonpositive limits use
 	// the shared 128 MiB reader default; callers keep positive limits below MaxInt64.
 	ReadLimit int64
-	// UseIRConversion selects protocol/convert response readers and native
-	// input_tokens carrier replay independently of Configured; production assembly
-	// leaves it false.
-	UseIRConversion bool
 }
 
 // OpenAIResponseOutput binds shared response services to synchronous HTTP
@@ -151,4 +149,16 @@ func (p *OpenAIResponseOutput) streamSink(c *gin.Context, target *gatewayadapter
 	sink := NewResponseSink(c)
 	sink.headersApplied = func(headers http.Header) { p.Turns.Commit(c, target, headers) }
 	return sink
+}
+
+// Scanner creates a compatibility SSE scanner with the configured line-size
+// limit. A missing configuration or nonpositive MaxLineSize selects
+// OpenAIResponseDefaultMaxLineSize; callers supply and retain ownership of the
+// reader being scanned.
+func (p *OpenAIResponseOutput) Scanner(r io.Reader) *bufio.Scanner {
+	maxLineSize := OpenAIResponseDefaultMaxLineSize
+	if p.Options.Configured && p.Options.MaxLineSize > 0 {
+		maxLineSize = p.Options.MaxLineSize
+	}
+	return openai.NewCompatSSEScanner(r, maxLineSize)
 }

@@ -13,8 +13,6 @@ import (
 	"github.com/tiktoken-go/tokenizer"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -24,9 +22,9 @@ import (
 // estimate.go estimates Responses and Anthropic input tokens using
 // model-selected text encodings. Responses messages add fixed item and part
 // overheads, while tools and unfamiliar JSON shapes contribute their compact
-// serialized representation. Legacy Anthropic estimation uses protocol/bridge,
-// whereas AnthropicIR and EstimateCountingPayload convert and inspect counting
-// fields through protocol/convert and jsontext without subset wire types.
+// serialized representation. Anthropic converts Messages JSON through
+// protocol/convert and projects the five Responses counting fields through
+// jsontext without subset wire types.
 //
 // These totals are estimates of request content, including metadata such as
 // roles and call identifiers. Image URLs contribute text; a data URL
@@ -172,12 +170,12 @@ func MarshalCountingPayload(p CountingPayload) ([]byte, error) {
 	return jsonv2.Marshal(p, jsontext.AllowInvalidUTF8(true))
 }
 
-// AnthropicIR estimates request input tokens by converting Anthropic Messages
+// Anthropic estimates request input tokens by converting Anthropic Messages
 // JSON to OpenAI Responses via protocol/convert and counting the projected
 // fields through EstimateCountingPayload. Missing models, duplicate JSON keys,
 // and conversion failures return an error; completed estimates below one clamp
 // to one.
-func AnthropicIR(body []byte) (int, error) {
+func Anthropic(body []byte) (int, error) {
 	ex, err := convert.NewExchange(body, convert.Options{
 		Route: convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
@@ -488,41 +486,6 @@ func compactCountingJSONString(raw []byte) (string, error) {
 		return "", err
 	}
 	return string(val), nil
-}
-
-// Anthropic estimates request input by converting valid Anthropic JSON into
-// Responses fields and invoking the local tokenizer estimate. Missing models
-// and conversion failures return an error; a completed estimate below one
-// becomes one.
-func Anthropic(body []byte) (int, error) {
-	var anthropicReq protocolanthropic.AnthropicRequest
-	if err := json.Unmarshal(body, &anthropicReq); err != nil {
-		return 0, fmt.Errorf("parse anthropic count_tokens request: %w", err)
-	}
-	if strings.TrimSpace(anthropicReq.Model) == "" {
-		return 0, fmt.Errorf("parse anthropic count_tokens request: model is required")
-	}
-
-	responsesReq, err := bridge.AnthropicToResponses(&anthropicReq, bridge.RequestOptions{SupportsMaxEffort: true})
-	if err != nil {
-		return 0, fmt.Errorf("convert anthropic request to responses: %w", err)
-	}
-
-	estimated, err := Responses(Request{
-		Model:        anthropicReq.Model,
-		Instructions: responsesReq.Instructions,
-		Input:        responsesReq.Input,
-		Tools:        responsesReq.Tools,
-		ToolChoice:   responsesReq.ToolChoice,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("estimate input tokens: %w", err)
-	}
-	// Represent an accepted empty conversation with a positive estimate.
-	if estimated < openAIInputTokensFallbackMinimum {
-		estimated = openAIInputTokensFallbackMinimum
-	}
-	return estimated, nil
 }
 
 // Responses sums estimated tokens for instructions, input, tool definitions,

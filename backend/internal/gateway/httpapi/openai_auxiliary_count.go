@@ -75,15 +75,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 	// they use the local Anthropic estimator regardless of configured upstream
 	// protocol, leaving their inference transport and health state unused here.
 	if provider.View().IsOpenAICompatible() && !provider.View().IsOpenAI() {
-		var (
-			estimated int
-			err       error
-		)
-		if s.useIRConversion() {
-			estimated, err = tokenestimate.AnthropicIR(body)
-		} else {
-			estimated, err = tokenestimate.Anthropic(body)
-		}
+		estimated, err := tokenestimate.Anthropic(body)
 		if err != nil {
 			writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 			return fmt.Errorf("count_tokens: estimate compatible provider input tokens: %w", err)
@@ -98,19 +90,11 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 		return nil
 	}
 
-	var (
-		prepared *gatewayprovider.InputTokensPrepared
-		err      error
-	)
-	if s.useIRConversion() {
-		var attrService *routing.ModelAttributeService
-		if s.Requests != nil && s.Requests.Readers != nil {
-			attrService = s.Requests.Readers.Attributes
-		}
-		prepared, err = gatewayprovider.PrepareAnthropicInputTokensWithAttributes(ctx, body, provider, defaultMappedModel, attrService)
-	} else {
-		prepared, err = gatewayprovider.PrepareAnthropicInputTokens(body, provider, defaultMappedModel)
+	var attrService *routing.ModelAttributeService
+	if s.Requests != nil && s.Requests.Readers != nil {
+		attrService = s.Requests.Readers.Attributes
 	}
+	prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(ctx, body, provider, defaultMappedModel, attrService)
 	if err != nil {
 		writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err

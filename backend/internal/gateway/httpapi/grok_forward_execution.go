@@ -18,7 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -83,7 +82,7 @@ func (a *grokForwardAdapter) options() grokforward.Options {
 		return result.Attributes, err
 	}, Codec: grok.BodyCodec{
 		NewID: uuid.NewString,
-	}, MaxLineSize: maxLine, Enter: a.s.Enter, UseIRConversion: a.s != nil && a.s.UseIRConversion, ResolveDialect: func(ctx context.Context, model string, body []byte) convert.Dialect {
+	}, MaxLineSize: maxLine, Enter: a.s.Enter, ResolveDialect: func(ctx context.Context, model string, body []byte) convert.Dialect {
 		if ctx == nil && a.c != nil && a.c.Request != nil {
 			ctx = a.c.Request.Context()
 		}
@@ -159,13 +158,6 @@ func (a *grokForwardAdapter) InvalidRequest(message, param string) {
 // SetError records upstream status, message and detail for HTTP diagnostics.
 func (a *grokForwardAdapter) SetError(status int, message, detail string) {
 	SetOpsUpstreamError(a.c, status, message, detail)
-}
-
-// ClientTools stores this attempt's Responses tool mapping in the HTTP
-// context. Its maps remain shared with the supplied mapping, and the response
-// reader uses them while restoring client tool representations.
-func (a *grokForwardAdapter) ClientTools(mapping bridge.ResponsesClientToolMapping) {
-	SetGrokResponsesClientToolMapping(a.c, mapping)
 }
 
 // ClientToolMap stores a detached deep copy of this attempt's Grok IR ToolMap

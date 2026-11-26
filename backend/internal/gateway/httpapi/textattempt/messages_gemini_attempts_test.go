@@ -21,8 +21,8 @@ import (
 // messages_gemini_attempts_test.go verifies admission timing and schedule
 // feedback gating for Messages requests converted to Gemini execution. Its
 // shared HTTP and scheduler scenarios preserve the distinction between
-// successful acquisition, retry waiting and refusal, and keep legacy
-// model-attribute schedule reporting unchanged unless UseGeminiIRConversion is enabled.
+// successful acquisition, retry waiting and refusal, and confirm that local
+// model-attribute rejections skip scheduler penalties.
 
 // TestGeminiMessagesAcquireAdmissionTiming exercises selected capacity, waiting
 // and failure through the Gemini Messages adapter. Retry acquisition must retain
@@ -34,62 +34,45 @@ func TestGeminiMessagesAcquireAdmissionTiming(t *testing.T) {
 	})
 }
 
-// TestGeminiMessagesForwardGatesModelAttributeScheduleSkipOnIRSwitch dispatches
-// a forced-Gemini Messages attempt returning MODEL_CAPABILITY_UNSUPPORTED under
-// both disabled and enabled UseGeminiIRConversion flags. Legacy mode must keep
-// invoking ReportSchedule, whereas IR conversion mode must skip scheduler penalties.
-func TestGeminiMessagesForwardGatesModelAttributeScheduleSkipOnIRSwitch(t *testing.T) {
-	for _, useIR := range []bool{false, true} {
-		t.Run("use_ir="+boolLabel(useIR), func(t *testing.T) {
-			reported := 0
-			runtime := New(Bindings{
-				Forward: ForwardPorts{
-					UseGeminiIRConversion: func() bool { return useIR },
-					ForwardGemini: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error) {
-						return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "ultra effort unsupported")
-					},
-				},
-				Selection: SelectionPorts{
-					ReportSchedule: func(*gatewaycapture.SelectionResult, int64, bool, *forwardcore.MessagesResult) {
-						reported++
-					},
-				},
-			})
+// TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError dispatches
+// a forced-Gemini Messages attempt returning MODEL_CAPABILITY_UNSUPPORTED and
+// confirms that ReportSchedule is skipped so client capability rejections do
+// not penalize healthy Gemini accounts.
+func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testing.T) {
+	reported := 0
+	runtime := New(Bindings{
+		Forward: ForwardPorts{
+			ForwardGemini: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error) {
+				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "ultra effort unsupported")
+			},
+		},
+		Selection: SelectionPorts{
+			ReportSchedule: func(*gatewaycapture.SelectionResult, int64, bool, *forwardcore.MessagesResult) {
+				reported++
+			},
+		},
+	})
 
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/gemini/v1/messages", nil)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/gemini/v1/messages", nil)
 
-			execProv := &gatewaycapture.ExecutionProvider{
-				Record: provider.Record{ID: 77, Platform: capability.PlatformGemini},
-			}
-			bridge := &geminiMessageAttemptBridge{
-				messageAttemptBridge: messageAttemptBridge{
-					fixed:     runtime.dependencies,
-					c:         c,
-					apiKey:    &apikey.APIKey{ID: 5},
-					provider:  execProv,
-					selection: &gatewaycapture.SelectionResult{Provider: execProv},
-				},
-				forwardModel: "gemini-2.5-pro",
-				forwardBody:  []byte(`{"model":"gemini-2.5-pro"}`),
-			}
-
-			out := bridge.Forward(textflow.AttemptState{})
-			require.Error(t, out.Err)
-			if useIR {
-				require.Zero(t, reported)
-			} else {
-				require.Equal(t, 1, reported)
-			}
-		})
+	execProv := &gatewaycapture.ExecutionProvider{
+		Record: provider.Record{ID: 77, Platform: capability.PlatformGemini},
 	}
-}
-
-// boolLabel formats b as "true" or "false" for subtest names.
-func boolLabel(b bool) string {
-	if b {
-		return "true"
+	bridge := &geminiMessageAttemptBridge{
+		messageAttemptBridge: messageAttemptBridge{
+			fixed:     runtime.dependencies,
+			c:         c,
+			apiKey:    &apikey.APIKey{ID: 5},
+			provider:  execProv,
+			selection: &gatewaycapture.SelectionResult{Provider: execProv},
+		},
+		forwardModel: "gemini-2.5-pro",
+		forwardBody:  []byte(`{"model":"gemini-2.5-pro"}`),
 	}
-	return "false"
+
+	out := bridge.Forward(textflow.AttemptState{})
+	require.Error(t, out.Err)
+	require.Zero(t, reported)
 }

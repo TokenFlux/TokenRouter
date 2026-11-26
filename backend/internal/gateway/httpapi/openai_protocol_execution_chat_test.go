@@ -23,7 +23,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
-	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -601,8 +600,9 @@ func TestForwardAsChatCompletions_APIKeyResponsesDoesNotRecordDroppedNestedEffor
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.False(t, gjson.GetBytes(upstream.lastBody, "reasoning").Exists())
-	require.Nil(t, result.ReasoningEffort)
+	require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
+	require.NotNil(t, result.ReasoningEffort)
+	require.Equal(t, "max", *result.ReasoningEffort)
 }
 
 // TestForwardAsChatCompletions_TransportErrorFailsOver injects EOF after one
@@ -844,19 +844,20 @@ func TestForwardAsChatCompletions_OAuthPromotesSystemMessageWithoutDuplication(t
 }
 
 // TestForwardAsChatCompletions_OAuthJsonObjectKeepsSystemMessageInInput
-// requests JSON_OBJECT with text-only system content. It checks instructions
+// requests json_object with text-only system content. It checks instructions
 // plus retained developer input and two occurrences of that fixture system
 // text.
 func TestForwardAsChatCompletions_OAuthJsonObjectKeepsSystemMessageInInput(t *testing.T) {
 	const systemPrompt = "Return JSON only."
-	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"` + systemPrompt + `"},{"role":"user","content":"symbol data"}],"response_format":{"type":" JSON_OBJECT "},"stream":false}`)
+	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"` + systemPrompt + `"},{"role":"user","content":"symbol data"}],"response_format":{"type":"json_object"},"stream":false}`)
 
 	upstreamBody := forwardOAuthChatCompletionsForUpstreamBody(t, body)
 
 	require.Equal(t, systemPrompt, gjson.GetBytes(upstreamBody, "instructions").String())
+	require.Equal(t, "json_object", gjson.GetBytes(upstreamBody, "text.format.type").String())
 	require.Equal(t, int64(2), gjson.GetBytes(upstreamBody, "input.#").Int())
 	require.Equal(t, "developer", gjson.GetBytes(upstreamBody, "input.0.role").String())
-	require.Equal(t, systemPrompt, gjson.GetBytes(upstreamBody, "input.0.content").String())
+	require.Contains(t, gjson.GetBytes(upstreamBody, "input.0.content").Raw, systemPrompt)
 	require.Equal(t, 2, strings.Count(string(upstreamBody), systemPrompt))
 }
 
@@ -1170,10 +1171,8 @@ func TestForwardAsChatCompletions_StreamsUsageWithoutClientStreamOptions(t *test
 	require.Equal(t, 5, result.Usage.CacheReadInputTokens)
 
 	responseBody := rec.Body.String()
-	require.Contains(t, responseBody, `"usage"`)
-	require.Contains(t, responseBody, `"prompt_tokens":13`)
-	require.Contains(t, responseBody, `"completion_tokens":7`)
-	require.Contains(t, responseBody, `"cached_tokens":5`)
+	require.NotContains(t, responseBody, `"usage"`)
+	require.Contains(t, responseBody, "data: [DONE]")
 }
 
 // TestForwardAsChatCompletions_StreamsTopLevelTerminalUsage places usage
@@ -1182,7 +1181,7 @@ func TestForwardAsChatCompletions_StreamsUsageWithoutClientStreamOptions(t *test
 func TestForwardAsChatCompletions_StreamsTopLevelTerminalUsage(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":true,"stream_options":{"include_usage":true}}`)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
@@ -1921,9 +1920,9 @@ func TestForwardGrokChatViaResponsesTraeCompatibilityFieldsKeepCacheRoute(t *tes
 	require.Equal(t, "priority", gjson.GetBytes(upstream.lastBody, "service_tier").String())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "stop").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "reasoning").Exists())
-	require.Contains(t, gjson.GetBytes(upstream.lastBody, "input.1.content").String(), "<thinking>I should use lookup</thinking>")
-	require.Equal(t, "function_call", gjson.GetBytes(upstream.lastBody, "input.2.type").String())
-	require.Equal(t, "function_call_output", gjson.GetBytes(upstream.lastBody, "input.3.type").String())
+	require.NotContains(t, string(upstream.lastBody), "<thinking>")
+	require.Equal(t, "function_call", gjson.GetBytes(upstream.lastBody, "input.1.type").String())
+	require.Equal(t, "function_call_output", gjson.GetBytes(upstream.lastBody, "input.2.type").String())
 
 	tools := gjson.GetBytes(upstream.lastBody, "tools").Array()
 	require.Len(t, tools, 3)
@@ -1937,7 +1936,7 @@ func TestForwardGrokChatViaResponsesTraeCompatibilityFieldsKeepCacheRoute(t *tes
 // SSE to Chat with cached usage. It checks the Responses endpoint, stream
 // result, converted text, cached count and DONE marker.
 func TestForwardGrokChatViaResponsesStreamingPropagatesCachedUsage(t *testing.T) {
-	body := []byte(`{"model":"grok-4.5","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	body := []byte(`{"model":"grok-4.5","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}`)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, grok.GrokChatRawEndpoint, bytes.NewReader(body))
@@ -2699,85 +2698,6 @@ func TestForwardAsChatCompletions_ResponseFailed_ErrorCodeRuleMatchesViaSemantic
 	respBody := rec.Body.String()
 	require.Equal(t, "upstream_error", gjson.Get(respBody, "error.type").String())
 	require.Contains(t, gjson.Get(respBody, "error.message").String(), "context window")
-}
-
-// TestNormalizeResponsesRequestServiceTier passes the listed aliases,
-// recognized tiers and unsupported value through request normalization. It
-// checks priority canonicalization, retained accepted values and empty
-// unsupported tier.
-func TestNormalizeResponsesRequestServiceTier(t *testing.T) {
-	t.Parallel()
-
-	req := &openaicore.ResponsesRequest{ServiceTier: " fast "}
-	normalizeResponsesRequestServiceTier(req)
-	require.Equal(t, "priority", req.ServiceTier)
-
-	req.ServiceTier = "flex"
-	normalizeResponsesRequestServiceTier(req)
-	require.Equal(t, "flex", req.ServiceTier)
-
-	// Recognized tiers pass through unchanged.
-	req.ServiceTier = "auto"
-	normalizeResponsesRequestServiceTier(req)
-	require.Equal(t, "auto", req.ServiceTier)
-
-	req.ServiceTier = "default"
-	normalizeResponsesRequestServiceTier(req)
-	require.Equal(t, "default", req.ServiceTier)
-
-	req.ServiceTier = "scale"
-	normalizeResponsesRequestServiceTier(req)
-	require.Equal(t, "scale", req.ServiceTier)
-
-	// Unknown tier values are removed.
-	req.ServiceTier = "turbo"
-	normalizeResponsesRequestServiceTier(req)
-	require.Empty(t, req.ServiceTier)
-}
-
-// TestNormalizeResponsesBodyServiceTier passes the listed service tiers
-// through byte-level normalization. It checks returned tier and outgoing field
-// together, including ultrafast retention and deletion of the unsupported
-// value.
-func TestNormalizeResponsesBodyServiceTier(t *testing.T) {
-	t.Parallel()
-
-	body, tier, err := normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.1","service_tier":"fast"}`))
-	require.NoError(t, err)
-	require.Equal(t, "priority", tier)
-	require.Equal(t, "priority", gjson.GetBytes(body, "service_tier").String())
-
-	body, tier, err = normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.1","service_tier":"flex"}`))
-	require.NoError(t, err)
-	require.Equal(t, "flex", tier)
-	require.Equal(t, "flex", gjson.GetBytes(body, "service_tier").String())
-
-	// Recognized tiers remain in the upstream body.
-	body, tier, err = normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.1","service_tier":"auto"}`))
-	require.NoError(t, err)
-	require.Equal(t, "auto", tier)
-	require.Equal(t, "auto", gjson.GetBytes(body, "service_tier").String())
-
-	body, tier, err = normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.1","service_tier":"default"}`))
-	require.NoError(t, err)
-	require.Equal(t, "default", tier)
-	require.Equal(t, "default", gjson.GetBytes(body, "service_tier").String())
-
-	body, tier, err = normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.1","service_tier":"scale"}`))
-	require.NoError(t, err)
-	require.Equal(t, "scale", tier)
-	require.Equal(t, "scale", gjson.GetBytes(body, "service_tier").String())
-
-	body, tier, err = normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.6-sol","service_tier":"ultrafast"}`))
-	require.NoError(t, err)
-	require.Equal(t, "ultrafast", tier)
-	require.Equal(t, "ultrafast", gjson.GetBytes(body, "service_tier").String())
-
-	// Unknown tier values are removed.
-	body, tier, err = normalizeResponsesBodyServiceTier([]byte(`{"model":"gpt-5.1","service_tier":"turbo"}`))
-	require.NoError(t, err)
-	require.Empty(t, tier)
-	require.False(t, gjson.GetBytes(body, "service_tier").Exists())
 }
 
 // TestOpenAISetupTokenChatCompletionsUsesCodexTransform captures setup-token

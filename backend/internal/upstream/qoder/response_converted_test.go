@@ -36,10 +36,10 @@ type recordingOutputSink struct {
 }
 
 // TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers
-// exercises Executor behind UseIRConversion=true across Messages, Responses,
-// and Chat in streaming and buffered modes. It verifies QoderToolNameMapper +
-// raiseTools restoration, trc1:plain carrier sealing, billing usage parity, and
-// pre-conversion UpstreamResponseModel observation.
+// exercises Executor across Messages, Responses, and Chat in streaming and
+// buffered modes. It verifies QoderToolNameMapper + raiseTools restoration,
+// trc1:plain carrier sealing, billing usage parity, and pre-conversion
+// UpstreamResponseModel observation.
 func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *testing.T) {
 	t.Run("responses custom and namespaced tools round-trip with QoderToolNameMapper and plain reasoning carrier", func(t *testing.T) {
 		for _, streamMode := range []bool{true, false} {
@@ -54,7 +54,7 @@ func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *
 					"",
 				}, "\n\n")
 
-				executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+				executor := NewExecutor(ExecuteOptions{})
 				target := &Target{
 					ProviderID: 11,
 					Site:       SiteGlobal,
@@ -134,7 +134,7 @@ func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *
 					"",
 				}, "\n\n")
 
-				executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+				executor := NewExecutor(ExecuteOptions{})
 				target := &Target{
 					ProviderID: 12,
 					Site:       SiteGlobal,
@@ -191,10 +191,10 @@ func TestReadConvertedStreamingAndBuffered_AllProtocolsToolMapperAndCarriers(t *
 }
 
 // TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure
-// exercises streaming failure and disconnect paths behind UseIRConversion=true.
-// It verifies pre-semantic frame staging for failover, CommittedSSE and
-// OutputState terminal error emission, mid-stream block closure with partial
-// usage, and post-disconnect upstream usage draining.
+// exercises streaming failure and disconnect paths. It verifies pre-semantic
+// frame staging for failover, CommittedSSE and OutputState terminal error
+// emission, mid-stream block closure with partial usage, and post-disconnect
+// upstream usage draining.
 func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *testing.T) {
 	t.Run("pre-semantic wrapped 115 agent limit stages preamble and leaves sink uncommitted for failover", func(t *testing.T) {
 		// Emit a usage-only non-semantic frame (which opens response_start / message_start
@@ -206,7 +206,7 @@ func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *
 		}, "\n\n")
 
 		store := NewQoderConversationStore(QoderConversationTTL)
-		executor := NewExecutor(ExecuteOptions{Conversations: store, UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{Conversations: store})
 		sink := &recordingOutputSink{}
 		target := &Target{
 			ProviderID: 21,
@@ -249,7 +249,7 @@ func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *
 				localTerminalCalls := 0
 				var gotStatus int
 				var gotType string
-				executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+				executor := NewExecutor(ExecuteOptions{})
 				target := &Target{
 					ProviderID:                   22,
 					Site:                         SiteGlobal,
@@ -294,7 +294,7 @@ func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *
 		localTerminalCalls := 0
 		var gotStatus int
 		var gotType string
-		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{})
 		target := &Target{
 			ProviderID: 25,
 			Site:       SiteGlobal,
@@ -342,7 +342,7 @@ func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *
 
 		var rawTerminal []byte
 		store := NewQoderConversationStore(QoderConversationTTL)
-		executor := NewExecutor(ExecuteOptions{Conversations: store, UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{Conversations: store})
 		sink := &recordingOutputSink{}
 		target := &Target{
 			ProviderID: 23,
@@ -392,7 +392,7 @@ func TestReadConvertedStreaming_StagingWindowCommittedSSEAndMidStreamFailure(t *
 		}, "\n\n")
 
 		sink := &recordingOutputSink{failAfterEmits: 1}
-		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{})
 		target := &Target{
 			ProviderID: 24,
 			Site:       SiteGlobal,

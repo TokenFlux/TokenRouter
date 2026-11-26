@@ -23,9 +23,9 @@ import (
 )
 
 // anthropic_converted.go executes merged IR protocol conversion onto compatible
-// Anthropic Messages endpoints for OpenAI Responses and Chat Completions clients
-// behind UseIRConversion. Both client protocols share one convert.Exchange
-// request pipeline and the merged ReadConvertedAnthropicStreaming and
+// Anthropic Messages endpoints for OpenAI Responses and Chat Completions
+// clients. Both client protocols share one convert.Exchange request pipeline
+// and the merged ReadConvertedAnthropicStreaming and
 // ReadConvertedAnthropicBuffered response readers without round-tripping
 // requests through lossy subset structs or dropping unknown Extra members.
 //
@@ -35,15 +35,6 @@ import (
 // EnforceCacheControlLimit -> InjectAnthropicCacheControlTTL1h in strict order,
 // while cross-model thinking signature HTTP 400 rejections trigger one lossless
 // jsontext stripping retry before provider health and failover evaluation run.
-
-// ConvertedAnthropicCarrier optionally upgrades a NativeAnthropicPorts value to
-// ConvertedAnthropicPorts when UseIRConversion is enabled on the HTTP executor.
-type ConvertedAnthropicCarrier interface {
-	// IRConvertedAnthropicPorts returns the merged IR Anthropic conversion ports
-	// and true when UseIRConversion is enabled on the executor. Disabled or nil
-	// adapters return nil and false so legacy conversion paths stay active.
-	IRConvertedAnthropicPorts() (ConvertedAnthropicPorts, bool)
-}
 
 // ConvertedAnthropicPorts supplies dialect resolution, lossless preparation,
 // signature recovery, and merged reader bindings for ForwardConvertedAnthropic.
@@ -177,7 +168,7 @@ func ForwardConvertedAnthropic(
 	startTime := time.Now()
 
 	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
+		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
@@ -454,4 +445,18 @@ func extractConvertedAnthropicSpeedBytes(wireBody []byte) string {
 		return ""
 	}
 	return strings.TrimSpace(speed)
+}
+
+// ForwardNativeResponses converts an OpenAI Responses request into one
+// compatible Anthropic Messages exchange via ForwardConvertedAnthropic and
+// reads Responses output. Callers retain ctx and p until reading completes.
+func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel string, p ConvertedAnthropicPorts) (*Result, error) {
+	return ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIResponses, body, defaultMappedModel, p)
+}
+
+// ForwardNativeChat converts an OpenAI Chat Completions request into one
+// compatible Anthropic Messages exchange via ForwardConvertedAnthropic and
+// reads Chat Completions output. Callers retain ctx and p until reading completes.
+func ForwardNativeChat(ctx context.Context, body []byte, defaultMappedModel string, p ConvertedAnthropicPorts) (*Result, error) {
+	return ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIChatCompletions, body, defaultMappedModel, p)
 }

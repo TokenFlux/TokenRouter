@@ -396,8 +396,8 @@ func maxLocalInt(a, b int) int {
 }
 
 // TestForwardCountTokensAsAnthropic_IRConversionProjectsFiveFieldsAndUnpacksCarriers
-// exercises ForwardCountTokensAsAnthropic with UseIRConversion enabled across
-// official OpenAI input_tokens preflight and local compatible-provider estimation.
+// exercises ForwardCountTokensAsAnthropic across official OpenAI input_tokens
+// preflight and local compatible-provider estimation.
 // Only {model, instructions, input, tools, tool_choice} may appear on the
 // outbound wire while same-account trc1:openai: envelopes unpack and 64-bit
 // schema integers stay intact.
@@ -446,7 +446,6 @@ func TestForwardCountTokensAsAnthropic_IRConversionProjectsFiveFieldsAndUnpacksC
 			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":88}`)),
 		}}
 		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstreamRec})
-		svc.Output.Options.UseIRConversion = true
 		prov := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation,
@@ -484,13 +483,12 @@ func TestForwardCountTokensAsAnthropic_IRConversionProjectsFiveFieldsAndUnpacksC
 	require.NotContains(t, string(gotCross), "gAAAA_aux_count_101")
 	require.NotContains(t, string(gotCross), "trc1:")
 
-	// Compatible non-OpenAI provider uses AnthropicIR locally without network calls.
+	// Compatible non-OpenAI provider estimates Anthropic tokens locally without network calls.
 	recLocal := httptest.NewRecorder()
 	cLocal, _ := gin.CreateTestContext(recLocal)
 	cLocal.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader(body))
 	upLocal := &auxiliaryHTTPRecorder{}
 	svcLocal := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upLocal})
-	svcLocal.Output.Options.UseIRConversion = true
 	compatProv := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation,

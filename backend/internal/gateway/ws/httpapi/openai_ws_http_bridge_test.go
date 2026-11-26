@@ -459,9 +459,10 @@ func TestProxyOpenAIWSHTTPBridgeTurnGrokPromotesDiscoveryAndRestoresNamespaceSSE
 	require.False(t, gjson.GetBytes(upstream.lastBody, "input.1.tools").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "input.1.status").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "input.1.execution").Exists())
-	state, ok := gatewayhttp.OpenAIWSHTTPBridgeToolStateFromContext(c)
+	toolMap, ok := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
 	require.True(t, ok)
-	require.Equal(t, "multi_agent_v1", state.ClientMapping.NamespaceTools["multi_agent_v1__spawn_agent"].Namespace)
+	require.NotNil(t, toolMap)
+	require.Equal(t, "multi_agent_v1", toolMap.NamespaceTools["multi_agent_v1__spawn_agent"].Namespace)
 	require.Len(t, events, 4)
 	require.Equal(t, "spawn_agent", gjson.GetBytes(events[0], "item.name").String())
 	require.Equal(t, "multi_agent_v1", gjson.GetBytes(events[0], "item.namespace").String())
@@ -563,9 +564,10 @@ func TestOpenAIWSHTTPBridgeAPIKeyReusesClientToolMappingWhenFollowupOmitsTools(t
 	require.Equal(t, "mcp__cua_proxy__js", gjson.GetBytes(upstream.bodies[1], "input.1.name").String())
 	require.Equal(t, "old_call", gjson.GetBytes(upstream.bodies[1], "input.2.call_id").String())
 	require.Equal(t, int64(1), gjson.GetBytes(upstream.bodies[1], "tools.#").Int())
-	state, present := gatewayhttp.OpenAIWSHTTPBridgeToolStateFromContext(c)
+	toolMap, present := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
 	require.True(t, present)
-	require.NotContains(t, state.ClientMapping.NamespaceTools, "mcp__cua_proxy__js")
+	require.NotNil(t, toolMap)
+	require.NotContains(t, toolMap.NamespaceTools, "mcp__cua_proxy__js")
 }
 
 // TestOpenAIWSHTTPBridgeFullCustomToolHistoryWithoutPreviousResponseIDDoesNotReplay
@@ -2906,9 +2908,9 @@ func TestHTTPBridgeRetryTimingBelongsToAcceptedDispatch(t *testing.T) {
 // TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter exercises
 // proxyOpenAIWSHTTPBridgeTurn, resolveGrokWSCacheIdentity, and
 // wsPassthroughAdapter.ResolveNativeReplayDialect across OpenAI and Grok targets.
-// Disabled executors leave trc1 envelopes untouched, literal user "trc1:" stays
-// intact, same-account OpenAI/Grok targets unpack vendor ciphertext, and
-// cross-account targets strip mismatched envelopes consistently across cache hashing and forwarding.
+// Literal user "trc1:" stays intact, same-account OpenAI/Grok targets unpack
+// vendor ciphertext, and cross-account targets strip mismatched envelopes
+// consistently across cache hashing and forwarding.
 func TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter(t *testing.T) {
 	openAICarrier7, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeOpenAI,
@@ -2925,14 +2927,13 @@ func TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter(t *testing.T) {
 
 	sseDone := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_br_ok\",\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n"
 
-	runBridge := func(provider *gatewayprovider.ExecutionProvider, model string, useIR bool, payload []byte) []byte {
+	runBridge := func(provider *gatewayprovider.ExecutionProvider, model string, payload []byte) []byte {
 		upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": {"text/event-stream"}},
 			Body:       io.NopCloser(strings.NewReader(sseDone)),
 		}}
 		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}, transport: upstream})
-		svc.UseIRConversion = useIR
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 		cacheID := ""
@@ -2971,31 +2972,25 @@ func TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter(t *testing.T) {
 	openAIPayload := []byte(`{"type":"response.create","model":"gpt-5.4","store":false,"nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:plain:demo"},{"type":"reasoning","id":"rs_oa","summary":[{"type":"summary_text","text":"bridge summary"}],"encrypted_content":"` + openAICarrier7 + `"},{"type":"reasoning","id":"rs_xai_foreign","summary":[],"encrypted_content":"` + xaiCarrier11 + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
 	grokPayload := []byte(`{"type":"response.create","model":"grok-4.5","nonce":9007199254740993,"input":[{"type":"message","role":"user","content":"literal trc1:xai:demo"},{"type":"reasoning","id":"rs_xai","summary":[{"type":"summary_text","text":"grok bridge summary"}],"encrypted_content":"` + xaiCarrier11 + `"},{"type":"reasoning","id":"rs_oa_foreign","summary":[],"encrypted_content":"` + openAICarrier7 + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
 
-	// OpenAI disabled vs same-account vs cross-account.
-	gotOAOff := runBridge(openAI7, "gpt-5.4", false, openAIPayload)
-	require.Equal(t, openAICarrier7, gjson.GetBytes(gotOAOff, "input.1.encrypted_content").String())
-
-	gotOASame := runBridge(openAI7, "gpt-5.4", true, openAIPayload)
+	// OpenAI same-account vs cross-account.
+	gotOASame := runBridge(openAI7, "gpt-5.4", openAIPayload)
 	require.Equal(t, "gAAAA_bridge_acct_7", gjson.GetBytes(gotOASame, "input.1.encrypted_content").String())
 	require.Equal(t, "message", gjson.GetBytes(gotOASame, "input.2.type").String())
 	require.Contains(t, gjson.GetBytes(gotOASame, "input.0.content").String(), "trc1:plain:demo")
 	require.Equal(t, "9007199254740993", gjson.GetBytes(gotOASame, "nonce").Raw)
 
-	gotOACross := runBridge(openAI8, "gpt-5.4", true, openAIPayload)
+	gotOACross := runBridge(openAI8, "gpt-5.4", openAIPayload)
 	require.Equal(t, "bridge summary", gjson.GetBytes(gotOACross, "input.1.summary.0.text").String())
 	require.False(t, gjson.GetBytes(gotOACross, "input.1.encrypted_content").Exists())
 	require.False(t, gjson.GetBytes(gotOACross, "input.1.id").Exists())
 	require.Equal(t, "message", gjson.GetBytes(gotOACross, "input.2.type").String())
 
-	// Grok disabled vs same-account vs cross-account.
-	gotGrokOff := runBridge(grok11, "grok-4.5", false, grokPayload)
-	require.Equal(t, xaiCarrier11, gjson.GetBytes(gotGrokOff, "input.1.encrypted_content").String())
-
-	gotGrokSame := runBridge(grok11, "grok-4.5", true, grokPayload)
+	// Grok same-account vs cross-account.
+	gotGrokSame := runBridge(grok11, "grok-4.5", grokPayload)
 	require.Equal(t, "xai_bridge_acct_11", gjson.GetBytes(gotGrokSame, "input.1.encrypted_content").String())
 	require.Equal(t, "message", gjson.GetBytes(gotGrokSame, "input.2.type").String())
 
-	gotGrokCross := runBridge(grok12, "grok-4.5", true, grokPayload)
+	gotGrokCross := runBridge(grok12, "grok-4.5", grokPayload)
 	require.Equal(t, "grok bridge summary", gjson.GetBytes(gotGrokCross, "input.1.summary.0.text").String())
 	require.False(t, gjson.GetBytes(gotGrokCross, "input.1.encrypted_content").Exists())
 	require.Equal(t, "message", gjson.GetBytes(gotGrokCross, "input.2.type").String())
@@ -3016,10 +3011,10 @@ func TestOpenAIWSHTTPBridge_PrepareNativeReplayAndDialectAdapter(t *testing.T) {
 }
 
 // TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConflict
-// runs WebSocket HTTP bridge turns across OpenAI API Key and Grok providers with
-// UseIRConversion disabled and enabled. It verifies warmup tool retention,
-// omitted-tools continuations, explicit tools resets, pre-commit failover
-// isolation, and local 1008 policy-close conflict classification.
+// runs WebSocket HTTP bridge turns across OpenAI API Key and Grok providers.
+// It verifies warmup tool retention, omitted-tools continuations, explicit
+// tools resets, pre-commit failover isolation, and local 1008 policy-close
+// conflict classification.
 func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConflict(t *testing.T) {
 	openAIProv := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
@@ -3041,129 +3036,120 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 		},
 	}
 
-	for _, useIR := range []bool{false, true} {
-		mode := "legacy"
-		if useIR {
-			mode = "ir"
-		}
-		t.Run("warmup_inherit_discovery_and_reset_"+mode, func(t *testing.T) {
-			turn2SSE := strings.Join([]string{
-				`: keepalive`,
-				`data: {"type":"ping"}`,
-				``,
-				`data: {"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"type":"function_call","id":"fc_exec","call_id":"c_exec","name":"exec","status":"in_progress"}}`,
-				``,
-				`data: {"type":"response.function_call_arguments.done","sequence_number":1,"output_index":0,"item_id":"fc_exec","call_id":"c_exec","name":"exec","arguments":"{\"input\":\"git status\"}"}`,
-				``,
-				`data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_exec","call_id":"c_exec","name":"exec","arguments":"{\"input\":\"git status\"}","status":"completed"}}`,
-				``,
-				`data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_crm","call_id":"c_crm","name":"crm__lookup","arguments":"{}","status":"completed"}}`,
-				``,
-				`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_t2","status":"completed","output":[{"type":"function_call","id":"fc_exec","call_id":"c_exec","name":"exec","arguments":"{\"input\":\"git status\"}"},{"type":"function_call","id":"fc_crm","call_id":"c_crm","name":"crm__lookup","arguments":"{}"}],"usage":{"input_tokens":5,"output_tokens":4}}}`,
-				``,
-			}, "\n")
-			simpleDoneSSE := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_done\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n"
-			up := &auxiliaryHTTPRecorder{responses: []*http.Response{
-				{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(turn2SSE))},
-				{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(simpleDoneSSE))},
-				{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(simpleDoneSSE))},
-			}}
-			svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
-			svc.UseIRConversion = useIR
+	t.Run("warmup_inherit_discovery_and_reset", func(t *testing.T) {
+		turn2SSE := strings.Join([]string{
+			`: keepalive`,
+			`data: {"type":"ping"}`,
+			``,
+			`data: {"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"type":"function_call","id":"fc_exec","call_id":"c_exec","name":"exec","status":"in_progress"}}`,
+			``,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":1,"output_index":0,"item_id":"fc_exec","call_id":"c_exec","name":"exec","arguments":"{\"input\":\"git status\"}"}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_exec","call_id":"c_exec","name":"exec","arguments":"{\"input\":\"git status\"}","status":"completed"}}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_crm","call_id":"c_crm","name":"crm__lookup","arguments":"{}","status":"completed"}}`,
+			``,
+			`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_t2","status":"completed","output":[{"type":"function_call","id":"fc_exec","call_id":"c_exec","name":"exec","arguments":"{\"input\":\"git status\"}"},{"type":"function_call","id":"fc_crm","call_id":"c_crm","name":"crm__lookup","arguments":"{}"}],"usage":{"input_tokens":5,"output_tokens":4}}}`,
+			``,
+		}, "\n")
+		simpleDoneSSE := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_done\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n"
+		up := &auxiliaryHTTPRecorder{responses: []*http.Response{
+			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(turn2SSE))},
+			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(simpleDoneSSE))},
+			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(simpleDoneSSE))},
+		}}
+		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
 
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 
-			// Turn 1: local generate=false warmup declaring custom + tool_search + namespace.
-			warmupPayload := []byte(`{
-				"type":"response.create",
-				"generate":false,
-				"model":"gpt-5.4",
-				"tools":[
-					{"type":"custom","name":"exec","description":"Run shell"},
-					{"type":"tool_search","execution":"client"},
-					{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
-				],
-				"input":[]
-			}`)
-			var warmupEvents [][]byte
-			warmRes, wErr := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
-				Provider: openAIProv, Token: "sk-test", Payload: warmupPayload, PayloadBytes: len(warmupPayload),
-				OriginalModel: "gpt-5.4", RoutingModel: "gpt-5.4", Turn: 1,
-				WriteClient: func(m []byte) error {
-					warmupEvents = append(warmupEvents, append([]byte(nil), m...))
-					return nil
-				},
-			})
-			require.NoError(t, wErr)
-			require.True(t, warmRes.LocalWarmup)
-			require.Empty(t, up.bodies, "generate=false warmup must return locally without HTTP exchange")
-			require.Len(t, warmupEvents, 2)
-
-			// Turn 2: omits both tools and model while supplying tool_search_output discovery.
-			turn2Payload := []byte(`{
-				"type":"response.create",
-				"input":[
-					{"type":"tool_search_call","call_id":"cs_1","arguments":{"query":"crm"}},
-					{"type":"tool_search_output","call_id":"cs_1","execution":"client","status":"completed","tools":[
-						{"type":"namespace","name":"crm","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}
-					]},
-					{"type":"message","role":"user","content":"run exec and crm"}
-				]
-			}`)
-			var turn2Events [][]byte
-			turn2Res, t2Err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
-				Provider: openAIProv, Token: "sk-test", Payload: turn2Payload, PayloadBytes: len(turn2Payload),
-				OriginalModel: "gpt-5.4", RoutingModel: "", Turn: 2,
-				WriteClient: func(m []byte) error {
-					turn2Events = append(turn2Events, append([]byte(nil), m...))
-					return nil
-				},
-			})
-			require.NoError(t, t2Err)
-			require.NotNil(t, turn2Res)
-			require.Len(t, up.bodies, 1)
-			require.Equal(t, "exec", gjson.GetBytes(up.bodies[0], "tools.0.name").String())
-			require.Equal(t, "tool_search", gjson.GetBytes(up.bodies[0], "tools.1.name").String())
-			require.Equal(t, "db__query", gjson.GetBytes(up.bodies[0], "tools.2.name").String())
-			require.Equal(t, "crm__lookup", gjson.GetBytes(up.bodies[0], "tools.3.name").String())
-
-			if useIR {
-				for _, ev := range turn2Events {
-					require.NotEqual(t, "ping", gjson.GetBytes(ev, "type").String(), "heartbeat ping frames must not be forwarded downstream")
-				}
-			}
-			termEv := turn2Events[len(turn2Events)-1]
-			require.Equal(t, "response.completed", gjson.GetBytes(termEv, "type").String())
-			require.Equal(t, "custom_tool_call", gjson.GetBytes(termEv, "response.output.0.type").String())
-			require.Equal(t, "git status", gjson.GetBytes(termEv, "response.output.0.input").String())
-			require.Equal(t, "crm", gjson.GetBytes(termEv, "response.output.1.namespace").String())
-			require.Equal(t, "lookup", gjson.GetBytes(termEv, "response.output.1.name").String())
-			replayItems, hasReplay := turn2Res.WSReplayInput()
-			require.True(t, hasReplay)
-			require.Len(t, replayItems, 2)
-			require.Equal(t, "custom_tool_call", gjson.GetBytes(replayItems[0], "type").String())
-			require.Equal(t, "crm", gjson.GetBytes(replayItems[1], "namespace").String())
-
-			// Turn 3: explicit tools: [] resets session tools.
-			turn3Reset := []byte(`{"type":"response.create","tools":[],"input":"reset tools"}`)
-			_, t3Err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
-				Provider: openAIProv, Token: "sk-test", Payload: turn3Reset, PayloadBytes: len(turn3Reset),
-				OriginalModel: "gpt-5.4", Turn: 3, WriteClient: func([]byte) error { return nil },
-			})
-			require.NoError(t, t3Err)
-
-			// Turn 4: omits tools after explicit reset; upstream body must carry no stale tools.
-			turn4AfterReset := []byte(`{"type":"response.create","input":"after reset"}`)
-			_, t4Err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
-				Provider: openAIProv, Token: "sk-test", Payload: turn4AfterReset, PayloadBytes: len(turn4AfterReset),
-				OriginalModel: "gpt-5.4", Turn: 4, WriteClient: func([]byte) error { return nil },
-			})
-			require.NoError(t, t4Err)
-			require.Len(t, up.bodies, 3)
-			require.Empty(t, gjson.GetBytes(up.bodies[2], "tools").Array())
+		// Turn 1: local generate=false warmup declaring custom + tool_search + namespace.
+		warmupPayload := []byte(`{
+			"type":"response.create",
+			"generate":false,
+			"model":"gpt-5.4",
+			"tools":[
+				{"type":"custom","name":"exec","description":"Run shell"},
+				{"type":"tool_search","execution":"client"},
+				{"type":"namespace","name":"db","tools":[{"type":"function","name":"query","parameters":{"type":"object"}}]}
+			],
+			"input":[]
+		}`)
+		var warmupEvents [][]byte
+		warmRes, wErr := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-test", Payload: warmupPayload, PayloadBytes: len(warmupPayload),
+			OriginalModel: "gpt-5.4", RoutingModel: "gpt-5.4", Turn: 1,
+			WriteClient: func(m []byte) error {
+				warmupEvents = append(warmupEvents, append([]byte(nil), m...))
+				return nil
+			},
 		})
-	}
+		require.NoError(t, wErr)
+		require.True(t, warmRes.LocalWarmup)
+		require.Empty(t, up.bodies, "generate=false warmup must return locally without HTTP exchange")
+		require.Len(t, warmupEvents, 2)
+
+		// Turn 2: omits both tools and model while supplying tool_search_output discovery.
+		turn2Payload := []byte(`{
+			"type":"response.create",
+			"input":[
+				{"type":"tool_search_call","call_id":"cs_1","arguments":{"query":"crm"}},
+				{"type":"tool_search_output","call_id":"cs_1","execution":"client","status":"completed","tools":[
+					{"type":"namespace","name":"crm","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}
+				]},
+				{"type":"message","role":"user","content":"run exec and crm"}
+			]
+		}`)
+		var turn2Events [][]byte
+		turn2Res, t2Err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-test", Payload: turn2Payload, PayloadBytes: len(turn2Payload),
+			OriginalModel: "gpt-5.4", RoutingModel: "", Turn: 2,
+			WriteClient: func(m []byte) error {
+				turn2Events = append(turn2Events, append([]byte(nil), m...))
+				return nil
+			},
+		})
+		require.NoError(t, t2Err)
+		require.NotNil(t, turn2Res)
+		require.Len(t, up.bodies, 1)
+		require.Equal(t, "exec", gjson.GetBytes(up.bodies[0], "tools.0.name").String())
+		require.Equal(t, "tool_search", gjson.GetBytes(up.bodies[0], "tools.1.name").String())
+		require.Equal(t, "db__query", gjson.GetBytes(up.bodies[0], "tools.2.name").String())
+		require.Equal(t, "crm__lookup", gjson.GetBytes(up.bodies[0], "tools.3.name").String())
+
+		for _, ev := range turn2Events {
+			require.NotEqual(t, "ping", gjson.GetBytes(ev, "type").String(), "heartbeat ping frames must not be forwarded downstream")
+		}
+		termEv := turn2Events[len(turn2Events)-1]
+		require.Equal(t, "response.completed", gjson.GetBytes(termEv, "type").String())
+		require.Equal(t, "custom_tool_call", gjson.GetBytes(termEv, "response.output.0.type").String())
+		require.Equal(t, "git status", gjson.GetBytes(termEv, "response.output.0.input").String())
+		require.Equal(t, "crm", gjson.GetBytes(termEv, "response.output.1.namespace").String())
+		require.Equal(t, "lookup", gjson.GetBytes(termEv, "response.output.1.name").String())
+		replayItems, hasReplay := turn2Res.WSReplayInput()
+		require.True(t, hasReplay)
+		require.Len(t, replayItems, 2)
+		require.Equal(t, "custom_tool_call", gjson.GetBytes(replayItems[0], "type").String())
+		require.Equal(t, "crm", gjson.GetBytes(replayItems[1], "namespace").String())
+
+		// Turn 3: explicit tools: [] resets session tools.
+		turn3Reset := []byte(`{"type":"response.create","tools":[],"input":"reset tools"}`)
+		_, t3Err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-test", Payload: turn3Reset, PayloadBytes: len(turn3Reset),
+			OriginalModel: "gpt-5.4", Turn: 3, WriteClient: func([]byte) error { return nil },
+		})
+		require.NoError(t, t3Err)
+
+		// Turn 4: omits tools after explicit reset; upstream body must carry no stale tools.
+		turn4AfterReset := []byte(`{"type":"response.create","input":"after reset"}`)
+		_, t4Err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, wsHTTPBridgeTurnInput{
+			Provider: openAIProv, Token: "sk-test", Payload: turn4AfterReset, PayloadBytes: len(turn4AfterReset),
+			OriginalModel: "gpt-5.4", Turn: 4, WriteClient: func([]byte) error { return nil },
+		})
+		require.NoError(t, t4Err)
+		require.Len(t, up.bodies, 3)
+		require.Empty(t, gjson.GetBytes(up.bodies[2], "tools").Array())
+	})
 
 	t.Run("ir_plain_function_warmup_inherits_across_multiple_turns_and_grok_cache_route", func(t *testing.T) {
 		doneSSE := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fn\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n"
@@ -3172,7 +3158,6 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(doneSSE))},
 		}}
 		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
-		svc.UseIRConversion = true
 
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
@@ -3204,7 +3189,6 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 	t.Run("ir_tool_conflict_maps_to_policy_close_without_provider_failure", func(t *testing.T) {
 		up := &auxiliaryHTTPRecorder{}
 		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}, transport: up})
-		svc.UseIRConversion = true
 
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
@@ -3246,7 +3230,6 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 			},
 		}}
 		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
-		svc.UseIRConversion = true
 
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
@@ -3305,7 +3288,6 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 			},
 		}}
 		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
-		svc.UseIRConversion = true
 
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
@@ -3386,7 +3368,6 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 			Body:       io.NopCloser(strings.NewReader(grokStream)),
 		}}
 		svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: up})
-		svc.UseIRConversion = true
 
 		grokProv := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{

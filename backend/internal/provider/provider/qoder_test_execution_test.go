@@ -20,14 +20,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
 
-// qoder_test_execution_test.go compares the IR-backed Qoder connection probe
-// builders and stream readers against the legacy bridge-backed implementation.
-// Differential assertions mask only per-request random UUIDs and millisecond
-// timestamps so every deterministic message, capability, header, and event
-// field stays equivalent before Stage 8 switches production call sites.
-
 // qoderProbeEventSink captures provider TestEvent emissions in memory during
-// legacy-vs-IR Qoder probe differential tests.
+// Qoder COSY connection probe tests.
 type qoderProbeEventSink struct {
 	events []providercore.TestEvent // ordered probe events emitted so far
 }
@@ -54,7 +48,7 @@ type qoderProbeUserInfoStub struct {
 type qoderProbeStreamClientStub struct {
 	sseBody string // raw Qoder SSE stream body returned for each call
 	// bodies and headers append one cloned entry at matching indices on each
-	// StreamRequestContext call so differential assertions inspect paired request captures.
+	// StreamRequestContext call so assertions inspect captured request state.
 	bodies  [][]byte            // captured JSON request payloads
 	headers []map[string]string // captured request header maps
 }
@@ -62,7 +56,7 @@ type qoderProbeStreamClientStub struct {
 // Begin accepts probe stream framing without error for the in-memory event sink.
 func (*qoderProbeEventSink) Begin(context.Context, bool) error { return nil }
 
-// Emit appends event onto s.events in arrival order for differential comparison.
+// Emit appends event onto s.events in arrival order for test assertions.
 func (s *qoderProbeEventSink) Emit(_ context.Context, event providercore.TestEvent) error {
 	s.events = append(s.events, event)
 	return nil
@@ -95,25 +89,6 @@ func (s *qoderProbeStreamClientStub) StreamRequestContext(_ context.Context, _ *
 		Header:     http.Header{},
 		Body:       io.NopCloser(strings.NewReader(s.sseBody)),
 	}, nil
-}
-
-// normalizeQoderProbePayloadForDiff replaces per-call random UUIDs and begin_at
-// timestamps with fixed placeholders in a decoded probe payload map. Callers
-// supply valid JSON bytes and compare the returned map across every remaining
-// deterministic field.
-func normalizeQoderProbePayloadForDiff(t *testing.T, raw []byte) map[string]any {
-	t.Helper()
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(raw, &payload))
-	payload["request_id"] = "<uuid>"
-	payload["chat_record_id"] = "<uuid>"
-	payload["request_set_id"] = "<uuid>"
-	payload["session_id"] = "<uuid>"
-	if biz, ok := payload["business"].(map[string]any); ok {
-		biz["id"] = "<uuid>"
-		biz["begin_at"] = float64(0)
-	}
-	return payload
 }
 
 // newQoderTestRecord constructs an active COSY provider record populated with a
@@ -167,12 +142,10 @@ func newQoderTestRecord(id int64, site string, pat string) *providercore.Record 
 	return rec
 }
 
-// TestBuildQoderTestPayloadIR_MatchesLegacyBuilder builds COSY connection-probe
-// payloads through both legacy ParseQoderChatCompletionsPayload and
-// BuildQoderTestPayloadIR across Global and CN sites. Every deterministic
-// message, capability, context-window, vision, and thinking field must match
-// after masking per-request UUIDs and timestamps.
-func TestBuildQoderTestPayloadIR_MatchesLegacyBuilder(t *testing.T) {
+// TestBuildQoderTestPayload builds COSY connection-probe payloads through
+// BuildQoderTestPayload across Global and CN sites. It verifies resolved model
+// header keys, user prompt placement, and catalog thinking capabilities.
+func TestBuildQoderTestPayload(t *testing.T) {
 	catalog := qodermodel.NewCatalog("v1", []qodermodel.Model{
 		{
 			Key:             "ultimate",
@@ -199,39 +172,23 @@ func TestBuildQoderTestPayloadIR_MatchesLegacyBuilder(t *testing.T) {
 			}, modelcatalog.Attributes{})
 
 			prompt := "Write a Python function add(a, b) that returns a + b."
-			legacyReqBytes, err := json.Marshal(map[string]any{
-				"model":      "ultimate",
-				"messages":   []map[string]string{{"role": "user", "content": prompt}},
-				"max_tokens": 256,
-				"stream":     true,
-			})
+			payload, modelKey, err := BuildQoderTestPayload("ultimate", prompt, site, resolution)
 			require.NoError(t, err)
-			legacyReq, err := qoder.ParseQoderChatCompletionsPayload(legacyReqBytes)
-			require.NoError(t, err)
-			legacyReq.Site = site
-			legacyReq.Capabilities = &resolution
-			legacyPayload, legacyKey, err := qoder.BuildQoderPayloadWithOptions(legacyReq, "", legacyReq.Messages, true, true)
-			require.NoError(t, err)
+			require.Equal(t, "ultimate", modelKey)
+			require.NotEmpty(t, payload["request_id"])
 
-			irPayload, irKey, err := BuildQoderTestPayloadIR("ultimate", prompt, site, resolution)
+			raw, err := json.Marshal(payload)
 			require.NoError(t, err)
-			require.Equal(t, legacyKey, irKey)
-
-			legacyRaw, err := json.Marshal(legacyPayload)
-			require.NoError(t, err)
-			irRaw, err := json.Marshal(irPayload)
-			require.NoError(t, err)
-			require.Equal(t, normalizeQoderProbePayloadForDiff(t, legacyRaw), normalizeQoderProbePayloadForDiff(t, irRaw))
+			require.Contains(t, string(raw), prompt)
 		})
 	}
 }
 
-// TestQoderProviderTest_ExecuteIRMatchesLegacyExecute runs legacy Execute and
-// IR-backed ExecuteIR side by side across Global and CN sites, PAT session
-// invalidation, and varied SSE termination shapes. Both paths must emit
-// identical probe events, outbound payloads, headers, and redacted upstream
-// error messages.
-func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
+// TestQoderProviderTest_Execute exercises QoderProviderTest.Execute across
+// Global and CN sites, PAT session invalidation, and varied SSE termination
+// shapes. It verifies emitted probe events, outbound model headers, user-info
+// identity hint filling, and secret redaction on upstream errors.
+func TestQoderProviderTest_Execute(t *testing.T) {
 	cases := []struct {
 		name           string
 		site           string
@@ -241,6 +198,8 @@ func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
 		wantErr        bool
 		wantUserInfo   int
 		wantInvalidate int
+		wantModelStart string
+		wantText       []string
 	}{
 		{
 			name:           "global site with PAT invalidation userinfo probe and DONE stream",
@@ -251,6 +210,8 @@ func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
 			wantErr:        false,
 			wantUserInfo:   1,
 			wantInvalidate: 1,
+			wantModelStart: "public-alias",
+			wantText:       []string{"def add", "(a, b): return a + b"},
 		},
 		{
 			name:           "cn site skips userinfo probe and accepts EOF after parsed usage or text event without DONE",
@@ -261,9 +222,11 @@ func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
 			wantErr:        false,
 			wantUserInfo:   0,
 			wantInvalidate: 0,
+			wantModelStart: "ultimate",
+			wantText:       []string{"ok"},
 		},
 		{
-			name:           "wrapped 112 entitlement error redacts secrets and matches legacy probe error",
+			name:           "wrapped 112 entitlement error redacts secrets",
 			site:           "cn",
 			pat:            "",
 			modelID:        "ultimate",
@@ -271,9 +234,10 @@ func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
 			wantErr:        true,
 			wantUserInfo:   0,
 			wantInvalidate: 0,
+			wantModelStart: "ultimate",
 		},
 		{
-			name:           "empty stream before any event fails identically",
+			name:           "empty stream before any event fails",
 			site:           "cn",
 			pat:            "",
 			modelID:        "ultimate",
@@ -281,60 +245,59 @@ func TestQoderProviderTest_ExecuteIRMatchesLegacyExecute(t *testing.T) {
 			wantErr:        true,
 			wantUserInfo:   0,
 			wantInvalidate: 0,
+			wantModelStart: "ultimate",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runOne := func(useIR bool) ([]providercore.TestEvent, map[string]any, map[string]string, *qoderProbeSessionStub, *qoderProbeUserInfoStub, error) {
-				rec := newQoderTestRecord(91, tc.site, tc.pat)
-				sessStub := &qoderProbeSessionStub{
-					session: &qoder.SessionContext{
-						Identity: &qoder.AuthIdentity{SecurityOauthToken: "oauth-tok"},
-					},
-				}
-				userStub := &qoderProbeUserInfoStub{
-					info: &qoder.UserInfo{ID: "uid-filled", Name: "Probe User"},
-				}
-				clientStub := &qoderProbeStreamClientStub{sseBody: tc.sseBody}
-				probe := &QoderProviderTest{
-					Sessions: sessStub,
-					Client:   clientStub,
-					UserInfo: userStub,
-				}
-				sink := &qoderProbeEventSink{}
-				testRun := NewTestRun(t.Context(), nil, sink)
-				defer testRun.Cancel()
-
-				var execErr error
-				if useIR {
-					execErr = probe.ExecuteIR(testRun, rec, tc.modelID, "Write add")
-				} else {
-					execErr = probe.Execute(testRun, rec, tc.modelID, "Write add")
-				}
-				require.Len(t, clientStub.bodies, 1)
-				return sink.events, normalizeQoderProbePayloadForDiff(t, clientStub.bodies[0]), clientStub.headers[0], sessStub, userStub, execErr
+			rec := newQoderTestRecord(91, tc.site, tc.pat)
+			sessStub := &qoderProbeSessionStub{
+				session: &qoder.SessionContext{
+					Identity: &qoder.AuthIdentity{SecurityOauthToken: "oauth-tok"},
+				},
 			}
+			userStub := &qoderProbeUserInfoStub{
+				info: &qoder.UserInfo{ID: "uid-filled", Name: "Probe User"},
+			}
+			clientStub := &qoderProbeStreamClientStub{sseBody: tc.sseBody}
+			probe := &QoderProviderTest{
+				Sessions: sessStub,
+				Client:   clientStub,
+				UserInfo: userStub,
+			}
+			sink := &qoderProbeEventSink{}
+			testRun := NewTestRun(t.Context(), nil, sink)
+			defer testRun.Cancel()
 
-			legacyEvents, legacyPayload, legacyHeaders, legacySess, legacyUser, legacyErr := runOne(false)
-			irEvents, irPayload, irHeaders, irSess, irUser, irErr := runOne(true)
-
-			require.Equal(t, tc.wantErr, legacyErr != nil)
-			require.Equal(t, tc.wantErr, irErr != nil)
+			execErr := probe.Execute(testRun, rec, tc.modelID, "Write add")
+			require.Len(t, clientStub.bodies, 1)
+			require.Equal(t, "ultimate", clientStub.headers[0]["x-model-key"])
+			require.Equal(t, tc.wantErr, execErr != nil)
 			if tc.wantErr {
-				require.Equal(t, legacyErr.Error(), irErr.Error())
-				require.NotContains(t, irErr.Error(), "secret-abc-123")
+				require.NotContains(t, execErr.Error(), "secret-abc-123")
+			} else {
+				var contentChunks []string
+				var sawComplete bool
+				for _, ev := range sink.events {
+					if ev.Type == "content" {
+						contentChunks = append(contentChunks, ev.Text)
+					}
+					if ev.Type == "test_complete" && ev.Success {
+						sawComplete = true
+					}
+				}
+				require.Equal(t, tc.wantText, contentChunks)
+				require.True(t, sawComplete)
 			}
-			require.Equal(t, legacyPayload, irPayload)
-			require.Equal(t, legacyHeaders, irHeaders)
-			require.Equal(t, legacyEvents, irEvents)
-			require.Len(t, legacySess.invalidated, tc.wantInvalidate)
-			require.Len(t, irSess.invalidated, tc.wantInvalidate)
-			require.Equal(t, tc.wantUserInfo, legacyUser.calls)
-			require.Equal(t, tc.wantUserInfo, irUser.calls)
+			require.NotEmpty(t, sink.events)
+			require.Equal(t, "test_start", sink.events[0].Type)
+			require.Equal(t, tc.wantModelStart, sink.events[0].Model)
+			require.Len(t, sessStub.invalidated, tc.wantInvalidate)
+			require.Equal(t, tc.wantUserInfo, userStub.calls)
 			if tc.wantUserInfo > 0 {
-				require.Equal(t, "uid-filled", irSess.session.Identity.UID)
-				require.Equal(t, "Probe User", irSess.session.Identity.Name)
+				require.Equal(t, "uid-filled", sessStub.session.Identity.UID)
+				require.Equal(t, "Probe User", sessStub.session.Identity.Name)
 			}
 		})
 	}

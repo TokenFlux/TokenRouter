@@ -14,10 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -37,7 +39,7 @@ import (
 )
 
 // antigravity_converted_external_test.go verifies Antigravity.ForwardConverted
-// and UnifiedTextExecutor Antigravity dispatch behind UseIRConversion across
+// and UnifiedTextExecutor Antigravity dispatch across
 // Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions. Scenarios
 // cover claude-* and gemini-* dialect and CallMemory isolation, streaming and
 // buffered merged response reading, trc1 carrier sealing, pre-semantic leading
@@ -133,8 +135,7 @@ type antigravityCustomPromptSettingStub struct {
 
 // TestAntigravityForwardConverted_AllProtocolsAndModelFamilies exercises
 // Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions across
-// claude-* and gemini-* targets through UnifiedTextExecutor with UseIRConversion
-// enabled. Every route must emit a wrapped v1internal Gemini payload with the
+// claude-* and gemini-* targets through UnifiedTextExecutor. Every route must emit a wrapped v1internal Gemini payload with the
 // Antigravity identity patch, CleanAntigravitySchema transformations, and
 // family-scoped CallMemory replay without cross-family token leakage.
 func TestAntigravityForwardConverted_AllProtocolsAndModelFamilies(t *testing.T) {
@@ -171,14 +172,12 @@ func TestAntigravityForwardConverted_AllProtocolsAndModelFamilies(t *testing.T) 
 				}
 				svc := newAntigravityCompatibilityFixture(
 					googleforward.Options{
-						MaxLineSize:     500 * 1024 * 1024,
-						UseIRConversion: true,
+						MaxLineSize: 500 * 1024 * 1024,
 					},
 					upstreamStub,
 				)
 				unified := &gatewayhttp.UnifiedTextExecutor{
-					Antigravity:     &gatewayhttp.AntigravityExecutor{Runtime: svc},
-					UseIRConversion: true,
+					Antigravity: &gatewayhttp.AntigravityExecutor{Runtime: svc},
 				}
 				prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
 
@@ -313,7 +312,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 			responses: []*http.Response{antigravityCompatSuccessResponse()},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		cursorBody := []byte(`{
@@ -352,7 +351,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 			responses: []*http.Response{antigravityCompatSuccessResponse()},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		legacyBody := []byte(`{
@@ -382,7 +381,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 			responses: []*http.Response{antigravityCompatSuccessResponse()},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		chatBody := []byte(`{
@@ -413,7 +412,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 // submits malformed JSON, blank models, "ultra" reasoning effort, non-OAuth
 // providers, and base-only model whitelists across uncommitted JSON and
 // pre-committed SSE modes. Every local rejection must emit a protocol-formatted
-// 400 or 403 error and return MODEL_CAPABILITY_UNSUPPORTED only when UseIRConversion is enabled.
+// 400 or 403 error and return MODEL_CAPABILITY_UNSUPPORTED.
 func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPenalty(t *testing.T) {
 	cases := []struct {
 		name           string              // table subtest scenario label
@@ -492,7 +491,7 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
 				upstreamStub := &queuedHTTPUpstreamStub{}
 				svc := newAntigravityCompatibilityFixture(
-					googleforward.Options{UseIRConversion: true},
+					googleforward.Options{},
 					upstreamStub,
 				)
 				prov := newAntigravityCompatProvider(tc.providerType)
@@ -541,25 +540,13 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 			})
 		}
 	}
-
-	// Verify UseIRConversion == false preserves legacy error classification
-	// (plain error without MODEL_CAPABILITY_UNSUPPORTED) and ForwardGemini native passthrough.
-	t.Run("legacy_mode_and_native_gemini_invariance", func(t *testing.T) {
-		legacySvc := newAntigravityCompatibilityFixture(googleforward.Options{UseIRConversion: false}, &queuedHTTPUpstreamStub{})
-		prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
-		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/messages", []byte(`{"model":""}`))
-		_, err := legacySvc.Forward(t.Context(), gatewayhttp.NewGoogleBoundary(c, legacySvc.Options, true), prov, []byte(`{"model":""}`), false)
-		require.Error(t, err)
-		require.False(t, routing.IsModelAttributeError(err))
-		require.Equal(t, http.StatusBadRequest, rec.Code)
-	})
 }
 
 // TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort
 // exercises Messages PromptTooLongError, Google project-config retryable 400
 // failover, OpenAI 401 credential rejection, sticky rate-limit failover,
 // pre-committed SSE passthrough rules, custom identity_patch_prompt settings,
-// and StripEffort under UseIRConversion. Upstream error classification,
+// and StripEffort. Upstream error classification,
 // runtime settings, and billing attribution must match Antigravity platform rules.
 func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(t *testing.T) {
 	t.Run("messages_prompt_too_long", func(t *testing.T) {
@@ -570,7 +557,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Prompt is too long: 250000 tokens"}}`)),
 			}},
 		}
-		svc := newAntigravityCompatibilityFixture(googleforward.Options{UseIRConversion: true}, upstreamStub)
+		svc := newAntigravityCompatibilityFixture(googleforward.Options{}, upstreamStub)
 		body := []byte(`{"model":"claude-opus-4-6-thinking","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`)
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
 
@@ -597,7 +584,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Invalid project resource name projects/bad-proj"}}`)),
 			}},
 		}
-		svc := newAntigravityCompatibilityFixture(googleforward.Options{UseIRConversion: true}, upstreamStub)
+		svc := newAntigravityCompatibilityFixture(googleforward.Options{}, upstreamStub)
 		body := []byte(`{"model":"gemini-3.1-pro-high","input":"hello"}`)
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
 
@@ -616,7 +603,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Invalid authentication credentials"}}`)),
 			}},
 		}
-		svc := newAntigravityCompatibilityFixture(googleforward.Options{UseIRConversion: true}, upstreamStub)
+		svc := newAntigravityCompatibilityFixture(googleforward.Options{}, upstreamStub)
 		body := []byte(`{"model":"gemini-3.1-pro-high","messages":[{"role":"user","content":"hello"}]}`)
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
 
@@ -631,7 +618,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 	})
 
 	t.Run("sticky_model_cooldown_sets_force_cache_billing", func(t *testing.T) {
-		svc := newAntigravityCompatibilityFixture(googleforward.Options{UseIRConversion: true}, &queuedHTTPUpstreamStub{})
+		svc := newAntigravityCompatibilityFixture(googleforward.Options{}, &queuedHTTPUpstreamStub{})
 		prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
 		prov.Record.Extra = map[string]any{
 			"model_rate_limits": map[string]any{
@@ -645,8 +632,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		ctx := requeststate.WithPrefetchedStickySession(t.Context(), prov.Record.ID, 1)
 
 		unified := &gatewayhttp.UnifiedTextExecutor{
-			Antigravity:     &gatewayhttp.AntigravityExecutor{Runtime: svc},
-			UseIRConversion: true,
+			Antigravity: &gatewayhttp.AntigravityExecutor{Runtime: svc},
 		}
 		res, err := unified.Messages(ctx, c, prov, body, "", "claude-opus-4-6-thinking")
 		require.Nil(t, res)
@@ -665,7 +651,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"invalid tool parameter"}}`)),
 				}},
 			}
-			svc := newAntigravityCompatibilityFixture(googleforward.Options{UseIRConversion: true}, upstreamStub)
+			svc := newAntigravityCompatibilityFixture(googleforward.Options{}, upstreamStub)
 			body := []byte(`{"model":"gemini-3.1-pro-high","stream":true,"input":"hello"}`)
 			if source == protocol.ProtocolAnthropicMessages {
 				body = []byte(`{"model":"gemini-3.1-pro-high","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hello"}]}`)
@@ -690,7 +676,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 			responses: []*http.Response{antigravityCompatSuccessResponse()},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
@@ -729,8 +715,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 					prompt: "Custom operator Antigravity identity prompt.",
 				}),
 				options: fixtureOptions(&googleforward.Options{
-					MaxLineSize:     500 * 1024 * 1024,
-					UseIRConversion: true,
+					MaxLineSize: 500 * 1024 * 1024,
 				}),
 			})
 			prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
@@ -757,7 +742,6 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		}
 		svc := newAntigravityCompatibilityFixture(
 			googleforward.Options{
-				UseIRConversion:      true,
 				LogErrorBody:         true,
 				LogErrorBodyMaxBytes: 512,
 			},
@@ -1010,8 +994,7 @@ func TestAntigravityForwardConverted_StreamingAndBufferedResponsesAllCells(t *te
 					}
 					svc := newAntigravityCompatibilityFixture(
 						googleforward.Options{
-							MaxLineSize:     500 * 1024 * 1024,
-							UseIRConversion: true,
+							MaxLineSize: 500 * 1024 * 1024,
 						},
 						upstreamStub,
 					)
@@ -1090,7 +1073,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 			}},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		reqBody := buildExternalResponseCellRequest(protocol.ProtocolOpenAIResponses, "claude-sonnet-4-5", true)
@@ -1128,7 +1111,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 			}},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		reqBody := buildExternalResponseCellRequest(protocol.ProtocolOpenAIResponses, "gemini-3.1-pro-high", true)
@@ -1171,7 +1154,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 			}},
 		}
 		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: true},
+			googleforward.Options{MaxLineSize: 500 * 1024 * 1024},
 			upstreamStub,
 		)
 		reqBody := buildExternalResponseCellRequest(protocol.ProtocolOpenAIChatCompletions, "claude-sonnet-4-5", true)
@@ -1243,8 +1226,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 				prompt: "Custom operator identity.",
 			}),
 			options: fixtureOptions(&googleforward.Options{
-				MaxLineSize:     500 * 1024 * 1024,
-				UseIRConversion: true,
+				MaxLineSize: 500 * 1024 * 1024,
 			}),
 		})
 
@@ -1294,8 +1276,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 			httpUpstream:   upstreamStub,
 			settingService: newExecutionReadersFixture(&antigravityCustomPromptSettingStub{}),
 			options: fixtureOptions(&googleforward.Options{
-				MaxLineSize:     500 * 1024 * 1024,
-				UseIRConversion: true,
+				MaxLineSize: 500 * 1024 * 1024,
 			}),
 		})
 
@@ -1362,8 +1343,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 				},
 			}),
 			options: fixtureOptions(&googleforward.Options{
-				MaxLineSize:     500 * 1024 * 1024,
-				UseIRConversion: true,
+				MaxLineSize: 500 * 1024 * 1024,
 			}),
 		})
 		prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
@@ -1483,8 +1463,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 				},
 			}),
 			options: fixtureOptions(&googleforward.Options{
-				MaxLineSize:     500 * 1024 * 1024,
-				UseIRConversion: true,
+				MaxLineSize: 500 * 1024 * 1024,
 			}),
 		})
 
@@ -1555,8 +1534,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 			httpUpstream:   upstreamStub,
 			settingService: newExecutionReadersFixture(&antigravityCustomPromptSettingStub{}),
 			options: fixtureOptions(&googleforward.Options{
-				MaxLineSize:     500 * 1024 * 1024,
-				UseIRConversion: true,
+				MaxLineSize: 500 * 1024 * 1024,
 			}),
 		})
 
@@ -1604,4 +1582,45 @@ func TestReplaceGeminiThoughtSignaturesLossless_PreservesInt64AndMemberOrder(t *
 	malformed := []byte(`{"contents":[{"thoughtSignature":`)
 	require.Equal(t, malformed, googleforward.ReplaceThoughtSignaturesLosslessForTest(malformed, "skip"))
 	require.Nil(t, googleforward.ReplaceThoughtSignaturesLosslessForTest(nil, "skip"))
+}
+
+// newAntigravityCompatProvider creates a test target with the supplied provider
+// kind. It carries a stale record token, project, and selected identity
+// mappings so compatibility fixtures can observe cached-token replacement.
+func newAntigravityCompatProvider(providerType string) *gatewayprovider.ExecutionProvider {
+	return &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           3757,
+			Name:         "antigravity-compat",
+			Platform:     capability.PlatformAntigravity,
+			Type:         providerType,
+			Status:       billing.StatusActive,
+			Concurrency:  1,
+			Credentials: map[string]any{
+				"access_token": "stale-provider-token",
+				"project_id":   "project-3757",
+				"model_mapping": map[string]any{
+					"gemini-3.1-pro-high":      "gemini-3.1-pro-high",
+					"claude-sonnet-4-5":        "claude-sonnet-4-5",
+					"claude-opus-4-6-thinking": "claude-opus-4-6-thinking",
+				},
+			},
+		},
+	}
+}
+
+// antigravityCompatSuccessResponse creates a fresh stream response containing
+// text, terminal reason, and usage. Its reader is handed to platform execution
+// for response consumption and closure during each fixture call.
+func antigravityCompatSuccessResponse() *http.Response {
+	body := `data: {"response":{"responseId":"resp_3757","candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3}}}` + "\n\n"
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Content-Type": []string{"text/event-stream"},
+			"X-Request-Id": []string{"request-3757"},
+		},
+		Body: io.NopCloser(strings.NewReader(body)),
+	}
 }

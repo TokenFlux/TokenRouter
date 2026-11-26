@@ -31,12 +31,12 @@ import (
 // The request state pointer is initialized through a shared mutex, and
 // ResponseTools synchronizes publication of its individual slots. Name
 // publication copies string maps, IR ToolMap publication and retrieval return
-// detached deep copies, and legacy client and namespace mappings retain shared
-// internal maps that consumers keep immutable. When IR conversion is active,
-// buffered restoration prefers the stored ToolMap and falls back to legacy
-// bridge mappings when UseIRConversion is disabled. SSE restoration can
-// temporarily borrow its event-line type for missing payload metadata, removing
-// that added field after a successful name rewrite.
+// detached deep copies, and native namespace mappings retain shared internal
+// maps that consumers keep immutable. Buffered restoration uses the stored IR
+// ToolMap and re-applies Codex alias reversal when un-flattening exposes an
+// aliased function name. SSE restoration can temporarily borrow its event-line
+// type for missing payload metadata, removing that added field after a
+// successful name rewrite.
 
 // responseToolsContextKey names shared request restoration state read by HTTP
 // and turn output adapters before restoring client-visible tool metadata.
@@ -178,62 +178,42 @@ func RestoreCodexToolNamesFromSSEContext(c *gin.Context, data []byte, eventType 
 	return withoutSyntheticType
 }
 
-// HasOpenAIResponsesClientToolMapping reports custom, search or namespace
-// restoration state presence.
-func HasOpenAIResponsesClientToolMapping(mapping protocolbridge.ResponsesClientToolMapping) bool {
-	return len(mapping.CustomTools) > 0 || mapping.ToolSearch || len(mapping.NamespaceTools) > 0
-}
-
 // RestoreOpenAIResponsesClientToolPayload restores lowered client tool
-// representations using the stored OpenAI IR ToolMap or legacy bridge mapping.
-// Missing mappings, non-object JSON, or invalid JSON return supplied bytes with
-// no error; IR restoration preserves untouched numeric precision and re-applies
-// Codex alias reversal when un-flattening exposes an aliased function name.
+// representations using the stored OpenAI IR ToolMap. Missing mappings,
+// non-object JSON, or invalid JSON return supplied bytes with no error;
+// restoration preserves untouched numeric precision and re-applies Codex alias
+// reversal when un-flattening exposes an aliased function name.
 func RestoreOpenAIResponsesClientToolPayload(c *gin.Context, payload []byte) ([]byte, error) {
-	if toolMap, ok := OpenAIResponsesClientToolMap(c); ok {
-		if !isJSONObjectBytes(payload) {
-			return payload, nil
-		}
-		restored, err := convert.RestoreResponsesTools(payload, toolMap)
-		if err != nil {
-			return payload, err
-		}
-		// Buffered passthrough runs Codex alias restoration before client-tool
-		// un-flattening, so re-apply alias reversal once namespace names emerge.
-		if !bytes.Equal(restored, payload) && len(CodexToolNameReverseFromContext(c)) > 0 {
-			restored = RestoreCodexToolNamesFromContext(c, restored)
-		}
-		return restored, nil
-	}
-	mapping, ok := OpenAIResponsesClientToolMapping(c)
-	if !ok || !json.Valid(payload) {
+	toolMap, ok := OpenAIResponsesClientToolMap(c)
+	if !ok || !isJSONObjectBytes(payload) {
 		return payload, nil
 	}
-	restored, _, err := protocolbridge.RestoreResponsesClientToolPayload(payload, mapping)
-	return restored, err
+	restored, err := convert.RestoreResponsesTools(payload, toolMap)
+	if err != nil {
+		return payload, err
+	}
+	// Buffered passthrough runs Codex alias restoration before client-tool
+	// un-flattening, so re-apply alias reversal once namespace names emerge.
+	if !bytes.Equal(restored, payload) && len(CodexToolNameReverseFromContext(c)) > 0 {
+		restored = RestoreCodexToolNamesFromContext(c, restored)
+	}
+	return restored, nil
 }
 
 // RestoreGrokResponsesClientToolPayload restores lowered tool representations
-// using the stored Grok IR ToolMap or legacy bridge mapping. Missing mappings,
-// absent raw function_call markers, non-object JSON, or invalid JSON return
-// supplied bytes with no error; otherwise the active restorer rewrites output.
+// using the stored Grok IR ToolMap. Missing mappings, absent raw function_call
+// markers, non-object JSON, or invalid JSON return supplied bytes with no
+// error; otherwise convert.RestoreResponsesTools rewrites output.
 func RestoreGrokResponsesClientToolPayload(c *gin.Context, payload []byte) ([]byte, error) {
-	if toolMap, ok := GrokResponsesClientToolMap(c); ok {
-		if !bytes.Contains(payload, []byte(`"function_call"`)) || !isJSONObjectBytes(payload) {
-			return payload, nil
-		}
-		restored, err := convert.RestoreResponsesTools(payload, toolMap)
-		if err != nil {
-			return payload, err
-		}
-		return restored, nil
-	}
-	mapping, ok := GrokResponsesClientToolMapping(c)
-	if !ok || !bytes.Contains(payload, []byte(`"function_call"`)) || !json.Valid(payload) {
+	toolMap, ok := GrokResponsesClientToolMap(c)
+	if !ok || !bytes.Contains(payload, []byte(`"function_call"`)) || !isJSONObjectBytes(payload) {
 		return payload, nil
 	}
-	restored, _, err := protocolbridge.RestoreResponsesClientToolPayload(payload, mapping)
-	return restored, err
+	restored, err := convert.RestoreResponsesTools(payload, toolMap)
+	if err != nil {
+		return payload, err
+	}
+	return restored, nil
 }
 
 // isJSONObjectBytes reports whether payload is a syntactically valid top-level
@@ -337,61 +317,6 @@ func responseTools(c *gin.Context, create bool) *requeststate.ResponseTools {
 	return state
 }
 
-// SetOpenAIResponsesClientToolMapping publishes a nonempty OpenAI client
-// mapping or clears existing state when its presence test fails. Internal maps
-// remain shared after publication, so callers keep them immutable while
-// response restoration consumes them.
-func SetOpenAIResponsesClientToolMapping(c *gin.Context, mapping protocolbridge.ResponsesClientToolMapping) {
-	if !HasOpenAIResponsesClientToolMapping(mapping) {
-		ClearOpenAIResponsesClientToolMapping(c)
-		return
-	}
-	responseTools(c, true).SetClientMapping(false, mapping)
-}
-
-// ClearOpenAIResponsesClientToolMapping clears the OpenAI mapping in existing
-// request state. Missing state is ignored through its nil-safe setter, so
-// clearing does not allocate an otherwise absent restoration instance.
-func ClearOpenAIResponsesClientToolMapping(c *gin.Context) {
-	responseTools(c, false).SetClientMapping(false, protocolbridge.ResponsesClientToolMapping{})
-}
-
-// OpenAIResponsesClientToolMapping returns the stored OpenAI mapping and its
-// meaningful-presence flag. Missing state yields empty and false; internal
-// mapping maps are shared and stay read-only for response consumers.
-func OpenAIResponsesClientToolMapping(c *gin.Context) (protocolbridge.ResponsesClientToolMapping, bool) {
-	mapping := responseTools(c, false).ClientMapping(false)
-	return mapping, HasOpenAIResponsesClientToolMapping(mapping)
-}
-
-// SetGrokResponsesClientToolMapping publishes a nonempty Grok client mapping or
-// clears it when its presence test fails. Internal maps are retained, so
-// callers leave their published contents immutable while output restoration
-// reads them.
-func SetGrokResponsesClientToolMapping(c *gin.Context, mapping protocolbridge.ResponsesClientToolMapping) {
-	if !HasOpenAIResponsesClientToolMapping(mapping) {
-		ClearGrokResponsesClientToolMapping(c)
-		return
-	}
-	responseTools(c, true).SetClientMapping(true, mapping)
-}
-
-// ClearGrokResponsesClientToolMapping clears Grok mapping from existing
-// restoration state. Missing state remains absent because the nil-safe setter
-// performs no allocation; callers use this before another attempt must discard
-// earlier lowered tool evidence.
-func ClearGrokResponsesClientToolMapping(c *gin.Context) {
-	responseTools(c, false).SetClientMapping(true, protocolbridge.ResponsesClientToolMapping{})
-}
-
-// GrokResponsesClientToolMapping returns the stored Grok mapping and its
-// presence flag. An absent instance yields empty and false, while present
-// mapping internals remain shared and require immutable consumer access.
-func GrokResponsesClientToolMapping(c *gin.Context) (protocolbridge.ResponsesClientToolMapping, bool) {
-	mapping := responseTools(c, false).ClientMapping(true)
-	return mapping, HasOpenAIResponsesClientToolMapping(mapping)
-}
-
 // SetOpenAIResponsesNamespaceNames publishes a nonempty namespace reverse map
 // for the request. Empty input retains existing names; callers use
 // ClearOpenAIResponsesNamespaceNames to remove them. Published map storage is
@@ -413,21 +338,6 @@ func ClearOpenAIResponsesNamespaceNames(c *gin.Context) { responseTools(c, false
 // and use setters to publish a replacement for later restoration.
 func OpenAIResponsesNamespaceNames(c *gin.Context) map[string]protocolbridge.ResponsesNamespaceName {
 	return responseTools(c, false).Namespaces()
-}
-
-// OpenAIWSHTTPBridgeToolStateFromContext returns retained bridge declarations
-// and their presence flag. Missing state is absent; retrieved bytes and mapping
-// internals are shared, so the consuming turn keeps that storage immutable.
-func OpenAIWSHTTPBridgeToolStateFromContext(c *gin.Context) (requeststate.WSBridgeTools, bool) {
-	return responseTools(c, false).Bridge()
-}
-
-// SetOpenAIWSHTTPBridgeToolState publishes bridge declarations and marks the
-// state present, including an empty value. Lowered declaration bytes are
-// copied, while internal client mapping maps remain shared and caller-immutable
-// for the next bridge turn.
-func SetOpenAIWSHTTPBridgeToolState(c *gin.Context, state requeststate.WSBridgeTools) {
-	responseTools(c, true).SetBridge(state)
 }
 
 // SetOpenAIResponsesClientToolMap publishes an OpenAI IR ToolMap with active

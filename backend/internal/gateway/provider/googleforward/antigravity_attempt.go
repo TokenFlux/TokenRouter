@@ -98,7 +98,7 @@ func (a *geminiExecutionAdapter) ModelParameters(ctx context.Context, model stri
 	if err != nil {
 		return nil, err
 	}
-	prepared, err := applyGeminiModelParameters(body, body, resolved, false)
+	prepared, err := applyGeminiModelParameters(body, resolved)
 	if err != nil {
 		return nil, err
 	}

@@ -33,9 +33,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// protocol_lab_stage6_scenario_test.go exercises Stage 6 Qoder COSY upstream
-// request conversion, session planning, capability gating, response reading,
-// failover, and multi-turn carrier continuity across http_routes.go,
+// protocol_lab_stage6_scenario_test.go exercises Qoder COSY upstream request
+// conversion, session planning, capability gating, response reading, failover,
+// and multi-turn carrier continuity across http_routes.go,
 // gateway_middleware.go, gateway_selection.go, gateway_openai_text_http.go,
 // gateway_openai_text_execution.go, gateway_openai_attempts.go,
 // gateway_response_output.go, gateway_completion.go, gateway_messages_http.go,
@@ -44,16 +44,13 @@ import (
 // public text entry points (Anthropic Messages, OpenAI Responses, and OpenAI
 // Chat Completions, including input-shaped Cursor Chat turns) share one
 // convert.Exchange request pipeline and one streaming or buffered Qoder COSY
-// response reader behind UseIRConversion while wiring gateway/testkit's Qoder
-// capture client and protocolLabQoderClient into T5.
+// response reader.
 //
-// Paired side-by-side runs evaluate both UseIRConversion=false (legacy
-// ParseQoder*Payload and WriteQoder*StreamResponse) and UseIRConversion=true
-// (protocol/convert plus codec/qoderchat) across all three Qoder routes in
-// routes.txt without modifying Stage 0's legacy_baseline.json, locking
-// item-by-item defect reconciliation inside
-// testdata/golden/stage6_qoder_legacy_vs_ir.json with zero regressions and zero
-// remaining IR failures.
+// Subtests verify canonical wire scenarios, XML/JSON/DSML text-encoded tool
+// calls, Qoder alias and lowered client-tool restoration, stateless 400 and
+// mandatory-thinking capability gates, volatile cch billing-header session
+// fingerprinting, pre-semantic SSE failover, mid-stream partial settlement, and
+// two-turn trc1:plain carrier replay across Qoder and native providers.
 
 const (
 	// Stage 6 T5 law identifiers classify Qoder buffered response folding,
@@ -94,112 +91,10 @@ const (
 	ruleQoderSessionFingerprintDrift = "qoder_session_fingerprint_drift" // volatile cch checksum broke two-turn Qoder session_id reuse
 )
 
-var (
-	// rawUnnormalizedCCHPattern matches un-normalized 5-hex-digit cch checksums
-	// inside x-anthropic-billing-header system lines so outbound Qoder payload
-	// checks verify NormalizeBillingHeader ran before fingerprinting.
-	rawUnnormalizedCCHPattern = regexp.MustCompile(`(?i)\bcch=[0-9a-f]{5};`)
-
-	// expectedStage6QoderDefectBranches enumerates every live attribution branch in
-	// describeStage6QoderDefect so TestProtocolLabStage6QoderLegacyVsIR verifies
-	// that no dead or unreachable attribution cases remain.
-	expectedStage6QoderDefectBranches = []string{
-		"msg_stream_missing_tool_use_id",
-		"chat_stream_missing_tool_call_id",
-		"msg_stream_plain_carrier_missing",
-		"chat_stream_plain_carrier_missing",
-		"msg_stream_media_400",
-		"msg_stream_hosted_search_400",
-		"resp_stream_tool_search_400",
-		"msg_stream_finish_length",
-		"chat_stream_finish_length",
-		"msg_stream_truncated",
-		"msg_stream_error_event",
-		"chat_stream_truncated",
-		"resp_stream_lowered_tools",
-		"resp_stream_error_event",
-		"resp_stream_truncated",
-		"resp_stream_reasoning_tool",
-		"resp_stream_reasoning_summary",
-		"resp_stream_finish_length",
-		"resp_stream_tool_delta_name",
-		"resp_stream_text_wrappers",
-		"resp_stream_usage_details",
-		"msg_usage_media_rejected",
-		"msg_usage_hosted_search_rejected",
-		"resp_usage_tool_search_rejected",
-		"resp_buffer_usage_details",
-		"msg_buffer_reasoning_length",
-		"resp_buffer_reasoning_length",
-		"chat_buffer_reasoning_length",
-		"msg_tools_overlong_alias",
-		"resp_tools_lowered_alias",
-		"msg_chat_tools_sparse_envelope",
-		"resp_tools_sparse_envelope",
-		"resp_tools_text_markup",
-		"chat_gate_cursor_stateless",
-		"qoder_session_cch_unnormalized",
-		"qoder_failover_pre_byte",
-		"resp_midstream_disconnect",
-		"qoder_error_format_401",
-		"msg_switch_to_native",
-		"resp_switch_to_native",
-		"chat_switch_to_native",
-		"resp_switch_from_native",
-	}
-)
-
-// stage6QoderSummary aggregates cell counts and legacy-vs-IR defect resolution
-// counters for one Qoder route or across all three Stage 6 Qoder routes.
-type stage6QoderSummary struct {
-	TotalCells    int `json:"total_cells"`    // total T5 cells evaluated
-	LegacyPassed  int `json:"legacy_passed"`  // cells passing under UseIRConversion=false
-	LegacySkipped int `json:"legacy_skipped"` // cells skipped due to inapplicable client fixtures
-	LegacyFailed  int `json:"legacy_failed"`  // cells failing under UseIRConversion=false
-	IRPassed      int `json:"ir_passed"`      // cells passing under UseIRConversion=true
-	IRSkipped     int `json:"ir_skipped"`     // cells skipped under UseIRConversion=true
-	IRFailed      int `json:"ir_failed"`      // cells failing under UseIRConversion=true (must be 0)
-	Fixed         int `json:"fixed"`          // legacy fail cells resolved on Stage 6 IR paths
-	StillPresent  int `json:"still_present"`  // legacy fail cells remaining on Stage 6 IR paths
-	Regressed     int `json:"regressed"`      // legacy pass cells failing on Stage 6 IR paths (must be 0)
-}
-
-// stage6QoderRouteSummary summarizes paired legacy-vs-IR cell counts for one
-// Qoder conversion route in routes.txt.
-type stage6QoderRouteSummary struct {
-	Route    string              `json:"route"`    // route slug (messages_via_qoder, responses_via_qoder, chat_via_qoder)
-	Client   protocol.ProtocolID `json:"client"`   // inbound client protocol identifier
-	Upstream protocol.ProtocolID `json:"upstream"` // qoder_chat upstream protocol identifier
-	Model    string              `json:"model"`    // mapped Qoder catalog route key
-	Summary  stage6QoderSummary  `json:"summary"`  // per-route cell and resolution counters
-}
-
-// stage6QoderDefect records one failing UseIRConversion=false cell on a Stage 6
-// Qoder route together with its verified legacy call-chain root cause and Stage 6 outcome.
-type stage6QoderDefect struct {
-	Route        string              `json:"route"`         // route slug in routes.txt order
-	Client       protocol.ProtocolID `json:"client"`        // inbound client protocol identifier
-	Upstream     protocol.ProtocolID `json:"upstream"`      // qoder_chat upstream protocol identifier
-	Scenario     string              `json:"scenario"`      // canonical or Qoder-specific scenario slug
-	Law          string              `json:"law"`           // evaluated T5 law identifier
-	LegacyRules  []string            `json:"legacy_rules"`  // violated rule IDs observed on UseIRConversion=false
-	LegacyReason string              `json:"legacy_reason"` // verified single-line legacy call-chain root cause
-	Stage6Status string              `json:"stage6_status"` // "fixed" or "still_present"
-	// Stage6Rules lists remaining rule IDs only when Stage6Status is
-	// "still_present" and omits the field when "fixed".
-	Stage6Rules []string `json:"stage6_rules,omitzero"` // remaining rule IDs when still_present
-	Resolution  string   `json:"resolution"`            // verified single-line Stage 6 resolution mechanism
-}
-
-// stage6QoderLegacyVsIRReport serializes into
-// testdata/golden/stage6_qoder_legacy_vs_ir.json to audit all three Qoder
-// conversion routes across canonical and Qoder-specific T5 cells.
-type stage6QoderLegacyVsIRReport struct {
-	Stage   int                       `json:"stage"`   // protocol refactor stage number (6)
-	Routes  []stage6QoderRouteSummary `json:"routes"`  // per-route summaries across all 3 Qoder routes
-	Overall stage6QoderSummary        `json:"overall"` // aggregate counters across all evaluated cells
-	Defects []stage6QoderDefect       `json:"defects"` // ordered item-by-item legacy defect resolutions
-}
+// rawUnnormalizedCCHPattern matches un-normalized 5-hex-digit cch checksums
+// inside x-anthropic-billing-header system lines so outbound Qoder payload
+// checks verify NormalizeBillingHeader ran before fingerprinting.
+var rawUnnormalizedCCHPattern = regexp.MustCompile(`(?i)\bcch=[0-9a-f]{5};`)
 
 // protocolLabQoderUpstream serves local HTTP Qoder COSY inference streams while
 // recording submitted desktop payloads and verifying Qoder wire invariants.
@@ -232,10 +127,9 @@ type protocolLabQoderUpstream struct {
 // streaming and buffered folding, failover, mid-stream partial settlement, and
 // mixed-group carrier continuity across Anthropic Messages (/v1/messages),
 // OpenAI Responses (/v1/responses and /responses), and OpenAI Chat Completions
-// (/v1/chat/completions and /chat/completions) with UseIRConversion enabled.
-// It verifies both gateway/testkit.QoderClient in-memory capture and
-// protocolLabQoderClient multi-provider HTTP transport without altering
-// legacy_baseline.json.
+// (/v1/chat/completions and /chat/completions) across both
+// gateway/testkit.QoderClient in-memory capture and protocolLabQoderClient
+// multi-provider HTTP transport.
 func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	qoderProv := stage6QoderLabProviderSpec()
@@ -276,6 +170,17 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 					require.Equal(t, testkit.BaselineStatusPass, toolEntry.Status,
 						"IR Qoder %s failed on %s: rules=%v", textToolSc, combo.slug, toolEntry.Rules)
 				}
+
+				for _, extraEntry := range []testkit.LegacyBaselineEntry{
+					runStage6QoderStatelessGateCell(t, combo, true),
+					runStage6QoderCapabilityGateCell(t, combo, true),
+					runStage6QoderFailoverCell(t, corpus, combo, true),
+					runStage6QoderMidstreamDisconnectCell(t, corpus, combo, true),
+					runStage6QoderErrorFormatCell(t, corpus, combo, true),
+				} {
+					require.Equal(t, testkit.BaselineStatusPass, extraEntry.Status,
+						"IR Qoder %s/%s failed on %s: rules=%v", extraEntry.Scenario, extraEntry.Law, combo.slug, extraEntry.Rules)
+				}
 			})
 		}
 	})
@@ -303,101 +208,6 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 	t.Run("mixed_group_converted_and_native_two_turn_continuity", func(t *testing.T) {
 		runStage6QoderMixedGroupContinuitySuite(t, corpus, clients, qoderProv)
 	})
-}
-
-// TestProtocolLabStage6QoderLegacyVsIR executes all 81 paired T5 cells across
-// each of the three Qoder conversion routes (messages_via_qoder,
-// responses_via_qoder, and chat_via_qoder, 243 cells total) under both
-// UseIRConversion=false (legacy path) and UseIRConversion=true (Stage 6 IR
-// path), writing testdata/golden/stage6_qoder_legacy_vs_ir.json without
-// modifying Stage 0's legacy_baseline.json. Every Stage 6 IR cell must pass or
-// skip cleanly (ir_failed == 0, regressed == 0, still_present == 0), and every
-// legacy failure must carry a verified call-chain legacy_reason and resolution.
-func TestProtocolLabStage6QoderLegacyVsIR(t *testing.T) {
-	corpus := testkit.DefaultCorpus()
-	qoderProv := stage6QoderLabProviderSpec()
-
-	report := stage6QoderLegacyVsIRReport{Stage: 6}
-	var regressedDetails []string
-	var unresolvedDetails []string
-	hitBranches := make(map[string]bool, len(expectedStage6QoderDefectBranches))
-
-	for _, client := range protocolLabClients[:3] {
-		combo := labRouteCombo{
-			slug:     client.slug + "_via_qoder",
-			client:   client,
-			provider: qoderProv,
-		}
-
-		legCells := evaluateStage6QoderComboCells(t, corpus, combo, false)
-		irCells := evaluateStage6QoderComboCells(t, corpus, combo, true)
-		require.Len(t, legCells, len(irCells))
-
-		routeSum := stage6QoderRouteSummary{
-			Route:    combo.slug,
-			Client:   client.protocol,
-			Upstream: protocol.ProtocolQoderChat,
-			Model:    qoderProv.upstreamModel,
-		}
-
-		for idx := range legCells {
-			leg := legCells[idx]
-			got := irCells[idx]
-			require.Equal(t, leg.Scenario, got.Scenario)
-			require.Equal(t, leg.Law, got.Law)
-
-			recordStage6QoderComparison(
-				&routeSum.Summary,
-				&report.Defects,
-				combo.slug,
-				leg,
-				got,
-				&regressedDetails,
-				&unresolvedDetails,
-				hitBranches,
-			)
-		}
-
-		report.Routes = append(report.Routes, routeSum)
-		report.Overall = addStage6QoderSummaries(report.Overall, routeSum.Summary)
-	}
-
-	require.Zero(t, report.Overall.Regressed,
-		"Stage 6 Qoder IR regressed %d legacy-passing cells:\n  %s",
-		report.Overall.Regressed, strings.Join(regressedDetails, "\n  "))
-	require.Zero(t, report.Overall.IRFailed,
-		"Stage 6 Qoder IR failed %d cells:\n  %s",
-		report.Overall.IRFailed, strings.Join(unresolvedDetails, "\n  "))
-	require.Zero(t, report.Overall.StillPresent,
-		"Stage 6 Qoder IR left %d legacy defects unresolved", report.Overall.StillPresent)
-	require.Equal(t, report.Overall.LegacyFailed, len(report.Defects))
-	require.Equal(t, report.Overall.LegacyFailed, report.Overall.Fixed)
-
-	var unaudited []string
-	for i, d := range report.Defects {
-		if strings.TrimSpace(d.LegacyReason) == "" || strings.TrimSpace(d.Resolution) == "" {
-			unaudited = append(unaudited, fmt.Sprintf("defect[%d] %s|%s|%s rules=%v", i, d.Route, d.Scenario, d.Law, d.LegacyRules))
-			continue
-		}
-		require.False(t, strings.ContainsAny(d.LegacyReason, "\r\n"),
-			"defect[%d] legacy_reason must be single-line", i)
-		require.False(t, strings.ContainsAny(d.Resolution, "\r\n"),
-			"defect[%d] resolution must be single-line", i)
-	}
-	require.Empty(t, unaudited, "unaudited Stage 6 legacy defects:\n  %s", strings.Join(unaudited, "\n  "))
-
-	var deadBranches []string
-	for _, b := range expectedStage6QoderDefectBranches {
-		if !hitBranches[b] {
-			deadBranches = append(deadBranches, b)
-		}
-	}
-	require.Empty(t, deadBranches, "unhit describeStage6QoderDefect branches: %v", deadBranches)
-	require.Len(t, hitBranches, len(expectedStage6QoderDefectBranches))
-
-	raw, err := testkit.MarshalDeterministicIndent(report)
-	require.NoError(t, err)
-	testkit.GoldenInDir(t, "testdata/golden", "stage6_qoder_legacy_vs_ir.json", raw)
 }
 
 // stage6QoderLabProviderSpec returns the canonical Qoder COSY labProviderKindSpec
@@ -932,44 +742,6 @@ func stage6QoderSSEForScenario(scenario string) []byte {
 	}
 }
 
-// evaluateStage6QoderComboCells executes all 81 ordered T5 cells (33 canonical
-// scenarios x {T5_STREAM, T5_USAGE}, 2 buffered folding cells, 5 Qoder tool
-// cells, 2 gate cells, 1 session-fingerprint cell, failover, midstream
-// disconnect, error format, and bidirectional native switch cells) for combo.
-// Callers pass useIR=false or useIR=true to compare legacy and Stage 6 IR
-// behavior cell for cell in identical execution order.
-func evaluateStage6QoderComboCells(
-	t *testing.T,
-	corpus *testkit.Corpus,
-	combo labRouteCombo,
-	useIR bool,
-) []testkit.LegacyBaselineEntry {
-	t.Helper()
-	cells := make([]testkit.LegacyBaselineEntry, 0, len(protocolLabScenarios)*2+15)
-	for _, scenario := range protocolLabScenarios {
-		streamEntry, usageEntry := runStage6QoderCanonicalCell(t, corpus, combo, scenario, useIR)
-		cells = append(cells, streamEntry, usageEntry)
-	}
-	cells = append(cells,
-		runStage6QoderBufferedCacheCell(t, combo, useIR),
-		runStage6QoderBufferedReasoningAndMaxTokensCell(t, combo, useIR),
-		runStage6QoderToolScenarioCell(t, combo, scenarioStage6ToolXMLText, useIR),
-		runStage6QoderToolScenarioCell(t, combo, scenarioStage6ToolJSONText, useIR),
-		runStage6QoderToolScenarioCell(t, combo, scenarioStage6ToolDSMLText, useIR),
-		runStage6QoderToolScenarioCell(t, combo, scenarioStage6ToolAliasClient, useIR),
-		runStage6QoderToolScenarioCell(t, combo, scenarioStage6AnthropicEnvelope, useIR),
-		runStage6QoderStatelessGateCell(t, combo, useIR),
-		runStage6QoderCapabilityGateCell(t, combo, useIR),
-		runStage6QoderSessionReuseCell(t, combo, useIR),
-		runStage6QoderFailoverCell(t, corpus, combo, useIR),
-		runStage6QoderMidstreamDisconnectCell(t, corpus, combo, useIR),
-		runStage6QoderErrorFormatCell(t, corpus, combo, useIR),
-		runStage6QoderSwitchRouteReplayCell(t, corpus, combo, true, useIR),
-		runStage6QoderSwitchRouteReplayCell(t, corpus, combo, false, useIR),
-	)
-	return cells
-}
-
 // runStage6QoderCanonicalCell executes one canonical section 5.5 scenario on
 // combo against a local Qoder COSY server and returns its paired T5_STREAM and
 // T5_USAGE entries. Scenarios without a client request wire fixture or native
@@ -979,7 +751,7 @@ func runStage6QoderCanonicalCell(
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	scenario string,
-	useIR bool,
+	_ bool,
 ) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
 	t.Helper()
 	baseStream := testkit.LegacyBaselineEntry{
@@ -1023,9 +795,8 @@ func runStage6QoderCanonicalCell(
 
 	capture := &gatewaytestkit.QoderClient{}
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, upSrv.URL, combo.provider)},
-		QoderClient:     capture,
-		UseIRConversion: useIR,
+		Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, upSrv.URL, combo.provider)},
+		QoderClient: capture,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1107,7 +878,7 @@ func runStage6QoderCanonicalCell(
 // CacheCreationTokens=0, OutputTokens=24) across client JSON and UsageLog.
 // It returns BaselineStatusPass only when outbound Qoder wire format, JSON
 // content, and settled token buckets all match expectations under useIR.
-func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
+func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1121,9 +892,8 @@ func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo, useIR bo
 		Body: string(stage6QoderSSEForScenario("usage_cache")),
 	}
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
-		QoderClient:     capture,
-		UseIRConversion: useIR,
+		Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
+		QoderClient: capture,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1162,7 +932,7 @@ func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo, useIR bo
 // truncation across all three client protocols. It checks trc1:plain carrier
 // sealing on Messages and Responses, reasoning_content preservation on Chat,
 // and protocol-native truncation stop-reason mapping under useIR.
-func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
+func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1180,9 +950,8 @@ func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRout
 	}, true)
 	capture := &gatewaytestkit.QoderClient{Body: string(sseBody)}
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
-		QoderClient:     capture,
-		UseIRConversion: useIR,
+		Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
+		QoderClient: capture,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1248,7 +1017,7 @@ func runStage6QoderToolScenarioCell(
 	t *testing.T,
 	combo labRouteCombo,
 	scenario string,
-	useIR bool,
+	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1261,16 +1030,15 @@ func runStage6QoderToolScenarioCell(
 
 	var rules []string
 	if scenario == scenarioStage6ToolAliasClient {
-		rules = runStage6ToolAliasAndClientRestorationChecks(t, combo, useIR)
+		rules = runStage6ToolAliasAndClientRestorationChecks(t, combo, true)
 	} else {
 		ssePayload := stage6QoderSSEForScenario(scenario)
 		wantFresh, wantCacheRead, wantOutput := stage6ExpectedToolScenarioUsage(scenario)
 		for _, streamMode := range []bool{true, false} {
 			capture := &gatewaytestkit.QoderClient{Body: string(ssePayload)}
 			lab := newProtocolLabRouter(t, labOptions{
-				Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
-				QoderClient:     capture,
-				UseIRConversion: useIR,
+				Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
+				QoderClient: capture,
 			})
 			gwSrv := httptest.NewServer(lab)
 			reqBody := buildStage6WeatherToolRequest(combo.client.protocol, streamMode, "get_weather")
@@ -1352,7 +1120,7 @@ func stage6ExpectedToolScenarioUsage(scenario string) (int, int, int) {
 // Messages/Chat and custom.exec plus scoped namespace lowering on Responses.
 // Both streaming SSE and buffered JSON responses are checked, returning any
 // violated rule identifiers.
-func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCombo, useIR bool) []string {
+func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCombo, _ bool) []string {
 	t.Helper()
 	var rules []string
 
@@ -1428,8 +1196,7 @@ func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCo
 		upSrv := newStage6QoderServer(t, qUp)
 
 		lab := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, upSrv.URL, combo.provider)},
-			UseIRConversion: useIR,
+			Providers: []labProvider{makeStage6QoderProviderSpec(101, 0, upSrv.URL, combo.provider)},
 		})
 		gwSrv := httptest.NewServer(lab)
 		status, _, respBytes := sendLabClientRequest(t, gwSrv, combo.client, reqBody)
@@ -1462,7 +1229,7 @@ func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCo
 // on combo alongside positive stateful Chat and Messages controls. Rejected
 // requests must neither invoke upstream Qoder providers nor penalize scheduler
 // health state.
-func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
+func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1484,7 +1251,6 @@ func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo, useIR bo
 		},
 		MaxProviderSwitches: 2,
 		QoderClient:         capture,
-		UseIRConversion:     useIR,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1584,7 +1350,7 @@ func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo, useIR bo
 // disabled-thinking 400 rejection, and pre-committed keepalive CommittedSSE
 // terminal SSE error emission. Every local 400 gate must leave upstream call
 // counts and provider health unpenalized.
-func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
+func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1613,7 +1379,6 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, useIR b
 			Models:     []string{"*"},
 			Attributes: modelcatalog.Attributes{ToolCall: new(false)},
 		}},
-		UseIRConversion: useIR,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1676,7 +1441,6 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, useIR b
 	sseLab := newProtocolLabRouter(t, labOptions{
 		Providers:         []labProvider{makeStage6QoderProviderSpec(11, 0, slowSrv.URL, combo.provider)},
 		KeepaliveInterval: 20 * time.Millisecond,
-		UseIRConversion:   useIR,
 	})
 	sseGWSrv := httptest.NewServer(sseLab)
 	defer sseGWSrv.Close()
@@ -1704,7 +1468,7 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, useIR b
 // and x-anthropic-billing-header volatile 5-hex cch normalization (cch=1a2b3;
 // followed by cch=9f8e7;). Both outbound Qoder payloads must carry normalized
 // cch=<cch>; system text and reuse an identical session_id across turns.
-func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo, useIR bool) testkit.LegacyBaselineEntry {
+func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1722,9 +1486,8 @@ func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo, useIR boo
 		}, true)),
 	}
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
-		QoderClient:     capture,
-		UseIRConversion: useIR,
+		Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, "", combo.provider)},
+		QoderClient: capture,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1772,7 +1535,7 @@ func runStage6QoderFailoverCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-	useIR bool,
+	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1808,7 +1571,6 @@ func runStage6QoderFailoverCell(
 			makeStage6QoderProviderSpec(2, 1, p2Srv.URL, combo.provider),
 		},
 		MaxProviderSwitches: 2,
-		UseIRConversion:     useIR,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1862,7 +1624,7 @@ func runStage6QoderMidstreamDisconnectCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-	useIR bool,
+	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1904,7 +1666,6 @@ func runStage6QoderMidstreamDisconnectCell(
 			makeStage6QoderProviderSpec(2, 1, p2Srv.URL, combo.provider),
 		},
 		MaxProviderSwitches: 2,
-		UseIRConversion:     useIR,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -1962,7 +1723,7 @@ func runStage6QoderErrorFormatCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-	useIR bool,
+	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1988,8 +1749,7 @@ func runStage6QoderErrorFormatCell(
 	upSrv := newStage6QoderServer(t, errUp)
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeStage6QoderProviderSpec(1, 0, upSrv.URL, combo.provider)},
-		UseIRConversion: useIR,
+		Providers: []labProvider{makeStage6QoderProviderSpec(1, 0, upSrv.URL, combo.provider)},
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -2032,7 +1792,7 @@ func runStage6QoderSwitchRouteReplayCell(
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	convertedFirst bool,
-	useIR bool,
+	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	law := lawT5SwitchFromNative
@@ -2102,8 +1862,7 @@ func runStage6QoderSwitchRouteReplayCell(
 	}
 
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       firstSpecs,
-		UseIRConversion: useIR,
+		Providers: firstSpecs,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -2208,9 +1967,8 @@ func runStage6QoderRoutingAndLegacyIngressSuite(t *testing.T, qoderProv labProvi
 	t.Helper()
 	capture := &gatewaytestkit.QoderClient{Body: string(stage6QoderSSEForScenario("text_basic"))}
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, "", qoderProv)},
-		QoderClient:     capture,
-		UseIRConversion: true,
+		Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, "", qoderProv)},
+		QoderClient: capture,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -2282,7 +2040,6 @@ func runStage6QoderStatelessGatesSuite(t *testing.T, qoderProv labProviderKindSp
 		},
 		MaxProviderSwitches: 2,
 		QoderClient:         capture,
-		UseIRConversion:     true,
 	})
 	gwSrv := httptest.NewServer(lab)
 	defer gwSrv.Close()
@@ -2430,9 +2187,8 @@ func runStage6QoderCapabilityAndCommittedSSESuite(
 	t.Run("allowed_tools_subset_ordering_and_conditional_tool_call_disable", func(t *testing.T) {
 		capture := &gatewaytestkit.QoderClient{Body: string(stage6QoderSSEForScenario("text_basic"))}
 		lab := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{makeStage6QoderProviderSpec(1, 0, "", qoderProv)},
-			QoderClient:     capture,
-			UseIRConversion: true,
+			Providers:   []labProvider{makeStage6QoderProviderSpec(1, 0, "", qoderProv)},
+			QoderClient: capture,
 		})
 		gwSrv := httptest.NewServer(lab)
 		defer gwSrv.Close()
@@ -2500,7 +2256,6 @@ func runStage6QoderCapabilityAndCommittedSSESuite(
 					},
 					MaxProviderSwitches: 2,
 					KeepaliveInterval:   20 * time.Millisecond,
-					UseIRConversion:     true,
 				})
 				gwSrv := httptest.NewServer(lab)
 				defer gwSrv.Close()
@@ -2576,7 +2331,6 @@ func runStage6QoderFailoverAndDisconnectSuite(
 						makeStage6QoderProviderSpec(2, 1, s2.URL, qoderProv),
 					},
 					MaxProviderSwitches: 2,
-					UseIRConversion:     true,
 				})
 				gw := httptest.NewServer(lab)
 				st, _, body := sendLabClientRequest(t, gw, cli, buildStage6SimpleRequest(cli.protocol, true, "entitlement failover"))
@@ -2604,7 +2358,6 @@ func runStage6QoderFailoverAndDisconnectSuite(
 						makeStage6QoderProviderSpec(2, 1, s2b.URL, qoderProv),
 					},
 					MaxProviderSwitches: 2,
-					UseIRConversion:     true,
 				})
 				gw2 := httptest.NewServer(lab2)
 				st2, _, body2 := sendLabClientRequest(t, gw2, cli, buildStage6SimpleRequest(cli.protocol, true, "leading frame failover"))
@@ -2641,7 +2394,6 @@ func runStage6QoderFailoverAndDisconnectSuite(
 				makeStage6QoderProviderSpec(2, 1, s2.URL, qoderProv),
 			},
 			MaxProviderSwitches: 2,
-			UseIRConversion:     true,
 		})
 		gw := httptest.NewServer(lab)
 		defer gw.Close()
@@ -2700,8 +2452,7 @@ func runStage6QoderMixedGroupContinuitySuite(
 		defer pbSrv.Close()
 
 		lab := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, qSrv.URL, qoderProv)},
-			UseIRConversion: true,
+			Providers: []labProvider{makeStage6QoderProviderSpec(101, 0, qSrv.URL, qoderProv)},
 		})
 		gw := httptest.NewServer(lab)
 		defer gw.Close()
@@ -2738,8 +2489,7 @@ func runStage6QoderMixedGroupContinuitySuite(
 		qSrv1 := newStage6QoderServer(t, qTurn1)
 
 		lab := newProtocolLabRouter(t, labOptions{
-			Providers:       []labProvider{makeStage6QoderProviderSpec(101, 0, qSrv1.URL, qoderProv)},
-			UseIRConversion: true,
+			Providers: []labProvider{makeStage6QoderProviderSpec(101, 0, qSrv1.URL, qoderProv)},
 		})
 		gw := httptest.NewServer(lab)
 		defer gw.Close()
@@ -2847,7 +2597,6 @@ func runStage6QoderMixedGroupContinuitySuite(
 				EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
 			}},
 			AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket, protocol.ProtocolOpenAIResponses},
-			UseIRConversion:  true,
 		})
 		wsGW := httptest.NewServer(wsLab)
 		defer wsGW.Close()
@@ -3281,353 +3030,4 @@ func dedupStage6Rules(in []string) []string {
 		out = appendUniqueLabRule(out, r)
 	}
 	return out
-}
-
-// recordStage6QoderComparison updates summary counters for one paired
-// legacy-vs-IR Qoder cell, records matched attribution branch IDs in
-// hitBranches, and appends a verified stage6QoderDefect whenever
-// UseIRConversion=false failed. Any legacy-pass regression or Stage 6 IR
-// failure also appends a diagnostic line to regressedDetails or unresolvedDetails.
-func recordStage6QoderComparison(
-	summary *stage6QoderSummary,
-	defects *[]stage6QoderDefect,
-	routeSlug string,
-	leg, got testkit.LegacyBaselineEntry,
-	regressedDetails, unresolvedDetails *[]string,
-	hitBranches map[string]bool,
-) {
-	summary.TotalCells++
-	switch leg.Status {
-	case testkit.BaselineStatusPass:
-		summary.LegacyPassed++
-	case testkit.BaselineStatusSkip:
-		summary.LegacySkipped++
-	case testkit.BaselineStatusFail:
-		summary.LegacyFailed++
-	}
-
-	switch got.Status {
-	case testkit.BaselineStatusPass:
-		summary.IRPassed++
-	case testkit.BaselineStatusSkip:
-		summary.IRSkipped++
-	case testkit.BaselineStatusFail:
-		summary.IRFailed++
-		*unresolvedDetails = append(*unresolvedDetails, fmt.Sprintf("%s|%s|%s: rules=%v", routeSlug, got.Scenario, got.Law, got.Rules))
-	}
-
-	if leg.Status == testkit.BaselineStatusPass && got.Status != testkit.BaselineStatusPass {
-		summary.Regressed++
-		*regressedDetails = append(*regressedDetails, fmt.Sprintf("%s|%s|%s: got=%s rules=%v", routeSlug, got.Scenario, got.Law, got.Status, got.Rules))
-	}
-
-	if leg.Status != testkit.BaselineStatusFail {
-		return
-	}
-
-	legReason, fixedRes, branchID := describeStage6QoderDefect(routeSlug, leg)
-	if branchID != "" && hitBranches != nil {
-		hitBranches[branchID] = true
-	}
-
-	rec := stage6QoderDefect{
-		Route:        routeSlug,
-		Client:       leg.Client,
-		Upstream:     protocol.ProtocolQoderChat,
-		Scenario:     leg.Scenario,
-		Law:          leg.Law,
-		LegacyRules:  slices.Clone(leg.Rules),
-		LegacyReason: legReason,
-	}
-	if got.Status == testkit.BaselineStatusPass {
-		summary.Fixed++
-		rec.Stage6Status = "fixed"
-		rec.Resolution = fixedRes
-	} else {
-		summary.StillPresent++
-		rec.Stage6Status = "still_present"
-		rec.Stage6Rules = slices.Clone(got.Rules)
-	}
-	*defects = append(*defects, rec)
-}
-
-// addStage6QoderSummaries returns the element-wise sum of a and b.
-func addStage6QoderSummaries(a, b stage6QoderSummary) stage6QoderSummary {
-	return stage6QoderSummary{
-		TotalCells:    a.TotalCells + b.TotalCells,
-		LegacyPassed:  a.LegacyPassed + b.LegacyPassed,
-		LegacySkipped: a.LegacySkipped + b.LegacySkipped,
-		LegacyFailed:  a.LegacyFailed + b.LegacyFailed,
-		IRPassed:      a.IRPassed + b.IRPassed,
-		IRSkipped:     a.IRSkipped + b.IRSkipped,
-		IRFailed:      a.IRFailed + b.IRFailed,
-		Fixed:         a.Fixed + b.Fixed,
-		StillPresent:  a.StillPresent + b.StillPresent,
-		Regressed:     a.Regressed + b.Regressed,
-	}
-}
-
-// describeStage6QoderDefect returns the verified single-line legacy call-chain
-// root cause, Stage 6 IR resolution mechanism, and branch identifier for a
-// failing UseIRConversion=false Qoder T5 cell. Unrecognized combinations return
-// empty strings so TestProtocolLabStage6QoderLegacyVsIR catches unaudited
-// defects immediately.
-func describeStage6QoderDefect(routeSlug string, leg testkit.LegacyBaselineEntry) (string, string, string) {
-	switch leg.Law {
-	case lawT5Stream:
-		switch {
-		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{"missing_tool_use_id"}):
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter.flushPendingToolCalls) emits tool_use content_block_start frames with id=\"\" when Qoder delta.tool_calls omits id.",
-				"codec/qoderchat.StreamDecoder synthesizes deterministic fallback call IDs while convert.Stream and codec/messages.StreamEncoder emit spec-compliant Anthropic tool_use SSE blocks via upstream/qoder.ReadConvertedStreaming.",
-				"msg_stream_missing_tool_use_id"
-
-		case routeSlug == "chat_via_qoder" && slices.Equal(leg.Rules, []string{"missing_tool_call_id"}):
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse (QoderOpenAIToolCallDelta) omits the tool_calls delta id field when Qoder delta.tool_calls omits id.",
-				"codec/qoderchat.StreamDecoder synthesizes deterministic fallback call IDs while convert.Stream and codec/chat.StreamEncoder emit spec-compliant Chat tool_calls SSE chunks via upstream/qoder.ReadConvertedStreaming.",
-				"chat_stream_missing_tool_call_id"
-
-		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing}):
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter) omits both the thinking block signature field and any signature_delta event instead of sealing reasoning text inside a trc1:plain signature_delta.",
-				"codec/qoderchat.StreamDecoder, convert.Stream (streamCarrierSealer.sealEvents trc1:plain), and codec/messages.StreamEncoder emit signed Anthropic thinking blocks via upstream/qoder.ReadConvertedStreaming.",
-				"msg_stream_plain_carrier_missing"
-
-		case routeSlug == "chat_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing}):
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse ignores reasoning_delta events instead of emitting Chat Completions delta.reasoning_content chunks.",
-				"codec/qoderchat.StreamDecoder, convert.Stream, and codec/chat.StreamEncoder preserve Qoder reasoning_content deltas in client SSE chunks via upstream/qoder.ReadConvertedStreaming.",
-				"chat_stream_plain_carrier_missing"
-
-		case routeSlug == "messages_via_qoder" &&
-			(leg.Scenario == "image_input" || leg.Scenario == "document_input") &&
-			slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload (QoderMessagesFromAnthropicMessage) returns \"unsupported content block type\" on image and document blocks, which Executor.Execute wraps as RequestError{Code:\"invalid_request\"} and httpapi.UnifiedTextExecutor.native writes as HTTP 400.",
-				"codec/messages.DecodeRequest decodes image and document blocks into ir.PartMedia, and codec/qoderchat.EncodeRequest (encodeUserTurn) drops unsupported PartMedia with LossMediaUnsupported while preserving adjacent user text turns.",
-				"msg_stream_media_400"
-
-		case routeSlug == "messages_via_qoder" &&
-			leg.Scenario == "tools_hosted_search" &&
-			slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload (QoderMessagesFromAnthropicMessage and QoderAnthropicMessageTextAndRaw) returns \"unsupported content block type\" on server_tool_use and web_search_tool_result blocks, which Executor.Execute and httpapi.UnifiedTextExecutor.native return as HTTP 400 invalid_request.",
-				"codec/messages.DecodeRequest decodes hosted server_tool_use and web_search_tool_result blocks into ir.PartOpaque, and codec/qoderchat.EncodeRequest (encodeUserTurn and encodeAssistantTurn) drops PartOpaque with LossOpaqueItemDropped while preserving text turns.",
-				"msg_stream_hosted_search_400"
-
-		case routeSlug == "responses_via_qoder" &&
-			leg.Scenario == "tools_search" &&
-			slices.Equal(leg.Rules, []string{"gateway_http_400"}):
-			return "Legacy upstream/qoder.ParseQoderResponsesPayload (QoderMessagesFromResponsesInput) unmarshals ResponsesInputItem.Arguments into a Go string, failing on object-valued tool_search_call.arguments so Executor.Execute and httpapi.UnifiedTextExecutor.native return HTTP 400 invalid_request.",
-				"codec/responses.DecodeRequest decodes object-argument tool_search_call and tool_search_output items into ir.ToolClientSearch parts, convert.lowerTools lowers them into proxy function calls with LossToolLowered, and convert.Stream restores client Responses tool_search items.",
-				"resp_stream_tool_search_400"
-
-		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderFinishLengthMismatch}):
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter.stopReason) returns only \"end_turn\" or \"tool_use\" instead of mapping Qoder finish_reason=\"length\" to \"max_tokens\".",
-				"codec/qoderchat.StreamDecoder decodes finish_reason=\"length\" into ir.FinishLength and codec/messages.StreamEncoder emits delta.stop_reason=\"max_tokens\" via upstream/qoder.ReadConvertedStreaming.",
-				"msg_stream_finish_length"
-
-		case routeSlug == "chat_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderFinishLengthMismatch}):
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse hardcodes terminal finish_reason to \"stop\" or \"tool_calls\" instead of forwarding Qoder finish_reason=\"length\".",
-				"codec/qoderchat.StreamDecoder decodes finish_reason=\"length\" into ir.FinishLength and codec/chat.StreamEncoder emits finish_reason=\"length\" via upstream/qoder.ReadConvertedStreaming.",
-				"chat_stream_finish_length"
-
-		case routeSlug == "messages_via_qoder" &&
-			leg.Scenario == "stream_truncated" &&
-			slices.Equal(leg.Rules, []string{"dangling_block_before_error"}):
-			return "On silent EOF without [DONE], legacy upstream/qoder.WriteQoderAnthropicStreamResponse runs finish -> flushPendingToolCalls, emitting tool_use content_block_start before failing QoderAnthropicToolInput on truncated JSON without content_block_stop, and openaiattempt (openAIMessageAttemptBridge.OtherFailure -> Support.EnsureAnthropicErrorResponse) appends event: error over the open block.",
-				"upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, closes open Anthropic blocks, and emits ir.EventError so ReadConvertedStreaming writes a terminal event: error frame via deliverStartedAbortFrames (WriteRawTerminalSSE).",
-				"msg_stream_truncated"
-
-		case routeSlug == "messages_via_qoder" &&
-			leg.Scenario == "stream_error_event" &&
-			slices.Equal(leg.Rules, []string{"dangling_block_before_error"}):
-			return "On mid-stream wrapped *qoder.APIError, legacy upstream/qoder.WriteQoderAnthropicStreamResponse returns early without emitting content_block_stop for the open text block, and openaiattempt (openAIMessageAttemptBridge.OtherFailure -> Support.EnsureAnthropicErrorResponse) appends event: error over the unclosed block.",
-				"upstream/qoder.ReadConvertedStreaming closes open Anthropic content blocks via convert.Stream.Close(cause) before emitting a terminal event: error frame via WriteRawTerminalSSE.",
-				"msg_stream_error_event"
-
-		case routeSlug == "chat_via_qoder" &&
-			leg.Scenario == "stream_truncated" &&
-			slices.Equal(leg.Rules, []string{"invalid_tool_arguments_json", ruleMissingFaultErrorTermination}):
-			return "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil and WriteQoderOpenAIStreamResponse calls finish(), appending finish_reason=\"tool_calls\" and [DONE] over truncated tool-call JSON instead of a Chat SSE error frame.",
-				"upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, marks the unfinished tool call Incomplete, and emits ir.EventError so ReadConvertedStreaming writes a terminal Chat SSE error frame via deliverStartedAbortFrames (WriteRawTerminalSSE).",
-				"chat_stream_truncated"
-
-		case leg.Client == protocol.ProtocolOpenAIResponses:
-			switch {
-			case slices.Contains(leg.Rules, ruleQoderToolNotRestored):
-				return "Legacy upstream/qoder.ParseQoderResponsesPayload (QoderResponsesToolsToQoderTools) drops custom and namespace tool metadata, and WriteQoderResponsesStreamResponse sets non-standard name on response.function_call_arguments.delta while omitting usage detail objects on response.completed.",
-					"convert.lowerTools lowers custom and namespace tools into Qoder function definitions, and convert.Stream (toolStreamRaiser.Raise) plus codec/responses.StreamEncoder restore client tool shapes and usage details via upstream/qoder.ReadConvertedStreaming.",
-					"resp_stream_lowered_tools"
-
-			case slices.Contains(leg.Rules, "dangling_item_before_failed"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added on message items and returns early on mid-stream *qoder.APIError leaving the message item unclosed, after which openaiattempt (responsesAttemptBridge.OtherFailure -> httpapi.WriteResponsesFailedSSE) appends an unnumbered response.failed frame.",
-					"upstream/qoder.ReadConvertedStreaming wraps message parts properly, closes open Responses output items via convert.Stream.Close(cause), and emits a sequenced terminal response.failed frame via WriteRawTerminalSSE.",
-					"resp_stream_error_event"
-
-			case slices.Contains(leg.Rules, ruleMissingFaultErrorTermination):
-				return "On silent EOF without [DONE], legacy upstream/qoder.StreamQoderEvents returns nil so WriteQoderResponsesStreamResponse runs finish() and emits response.completed (while omitting content_part wrappers, setting name on arguments deltas, and omitting usage detail objects) instead of response.failed.",
-					"upstream/qoder.ReadConvertedStreaming calls convert.Stream.Close(nil), where codec/qoderchat.StreamDecoder.Close(nil) detects !sawTermination, closes open Responses items, and emits ir.EventError so ReadConvertedStreaming writes a sequenced response.failed terminal SSE frame via deliverStartedAbortFrames (WriteRawTerminalSSE).",
-					"resp_stream_truncated"
-
-			case slices.Contains(leg.Rules, ruleQoderPlainCarrierMissing) && slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits trc1:plain encrypted_content on reasoning items, sets non-standard name fields on response.function_call_arguments.delta, and omits input_tokens_details and output_tokens_details on response.completed.",
-					"codec/qoderchat.StreamDecoder, convert.Stream (streamCarrierSealer.sealEvents trc1:plain), and codec/responses.StreamEncoder seal reasoning carriers and emit spec-compliant function_call and usage frames via upstream/qoder.ReadConvertedStreaming.",
-					"resp_stream_reasoning_tool"
-
-			case slices.Contains(leg.Rules, ruleQoderPlainCarrierMissing):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, omits trc1:plain encrypted_content on reasoning items, and omits input_tokens_details and output_tokens_details on response.completed.",
-					"codec/qoderchat.StreamDecoder, convert.Stream (streamCarrierSealer.sealEvents trc1:plain), and codec/responses.StreamEncoder seal reasoning carriers and emit wrapped content parts and usage details via upstream/qoder.ReadConvertedStreaming.",
-					"resp_stream_reasoning_summary"
-
-			case slices.Contains(leg.Rules, ruleQoderFinishLengthMismatch):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, hardcodes terminal status=\"completed\" (response.completed) on finish_reason=\"length\", and omits usage detail objects.",
-					"codec/qoderchat.StreamDecoder decodes finish_reason=\"length\" into ir.FinishLength and codec/responses.StreamEncoder emits response.incomplete with incomplete_details.reason=\"max_output_tokens\" and complete usage details.",
-					"resp_stream_finish_length"
-
-			case slices.Contains(leg.Rules, "unexpected_name_on_arguments_delta"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
-					"codec/qoderchat.StreamDecoder, convert.Stream, and codec/responses.StreamEncoder emit spec-compliant function_call argument deltas and complete response.completed usage details via upstream/qoder.ReadConvertedStreaming.",
-					"resp_stream_tool_delta_name"
-
-			case slices.Contains(leg.Rules, "content_delta_index_mismatch"):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits response.output_text.delta and response.output_text.done without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
-					"codec/qoderchat.StreamDecoder, convert.Stream, and codec/responses.StreamEncoder wrap output_text parts with response.content_part.added/done and populate usage detail objects via upstream/qoder.ReadConvertedStreaming.",
-					"resp_stream_text_wrappers"
-
-			case slices.Equal(leg.Rules, []string{"missing_input_tokens_details", "missing_output_tokens_details"}):
-				return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits required input_tokens_details and output_tokens_details objects on response.completed.",
-					"codec/qoderchat.StreamDecoder, convert.Stream, and codec/responses.StreamEncoder populate complete input_tokens_details and output_tokens_details objects on response.completed via upstream/qoder.ReadConvertedStreaming.",
-					"resp_stream_usage_details"
-			}
-		}
-
-	case lawT5Usage:
-		if slices.Equal(leg.Rules, []string{ruleRequestRejectedBeforeStream}) {
-			switch {
-			case routeSlug == "messages_via_qoder" && (leg.Scenario == "image_input" || leg.Scenario == "document_input"):
-				return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects image and document blocks via RequestError{Code:\"invalid_request\"} (HTTP 400) before Qoder streaming or UsageLog settlement begins.",
-					"codec/messages.DecodeRequest and codec/qoderchat.EncodeRequest drop unsupported PartMedia items with LossMediaUnsupported while upstream/qoder.ReadConvertedStreaming completes the stream and aligns client SSE usage with UsageLog.",
-					"msg_usage_media_rejected"
-
-			case routeSlug == "messages_via_qoder" && leg.Scenario == "tools_hosted_search":
-				return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload rejects server_tool_use and web_search_tool_result blocks via RequestError{Code:\"invalid_request\"} (HTTP 400) before Qoder streaming or UsageLog settlement begins.",
-					"codec/messages.DecodeRequest and codec/qoderchat.EncodeRequest drop hosted PartOpaque blocks with LossOpaqueItemDropped while upstream/qoder.ReadConvertedStreaming completes the stream and aligns client SSE usage with UsageLog.",
-					"msg_usage_hosted_search_rejected"
-
-			case routeSlug == "responses_via_qoder" && leg.Scenario == "tools_search":
-				return "Legacy upstream/qoder.ParseQoderResponsesPayload fails unmarshaling object-valued tool_search_call.arguments into ResponsesInputItem.Arguments (HTTP 400 invalid_request) before Qoder streaming or UsageLog settlement begins.",
-					"codec/responses.DecodeRequest and convert.lowerTools lower client tool_search history into Qoder function calls while upstream/qoder.ReadConvertedStreaming aligns client Responses usage with UsageLog.",
-					"resp_usage_tool_search_rejected"
-			}
-		}
-
-	case lawT5QoderBuffer:
-		switch {
-		case slices.Equal(leg.Rules, []string{"missing_output_tokens_details"}):
-			return "Legacy upstream/qoder.BuildQoderResponsesResponseWithID routes through BuildQoderAnthropicMessage and bridge.AnthropicToResponsesResponse, omitting mandatory usage.output_tokens_details.reasoning_tokens on buffered OpenAI Responses payloads.",
-				"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer and codec/responses.EncodeResponse, populating complete input_tokens_details and output_tokens_details objects.",
-				"resp_buffer_usage_details"
-
-		case slices.Equal(leg.Rules, []string{ruleQoderPlainCarrierMissing, ruleQoderFinishLengthMismatch}):
-			switch leg.Client {
-			case protocol.ProtocolAnthropicMessages:
-				return "Legacy upstream/qoder.BuildQoderAnthropicMessage (QoderAnthropicContentBlocksFromEvents) omits the thinking block signature field instead of sealing trc1:plain and hardcodes stop_reason=\"end_turn\" on finish_reason=\"length\".",
-					"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer (sealResponseCarriers trc1:plain) and codec/messages.EncodeResponse, sealing thinking.signature and mapping finish_reason=\"length\" to stop_reason=\"max_tokens\".",
-					"msg_buffer_reasoning_length"
-
-			case protocol.ProtocolOpenAIResponses:
-				return "Legacy upstream/qoder.BuildQoderResponsesResponseWithID omits trc1:plain encrypted_content on reasoning items and maps stop_reason=\"end_turn\" to status=\"completed\" on finish_reason=\"length\".",
-					"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer (sealResponseCarriers trc1:plain) and codec/responses.EncodeResponse, sealing encrypted_content and mapping finish_reason=\"length\" to status=\"incomplete\" (max_output_tokens).",
-					"resp_buffer_reasoning_length"
-
-			case protocol.ProtocolOpenAIChatCompletions:
-				return "Legacy upstream/qoder.BuildQoderOpenAICompletion ignores reasoning_delta events on message output and hardcodes finish_reason=\"stop\" on Qoder finish_reason=\"length\".",
-					"upstream/qoder.ReadConvertedBuffered folds Qoder SSE via convert.Buffer and codec/chat.EncodeResponse, preserving message.reasoning_content and finish_reason=\"length\".",
-					"chat_buffer_reasoning_length"
-			}
-		}
-
-	case lawT5QoderTools:
-		switch {
-		case routeSlug == "messages_via_qoder" && slices.Equal(leg.Rules, []string{ruleQoderDesktopWireInvalid}):
-			return "Legacy upstream/qoder.ParseQoderAnthropicMessagesPayload forwards >64-byte tool identifiers verbatim onto payload.tools without deterministic <=64-byte truncation.",
-				"convert.lowerTools deterministically truncates >64-byte tool identifiers into valid Qoder function names before codec/qoderchat.EncodeRequest, while QoderDeclaredToolNameMapper and convert.ToolMap restore original client tool names on responses.",
-				"msg_tools_overlong_alias"
-
-		case routeSlug == "responses_via_qoder" && slices.Contains(leg.Rules, ruleQoderToolNotRestored):
-			return "Legacy upstream/qoder.ParseQoderResponsesPayload (QoderResponsesToolsToQoderTools) drops custom and namespace tool declarations while WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers and usage detail objects.",
-				"convert.lowerTools lowers custom and namespace tools into Qoder function definitions before codec/qoderchat.EncodeRequest, while QoderDeclaredToolNameMapper, convert.ToolMap, and codec/responses restore client tool shapes and usage details.",
-				"resp_tools_lowered_alias"
-
-		case leg.Scenario == scenarioStage6AnthropicEnvelope &&
-			slices.Equal(leg.Rules, []string{ruleUsageInputMismatch, ruleUsageCacheReadMismatch}):
-			return "Legacy upstream/qoder.QoderUsageFromEvents (MergeQoderUsageEvent) overwrites previously observed InputTokens and CacheReadInputTokens with zero when a trailing sparse message_delta frame reports output_tokens alone.",
-				"codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve earlier input and cached token counts when a trailing message_delta frame updates output_tokens alone.",
-				"msg_chat_tools_sparse_envelope"
-
-		case leg.Scenario == scenarioStage6AnthropicEnvelope && leg.Client == protocol.ProtocolOpenAIResponses:
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits content_part wrappers, sets name on arguments deltas, and omits usage details, while MergeQoderUsageEvent zeroes InputTokens and CacheReadInputTokens on trailing sparse message_delta frames.",
-				"codec/qoderchat.StreamDecoder (mergeUsageSample) and upstream/qoder.qoderRawFrameObserver.mergeUsageJSON preserve input and cached tokens across sparse message_delta frames while codec/responses emits spec-compliant streaming and buffered Responses payloads.",
-				"resp_tools_sparse_envelope"
-
-		case leg.Client == protocol.ProtocolOpenAIResponses:
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets non-standard name on response.function_call_arguments.delta, and omits terminal usage detail objects.",
-				"codec/qoderchat.StreamDecoder decodes split XML, JSON, and DSML tool-call markup into structured IR tool calls while codec/responses.StreamEncoder emits spec-compliant Responses SSE wrappers and usage detail objects.",
-				"resp_tools_text_markup"
-		}
-
-	case lawT5QoderGate:
-		if routeSlug == "chat_via_qoder" &&
-			(slices.Contains(leg.Rules, ruleQoderStatelessGateBypassed) || slices.Contains(leg.Rules, ruleQoderCursorInputRejected)) {
-			return "Legacy upstream/qoder.ParseQoderChatCompletionsPayload decodes only ChatCompletionsRequest.Messages, ignoring Cursor top-level input plus stateful store, previous_response_id, conversation, item_reference, and orphan function_call_output fields and dispatching empty Qoder messages upstream.",
-				"convert.NewExchange sets Dialect.StatelessResponses on input-shaped Cursor Chat requests so codec/qoderchat.EncodeRequest returns *protocol/qoder.RequestError, which upstream/qoder.executeConverted and httpapi.UnifiedTextExecutor.forwardQoderConverted map to local HTTP 400 via writeLocalTextError while allowing valid stateless Cursor input turns.",
-				"chat_gate_cursor_stateless"
-		}
-
-	case lawT5QoderSession:
-		if slices.Equal(leg.Rules, []string{ruleQoderDesktopWireInvalid}) {
-			return "Legacy upstream/qoder.ParseQoderResponsesPayload and ParseQoderChatCompletionsPayload leave volatile 5-hex x-anthropic-billing-header cch checksums un-normalized in outbound system messages instead of rewriting them to cch=<cch>;.",
-				"upstream/qoder.PayloadRequestFromIR calls protocol/qoder.PayloadRequest.NormalizedSystem across all three client routes, normalizing volatile 5-hex cch checksums to cch=<cch>; in both session fingerprints and outbound system messages.",
-				"qoder_session_cch_unnormalized"
-		}
-
-	case lawT5Failover:
-		return "Legacy httpapi.UnifiedTextExecutor.native returns *qoder.APIError directly without wrapping switchable pre-output errors in forward.UpstreamFailoverError, so openaiattempt skips provider failover and returns HTTP 502.",
-			"httpapi.UnifiedTextExecutor.forwardQoderConverted promotes pre-semantic MaySwitchAttempt errors into buildQoderFailoverError (*forward.UpstreamFailoverError) so openaiattempt fails over to Provider 2.",
-			"qoder_failover_pre_byte"
-
-	case lawT5MidstreamTruncate:
-		if leg.Client == protocol.ProtocolOpenAIResponses {
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse omits response.content_part.added/done wrappers, sets name on arguments deltas, and returns early on mid-stream EOF leaving the function_call item unclosed before openaiattempt (responsesAttemptBridge.OtherFailure -> httpapi.WriteResponsesFailedSSE) appends an unnumbered response.failed frame.",
-				"upstream/qoder.ReadConvertedStreaming wraps content parts properly, closes open items via convert.Stream.Close(cause), and emits a sequenced response.failed frame via WriteRawTerminalSSE while executeConverted retains partial Usage when Served && HasUsage.",
-				"resp_midstream_disconnect"
-		}
-
-	case lawT5ErrorFormat:
-		return "Legacy httpapi.UnifiedTextExecutor.native does not format non-switchable *qoder.APIError via gateway/provider.DescribeQoderError, causing openaiattempt.OtherFailure to mask HTTP 401 as generic HTTP 502.",
-			"httpapi.UnifiedTextExecutor.forwardQoderConverted classifies non-switchable *qoder.APIError via gateway/provider.DescribeQoderError and writes a 401 client-protocol JSON error envelope.",
-			"qoder_error_format_401"
-
-	case lawT5SwitchToNative:
-		switch leg.Client {
-		case protocol.ProtocolAnthropicMessages:
-			return "Legacy upstream/qoder.WriteQoderAnthropicStreamResponse (QoderAnthropicContentWriter) omits thinking block signatures and signature_delta frames on Turn 1, leaving Turn 2 active tool-loop history without a leading signed thinking block required by MSG-THINKING while native passthrough lacks PrepareNativeReplay.",
-				"convert.Stream (streamCarrierSealer.sealEvents) seals Qoder reasoning text in a trc1:plain signature_delta on Turn 1, and convert.PrepareNativeReplay strips the foreign carrier and downgrades active tool-loop thinking controls cleanly on Turn 2 native Anthropic Messages.",
-				"msg_switch_to_native"
-
-		case protocol.ProtocolOpenAIResponses:
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse sets non-standard name fields on Turn 1 response.function_call_arguments.delta and omits required input_tokens_details and output_tokens_details objects on response.completed.",
-				"codec/responses.StreamEncoder and upstream/qoder.ReadConvertedStreaming emit spec-compliant Turn 1 function_call argument deltas and usage detail objects while sealing trc1:plain reasoning carriers, and convert.PrepareNativeReplay strips foreign encrypted_content on Turn 2 native Responses.",
-				"resp_switch_to_native"
-
-		case protocol.ProtocolOpenAIChatCompletions:
-			return "Legacy upstream/qoder.WriteQoderOpenAIStreamResponse ignores reasoning_delta events on Turn 1, leaving Turn 2 assistant tool-call history without reasoning_content required by CHAT-DEEPSEEK-THINKING.",
-				"codec/qoderchat.StreamDecoder and codec/chat.StreamEncoder preserve Qoder reasoning_content deltas on Turn 1 so Turn 2 assistant tool-call history satisfies CHAT-DEEPSEEK-THINKING.",
-				"chat_switch_to_native"
-		}
-
-	case lawT5SwitchFromNative:
-		if leg.Client == protocol.ProtocolOpenAIResponses {
-			return "Legacy upstream/qoder.WriteQoderResponsesStreamResponse emits Turn 2 response.output_text.delta and response.output_text.done without response.content_part.added/done wrappers and omits required usage detail objects on response.completed.",
-				"convert.openCarriers and selectReplayTokens strip foreign native replay tokens before codec/qoderchat.EncodeRequest while codec/responses.StreamEncoder and upstream/qoder.ReadConvertedStreaming emit spec-compliant Turn 2 Responses SSE frames.",
-				"resp_switch_from_native"
-		}
-	}
-	return "", "", ""
 }

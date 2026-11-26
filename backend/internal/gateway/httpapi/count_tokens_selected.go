@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"io"
@@ -12,13 +11,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -31,16 +28,14 @@ import (
 // a local estimate or an unsupported response, so a handled nil error does not
 // imply that a network count exchange occurred for every platform.
 //
-// Grok estimates Anthropic input locally via tokenestimate.AnthropicIR when
-// UseIRConversion is enabled (or tokenestimate.Anthropic otherwise), while
-// Gemini preparation converts the Messages body (via protocol/convert with
-// ReplayScheme and PlaceholderToken cleared when UseIRConversion is enabled, or
-// via the legacy bridge otherwise), resolves its upstream model, and wraps the
-// result under generateContentRequest for native countTokens. The output
-// adapter reads successful totalTokens events and retains a local estimate for
-// the runtime's OAuth-scope rejection path. Both paths write the Messages count
-// shape, while other native failures use the shared Google error mapping
-// translated back into an Anthropic error.
+// Grok estimates Anthropic input locally via tokenestimate.Anthropic, while
+// Gemini preparation converts the Messages body via protocol/convert with
+// ReplayScheme and PlaceholderToken cleared, resolves its upstream model, and
+// wraps the result under generateContentRequest for native countTokens. The
+// output adapter reads successful totalTokens events and retains a local
+// estimate for the runtime's OAuth-scope rejection path. Both paths write the
+// Messages count shape, while other native failures use the shared Google error
+// mapping translated back into an Anthropic error.
 
 // messagesCountGoogleOutput translates native count output through the shared Google error adapter.
 type messagesCountGoogleOutput struct {
@@ -77,15 +72,7 @@ func ForwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gat
 	case platform == "grok":
 		// This provider path supplies a local Messages estimate. Return the same
 		// client count shape while leaving network execution and generation resources out of this branch.
-		var (
-			count int
-			err   error
-		)
-		if shouldUseGrokCountIRConversion(c, auxiliary) {
-			count, err = tokenestimate.AnthropicIR(parsed.Body.Bytes())
-		} else {
-			count, err = tokenestimate.Anthropic(parsed.Body.Bytes())
-		}
+		count, err := tokenestimate.Anthropic(parsed.Body.Bytes())
 		if err != nil {
 			WriteAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 			return err
@@ -111,82 +98,12 @@ func ForwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gat
 	return errors.New("count_tokens executor is unavailable")
 }
 
-// forwardGeminiMessagesCount converts system prompts and tools for native Gemini counting and its OAuth scope retry.
-// The caller supplies a configured runtime and parsed Messages input. Conversion
-// errors write bad-request output, while JSON patch errors return directly.
-//
-// Upstream model resolution precedes insertion of the models/ name into the
-// converted body. Native counting receives that body in generateContentRequest,
-// retaining its converted system and tool fields. A local estimate of the same
-// body is captured before forwarding for the scope-rejection Count callback;
-// normal native output instead passes through the totalTokens sink.
-func forwardGeminiMessagesCount(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest, executor *GeminiExecutor) error {
-	if shouldUseGeminiCountIRConversion(c, executor) {
-		return forwardGeminiMessagesCountIR(ctx, c, target, parsed, executor)
-	}
-	// Convert Messages system, messages, and tools together, then insert the
-	// resolved model and wrap the generation request. Gemini counting consumes
-	// that nested shape, and the scope fallback estimates the same converted input.
-	body, err := bridge.NativeConvertClaudeMessagesToGeminiGenerateContent(bridge.NativeGeminiOptions{}, parsed.Body.Bytes())
-	if err != nil {
-		WriteAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
-		return err
-	}
-	upstreamModel := gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, parsed.Model)
-	body, err = sjson.SetBytes(body, "model", "models/"+upstreamModel)
-	if err != nil {
-		return err
-	}
-	request, err := json.Marshal(map[string]json.RawMessage{"generateContentRequest": body})
-	if err != nil {
-		return err
-	}
-	output := &messagesCountGoogleOutput{GoogleBoundary: NewGoogleBoundary(c, executor.Runtime.Options, false), context: c, fallback: gemininative.EstimateGeminiCountTokens(body)}
-	_, err = executor.Runtime.ForwardNative(ctx, output, target, parsed.Model, "countTokens", false, request)
-	return err
-}
-
-// shouldUseGrokCountIRConversion reports whether Grok local count_tokens
-// estimation uses tokenestimate.AnthropicIR. When CountTokensHandler populated
-// its Gin context switch, that flag governs selection (additionally requiring
-// auxiliary.useIRConversion when auxiliary is non-nil); direct unit calls
-// without CountTokensHandler inspect auxiliary alone.
-func shouldUseGrokCountIRConversion(c *gin.Context, auxiliary *OpenAIAuxiliary) bool {
-	if auxiliary != nil && !auxiliary.useIRConversion() {
-		return false
-	}
-	if c != nil {
-		if val, exists := c.Get(countTokensUseIRContextKey); exists {
-			enabled, _ := val.(bool)
-			return enabled
-		}
-	}
-	return auxiliary != nil && auxiliary.useIRConversion()
-}
-
-// shouldUseGeminiCountIRConversion reports whether Gemini count_tokens
-// conversion uses protocol/convert. When CountTokensHandler populated its Gin
-// context switch, both that handler switch and executor.UseIRConversion must be
-// enabled; direct unit calls without CountTokensHandler inspect executor alone.
-func shouldUseGeminiCountIRConversion(c *gin.Context, executor *GeminiExecutor) bool {
-	if !executor.UseIRConversion() {
-		return false
-	}
-	if c != nil {
-		if val, exists := c.Get(countTokensUseIRContextKey); exists {
-			enabled, _ := val.(bool)
-			return enabled
-		}
-	}
-	return true
-}
-
-// forwardGeminiMessagesCountIR translates an Anthropic Messages count_tokens
+// forwardGeminiMessagesCount translates an Anthropic Messages count_tokens
 // body into a Gemini generateContentRequest payload through convert.Exchange
 // with ReplayScheme and PlaceholderToken cleared. Request conversion errors
 // write an Anthropic HTTP 400 response, while valid payloads delegate native
 // countTokens execution and OAuth scope fallback estimation to ForwardNative.
-func forwardGeminiMessagesCountIR(
+func forwardGeminiMessagesCount(
 	ctx context.Context,
 	c *gin.Context,
 	target *gatewayadapter.ExecutionProvider,

@@ -11,6 +11,6 @@
 // File groups:
 //   - contracts.go, preparation.go: dependency interfaces, runtime options, and construction.
 //   - requests.go, mimic.go, metadata.go, cache_policy.go: headers, client identity, and cache policies.
-//   - bedrock.go, passthrough.go, conversion.go, conversion_ir.go, count.go, search.go: platform handling, conversion, counting, and search.
+//   - bedrock.go, passthrough.go, conversion_ir.go, count.go, search.go: platform handling, IR conversion, counting, and search.
 //   - responses.go, errors.go, transport.go, compatibility.go: responses, health observations, and compatibility errors.
 package messageforward

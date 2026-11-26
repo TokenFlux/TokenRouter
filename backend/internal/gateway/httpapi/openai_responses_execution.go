@@ -119,7 +119,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	imageIntent := transformed.ImageIntent
 	fingerprintIDs := transformed.Fingerprint
 	reqBody := transformed.Decoded
-	if !prepared.Compact && s.useIRConversion() {
+	if !prepared.Compact {
 		// Unpack matching trc1 encrypted_content or strip cross-account and
 		// foreign envelopes ahead of lineage digest lookup so transformed native
 		// Responses requests never leak gateway carriers or mark foreign digests.
@@ -294,17 +294,6 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 // policy for the selected attempt provider.
 func shouldForwardOpenAIResponsesViaRawChatCompletions(provider *gatewayprovider.ExecutionProvider) bool {
 	return gatewayprovider.ExecutionModelPolicy(provider).RawChat()
-}
-
-// useIRConversion reports whether native continuity-carrier replay is enabled
-// on this Responses executor. It accepts enablement from either bound
-// OpenAIResponseOutput options or OpenAITextExecutor, and returns false when s
-// or both dependencies are nil.
-func (s *OpenAIResponsesExecutor) useIRConversion() bool {
-	if s == nil {
-		return false
-	}
-	return (s.Output != nil && s.Output.Options.UseIRConversion) || (s.Text != nil && s.Text.UseIRConversion)
 }
 
 // modelAttributes resolves the shared ModelAttributeService attached to this

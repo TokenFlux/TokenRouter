@@ -19,23 +19,18 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
 
-// qoder_runtime_test.go verifies QoderRuntime IR conversion wiring,
-// ConversionDialect capability and StripEffort propagation, and legacy OpenAI
-// Responses messages ingress normalization before platform execution.
-
 // qoderRuntimeStubClient adapts a function into a qoder.StreamClient for runtime unit tests.
 type qoderRuntimeStubClient func(context.Context, *qoder.SessionContext, string, []byte, map[string]string) (*http.Response, error)
 
 // qoderNoopOutputSink discards output headers and payload bytes during runtime target tests.
 type qoderNoopOutputSink struct{}
 
-// TestQoderRuntime_PrepareQoderTargetConverted exercises QoderRuntime target
-// preparation when UseIRConversion is enabled with model attributes and
-// effort_model_mapping configured. It verifies executor flag propagation,
-// ConversionDialect AllowBillingHeader and StripEffort injection, and legacy
+// TestQoderRuntime_PrepareQoderTarget exercises QoderRuntime target preparation
+// with model attributes and effort_model_mapping configured. It verifies
+// ConversionDialect AllowBillingHeader and StripEffort injection and legacy
 // Responses messages ingress normalization.
-func TestQoderRuntime_PrepareQoderTargetConverted(t *testing.T) {
-	t.Run("propagates UseIRConversion and injects ConversionDialect with pre-mapped StripEffort", func(t *testing.T) {
+func TestQoderRuntime_PrepareQoderTarget(t *testing.T) {
+	t.Run("injects ConversionDialect with pre-mapped StripEffort", func(t *testing.T) {
 		row := qoderAvailabilityRecord(17, "global", []map[string]any{
 			{
 				"key":              "ultimate",
@@ -83,17 +78,14 @@ func TestQoderRuntime_PrepareQoderTargetConverted(t *testing.T) {
 
 		var sentPayload map[string]any
 		runtime := NewQoderRuntime(QoderRuntimeOptions{
-			Attributes:      service,
-			Tokens:          tokens,
-			UseIRConversion: true,
+			Attributes: service,
+			Tokens:     tokens,
 			Client: qoderRuntimeStubClient(func(_ context.Context, _ *qoder.SessionContext, _ string, body []byte, _ map[string]string) (*http.Response, error) {
 				require.NoError(t, json.Unmarshal(body, &sentPayload))
 				sseBody := "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok\\\"}}]}\"}\n\ndata: {\"body\":\"[DONE]\"}\n\n"
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(sseBody))}, nil
 			}),
 		})
-		require.True(t, runtime.UseIRConversion())
-		require.True(t, runtime.Executor().UseIRConversion())
 
 		ctx := requeststate.WithGroup(t.Context(), &routing.Group{ID: 7})
 		body := []byte(`{
@@ -144,8 +136,7 @@ func TestQoderRuntime_PrepareQoderTargetConverted(t *testing.T) {
 
 		var sentPayload map[string]any
 		runtime := NewQoderRuntime(QoderRuntimeOptions{
-			Tokens:          tokens,
-			UseIRConversion: true,
+			Tokens: tokens,
 			Client: qoderRuntimeStubClient(func(_ context.Context, _ *qoder.SessionContext, _ string, body []byte, _ map[string]string) (*http.Response, error) {
 				require.NoError(t, json.Unmarshal(body, &sentPayload))
 				sseBody := "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok\\\"}}]}\"}\n\ndata: {\"body\":\"[DONE]\"}\n\n"

@@ -69,27 +69,17 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 		return nil
 	}
 
-	if s.useIRConversion() {
-		// Unpack matching trc1 encrypted_content or strip cross-account and
-		// foreign envelopes on the full preflight payload before field projection
-		// drops top-level store=false metadata.
-		var prepErr error
-		body, prepErr = s.prepareNativeInputTokensReplay(ctx, provider, body)
-		if prepErr != nil {
-			writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-			return prepErr
-		}
+	// Unpack matching trc1 encrypted_content or strip cross-account and foreign
+	// envelopes on the full preflight payload before field projection drops
+	// top-level store=false metadata.
+	var prepErr error
+	body, prepErr = s.prepareNativeInputTokensReplay(ctx, provider, body)
+	if prepErr != nil {
+		writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		return prepErr
 	}
 
-	var (
-		prepared *gatewayprovider.InputTokensPrepared
-		err      error
-	)
-	if s.useIRConversion() {
-		prepared, err = gatewayprovider.PrepareNativeInputTokensIR(body, provider)
-	} else {
-		prepared, err = gatewayprovider.PrepareNativeInputTokens(body, provider)
-	}
+	prepared, err := gatewayprovider.PrepareNativeInputTokens(body, provider)
 	if err != nil {
 		writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
@@ -262,14 +252,6 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 		return fmt.Errorf("responses input_tokens: upstream error %d", resp.StatusCode)
 	}
 	return fmt.Errorf("responses input_tokens: upstream error %d message=%s", resp.StatusCode, upstreamMsg)
-}
-
-// useIRConversion reports whether native continuity-carrier replay is enabled
-// for input_tokens preflight through the bound OpenAIResponseOutput options.
-// Nil receivers and nil Output bindings return false so legacy assembly
-// bypasses native carrier preparation.
-func (s *OpenAIAuxiliary) useIRConversion() bool {
-	return s != nil && s.Output != nil && s.Output.Options.UseIRConversion
 }
 
 // prepareNativeInputTokensReplay unpacks matching trc1 continuity envelopes or

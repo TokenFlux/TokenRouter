@@ -15,12 +15,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// TestOpenAIConvertedRawChatAdapter_CarrierToggleDialectAndSourceErrors checks
-// IRConvertedRawChatPorts activation under UseIRConversion alongside raw-byte
-// Chat dialect resolution. Enabled adapters must drop prohibited sampling
-// parameters on high-effort GPT-5.4 requests and emit synthetic response.failed
-// frames when SourceError runs on an already committed Responses SSE context.
-func TestOpenAIConvertedRawChatAdapter_CarrierToggleDialectAndSourceErrors(t *testing.T) {
+// TestOpenAIConvertedRawChatAdapter_DialectAndSourceErrors checks raw-byte Chat
+// dialect resolution and pre-committed SSE error formatting on
+// openAIConvertedRawChatAdapter. High-effort GPT-5.4 requests must drop
+// prohibited sampling parameters, and SourceError on an already committed
+// Responses SSE context must emit synthetic response.failed frames.
+func TestOpenAIConvertedRawChatAdapter_DialectAndSourceErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -35,19 +35,11 @@ func TestOpenAIConvertedRawChatAdapter_CarrierToggleDialectAndSourceErrors(t *te
 	}
 	requests := newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests
 
-	execOff := &OpenAITextExecutor{Requests: requests, UseIRConversion: false}
-	adapterOff := execOff.newConvertedRawChatAdapter(c, prov, openaiexecution.NativeResponses, nil)
-	portsOff, okOff := adapterOff.IRConvertedRawChatPorts()
-	require.False(t, okOff)
-	require.Nil(t, portsOff)
+	exec := &OpenAITextExecutor{Requests: requests}
+	adapter := exec.newConvertedRawChatAdapter(c, prov, openaiexecution.NativeResponses, nil)
+	require.NotNil(t, adapter)
 
-	execOn := &OpenAITextExecutor{Requests: requests, UseIRConversion: true}
-	adapterOn := execOn.newConvertedRawChatAdapter(c, prov, openaiexecution.NativeResponses, nil)
-	portsOn, okOn := adapterOn.IRConvertedRawChatPorts()
-	require.True(t, okOn)
-	require.NotNil(t, portsOn)
-
-	dialect, err := adapterOn.ResolveChatDialect(
+	dialect, err := adapter.ResolveChatDialect(
 		"gpt-5.4",
 		[]byte(`{"model":"gpt-5.4","reasoning":{"effort":"high"},"input":"hello"}`),
 	)
@@ -61,7 +53,7 @@ func TestOpenAIConvertedRawChatAdapter_CarrierToggleDialectAndSourceErrors(t *te
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.WriteHeader(http.StatusOK)
 	c.Writer.WriteHeaderNow()
-	adapterOn.SourceError(protocol.ProtocolOpenAIResponses, http.StatusBadRequest, "invalid_request_error", "bad input")
+	adapter.SourceError(protocol.ProtocolOpenAIResponses, http.StatusBadRequest, "invalid_request_error", "bad input")
 	require.True(t, IsResponseCommitted(c))
 	require.True(t, TerminalSSEDelivered(c))
 	require.Contains(t, rec.Body.String(), "event: response.failed\n")
@@ -69,7 +61,7 @@ func TestOpenAIConvertedRawChatAdapter_CarrierToggleDialectAndSourceErrors(t *te
 	// Verify UpdateGrokUsage tolerates nil Grok health services and nil adapters
 	// without panicking when unit or partial executor fixtures omit Grok wiring.
 	require.NotPanics(t, func() {
-		adapterOn.UpdateGrokUsage(c.Request.Context(), "grok-4", http.Header{}, http.StatusOK)
+		adapter.UpdateGrokUsage(c.Request.Context(), "grok-4", http.Header{}, http.StatusOK)
 		var nilAdapter *openAIConvertedRawChatAdapter
 		nilAdapter.UpdateGrokUsage(c.Request.Context(), "grok-4", http.Header{}, http.StatusOK)
 	})

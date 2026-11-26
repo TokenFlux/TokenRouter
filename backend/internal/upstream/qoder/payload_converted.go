@@ -18,14 +18,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// payload_converted.go executes Qoder attempts behind UseIRConversion through
-// protocol/convert and codec/qoderchat while preserving Qoder's desktop payload
-// envelope, conversation fingerprinting, model capability gating, and local
-// request error classification. Client requests from Anthropic Messages, OpenAI
-// Responses, and OpenAI Chat Completions (including input-shaped Cursor Chat
-// bodies) decode through a single convert.Exchange into protocol/qoder's
-// normalized PayloadRequest before withEffectiveControls and conversation
-// planning run.
+// payload_converted.go executes Qoder attempts through protocol/convert and
+// codec/qoderchat while preserving Qoder's desktop payload envelope,
+// conversation fingerprinting, model capability gating, and local request error
+// classification. Client requests from Anthropic Messages, OpenAI Responses, and
+// OpenAI Chat Completions (including input-shaped Cursor Chat bodies) decode
+// through a single convert.Exchange into protocol/qoder's normalized
+// PayloadRequest before withEffectiveControls and conversation planning run.
 //
 // Translating protocol/qoder RequestError and APIError values into upstream
 // qoder error types keeps local HTTP 400 capability rejections free of provider
@@ -182,9 +181,9 @@ func ExtractTopLevelStreamJSON(body []byte) bool {
 
 // executeConverted runs merged IR request conversion, model capability gating,
 // conversation planning, upstream dispatch, and streaming or buffered response
-// reading for one Qoder attempt when Executor.useIRConversion is true. Client
-// decode, IR validation, and stateless Responses rejections return a local
-// *RequestError before credential waits or upstream transport calls begin.
+// reading for one Qoder attempt. Client decode, IR validation, and stateless
+// Responses rejections return a local *RequestError before credential waits or
+// upstream transport calls begin.
 //
 // Transport acceptance publishes a versioned conversation snapshot ahead of
 // response reading and binds QoderDeclaredToolNameMapper from the effective

@@ -43,10 +43,19 @@ import (
 // continuing to drain upstream usage for billing.
 
 const (
+	// OpenAI-compatible protocol values select the error representation used by
+	// OpenAI-compatible Gemini error mappers.
+	OpenAICompatChatCompletions OpenAICompatProtocol = iota // Chat Completions output
+	OpenAICompatResponses                                   // Responses protocol output
+
 	// defaultBufferedGeminiLimit caps unary buffered JSON reads when callers do
 	// not supply a bounded ReadBody callback on ConvertedOptions or ResponseOptions.
 	defaultBufferedGeminiLimit = 8 << 20 // fallback eight-MiB unary JSON read cap
 )
+
+// OpenAICompatProtocol identifies Chat Completions or Responses formatting for
+// an OpenAI-compatible Gemini error or response.
+type OpenAICompatProtocol int
 
 // ConvertedStreamFailure carries either a pre-semantic failover error or the
 // resolved client error metadata from single-pass stream failure classification.

@@ -12,11 +12,9 @@ import (
 )
 
 // runtime.go starts Messages, counting, Chat, and Responses flows with fresh
-// attempt state.
-// Each Messages entry creates its own preparation state before invoking
-// gateway/forward. Chat and Responses delegate to the merged IR Converted flow
-// when UseIRConversion is enabled and otherwise run legacy AsChat and
-// AsResponses attempts with request-local tool restoration, while counting
+// attempt state. Each Messages entry creates its own preparation state before
+// invoking gateway/forward, Chat and Responses delegate to the merged IR
+// Converted flow across Anthropic, Vertex, and Bedrock targets, and counting
 // uses its retained HTTP response to finish telemetry without a usage writer.
 
 // Execute forwards one parsed Messages request using fresh attempt state for
@@ -53,30 +51,15 @@ func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewa
 }
 
 // Chat converts an OpenAI Chat Completions body through an Anthropic, Vertex,
-// or Bedrock attempt and returns Messages completion metadata. Enabled
-// UseIRConversion runtimes delegate directly to Converted; legacy runtimes
-// allocate fresh conversion state while keeping output and target valid
-// throughout synchronous forwarding.
+// or Bedrock attempt via Converted and returns Messages completion metadata.
 func (r *Runtime) Chat(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
-	if r.UseIRConversion() {
-		return r.Converted(ctx, output, target, protocol.ProtocolOpenAIChatCompletions, body)
-	}
-	adapter := &conversionAttempt{s: r, c: output, provider: target, state: &AttemptState{}}
-	result, err := forward.AsChat(ctx, adapter, forward.ConversionInput{OAuth: target.View().IsOAuth()}, body)
-	return messagesResult(result), err
+	return r.Converted(ctx, output, target, protocol.ProtocolOpenAIChatCompletions, body)
 }
 
 // Responses converts an OpenAI Responses body through an Anthropic, Vertex, or
-// Bedrock attempt and returns Messages completion metadata. Enabled
-// UseIRConversion runtimes delegate directly to Converted; legacy runtimes
-// retain client tool restoration state and pair partial observations with any error.
+// Bedrock attempt via Converted and returns Messages completion metadata.
 func (r *Runtime) Responses(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
-	if r.UseIRConversion() {
-		return r.Converted(ctx, output, target, protocol.ProtocolOpenAIResponses, body)
-	}
-	adapter := &conversionAttempt{s: r, c: output, provider: target, responses: true, state: &AttemptState{}}
-	result, err := forward.AsResponses(ctx, adapter, forward.ConversionInput{OAuth: target.View().IsOAuth()}, body)
-	return messagesResult(result), err
+	return r.Converted(ctx, output, target, protocol.ProtocolOpenAIResponses, body)
 }
 
 // Converted executes one IR-based OpenAI Chat or Responses conversion attempt

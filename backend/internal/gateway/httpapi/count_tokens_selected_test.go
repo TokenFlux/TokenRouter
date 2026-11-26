@@ -190,11 +190,10 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 }
 
 // TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch
-// exercises Messages count_tokens to Gemini under UseIRConversion across API-key
-// and OAuth targets. ReplayScheme and PlaceholderToken must stay empty so
-// historical signatures and placeholders never enter generateContentRequest,
-// 64-bit schema bounds and OAuth scope fallbacks must hold, and a disabled
-// CountTokensHandler switch must retain legacy conversion.
+// exercises Messages count_tokens to Gemini across API-key and OAuth targets.
+// ReplayScheme and PlaceholderToken must stay empty so historical signatures
+// and placeholders never enter generateContentRequest, while 64-bit schema
+// bounds and OAuth scope fallbacks hold.
 func TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch(t *testing.T) {
 	t.Run("ir_conversion_omits_signatures_and_preserves_64bit_schema", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -238,7 +237,6 @@ func TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch(t 
 				Options: googleforward.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
-					UseIRConversion:   true,
 				},
 			},
 		}
@@ -286,7 +284,6 @@ func TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch(t 
 				Options: googleforward.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
-					UseIRConversion:   true,
 				},
 			},
 		}
@@ -294,44 +291,5 @@ func TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch(t 
 		require.NoError(t, ForwardSelectedCountTokens(t.Context(), c, target, parsed, nil, nil, executor))
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Positive(t, gjson.Get(rec.Body.String(), "input_tokens").Int())
-	})
-
-	t.Run("handler_switch_disabled_forces_legacy_path", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		c.Set(countTokensUseIRContextKey, false)
-		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
-		// Ultra effort is rejected by IR count_tokens encoding but ignored by legacy NativeConvertClaudeMessagesToGeminiGenerateContent.
-		body := []byte(`{"model":"gemini-2.5-flash","output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hello"}]}`)
-		parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), "anthropic")
-		require.NoError(t, err)
-
-		target := gatewayadapter.NewExecutionProvider(&provider.Record{
-			ID:          13,
-			Platform:    "gemini",
-			Type:        "apikey",
-			Credentials: map[string]any{"api_key": "test-key"},
-		})
-		transport := &auxiliaryHTTPRecorder{
-			resp: &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": {"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"totalTokens":12}`)),
-			},
-		}
-		executor := &GeminiExecutor{
-			Runtime: &googleforward.Gemini{
-				Transport: transport,
-				Options: googleforward.Options{
-					Configured:        true,
-					ResponseReadLimit: 1 << 20,
-					UseIRConversion:   true,
-				},
-			},
-		}
-
-		require.NoError(t, ForwardSelectedCountTokens(t.Context(), c, target, parsed, nil, nil, executor))
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.JSONEq(t, `{"input_tokens":12}`, rec.Body.String())
 	})
 }

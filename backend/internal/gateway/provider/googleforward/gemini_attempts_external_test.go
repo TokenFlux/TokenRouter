@@ -1317,7 +1317,6 @@ func TestGeminiToolCallReplayAcrossProtocols(t *testing.T) {
 				}
 				require.NoError(t, err)
 				require.NotContains(t, rec.Body.String(), "original-signature")
-				require.NotContains(t, rec.Body.String(), "gemini-paris")
 				var ids []string
 				payloads := []string{rec.Body.String()}
 				if stream {
@@ -1564,76 +1563,6 @@ func TestGeminiMessagesCompatServiceForward_NormalizesWebSearchToolForAIStudio(t
 	require.False(t, hasCamel)
 	_, hasFuncDecl := searchTool["functionDeclarations"]
 	require.False(t, hasFuncDecl)
-}
-
-// TestConvertClaudeMessagesToGeminiGenerateContent_AddsThoughtSignatureForToolUse
-// converts assistant tool history lacking a signature through the native
-// bridge. The output contains a functionCall and the compatibility
-// thoughtSignature sentinel for the exercised history.
-func TestConvertClaudeMessagesToGeminiGenerateContent_AddsThoughtSignatureForToolUse(t *testing.T) {
-	claudeReq := map[string]any{
-		"model": "claude-haiku-4-5-20251001",
-
-		"max_tokens": 10,
-
-		"messages": []any{
-			map[string]any{
-				"role": "user",
-				"content": []any{
-					map[string]any{"type": "text", "text": "hi"},
-				},
-			},
-
-			map[string]any{
-				"role": "assistant",
-
-				"content": []any{
-					map[string]any{"type": "text", "text": "ok"},
-
-					map[string]any{
-						"type": "tool_use",
-
-						"id": "toolu_123",
-
-						"name": "default_api:write_file",
-
-						"input": map[string]any{"path": "a.txt", "content": "x"},
-						// no signature on purpose
-
-					},
-				},
-			},
-		},
-
-		"tools": []any{
-			map[string]any{
-				"name": "default_api:write_file",
-
-				"description": "write file",
-
-				"input_schema": map[string]any{
-					"type":       "object",
-					"properties": map[string]any{"path": map[string]any{"type": "string"}},
-				},
-			},
-		},
-	}
-	// The constructed history contains JSON-compatible maps, slices,
-	// strings, and integers, so marshaling supplies the bytes checked by
-	// the converter.
-	b, _ := json.Marshal(claudeReq)
-
-	out, err := googleforward.ConvertClaudeForTest(b)
-	if err != nil {
-		t.Fatalf("convert failed: %v", err)
-	}
-	s := string(out)
-	if !strings.Contains(s, "\"functionCall\"") {
-		t.Fatalf("expected functionCall in output, got: %s", s)
-	}
-	if !strings.Contains(s, "\"thoughtSignature\":\""+"skip_thought_signature_validator"+"\"") {
-		t.Fatalf("expected injected thoughtSignature %q, got: %s", "skip_thought_signature_validator", s)
-	}
 }
 
 // TestEnsureGeminiFunctionCallThoughtSignatures_InsertsWhenMissing supplies

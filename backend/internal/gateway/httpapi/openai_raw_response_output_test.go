@@ -106,9 +106,9 @@ func TestConvertedRawOptions_PreCommittedSSEAndTruncationFailover(t *testing.T) 
 }
 
 // TestOpenAITextExecutor_ViaRawChat_IRConversionEndToEnd executes both
-// MessagesViaRawChat and ResponsesViaRawChat on OpenAITextExecutor with
-// UseIRConversion enabled. Both routes must capture the pre-conversion upstream
-// response model, seal trc1:plain carriers, and deliver converted client SSE frames.
+// MessagesViaRawChat and ResponsesViaRawChat on OpenAITextExecutor. Both
+// routes must capture the pre-conversion upstream response model, seal
+// trc1:plain carriers, and deliver converted client SSE frames.
 func TestOpenAITextExecutor_ViaRawChat_IRConversionEndToEnd(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -134,7 +134,6 @@ func TestOpenAITextExecutor_ViaRawChat_IRConversionEndToEnd(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(sseStream)),
 		}}
 		svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions(), transport: transport})
-		svc.Text.UseIRConversion = true
 
 		got, err := svc.Text.MessagesViaRawChat(context.Background(), c, rawChatCompletionsTestProvider(), msgBody, "claude-sonnet-4-5")
 		require.NoError(t, err)
@@ -159,7 +158,6 @@ func TestOpenAITextExecutor_ViaRawChat_IRConversionEndToEnd(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(sseStream)),
 		}}
 		svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions(), transport: transport})
-		svc.Text.UseIRConversion = true
 
 		got, err := svc.Text.ResponsesViaRawChat(context.Background(), c, rawChatCompletionsTestProvider(), respBody)
 		require.NoError(t, err)

@@ -22,10 +22,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// openai_native_anthropic_ports_test.go verifies IRConvertedAnthropicPorts
-// activation under UseIRConversion, dialect passback detection, signature-error
-// matching, Anthropic SSE error.type classification, and CommittedSSE terminal
-// error promotion on both compatible and native Messages boundaries.
+// openai_native_anthropic_ports_test.go verifies dialect passback detection,
+// signature-error matching, Anthropic SSE error.type classification, native
+// continuity carrier replay, and CommittedSSE terminal error promotion on both
+// compatible and native Messages boundaries.
 
 // anthropicHealthRecordStub counts overload, auth-error, and model-cooldown
 // updates triggered by StreamFailure during compatible Anthropic stream error tests.
@@ -36,12 +36,11 @@ type anthropicHealthRecordStub struct {
 	modelRateLimitCalls                    int // number of SetModelRateLimit invocations
 }
 
-// TestOpenAINativeAnthropicAdapter_IRCarrierDialectAndCommittedSSE verifies
-// that openAINativeAnthropicAdapter activates IRConvertedAnthropicPorts only
-// when enabled and resolves Claude and DeepSeek passback dialects accurately.
-// Pre-semantic errors after SSE header commitment must promote to response.failed
-// terminal SSE frames on both compatible and Messages boundaries.
-func TestOpenAINativeAnthropicAdapter_IRCarrierDialectAndCommittedSSE(t *testing.T) {
+// TestOpenAINativeAnthropicAdapter_DialectAndCommittedSSE verifies that
+// openAINativeAnthropicAdapter resolves Claude and DeepSeek passback dialects
+// accurately. Pre-semantic errors after SSE header commitment must promote to
+// response.failed terminal SSE frames on both compatible and Messages boundaries.
+func TestOpenAINativeAnthropicAdapter_DialectAndCommittedSSE(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -56,33 +55,16 @@ func TestOpenAINativeAnthropicAdapter_IRCarrierDialectAndCommittedSSE(t *testing
 		},
 	}
 
-	adapterOff := &openAINativeAnthropicAdapter{
+	adapter := &openAINativeAnthropicAdapter{
 		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{
-			s:        &OpenAITextExecutor{Requests: requests, UseIRConversion: false},
+			s:        &OpenAITextExecutor{Requests: requests},
 			c:        c,
 			provider: claudeProv,
 		},
-		kind:    openaiexecution.NativeResponses,
-		enabled: false,
+		kind: openaiexecution.NativeResponses,
 	}
-	portsOff, okOff := adapterOff.IRConvertedAnthropicPorts()
-	require.False(t, okOff)
-	require.Nil(t, portsOff)
 
-	adapterOn := &openAINativeAnthropicAdapter{
-		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{
-			s:        &OpenAITextExecutor{Requests: requests, UseIRConversion: true},
-			c:        c,
-			provider: claudeProv,
-		},
-		kind:    openaiexecution.NativeResponses,
-		enabled: true,
-	}
-	portsOn, okOn := adapterOn.IRConvertedAnthropicPorts()
-	require.True(t, okOn)
-	require.NotNil(t, portsOn)
-
-	claudeDialect, claudePassback, err := adapterOn.ResolveAnthropicDialect(
+	claudeDialect, claudePassback, err := adapter.ResolveAnthropicDialect(
 		context.Background(),
 		"claude-opus-4-6",
 		[]byte(`{"model":"claude-opus-4-6","input":"hi"}`),
@@ -93,14 +75,13 @@ func TestOpenAINativeAnthropicAdapter_IRCarrierDialectAndCommittedSSE(t *testing
 
 	dsAdapter := &openAINativeAnthropicAdapter{
 		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{
-			s: &OpenAITextExecutor{Requests: requests, UseIRConversion: true},
+			s: &OpenAITextExecutor{Requests: requests},
 			c: c,
 			provider: &gatewayprovider.ExecutionProvider{
 				Record: provider.Record{ID: 92, Platform: "deepseek", Type: "apikey"},
 			},
 		},
-		kind:    openaiexecution.NativeResponses,
-		enabled: true,
+		kind: openaiexecution.NativeResponses,
 	}
 	dsDialect, dsPassback, err := dsAdapter.ResolveAnthropicDialect(
 		context.Background(),
@@ -112,11 +93,11 @@ func TestOpenAINativeAnthropicAdapter_IRCarrierDialectAndCommittedSSE(t *testing
 	assert.Equal(t, convert.HistoryToolTurns, dsDialect.ReasoningHistory)
 	assert.Empty(t, dsDialect.ReplayScheme)
 
-	assert.True(t, adapterOn.IsSignatureError(
+	assert.True(t, adapter.IsSignatureError(
 		context.Background(),
 		[]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `+"`signature`"+` in `+"`thinking`"+` block"}}`),
 	))
-	assert.False(t, adapterOn.IsSignatureError(
+	assert.False(t, adapter.IsSignatureError(
 		context.Background(),
 		[]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens must be positive"}}`),
 	))
@@ -128,7 +109,7 @@ func TestOpenAINativeAnthropicAdapter_IRCarrierDialectAndCommittedSSE(t *testing
 	c.Writer.WriteHeaderNow()
 	require.True(t, CommittedSSE(c))
 
-	adapterOn.SourceError(protocol.ProtocolOpenAIResponses, http.StatusBadGateway, "upstream_error", "stream broke after keepalive")
+	adapter.SourceError(protocol.ProtocolOpenAIResponses, http.StatusBadGateway, "upstream_error", "stream broke after keepalive")
 	assert.Contains(t, rec.Body.String(), "event: response.failed")
 	assert.Contains(t, rec.Body.String(), "stream broke after keepalive")
 
@@ -254,7 +235,7 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 	assert.Equal(t, http.StatusBadGateway, fStarted.Status)
 	assert.Equal(t, "overloaded_error", fStarted.Type)
 
-	// 6. PrepareNativeMessagesReplay honors adapter enabled gating and passback rules.
+	// 6. PrepareNativeMessagesReplay preserves literal user text and unpacks passback carriers.
 	plainCarrier, err := ir.FormatCarrier(ir.Carrier{Scheme: ir.SchemePlain, Text: "Passback adapter thought."})
 	require.NoError(t, err)
 	msgWithCarrier := []byte(`{"model":"deepseek-reasoner","max_tokens":64,"messages":[{"role":"user","content":"literal trc1:plain:demo"},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"` + plainCarrier + `"},{"type":"text","text":"ok"}]}]}`)
@@ -262,30 +243,20 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 
 	dsCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	dsCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	dsReplayBase := &openAIMessagesExecutionAdapter{
-		s:        &OpenAITextExecutor{Requests: newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests, UseIRConversion: true},
-		c:        dsCtx,
-		provider: prov,
+	dsNative := &openAINativeAnthropicAdapter{
+		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{
+			s:        &OpenAITextExecutor{Requests: newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests},
+			c:        dsCtx,
+			provider: prov,
+		},
+		kind: openaiexecution.NativeMessages,
 	}
-	dsOff := &openAINativeAnthropicAdapter{
-		openAIMessagesExecutionAdapter: dsReplayBase,
-		kind:                           openaiexecution.NativeMessages,
-		enabled:                        false,
-	}
-	dsOn := &openAINativeAnthropicAdapter{
-		openAIMessagesExecutionAdapter: dsReplayBase,
-		kind:                           openaiexecution.NativeMessages,
-		enabled:                        true,
-	}
-	unchangedOff, err := dsOff.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgWithCarrier)
-	require.NoError(t, err)
-	assert.Equal(t, msgWithCarrier, unchangedOff)
 
-	unchangedLit, err := dsOn.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgLiteralOnly)
+	unchangedLit, err := dsNative.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgLiteralOnly)
 	require.NoError(t, err)
 	assert.Equal(t, msgLiteralOnly, unchangedLit)
 
-	rewrittenDS, err := dsOn.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgWithCarrier)
+	rewrittenDS, err := dsNative.PrepareNativeMessagesReplay(context.Background(), "deepseek-reasoner", msgWithCarrier)
 	require.NoError(t, err)
 	assert.Equal(t, "Passback adapter thought.", gjson.GetBytes(rewrittenDS, "messages.1.content.0.thinking").String())
 	assert.False(t, gjson.GetBytes(rewrittenDS, "messages.1.content.0.signature").Exists())

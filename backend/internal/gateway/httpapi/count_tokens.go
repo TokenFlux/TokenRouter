@@ -30,10 +30,6 @@ import (
 // before the route is built, so model mapping and observations use the selected
 // request group even though this handler acquires no generation slot.
 
-// countTokensUseIRContextKey carries CountTokensHandler.UseIRConversion on the
-// active Gin context so selected-provider count dispatch honors the handler switch.
-const countTokensUseIRContextKey = "count_tokens_use_ir_conversion"
-
 // CountTokensBackend provides admission, observation, and auxiliary count execution to HTTP preparation.
 type CountTokensBackend interface {
 	// Access returns the request key view and its authentication lookup flag.
@@ -74,9 +70,6 @@ type CountTokensHandler struct {
 	maxSwitches  int                // provider-switch budget input
 	backend      CountTokensBackend // admission and count operations
 	prompt       MessagesPrompt     // user prompt replacement
-	// UseIRConversion selects protocol/convert when translating Messages
-	// count_tokens requests onto Gemini providers; production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // NewCountTokensHandler binds the body limit, switch budget, and count preparation dependencies.
@@ -116,7 +109,6 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 		return
 	}
 	defer done()
-	c.Set(countTokensUseIRContextKey, h.UseIRConversion)
 
 	apiKey, ok := h.backend.Access(c)
 	if !ok {

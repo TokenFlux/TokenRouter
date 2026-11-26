@@ -17,9 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -235,28 +232,9 @@ func (p *openAIMessagesExecutionAdapter) ContinuationDisabled(ctx context.Contex
 	return p.s.Continuation.Disabled(compatResponseKey(p.c, p.provider, key))
 }
 
-// Convert resolves model capabilities and converts Anthropic input to
-// Responses using their options. Successful resolution updates
-// provider.Capabilities before request serialization; later serialization or
-// conversion errors can leave that request-local capability publication
-// visible.
-func (p *openAIMessagesExecutionAdapter) Convert(r *protocolanthropic.AnthropicRequest) (*protocolopenai.ResponsesRequest, error) {
-	result, err := p.modelResolution(r.Model, r, "openai_responses")
-	if err != nil {
-		return nil, err
-	}
-	return protocolbridge.AnthropicToResponses(r, gatewayprovider.ModelConversionOptions(result))
-}
-
 // BetaFast reports whether the inbound Anthropic beta list contains fast mode.
 func (p *openAIMessagesExecutionAdapter) BetaFast() bool {
 	return claude.ContainsBetaToken(p.c.GetHeader("anthropic-beta"), claude.BetaFastMode)
-}
-
-// MessagesEffort delegates model-sensitive effort selection using the
-// Anthropic request and resolved attributes.
-func (p *openAIMessagesExecutionAdapter) MessagesEffort(r *protocolanthropic.AnthropicRequest, model, effort string) string {
-	return gatewayprovider.OpenAICompatAnthropicReasoningEffort(r, model, effort, gatewayprovider.ExecutionModelAttributes(p.provider, model))
 }
 
 // Debug writes supplied structured execution diagnostics through the shared
@@ -513,14 +491,6 @@ func (p *openAIMessagesExecutionAdapter) BindTurnState(ctx context.Context, key,
 // writer.
 func (p *openAIMessagesExecutionAdapter) Sink() upstream.OutputSink {
 	return NewResponseSink(p.c)
-}
-
-// ResponseOptions binds Responses-to-Messages reading callbacks to the current
-// request and provider. Callers keep the response and configured output
-// services live through reading, and the runner retains responsibility for
-// closing the response body afterward.
-func (p *openAIMessagesExecutionAdapter) ResponseOptions(r *http.Response, original, billing, model string) openai.MessagesResponseOptions {
-	return p.s.Output.MessagesOptions(p.c, p.provider, r, original, billing, model)
 }
 
 // CyberPolicy reports whether this request holds observed OpenAI cyber-policy

@@ -29,6 +29,20 @@ import (
 // lines for downstream line scanners, and propagates scan or restoration errors
 // while guaranteeing source closure on both reader and worker teardown.
 
+// DefaultSSELineLimit names the five-hundred-MiB scanner limit used by
+// upstream SSE consumers unless a caller supplies another value.
+const DefaultSSELineLimit = 500 * 1024 * 1024
+
+// responsesClientToolStreamBody exposes transformed pipe reads and owns
+// closure of the source.
+type responsesClientToolStreamBody struct {
+	*io.PipeReader // transformed SSE byte reader
+	// source is closed by both body.Close and worker cleanup. Its Close method
+	// needs to tolerate repeated, potentially concurrent closes and interrupt its
+	// reads when closure is used to stop transformation.
+	source io.Closer // owned upstream response closer
+}
+
 // NewResponsesToolStreamBody starts a pipe-backed SSE transformation of source
 // driven by convert.NewResponsesToolStream and a detached clone of tools.
 // Callers must close the returned ReadCloser when reading finishes; nonpositive
@@ -45,6 +59,26 @@ func NewResponsesToolStreamBody(
 	// flush incrementally while reader closure interrupts blocked pipe writes.
 	go transformResponsesToolStream(source, writer, tools, maxLineSize)
 	return body
+}
+
+// Close releases the transformed reader before closing the upstream source.
+// That order wakes a worker blocked on pipe output before source.Close can
+// wait for upstream I/O; source-read interruption still depends on the source's
+// close behavior. io.PipeReader.Close returns nil, leaving the source close
+// error as this method's result.
+//
+// Worker cleanup also closes the source, so its closer needs to tolerate
+// repeated, potentially concurrent calls. Close returns after those two close
+// operations and does not join the transformation worker.
+func (b *responsesClientToolStreamBody) Close() error {
+	// A transformer can be blocked while flushing pipe output. Closing the
+	// reader first wakes that writer before source closure potentially waits on I/O.
+	readerErr := b.PipeReader.Close()
+	sourceErr := b.source.Close()
+	if readerErr != nil {
+		return readerErr
+	}
+	return sourceErr
 }
 
 // transformResponsesToolStream scans SSE lines from source, restores lowered

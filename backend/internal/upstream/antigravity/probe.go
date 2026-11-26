@@ -13,7 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -74,44 +74,18 @@ func BuildGeminiTestRequest(projectID, model string, prompts ...string) ([]byte,
 	return WrapV1InternalRequest(projectID, model, payloadBytes)
 }
 
-// BuildClaudeTestRequest converts a one-token Claude probe using default
-// transform options and mappedModel. It trims the first prompt or uses a dot;
-// later prompt values do not participate.
+// BuildClaudeTestRequest converts a one-token Anthropic Messages probe into a
+// v1internal Antigravity Gemini request through protocol/convert,
+// InjectIdentityPatchToGeminiRequestWithPrompt, CleanGeminiRequest, and
+// WrapV1InternalRequest. Blank or absent first prompts default to a dot while
+// later prompts are ignored.
 func BuildClaudeTestRequest(projectID, mappedModel string, prompts ...string) ([]byte, error) {
 	prompt := "."
 	if len(prompts) > 0 && strings.TrimSpace(prompts[0]) != "" {
 		prompt = strings.TrimSpace(prompts[0])
 	}
-	// The prompt is one string, so JSON encoding supplies escaping for the
-	// Messages content without an unsupported-value or reference-cycle error.
-	promptJSON, _ := json.Marshal(prompt)
-	claudeReq := &protocolanthropic.ClaudeRequest{
-		Model: mappedModel,
-		Messages: []protocolanthropic.ClaudeMessage{
-			{
-				Role:    "user",
-				Content: json.RawMessage(promptJSON),
-			},
-		},
-		MaxTokens: 1,
-		Stream:    false,
-	}
-	return TransformClaudeToGemini(claudeReq, projectID, mappedModel)
-}
 
-// BuildClaudeTestRequestIR converts a one-token Anthropic Messages probe into a
-// v1internal Antigravity Gemini request through protocol/convert,
-// InjectIdentityPatchToGeminiRequestWithPrompt, CleanGeminiRequest, and
-// WrapV1InternalRequest. Blank or absent first prompts default to a dot while
-// later prompts are ignored; production callers keep BuildClaudeTestRequest
-// until Stage 8 cutover.
-func BuildClaudeTestRequestIR(projectID, mappedModel string, prompts ...string) ([]byte, error) {
-	prompt := "."
-	if len(prompts) > 0 && strings.TrimSpace(prompts[0]) != "" {
-		prompt = strings.TrimSpace(prompts[0])
-	}
-
-	// claudeProbeMessage encodes the single user turn inside BuildClaudeTestRequestIR.
+	// claudeProbeMessage encodes the single user turn inside BuildClaudeTestRequest.
 	type claudeProbeMessage struct {
 		Role    string `json:"role"`    // probe message role ("user")
 		Content string `json:"content"` // trimmed probe prompt string
@@ -152,7 +126,7 @@ func BuildClaudeTestRequestIR(projectID, mappedModel string, prompts ...string) 
 		replayScheme = ir.SchemeAntigravityClaude
 	case strings.HasPrefix(lowerModel, "gemini-"):
 		replayScheme = ir.SchemeGemini
-		placeholderToken = DummyThoughtSignature
+		placeholderToken = bridge.DummyThoughtSignature
 	}
 
 	outputLimit := modelrules.AntigravityDefaultOutputLimit

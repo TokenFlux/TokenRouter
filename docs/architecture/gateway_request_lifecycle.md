@@ -93,7 +93,7 @@
 | `gateway/httpapi`、`gateway/ws`、`gateway/live` | HTTP/WS/Live 协议适配、同步写入与 Flush、连接与 turn 生命周期 |
 | `gateway/text`、`gateway/forward` | 文本提供商切换循环、计数预检、通用请求准备与转换策略 |
 | `gateway/requeststate`、`gateway/modeltrace` | 报文副本、规范化结果、执行提示、路由状态与响应模型恢复链 |
-| `gateway/provider`、`upstream`、`protocol/bridge` | 平台凭据与出站策略、上游单次交换、纯协议转换算法 |
+| `gateway/provider`、`upstream`、`protocol/{ir,codec,convert}` | 平台凭据与出站策略、上游单次交换、纯协议转换管线 |
 | `gateway/completion`、`gateway/searchtools`、`gateway/moderationflow` | 幂等完成结算、工具模拟与审核完成编排 |
 | `gateway/session`、`errorpolicy`、`scheduler` | 会话摘要与归属、不可变错误策略快照、无凭据候选调度 |
 
@@ -224,7 +224,7 @@ client_model
 
 每次 attempt 用原始或规范化请求结合本次提供商重建供应商请求，注入凭据、代理、TLS 指纹、客户端标识、Thinking/工具配置与上游模型。
 
-通用报文与转换算法在 `protocol/{anthropic,openai,gemini,google,bridge}`，采样与 Max effort 策略在 `gateway/forward`，每次请求或 attempt 创建独立转换状态。HTTP 层负责同步写入与 Flush，upstream 负责首次输出判定、取消、失败排水和提供商内重试，外层网关决定换号。
+通用报文、中间表示与转换管线在 `protocol/{anthropic,openai,gemini,google,ir,codec,convert}`（详见[协议转换与中间表示](protocol_conversion.md)），采样与 Max effort 策略在 `gateway/forward`，每次请求或 attempt 创建独立转换状态。HTTP 层负责同步写入与 Flush，upstream 负责首次输出判定、取消、失败排水和提供商内重试，外层网关决定换号。
 
 - Anthropic / Claude（普通、API Key 透传、Vertex、Bedrock）：每次 attempt 单独保存 Beta 过滤、工具名映射和错误诊断；重试用尽后的兼容冷却按最新池模式判定；调试追踪句柄待请求和后台工作全部结束后关闭。
 - Anthropic 跨协议模型采集：承接 Chat Completions 或 Responses 时，转换读取器先在改写模型前采集原始 `message_start` 声明的模型（流式与缓冲一致，未声明留空）。

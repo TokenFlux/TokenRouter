@@ -33,7 +33,7 @@ import (
 
 // responses_converted.go executes merged IR protocol conversion onto OpenAI-
 // compatible Responses upstreams for both Anthropic Messages and OpenAI Chat
-// Completions clients behind UseIRConversion.
+// Completions clients.
 // Cross-protocol Responses execution requires coordinated model mapping,
 // lossless prompt-cache seeding, Codex OAuth adaptation, continuation recovery,
 // and deferred stream commitment without round-tripping client JSON through
@@ -45,6 +45,10 @@ import (
 // ReadConvertedBuffered response readers. Cursor Chat requests carrying top-
 // level input without messages preserve native Responses payloads on Responses
 // upstreams and convert through convert.NewExchange when routed elsewhere.
+
+// CursorResponsesUnsupportedFields identifies extension fields removed from raw
+// Responses-shaped Chat input before tier and OAuth compatibility preparation.
+var CursorResponsesUnsupportedFields = []string{"prompt_cache_retention", "safety_identifier", "metadata", "stream_options"}
 
 // convertedClientBodyInfo summarizes top-level scalar and shape observations
 // scanned from an incoming client JSON body via jsontext.
@@ -1208,4 +1212,19 @@ func deleteConvertedMember(members []rawConvertedMember, name string) []rawConve
 	return slices.DeleteFunc(members, func(m rawConvertedMember) bool {
 		return m.name == name
 	})
+}
+
+// RunMessages executes an Anthropic Messages attempt through the merged IR
+// Responses runner or delegates non-Responses provider routes via p. Callers
+// keep ctx and request bindings alive until response reading completes.
+func RunMessages(ctx context.Context, body []byte, promptCacheKey, defaultMappedModel string, p ConvertedResponsesPorts) (*Result, error) {
+	return RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel, false, p)
+}
+
+// RunChat executes an OpenAI Chat Completions attempt through the merged IR
+// Responses runner or delegates non-Responses provider routes via p.
+// compatPromptCacheTenantIsolated prevents double API-key isolation when the
+// caller-supplied promptCacheKey is already tenant-scoped.
+func RunChat(ctx context.Context, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, p ConvertedResponsesPorts) (*Result, error) {
+	return RunConvertedResponses(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
 }

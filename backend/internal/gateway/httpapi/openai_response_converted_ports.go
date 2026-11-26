@@ -19,22 +19,19 @@ import (
 )
 
 // openai_response_converted_ports.go adapts OpenAITextExecutor attempt state to
-// openaiforward.ConvertedResponsesPorts when UseIRConversion is enabled.
+// openaiforward.ConvertedResponsesPorts for merged IR Responses execution.
 // Sharing openAIChatExecutionAdapter's transport, credential, session, and
 // policy methods keeps provider selection and error handling identical while
-// replacing typed bridge conversions with raw-byte model resolution and
-// convert.Exchange dialect construction.
+// resolving model rules directly from raw request bytes for convert.Exchange.
 
-// openAIConvertedResponsesAdapter implements ConvertedResponsesPorts,
-// MessagesPorts, and ChatPorts for one IR-enabled text execution attempt.
+// openAIConvertedResponsesAdapter implements ConvertedResponsesPorts for one
+// text execution attempt.
 type openAIConvertedResponsesAdapter struct {
-	*openAIChatExecutionAdapter      // shared Messages and Chat attempt services
-	enabled                     bool // whether UseIRConversion is active on the executor
+	*openAIChatExecutionAdapter // shared Messages and Chat attempt services
 }
 
 // newConvertedResponsesAdapter constructs an attempt-scoped adapter that routes
-// RunMessages and RunChat into RunConvertedResponses when s.UseIRConversion is
-// true. Nil executors produce a disabled adapter that leaves legacy paths active.
+// RunMessages and RunChat into RunConvertedResponses.
 func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -49,18 +46,7 @@ func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 				tls:      tls,
 			},
 		},
-		enabled: s != nil && s.UseIRConversion,
 	}
-}
-
-// IRConvertedPorts returns p and true when UseIRConversion is enabled on the
-// owning executor. Nil or disabled adapters return nil and false so RunMessages
-// and RunChat continue on their legacy execution paths.
-func (p *openAIConvertedResponsesAdapter) IRConvertedPorts() (openaiexecution.ConvertedResponsesPorts, bool) {
-	if p == nil || !p.enabled {
-		return nil, false
-	}
-	return p, true
 }
 
 // PrepareMessages resolves the selected attempt provider, resets request

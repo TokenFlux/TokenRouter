@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
@@ -20,16 +19,15 @@ import (
 )
 
 // qoder_runtime.go constructs Qoder execution targets and publishes the
-// runtime executor with its activity callback.
-// Qoder requests use a conversation store and a lazily constructed executor
-// shared by this runtime. The activity callback is captured on the first
-// executor read, so application binding precedes request execution. Provider
-// mapping rewrites the wire model while the caller supplies its response
-// identity separately.
+// runtime executor with its activity callback. Qoder requests use a
+// conversation store and a lazily constructed executor shared by this runtime.
+// The activity callback is captured on the first executor read, so application
+// binding precedes request execution, while provider mapping rewrites the wire
+// model and leaves response identity separate.
 //
-// Targets defer credential, attribute, transport, and site-profile lookup to
-// callbacks using the provider record. A bad site can appear as Global in
-// initial metadata but still fail production client creation, while an
+// Targets defer credential, attribute, dialect, transport, and site-profile
+// lookup to callbacks using the provider record. A bad site can appear as Global
+// in initial metadata but still fail production client creation, while an
 // injected nonproduction client can bypass that creation path. The mutex
 // coordinates executor publication and callback binding inside this process;
 // callers serialize access to borrowed provider values and own selection,
@@ -54,9 +52,6 @@ type QoderRuntimeOptions struct {
 	// Conversations can supply the app-owned conversation store. Nil selects a
 	// runtime-owned store with QoderConversationTTL when NewQoderRuntime constructs it.
 	Conversations *qoder.QoderConversationStore
-	// UseIRConversion enables protocol/convert and codec/qoderchat in the lazily
-	// constructed Qoder executor when true; production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // QoderRuntime lazily owns a shared executor using its bound conversation
@@ -78,8 +73,7 @@ type QoderRuntime struct {
 
 // NewQoderRuntime binds dependencies and uses the supplied conversation store
 // or creates one with QoderConversationTTL. Construction starts no execution;
-// provider selection, funding, and retry policy remain with the gateway
-// caller.
+// provider selection, funding, and retry policy remain with the gateway caller.
 func NewQoderRuntime(options QoderRuntimeOptions) *QoderRuntime {
 	conversations := options.Conversations
 	if conversations == nil {
@@ -97,48 +91,26 @@ func (r *QoderRuntime) BindAttemptActivity(enter func() (func(), error)) {
 	r.enter = enter
 }
 
-// UseIRConversion reports whether this Qoder runtime configures its lazily
-// constructed executor to parse requests and stream responses through
-// protocol/convert. A nil runtime returns false so unconfigured callers retain
-// legacy Qoder conversion.
-func (r *QoderRuntime) UseIRConversion() bool {
-	return r != nil && r.options.UseIRConversion
-}
-
 // Executor lazily constructs and returns one Qoder executor under the runtime
-// mutex. It captures the conversation store, current activity callback, and
-// UseIRConversion setting at first construction, so later bindings do not
-// modify that executor.
+// mutex. It captures the conversation store and current activity callback at
+// first construction, so later bindings do not modify that executor.
 func (r *QoderRuntime) Executor() *qoder.Executor {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// Capture activity, conversation, and conversion dependencies exactly when
-	// publishing this executor so every subsequent caller receives the same
-	// initialized execution owner.
+	// Capture activity and conversation dependencies once when publishing this
+	// executor so every subsequent caller receives the same initialized owner.
 	if r.executor == nil {
-		r.executor = qoder.NewExecutor(qoder.ExecuteOptions{Conversations: r.conversations, Enter: r.enter, UseIRConversion: r.options.UseIRConversion})
+		r.executor = qoder.NewExecutor(qoder.ExecuteOptions{Conversations: r.conversations, Enter: r.enter})
 	}
 	return r.executor
 }
 
 // PrepareQoderTarget returns the shared executor and one attempt input with
-// mapped model, stream flag, and platform target. Its responseModel remains
-// the caller identity used by output, while the wire body applies provider
-// mapping and (when UseIRConversion is enabled) legacy Responses ingress
-// normalization plus ConversionDialect binding.
-func (r *QoderRuntime) PrepareQoderTarget(metadata qoder.RequestMetadata, value *provider.Record, body []byte, wire protocol.ProtocolID, responseModel string) (upstream.Executor, upstream.AttemptInput) {
-	if !r.UseIRConversion() {
-		return r.Executor(), upstream.AttemptInput{Protocol: wire, Body: mapQoderRequestModel(value, body), ResponseModel: responseModel, Stream: qoder.GjsonBool(body, "stream"), Target: r.Target(metadata, value)}
-	}
-	return r.prepareQoderTargetConverted(metadata, value, body, wire, responseModel)
-}
-
-// prepareQoderTargetConverted prepares a Qoder AttemptInput for protocol/convert
-// execution, normalizing legacy Responses messages/prompt/commands ingress ahead
-// of provider model mapping and binding a cached attribute and Dialect resolver
-// onto Target. Normalization failures stay recorded on Target.IngressError so
+// legacy Responses ingress normalized, provider model mapped, stream flag
+// extracted, and cached attribute and ConversionDialect resolvers bound onto
+// Target. Normalization failures stay recorded on Target.IngressError so
 // Executor.Execute surfaces them as local RequestError rejections.
-func (r *QoderRuntime) prepareQoderTargetConverted(
+func (r *QoderRuntime) PrepareQoderTarget(
 	metadata qoder.RequestMetadata,
 	value *provider.Record,
 	body []byte,
@@ -148,7 +120,7 @@ func (r *QoderRuntime) prepareQoderTargetConverted(
 	preparedBody := body
 	var ingressErr error
 	if wire == protocol.ProtocolOpenAIResponses {
-		normalized, changed, normErr := NormalizeOpenAIResponsesLegacyIngressIR(body)
+		normalized, changed, normErr := NormalizeOpenAIResponsesLegacyIngress(body)
 		if normErr != nil {
 			ingressErr = normErr
 		} else if changed {
@@ -158,7 +130,7 @@ func (r *QoderRuntime) prepareQoderTargetConverted(
 
 	preMappedModel, _ := qoder.ExtractTopLevelModelJSON(preparedBody)
 	preMappedEffort := requeststate.ExtractRoutingReasoningEffort(preparedBody, wire)
-	mappedBody := mapQoderRequestModelIR(value, preparedBody, preMappedModel, preMappedEffort)
+	mappedBody := mapQoderRequestModel(value, preparedBody, preMappedModel, preMappedEffort)
 	stream := qoder.ExtractTopLevelStreamJSON(mappedBody)
 
 	target := r.Target(metadata, value)
@@ -304,8 +276,7 @@ func (r *QoderRuntime) ObserveQoderFailure(ctx context.Context, value *provider.
 
 // qoderRuntimeSite parses the provider credential site using Qoder platform
 // rules. A nil record returns Global with an error, allowing callers to choose
-// metadata recovery while execution still reports missing provider
-// configuration.
+// metadata recovery while execution still reports missing provider configuration.
 func qoderRuntimeSite(value *provider.Record) (qoder.Site, error) {
 	if value == nil {
 		return qoder.SiteGlobal, fmt.Errorf("qoder: provider is nil")
@@ -313,36 +284,11 @@ func qoderRuntimeSite(value *provider.Record) (qoder.Site, error) {
 	return qoder.ParseSite(value.GetCredential("site"))
 }
 
-// mapQoderRequestModel applies one nonempty effort-aware provider mapping to a
-// Qoder request model. Nil or non-Qoder records, empty bodies/models, and
-// unchanged mappings return the supplied bytes; successful mapping uses the
-// protocol byte replacement helper.
-func mapQoderRequestModel(value *provider.Record, body []byte) []byte {
-	if value == nil || !value.IsQoder() || len(body) == 0 {
-		return body
-	}
-	model := strings.TrimSpace(qoder.GjsonString(body, "model"))
-	if model == "" {
-		return body
-	}
-	effort := requeststate.ExtractRoutingReasoningEffort(body, "")
-	mapped, matched, _ := provider.ResolveMappedModelForEffort(
-		provider.ResolveModelMapping(value, provideradapter.ModelDefaults()),
-		provider.ResolveEffortModelMapping(value),
-		model,
-		effort,
-	)
-	if !matched || mapped == "" || mapped == model {
-		return body
-	}
-	return openaiwire.ReplaceModelInBody(body, mapped)
-}
-
-// mapQoderRequestModelIR applies one nonempty effort-aware provider model
-// mapping using jsontext-extracted model and protocol-aware reasoning effort
-// without decoding through map[string]any or gjson. Nil or non-Qoder records,
-// empty bodies or models, and unchanged target names return body untouched.
-func mapQoderRequestModelIR(value *provider.Record, body []byte, model, effort string) []byte {
+// mapQoderRequestModel applies one nonempty effort-aware provider model mapping
+// using jsontext-extracted model and protocol-aware reasoning effort without
+// decoding through map[string]any or gjson. Nil or non-Qoder records, empty
+// bodies or models, and unchanged target names return body untouched.
+func mapQoderRequestModel(value *provider.Record, body []byte, model, effort string) []byte {
 	if value == nil || !value.IsQoder() || len(body) == 0 || model == "" {
 		return body
 	}

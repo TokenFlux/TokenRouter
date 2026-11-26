@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -32,12 +31,8 @@ import (
 // transformations to the shared runner, so rejected preparation uses the
 // active HTTP context before any upstream response is opened.
 
-// Interface assertions confirm openAIForwardPreludeAdapter satisfies both
-// PreludePorts and optional IR client-tool prelude adaptation.
-var (
-	_ forward.PreludePorts             = openAIForwardPreludeAdapter{}
-	_ forward.IRClientToolPreludePorts = openAIForwardPreludeAdapter{}
-)
+// Interface assertion confirms openAIForwardPreludeAdapter satisfies PreludePorts.
+var _ forward.PreludePorts = openAIForwardPreludeAdapter{}
 
 // openAIForwardPreludeAdapter binds one Responses preparation to its provider
 // and HTTP request.
@@ -111,9 +106,7 @@ func (p openAIForwardPreludeAdapter) Begin() {
 // reverse-tool state before preparation, including IR ToolMaps. Callers run it
 // at attempt start so another provider's restoration data cannot be reused.
 func (p openAIForwardPreludeAdapter) ClearMappings() {
-	ClearGrokResponsesClientToolMapping(p.c)
 	ClearGrokResponsesClientToolMap(p.c)
-	ClearOpenAIResponsesClientToolMapping(p.c)
 	ClearOpenAIResponsesClientToolMap(p.c)
 	ClearOpenAIResponsesNamespaceNames(p.c)
 	SetCodexToolNameReverse(p.c, nil)
@@ -222,20 +215,6 @@ func (p openAIForwardPreludeAdapter) KeepNamespaces(v forward.TransportDecision,
 	return gatewayprovider.ShouldKeepOpenAIResponsesToolCallNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
 }
 
-// AdaptClientTools lowers client tool representations and binds the
-// response-restoration mapping on success. A bridge error leaves existing
-// request mapping untouched; callers clear that state at attempt start before
-// trying this preparation.
-func (p openAIForwardPreludeAdapter) AdaptClientTools(body []byte) ([]byte, error) {
-	body, mapping, err := protocolbridge.AdaptOpenAIResponsesClientTools(body)
-	// Install restoration state only after successful lowering so the response
-	// can recover names belonging to the body that the prelude actually adopts.
-	if err == nil {
-		SetOpenAIResponsesClientToolMapping(p.c, mapping)
-	}
-	return body, err
-}
-
 // BindMessagesBridge delegates the request's Messages-compatibility marker
 // publication for this preparation. SetOpenAICompatMessagesBridgeContext
 // records true values and ignores false, so this call does not clear a marker
@@ -279,25 +258,19 @@ func (p openAIForwardPreludeAdapter) MappedModel(model string) string {
 	return policy.Mapped(model)
 }
 
-// UseIRClientToolAdaptation reports whether compatible Responses client-tool
-// lowering (such as DeepSeek API Key) should run through protocol/convert.
-func (p openAIForwardPreludeAdapter) UseIRClientToolAdaptation() bool {
-	return p.s != nil && p.s.useIRConversion()
-}
-
-// NeedsClientToolAdaptationIR resolves model's target Dialect and evaluates
-// body without mutating request state. It reports whether compatible API Key
+// NeedsClientToolAdaptation resolves model's target Dialect and evaluates body
+// without mutating request state. It reports whether compatible API Key
 // Responses preparation must lower client tools before TransformRequest runs.
-func (p openAIForwardPreludeAdapter) NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool {
+func (p openAIForwardPreludeAdapter) NeedsClientToolAdaptation(ctx context.Context, model string, body []byte) bool {
 	dialect := p.resolveClientToolDialect(ctx, model, body)
 	return convert.NeedsResponsesToolAdaptation(dialect, body, nil)
 }
 
-// AdaptClientToolsIR lowers unsupported client tools via convert.AdaptResponsesTools
+// AdaptClientTools lowers unsupported client tools via convert.AdaptResponsesTools
 // and publishes the resulting ToolMap on success. Validation or collision errors
 // write a local HTTP 400 invalid_request_error on tools and return a
 // MODEL_CAPABILITY_UNSUPPORTED error so failover and health penalties are skipped.
-func (p openAIForwardPreludeAdapter) AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error) {
+func (p openAIForwardPreludeAdapter) AdaptClientTools(ctx context.Context, model string, body []byte) ([]byte, error) {
 	dialect := p.resolveClientToolDialect(ctx, model, body)
 	updated, toolMap, losses, err := convert.AdaptResponsesTools(body, dialect, nil)
 	if err != nil {

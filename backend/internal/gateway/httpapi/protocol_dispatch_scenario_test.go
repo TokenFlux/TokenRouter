@@ -768,7 +768,7 @@ func TestProtocolForwardConvertedResponsesRetainsWireContract(t *testing.T) {
 				require.Equal(t, tc.stream, result.Stream)
 				if tc.stream {
 					require.Contains(t, recorder.Body.String(), "response.completed")
-					require.Contains(t, recorder.Body.String(), "data: [DONE]")
+					require.NotContains(t, recorder.Body.String(), "data: [DONE]")
 				} else if tc.name == "tool" {
 					require.Contains(t, recorder.Body.String(), "function_call")
 					require.Contains(t, recorder.Body.String(), "lookup")

@@ -36,10 +36,10 @@ import (
 
 // conversion_ir.go executes IR-based OpenAI Responses and Chat Completions
 // conversion across Anthropic (OAuth, Setup Token, API Key), Google Vertex
-// service accounts, and AWS Bedrock behind UseIRConversion. All five provider
-// variants share forward.AsConverted and the merged openaiforward response
-// readers so request preparation, signature recovery, and leading-frame
-// failover staging behave identically across transports.
+// service accounts, and AWS Bedrock. All five provider variants share
+// forward.AsConverted and the merged openaiforward response readers so request
+// preparation, signature recovery, and leading-frame failover staging behave
+// identically across transports.
 //
 // Bedrock conversion resolves regional inference IDs via BedrockRoute, applies
 // model attributes and 1h cache TTL rules before PrepareBedrockRequestBodyWithTokens,
@@ -161,7 +161,7 @@ func (r *bedrockEventStreamSSEReader) Close() error {
 // items without bridge subset structs. Valid objects without legacy fields
 // return body unchanged with false, while malformed JSON returns an error.
 func (*convertedAttempt) NormalizeResponses(body []byte) ([]byte, bool, error) {
-	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
+	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
 }
 
 // ResolveModel resolves Bedrock regional inference routes or standard Anthropic
@@ -523,14 +523,15 @@ func (*convertedAttempt) FailoverError(status int, body []byte, retry bool) erro
 
 // WriteClientError presents an unrecoverable HTTP error in a.source's client
 // envelope, promoting to an untimed terminal SSE error when CommittedSSE is
-// true. Boundaries without ConvertedHTTPBoundary fall back to ConversionOutput.Error.
+// true. Boundaries without ConvertedHTTPBoundary fall back to MessageError.
 func (a *convertedAttempt) WriteClientError(status int, kind, message string) {
 	if cb, ok := a.c.(ConvertedHTTPBoundary); ok {
 		cb.WriteConvertedError(a.source, a.originalModel, status, kind, "", message)
 		return
 	}
-	responses := a.source == protocol.ProtocolOpenAIResponses
-	a.c.ConversionOutput(responses, a.state).Error(status, kind, message)
+	if a.c != nil {
+		a.c.MessageError(status, kind, message)
+	}
 }
 
 // ReadConverted delegates streaming or buffered response conversion to the
@@ -586,7 +587,7 @@ func (a *convertedAttempt) ReadConverted(
 // with single-pass stream failure classification, OAuth tool-name restoration,
 // cache TTL bucket overrides, and untimed terminal SSE writers. Non-positive
 // MaxLineSize settings default to 500 MiB, and boundaries lacking
-// ConvertedHTTPBoundary fall back to ConversionOutput.Error.
+// ConvertedHTTPBoundary fall back to MessageError.
 func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel string) openaiforward.ConvertedAnthropicOutputOptions {
 	maxFrameBytes := 500 * 1024 * 1024
 	if a.s.options.MaxLineSize > 0 {
@@ -598,7 +599,6 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 	}
 
 	convBoundary, hasConvBoundary := a.c.(ConvertedHTTPBoundary)
-	responsesMode := a.source == protocol.ProtocolOpenAIResponses
 
 	opts := openaiforward.ConvertedAnthropicOutputOptions{
 		ProviderID:       providerID,
@@ -636,14 +636,18 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 				convBoundary.WriteConvertedError(a.source, originalModel, status, errType, code, message)
 				return
 			}
-			a.c.ConversionOutput(responsesMode, a.state).Error(status, errType, message)
+			if a.c != nil {
+				a.c.MessageError(status, errType, message)
+			}
 		},
 		WriteLocalTerminalError: func(status int, errType, code, message string) {
 			if hasConvBoundary {
 				convBoundary.WriteLocalTerminalError(a.source, originalModel, status, errType, code, message)
 				return
 			}
-			a.c.ConversionOutput(responsesMode, a.state).Error(status, errType, message)
+			if a.c != nil {
+				a.c.MessageError(status, errType, message)
+			}
 		},
 		WriteRawTerminalSSE: func(data []byte) bool {
 			if hasConvBoundary {

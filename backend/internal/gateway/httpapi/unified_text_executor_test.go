@@ -474,8 +474,8 @@ func (t *openCodeGeminiSequenceTransport) Do(req *http.Request, _ string, _ int6
 
 // TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry routes
 // Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Cursor
-// input-shaped Chat requests onto an OpenCode Gemini model with UseIRConversion
-// enabled. Upstream HTTP 400 signature rejections must trigger one compatibility
+// input-shaped Chat requests onto an OpenCode Gemini model.
+// Upstream HTTP 400 signature rejections must trigger one compatibility
 // retry under ExternalRetry while preserving Bearer auth and X-OpenCode-Session headers.
 func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testing.T) {
 	const model = "gemini-3-pro"
@@ -524,12 +524,10 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 				Options: googleforward.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
-					UseIRConversion:   true,
 				},
 			}
 			executor := &UnifiedTextExecutor{
-				Gemini:          &GeminiExecutor{Runtime: geminiRuntime},
-				UseIRConversion: true,
+				Gemini: &GeminiExecutor{Runtime: geminiRuntime},
 			}
 
 			makeTarget := func() *gatewayadapter.ExecutionProvider {

@@ -2,7 +2,6 @@ package qoder
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -73,8 +72,8 @@ type Target struct {
 	// recorded before Execute so IR conversion reports it as a local RequestError.
 	IngressError error
 	// Dialect resolves the protocol/convert Dialect for a validated request model
-	// and client wire protocol when UseIRConversion is enabled. Nil uses default
-	// ProtocolQoderChat dialect capabilities.
+	// and client wire protocol. Nil uses default ProtocolQoderChat dialect
+	// capabilities.
 	Dialect func(context.Context, string, protocol.ProtocolID) (convert.Dialect, error)
 	// CommittedSSE reports whether HTTP 200 text/event-stream headers were already
 	// committed before semantic output began, such as by a waiting keepalive beat.
@@ -104,9 +103,6 @@ type ExecuteOptions struct {
 	// release function that Execute invokes on exit; a nil Enter callback skips
 	// activity registration.
 	Enter func() (func(), error) // attempt activity registrar
-	// UseIRConversion selects protocol/convert request decoding and response
-	// streaming when true; production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // Executor converts client requests and coordinates upstream output with
@@ -120,9 +116,6 @@ type Executor struct {
 	// it before preparation and releases the returned activity registration when
 	// the attempt exits.
 	enter func() (func(), error) // attempt activity registrar
-	// useIRConversion retains the construction-time IR conversion wiring flag for
-	// request parsing and response streaming; false keeps legacy Qoder conversion.
-	useIRConversion bool
 }
 
 // TargetID returns the provider identifier carried by this attempt target.
@@ -140,10 +133,10 @@ func (t *Target) TargetID() int64 {
 // configuration paths to format the target safely.
 func (t *Target) String() string { return fmt.Sprintf("qoder target provider=%d", t.TargetID()) }
 
-// NewExecutor creates an executor with conversation storage, an execution
-// timeout, and the configured IR conversion flag. Nil storage allocates the
-// default store, nonpositive timeout selects QoderStreamTimeout, and the
-// optional Enter callback is retained for attempt activity registration.
+// NewExecutor creates an executor with conversation storage and an execution
+// timeout. Nil storage allocates the default store, nonpositive timeout selects
+// QoderStreamTimeout, and the optional Enter callback is retained for attempt
+// activity registration.
 func NewExecutor(options ExecuteOptions) *Executor {
 	if options.Conversations == nil {
 		options.Conversations = NewQoderConversationStore(QoderConversationTTL)
@@ -151,14 +144,7 @@ func NewExecutor(options ExecuteOptions) *Executor {
 	if options.Timeout <= 0 {
 		options.Timeout = QoderStreamTimeout
 	}
-	return &Executor{conversations: options.Conversations, timeout: options.Timeout, enter: options.Enter, useIRConversion: options.UseIRConversion}
-}
-
-// UseIRConversion reports whether this executor parses requests and writes
-// client responses through protocol/convert. A nil executor returns false so
-// unconfigured callers retain legacy Qoder conversion.
-func (e *Executor) UseIRConversion() bool {
-	return e != nil && e.useIRConversion
+	return &Executor{conversations: options.Conversations, timeout: options.Timeout, enter: options.Enter}
 }
 
 // PrepareConversation builds a payload and a conversation plan for one selected
@@ -202,7 +188,7 @@ func (e *Executor) Execute(ctx context.Context, input upstream.AttemptInput, sin
 		defer done()
 	}
 	start := time.Now()
-	observed := &executionOutput{sink: sink, skipCompatMeaning: e.useIRConversion}
+	observed := &executionOutput{sink: sink}
 	sink = observed
 	defer func() {
 		result.ClientDisconnect = result.ClientDisconnect || observed.disconnected
@@ -243,163 +229,5 @@ func (e *Executor) Execute(ctx context.Context, input upstream.AttemptInput, sin
 	}
 	executionCtx, cancel := context.WithTimeout(executionCtx, e.timeout)
 	defer cancel()
-	if e.useIRConversion {
-		return e.executeConverted(ctx, executionCtx, start, target, input, sink)
-	}
-	var request QoderPayloadRequest
-	var err error
-	switch input.Protocol {
-	case protocol.ProtocolOpenAIChatCompletions:
-		request, err = ParseQoderChatCompletionsPayload(input.Body)
-	case protocol.ProtocolOpenAIResponses:
-		request, err = ParseQoderResponsesPayload(input.Body)
-	case protocol.ProtocolAnthropicMessages:
-		request, err = ParseQoderAnthropicMessagesPayload(input.Body)
-	default:
-		return upstream.AttemptResult{}, errors.New("unsupported qoder client protocol")
-	}
-	if err != nil {
-		// Parser failures precede session acquisition and network dispatch. Preserve
-		// specific validation reasons and classify malformed client input the same way.
-		if !IsRequestError(err) {
-			err = &RequestError{Code: "invalid_request", Message: err.Error()}
-		}
-		return upstream.AttemptResult{}, err
-	}
-	responseModel := input.ResponseModel
-	if responseModel == "" {
-		responseModel = request.Model
-	}
-	if target.Attributes != nil {
-		attributes, resolveErr := target.Attributes(ctx, request.Model, input.Protocol)
-		if resolveErr != nil {
-			return upstream.AttemptResult{}, resolveErr
-		}
-		request.Capabilities = &attributes
-		if attributes.Target.Model != "" {
-			request.Model = attributes.Target.Model
-		}
-	}
-	payload, model, plan, err := e.PrepareConversation(target, input.Protocol, request)
-	if err != nil {
-		return upstream.AttemptResult{}, err
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return upstream.AttemptResult{}, fmt.Errorf("marshal qoder payload: %w", err)
-	}
-	// The original context controls credential waits and pre-dispatch checks.
-	// Recheck it before starting inference so detached stream collection cannot
-	// launch work for a request already cancelled during preparation.
-	if err := ctx.Err(); err != nil {
-		return upstream.AttemptResult{}, err
-	}
-	session, err := target.Session(ctx)
-	if err != nil {
-		return upstream.AttemptResult{}, fmt.Errorf("get qoder session: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return upstream.AttemptResult{}, err
-	}
-	client, err := target.Client()
-	if err != nil {
-		return upstream.AttemptResult{}, err
-	}
-	headers := map[string]string{"x-model-key": model, "x-model-source": "system"}
-	if err := ctx.Err(); err != nil {
-		return upstream.AttemptResult{}, err
-	}
-	var response *http.Response
-	if doerClient, ok := client.(streamClientWithDoer); ok && target.Doer != nil {
-		response, err = doerClient.StreamRequestContextWithDoer(executionCtx, session, "", body, headers, target.Doer)
-	} else {
-		response, err = client.StreamRequestContext(executionCtx, session, "", body, headers)
-	}
-	if err != nil {
-		return upstream.AttemptResult{}, err
-	}
-	// Transport acceptance can later fail during SSE decoding or protocol output.
-	// Publish a versioned accepted state now so those paths can roll back this
-	// attempt.
-	plan.CommitAccepted()
-	result = upstream.AttemptResult{Model: responseModel, UpstreamModel: model, Stream: input.Stream, UpstreamHeaders: response.Header.Clone()}
-	if input.Protocol == protocol.ProtocolOpenAIResponses {
-		result.RequestID = request.ResponseID
-	}
-	output := upstream.NewOutputContext(sink)
-	mapper := QoderDeclaredToolNameMapper(QoderAnySlice(payload["tools"]))
-	var nativeUsage upstream.TokenUsage
-	commitComplete := true
-	if input.Stream {
-		var stream *QoderStreamResult
-		switch input.Protocol {
-		case protocol.ProtocolOpenAIChatCompletions:
-			stream, err = WriteQoderOpenAIStreamResponse(executionCtx, output, responseModel, response, QoderOpenAIStreamUsageMapper(plan.RecordUsage), QoderOpenAIStreamToolNameMapper(mapper), QoderOpenAIStreamIncludeUsage(GjsonBool(input.Body, "stream_options.include_usage")))
-		case protocol.ProtocolOpenAIResponses:
-			stream, err = WriteQoderResponsesStreamResponse(executionCtx, output, responseModel, response, QoderResponsesStreamUsageMapper(plan.RecordUsage), QoderResponsesStreamToolNameMapper(mapper), QoderResponsesStreamResponseID(request.ResponseID))
-		case protocol.ProtocolAnthropicMessages:
-			stream, err = WriteQoderAnthropicStreamResponse(executionCtx, output, responseModel, response, QoderAnthropicStreamUsageMapper(plan.RecordUsage), QoderAnthropicStreamToolNameMapper(mapper))
-		}
-		if stream != nil {
-			nativeUsage = stream.Usage
-			result.Usage = plan.RecordUsage(nativeUsage)
-			result.HasUsage = stream.HasUsage
-			result.Served = stream.HasOutput
-			commitComplete = stream.HasOutput
-		}
-		if err != nil {
-			// Failed stream conversion makes this attempt unsuitable for continuation.
-			// Revert its accepted history while returning the already observed evidence
-			// to the completion owner.
-			plan.RollbackAccepted()
-			result.Duration = time.Since(start)
-			return result, err
-		}
-	} else {
-		events, readErr := ReadQoderSSEEventsContext(executionCtx, response)
-		if readErr != nil {
-			// SSE reading failed before a complete protocol response was built. Revert
-			// this accepted attempt before returning the read failure to the request owner.
-			plan.RollbackAccepted()
-			return upstream.AttemptResult{}, readErr
-		}
-		nativeUsage = QoderUsageFromEvents(events)
-		result.Usage = plan.RecordUsage(nativeUsage)
-		for _, event := range events {
-			result.HasUsage = result.HasUsage || event.HasUsage
-		}
-		var responseBody []byte
-		switch input.Protocol {
-		case protocol.ProtocolOpenAIChatCompletions:
-			responseBody, err = BuildQoderOpenAICompletion(responseModel, QoderEventsWithUsage(events, nativeUsage), mapper)
-		case protocol.ProtocolOpenAIResponses:
-			responseBody, err = BuildQoderResponsesResponseWithID(responseModel, request.ResponseID, QoderEventsWithUsage(events, result.Usage), mapper)
-		case protocol.ProtocolAnthropicMessages:
-			responseBody, err = BuildQoderAnthropicMessage(responseModel, QoderEventsWithUsage(events, nativeUsage), mapper)
-		}
-		if err != nil {
-			// Client response construction failed after upstream collection. Roll back
-			// this acceptance so a subsequent continuation cannot treat the failed
-			// conversion as completed history.
-			plan.RollbackAccepted()
-			return upstream.AttemptResult{}, err
-		}
-		result.Served = true
-		// Upstream generation and usage collection have completed before client
-		// output. Keep Served and Usage when the sink fails so completion can account
-		// for that work.
-		if writeErr := sink.Begin(upstream.OutputHead{Status: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json; charset=utf-8"}}}); writeErr != nil {
-			result.ClientDisconnect = true
-		} else if writeErr = sink.Emit(upstream.OutputEvent{Data: responseBody, Semantic: true, CommitForRetry: true, Terminal: true}); writeErr != nil {
-			result.ClientDisconnect = true
-		}
-	}
-	plan.LogUsage(target.Metadata, target.ProviderID, nativeUsage, result.Usage)
-	// Commit completed history after generation and output handling. The store
-	// records native usage with that history for later session diagnostics.
-	if commitComplete {
-		plan.Commit(nativeUsage)
-	}
-	result.Duration = time.Since(start)
-	return result, nil
+	return e.executeConverted(ctx, executionCtx, start, target, input, sink)
 }

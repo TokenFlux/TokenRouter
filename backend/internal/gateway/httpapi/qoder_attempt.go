@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -44,10 +43,10 @@ func ForwardQoderAttempt(ctx context.Context, c *gin.Context, runtime *gatewayad
 }
 
 // forwardQoderAttempt executes one Qoder target and binds gateway terminal SSE
-// error callbacks onto Target when runtime.UseIRConversion is enabled. Setting
-// deferRetryableCommitted leaves pre-semantic refreshable or switchable errors
-// unwritten on keepalive-committed SSE streams so UnifiedTextExecutor can run
-// same-target credential refresh and outer provider failover first.
+// error callbacks onto Target. Setting deferRetryableCommitted leaves
+// pre-semantic refreshable or switchable errors unwritten on keepalive-committed
+// SSE streams so UnifiedTextExecutor can run same-target credential refresh and
+// outer provider failover first.
 func forwardQoderAttempt(
 	ctx context.Context,
 	c *gin.Context,
@@ -58,33 +57,26 @@ func forwardQoderAttempt(
 	deferRetryableCommitted bool,
 	responseModels ...string,
 ) (*forward.MessagesResult, error) {
-	useIR := runtime.UseIRConversion()
 	responseModel := qoder.FirstNonEmptyQoder(responseModels...)
 	// Preserve an explicit response-model override when supplied; body identity is
 	// the fallback so converted output can still name the requested client model.
 	if responseModel == "" {
-		if useIR {
-			responseModel, _ = qoder.ExtractTopLevelModelJSON(body)
-		} else {
-			responseModel = strings.TrimSpace(qoder.GjsonString(body, "model"))
-		}
+		responseModel, _ = qoder.ExtractTopLevelModelJSON(body)
 	}
 	executor, input := runtime.PrepareQoderTarget(QoderRequestMetadata(c), value, body, wire, responseModel)
-	if useIR {
-		if target, ok := input.Target.(*qoder.Target); ok && target != nil {
-			target.CommittedSSE = func() bool {
-				return CommittedSSE(c)
+	if target, ok := input.Target.(*qoder.Target); ok && target != nil {
+		target.CommittedSSE = func() bool {
+			return CommittedSSE(c)
+		}
+		target.DeferRetryableCommittedError = deferRetryableCommitted
+		target.WriteLocalTerminalError = func(status int, errType, code, message string) {
+			writeQoderCommittedTerminalError(c, wire, status, errType, code, message, responseModel)
+		}
+		target.WriteRawTerminalSSE = func(data []byte) bool {
+			if c == nil {
+				return false
 			}
-			target.DeferRetryableCommittedError = deferRetryableCommitted
-			target.WriteLocalTerminalError = func(status int, errType, code, message string) {
-				writeQoderCommittedTerminalError(c, wire, status, errType, code, message, responseModel)
-			}
-			target.WriteRawTerminalSSE = func(data []byte) bool {
-				if c == nil {
-					return false
-				}
-				return emitLocalTerminalSSE(c, data)
-			}
+			return emitLocalTerminalSSE(c, data)
 		}
 	}
 	result, err := executor.Execute(ctx, input, NewResponseSink(c))
@@ -96,20 +88,17 @@ func forwardQoderAttempt(
 			return nil, err
 		}
 	}
-	if useIR {
-		return &forward.MessagesResult{
-			RequestID:             result.RequestID,
-			UpstreamHeaders:       result.UpstreamHeaders,
-			Model:                 result.Model,
-			UpstreamModel:         result.UpstreamModel,
-			UpstreamResponseModel: result.UpstreamResponseModel,
-			Usage:                 result.Usage,
-			Stream:                result.Stream,
-			Duration:              result.Duration,
-			ClientDisconnect:      result.ClientDisconnect,
-		}, err
-	}
-	return &forward.MessagesResult{RequestID: result.RequestID, Model: result.Model, UpstreamModel: result.UpstreamModel, Usage: result.Usage, Stream: result.Stream, Duration: result.Duration, ClientDisconnect: result.ClientDisconnect}, err
+	return &forward.MessagesResult{
+		RequestID:             result.RequestID,
+		UpstreamHeaders:       result.UpstreamHeaders,
+		Model:                 result.Model,
+		UpstreamModel:         result.UpstreamModel,
+		UpstreamResponseModel: result.UpstreamResponseModel,
+		Usage:                 result.Usage,
+		Stream:                result.Stream,
+		Duration:              result.Duration,
+		ClientDisconnect:      result.ClientDisconnect,
+	}, err
 }
 
 // writeQoderCommittedTerminalError emits an untimed terminal SSE error frame in

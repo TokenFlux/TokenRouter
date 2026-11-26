@@ -250,7 +250,7 @@ func TestGrokChatResponsesRuntimeEligibility(t *testing.T) {
 }
 
 // newGrokIRTestProvider constructs an active Grok OAuth or API Key provider
-// record for UseIRConversion unit tests. Setting explicitResponses restricts
+// record for Grok Chat-to-Responses unit tests. Setting explicitResponses restricts
 // upstream_protocols to openai_responses and binds a planned Responses route.
 func newGrokIRTestProvider(id int64, providerType string, explicitResponses bool) *gatewayprovider.ExecutionProvider {
 	creds := map[string]any{
@@ -327,9 +327,9 @@ func newGrokIRSSECompletedHTTPResponse(responseID, text, model string, cachedTok
 	}
 }
 
-// newGrokIRServiceFixture constructs a ResponsesExecutor fixture with
-// UseIRConversion enabled across Text, Output, and Grok executors. It returns
-// both the wired executor and the quota-recording provider repository.
+// newGrokIRServiceFixture constructs a ResponsesExecutor fixture wired with
+// Text, Output, and Grok executors. It returns both the wired executor and the
+// quota-recording provider repository.
 func newGrokIRServiceFixture(provider *gatewayprovider.ExecutionProvider, transport *auxiliaryHTTPRecorder) (*OpenAIResponsesExecutor, *grokQuotaProviderRepo) {
 	repo := &grokQuotaProviderRepo{
 		grokFixtureProviders: &grokFixtureProviders{
@@ -341,17 +341,14 @@ func newGrokIRServiceFixture(provider *gatewayprovider.ExecutionProvider, transp
 		transport:  transport,
 		providers:  repo,
 	})
-	svc.Text.UseIRConversion = true
-	svc.Output.Options.UseIRConversion = true
-	svc.Grok.UseIRConversion = true
 	return svc, repo
 }
 
 // TestGrokChatResponsesIR_OmitStoreAndIncludeAndCacheRoutes sends buffered OAuth
-// and streaming API Key Chat requests through svc.Text.Chat with UseIRConversion
-// enabled. It verifies omitted store and include fields, Trae instructions and
-// service_tier normalization, OAuth-only Free-tier companion tool injection, and
-// Grok quota snapshot and raw UpstreamResponseModel observations.
+// and streaming API Key Chat requests through svc.Text.Chat. It verifies omitted
+// store and include fields, Trae instructions and service_tier normalization,
+// OAuth-only Free-tier companion tool injection, and Grok quota snapshot and raw
+// UpstreamResponseModel observations.
 func TestGrokChatResponsesIR_OmitStoreAndIncludeAndCacheRoutes(t *testing.T) {
 	t.Run("oauth_buffered_and_streaming_cache_route", func(t *testing.T) {
 		body := []byte(`{"model":"grok-4.5","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"hi"}],"instructions":"Use JSON","service_tier":"fast","stream":false,"prompt_cache_key":"stable-session","tools":[],"functions":null,"tool_choice":"none"}`)
@@ -569,8 +566,8 @@ func TestGrokChatResponsesIR_CursorInputShapedAndXAICarrierRetry(t *testing.T) {
 }
 
 // TestGrokChatResponsesIR_ClientValidation400AndCommittedSSE submits malformed
-// JSON, unsupported "ultra" effort, and image-only models to GrokExecutor.ChatResponses
-// under UseIRConversion. It verifies that pre-stream rejections return HTTP 400
+// JSON, unsupported "ultra" effort, and image-only models to GrokExecutor.ChatResponses.
+// It verifies that pre-stream rejections return HTTP 400
 // with MODEL_CAPABILITY_UNSUPPORTED without contacting upstream or penalizing
 // health, and that CommittedSSE streams receive an untimed terminal SSE error.
 func TestGrokChatResponsesIR_ClientValidation400AndCommittedSSE(t *testing.T) {

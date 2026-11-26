@@ -12,28 +12,39 @@ import (
 
 	"github.com/google/uuid"
 
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // payload.go prepares Antigravity request envelopes, identity instructions,
-// schemas, and token-limit overrides.
+// and Gemini tool schemas.
 // Antigravity generation payloads carry a project and internal model route
 // outside the Gemini request object. The envelope carries the model supplied by
 // the caller alongside a new agent request ID and a fixed client identity.
 //
 // InjectIdentityPatchToGeminiRequestWithPrompt prepends custom or default
 // identity instructions through lossless jsontext member rewriting, whereas
-// legacy InjectIdentityPatchToGeminiRequest, CleanGeminiRequest, and
-// EnableMixedGeminiToolInvocations decode mutable JSON maps and reencode when
-// their conditions require changes. Existing camelCase declaration arrays take
-// precedence, and mixed Search/function declarations enable server-side
-// invocations. Token limits preserve max_completion_tokens presence precedence
-// even when its value prevents a positive override. Directly supplied schema
-// maps can be mutated by bridge cleaners; byte wrappers work on separately
-// decoded objects.
+// InjectIdentityPatchToGeminiRequest and CleanGeminiRequest decode mutable JSON
+// maps and reencode when their conditions require changes. Existing camelCase
+// declaration arrays take precedence. Directly supplied schema maps can be
+// mutated by bridge cleaners; byte wrappers work on separately decoded objects.
+
+const (
+	// MaxTokensBudgetPadding defines the additional output allowance above
+	// thinking budgets for callers enforcing the Claude max-token relationship.
+	MaxTokensBudgetPadding = 1000
+
+	// antigravityIdentity supplies the built-in platform instruction when
+	// identity patching is enabled and no user identity marker is present.
+	antigravityIdentity = `<identity>
+You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.
+You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.
+The USER will send you requests, which you must always prioritize addressing. Along with each USER request, we will attach additional metadata about their current state, such as what files they have open and where their cursor is.
+This information may or may not be relevant to the coding task, it is up for you to decide.
+</identity>
+<communication_style>
+- **Proactiveness**. As an agent, you are allowed to be proactive, but only in the course of completing the user's task. For example, if the user asks you to add a new component, you can edit the code, verify build and test statuses, and take any other obvious follow-up actions, such as performing additional research. However, avoid surprising the user. For example, if the user asks HOW to approach something, you should answer their question and instead of jumping into editing a file.</communication_style>`
+)
 
 var (
 	// AntigravityPassthroughErrorMessages lists lowercase fragments that permit upstream
@@ -62,6 +73,12 @@ type PromptTooLongError struct {
 // Error returns the prompt-length failure label and its upstream HTTP status.
 func (e *PromptTooLongError) Error() string {
 	return fmt.Sprintf("prompt too long: status=%d", e.StatusCode)
+}
+
+// GetDefaultIdentityPatch returns the built-in Antigravity identity
+// instruction for request preparation.
+func GetDefaultIdentityPatch() string {
+	return antigravityIdentity
 }
 
 // ApplyThinkingModelSuffix selects the Sonnet 4.5 thinking name when enabled
@@ -456,76 +473,6 @@ func CleanGeminiRequest(body []byte) ([]byte, error) {
 	}
 
 	return json.Marshal(payload)
-}
-
-// PreserveChatCompletionTokenLimit copies the selected positive Chat token
-// limit into claudeRequest. Nil request pointers leave the destination
-// unchanged, and an absent limit supplies no override.
-//
-// Selection uses max_completion_tokens presence before testing positivity. For
-// example, max_tokens=100 with max_completion_tokens=0 keeps the existing
-// Claude value rather than copying 100. A positive completion limit wins over
-// max_tokens; when the completion field is absent, a positive max_tokens value
-// becomes the converted limit.
-func PreserveChatCompletionTokenLimit(request *protocolopenai.ChatCompletionsRequest, claudeRequest *protocolanthropic.AnthropicRequest) {
-	if request == nil || claudeRequest == nil {
-		return
-	}
-	limit := request.MaxTokens
-	// Select by presence before positivity so an explicit completion limit can
-	// suppress the older max_tokens value, matching the Chat request precedence
-	// used by conversion.
-	if request.MaxCompletionTokens != nil {
-		limit = request.MaxCompletionTokens
-	}
-	if limit != nil && *limit > 0 {
-		claudeRequest.MaxTokens = *limit
-	}
-}
-
-// EnableMixedGeminiToolInvocations sets the server-side invocation flag when
-// decoded tools contain both camelCase search-key presence and a nonempty
-// function declaration array. Callers supply a nonnull JSON object, and
-// invalid JSON returns an error.
-//
-// The observations can come from different tool entries. Search-key presence
-// counts even when its value is null, while an empty declaration array does
-// not count. Requests missing either observation return their supplied bytes;
-// qualifying requests retain other object toolConfig fields and reencode the
-// request after replacing any nonobject toolConfig.
-func EnableMixedGeminiToolInvocations(body []byte) ([]byte, error) {
-	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
-		return nil, err
-	}
-
-	// Combine search presence and nonempty function declarations across tool
-	// entries because either observation alone leaves server-side invocation
-	// configuration untouched.
-	var hasGoogleSearch, hasFunctionDeclarations bool
-	if tools, ok := request["tools"].([]any); ok {
-		for _, rawTool := range tools {
-			tool, ok := rawTool.(map[string]any)
-			if !ok {
-				continue
-			}
-			_, hasSearch := tool["googleSearch"]
-			declarations, hasFunctions := tool["functionDeclarations"].([]any)
-			hasGoogleSearch = hasGoogleSearch || hasSearch
-			hasFunctionDeclarations = hasFunctionDeclarations || hasFunctions && len(declarations) > 0
-		}
-	}
-	if !hasGoogleSearch || !hasFunctionDeclarations {
-		return body, nil
-	}
-
-	toolConfig, _ := request["toolConfig"].(map[string]any)
-	if toolConfig == nil {
-		toolConfig = make(map[string]any)
-		request["toolConfig"] = toolConfig
-	}
-	toolConfig["includeServerSideToolInvocations"] = true
-	return json.Marshal(request)
 }
 
 // CleanJSONSchema delegates recursive schema adaptation and returns the

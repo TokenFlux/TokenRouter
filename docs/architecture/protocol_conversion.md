@@ -2,7 +2,7 @@
 
 本文记录 `protocol/ir`、`protocol/sse`、`protocol/codec/*` 与 `protocol/convert` 的转换架构、中间表示不变量、扩展约束、连续性信封和工具适配规则。分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md)。
 
-生产装配默认关闭 `UseIRConversion` 接线开关，线上流量仍由 `protocol/bridge` 承载（见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）、Antigravity 平台与 Qoder 平台，连同 Messages 与 Responses 原生重放链路、同协议 Responses 客户端工具轻量适配已在开关后完成接入，供协议实验室与客户端实验室验证。
+线上流量统一通过 `protocol/convert` 与 `protocol/codec/*` 执行跨协议转换、Messages 与 Responses 原生重放解封，以及同协议 Responses 客户端工具轻量适配（转发执行与流控边界见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)）。覆盖范围包括 OpenAI 兼容平台、Anthropic 平台（含 Vertex 与 Bedrock）、Gemini 平台（含 AI Studio、Code Assist OAuth、Vertex 与 OpenCode Gemini）、Antigravity 平台和 Qoder 平台。
 
 ## 章节导航
 
@@ -184,9 +184,9 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 
 同协议 Responses 发往仅支持普通函数的 Responses 上游时，走 `NeedsResponsesToolAdaptation`、`AdaptResponsesTools`、`RestoreResponsesTools` 和 `NewResponsesToolStream` 轻量入口。
 
-该入口复用 `lowerTools` 与 `raiseTools` 规则，只改写工具声明与调用输出条目，其余请求字段、缓存断点、`compaction` 条目、裸推理令牌和托管工具中间流事件原样透传。在 `UseIRConversion` 开启时，网关与 WebSocket 的四个同协议接入点统一切换到该入口：
+该入口复用 `lowerTools` 与 `raiseTools` 规则，只改写工具声明与调用输出条目，其余请求字段、缓存断点、`compaction` 条目、裸推理令牌和托管工具中间流事件原样透传。网关与 WebSocket 的四个同协议接入点共用该入口：
 
-| 同协议接入点（`UseIRConversion` 开启时） | 请求侧降级与状态登记 | 响应侧还原与协同规则 |
+| 同协议接入点 | 请求侧降级与状态登记 | 响应侧还原与协同规则 |
 | --- | --- | --- |
 | OpenAI API Key HTTP 透传 | 在兼容归一化之后、`PrepareNativeReplay` 解封之前按映射后模型方言调用 `AdaptResponsesTools`，在请求状态保存 `ToolMap` | 流式经 `NewResponsesToolStream` 管道包装，缓冲经 `RestoreResponsesTools` 还原并在展开命名空间后重跑 `CodexToolNameReverse` |
 | 兼容 Responses API Key 转发（如 DeepSeek） | 在请求前奏按映射后模型方言降级客户端工具并保存 `ToolMap`，随后剥离非 OpenAI 平台的顶层 `prompt_cache_options` | 流式与缓冲响应按当次请求 `ToolMap` 还原，与原生命名空间还原及 `CodexToolNameReverse` 依次组合 |
@@ -198,7 +198,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 <a id="gateway_integration"></a>
 ## 网关接线形态
 
-在 `UseIRConversion` 装配开关开启时，网关按上游协议族合并转换入口与响应读取函数，每个已接入上游族只保留原生路径和一条与客户端协议解耦的转换路径：
+网关按上游协议族合并转换入口与响应读取函数，每个上游协议族只保留原生路径和一条与客户端协议解耦的转换路径：
 
 | 上游协议族 | 请求转换入口与后处理 | 合并响应读取函数 |
 | --- | --- | --- |
@@ -210,7 +210,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 | Antigravity（`v1internal` GenerateContent） | `googleforward.Antigravity.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory`，编码后依次执行身份补丁、`CleanGeminiRequest` 与 `WrapV1InternalRequest` | `upstream/antigravity` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 | Qoder（COSY 网关） | `gateway/provider.QoderRuntime` 与 `upstream/qoder.Executor`（含带 `input` 的 Cursor Chat 请求与旧式 Responses `messages` 入口归一化），解码 `PayloadRequest` 后衔接 `cch=<cch>;` 指纹归一化、会话规划与工具能力门禁 | `upstream/qoder` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered`（先经 `QoderToolNameMapper` 还原上游工具别名再交 `raiseTools`，无令牌明文推理封装为 `trc1:plain` 信封） |
 
-开关开启后的网关流控与原生重放遵循七条跨模块约束：
+网关流控与原生重放遵循七条跨模块约束：
 
 1. 合并流式读取器在观测到首个 `Semantic == true` 输出帧或不可重试终态之前将非语义前导帧暂存于本地缓冲，使上游在首帧后紧跟可重试错误、空完成或静默拒答时仍可触发外层切号。
 2. 流式读取统一经 `NewDeferredOutputContext` 在首个实际输出帧写出时提交响应头。若保活心跳已提前提交 `200 text/event-stream`（`CommittedSSE` 为真），后续超时或上游失败改发无计时的客户端协议终态 SSE 错误帧。
@@ -220,7 +220,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 6. Antigravity 上游返回可恢复失败时，`claude-*` 模型经 `RecoverClaudeIR` 与 `Exchange.ReencodeUpstream` 依次尝试仅剥离思考、剥离思考加工具文本降级及非 `adaptive` 思考预算修正。`gemini-*` 模型沿用 `RecoverGemini` 执行 404 备用模型切换与基于 `jsontext` 的 `thoughtSignature` 占位替换。同模型恢复保持原 `Exchange` 还原工具身份并封装连续性信封，404 备用模型回退成功后切换为备用模型的 `Exchange`。
 7. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
-无开关包级辅助函数（含 Antigravity 连接探针 `BuildClaudeTestRequestIR` 与 Qoder 连接探针 `BuildQoderTestPayloadIR`、`ExecuteIR`、`QoderIR`）的生产调用点保持原实现不变，生产装配默认关闭 `UseIRConversion`。
+后台连通性探针（`antigravity.BuildClaudeTestRequest` 与 Qoder 测试执行）以及本地或预检计数辅助入口（`PrepareAnthropicInputTokens`、`PrepareNativeInputTokens`、`tokenestimate.Anthropic`、`NormalizeOpenAIResponsesLegacyIngress`）同样直接调用上述编解码与转换管线。
 
 <a id="adding_a_protocol"></a>
 ## 新增协议步骤

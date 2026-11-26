@@ -24,16 +24,99 @@ import (
 
 // raw_fallback_converted.go executes merged IR protocol conversion onto OpenAI-
 // compatible Chat Completions upstreams for Anthropic Messages and OpenAI
-// Responses clients behind UseIRConversion. Both client protocols share one
-// convert.Exchange request pipeline and the merged ReadRawChatConvertedStreaming
-// and ReadRawChatConvertedBuffered response readers without round-tripping
-// payloads through subset structs or consulting Redis ReasoningHistory caches.
+// Responses clients. Both client protocols share one convert.Exchange request
+// pipeline and the merged ReadRawChatConvertedStreaming and
+// ReadRawChatConvertedBuffered response readers without round-tripping payloads
+// through subset structs or consulting Redis ReasoningHistory caches.
 //
 // Plaintext reasoning continuity travels inside trc1:plain carrier envelopes
 // across turns, while post-encoding model-attribute adjustments run uniformly
 // across both client sources before group effort caps and fast-tier policy.
 // Outgoing JSON member edits use ordered jsontext slices so unmodeled Extra
 // fields and 64-bit integer literals survive intact.
+
+// ConvertedRawChatPorts supplies client-protocol-parameterized dialect
+// resolution, model preparation, transport execution, and merged response
+// reading callbacks for RunConvertedRawChat.
+type ConvertedRawChatPorts interface {
+	// Profile returns the selected provider's platform, credential, and protocol
+	// capability snapshot for this Chat attempt.
+	Profile() MessagesProfile
+	// SourceError marks response commitment and writes a local error in source's
+	// client protocol envelope. Already committed SSE streams receive an untimed
+	// terminal SSE error event instead of raw JSON.
+	SourceError(source protocol.ProtocolID, status int, kind, message string)
+	// BillingModel selects the charge model from requested and group-mapped names.
+	// Non-empty group mappings or caller fallbacks override the client model when
+	// no explicit provider billing override applies.
+	BillingModel(model, fallback string) string
+	// UpstreamModel normalizes the charge model for the selected upstream provider.
+	UpstreamModel(model string) string
+	// ResolveChatDialect resolves target Chat Completions model rules from body
+	// and builds the convert.Dialect for the selected provider attempt. Successful
+	// resolution publishes capabilities onto the attempt provider before returning.
+	ResolveChatDialect(model string, body []byte) (convert.Dialect, error)
+	// ConversionRuntime returns the wall-clock and random ID source for convert.Exchange.
+	ConversionRuntime() convert.Runtime
+	// MessagesEffortValue reconciles explicit Anthropic max client effort against
+	// resolved catalog attributes on the selected provider, retaining "max" when
+	// supported or unknown and downgrading converted "max" to "xhigh" when
+	// explicitly unsupported. Other client effort values return convertedEffort
+	// unchanged without inspecting catalog capabilities.
+	MessagesEffortValue(clientEffort, model, convertedEffort string) string
+	// PrepareModel applies selected-provider Chat model attributes to outgoing
+	// request bytes before group effort or fast-tier policies run. Capability or
+	// parameter errors return before target resolution or upstream HTTP exchange proceeds.
+	PrepareModel(ctx context.Context, body []byte) ([]byte, error)
+	// ApplyEffort applies admitted group reasoning-effort caps to converted
+	// Messages-source Chat request bytes. Over-limit errors mark local policy
+	// denial, write an Anthropic 403 rejection, and stop upstream forwarding.
+	ApplyEffort(ctx context.Context, body []byte) ([]byte, bool, error)
+	// ApplySourceFast applies provider fast-tier policy to outgoing Chat bytes and
+	// formats any BlockedError in source's client protocol envelope. Callers stop
+	// request preparation whenever a non-nil policy error is returned.
+	ApplySourceFast(ctx context.Context, source protocol.ProtocolID, model string, body []byte) ([]byte, error)
+	// Debug writes structured diagnostic fields through the execution logger.
+	Debug(msg string, fields ...zap.Field)
+	// ObserveModel records the mapped upstream model on request diagnostics.
+	ObserveModel(model string)
+	// Target resolves the Chat-compatible credential and validated endpoint URL
+	// for the selected provider attempt. Credential or URL validation errors stop
+	// request preparation before any upstream network exchange begins.
+	Target(ctx context.Context) (string, string, error)
+	// Endpoint records the actual upstream request path on request observations.
+	Endpoint(endpoint string)
+	// SendCC exchanges a prepared Chat request body using the provider transport
+	// and TLS routing state. Callers close successful response bodies after
+	// response reading or final HTTP error presentation completes.
+	SendCC(ctx context.Context, targetURL string, body []byte, stream bool, apiKey string) (*http.Response, error)
+	// ReadUpstreamError captures bounded upstream error bytes, closes the consumed
+	// network body, and installs a replayable reader on resp. Returned message
+	// strings sanitize query parameters before failure classification runs.
+	ReadUpstreamError(resp *http.Response) ([]byte, string)
+	// FailoverHTTP evaluates provider health policy on HTTP >= 400 upstream
+	// responses. Non-nil errors return recovery guidance to the outer provider
+	// loop, while nil keeps resp for terminal client error formatting.
+	FailoverHTTP(ctx context.Context, resp *http.Response, body []byte, msg, model string) error
+	// SourceErrorResponse formats terminal HTTP >= 400 upstream rejections in
+	// source's client error envelope using the replayable body on resp. Callers
+	// retain ownership of closing resp.Body after handling finishes.
+	SourceErrorResponse(ctx context.Context, source protocol.ProtocolID, resp *http.Response, requestBody []byte, model string) (*Result, error)
+	// UpdateGrokUsage records parsed Grok OAuth quota-header snapshots on HTTP 2xx
+	// Chat responses and clears recoverable OAuth rate-limit state when quota
+	// headers are absent. Nil executors, providers, or Grok health services return
+	// safely without mutating account state.
+	UpdateGrokUsage(ctx context.Context, model string, headers http.Header, status int)
+	// Sink returns the synchronous downstream OutputSink for response writing.
+	Sink() upstream.OutputSink
+	// ConvertedRawOptions builds client-protocol-aware reader, observation, and
+	// terminal error callbacks for ReadRawChatConvertedStreaming and
+	// ReadRawChatConvertedBuffered on the live HTTP response. Callers keep request
+	// state and resp alive until reading finishes and close resp.Body afterward.
+	ConvertedRawOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, serviceTier *string, requestBodyLen int) openai.ConvertedRawChatOptions
+	// CyberPolicy reports whether upstream cyber-policy rejection was recorded on this attempt.
+	CyberPolicy() bool
+}
 
 // convertedChatBodyPatch specifies lossless top-level JSON edits applied to
 // Chat Completions request bytes produced by convert.Exchange.UpstreamRequest.
@@ -312,4 +395,18 @@ func patchConvertedChatBody(body []byte, patch convertedChatBodyPatch) ([]byte, 
 	}
 
 	return encodeConvertedObjectMembers(members)
+}
+
+// MessagesViaRawChat converts an Anthropic Messages request into a Chat
+// Completions exchange via RunConvertedRawChat and writes Messages output.
+// Callers keep ctx and request bindings alive until reading finishes.
+func MessagesViaRawChat(ctx context.Context, body []byte, defaultMappedModel string, p ConvertedRawChatPorts) (*Result, error) {
+	return RunConvertedRawChat(ctx, protocol.ProtocolAnthropicMessages, body, defaultMappedModel, p)
+}
+
+// ResponsesViaRawChat converts an OpenAI Responses request into a Chat
+// Completions exchange via RunConvertedRawChat and writes Responses output.
+// Callers keep ctx and request bindings alive until reading finishes.
+func ResponsesViaRawChat(ctx context.Context, body []byte, p ConvertedRawChatPorts) (*Result, error) {
+	return RunConvertedRawChat(ctx, protocol.ProtocolOpenAIResponses, body, "", p)
 }

@@ -31,13 +31,12 @@ import (
 
 // gemini_converted.go executes protocol-agnostic IR conversion from Anthropic
 // Messages, OpenAI Responses, and OpenAI Chat Completions (including Cursor
-// input-shaped Chat requests) onto Gemini GenerateContent upstreams behind
-// UseIRConversion. A single convert.Exchange translates the inbound client
-// request directly to Gemini wire JSON without chaining intermediate Anthropic
-// or Responses subset structs, binding session.GeminiToolCalls.CallMemory per
-// (APIKeyID, ProviderID, mappedModel) scope while preserving AI Studio REST
-// normalization, Code Assist OAuth wrapping, Vertex routing, and OpenCode
-// bearer/session header adaptation.
+// input-shaped Chat requests) onto Gemini GenerateContent upstreams. A single
+// convert.Exchange translates the inbound client request directly to Gemini
+// wire JSON without chaining intermediate Anthropic or Responses subset structs,
+// binding session.GeminiToolCalls.CallMemory per (APIKeyID, ProviderID,
+// mappedModel) scope while preserving AI Studio REST normalization, Code Assist
+// OAuth wrapping, Vertex routing, and OpenCode bearer/session header adaptation.
 //
 // Upstream HTTP 400 signature rejections rebuild a compatibility Exchange with
 // Dialect.ReplayScheme cleared and CallMemory omitted while retaining
@@ -47,6 +46,29 @@ import (
 // ReadConvertedBuffered functions, evaluating provider error policy at most
 // once across HTTP and stream failures while keeping logical client models,
 // mapped wire models, and raw UpstreamResponseModel observations distinct.
+
+// ForwardAsResponses converts one OpenAI Responses body into a selected Gemini
+// attempt via ForwardConverted and returns Messages completion metadata.
+func (s *Gemini) ForwardAsResponses(
+	ctx context.Context,
+	output Output,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	_ *requeststate.ParsedRequest,
+) (*forward.MessagesResult, error) {
+	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIResponses, body)
+}
+
+// ForwardAsChatCompletions converts one OpenAI Chat Completions body into a
+// selected Gemini attempt via ForwardConverted and returns Messages completion metadata.
+func (s *Gemini) ForwardAsChatCompletions(
+	ctx context.Context,
+	output Output,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+) (*forward.MessagesResult, error) {
+	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIChatCompletions, body)
+}
 
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected-provider Gemini attempt via
@@ -83,7 +105,7 @@ func (s *Gemini) ForwardConverted(
 	startTime := time.Now()
 
 	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngressIR(body)
+		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			s.writeConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
@@ -284,7 +306,7 @@ func (s *Gemini) ForwardConverted(
 		Model:          mappedModel,
 		Mode:           gemini.ConvertedResponse,
 		Exchange:       exchOpts,
-		Response:       s.geminiResponseAdapter(c, toolScope).Options,
+		Response:       s.geminiResponseAdapter(c).Options,
 		Converted:      convReaderOpts,
 		StartedAt:      startTime,
 		UpstreamStream: useUpstreamStream,
@@ -363,18 +385,13 @@ func (s *Gemini) ForwardConverted(
 // exhaustion, whereas Google accounts render source's client error format.
 func (s *Gemini) geminiConvertedExchangeOptions(
 	c *attempt,
-	ctx context.Context,
+	_ context.Context,
 	targetProvider *gatewayprovider.ExecutionProvider,
 	model string,
 	source protocol.ProtocolID,
 	originalModel string,
 ) gemini.ExchangeOptions {
-	compatProto := geminiCompatProtocolForSource(source)
-	mode := geminiExchangeOpenAI
-	if source == protocol.ProtocolAnthropicMessages {
-		mode = geminiExchangeMessages
-	}
-	options := s.geminiExchangeOptions(c, ctx, targetProvider, model, mode, compatProto)
+	options := s.geminiExchangeOptions(c, targetProvider, model)
 	options.BuildError = func(err error) error {
 		status := http.StatusBadGateway
 		kind := "upstream_error"

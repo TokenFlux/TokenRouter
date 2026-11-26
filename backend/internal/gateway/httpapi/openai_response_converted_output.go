@@ -15,6 +15,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -284,4 +285,29 @@ func firstNonBlankModel(primary, fallback string) string {
 		return strings.TrimSpace(primary)
 	}
 	return strings.TrimSpace(fallback)
+}
+
+// RecordMessagesStreamError stores sanitized Messages stream failure evidence
+// in request Ops. Nil context skips observation; a selected provider supplies
+// its platform and identity, while missing provider metadata uses the OpenAI
+// platform default.
+func (p *OpenAIResponseOutput) RecordMessagesStreamError(c *gin.Context, provider *gatewayprovider.ExecutionProvider, upstreamRequestID, kind, message string) {
+	if c == nil {
+		return
+	}
+	message = logredact.SanitizeUpstreamQueries(message)
+	SetOpsUpstreamError(c, http.StatusBadGateway, message, "")
+	event := ops.OpsUpstreamErrorEvent{
+		Platform:           capability.PlatformOpenAI,
+		UpstreamStatusCode: http.StatusBadGateway,
+		UpstreamRequestID:  strings.TrimSpace(upstreamRequestID),
+		Kind:               kind,
+		Message:            message,
+	}
+	if provider != nil {
+		event.Platform = provider.Record.Platform
+		event.ProviderID = provider.Record.ID
+		event.ProviderName = provider.Record.Name
+	}
+	AppendOpsUpstreamError(c, event)
 }

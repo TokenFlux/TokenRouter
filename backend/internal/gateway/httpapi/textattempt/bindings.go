@@ -40,9 +40,6 @@ type ForwardPorts struct {
 	ForwardGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// native Gemini action execution
 	ForwardGeminiNative func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*forwardcore.MessagesResult, error)
-	// UseGeminiIRConversion reports whether forced-Gemini Messages conversion
-	// uses protocol/convert; nil leaves legacy schedule reporting active.
-	UseGeminiIRConversion func() bool
 	// native Messages attempt execution
 	ForwardMessages func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, *requeststate.ParsedRequest) (*forwardcore.MessagesResult, error)
 	// digest-based Gemini affinity persistence
@@ -145,8 +142,6 @@ type messageExecutionDependencies struct {
 	forwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, bool) (*forwardcore.MessagesResult, error)
 	// Gemini Messages conversion execution
 	forwardGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
-	// Gemini IR conversion switch reader
-	geminiIRConversion func() bool
 	// Antigravity native Gemini execution
 	forwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, bool, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
 	// mapped Claude failure presentation
@@ -202,7 +197,6 @@ func New(b Bindings) *Runtime {
 		forwardAntigravityGemini:          b.Forward.ForwardAntigravityGemini,
 		forwardGemini:                     b.Forward.ForwardGemini,
 		forwardGeminiNative:               b.Forward.ForwardGeminiNative,
-		geminiIRConversion:                b.Forward.UseGeminiIRConversion,
 		forwardMessages:                   b.Forward.ForwardMessages,
 		saveGeminiSession:                 b.Forward.SaveGeminiSession,
 		writeMappedClaudeError:            b.Forward.WriteMappedClaudeError,
@@ -253,11 +247,3 @@ func New(b Bindings) *Runtime {
 
 // binding returns the shared dependencies retained by this request attempt.
 func (b *messageAttemptBridge) binding() *messageExecutionDependencies { return b.fixed }
-
-// useGeminiIRConversion reports whether forced-Gemini Messages attempts execute
-// through protocol/convert and codec/generatecontent. Nil dependencies or unset
-// callbacks return false so production schedule reporting stays unchanged when
-// UseIRConversion is disabled.
-func (d *messageExecutionDependencies) useGeminiIRConversion() bool {
-	return d != nil && d.geminiIRConversion != nil && d.geminiIRConversion()
-}

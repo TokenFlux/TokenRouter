@@ -135,7 +135,7 @@ Bedrock 先执行提供商模型映射，再解析区域。已登记的 Claude �
 <a id="anthropic_native_execution"></a>
 ## 平台执行边界
 
-- 协议与转换归属：Anthropic 报文、Beta 常量与 thinking/tool 字节修复归 `protocol/anthropic`；Responses/Chat 转换归 `protocol/bridge`；客户端 UA 解析归 `gateway/clientmeta`。
+- 协议与转换归属：Anthropic 报文、Beta 常量与 thinking/tool 字节修复归 `protocol/anthropic`；跨协议转换与原生信封解封归 `protocol/convert` 与 `protocol/codec/*`；客户端 UA 解析归 `gateway/clientmeta`。
 - 平台与凭据归属：`provider.anthropic.claude_cli_version` 覆盖（进程初始化解析一次）、默认 Header、指纹常量、Beta 白名单与 Messages/CountTokens 构造归 `upstream/anthropic`。Bedrock 签名、区域与 AWS EventStream 隔离在 `upstream/bedrock`（两者互不引用）；Claude 令牌读写、版本比较、刷新资格与合并归 `provider`。
 - 直通与标准恢复分离：API Key 直通路径与标准路径的恢复策略独立，API Key 直通不做 400 请求体降级，也不触发上游接受回调。
 - 指纹存储兼容：Redis 的 `fingerprint:` 与 `masked_session:` 键格式、TTL、UA 升级与遮罩规则保持向后兼容。

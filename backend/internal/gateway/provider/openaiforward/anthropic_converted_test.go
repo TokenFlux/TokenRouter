@@ -15,21 +15,17 @@ import (
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	anthropicupstream "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// fakeConvertedAnthropicPorts implements both NativeAnthropicPorts and
-// ConvertedAnthropicPorts to verify carrier dispatch, phase order, and HTTP 400
+// fakeConvertedAnthropicPorts implements ConvertedAnthropicPorts to verify
+// ForwardNativeResponses, ForwardNativeChat, phase ordering, and HTTP 400
 // signature-stripping retries in unit tests.
 type fakeConvertedAnthropicPorts struct {
-	irEnabled     bool                       // whether IRConvertedAnthropicPorts returns true
 	profile       MessagesProfile            // provider profile snapshot
 	upstreamModel string                     // mapped upstream model returned by UpstreamModel
 	dialect       convert.Dialect            // target dialect returned by ResolveAnthropicDialect
@@ -42,14 +38,6 @@ type fakeConvertedAnthropicPorts struct {
 	errSource     protocol.ProtocolID        // client source passed to SourceError
 	errStatus     int                        // HTTP status passed to SourceError
 	sink          anthropicConvertedTestSink // recorded output sink bytes and status
-}
-
-// IRConvertedAnthropicPorts returns f and true when f.irEnabled is active.
-func (f *fakeConvertedAnthropicPorts) IRConvertedAnthropicPorts() (ConvertedAnthropicPorts, bool) {
-	if !f.irEnabled {
-		return nil, false
-	}
-	return f, true
 }
 
 // Profile returns the configured MessagesProfile snapshot stored on f.
@@ -81,9 +69,6 @@ func (*fakeConvertedAnthropicPorts) ConversionRuntime() convert.Runtime {
 	return convert.DefaultRuntime()
 }
 
-// Error records legacy NativeAnthropicPorts HTTP error status codes on f.
-func (f *fakeConvertedAnthropicPorts) Error(status int, _, _ string) { f.errStatus = status }
-
 // SourceError records the client source protocol and HTTP status code on f.
 func (f *fakeConvertedAnthropicPorts) SourceError(source protocol.ProtocolID, status int, _, _ string) {
 	f.errSource = source
@@ -93,18 +78,10 @@ func (f *fakeConvertedAnthropicPorts) SourceError(source protocol.ProtocolID, st
 // Debug ignores structured log entries during unit tests.
 func (*fakeConvertedAnthropicPorts) Debug(string, ...zap.Field) {}
 
-// Log ignores formatted log entries during unit tests.
-func (*fakeConvertedAnthropicPorts) Log(string, ...any) {}
-
 // Mimic records OAuth preparation and adds a 5m ephemeral cache breakpoint on tools.
 func (f *fakeConvertedAnthropicPorts) Mimic(_ context.Context, body []byte, _ json.RawMessage, _ string) []byte {
 	f.phases = append(f.phases, "mimic")
 	return anthropicupstream.ApplyToolsLastCacheBreakpoint(body)
-}
-
-// StripEmpty delegates empty text block removal on legacy paths.
-func (*fakeConvertedAnthropicPorts) StripEmpty(body []byte) []byte {
-	return protocolanthropic.StripEmptyTextBlocks(body)
 }
 
 // FilterSearch records search-history filtering without altering clean bytes.
@@ -148,12 +125,6 @@ func (*fakeConvertedAnthropicPorts) PrepareTransport() {}
 // StreamContext returns ctx with a no-op cancel callback.
 func (*fakeConvertedAnthropicPorts) StreamContext(ctx context.Context, _ bool) (context.Context, context.CancelFunc) {
 	return ctx, func() {}
-}
-
-// BuildNative builds an HTTP request carrying body for legacy NativeAnthropicPorts.
-func (f *fakeConvertedAnthropicPorts) BuildNative(ctx context.Context, body []byte, _, url string) (*http.Request, error) {
-	req, _, err := f.BuildConvertedNative(ctx, body, "", url)
-	return req, err
 }
 
 // BuildConvertedNative constructs a POST request over body and returns body as wire bytes.
@@ -214,11 +185,6 @@ func (*fakeConvertedAnthropicPorts) FailoverHTTP(context.Context, *http.Response
 	return nil
 }
 
-// ErrorResponse returns nil and an error on legacy NativeMessages paths.
-func (*fakeConvertedAnthropicPorts) ErrorResponse(r *http.Response, _ string) (*Result, error) {
-	return nil, io.EOF
-}
-
 // MapStatus delegates upstream HTTP status mapping to forwardcore.MapStatus.
 func (*fakeConvertedAnthropicPorts) MapStatus(status int) int {
 	return forwardcore.MapStatus(status)
@@ -242,40 +208,15 @@ func (*fakeConvertedAnthropicPorts) ThinkingFallback(effort *string, _ []byte, _
 // Sink returns the in-memory test OutputSink on f.
 func (f *fakeConvertedAnthropicPorts) Sink() upstream.OutputSink { return &f.sink }
 
-// DirectOptions returns empty NativeAnthropicOptions for unused legacy methods.
-func (*fakeConvertedAnthropicPorts) DirectOptions() NativeAnthropicOptions {
-	return NativeAnthropicOptions{}
-}
-
-// AdaptResponsesTools delegates legacy client tool adaptation to forwardcore.
-func (*fakeConvertedAnthropicPorts) AdaptResponsesTools(body []byte) ([]byte, bridge.ResponsesClientToolMapping, error) {
-	return forwardcore.AdaptResponsesClientToolsForAnthropic(body)
-}
-
-// ResponsesToAnthropic delegates legacy Responses request conversion to bridge.ResponsesToAnthropicRequest.
-func (*fakeConvertedAnthropicPorts) ResponsesToAnthropic(r *protocolopenai.ResponsesRequest) (*protocolanthropic.AnthropicRequest, error) {
-	return bridge.ResponsesToAnthropicRequest(r)
-}
-
-// ChatToResponses delegates legacy Chat request conversion to bridge.ChatCompletionsToResponses.
-func (*fakeConvertedAnthropicPorts) ChatToResponses(r *protocolopenai.ChatCompletionsRequest) (*protocolopenai.ResponsesRequest, error) {
-	return bridge.ChatCompletionsToResponses(r, forwardcore.ConversionOptionsForModel(r.Model))
-}
-
-// OutputOptions returns empty legacy AnthropicOutputOptions for unused legacy paths.
-func (*fakeConvertedAnthropicPorts) OutputOptions() AnthropicOutputOptions {
-	return AnthropicOutputOptions{}
-}
-
 // ConvertedOutputOptions returns minimal ConvertedAnthropicOutputOptions configured for unit tests.
 func (*fakeConvertedAnthropicPorts) ConvertedOutputOptions(*http.Response, protocol.ProtocolID, string, string, string, int) ConvertedAnthropicOutputOptions {
 	return ConvertedAnthropicOutputOptions{DefaultErrorType: "server_error"}
 }
 
 // TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch
-// exercises Carrier upgrades from ForwardNativeResponses and ForwardNativeChat
-// alongside strict Mimic -> CacheLimit -> PrepareModel -> CacheTTL ordering. It
-// also confirms cross-Claude-model signature 400 lossless stripping retries and
+// exercises ForwardNativeResponses and ForwardNativeChat alongside strict
+// Mimic -> CacheLimit -> PrepareModel -> CacheTTL ordering. It also confirms
+// cross-Claude-model signature 400 lossless stripping retries and
 // DropTemperature dialect rules on compatible passback endpoints.
 func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *testing.T) {
 	t.Run("oauth_mimic_cache_limit_prepare_model_1h_ttl_and_signature_400_retry", func(t *testing.T) {
@@ -295,7 +236,6 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		}
 
 		ports := &fakeConvertedAnthropicPorts{
-			irEnabled:     true,
 			profile:       MessagesProfile{Profile: Profile{Platform: "opencode", OAuth: true}, ID: 91},
 			upstreamModel: "claude-opus-4-6",
 			dialect: convert.Dialect{
@@ -335,7 +275,6 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 	t.Run("chat_carrier_dispatch_and_passback_signature_strip", func(t *testing.T) {
 		chatBody := []byte(`{"model":"gpt-4o","stream":false,"temperature":0.7,"messages":[{"role":"user","content":"hello"}]}`)
 		ports := &fakeConvertedAnthropicPorts{
-			irEnabled:     true,
 			profile:       MessagesProfile{Profile: Profile{Platform: "deepseek"}, ID: 92},
 			upstreamModel: "deepseek-reasoner",
 			dialect: convert.Dialect{

@@ -1325,9 +1325,9 @@
       "section": "[off_table]",
       "route_spec": "messages_count_tokens\tanthropic_messages\topenai:oauth,apikey\topenai_responses\topenai_input_tokens_projection\tanthropic_count_tokens_response",
       "t3_tests": [
-        "internal/gateway/provider:TestPrepareAnthropicInputTokensIR_FiveFieldProjectionAndCarrierUnpacking",
-        "internal/gateway/provider:TestPrepareNativeInputTokensIRAndEstimateLocally",
-        "internal/gateway/provider:TestPrepareInputTokensIR_CorpusAndWireDifferential"
+        "internal/gateway/provider:TestPrepareAnthropicInputTokens_FiveFieldProjectionAndCarrierUnpacking",
+        "internal/gateway/provider:TestPrepareNativeInputTokensAndEstimateLocally",
+        "internal/gateway/provider:TestPrepareInputTokens_CorpusAndWireValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"
@@ -1341,7 +1341,7 @@
       "route_spec": "local_input_token_estimation\tanthropic_messages\topenai:oauth;grok:oauth,apikey;kimi:apikey;zhipu:apikey;deepseek:apikey;opencode:apikey\topenai_responses\ttokenestimate_responses_projection\tlocal_tiktoken_count",
       "t3_tests": [
         "internal/gateway/tokenestimate:TestCountingPayloadAndResponsesBytes_LosslessProjectionAndExactParity",
-        "internal/gateway/tokenestimate:TestAnthropicIRAndResponsesBytes_CorpusDifferential"
+        "internal/gateway/tokenestimate:TestAnthropicAndResponsesBytes_CorpusValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"
@@ -1354,8 +1354,8 @@
       "section": "[off_table]",
       "route_spec": "responses_legacy_messages_ingress\topenai_responses\topenai:oauth;anthropic:oauth,setup-token,apikey,bedrock,service_account\topenai_responses\tlegacy_chat_messages_to_responses_input\tnone",
       "t3_tests": [
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preservation",
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential"
+        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
+        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"
@@ -1368,8 +1368,8 @@
       "section": "[off_table]",
       "route_spec": "responses_legacy_messages_ingress\topenai_responses_websocket\topenai:oauth\topenai_responses\tlegacy_chat_messages_to_responses_input\tnone",
       "t3_tests": [
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngressIR_LosslessHybridAndUint64Preservation",
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngressIR_CorpusDifferential"
+        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
+        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"

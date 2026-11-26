@@ -278,9 +278,9 @@ func (*passthroughReplayTestPort) ClosedError() error { return io.ErrClosedPipe 
 
 // TestPassthroughSession_PrepareNativeReplay exercises dedicated WebSocket
 // PassthroughSession.Run across Turn 1 response.create, inter-turn session.update,
-// and Turn 2 response.create frames. Disabled sessions leave trc1 envelopes
-// untouched, literal user "trc1:" and session.update frames stay byte-identical,
-// same-account sessions unpack encrypted_content, and cross-account sessions strip it.
+// and Turn 2 response.create frames. Literal user "trc1:" and session.update
+// frames stay byte-identical, same-account sessions unpack encrypted_content,
+// and cross-account sessions strip it.
 func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	carrierAcct42, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeOpenAI,
@@ -300,7 +300,7 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	turn2Carrier := []byte(`{"type":"response.create","model":"gpt-5.4","input":[{"type":"message","role":"user","content":"turn2"},{"type":"reasoning","id":"rs_2","summary":[],"encrypted_content":"` + carrierAcct42 + `"},{"type":"reasoning","id":"rs_foreign","summary":[],"encrypted_content":"` + foreignCarrier + `"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`)
 	turn1Literal := []byte("{\n  \"type\": \"response.create\",\n  \"model\": \"gpt-5.4\",\n  \"nonce\": 9007199254740993,\n  \"input\": [{\"type\": \"message\", \"role\": \"user\", \"content\": \"literal trc1:plain:demo\"}]\n}")
 
-	runSession := func(providerID int64, useIR bool, first []byte, rest ...[]byte) (*passthroughReplayTestPort, error) {
+	runSession := func(providerID int64, first []byte, rest ...[]byte) (*passthroughReplayTestPort, error) {
 		up := &passthroughReplayUpstreamConn{}
 		port := &passthroughReplayTestPort{
 			dialect:  convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: providerID},
@@ -313,7 +313,6 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 				WriteTimeout:         time.Second,
 				IdleTimeout:          time.Minute,
 				InterTurnIdleTimeout: time.Minute,
-				UseIRConversion:      useIR,
 			},
 		}
 		client := &passthroughReplayClientSocket{frames: rest}
@@ -321,23 +320,14 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 		return port, runErr
 	}
 
-	// 1. UseIRConversion=false keeps trc1: envelopes untouched on Turn 1 and Turn 2.
-	portOff, err := runSession(42, false, turn1Carrier, sessionUpdate, turn2Carrier)
-	require.NoError(t, err)
-	require.Len(t, portOff.upstream.writes, 1)
-	require.Equal(t, carrierAcct42, gjson.GetBytes(portOff.upstream.writes[0], "input.1.encrypted_content").String())
-	require.Len(t, portOff.relayReadPayloads, 2)
-	require.Equal(t, sessionUpdate, portOff.relayReadPayloads[0])
-	require.Equal(t, carrierAcct42, gjson.GetBytes(portOff.relayReadPayloads[1], "input.1.encrypted_content").String())
-
-	// 2. Literal "trc1:" in user text and session.update remains byte-for-byte identical.
-	portLit, err := runSession(42, true, turn1Literal, sessionUpdate)
+	// 1. Literal "trc1:" in user text and session.update remains byte-for-byte identical.
+	portLit, err := runSession(42, turn1Literal, sessionUpdate)
 	require.NoError(t, err)
 	require.Equal(t, turn1Literal, portLit.upstream.writes[0])
 	require.Equal(t, sessionUpdate, portLit.relayReadPayloads[0])
 
-	// 3. Same account (ID=42) unpacks trc1:openai on Turn 1 and Turn 2 while PrepareDial still sees pre-replay Turn 1 bytes.
-	portSame, err := runSession(42, true, turn1Carrier, sessionUpdate, turn2Carrier)
+	// 2. Same account (ID=42) unpacks trc1:openai on Turn 1 and Turn 2 while PrepareDial still sees pre-replay Turn 1 bytes.
+	portSame, err := runSession(42, turn1Carrier, sessionUpdate, turn2Carrier)
 	require.NoError(t, err)
 	require.Equal(t, carrierAcct42, gjson.GetBytes(portSame.prepareDialBodies[0], "input.1.encrypted_content").String())
 	require.Equal(t, "gAAAA_ws_passthrough_42", gjson.GetBytes(portSame.upstream.writes[0], "input.1.encrypted_content").String())
@@ -346,8 +336,8 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	require.Equal(t, "gAAAA_ws_passthrough_42", gjson.GetBytes(portSame.relayReadPayloads[1], "input.1.encrypted_content").String())
 	require.Equal(t, "message", gjson.GetBytes(portSame.relayReadPayloads[1], "input.2.type").String())
 
-	// 4. Cross account (ID=99) strips mismatched encrypted_content while preserving Turn 1 summary and dropping empty Turn 2 items.
-	portCross, err := runSession(99, true, turn1Carrier, sessionUpdate, turn2Carrier)
+	// 3. Cross account (ID=99) strips mismatched encrypted_content while preserving Turn 1 summary and dropping empty Turn 2 items.
+	portCross, err := runSession(99, turn1Carrier, sessionUpdate, turn2Carrier)
 	require.NoError(t, err)
 	require.Equal(t, "turn1 summary", gjson.GetBytes(portCross.upstream.writes[0], "input.1.summary.0.text").String())
 	require.False(t, gjson.GetBytes(portCross.upstream.writes[0], "input.1.encrypted_content").Exists())

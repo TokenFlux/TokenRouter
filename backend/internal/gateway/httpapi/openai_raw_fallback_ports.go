@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -13,63 +12,37 @@ import (
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // openai_raw_fallback_ports.go binds converted Messages and Responses requests
-// to Chat-only upstream execution across legacy and IR-enabled attempt adapters.
+// to Chat-only upstream execution.
 // Messages and Responses inputs can target a Chat-only upstream with their own
 // client error envelopes, fast-tier rejections, and terminal SSE framing while
 // keeping credentials, TLS profiles, and model attribution local to one attempt.
 //
-// Legacy openAIRawFallbackAdapter delegates subset-struct conversions and Redis
-// reasoning-history lookups, whereas openAIConvertedRawChatAdapter resolves
-// target Chat model rules directly from raw request bytes, constructs pure
-// convert.Dialect values, and binds ConvertedRawOptions for merged IR readers.
+// openAIRawFallbackAdapter supplies shared Chat-only transport and model
+// preparation services (also embedded by openAIRawChatAdapter), while
+// openAIConvertedRawChatAdapter resolves target Chat model rules directly from
+// raw request bytes, constructs pure convert.Dialect values, and binds
+// ConvertedRawOptions for merged IR readers.
 
-// openAIRawFallbackAdapter binds Chat-only exchanges to Messages or Responses
-// client output.
+// openAIRawFallbackAdapter binds Chat-only exchanges to shared provider,
+// credential, and error services.
 type openAIRawFallbackAdapter struct {
 	// openAIMessagesExecutionAdapter retains the selected provider and request
 	// services shared with the fallback runner until synchronous output finishes.
 	*openAIMessagesExecutionAdapter
 	// kind selects Messages rejection for NativeMessages; other fallback kinds
-	// use the Responses error writer selected by errorWriter.
+	// use Responses or Chat error formatting.
 	kind openaiexecution.NativeAnthropicKind
 }
 
-// openAIConvertedRawChatAdapter implements ConvertedRawChatPorts,
-// ConvertedRawChatCarrier, and RawFallbackPorts for one IR-enabled Chat
+// openAIConvertedRawChatAdapter implements ConvertedRawChatPorts for one Chat
 // fallback execution attempt.
 type openAIConvertedRawChatAdapter struct {
 	*openAIRawFallbackAdapter // shared Chat fallback transport and error services
-	// enabled activates IRConvertedRawChatPorts when true and keeps legacy
-	// RawFallbackPorts execution active when false.
-	enabled bool
-}
-
-// Profile describes the current provider for the raw fallback runner.
-func (p *openAIRawFallbackAdapter) Profile() openaiexecution.MessagesProfile {
-	return openaiexecution.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID}
-}
-
-// errorWriter selects Anthropic rejection for NativeMessages and Responses
-// JSON for other fallback kinds. Callers use the selected writer while the
-// same live Gin context owns the client response for this attempt.
-func (p *openAIRawFallbackAdapter) errorWriter() func(*gin.Context, int, string, string) {
-	if p.kind == openaiexecution.NativeMessages {
-		return WriteForwardAnthropicError
-	}
-	return WriteForwardResponsesFallbackError
-}
-
-// Error writes a rejection in this raw fallback's client protocol.
-func (p *openAIRawFallbackAdapter) Error(status int, kind, message string) {
-	p.errorWriter()(p.c, status, kind, message)
 }
 
 // PrepareModel applies selected-provider model attributes for Chat Completions
@@ -90,20 +63,6 @@ func (p *openAIRawFallbackAdapter) FastFallback(ctx context.Context, m string, b
 		WriteFastPolicyBlockedResponse(p.c, blocked)
 	}
 	return updated, err
-}
-
-// RecacheInput refreshes reasoning text under recognized item IDs before
-// conversion. Absent storage, invalid input arrays and cache write failures
-// leave forwarding available; the history service handles its own write
-// budget and logging.
-func (p *openAIRawFallbackAdapter) RecacheInput(b json.RawMessage) {
-	p.s.Output.Reasoning.FromInput(b)
-}
-
-// ReasoningContent looks up cached reasoning text by the supplied item
-// identifier.
-func (p *openAIRawFallbackAdapter) ReasoningContent(id string) string {
-	return p.s.Output.Reasoning.Lookup(id)
 }
 
 // ObserveModel records the chosen upstream model in the request's Ops context.
@@ -147,30 +106,8 @@ func (p *openAIRawFallbackAdapter) ResponsesError(ctx context.Context, r *http.R
 	return openaiexecution.FromForwardResult(v), e
 }
 
-// RawOptions binds Chat reading to the current fallback client error writer.
-// It passes no provider to RawOptions, so provider-specific raw transforms and
-// missing-Grok-usage checks use that nil-provider input while common request
-// observations remain bound.
-func (p *openAIRawFallbackAdapter) RawOptions(r *http.Response, billing, model string, tier *string) openai.RawResponseOptions {
-	return p.s.Output.RawOptions(p.c, r, nil, billing, model, tier, p.errorWriter())
-}
-
-// AnthropicToChat resolves model capabilities and delegates Messages
-// conversion to Chat. Successful resolution installs provider capabilities
-// before serializing the request; a later serialization or conversion failure
-// can therefore leave that request-local provider update visible.
-func (p *openAIRawFallbackAdapter) AnthropicToChat(r *protocolanthropic.AnthropicRequest) (*protocolopenai.ChatCompletionsRequest, error) {
-	result, err := p.modelResolution(r.Model, r, "openai_chat_completions")
-	if err != nil {
-		return nil, err
-	}
-	return protocolbridge.AnthropicToChatCompletionsRequest(r, gatewayprovider.ModelConversionOptions(result))
-}
-
 // newConvertedRawChatAdapter constructs an attempt-scoped adapter that routes
-// MessagesViaRawChat and ResponsesViaRawChat into RunConvertedRawChat when
-// s.UseIRConversion is true. Nil executors produce a disabled adapter that
-// leaves legacy execution paths active.
+// MessagesViaRawChat and ResponsesViaRawChat into RunConvertedRawChat.
 func (s *OpenAITextExecutor) newConvertedRawChatAdapter(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -187,18 +124,7 @@ func (s *OpenAITextExecutor) newConvertedRawChatAdapter(
 			},
 			kind: kind,
 		},
-		enabled: s != nil && s.UseIRConversion,
 	}
-}
-
-// IRConvertedRawChatPorts returns p and true when UseIRConversion is enabled on
-// the owning executor. Nil or disabled adapters return nil and false so legacy
-// fallback paths continue unchanged.
-func (p *openAIConvertedRawChatAdapter) IRConvertedRawChatPorts() (openaiexecution.ConvertedRawChatPorts, bool) {
-	if p == nil || !p.enabled {
-		return nil, false
-	}
-	return p, true
 }
 
 // Profile describes the selected provider, Grok OAuth mode, and shadow flag for

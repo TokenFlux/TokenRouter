@@ -79,10 +79,10 @@ func TestConvertedOptions_PreCommittedSSEEmitsUntimedProtocolTerminalError(t *te
 }
 
 // TestForwardAsChatCompletions_StreamCyberPolicyNoFailover_IRConversion runs
-// a large streaming Chat request through UseIRConversion when the upstream
-// Responses stream fails with cyber_policy before semantic output. The gateway
-// commits HTTP 200 SSE without failover, records Ops cyber moderation metadata,
-// and emits both the cyber_policy error frame and data: [DONE].
+// a large streaming Chat request when the upstream Responses stream fails with
+// cyber_policy before semantic output. The gateway commits HTTP 200 SSE without
+// failover, records Ops cyber moderation metadata, and emits both the
+// cyber_policy error frame and data: [DONE].
 func TestForwardAsChatCompletions_StreamCyberPolicyNoFailover_IRConversion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
@@ -105,8 +105,6 @@ func TestForwardAsChatCompletions_StreamCyberPolicyNoFailover_IRConversion(t *te
 	}}
 
 	svc := newResponsesFixture(responsesFixtureInputs{transport: upstreamTransport})
-	svc.Text.UseIRConversion = true
-	svc.Output.Options.UseIRConversion = true
 
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{

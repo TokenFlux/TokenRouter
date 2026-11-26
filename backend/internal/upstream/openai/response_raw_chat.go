@@ -19,7 +19,6 @@ import (
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -29,11 +28,11 @@ import (
 )
 
 // response_raw_chat.go forwards raw Chat Completions responses and converts
-// Chat output into client protocols through legacy bridge states or merged IR
-// exchanges. Raw Chat streams observe usage, service tier, refusal evidence,
-// and terminal signals before delivery repairs change the client line. Large
-// requests can hold lines before headers, while downstream write failures
-// suppress delivery and keep scanning active so trailing usage chunks settle.
+// Chat output into client protocols through merged IR exchanges. Raw Chat
+// streams observe usage, service tier, refusal evidence, and terminal signals
+// before delivery repairs change the client line. Large requests can hold lines
+// before headers, while downstream write failures suppress delivery and keep
+// scanning active so trailing usage chunks settle.
 //
 // Merged IR readers (ReadRawChatConvertedStreaming and ReadRawChatConvertedBuffered)
 // translate Chat SSE and JSON replies for any client protocol through
@@ -49,29 +48,23 @@ const (
 	openAIRawChatConvertedTruncatedMessage = "Upstream Chat Completions stream ended before any terminal chunk"
 )
 
-// RawResponseOptions binds raw Chat delivery and protocol conversion to
-// attempt-specific observation and policy.
+// RawResponseOptions binds raw Chat delivery to attempt-specific observation
+// and policy.
 type RawResponseOptions struct {
-	Runtime bridge.Runtime // conversion clock and random source
 	// ProviderID identifies the selected provider in raw-stream truncation
 	// diagnostics; a nil gateway provider leaves it zero without disabling bound
 	// output callbacks.
 	ProviderID int64
-	// Scanner supplies raw Chat line reading under caller limits; Chat conversion
-	// readers instead obtain scanner policy through their CC callback.
+	// Scanner supplies raw Chat line reading under caller limits.
 	Scanner func(io.Reader) *bufio.Scanner
-	// CC supplies native Chat response options for the four protocol-conversion
-	// readers; those options bind observation and read/error handling to this
-	// attempt.
-	CC func() CCResponseOptions
 	// ReadBody consumes the raw buffered response under caller size/error policy;
 	// response-body closure remains with the executor after this callback returns.
 	ReadBody func(io.Reader) ([]byte, error)
 	// BodyLimitError identifies an already presented size rejection via errors.Is;
 	// other raw buffered read failures invoke the generic WriteError callback.
 	BodyLimitError error
-	// Headers copies approved upstream headers before raw forwarding or converted
-	// JSON/SSE delivery; content type is then selected by the particular reader.
+	// Headers copies approved upstream headers before raw forwarding; content
+	// type is then selected by the particular reader.
 	Headers func(http.Header, http.Header)
 	// WriteError presents raw buffered read failures except the configured size
 	// sentinel; its void result does not report downstream delivery success.
@@ -93,17 +86,12 @@ type RawResponseOptions struct {
 	// receives the top-level model and accumulated usage observed from the upstream
 	// bytes.
 	MissingUsage func(string, wire.ForwardUsage) error
-	// ServiceTier supplies request-local observed tier for raw/buffered results;
-	// converted stream results instead normalize the tier captured by ScanCCStream.
+	// ServiceTier supplies request-local observed tier for raw/buffered results.
 	ServiceTier func() string
 	// ResolvedServiceTier supplies an optional request tier pointer for result
 	// adaptation; callers keep pointed-to text stable while downstream accounting
 	// consumes it.
 	ResolvedServiceTier func() *string
-	// NormalizeServiceTier converts ScanCCStream tier observations for converted
-	// stream results, including read-error results returned before bridge
-	// finalization.
-	NormalizeServiceTier func(string) string
 	// TruncatedFailover supplies recovery classification when a non-aborted raw
 	// Chat stream lacks terminal evidence before client output has begun.
 	TruncatedFailover func(error) error
@@ -114,14 +102,6 @@ type RawResponseOptions struct {
 	// candidates before output, under the detector's large-request eligibility
 	// rule.
 	SilentRefusal func() error
-	// CacheOutput receives converted Responses output before JSON serialization;
-	// its shared slice and nested values remain stable until client delivery uses
-	// them.
-	CacheOutput func([]wire.ResponsesOutput)
-	// CacheEvents observes converted Responses events before attempted delivery,
-	// including after disconnection; shared event data remains stable while the
-	// writer still consumes it.
-	CacheEvents func([]wire.ResponsesStreamEvent)
 }
 
 // ConvertedRawChatOptions binds gateway failure policies, header filters,
@@ -451,308 +431,6 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 		ResolvedTier:    options.ResolvedServiceTier(),
 		Stream:          false,
 		Duration:        time.Since(startTime),
-	}, nil
-}
-
-// ReadCCAsResponsesBuffered converts Chat JSON to Responses JSON using the
-// supplied tool declaration maps, then caches converted output before writing
-// it. CC supplies the native Chat read policy, and the executor retains
-// response-body ownership.
-//
-// Custom, function, search, and namespace declarations tell the bridge how
-// returned calls match client tool representations. CacheOutput receives the
-// same output representation later serialized for delivery, so callback
-// consumers keep shared data stable. HTTP 200 output uses approved upstream
-// headers; the returned compatibility result retains usage and request
-// annotations but leaves ResponseID unpopulated.
-func ReadCCAsResponsesBuffered(c *upstream.OutputContext, resp *http.Response, options RawResponseOptions, originalModel, upstreamModel string, reasoningEffort *string, startTime time.Time, customTools, functionTools map[string]bool, toolSearch bool, namespaceTools map[string]bridge.NamespacedToolName) (*CompatResponseResult, error) {
-	requestID := resp.Header.Get("x-request-id")
-	ccResp, usage, err := ReadCCJSONResponse(resp, options.CC())
-	if err != nil {
-		return nil, err
-	}
-	responsesResp := bridge.ChatCompletionsResponseToResponses(options.Runtime, ccResp, originalModel, customTools, functionTools, toolSearch, namespaceTools)
-	// Register reasoning output before serialization and sink delivery, so
-	// cache observation uses the same converted client representation even if delivery fails.
-	options.CacheOutput(responsesResp.Output)
-
-	options.Headers(c.Writer.Header(), resp.Header)
-	c.JSON(http.StatusOK, responsesResp)
-
-	return &CompatResponseResult{
-		RequestID:       requestID,
-		UpstreamHeaders: resp.Header,
-		Usage:           usage,
-		Model:           originalModel,
-		UpstreamModel:   upstreamModel,
-		ServiceTier:     options.ServiceTier(),
-		ReasoningEffort: reasoningEffort,
-		ResolvedTier:    options.ResolvedServiceTier(),
-		Stream:          false,
-		Duration:        time.Since(startTime),
-	}, nil
-}
-
-// ReadCCAsResponsesStreaming converts Chat chunks to Responses events while
-// collecting native usage and timing. CC supplies read policy; the executor
-// owns body closure. Tool declaration maps and namespace metadata remain stable
-// while one bridge state uses them.
-//
-// Converted events are cached before writing, and conversion/cache observation
-// continues after sink failure. Read errors or invalid accumulated tool
-// arguments return observed usage and skip final events. On clean scanning,
-// final events are cached/delivered and DONE is attempted; absent upstream DONE
-// is logged after finalization rather than rejected. The result leaves
-// ClientDisconnect and ResponseID unpopulated despite local delivery state.
-func ReadCCAsResponsesStreaming(c *upstream.OutputContext, resp *http.Response, options RawResponseOptions, originalModel, upstreamModel string, reasoningEffort *string, startTime time.Time, customTools, functionTools map[string]bool, toolSearch bool, namespaceTools map[string]bridge.NamespacedToolName) (*CompatResponseResult, error) {
-	requestID := resp.Header.Get("x-request-id")
-	writeStreamHeaders := NewCompatStreamHeaderWriter(c, resp.Header, options.Headers)
-
-	state := bridge.NewChatCompletionsToResponsesStreamState(options.Runtime, originalModel)
-	state.CustomTools = customTools
-	state.FunctionTools = functionTools
-	state.ToolSearchDeclared = toolSearch
-	state.NamespaceTools = namespaceTools
-	clientDisconnected := false
-
-	writeEvents := func(events []wire.ResponsesStreamEvent) {
-		if clientDisconnected || len(events) == 0 {
-			return
-		}
-		writeStreamHeaders()
-		for _, event := range events {
-			// Skip unsupported event encoding after conversion/cache observation;
-			// later events can still be delivered and native usage parsing continues upstream.
-			sse, err := bridge.ResponsesEventToSSE(event)
-			if err != nil {
-				logger.L().Warn("openai responses chat fallback: failed to marshal stream event",
-					zap.Error(err),
-					zap.String("request_id", requestID),
-				)
-				continue
-			}
-			if _, err := fmt.Fprint(c.Writer, sse); err != nil {
-				clientDisconnected = true
-				logger.L().Debug("openai responses chat fallback: client disconnected, continuing to drain upstream for billing",
-					zap.Error(err),
-					zap.String("request_id", requestID),
-				)
-				return
-			}
-		}
-		c.Writer.Flush()
-	}
-
-	scan := ScanCCStream(resp, options.CC(), "openai responses chat fallback", requestID, startTime, func(chunk *wire.ChatCompletionsChunk) {
-		events := bridge.ChatCompletionsChunkToResponsesEvents(options.Runtime, chunk, state)
-		// Cache conversion before the writer checks disconnection, retaining
-		// reasoning observations from later chunks after the client sink has stopped
-		// accepting events.
-		options.CacheEvents(events)
-		writeEvents(events)
-	})
-
-	if scan.Err != nil {
-		return &CompatResponseResult{
-			RequestID:       requestID,
-			UpstreamHeaders: resp.Header,
-			Usage:           scan.Usage,
-			Model:           originalModel,
-			UpstreamModel:   upstreamModel,
-			ServiceTier:     options.NormalizeServiceTier(scan.ServiceTier),
-			ReasoningEffort: reasoningEffort,
-			ResolvedTier:    options.ResolvedServiceTier(),
-			Stream:          true,
-			Duration:        time.Since(startTime),
-		}, fmt.Errorf("stream usage incomplete: %w", scan.Err)
-	}
-	// Validate assembled arguments before final Responses events, preventing
-	// malformed accumulated tool JSON from receiving a synthesized successful terminal.
-	if err := state.ValidateToolCallArguments(); err != nil {
-		return &CompatResponseResult{
-			RequestID:       requestID,
-			UpstreamHeaders: resp.Header,
-			Usage:           scan.Usage,
-			Model:           originalModel,
-			UpstreamModel:   upstreamModel,
-			ServiceTier:     options.NormalizeServiceTier(scan.ServiceTier),
-			ReasoningEffort: reasoningEffort,
-			ResolvedTier:    options.ResolvedServiceTier(),
-			Stream:          true,
-			Duration:        time.Since(startTime),
-		}, fmt.Errorf("invalid tool call arguments from upstream: %w", err)
-	}
-
-	finalEvents := bridge.FinalizeChatCompletionsResponsesStream(options.Runtime, state)
-	options.CacheEvents(finalEvents)
-	writeEvents(finalEvents)
-	if !clientDisconnected {
-		writeStreamHeaders()
-		if _, err := fmt.Fprint(c.Writer, "data: [DONE]\n\n"); err != nil {
-			clientDisconnected = true
-		}
-		if !clientDisconnected {
-			c.Writer.Flush()
-		}
-	}
-	if !scan.SawDone {
-		LogCCStreamMissingDoneSentinel("openai responses chat fallback", requestID)
-	}
-
-	return &CompatResponseResult{
-		RequestID:       requestID,
-		UpstreamHeaders: resp.Header,
-		Usage:           scan.Usage,
-		Model:           originalModel,
-		UpstreamModel:   upstreamModel,
-		ServiceTier:     options.NormalizeServiceTier(scan.ServiceTier),
-		ReasoningEffort: reasoningEffort,
-		ResolvedTier:    options.ResolvedServiceTier(),
-		Stream:          true,
-		Duration:        time.Since(startTime),
-	}, nil
-}
-
-// ReadCCAsMessagesBuffered reads Chat JSON and converts it to Messages JSON
-// with the supplied client model and runtime. CC supplies native read/error
-// policy, and the executor retains body ownership.
-//
-// Usage is taken from the Chat reader before conversion. Request reasoning/tier
-// pointers and the response header map are retained for inbound adaptation,
-// while approved headers are copied before HTTP 200 JSON delivery. The bridge
-// owns tool/content conversion, and this wrapper's result leaves the Responses
-// turn-ID field unpopulated.
-func ReadCCAsMessagesBuffered(c *upstream.OutputContext, resp *http.Response, options RawResponseOptions, originalModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (*CompatResponseResult, error) {
-	requestID := resp.Header.Get("x-request-id")
-	ccResp, usage, err := ReadCCJSONResponse(resp, options.CC())
-	if err != nil {
-		return nil, err
-	}
-	anthropicResp := bridge.ChatCompletionsResponseToAnthropic(options.Runtime, ccResp, originalModel)
-
-	options.Headers(c.Writer.Header(), resp.Header)
-	c.JSON(http.StatusOK, anthropicResp)
-
-	return &CompatResponseResult{
-		RequestID:       requestID,
-		UpstreamHeaders: resp.Header,
-		Usage:           usage,
-		Model:           originalModel,
-		UpstreamModel:   upstreamModel,
-		ServiceTier:     options.ServiceTier(),
-		ReasoningEffort: reasoningEffort,
-		ResolvedTier:    options.ResolvedServiceTier(),
-		Stream:          false,
-		Duration:        time.Since(startTime),
-	}, nil
-}
-
-// ReadCCAsMessagesStreaming converts Chat chunks to Messages events while
-// retaining native usage. CC supplies scanner and observation policy, and
-// the executor owns response-body closure.
-// Conversion continues after client disconnect even though later delivery is
-// suppressed.
-//
-// Tool argument deltas can yield no content events while the bridge accumulates
-// them; HTTP middleware keeps the downstream connection active while waiting. Scanner
-// failure returns observed usage and skips synthetic message closure. Clean
-// scanning finalizes content blocks and message terminal events even when
-// upstream DONE was missing, which is logged afterward. ClientDisconnect
-// records local delivery failure in this reader's result.
-func ReadCCAsMessagesStreaming(c *upstream.OutputContext, resp *http.Response, options RawResponseOptions, originalModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (*CompatResponseResult, error) {
-	requestID := resp.Header.Get("x-request-id")
-	writeStreamHeaders := NewCompatStreamHeaderWriter(c, resp.Header, options.Headers)
-
-	anthropicState := bridge.NewChatCompletionsToAnthropicStreamState(options.Runtime, originalModel)
-	clientDisconnected := false
-
-	// Continue bridge accumulation after sink failure, so ScanCCStream can
-	// retain native usage while final protocol state sees all decoded upstream chunks.
-	emitChunk := func(chunk *wire.ChatCompletionsChunk) {
-		// Convert each decoded chunk before testing delivery state, letting the
-		// bridge retain complete argument/content accumulation despite later
-		// downstream write suppression.
-		anthropicEvents := bridge.ChatCompletionsChunkToAnthropicEvents(options.Runtime, chunk, anthropicState)
-		if clientDisconnected {
-			return
-		}
-		for _, aEvt := range anthropicEvents {
-			// Encoding failure drops this converted event while retaining bridge
-			// state and native accounting for subsequent chunks or final message events.
-			sse, err := bridge.ResponsesAnthropicEventToSSE(aEvt)
-			if err != nil {
-				continue
-			}
-			writeStreamHeaders()
-			if _, err := fmt.Fprint(c.Writer, sse); err != nil {
-				clientDisconnected = true
-				break
-			}
-		}
-		if !clientDisconnected && len(anthropicEvents) > 0 {
-			c.Writer.Flush()
-		}
-	}
-
-	scan := ScanCCStream(resp, options.CC(), "openai messages chat fallback", requestID, startTime, emitChunk)
-	usage := scan.Usage
-
-	if scan.Err != nil {
-		// A read error prevents final message closure, which would otherwise
-		// imply successful completion despite missing upstream bytes; return observed
-		// usage with the error.
-		return &CompatResponseResult{
-			RequestID:       requestID,
-			UpstreamHeaders: resp.Header,
-			Usage:           usage,
-			Model:           originalModel,
-			UpstreamModel:   upstreamModel,
-			ServiceTier:     options.NormalizeServiceTier(scan.ServiceTier),
-			ReasoningEffort: reasoningEffort,
-			ResolvedTier:    options.ResolvedServiceTier(),
-			Stream:          true,
-			Duration:        time.Since(startTime),
-
-			ClientDisconnect: clientDisconnected,
-		}, fmt.Errorf("stream usage incomplete: %w", scan.Err)
-	}
-
-	// Clean scanning permits bridge closure of remaining blocks and message
-	// totals; upstream DONE presence is logged separately and does not gate this finalization.
-	finalEvents := bridge.FinalizeChatCompletionsAnthropicStream(options.Runtime, anthropicState)
-	if !clientDisconnected {
-		for _, aEvt := range finalEvents {
-			// Encoding failure drops this converted event while retaining bridge
-			// state and native accounting for subsequent chunks or final message events.
-			sse, err := bridge.ResponsesAnthropicEventToSSE(aEvt)
-			if err != nil {
-				continue
-			}
-			writeStreamHeaders()
-			if _, err := fmt.Fprint(c.Writer, sse); err != nil {
-				clientDisconnected = true
-				break
-			}
-		}
-		c.Writer.Flush()
-	}
-	if !scan.SawDone {
-		LogCCStreamMissingDoneSentinel("openai messages chat fallback", requestID)
-	}
-
-	return &CompatResponseResult{
-		RequestID:       requestID,
-		UpstreamHeaders: resp.Header,
-		Usage:           usage,
-		Model:           originalModel,
-		UpstreamModel:   upstreamModel,
-		ServiceTier:     options.NormalizeServiceTier(scan.ServiceTier),
-		ReasoningEffort: reasoningEffort,
-		ResolvedTier:    options.ResolvedServiceTier(),
-		Stream:          true,
-		Duration:        time.Since(startTime),
-
-		ClientDisconnect: clientDisconnected,
 	}, nil
 }
 

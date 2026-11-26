@@ -10,12 +10,41 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// responses_converted_ports.go defines the client-protocol-parameterized ports
-// consumed by RunConvertedResponses when UseIRConversion is enabled.
+// responses_converted_ports.go defines provider capability snapshots, template
+// inputs, and client-protocol-parameterized ports consumed by RunConvertedResponses.
 // Merging Messages-to-Responses and Chat-to-Responses execution behind a single
 // conversion runner keeps dialect resolution, lossless prompt-cache seeding,
 // Codex OAuth adaptation, Grok cache routing, and merged response reading on
 // one interface without coupling to legacy subset request structs.
+
+type (
+	// TemplateData supplies current instructions and model identities to forced template rendering.
+	TemplateData struct {
+		// ExistingInstructions is the current instruction text; OriginalModel is the
+		// client model; NormalizedModel is the pre-mapping Messages model;
+		// BillingModel is the charge model; UpstreamModel is the vendor model.
+		ExistingInstructions, OriginalModel, NormalizedModel, BillingModel, UpstreamModel string
+	}
+	// MessagesProfile identifies provider credentials, shadow mode, and continuation capability for conversion.
+	MessagesProfile struct {
+		Profile       // platform and credential capabilities
+		ID      int64 // selected provider identifier
+		// GrokOAuth identifies Grok OAuth credentials; Shadow identifies a shadow
+		// provider; ContinuationSupported records saved Responses continuation support.
+		GrokOAuth, Shadow, ContinuationSupported bool
+	}
+	// ChatProfile combines selected provider capabilities with resolved Chat dispatch observations.
+	ChatProfile struct {
+		MessagesProfile // selected provider capability snapshot
+		// resolved upstream protocol identifier
+		Protocol protocol.ProtocolID
+		// Adaptive selects request-shape dispatch; NativeResponsesSupported permits
+		// Responses-shaped input without Chat conversion. ProtocolSlotDefaults keeps
+		// endpoint selection with configured slots instead of the generic Chat default.
+		// OpenAIAPIKey identifies the OpenAI credential path used for cache isolation.
+		Adaptive, NativeResponsesSupported, ProtocolSlotDefaults, OpenAIAPIKey bool
+	}
+)
 
 // ConvertedResponsesPorts supplies provider preparation, IR dialect resolution,
 // transport execution, and merged response-reading callbacks for one attempt.
@@ -220,13 +249,4 @@ type ConvertedResponsesPorts interface {
 	BindDigestKey(id int64, chain, key, matched string)
 	// UpdateCodexUsage records Codex OAuth rate-limit headers after successful completion.
 	UpdateCodexUsage(ctx context.Context, h http.Header)
-}
-
-// ConvertedResponsesCarrier allows MessagesPorts or ChatPorts implementations
-// to opt into RunConvertedResponses when UseIRConversion is enabled while
-// keeping legacy port interfaces and callers unchanged.
-type ConvertedResponsesCarrier interface {
-	// IRConvertedPorts returns the active ConvertedResponsesPorts and true when
-	// IR conversion is enabled on the adapter, or nil and false to run legacy code.
-	IRConvertedPorts() (ConvertedResponsesPorts, bool)
 }

@@ -44,10 +44,6 @@ type GrokExecutor struct {
 	// Enter registers the platform attempt with application shutdown tracking.
 	// A successful entry supplies cleanup that the invoked executor releases.
 	Enter func() (func(), error)
-	// UseIRConversion enables protocol/convert for Grok Chat-to-Responses
-	// conversion, native carrier replay, and client tool adaptation when true;
-	// production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // TLSProfile resolves this provider's TLS selection with optional router

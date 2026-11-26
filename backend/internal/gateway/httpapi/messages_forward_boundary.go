@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
@@ -14,12 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // messages_forward_boundary.go supplies HTTP output, headers, and diagnostics
@@ -115,45 +111,6 @@ func (b *MessageForwardBoundary) Sink() upstream.OutputSink {
 // that request usable during synchronous search output.
 func (b *MessageForwardBoundary) SearchOutput() searchtools.Output {
 	return SearchOutput{Context: b.context}
-}
-
-// ConversionOutput creates Chat or Responses output using the current request
-// and attempt. Its reverse callback reads state.ToolNames when invoked rather
-// than copying the map, so callers retain valid attempt state until conversion
-// has finished; terminal output delegates semantic commitment to this
-// boundary.
-func (b *MessageForwardBoundary) ConversionOutput(responses bool, state *messageforward.AttemptState) forward.Output {
-	var streamWriter upstream.OutputWriter
-	if _, installed := b.context.Get(sseKeepaliveWriterKey); installed {
-		if stages := timing.StagesFromContext(b.context.Request.Context()); stages != nil && stages.Streaming() {
-			// Converted streams prepare headers before reading their first event. Keep
-			// that preparation private so downstream header-wait heartbeats remain eligible;
-			// Event continues to own timing provenance for upstream versus local errors.
-			streamWriter = upstream.NewDeferredOutputContext(ResponseSink{Writer: b.context.Writer, ctx: b.context}).Writer
-		}
-	}
-	return ForwardConversionOutput{
-		streamWriter: streamWriter,
-		Context:      b.context, Filter: b.filter, Responses: responses,
-		Reverse: func(body []byte) []byte {
-			return anthropic.RestoreToolNamesInBytes(body, state.ToolNames)
-		},
-		Commit: b.Commit,
-		Diagnostic: func(level, message string, err error, requestID, event string) {
-			fields := []zap.Field{zap.String("request_id", requestID)}
-			if err != nil {
-				fields = append(fields, zap.Error(err))
-			}
-			if event != "" {
-				fields = append(fields, zap.String("event_type", event))
-			}
-			if level == "info" {
-				logging.L().Info(message, fields...)
-			} else {
-				logging.L().Warn(message, fields...)
-			}
-		},
-	}
 }
 
 // ReadResponseBody delegates bounded upstream reading with an error writer
@@ -339,4 +296,35 @@ func (b *MessageForwardBoundary) WriteRawTerminalSSE(data []byte) bool {
 		return false
 	}
 	return emitLocalTerminalSSE(b.context, data)
+}
+
+// WriteForwardMessageGenericError marks a handled Messages failure before
+// writing generic 500 output, switching to a terminal SSE error frame when
+// event-stream framing is already committed. The callback and Gin context are
+// required; marking precedes delivery so outer error handling can see that this
+// path has attempted its response.
+func WriteForwardMessageGenericError(c *gin.Context, commit func()) {
+	commit()
+	WriteAnthropicStreamError(c, http.StatusInternalServerError, "upstream_error", "", "Upstream gateway error", CommittedSSE(c), MarkOpsStreamError)
+}
+
+// WriteForwardCountSuccess writes counted output with the supplied status and
+// body. Passthrough uses a nonblank trimmed upstream Content-Type; other cases
+// select application/json, allowing ordinary count results to use their
+// expected decoder.
+func WriteForwardCountSuccess(c *gin.Context, status int, headers map[string][]string, body []byte, passthrough bool) {
+	contentType := "application/json"
+	if passthrough {
+		if value := strings.TrimSpace(http.Header(headers).Get("Content-Type")); value != "" {
+			contentType = value
+		}
+	}
+	c.Data(status, contentType, body)
+}
+
+// WriteForwardCountError writes an Anthropic count failure with the supplied
+// status. The caller owns separate handled-output marking; this helper emits
+// the protocol envelope using the provided error kind and message.
+func WriteForwardCountError(c *gin.Context, status int, kind, message string) {
+	c.JSON(status, gin.H{"type": "error", "error": gin.H{"type": kind, "message": message}})
 }

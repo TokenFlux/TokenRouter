@@ -75,16 +75,13 @@ func (a *anthropicPassthroughAdapter) ExecutePassthrough(ctx context.Context, in
 }
 
 // passthrough builds fresh attempt state and runs APIKeyPassthrough for the
-// selected provider. When UseIRConversion is enabled on r, token-path trc1
-// continuity envelopes are unpacked or stripped before shared passthrough
-// filtering republishes the parsed request body.
+// selected provider. Token-path trc1 continuity envelopes are unpacked or
+// stripped before shared passthrough filtering republishes the parsed request body.
 func (r *Runtime) passthrough(ctx context.Context, output HTTPBoundary, target *gatewayprovider.ExecutionProvider, input forwardcore.APIKeyInput) (*forwardcore.Result, error) {
-	if r.UseIRConversion() {
-		var err error
-		input.Body, err = r.prepareNativeMessagesReplay(ctx, target, input.RequestModel, input.Body)
-		if err != nil {
-			return nil, err
-		}
+	var err error
+	input.Body, err = r.prepareNativeMessagesReplay(ctx, target, input.RequestModel, input.Body)
+	if err != nil {
+		return nil, err
 	}
 	adapter := &anthropicPassthroughAdapter{attempt: newAttempt(r, output, target)}
 	return forwardcore.APIKeyPassthrough(ctx, adapter, adapter.input(), input)

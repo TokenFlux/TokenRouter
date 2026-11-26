@@ -101,7 +101,6 @@ func messageAttemptBindings(
 	if s := gemini; s != nil {
 		b.Forward.ForwardGemini = s.Forward
 		b.Forward.ForwardGeminiNative = s.ForwardNative
-		b.Forward.UseGeminiIRConversion = s.UseIRConversion
 	}
 	b.Forward.SaveGeminiSession = messageDigestSave(digest)
 

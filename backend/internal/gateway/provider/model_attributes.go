@@ -99,37 +99,6 @@ func ExecutionModelAttributes(value *ExecutionProvider, model string) modelcatal
 	return modelcatalog.Attributes{}
 }
 
-// ModelConversionOptions supplies known sampling restrictions and max-effort
-// support to protocol conversion. Unknown temperature/top_p remain allowed,
-// and unknown max support also permits the converter to retain that effort.
-func ModelConversionOptions(result modelrules.Resolution) bridge.RequestOptions {
-	attrs := result.Attributes
-	max := attrs.EffortSupport("max")
-	return bridge.RequestOptions{
-		DropTemperature:   attrs.Temperature != nil && !*attrs.Temperature,
-		DropTopP:          attrs.TopP != nil && !*attrs.TopP,
-		SupportsMaxEffort: max == nil || *max,
-	}
-}
-
-// GeminiThinking combines final attributes and execution rules with parsed
-// client thinking controls. The bridge resolves toggle, effort, budget bounds,
-// output space, and Antigravity Claude force-budget behavior into its
-// configuration or validation error.
-func GeminiThinking(result modelrules.Resolution, body []byte) (*bridge.GeminiThinkingConfig, error) {
-	attrs := result.Attributes
-	minimum, maximum := attrs.ReasoningBudget()
-	options := bridge.GeminiThinkingOptions{
-		ControlsKnown: attrs.ReasoningOptions != nil,
-		Reasoning:     attrs.Reasoning, Toggle: attrs.HasReasoningOption("toggle"),
-		Efforts: attrs.Efforts(), Budget: attrs.HasReasoningOption("budget_tokens"),
-		BudgetMin: minimum, BudgetMax: maximum,
-		ForceBudget:    result.Target.Platform == "antigravity" && strings.HasPrefix(result.Target.Model, "claude-"),
-		AdaptiveBudget: result.Rules.AdaptiveThinkingBudget, OutputLimit: attrs.OutputLimit, BudgetPadding: result.Rules.BudgetPadding,
-	}
-	return bridge.ResolveGeminiThinking(bridge.ParseGeminiThinkingInput(body), options)
-}
-
 // ConversionDialect constructs the target convert.Dialect for one upstream
 // attempt from provider configuration, resolved model rules, and the selected
 // upstream protocol. Callers evaluate conditional request attributes through

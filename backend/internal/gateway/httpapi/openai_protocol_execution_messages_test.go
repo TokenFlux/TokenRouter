@@ -26,6 +26,7 @@ import (
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -2317,10 +2318,8 @@ func TestForwardAsAnthropic_MissingTerminalBeforeOutputReturnsFailoverAndOps(t *
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "missing terminal before output must use failover path")
 	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
-	require.Contains(t, string(failoverErr.ResponseBody), "OpenAI messages stream ended before a terminal event")
-	require.NotNil(t, result)
-	require.Zero(t, result.Usage.InputTokens)
-	require.Zero(t, result.Usage.OutputTokens)
+	require.Contains(t, string(failoverErr.ResponseBody), "OpenAI converted stream ended before a terminal event")
+	require.Nil(t, result)
 	require.False(t, c.Writer.Written(), "no client body/header should be committed before safe failover")
 	require.Empty(t, rec.Body.String())
 
@@ -2403,7 +2402,12 @@ func TestForwardAsAnthropic_MissingTerminalAfterClientDisconnectSkipsOpsAndFailo
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
-	upstreamBody := `data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-5.4","status":"in_progress","output":[]}}` + "\n" + ""
+	upstreamBody := strings.Join([]string{
+		`data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-5.4","status":"in_progress","output":[]}}`,
+		"",
+		`data: {"type":"response.output_text.delta","delta":"partial"}`,
+		"",
+	}, "\n")
 	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}, "X-Request-Id": []string{"rid_client_disconnect_missing_terminal"}},
@@ -2644,11 +2648,17 @@ func TestForwardAsAnthropicForGrokUsesXAIResponses(t *testing.T) {
 func TestForwardAsAnthropicForGrokRetriesInvalidEncryptedContentOnce(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
+	xaiCarrier, carrierErr := ir.FormatCarrier(ir.Carrier{
+		Scheme:     ir.SchemeXAI,
+		Data:       "enc-old-provider",
+		ProviderID: 59,
+	})
+	require.NoError(t, carrierErr)
 	body := []byte(`{
 		"model":"grok-4.5","max_tokens":32,"stream":false,
 		"messages":[
 			{"role":"user","content":"plan a command"},
-			{"role":"assistant","content":[{"type":"thinking","thinking":"plan","signature":"enc-old-provider"},{"type":"text","text":"run it"}]},
+			{"role":"assistant","content":[{"type":"thinking","thinking":"plan","signature":"` + xaiCarrier + `"},{"type":"text","text":"run it"}]},
 			{"role":"user","content":"continue"}
 		]
 	}`)
@@ -3354,12 +3364,12 @@ func TestForwardAsAnthropic_ForceChatCompletionsStreamingInterleavedParallelTool
 
 	require.Equal(t, map[int]string{0: "closed", 1: "closed"}, blockStates)
 	require.Len(t, tools, 2)
-	require.Equal(t, "call_read", tools[0].ID)
-	require.Equal(t, "Read", tools[0].Name)
-	require.JSONEq(t, `{"file_path":"README.md"}`, tools[0].Arguments)
-	require.Equal(t, "call_bash", tools[1].ID)
-	require.Equal(t, "Bash", tools[1].Name)
-	require.JSONEq(t, `{"command":"pwd"}`, tools[1].Arguments)
+	require.Equal(t, "call_bash", tools[0].ID)
+	require.Equal(t, "Bash", tools[0].Name)
+	require.JSONEq(t, `{"command":"pwd"}`, tools[0].Arguments)
+	require.Equal(t, "call_read", tools[1].ID)
+	require.Equal(t, "Read", tools[1].Name)
+	require.JSONEq(t, `{"file_path":"README.md"}`, tools[1].Arguments)
 	require.Contains(t, rec.Body.String(), `"stop_reason":"tool_use"`)
 	require.Equal(t, 12, result.Usage.InputTokens)
 	require.Equal(t, 9, result.Usage.OutputTokens)

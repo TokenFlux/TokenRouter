@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/rand"
 	"io"
 	"net/http"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -40,9 +38,7 @@ import (
 // bound callbacks.
 func (p *OpenAIResponseOutput) RawOptions(c *gin.Context, resp *http.Response, provider *gatewayprovider.ExecutionProvider, billingModel, upstreamModel string, serviceTier *string, writeError func(*gin.Context, int, string, string)) openai.RawResponseOptions {
 	options := openai.RawResponseOptions{
-		Runtime: bridge.Runtime{Now: time.Now, ReadRandom: rand.Read},
 		Scanner: p.Scanner,
-		CC:      func() openai.CCResponseOptions { return p.CCOptions(c, writeError) },
 		ReadBody: func(r io.Reader) ([]byte, error) {
 			return ReadUpstreamResponseBody(r, p.Options.ReadLimit, c, OpenAIResponseTooLarge)
 		},
@@ -73,9 +69,8 @@ func (p *OpenAIResponseOutput) RawOptions(c *gin.Context, resp *http.Response, p
 			}
 			return nil
 		},
-		ServiceTier:          func() string { return ObservedUpstreamResponseServiceTier(c) },
-		ResolvedServiceTier:  func() *string { return ResolvedOpenAIUpstreamServiceTier(c, serviceTier) },
-		NormalizeServiceTier: forwardcore.NormalizeObservedOpenAIServiceTier,
+		ServiceTier:         func() string { return ObservedUpstreamResponseServiceTier(c) },
+		ResolvedServiceTier: func() *string { return ResolvedOpenAIUpstreamServiceTier(c, serviceTier) },
 		TruncatedFailover: func(err error) error {
 			return NewOpenAIRawTruncationFailure(c, provider, resp.Header.Get("x-request-id"), err)
 		},
@@ -85,8 +80,6 @@ func (p *OpenAIResponseOutput) RawOptions(c *gin.Context, resp *http.Response, p
 		SilentRefusal: func() error {
 			return NewOpenAISilentRefusalFailoverError(c, ExecutionErrorProvider(provider), resp.Header.Get("x-request-id"))
 		},
-		CacheOutput: p.Reasoning.FromOutput,
-		CacheEvents: p.Reasoning.FromEvents,
 	}
 	if provider != nil {
 		options.ProviderID = provider.Record.ID

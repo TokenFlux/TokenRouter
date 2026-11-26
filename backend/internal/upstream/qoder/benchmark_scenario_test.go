@@ -26,23 +26,19 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// benchmark_scenario_test.go benchmarks Stage 6 Qoder request parsing and
-// streaming response conversion across payload.go, payload_converted.go,
+// benchmark_scenario_test.go benchmarks Qoder IR request parsing and streaming
+// response conversion across payload.go, payload_converted.go,
 // stream_conversion.go, stream_tool_text.go, response_converted.go,
 // output_observation.go, thinking.go, and execute.go on all three Qoder client
 // routes (messages_to_qoder, responses_to_qoder, and chat_to_qoder).
 //
-// Request benchmarks compare convert.NewExchange, protocolqoder.DecodePayload,
-// PayloadRequestFromIR, and withEffectiveControls against legacy
-// ParseQoderAnthropicMessagesPayload, ParseQoderResponsesPayload, and
-// ParseQoderChatCompletionsPayload on deterministic 2 MiB multi-turn client
-// payloads. Streaming benchmarks compare ReadConvertedStreaming and
-// Exchange.Stream against WriteQoderAnthropicStreamResponse,
-// WriteQoderResponsesStreamResponse, and WriteQoderOpenAIStreamResponse over a
-// 5,000-frame wrapped Qoder SSE stream, while TestBenchmarkQoderPayloadsValid
-// verifies payload sizes, frame counts, Qoder PayloadRequest invariants, client
-// stream grammar, billing usage parity, and bounded per-iteration state during
-// standard unit test runs.
+// Request benchmarks measure convert.NewExchange, protocolqoder.DecodePayload,
+// PayloadRequestFromIR, and withEffectiveControls on deterministic 2 MiB
+// multi-turn client payloads. Streaming benchmarks measure ReadConvertedStreaming
+// and Exchange.Stream over a 5,000-frame wrapped Qoder SSE stream, while
+// TestBenchmarkQoderPayloadsValid verifies payload sizes, frame counts, Qoder
+// PayloadRequest invariants, client stream grammar, billing usage accounting,
+// and bounded per-iteration state during standard unit test runs.
 
 const (
 	// qoderBenchMinRequestBytes, qoderBenchMarginBytes, qoderBenchStreamFrames,
@@ -111,11 +107,10 @@ type qoderBenchRouteSpec struct {
 // wrapped Qoder upstream SSE stream, compact stream-init request, and declared
 // tool-name mappers for one Stage 6 Qoder route.
 type qoderBenchAssets struct {
-	spec         qoderBenchRouteSpec // Stage 6 Qoder route configuration
+	spec         qoderBenchRouteSpec // Qoder route configuration
 	requestBody  []byte              // >= 2 MiB client request JSON payload
 	rawStreamSSE []byte              // 5,000-frame wrapped Qoder SSE stream
 	streamReq    []byte              // compact client request initializing stream state
-	legMapper    QoderToolNameMapper // precomputed legacy tool-name mapper
 	newMapper    QoderToolNameMapper // precomputed IR tool-name mapper
 }
 
@@ -179,10 +174,6 @@ func TestBenchmarkQoderPayloadsValid(t *testing.T) {
 			reqViol := validateQoderBenchPayload(upBytes, stateless)
 			require.Empty(t, reqViol, "new Qoder 2 MiB request violated %s invariants: %v", item.spec.slug, reqViol)
 
-			legReq, err := runLegacyQoderBenchRequest(item.spec.route.Client, item.requestBody)
-			require.NoError(t, err)
-			require.NotEmpty(t, legReq.Model)
-
 			var sink qoderBenchStreamSink
 			var firstLen int
 			var newRes *QoderConvertedResult
@@ -204,23 +195,17 @@ func TestBenchmarkQoderPayloadsValid(t *testing.T) {
 			gramViol := testkit.ValidateStreamGrammar(item.spec.route.Client, outFrames, testkit.GrammarOptions{})
 			require.Empty(t, gramViol, "new Qoder 5,000-frame stream violated %s grammar: %v", item.spec.slug, gramViol)
 
-			var legSink qoderBenchStreamSink
-			legRes, err := runLegacyQoderBenchStream(&legSink, item)
-			require.NoError(t, err)
-			require.NotNil(t, legRes)
-			require.Positive(t, legSink.buf.Len())
-			require.Equal(t, legRes.HasUsage, newRes.HasUsage)
-			require.Equal(t, legRes.Usage, newRes.Usage,
-				"Qoder 5,000-frame stream billing TokenUsage mismatch on %s", item.spec.slug)
+			require.True(t, newRes.HasUsage)
+			require.Positive(t, newRes.Usage.InputTokens+newRes.Usage.CacheReadInputTokens)
+			require.Positive(t, newRes.Usage.OutputTokens)
 		})
 	}
 }
 
 // BenchmarkQoderRequestConversion2MB benchmarks 2 MiB multi-turn client request
-// conversion across messages_to_qoder, responses_to_qoder, and chat_to_qoder,
-// comparing convert.NewExchange + PayloadRequestFromIR against legacy
-// ParseQoder*Payload parsers. Each sub-benchmark reports per-operation latency,
-// byte throughput, and heap allocations against the 2x acceptance ceiling.
+// conversion across messages_to_qoder, responses_to_qoder, and chat_to_qoder
+// through convert.NewExchange and PayloadRequestFromIR. Each sub-benchmark
+// reports per-operation latency, byte throughput, and heap allocations.
 func BenchmarkQoderRequestConversion2MB(b *testing.B) {
 	assets := buildAllQoderBenchAssets(b)
 
@@ -236,26 +221,14 @@ func BenchmarkQoderRequestConversion2MB(b *testing.B) {
 				}
 			}
 		})
-
-		b.Run(item.spec.slug+"/legacy", func(b *testing.B) {
-			b.SetBytes(int64(len(item.requestBody)))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				req, err := runLegacyQoderBenchRequest(item.spec.route.Client, item.requestBody)
-				if err != nil || len(req.Messages) == 0 {
-					b.Fatalf("legacy Qoder request conversion failed on %s: %v", item.spec.slug, err)
-				}
-			}
-		})
 	}
 }
 
 // BenchmarkQoderStreamConversion5000Frames benchmarks 5,000-frame wrapped Qoder
 // SSE response streaming across messages_to_qoder, responses_to_qoder, and
-// chat_to_qoder, comparing ReadConvertedStreaming + Exchange.Stream against
-// legacy WriteQoder*StreamResponse writers. Each sub-benchmark resets its sink
-// per iteration and measures end-to-end wrapped SSE scanning and conversion.
+// chat_to_qoder through ReadConvertedStreaming and Exchange.Stream. Each
+// sub-benchmark resets its sink per iteration and measures end-to-end wrapped
+// SSE scanning and conversion.
 func BenchmarkQoderStreamConversion5000Frames(b *testing.B) {
 	assets := buildAllQoderBenchAssets(b)
 
@@ -269,19 +242,6 @@ func BenchmarkQoderStreamConversion5000Frames(b *testing.B) {
 				sink.Reset()
 				if _, err := runNewQoderBenchStream(&sink, item); err != nil || sink.buf.Len() == 0 {
 					b.Fatalf("new Qoder stream conversion failed on %s: %v", item.spec.slug, err)
-				}
-			}
-		})
-
-		b.Run(item.spec.slug+"/legacy", func(b *testing.B) {
-			var sink qoderBenchStreamSink
-			b.SetBytes(int64(len(item.rawStreamSSE)))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				sink.Reset()
-				if _, err := runLegacyQoderBenchStream(&sink, item); err != nil || sink.buf.Len() == 0 {
-					b.Fatalf("legacy Qoder stream conversion failed on %s: %v", item.spec.slug, err)
 				}
 			}
 		})
@@ -326,34 +286,10 @@ func runNewQoderBenchRequest(spec qoderBenchRouteSpec, body []byte) (QoderPayloa
 	return effReq, upBytes, nil
 }
 
-// runLegacyQoderBenchRequest invokes ParseQoderAnthropicMessagesPayload,
-// ParseQoderResponsesPayload, or ParseQoderChatCompletionsPayload for proto
-// and normalizes token and thinking settings through withEffectiveControls.
-// Unrecognized client protocols or malformed client JSON payloads return an
-// error immediately without partial output.
-func runLegacyQoderBenchRequest(proto protocol.ProtocolID, body []byte) (QoderPayloadRequest, error) {
-	var req QoderPayloadRequest
-	var err error
-	switch proto {
-	case protocol.ProtocolAnthropicMessages:
-		req, err = ParseQoderAnthropicMessagesPayload(body)
-	case protocol.ProtocolOpenAIResponses:
-		req, err = ParseQoderResponsesPayload(body)
-	case protocol.ProtocolOpenAIChatCompletions:
-		req, err = ParseQoderChatCompletionsPayload(body)
-	default:
-		return QoderPayloadRequest{}, fmt.Errorf("unsupported client protocol %s", proto)
-	}
-	if err != nil {
-		return QoderPayloadRequest{}, err
-	}
-	return req.withEffectiveControls()
-}
-
 // runNewQoderBenchStream drives one complete 5,000-frame wrapped Qoder SSE
-// response through ReadConvertedStreaming and executionOutput(skipCompatMeaning=true)
-// using a freshly initialized convert.Exchange so per-attempt loss slices never grow.
-// Request setup or stream conversion failures return an error immediately.
+// response through ReadConvertedStreaming and executionOutput using a freshly
+// initialized convert.Exchange so per-attempt loss slices never grow. Request
+// setup or stream conversion failures return an error immediately.
 func runNewQoderBenchStream(sink upstream.OutputSink, item qoderBenchAssets) (*QoderConvertedResult, error) {
 	respID := ""
 	if item.spec.route.Client == protocol.ProtocolOpenAIResponses {
@@ -375,7 +311,7 @@ func runNewQoderBenchStream(sink upstream.OutputSink, item qoderBenchAssets) (*Q
 		return nil, err
 	}
 
-	outCtx := upstream.NewDeferredOutputContext(&executionOutput{sink: sink, skipCompatMeaning: true})
+	outCtx := upstream.NewDeferredOutputContext(&executionOutput{sink: sink})
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     make(http.Header),
@@ -387,49 +323,9 @@ func runNewQoderBenchStream(sink upstream.OutputSink, item qoderBenchAssets) (*Q
 	})
 }
 
-// runLegacyQoderBenchStream drives one complete 5,000-frame wrapped Qoder SSE
-// response through WriteQoder*StreamResponse and executionOutput(CompatOutputMeaning).
-// Scanner or upstream wrapped APIError failures return an error immediately.
-func runLegacyQoderBenchStream(sink upstream.OutputSink, item qoderBenchAssets) (*QoderStreamResult, error) {
-	outCtx := upstream.NewOutputContext(&executionOutput{sink: sink, skipCompatMeaning: false})
-	resp := &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(bytes.NewReader(item.rawStreamSSE)),
-	}
-	switch item.spec.route.Client {
-	case protocol.ProtocolAnthropicMessages:
-		return WriteQoderAnthropicStreamResponse(
-			context.Background(),
-			outCtx,
-			item.spec.clientModel,
-			resp,
-			QoderAnthropicStreamToolNameMapper(item.legMapper),
-		)
-	case protocol.ProtocolOpenAIResponses:
-		return WriteQoderResponsesStreamResponse(
-			context.Background(),
-			outCtx,
-			item.spec.clientModel,
-			resp,
-			QoderResponsesStreamToolNameMapper(item.legMapper),
-			QoderResponsesStreamResponseID(qoderBenchRespID),
-		)
-	default:
-		return WriteQoderOpenAIStreamResponse(
-			context.Background(),
-			outCtx,
-			item.spec.clientModel,
-			resp,
-			QoderOpenAIStreamToolNameMapper(item.legMapper),
-			QoderOpenAIStreamIncludeUsage(true),
-		)
-	}
-}
-
 // buildAllQoderBenchAssets constructs deterministic 2 MiB client request bodies,
 // 5,000-frame wrapped Qoder SSE streams, and precomputed tool-name mappers for
-// all three Stage 6 Qoder routes. Any setup failure aborts tb immediately.
+// all three Qoder routes. Any setup failure aborts tb immediately.
 func buildAllQoderBenchAssets(tb testing.TB) []qoderBenchAssets {
 	tb.Helper()
 
@@ -443,10 +339,6 @@ func buildAllQoderBenchAssets(tb testing.TB) []qoderBenchAssets {
 	out := make([]qoderBenchAssets, 0, len(qoderBenchRoutes))
 	for _, spec := range qoderBenchRoutes {
 		streamReq := buildQoderBenchStreamInitRequest(spec.route.Client)
-		legParsed, err := runLegacyQoderBenchRequest(spec.route.Client, streamReq)
-		if err != nil {
-			tb.Fatalf("runLegacyQoderBenchRequest(%s) setup failed: %v", spec.slug, err)
-		}
 		newParsed, _, err := runNewQoderBenchRequest(spec, streamReq)
 		if err != nil {
 			tb.Fatalf("runNewQoderBenchRequest(%s) setup failed: %v", spec.slug, err)
@@ -456,7 +348,6 @@ func buildAllQoderBenchAssets(tb testing.TB) []qoderBenchAssets {
 			requestBody:  reqByProto[spec.route.Client],
 			rawStreamSSE: rawStream,
 			streamReq:    streamReq,
-			legMapper:    QoderDeclaredToolNameMapper(legParsed.Tools),
 			newMapper:    QoderDeclaredToolNameMapper(newParsed.Tools),
 		})
 	}

@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
@@ -19,24 +17,18 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// response_stream.go reads Antigravity SSE for streaming output or buffered
-// response collection.
-// Antigravity generation arrives as Gemini data inside v1internal SSE frames,
-// even for buffered client requests. Streaming adapters observe normalized payloads
-// before output and keep reading after a client write failure when the
-// upstream reader continues, allowing later usage to reach attempt
-// observation.
+// response_stream.go reads Antigravity v1internal SSE for native Gemini
+// streaming or buffered collection and exposes shared stream writer and request
+// image-size helpers.
 //
-// Native, Messages, and OpenAI-compatible clients share validated frame reading
-// and the bounded post-completion usage tail. The reader closes the response
-// body and joins its worker before returning, including cancellation paths.
-// Buffered collection retains candidate metadata while merging content and
-// usage independently; streaming conversion defers protocol termination until
-// the merged usage snapshot is ready. Neither sparse tail fields nor a client
-// disconnect can erase cache counts already observed from the upstream.
+// Antigravity generation arrives as Gemini data inside v1internal SSE frames,
+// even for buffered client requests. Native and converted readers share
+// validated frame reading and the bounded post-completion usage tail, closing
+// the response body and joining the scanner worker before returning so sparse
+// tail fields and client disconnects never erase observed cache counts.
 
-// ResponseOptions supplies stream limits, raw observation, tool restoration,
-// and representation-specific failure callbacks.
+// ResponseOptions supplies stream limits, raw observation, and tool-name
+// reversal callbacks.
 type ResponseOptions struct {
 	// Context supplies the selected attempt cancellation. Nil permits
 	// standalone codec use with a background context in the shared reader.
@@ -52,35 +44,15 @@ type ResponseOptions struct {
 	// default. StreamDataIntervalTimeout supplies upstream idle-timeout seconds;
 	// nonpositive values disable idle timing while retaining the bounded usage tail.
 	MaxLineSize, StreamDataIntervalTimeout int
-	// ReverseTools restores provider-mapped tool names in compatible serialized
-	// output; required when a selected compatibility adapter emits or collects
-	// payloads.
+	// ReverseTools restores provider-mapped tool names in converted serialized
+	// output when non-nil.
 	ReverseTools func([]byte) []byte
-	// ClaudeError maps buffered Messages collection failures; CompatError maps
-	// compatible decoding, serialization, or tool-restoration failures. Both
-	// receive output status, error type, and client-facing message when their
-	// representation reaches those failures.
-	ClaudeError, CompatError func(int, string, string) error
-	// MapCollectionError maps Claude collection failures for OpenAI buffered
-	// output; required when compatibility collection returns a failure.
-	MapCollectionError func(error) error
-	// Failover supplies the selected empty-stream failure or switch signal;
-	// adapters require it when their representation-specific empty conditions are
-	// reached.
-	Failover func([]byte) error
-	// IsFailover recognizes supplied empty-stream signals before buffered
-	// Messages error mapping; required when that handler receives a collection
-	// error.
-	IsFailover func(error) bool
-	// MarkCommitted records commitment after compatible error emission, even if
-	// writing fails; required on that selected post-content error path.
-	MarkCommitted func()
 }
 
 type (
 	// ResponseAdapter uses Options to adapt one upstream stream and leaves final
 	// response-body closing to the exchange owner.
-	ResponseAdapter struct{ Options ResponseOptions } // stream adaptation and failure callbacks
+	ResponseAdapter struct{ Options ResponseOptions } // stream adaptation callbacks
 	// StreamResult carries normalized adapter usage and observed client-write
 	// observations for attempt completion.
 	StreamResult struct {
@@ -281,147 +253,6 @@ func (s *ResponseAdapter) HandleGeminiStreamToNonStreaming(c *upstream.OutputCon
 	return result, c.Err()
 }
 
-// CollectClaudeStreamResponse collects validated Gemini frames before Messages
-// conversion. The shared reader retains sparse usage and candidate content through
-// the bounded post-completion tail, then closes and joins its upstream reader.
-//
-// Missing content selects the existing failover policy. Other read failures
-// return their observed usage without constructing successful client JSON. On
-// success, conversion consumes the collected content and merged usage together,
-// so cached prompt counts in a trailing frame remain visible to buffered clients.
-func (s *ResponseAdapter) CollectClaudeStreamResponse(resp *http.Response, startTime time.Time, originalModel string) ([]byte, *StreamResult, error) {
-	collected, observed, err := upstream.CollectGeminiStream(s.Options.Context, resp, upstream.GeminiStreamOptions{
-		IdleTimeout:   time.Duration(s.Options.StreamDataIntervalTimeout) * time.Second,
-		MaxFrameBytes: s.Options.MaxLineSize, Candidates: s.Options.Candidates,
-		Unwrap: s.unwrapConvertedGeminiResponse,
-	}, s.observeRaw)
-	usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(observed.UsageJSON))
-	if usage == nil {
-		usage = &upstream.TokenUsage{}
-	}
-	result := &StreamResult{Usage: usage}
-	if err != nil {
-		if streamError, ok := errors.AsType[*upstream.GeminiStreamError](err); ok {
-			// Compatibility mappers classify timeout text and scanner-size sentinels;
-			// retain those signals while preserving the shared reader's typed cause.
-			switch streamError.Kind {
-			case "stream_empty":
-				return nil, result, s.Options.Failover([]byte(`{"error":"empty stream response from upstream"}`))
-			case "stream_timeout":
-				return nil, result, fmt.Errorf("stream data interval timeout: %w", err)
-			case "stream_frame_too_large":
-				return nil, result, fmt.Errorf("%w: %w", bufio.ErrTooLong, err)
-			}
-		}
-		return nil, result, err
-	}
-	body, err := json.Marshal(collected)
-	if err != nil {
-		return nil, result, err
-	}
-	converted, _, err := TransformGeminiToClaude(body, originalModel)
-	return converted, result, err
-}
-
-// HandleClaudeStreamToNonStreaming delegates collection and writes successful
-// Claude JSON. Failover and cancellation errors pass through; other failures
-// use ClaudeError mapping, and the exchange owner closes the supplied response
-// body after return. Buffered write failures remain in OutputContext.Err;
-// the collection result itself keeps its prior ClientDisconnect value.
-func (s *ResponseAdapter) HandleClaudeStreamToNonStreaming(c *upstream.OutputContext, resp *http.Response, startTime time.Time, originalModel string) (*StreamResult, error) {
-	claudeResp, streamRes, err := s.CollectClaudeStreamResponse(resp, startTime, originalModel)
-	if err != nil {
-		if s.Options.IsFailover(err) {
-			return nil, err
-		}
-
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, err
-		}
-
-		errMsg := "Failed to parse upstream response"
-		errType := "upstream_error"
-		if strings.Contains(err.Error(), "stream data interval timeout") {
-			errMsg = "Upstream stream data interval timeout"
-			errType = "upstream_timeout"
-		} else if errors.Is(err, bufio.ErrTooLong) {
-			errMsg = "Upstream response line too long"
-			errType = "response_too_large"
-		}
-
-		return nil, s.Options.ClaudeError(http.StatusBadGateway, errType, errMsg)
-	}
-	c.Data(http.StatusOK, "application/json", claudeResp)
-	return streamRes, nil
-}
-
-// HandleClaudeStreamingResponse converts validated Gemini frames into Messages
-// events and waits for trailing usage before emitting its final message_delta.
-// The shared reader owns response closure, idle limits, and the five-second
-// post-completion tail; caller-visible content can stream before that tail ends.
-//
-// Client write failure suppresses further delivery while usage collection
-// continues. Read failures retain observed counters and emit no successful stop;
-// cancellation and disconnection retain the existing collection-only behavior.
-// A metadata-only response selects the existing empty-stream failover policy.
-func (s *ResponseAdapter) HandleClaudeStreamingResponse(c *upstream.OutputContext, resp *http.Response, startTime time.Time, originalModel string) (*StreamResult, error) {
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
-	c.Status(http.StatusOK)
-	flusher, ok := c.Writer.(http.Flusher)
-	if !ok {
-		return nil, errors.New("streaming not supported")
-	}
-	processor := NewStreamingProcessor(originalModel)
-	writer := NewClientWriter(c.Writer, flusher, "antigravity claude")
-	observed, err := s.readGeminiStream(resp, s.unwrapConvertedGeminiResponse, func(event upstream.GeminiStreamEvent) error {
-		if len(event.Data) > 0 {
-			s.observeRaw(event.Data)
-			writer.Write(processor.ProcessLine("data: " + string(event.Data)))
-		}
-		if event.Terminal {
-			c.Complete()
-		}
-		return nil
-	})
-	processor.SetUsageSnapshot(bridge.NativeExtractGeminiUsage(observed.UsageJSON))
-	finalEvents, converted := processor.Finish()
-	result := &StreamResult{Usage: &upstream.TokenUsage{
-		InputTokens: converted.InputTokens, OutputTokens: converted.OutputTokens,
-		CacheReadInputTokens:     converted.CacheReadInputTokens,
-		CacheCreationInputTokens: converted.CacheCreationInputTokens,
-		ImageOutputTokens:        converted.ImageOutputTokens,
-	}, ClientDisconnect: writer.Disconnected()}
-	if err != nil {
-		if disconnected, handled := HandleStreamReadError(err, writer.Disconnected(), "antigravity claude"); handled {
-			result.ClientDisconnect = disconnected
-			return result, nil
-		}
-		var streamError *upstream.GeminiStreamError
-		if !processor.MessageStartSent() || (errors.As(err, &streamError) && streamError.Kind == "stream_empty") {
-			return result, s.Options.Failover([]byte(`{"error":"empty stream response from upstream"}`))
-		}
-		// A failed reader cannot authorize a successful message_stop, even when it
-		// observed partial content or usage before the upstream failure arrived.
-		reason := "stream_read_error"
-		if errors.As(err, &streamError) {
-			switch streamError.Kind {
-			case "stream_frame_too_large":
-				reason = "response_too_large"
-			case "stream_timeout":
-				reason = "stream_timeout"
-			}
-		}
-		writer.Write([]byte(fmt.Sprintf("event: error\ndata: {\"error\":%q}\n\n", reason)))
-		return result, err
-	}
-	writer.Write(finalEvents)
-	result.ClientDisconnect = writer.Disconnected()
-	return result, nil
-}
-
 // ExtractImageInputSize returns trimmed imageSize from decoded Gemini
 // generation image settings. Invalid JSON, absent generation/image settings,
 // and blank size return empty; the helper follows the shared Gemini wire field
@@ -462,25 +293,4 @@ func (s *ResponseAdapter) UnwrapV1InternalResponse(body []byte) ([]byte, error) 
 		return []byte(result.Raw), nil
 	}
 	return body, nil
-}
-
-// unwrapConvertedGeminiResponse retains wrapper response identity while exposing
-// native Gemini content to the shared reader. An outer nonempty responseId wins
-// over the inner ID, matching the existing Messages conversion contract.
-//
-// Native passthrough continues using UnwrapV1InternalResponse and is unchanged.
-// Converted streams instead need this identity before their first message_start,
-// because final usage can arrive much later and cannot replace an already emitted
-// ID. Only that known identity field is patched; inner model and content fields
-// retain their upstream values, and scalar envelopes remain subject to reader validation.
-func (s *ResponseAdapter) unwrapConvertedGeminiResponse(body []byte) ([]byte, error) {
-	inner, err := s.UnwrapV1InternalResponse(body)
-	if err != nil || !gjson.GetBytes(body, "response").IsObject() {
-		return inner, err
-	}
-	identity := gjson.GetBytes(body, "responseId").String()
-	if identity == "" {
-		return inner, nil
-	}
-	return sjson.SetBytes(inner, "responseId", identity)
 }

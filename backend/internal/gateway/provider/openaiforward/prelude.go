@@ -162,10 +162,15 @@ type PreludePorts interface {
 	// Compact and explicitly flattened routes use their endpoint rules; ordinary
 	// Responses retains historical tool identities across earlier turns.
 	KeepNamespaces(TransportDecision, bool, bool) bool
-	// AdaptClientTools lowers client tools and installs their response restoration
-	// mapping on success. Call after clearing attempt mappings; an error stops
-	// preparation before the body and view are published.
-	AdaptClientTools([]byte) ([]byte, error)
+	// NeedsClientToolAdaptation evaluates body against the resolved upstream
+	// model Dialect without allocating an IR tree on unsupported frames. It
+	// reports whether declarations, tool_choice, or history items require lowering.
+	NeedsClientToolAdaptation(ctx context.Context, model string, body []byte) bool
+	// AdaptClientTools lowers unsupported client tools via AdaptResponsesTools
+	// and stores the resulting ToolMap on request state for response restoration.
+	// Call after clearing attempt mappings; validation or collision failures write
+	// a local HTTP 400 rejection on tools before returning the error.
+	AdaptClientTools(ctx context.Context, model string, body []byte) ([]byte, error)
 	// BindMessagesBridge records the attempt's bridge classification for later
 	// request construction.
 	BindMessagesBridge(bool)
@@ -180,24 +185,6 @@ type PreludePorts interface {
 	// MappedModel resolves the selected provider's upstream identity for a caller
 	// model.
 	MappedModel(string) string
-}
-
-// IRClientToolPreludePorts optionally upgrades a PreludePorts value to lower
-// compatible Responses client tools (such as DeepSeek API Key) through
-// protocol/convert when UseIRConversion is enabled.
-type IRClientToolPreludePorts interface {
-	// UseIRClientToolAdaptation reports whether UseIRConversion is enabled for
-	// this prelude preparation attempt.
-	UseIRClientToolAdaptation() bool
-	// NeedsClientToolAdaptationIR evaluates body against the resolved upstream
-	// model Dialect without allocating an IR tree on unsupported frames. It
-	// reports whether declarations, tool_choice, or history items require lowering.
-	NeedsClientToolAdaptationIR(ctx context.Context, model string, body []byte) bool
-	// AdaptClientToolsIR lowers unsupported client tools via AdaptResponsesTools
-	// and stores the resulting ToolMap on request state for response restoration.
-	// Tool validation or collision failures write a local HTTP 400 rejection on
-	// tools before returning the error.
-	AdaptClientToolsIR(ctx context.Context, model string, body []byte) ([]byte, error)
 }
 
 // PreparePrelude applies admission and compatibility preparation before
@@ -315,23 +302,15 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// preparation, allowing the response adapter to restore those tools for the
 	// caller.
 	if profile.EncodeResponsesClientTools && profile.APIKey && !value.Compact {
-		if irPorts, ok := p.(IRClientToolPreludePorts); ok && irPorts.UseIRClientToolAdaptation() {
-			rawModel := requeststate.NewOpenAIRequestView(body).Model
-			adaptModel := p.MappedModel(rawModel)
-			if adaptModel == "" {
-				adaptModel = rawModel
-			}
-			if irPorts.NeedsClientToolAdaptationIR(ctx, adaptModel, body) {
-				body, err = irPorts.AdaptClientToolsIR(ctx, adaptModel, body)
-				if err != nil {
-					return nil, err
-				}
-				value.SanitizedToolSchemasPlatform = ""
-			}
-		} else if protocolbridge.NeedsOpenAIResponsesClientToolAdaptation(body) {
-			body, err = p.AdaptClientTools(body)
+		rawModel := requeststate.NewOpenAIRequestView(body).Model
+		adaptModel := p.MappedModel(rawModel)
+		if adaptModel == "" {
+			adaptModel = rawModel
+		}
+		if p.NeedsClientToolAdaptation(ctx, adaptModel, body) {
+			body, err = p.AdaptClientTools(ctx, adaptModel, body)
 			if err != nil {
-				return nil, fmt.Errorf("adapt DeepSeek Responses client tools: %w", err)
+				return nil, err
 			}
 			value.SanitizedToolSchemasPlatform = ""
 		}

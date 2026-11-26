@@ -69,16 +69,14 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	// prepare native trc1 continuity-carrier replay only on the outbound copy so
 	// payload retains effective effort and carriers for usage recording and failover.
 	outboundPayload := stripOutboundEffort(ctx, p, routingModel, payload)
-	if o.UseIRConversion {
-		replayModel := mappedModel
-		if replayModel == "" {
-			replayModel = originalModel
-		}
-		var replayErr error
-		outboundPayload, replayErr = prepareOutboundNativeReplay(ctx, p, o.ProviderID, replayModel, outboundPayload)
-		if replayErr != nil {
-			return nil, replayErr
-		}
+	replayModel := mappedModel
+	if replayModel == "" {
+		replayModel = originalModel
+	}
+	var replayErr error
+	outboundPayload, replayErr = prepareOutboundNativeReplay(ctx, p, o.ProviderID, replayModel, outboundPayload)
+	if replayErr != nil {
+		return nil, replayErr
 	}
 	if err := lease.WriteRequest(ctx, outboundPayload, o.WriteTimeout); err != nil {
 		return nil, WrapIngressTurnError(

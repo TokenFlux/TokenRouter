@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,37 +21,29 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// benchmark_scenario_test.go benchmarks Stage 4 Antigravity request and
-// streaming response conversion across execute.go, payload.go,
-// request_transformer.go, response_converted.go, response_stream.go,
-// response_compat_stream.go, and stream_transformer.go across all six
-// {Messages, Responses, Chat} x {claude-*, gemini-*} route combinations.
+// benchmark_scenario_test.go benchmarks Antigravity IR request and streaming
+// response conversion across execute.go, payload.go, response_converted.go, and
+// response_stream.go across all six {Messages, Responses, Chat} x {claude-*,
+// gemini-*} route combinations.
 //
-// Request benchmarks compare the unified single-hop IR pipeline
+// Request benchmarks measure the unified single-hop IR pipeline
 // (convert.NewExchange, InjectIdentityPatchToGeminiRequestWithPrompt,
-// CleanGeminiRequest, and WrapV1InternalRequest) against the pre-IR gateway
-// request pipelines (TransformClaudeToGeminiWithOptions and the OpenAI
-// compatibility bridge plus NativeConvertClaudeMessagesToGeminiGenerateContent
-// post-processing) on deterministic 2 MiB multi-turn client payloads. Streaming
-// benchmarks drive 5,000-frame v1internal SSE responses end to end through
-// Executor.Execute in ModeConvertedResponse (ReadConvertedStreaming and
-// Exchange.Stream) versus legacy ModeClaudeResponse, ModeResponsesResponse, and
-// ModeChatResponse (GeminiToAnthropicStreamProcessor and
-// HandleAntigravityCompatStream), while TestBenchmarkAntigravityPayloadsValid
-// verifies payload sizes, frame counts, v1internal and strict Gemini request
-// invariants, client SSE grammar, billing usage parity, and bounded iteration
-// state during standard unit test runs.
+// CleanGeminiRequest, and WrapV1InternalRequest) on deterministic 2 MiB
+// multi-turn client payloads. Streaming benchmarks drive 5,000-frame v1internal
+// SSE responses end to end through Executor.Execute in ModeConvertedResponse
+// (ReadConvertedStreaming and Exchange.Stream), while
+// TestBenchmarkAntigravityPayloadsValid verifies payload sizes, frame counts,
+// v1internal and strict Gemini request invariants, client SSE grammar, billing
+// usage accounting, and bounded iteration state during standard unit test runs.
 
 const (
 	// agBenchMinRequestBytes, agBenchMarginBytes, agBenchStreamFrames, and
@@ -96,30 +87,24 @@ var agBenchModelRulesView = sync.OnceValue(func() modelrules.View {
 })
 
 // agBenchRouteSpec describes one (client protocol, target model family)
-// Antigravity conversion route evaluated by the Stage 4 benchmarks.
+// Antigravity conversion route evaluated by the benchmarks.
 type agBenchRouteSpec struct {
 	slug        string                           // stable route benchmark identifier
 	clientProto protocol.ProtocolID              // inbound client wire protocol
 	clientModel string                           // model name echoed back to the client
 	targetModel string                           // mapped Antigravity upstream model
-	useNativeB  bool                             // true when legacy production used NativeConvertClaudeMessagesToGeminiGenerateContent
-	legacyMode  ResponseMode                     // legacy Executor response mode
 	route       convert.Route                    // pre-resolved convert.Route with SchemaAntigravity Dialect
-	resolution  modelrules.Resolution            // pre-resolved modelrules.Resolution for legacy thinking/params
 	validation  testkit.RequestValidationOptions // strict inner Gemini request validator rules
 }
 
 // agBenchRouteAssets bundles the prebuilt 2 MiB client request, 5,000-frame
-// v1internal SSE stream, compact stream-init request, and legacy tool mapping
-// for one Stage 4 Antigravity route.
+// v1internal SSE stream, and compact stream-init request for one Antigravity route.
 type agBenchRouteAssets struct {
-	spec         agBenchRouteSpec                  // Stage 4 route configuration
-	requestBody  []byte                            // >= 2 MiB client request JSON payload
-	rawStreamSSE []byte                            // 5,000-frame v1internal upstream SSE stream
-	streamReq    []byte                            // compact client request initializing stream state
-	outStreamReq []byte                            // compact wrapped v1internal body passed to AttemptInput.Body
-	legMapping   bridge.ResponsesClientToolMapping // precomputed legacy Responses tool mapping
-	includeUsage bool                              // whether Chat client stream includes terminal usage
+	spec         agBenchRouteSpec // route configuration
+	requestBody  []byte           // >= 2 MiB client request JSON payload
+	rawStreamSSE []byte           // 5,000-frame v1internal upstream SSE stream
+	streamReq    []byte           // compact client request initializing stream state
+	outStreamReq []byte           // compact wrapped v1internal body passed to AttemptInput.Body
 }
 
 // agBenchStreamSink captures raw client SSE bytes emitted through Executor.Execute
@@ -177,10 +162,6 @@ func TestBenchmarkAntigravityPayloadsValid(t *testing.T) {
 			reqViol := testkit.ValidateGeminiRequest(innerBytes, item.spec.validation)
 			require.Empty(t, reqViol, "new Antigravity 2 MiB request violated %s rules: %v", item.spec.slug, reqViol)
 
-			legWrapped, err := runLegacyAgBenchRequest(item.spec, item.requestBody)
-			require.NoError(t, err)
-			require.NotEmpty(t, legWrapped)
-
 			var sink agBenchStreamSink
 			var firstLen int
 			var newRes upstream.AttemptResult
@@ -201,22 +182,17 @@ func TestBenchmarkAntigravityPayloadsValid(t *testing.T) {
 			gramViol := testkit.ValidateStreamGrammar(item.spec.clientProto, outFrames, testkit.GrammarOptions{})
 			require.Empty(t, gramViol, "new Antigravity 5,000-frame stream violated %s grammar: %v", item.spec.slug, gramViol)
 
-			var legSink agBenchStreamSink
-			legRes, err := runLegacyAgBenchStream(&legSink, item)
-			require.NoError(t, err)
-			require.Positive(t, legSink.buf.Len())
-			require.Equal(t, legRes.Usage, newRes.Usage,
-				"Antigravity 5,000-frame stream billing TokenUsage mismatch on %s", item.spec.slug)
+			require.True(t, newRes.HasUsage)
+			require.Positive(t, newRes.Usage.InputTokens+newRes.Usage.CacheReadInputTokens)
+			require.Positive(t, newRes.Usage.OutputTokens)
 		})
 	}
 }
 
 // BenchmarkAntigravityRequestConversion2MB benchmarks 2 MiB multi-turn request
-// conversion across all six Stage 4 Antigravity routes, comparing the unified
-// convert.NewExchange + identity/clean/wrap pipeline against the legacy
-// TransformClaudeToGeminiWithOptions and OpenAI-compat NativeGemini pipelines.
-// Each sub-benchmark reports per-operation latency, throughput, and heap
-// allocations against the 2x acceptance ceiling.
+// conversion across all six Antigravity routes through convert.NewExchange and
+// identity/clean/wrap preparation. Each sub-benchmark reports per-operation
+// latency, throughput, and heap allocations.
 func BenchmarkAntigravityRequestConversion2MB(b *testing.B) {
 	assets := buildAllAgBenchAssets(b)
 
@@ -232,27 +208,14 @@ func BenchmarkAntigravityRequestConversion2MB(b *testing.B) {
 				}
 			}
 		})
-
-		b.Run(item.spec.slug+"/legacy", func(b *testing.B) {
-			b.SetBytes(int64(len(item.requestBody)))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				out, err := runLegacyAgBenchRequest(item.spec, item.requestBody)
-				if err != nil || len(out) == 0 {
-					b.Fatalf("legacy Antigravity request conversion failed on %s: %v", item.spec.slug, err)
-				}
-			}
-		})
 	}
 }
 
 // BenchmarkAntigravityStreamConversion5000Frames benchmarks 5,000-frame
-// v1internal SSE response streaming across all six Stage 4 Antigravity routes,
-// comparing Executor.Execute in ModeConvertedResponse (ReadConvertedStreaming +
-// Exchange.Stream) against legacy ModeClaudeResponse, ModeResponsesResponse,
-// and ModeChatResponse. Each sub-benchmark resets its output sink per iteration
-// and measures end-to-end SSE unwrapping, conversion, and wire serialization.
+// v1internal SSE response streaming across all six Antigravity routes through
+// Executor.Execute in ModeConvertedResponse (ReadConvertedStreaming +
+// Exchange.Stream). Each sub-benchmark resets its output sink per iteration and
+// measures end-to-end SSE unwrapping, conversion, and wire serialization.
 func BenchmarkAntigravityStreamConversion5000Frames(b *testing.B) {
 	assets := buildAllAgBenchAssets(b)
 
@@ -269,23 +232,10 @@ func BenchmarkAntigravityStreamConversion5000Frames(b *testing.B) {
 				}
 			}
 		})
-
-		b.Run(item.spec.slug+"/legacy", func(b *testing.B) {
-			var sink agBenchStreamSink
-			b.SetBytes(int64(len(item.rawStreamSSE)))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				sink.Reset()
-				if _, err := runLegacyAgBenchStream(&sink, item); err != nil || sink.buf.Len() == 0 {
-					b.Fatalf("legacy Antigravity stream conversion failed on %s: %v", item.spec.slug, err)
-				}
-			}
-		})
 	}
 }
 
-// runNewAgBenchRequest executes the Stage 4 IR request pipeline across
+// runNewAgBenchRequest executes the IR request pipeline across
 // convert.NewExchange, ex.UpstreamRequest, lossless identity injection,
 // CleanGeminiRequest, and WrapV1InternalRequest. CleanGeminiRequest errors fall
 // back to the identity-patched bytes matching prepareAntigravityWireBody, while
@@ -313,64 +263,6 @@ func runNewAgBenchRequest(spec agBenchRouteSpec, body []byte) ([]byte, error) {
 		patched = cleaned
 	}
 	return WrapV1InternalRequest(agBenchProjectID, spec.targetModel, patched)
-}
-
-// runLegacyAgBenchRequest executes the exact pre-IR gateway request conversion
-// pipeline selected for spec: TransformClaudeToGeminiWithOptions on Messages and
-// claude-* targets, or OpenAI bridge + NativeConvertClaudeMessagesToGeminiGenerateContent
-// + Antigravity Gemini post-processing on OpenAI gemini-* targets. Any decode,
-// capability, or envelope error returns immediately without partial bytes.
-func runLegacyAgBenchRequest(spec agBenchRouteSpec, body []byte) ([]byte, error) {
-	claudeBytes, controlsBytes, err := agBenchLegacyToClaudeBytes(body, spec.clientProto)
-	if err != nil {
-		return nil, err
-	}
-	if !spec.useNativeB {
-		var claudeReq protocolanthropic.ClaudeRequest
-		if err := json.Unmarshal(claudeBytes, &claudeReq); err != nil {
-			return nil, err
-		}
-		thinking, err := agBenchResolveLegacyThinking(spec.resolution, controlsBytes)
-		if err != nil {
-			return nil, err
-		}
-		resCopy := spec.resolution
-		opts := DefaultTransformOptions()
-		opts.Capabilities = &resCopy
-		opts.Thinking = thinking
-		opts.ThinkingResolved = true
-		opts.EnableIdentityPatch = true
-		return TransformClaudeToGeminiWithOptions(&claudeReq, agBenchProjectID, spec.targetModel, opts)
-	}
-
-	gemBytes, err := bridge.NativeConvertClaudeMessagesToGeminiGenerateContent(
-		bridge.NativeGeminiOptions{DummyThoughtSignature: bridge.DummyThoughtSignature},
-		claudeBytes,
-	)
-	if err != nil {
-		return nil, err
-	}
-	gemBytes, err = EnableMixedGeminiToolInvocations(gemBytes)
-	if err != nil {
-		return nil, err
-	}
-	gemBytes = bridge.NativeEnsureGeminiFunctionCallThoughtSignatures(
-		bridge.NativeGeminiOptions{DummyThoughtSignature: bridge.DummyThoughtSignature},
-		gemBytes,
-	)
-	gemBytes, err = InjectIdentityPatchToGeminiRequest(gemBytes)
-	if err != nil {
-		return nil, err
-	}
-	// Keep uncleaned bytes on error to match legacy forwardGeminiRequest behavior.
-	if cleaned, cleanErr := CleanGeminiRequest(gemBytes); cleanErr == nil {
-		gemBytes = cleaned
-	}
-	gemBytes, err = agBenchApplyLegacyGeminiParams(gemBytes, controlsBytes, spec.resolution)
-	if err != nil {
-		return nil, err
-	}
-	return WrapV1InternalRequest(agBenchProjectID, spec.targetModel, gemBytes)
 }
 
 // runNewAgBenchStream drives one complete 5,000-frame v1internal SSE response
@@ -413,45 +305,9 @@ func runNewAgBenchStream(sink upstream.OutputSink, item agBenchRouteAssets) (ups
 	}, sink)
 }
 
-// runLegacyAgBenchStream drives one complete 5,000-frame v1internal SSE response
-// through Executor.Execute using the legacy ModeClaudeResponse,
-// ModeResponsesResponse, or ModeChatResponse pipeline and observedSink flags.
-// Stream read or empty-stream failover errors return immediately to the caller.
-func runLegacyAgBenchStream(sink upstream.OutputSink, item agBenchRouteAssets) (upstream.AttemptResult, error) {
-	identity := func(b []byte) []byte { return b }
-	target := &Target{
-		ProviderID:   1,
-		Model:        item.spec.targetModel,
-		Mode:         item.spec.legacyMode,
-		IncludeUsage: item.includeUsage,
-		ClientTools:  item.legMapping,
-		Exchange: func(context.Context) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(bytes.NewReader(item.rawStreamSSE)),
-			}, nil
-		},
-		Response: ResponseOptions{
-			ReverseTools:       identity,
-			Failover:           func(b []byte) error { return errors.New(string(b)) },
-			MapCollectionError: func(err error) error { return err },
-			IsFailover:         func(error) bool { return false },
-			MarkCommitted:      func() {},
-		},
-	}
-	return (Executor{}).Execute(context.Background(), upstream.AttemptInput{
-		Protocol:      item.spec.clientProto,
-		Body:          item.outStreamReq,
-		ResponseModel: item.spec.clientModel,
-		Stream:        true,
-		Target:        target,
-	}, sink)
-}
-
-// buildAllAgBenchAssets constructs all six Stage 4 Antigravity route specs,
-// 2 MiB multi-turn client request bodies, and 5,000-frame v1internal SSE streams.
-// Any setup or marshaling failure aborts tb immediately.
+// buildAllAgBenchAssets constructs all six Antigravity route specs, 2 MiB
+// multi-turn client request bodies, and 5,000-frame v1internal SSE streams. Any
+// setup or marshaling failure aborts tb immediately.
 func buildAllAgBenchAssets(tb testing.TB) []agBenchRouteAssets {
 	tb.Helper()
 
@@ -473,27 +329,18 @@ func buildAllAgBenchAssets(tb testing.TB) []agBenchRouteAssets {
 		if err != nil {
 			tb.Fatalf("runNewAgBenchRequest(%s) stream-init failed: %v", spec.slug, err)
 		}
-		var legMap bridge.ResponsesClientToolMapping
-		if spec.clientProto == protocol.ProtocolOpenAIResponses {
-			_, legMap, err = bridge.AdaptResponsesClientToolsJSON(streamReq, "Antigravity")
-			if err != nil {
-				tb.Fatalf("AdaptResponsesClientToolsJSON(%s) setup failed: %v", spec.slug, err)
-			}
-		}
 		out = append(out, agBenchRouteAssets{
 			spec:         spec,
 			requestBody:  reqByProto[spec.clientProto],
 			rawStreamSSE: streamByModel[spec.targetModel],
 			streamReq:    streamReq,
 			outStreamReq: outStreamReq,
-			legMapping:   legMap,
-			includeUsage: spec.clientProto == protocol.ProtocolOpenAIChatCompletions,
 		})
 	}
 	return out
 }
 
-// buildAgBenchRouteSpecs returns the six canonical Stage 4 Antigravity
+// buildAgBenchRouteSpecs returns the six canonical Antigravity
 // (client protocol x model family) route specifications.
 func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 	// pair groups static route metadata before modelrules and dialect resolution.
@@ -502,16 +349,14 @@ func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 		clientProto protocol.ProtocolID // inbound client wire protocol
 		clientModel string              // client-echoed model identifier
 		targetModel string              // mapped upstream Antigravity model
-		useNativeB  bool                // true when legacy production used NativeGemini
-		legacyMode  ResponseMode        // legacy Executor response mode
 	}
 	pairs := []pair{
-		{"antigravity_messages_claude", protocol.ProtocolAnthropicMessages, "claude-sonnet-4-5", "claude-sonnet-4-5", false, ModeClaudeResponse},
-		{"antigravity_messages_gemini", protocol.ProtocolAnthropicMessages, "gemini-2.5-flash", "gemini-2.5-flash", false, ModeClaudeResponse},
-		{"antigravity_responses_claude", protocol.ProtocolOpenAIResponses, "gpt-5", "claude-sonnet-4-5", false, ModeResponsesResponse},
-		{"antigravity_responses_gemini", protocol.ProtocolOpenAIResponses, "gpt-5", "gemini-2.5-flash", true, ModeResponsesResponse},
-		{"antigravity_chat_claude", protocol.ProtocolOpenAIChatCompletions, "gpt-4o", "claude-sonnet-4-5", false, ModeChatResponse},
-		{"antigravity_chat_gemini", protocol.ProtocolOpenAIChatCompletions, "gpt-4o", "gemini-2.5-flash", true, ModeChatResponse},
+		{"antigravity_messages_claude", protocol.ProtocolAnthropicMessages, "claude-sonnet-4-5", "claude-sonnet-4-5"},
+		{"antigravity_messages_gemini", protocol.ProtocolAnthropicMessages, "gemini-2.5-flash", "gemini-2.5-flash"},
+		{"antigravity_responses_claude", protocol.ProtocolOpenAIResponses, "gpt-5", "claude-sonnet-4-5"},
+		{"antigravity_responses_gemini", protocol.ProtocolOpenAIResponses, "gpt-5", "gemini-2.5-flash"},
+		{"antigravity_chat_claude", protocol.ProtocolOpenAIChatCompletions, "gpt-4o", "claude-sonnet-4-5"},
+		{"antigravity_chat_gemini", protocol.ProtocolOpenAIChatCompletions, "gpt-4o", "gemini-2.5-flash"},
 	}
 
 	view := agBenchModelRulesView()
@@ -532,14 +377,11 @@ func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 			clientProto: p.clientProto,
 			clientModel: p.clientModel,
 			targetModel: p.targetModel,
-			useNativeB:  p.useNativeB,
-			legacyMode:  p.legacyMode,
 			route: convert.Route{
 				Client:   p.clientProto,
 				Upstream: protocol.ProtocolGeminiGenerateContent,
 				Dialect:  dialect,
 			},
-			resolution: res,
 			validation: testkit.RequestValidationOptions{DialectRules: rules},
 		})
 	}
@@ -550,7 +392,7 @@ func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 // gatewayprovider.ConversionDialect from a resolved modelrules.Resolution and
 // mappedModel prefix. Claude targets select SchemeAntigravityClaude with
 // ForceBudget=true and empty PlaceholderToken, whereas Gemini targets select
-// SchemeGemini with DummyThoughtSignature.
+// SchemeGemini with bridge.DummyThoughtSignature.
 func buildAgBenchDialect(
 	res modelrules.Resolution,
 	source protocol.ProtocolID,
@@ -572,7 +414,7 @@ func buildAgBenchDialect(
 	}
 
 	replayScheme := ir.SchemeGemini
-	placeholder := DummyThoughtSignature
+	placeholder := bridge.DummyThoughtSignature
 	if isClaude {
 		replayScheme = ir.SchemeAntigravityClaude
 		placeholder = ""
@@ -612,119 +454,6 @@ func buildAgBenchDialect(
 		OmitStopSequences: res.Rules.OmitStopSequences || slices.Contains(res.Rules.DropFields, "stop") || slices.Contains(res.Rules.DropFields, "stop_sequences") || slices.Contains(res.Rules.DropFields, "stopSequences"),
 		PlaceholderToken:  placeholder,
 	}
-}
-
-// agBenchLegacyToClaudeBytes converts an OpenAI Responses or Chat Completions
-// client request into intermediate Anthropic Claude JSON bytes via legacy
-// protocol/bridge, returning Messages inputs unchanged. Malformed JSON payloads
-// or tool-lowering conflicts return an error immediately.
-func agBenchLegacyToClaudeBytes(body []byte, source protocol.ProtocolID) ([]byte, []byte, error) {
-	switch source {
-	case protocol.ProtocolAnthropicMessages:
-		return body, body, nil
-	case protocol.ProtocolOpenAIResponses:
-		adapted, _, err := bridge.AdaptResponsesClientToolsJSON(body, "Antigravity")
-		if err != nil {
-			return nil, nil, err
-		}
-		var req protocolopenai.ResponsesRequest
-		if err := json.Unmarshal(adapted, &req); err != nil {
-			return nil, nil, err
-		}
-		claudeReq, err := bridge.ResponsesToAnthropicRequest(&req)
-		if err != nil {
-			return nil, nil, err
-		}
-		claudeReq.Stream = req.Stream
-		encoded, err := json.Marshal(claudeReq)
-		return encoded, body, err
-	default:
-		var req protocolopenai.ChatCompletionsRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			return nil, nil, err
-		}
-		respReq, err := bridge.ChatCompletionsToResponses(&req, bridge.RequestOptions{SupportsMaxEffort: true})
-		if err != nil {
-			return nil, nil, err
-		}
-		claudeReq, err := bridge.ResponsesToAnthropicRequest(respReq)
-		if err != nil {
-			return nil, nil, err
-		}
-		PreserveChatCompletionTokenLimit(&req, claudeReq)
-		claudeReq.Stream = req.Stream
-		encoded, err := json.Marshal(claudeReq)
-		return encoded, body, err
-	}
-}
-
-// agBenchResolveLegacyThinking resolves legacy bridge.GeminiThinkingConfig from
-// res and client control JSON bytes without full-body map unmarshaling.
-// Claude targets set ForceBudget=true, and unsupported client thinking controls
-// return a validation error immediately.
-func agBenchResolveLegacyThinking(res modelrules.Resolution, controls []byte) (*bridge.GeminiThinkingConfig, error) {
-	attrs := res.Attributes
-	minB, maxB := attrs.ReasoningBudget()
-	opts := bridge.GeminiThinkingOptions{
-		ControlsKnown:  attrs.ReasoningOptions != nil,
-		Reasoning:      attrs.Reasoning,
-		Toggle:         attrs.HasReasoningOption("toggle"),
-		Efforts:        attrs.Efforts(),
-		Budget:         attrs.HasReasoningOption("budget_tokens"),
-		BudgetMin:      minB,
-		BudgetMax:      maxB,
-		ForceBudget:    strings.HasPrefix(res.Target.Model, "claude-"),
-		AdaptiveBudget: res.Rules.AdaptiveThinkingBudget,
-		OutputLimit:    attrs.OutputLimit,
-		BudgetPadding:  res.Rules.BudgetPadding,
-	}
-	return bridge.ResolveGeminiThinking(bridge.ParseGeminiThinkingInput(controls), opts)
-}
-
-// agBenchApplyLegacyGeminiParams injects resolved thinkingConfig and applies
-// temperature, topP, and output-limit caps onto gemBody, matching legacy
-// googleforward/model_attributes.go applyGeminiModelParameters. Invalid JSON or
-// rejected thinking controls return an error without partial output.
-func agBenchApplyLegacyGeminiParams(gemBody, controls []byte, res modelrules.Resolution) ([]byte, error) {
-	thinking, err := agBenchResolveLegacyThinking(res, controls)
-	if err != nil {
-		return nil, err
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(gemBody, &doc); err != nil {
-		return nil, err
-	}
-	gc, _ := doc["generationConfig"].(map[string]any)
-	if thinking != nil {
-		if gc == nil {
-			gc = make(map[string]any)
-			doc["generationConfig"] = gc
-		}
-		rawThinking, mErr := json.Marshal(thinking)
-		if mErr != nil {
-			return nil, mErr
-		}
-		var thinkingMap map[string]any
-		if uErr := json.Unmarshal(rawThinking, &thinkingMap); uErr != nil {
-			return nil, uErr
-		}
-		gc["thinkingConfig"] = thinkingMap
-	}
-	if gc != nil {
-		if res.Attributes.Temperature != nil && !*res.Attributes.Temperature {
-			delete(gc, "temperature")
-		}
-		if res.Attributes.TopP != nil && !*res.Attributes.TopP {
-			delete(gc, "topP")
-			delete(gc, "top_p")
-		}
-		if limit := res.Attributes.OutputLimit; limit != nil {
-			if cur, ok := gc["maxOutputTokens"].(float64); ok && int(cur) > *limit {
-				gc["maxOutputTokens"] = *limit
-			}
-		}
-	}
-	return json.Marshal(doc)
 }
 
 // newAgBenchDeterministicRuntime returns a deterministic convert.Runtime with a

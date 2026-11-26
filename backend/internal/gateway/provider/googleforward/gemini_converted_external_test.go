@@ -29,10 +29,10 @@ import (
 // TestGeminiForwardConverted_CallMemoryReplayAndSignatureRetryWithStripEffort
 // exercises two-turn tool-call replay, late streamed thoughtSignature updates,
 // scope isolation, and HTTP 400 signature-rejection compatibility retry across
-// Messages, Responses, and Chat Completions with UseIRConversion enabled.
-// Retries must drop replayed tokens and CallMemory IDs, write
-// skip_thought_signature_validator on the step's first call, preserve
-// StripEffort, and still seal new response tokens onto the successful reply.
+// Messages, Responses, and Chat Completions. Retries must drop replayed tokens
+// and CallMemory IDs, write skip_thought_signature_validator on the step's
+// first call, preserve StripEffort, and still seal new response tokens onto
+// the successful reply.
 func TestGeminiForwardConverted_CallMemoryReplayAndSignatureRetryWithStripEffort(t *testing.T) {
 	const model = "gemini-2.5-flash"
 	const answerWithNewThought = `{"candidates":[{"content":{"parts":[{"text":"fresh thought","thought":true,"thoughtSignature":"fresh-sig-turn2"},{"text":"done"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":4}}`
@@ -46,7 +46,7 @@ func TestGeminiForwardConverted_CallMemoryReplayAndSignatureRetryWithStripEffort
 				stub := &queuedHTTPUpstreamStub{}
 				svc := newGeminiFixture(geminiDependencies{
 					httpUpstream:  stub,
-					cfg:           &googleforward.Options{UseIRConversion: true},
+					cfg:           &googleforward.Options{},
 					tokenProvider: newGeminiTokenSourceForTest(),
 				})
 				executor := &httpapi.GeminiExecutor{Runtime: svc}
@@ -251,7 +251,7 @@ func TestGeminiForwardConverted_CursorInputShapedChatSingleHopPreservesToolMapAn
 	}
 	svc := newGeminiFixture(geminiDependencies{
 		httpUpstream: stub,
-		cfg:          &googleforward.Options{UseIRConversion: true},
+		cfg:          &googleforward.Options{},
 	})
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
@@ -305,10 +305,10 @@ func TestGeminiForwardConverted_CursorInputShapedChatSingleHopPreservesToolMapAn
 
 // TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 // sends a Responses hosted web_search request through ForwardAsResponses onto
-// AI Studio API-key and project-bearing Code Assist OAuth Gemini targets under
-// UseIRConversion. AI Studio REST requests must normalize googleSearch to
-// google_search, whereas Code Assist OAuth requests must wrap v1internal SSE
-// without snake-case tool renaming.
+// AI Studio API-key and project-bearing Code Assist OAuth Gemini targets. AI
+// Studio REST requests must normalize googleSearch to google_search, whereas
+// Code Assist OAuth requests must wrap v1internal SSE without snake-case tool
+// renaming.
 func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping(t *testing.T) {
 	reqBody := `{"model":"gemini-2.5-flash","stream":false,"tools":[{"type":"web_search"}],"input":"latest go release"}`
 
@@ -326,7 +326,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 		}
 		svc := newGeminiFixture(geminiDependencies{
 			httpUpstream: stub,
-			cfg:          &googleforward.Options{UseIRConversion: true},
+			cfg:          &googleforward.Options{},
 		})
 		provider := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
@@ -366,7 +366,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 		}
 		svc := newGeminiFixture(geminiDependencies{
 			httpUpstream:  stub,
-			cfg:           &googleforward.Options{UseIRConversion: true},
+			cfg:           &googleforward.Options{},
 			tokenProvider: newGeminiTokenSourceForTest(),
 		})
 		provider := &gatewayprovider.ExecutionProvider{
@@ -397,7 +397,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 
 // TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupported
 // submits malformed JSON, missing models, and unsupported "ultra" reasoning
-// effort across Messages, Responses, and Chat Completions under UseIRConversion.
+// effort across Messages, Responses, and Chat Completions.
 // Every case must return MODEL_CAPABILITY_UNSUPPORTED without upstream calls or
 // health writes, rendering HTTP 400 JSON or untimed terminal SSE when pre-committed.
 func TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupported(t *testing.T) {
@@ -420,7 +420,7 @@ func TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupport
 				trace := &geminiFailureTrace{}
 				store := &geminiFailureStore{trace: trace}
 				stub := &queuedHTTPUpstreamStub{}
-				cfg := &googleforward.Options{Configured: true, UseIRConversion: true}
+				cfg := &googleforward.Options{Configured: true}
 				svc := newGeminiFixture(geminiDependencies{
 					httpUpstream:   stub,
 					providerRepo:   store,
@@ -477,7 +477,7 @@ func TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupport
 
 // TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailures
 // exercises both HTTP >= 400 responses and HTTP 200 in-stream error frames
-// through ForwardConverted with UseIRConversion enabled. Provider health policy
+// through ForwardConverted. Provider health policy
 // must persist at most once per attempt and never duplicate writes across stages.
 func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailures(t *testing.T) {
 	t.Run("http_401_and_503_temp_rule_write_health_once", func(t *testing.T) {
@@ -488,7 +488,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 		} {
 			trace := &geminiFailureTrace{}
 			store := &geminiFailureStore{trace: trace}
-			cfg := &googleforward.Options{Configured: true, LogErrorBody: true, UseIRConversion: true}
+			cfg := &googleforward.Options{Configured: true, LogErrorBody: true}
 			transport := &geminiCompatHTTPUpstreamStub{
 				response: &http.Response{
 					StatusCode: http.StatusUnauthorized,
@@ -528,7 +528,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 			t.Run(fmt.Sprintf("started=%t", started), func(t *testing.T) {
 				trace := &geminiFailureTrace{}
 				store := &geminiFailureStore{trace: trace}
-				cfg := &googleforward.Options{Configured: true, UseIRConversion: true}
+				cfg := &googleforward.Options{Configured: true}
 				ssePayload := "data: {\"error\":{\"code\":401,\"message\":\"revoked key\"}}\n\n"
 				if started {
 					ssePayload = "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":1}}\n\n" + ssePayload
@@ -600,7 +600,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 				}
 				svc := newGeminiFixture(geminiDependencies{
 					httpUpstream: stub,
-					cfg:          &googleforward.Options{Configured: true, UseIRConversion: true},
+					cfg:          &googleforward.Options{Configured: true},
 				})
 				provider := &gatewayprovider.ExecutionProvider{
 					Record: providercore.Record{
@@ -666,7 +666,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 		}
 		svc := newGeminiFixture(geminiDependencies{
 			httpUpstream: stub,
-			cfg:          &googleforward.Options{Configured: true, UseIRConversion: true},
+			cfg:          &googleforward.Options{Configured: true},
 		})
 		provider := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{

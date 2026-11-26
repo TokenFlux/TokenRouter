@@ -182,10 +182,10 @@ func (b *geminiMessageAttemptBridge) Acquire() bool {
 // The byte baseline is captured after acquisition and before output,
 // separating retry commitment from already written HTTP headers. Forward
 // releases the provider lease before schedule reporting, skipping scheduler
-// feedback on local model-attribute rejections only when Gemini IR conversion
-// is enabled, and preserves partial result/error observations. A classified
-// UpstreamFailoverError supplies retry policy to the text loop, which decides
-// later recovery rather than replaying here.
+// feedback on local model-attribute rejections, and preserves partial
+// result/error observations. A classified UpstreamFailoverError supplies retry
+// policy to the text loop, which decides later recovery rather than replaying
+// here.
 func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textflow.Outcome {
 	var err error
 	// Carry the attempt's provider-switch state into forwarding.
@@ -215,9 +215,9 @@ func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textfl
 	if b.providerReleaseFunc != nil {
 		b.providerReleaseFunc()
 	}
-	// Skip scheduler score penalties on local model-attribute rejections only when
-	// Gemini IR conversion is enabled, preserving legacy schedule reporting when disabled.
-	if !b.binding().useGeminiIRConversion() || !routing.IsModelAttributeError(err) {
+	// Skip scheduler score penalties on local model-attribute rejections so
+	// client capability mismatches do not degrade healthy Gemini accounts.
+	if !routing.IsModelAttributeError(err) {
 		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
 	}
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward}

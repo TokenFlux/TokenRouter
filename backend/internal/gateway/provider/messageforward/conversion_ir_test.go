@@ -32,10 +32,10 @@ import (
 
 // conversion_ir_test.go exercises IR-based Chat and Responses conversion across
 // AWS Bedrock (SigV4 and API-key modes over binary AWS EventStream frames),
-// Google Vertex service accounts, and Anthropic OAuth behind UseIRConversion.
-// Assertions cover regional routing validation, 1h cache TTL capability rules,
-// cross-model signature stripping with SigV4 re-signing, pre-semantic EventStream
-// exception failover, and OAuth tool-name restoration composed with IR tool raising.
+// Google Vertex service accounts, and Anthropic OAuth. Assertions cover
+// regional routing validation, 1h cache TTL capability rules, cross-model
+// signature stripping with SigV4 re-signing, pre-semantic EventStream exception
+// failover, and OAuth tool-name restoration composed with IR tool raising.
 
 // convertedBoundaryFixture extends privateHTTPBoundary with ConvertedHTTPBoundary
 // error and notice capture for unit assertions on Runtime.Converted.
@@ -208,8 +208,8 @@ func buildTestSigV4BedrockProvider(region string) *gatewayprovider.ExecutionProv
 
 // TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream verifies that Runtime
 // Chat and Responses delegate to Bedrock regional routing, SigV4 or bearer
-// signing, and AWS EventStream decoding when UseIRConversion is enabled. It also
-// confirms amazon-bedrock-invocationMetrics populate normalized token usage.
+// signing, and AWS EventStream decoding. It also confirms
+// amazon-bedrock-invocationMetrics populate normalized token usage.
 func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 	streamBytes := buildTestBedrockChunkStream(
 		`{"type":"message_start","message":{"id":"msg_bdrk_1","type":"message","role":"assistant","model":"us.anthropic.claude-sonnet-4-6","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`,
@@ -233,7 +233,7 @@ func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 				}, nil
 			},
 		}
-		svc := NewRuntime(Dependencies{Transport: capture}, Options{UseIRConversion: true})
+		svc := NewRuntime(Dependencies{Transport: capture}, Options{})
 		rec := httptest.NewRecorder()
 		boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 		provider := buildTestSigV4BedrockProvider("us-east-1")
@@ -280,7 +280,7 @@ func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 				}, nil
 			},
 		}
-		svc := NewRuntime(Dependencies{Transport: capture}, Options{UseIRConversion: true})
+		svc := NewRuntime(Dependencies{Transport: capture}, Options{})
 		rec := httptest.NewRecorder()
 		boundary := newConvertedBoundaryFixture(t, rec, "/v1/chat/completions")
 		provider := &gatewayprovider.ExecutionProvider{
@@ -327,7 +327,7 @@ func TestRuntimeConverted_BedrockRegionalRoutingError(t *testing.T) {
 			return nil, nil
 		},
 	}
-	svc := NewRuntime(Dependencies{Transport: capture}, Options{UseIRConversion: true})
+	svc := NewRuntime(Dependencies{Transport: capture}, Options{})
 	rec := httptest.NewRecorder()
 	boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 	// claude-sonnet-4-6 is restricted to BedrockCommercialSources, so us-gov-west-1 is rejected.
@@ -386,7 +386,7 @@ func TestRuntimeConverted_BedrockSignature400StrippingReSignsPayload(t *testing.
 		},
 	}
 
-	svc := NewRuntime(Dependencies{Transport: capture}, Options{UseIRConversion: true, ResponseReadLimit: 1 << 20})
+	svc := NewRuntime(Dependencies{Transport: capture}, Options{ResponseReadLimit: 1 << 20})
 	rec := httptest.NewRecorder()
 	boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 	provider := buildTestSigV4BedrockProvider("us-east-1")
@@ -433,7 +433,7 @@ func TestRuntimeConverted_BedrockPreSemanticExceptionFailover(t *testing.T) {
 		},
 	}
 
-	svc := NewRuntime(Dependencies{Transport: capture}, Options{UseIRConversion: true})
+	svc := NewRuntime(Dependencies{Transport: capture}, Options{})
 	rec := httptest.NewRecorder()
 	boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 	provider := buildTestSigV4BedrockProvider("us-east-1")
@@ -455,7 +455,7 @@ func TestRuntimeConverted_BedrockPreSemanticExceptionFailover(t *testing.T) {
 // older Claude 3.5 routes strip unsupported ttl fields during Bedrock sanitization.
 func TestRuntimeConverted_BedrockForce1hCacheByCapability(t *testing.T) {
 	ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), true)
-	svc := NewRuntime(Dependencies{}, Options{UseIRConversion: true})
+	svc := NewRuntime(Dependencies{}, Options{})
 	provider := buildTestSigV4BedrockProvider("us-east-1")
 
 	makePrepared := func(model string) []byte {
@@ -498,9 +498,9 @@ func TestRuntimeConverted_BedrockForce1hCacheByCapability(t *testing.T) {
 }
 
 // TestRuntimeConverted_VertexAndOAuthToolRestoration exercises Google Vertex
-// service_account streamRawPredict routing and Anthropic OAuth conversion under
-// UseIRConversion. OAuth attempts must preserve Mimic -> CacheLimit -> 1h TTL
-// ordering and restore rewritten session tool names before IR custom_tool_call raising.
+// service_account streamRawPredict routing and Anthropic OAuth conversion.
+// OAuth attempts must preserve Mimic -> CacheLimit -> 1h TTL ordering and
+// restore rewritten session tool names before IR custom_tool_call raising.
 func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 	t.Run("Vertex service_account Responses conversion", func(t *testing.T) {
 		sseStream := strings.Join([]string{
@@ -526,7 +526,7 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 				return p.GetCredential("access_token"), nil
 			},
 		}
-		svc := NewRuntime(Dependencies{Transport: capture, Credentials: creds}, Options{UseIRConversion: true})
+		svc := NewRuntime(Dependencies{Transport: capture, Credentials: creds}, Options{})
 		rec := httptest.NewRecorder()
 		boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 		provider := &gatewayprovider.ExecutionProvider{
@@ -589,7 +589,7 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 				return p.GetCredential("access_token"), nil
 			},
 		}
-		svc := NewRuntime(Dependencies{Transport: capture, Credentials: creds}, Options{UseIRConversion: true})
+		svc := NewRuntime(Dependencies{Transport: capture, Credentials: creds}, Options{})
 		rec := httptest.NewRecorder()
 		boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 		provider := &gatewayprovider.ExecutionProvider{

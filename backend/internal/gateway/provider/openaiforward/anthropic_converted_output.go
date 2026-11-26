@@ -228,11 +228,6 @@ func ReadConvertedAnthropicBuffered(
 			zap.String("request_id", requestID),
 			zap.Duration("interval", readAnthropicStreamInterval(options.StreamInterval)),
 		)
-		if options.PreOutputReadFailure != nil {
-			if foErr := options.PreOutputReadFailure(scanErr); foErr != nil {
-				return nil, foErr
-			}
-		}
 		writeConvertedAnthropicUnstartedError(c, options, http.StatusBadGateway, errTypeDefault, "server_error", "Upstream stream data interval timeout")
 		return collector.PartialResult(), scanErr
 	}

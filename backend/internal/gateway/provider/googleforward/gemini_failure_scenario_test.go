@@ -22,7 +22,7 @@ import (
 )
 
 // gemini_failure_scenario_test.go compares final failure behavior through the
-// public entry points in gemini_attempts.go and gemini_openai.go. Shared fixtures
+// public entry points in gemini_attempts.go and gemini_converted.go. Shared fixtures
 // capture provider writes, HTTP headers, and diagnostic events in one sequence
 // so protocol differences remain observable across both source files.
 

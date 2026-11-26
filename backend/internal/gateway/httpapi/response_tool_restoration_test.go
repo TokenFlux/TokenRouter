@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -142,41 +141,10 @@ func TestRestoreCodexToolNamesFromSSEContextUsesEventLineTypeWithoutAddingType(t
 	require.False(t, gjson.GetBytes(restored, "type").Exists())
 }
 
-// TestClearGrokResponsesClientToolMappingRemovesStaleContextState seeds a
-// meaningful Grok lowered-tool mapping in request state. Clearing must make the
-// getter report absent restoration data for the next consumer.
-func TestClearGrokResponsesClientToolMappingRemovesStaleContextState(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	SetGrokResponsesClientToolMapping(c, bridge.ResponsesClientToolMapping{
-		CustomTools: map[string]bool{"stale_tool": true},
-	})
-
-	_, seeded := GrokResponsesClientToolMapping(c)
-	require.True(t, seeded)
-	ClearGrokResponsesClientToolMapping(c)
-	_, remains := GrokResponsesClientToolMapping(c)
-	require.False(t, remains)
-}
-
-// TestClearOpenAIResponsesClientToolMappingRemovesStaleContextState seeds an
-// OpenAI custom-tool mapping before another output phase. Clearing must remove
-// its meaningful-presence flag so later restoration cannot reuse stale
-// evidence.
-func TestClearOpenAIResponsesClientToolMappingRemovesStaleContextState(t *testing.T) {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	SetOpenAIResponsesClientToolMapping(c, bridge.ResponsesClientToolMapping{CustomTools: map[string]bool{"exec": true}})
-
-	ClearOpenAIResponsesClientToolMapping(c)
-
-	_, ok := OpenAIResponsesClientToolMapping(c)
-	require.False(t, ok)
-}
-
 // TestIRResponsesClientToolMapStateAndBufferedRestoration publishes OpenAI,
 // Grok, and WS HTTP bridge IR ToolMaps on request state. It verifies deep-copy
 // isolation, lossless integer preservation on buffered restoration, non-object
-// safety, and clean fallback to legacy mappings when IR slots are cleared.
+// safety, and clean state reset when IR slots are cleared.
 func TestIRResponsesClientToolMapStateAndBufferedRestoration(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 

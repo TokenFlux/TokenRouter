@@ -6,13 +6,11 @@ var (
 	ResolveProjectForTest                   = resolveAntigravityProjectID
 	EnsureSignatureForTest                  = ensureGeminiFunctionCallThoughtSignatures
 	ReplaceThoughtSignaturesLosslessForTest = replaceGeminiThoughtSignaturesLossless
-	ConvertClaudeForTest                    = convertClaudeMessagesToGeminiGenerateContent
 	GeminiResponseForTest                   = (*Gemini).geminiResponseAdapter
 	AntigravityResponseForTest              = (*Antigravity).antigravityResponseAdapter
 	ErrorBodyLimitForTest                   = (*Antigravity).upstreamErrorBodyReadLimit
 	GeminiFailoverForTest                   = (*Gemini).shouldFailoverGeminiUpstreamError
 	GeminiPolicyForTest                     = (*Gemini).applyGeminiUpstreamErrorPolicy
-	AntigravityBodyForTest                  = (*Antigravity).buildAntigravityCompatGeminiBody
 )
 
 // AttemptForTest exposes request-local attempt observations to external

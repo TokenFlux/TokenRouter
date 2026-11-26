@@ -457,7 +457,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			if !ok {
 				panic("unexpected websocket ingress lease type")
 			}
-			return gatewayws.RelayTurn(ctx, streamPort, typedLease, input, turn, gatewayws.StreamOptions{ProviderID: provider.Record.ID, WriteTimeout: s.openAIWSWriteTimeout(), ReadTimeout: s.openAIWSReadTimeout(), PreviousRecovery: s.openAIWSIngressPreviousResponseRecoveryEnabled(), Debug: debugEnabled, UseIRConversion: s.UseIRConversion}, streamHooks)
+			return gatewayws.RelayTurn(ctx, streamPort, typedLease, input, turn, gatewayws.StreamOptions{ProviderID: provider.Record.ID, WriteTimeout: s.openAIWSWriteTimeout(), ReadTimeout: s.openAIWSReadTimeout(), PreviousRecovery: s.openAIWSIngressPreviousResponseRecoveryEnabled(), Debug: debugEnabled}, streamHooks)
 		},
 
 		PinFn:       func(id int64, conn string) bool { return pool.PinConn(id, conn) },

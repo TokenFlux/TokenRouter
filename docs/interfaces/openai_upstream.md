@@ -86,7 +86,7 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 
 ### 报文、流生命周期与 usage 兼容
 
-协议编解码与跨协议转换归 `protocol/openai` 和 `protocol/bridge`，平台单次执行与响应读取归 `upstream/openai`，全局故障转移循环统一在 `gateway/text`（WS 在 `gateway/ws`）。跨协议转换合并稀疏用量时优先采用嵌套终态字段，区分显式零与缺失字段，详见[客户端用量与缓存](protocol_capabilities.md#client_usage_cache)。
+原生报文归 `protocol/openai`，跨协议转换与同协议客户端工具适配归 `protocol/convert` 和 `protocol/codec/*`，平台单次执行与响应读取归 `upstream/openai`，全局故障转移循环统一在 `gateway/text`（WS 在 `gateway/ws`）。跨协议转换合并稀疏用量时优先采用嵌套终态字段，区分显式零与缺失字段，详见[客户端用量与缓存](protocol_capabilities.md#client_usage_cache)。
 
 HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态（仅限 HTTP，不影响 WS 与其他协议）：
 

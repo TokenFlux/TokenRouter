@@ -64,9 +64,6 @@ type UnifiedTextExecutor struct {
 	// queue action.
 	MessageQueueMode string
 	MessageQueueWait time.Duration // native message queue wait budget
-	// UseIRConversion selects merged protocol/convert platform entry points for
-	// cross-protocol text attempts when true; production assembly leaves it false.
-	UseIRConversion bool
 }
 
 // EnforceClient installs the supplied execution context and checks
@@ -260,49 +257,17 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 	}
 	switch target.Record.Platform {
 	case provider.PlatformAnthropic:
-		if source != protocol.ProtocolAnthropicMessages && e.UseIRConversion && e.Anthropic.UseIRConversion() {
-			result, err = e.Anthropic.ForwardConverted(ctx, c, target, source, body)
-			break
-		}
-		switch source {
-		case protocol.ProtocolAnthropicMessages:
+		if source == protocol.ProtocolAnthropicMessages {
 			result, err = e.Anthropic.Forward(ctx, c, target, parsed)
-		case protocol.ProtocolOpenAIResponses:
-			result, err = e.Anthropic.ForwardAsResponses(ctx, c, target, body, nil)
-		default:
-			result, err = e.Anthropic.ForwardAsChatCompletions(ctx, c, target, body, nil)
+		} else {
+			result, err = e.Anthropic.ForwardConverted(ctx, c, target, source, body)
 		}
 	case provider.PlatformGemini:
 		result, err = e.forwardGemini(ctx, c, target, body, source)
 	case provider.PlatformAntigravity:
 		result, err = e.forwardAntigravity(ctx, c, target, body, source)
 	case provider.PlatformQoder:
-		if e.UseIRConversion && e.Qoder.UseIRConversion() {
-			result, err = e.forwardQoderConverted(ctx, c, target, body, source)
-			break
-		}
-		before := HeartbeatAdjustedWrittenSize(c)
-		result, err = ForwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source)
-		// Retry within this target when its exchange has no result or writer-size
-		// change after subtracting heartbeats. Headers committed without a recorded
-		// heartbeat retain Gin's zero size and still close this recovery path.
-		if err != nil && result == nil && HeartbeatAdjustedWrittenSize(c) == before && qoder.MayRefreshAttempt(err) && e.QoderRefresh != nil {
-			fresh, refreshErr := e.QoderRefresh.RefreshProviderSession(ctx, &target.Record)
-			// A usable refreshed record replaces this attempt target before its one
-			// retry; unsuccessful refresh retains the first exchange error for outer
-			// failure handling.
-			if refreshErr == nil && fresh != nil {
-				target.Record = *fresh
-				result, err = ForwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source)
-			}
-		}
-		if local, ok := errors.AsType[*qoder.RequestError](err); ok {
-			// Mixed-platform attempts use the common capability rejection to suppress
-			// scheduling feedback. Keep the native reason for the client's error body.
-			failure := apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", local.Message).WithCause(err)
-			writeLocalTextError(c, source, failure, local.Code)
-			return nil, failure
-		}
+		result, err = e.forwardQoderConverted(ctx, c, target, body, source)
 	default:
 		// A compatible platform can route a model through Gemini encoding; that
 		// route uses the Gemini executor regardless of the provider platform.
@@ -315,46 +280,21 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 }
 
 // forwardGemini runs one Gemini-encoded exchange for the client source and
-// records the Gemini endpoint before dispatch. When UseIRConversion is enabled
-// on both UnifiedTextExecutor and the Gemini runtime, all client protocols
-// (including OpenCode Gemini routes) enter the merged ForwardConverted path;
+// records the Gemini endpoint before dispatching through ForwardConverted;
 // partial results remain available alongside errors for caller conversion.
 func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
 	SetActualUpstreamEndpoint(c, EndpointGeminiModels)
-	if e.UseIRConversion && e.Gemini.UseIRConversion() {
-		return e.Gemini.ForwardConverted(ctx, c, target, source, body)
-	}
-	switch source {
-	case protocol.ProtocolAnthropicMessages:
-		return e.Gemini.Forward(ctx, c, target, body)
-	case protocol.ProtocolOpenAIResponses:
-		return e.Gemini.ForwardAsResponses(ctx, c, target, body, nil)
-	default:
-		return e.Gemini.ForwardAsChatCompletions(ctx, c, target, body)
-	}
+	return e.Gemini.ForwardConverted(ctx, c, target, source, body)
 }
 
 // forwardAntigravity runs one Antigravity OAuth exchange for source and records
-// the Antigravity GenerateContent endpoint before dispatch. When UseIRConversion
-// is enabled on both UnifiedTextExecutor and the Antigravity runtime, Messages,
-// Responses, and Chat (including Cursor input-shaped Chat payloads) enter the
-// merged ForwardConverted request entry point with sticky-session state;
-// otherwise the legacy protocol-specific forwarders execute unchanged.
+// the Antigravity GenerateContent endpoint before dispatching through
+// ForwardConverted with sticky-session state.
 func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
 	SetActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
 	sticky, ok := requeststate.PrefetchedStickyProviderIDFromContext(ctx)
 	isSticky := ok && sticky == target.Record.ID
-	if e.UseIRConversion && e.Antigravity.UseIRConversion() {
-		return e.Antigravity.ForwardConverted(ctx, c, target, source, body, isSticky)
-	}
-	switch source {
-	case protocol.ProtocolAnthropicMessages:
-		return e.Antigravity.Forward(ctx, c, target, body, isSticky)
-	case protocol.ProtocolOpenAIResponses:
-		return e.Antigravity.ForwardAsResponses(ctx, c, target, body, nil)
-	default:
-		return e.Antigravity.ForwardAsChatCompletions(ctx, c, target, body, nil)
-	}
+	return e.Antigravity.ForwardConverted(ctx, c, target, source, body, isSticky)
 }
 
 // forwardQoderConverted executes one Qoder exchange through protocol/convert

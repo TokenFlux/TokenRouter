@@ -1,17 +1,11 @@
 package googleforward_test
 
 import (
-	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -215,12 +209,10 @@ func TestResolveGeminiImageCount(t *testing.T) {
 	})
 }
 
-// TestAntigravityCallMemoryScopingAndLegacyUnchanged exercises Antigravity
-// UseIRConversion and CallMemory across nil receivers, invalid scopes, shared
-// GeminiToolCalls stores, standalone zero-value fallbacks, and Exchange round
-// trips. Legacy forwarding with UseIRConversion disabled must remain unchanged
-// and leave CallMemory unpopulated.
-func TestAntigravityCallMemoryScopingAndLegacyUnchanged(t *testing.T) {
+// TestAntigravityCallMemoryScoping exercises Antigravity and Gemini CallMemory
+// across nil receivers, invalid scopes, shared GeminiToolCalls stores,
+// standalone zero-value fallbacks, and Exchange round trips.
+func TestAntigravityCallMemoryScoping(t *testing.T) {
 	validScope := session.GeminiToolScope{
 		APIKeyID:   41,
 		ProviderID: 3757,
@@ -230,13 +222,10 @@ func TestAntigravityCallMemoryScopingAndLegacyUnchanged(t *testing.T) {
 	t.Run("nil receivers and invalid scopes return nil CallMemory", func(t *testing.T) {
 		var nilAG *googleforward.Antigravity
 		var nilGem *googleforward.Gemini
-		require.False(t, nilAG.UseIRConversion())
-		require.False(t, nilGem.UseIRConversion())
 		require.Nil(t, nilAG.CallMemory(validScope))
 		require.Nil(t, nilGem.CallMemory(validScope))
 
 		var standalone googleforward.Antigravity
-		require.False(t, standalone.UseIRConversion())
 		for _, badScope := range []session.GeminiToolScope{
 			{},
 			{APIKeyID: 0, ProviderID: 3757, Model: "claude-sonnet-4-5"},
@@ -251,15 +240,11 @@ func TestAntigravityCallMemoryScopingAndLegacyUnchanged(t *testing.T) {
 	t.Run("shared ToolCalls isolates by API key provider and mapped model while zero-value runtime falls back cleanly", func(t *testing.T) {
 		sharedStore := &session.GeminiToolCalls{}
 		gemSvc := &googleforward.Gemini{
-			Options:   googleforward.Options{UseIRConversion: true},
 			ToolCalls: sharedStore,
 		}
 		agSvc := &googleforward.Antigravity{
-			Options:   googleforward.Options{UseIRConversion: true},
 			ToolCalls: sharedStore,
 		}
-		require.True(t, gemSvc.UseIRConversion())
-		require.True(t, agSvc.UseIRConversion())
 
 		agClaudeMem := agSvc.CallMemory(validScope)
 		require.NotNil(t, agClaudeMem)
@@ -339,59 +324,6 @@ func TestAntigravityCallMemoryScopingAndLegacyUnchanged(t *testing.T) {
 			require.Equal(t, "sig_"+family.wantScheme, gjson.GetBytes(upBytes, "contents.1.parts.0.thoughtSignature").String())
 			require.Equal(t, "call_ag_77", gjson.GetBytes(upBytes, "contents.2.parts.0.functionResponse.id").String())
 			require.Equal(t, "ok", gjson.GetBytes(upBytes, "contents.2.parts.0.functionResponse.response.result").String())
-		}
-	})
-
-	t.Run("UseIRConversion false keeps legacy Antigravity forwarding unchanged and leaves ToolCalls untouched", func(t *testing.T) {
-		toolStream := `data: {"response":{"responseId":"resp_legacy_ag","candidates":[{"content":{"parts":[{"functionCall":{"id":"call_legacy_ag","name":"lookup","args":{"city":"Tokyo"}},"thoughtSignature":"sig_legacy_ag"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3}}}` + "\n\n"
-		upstream := &queuedHTTPUpstreamStub{
-			responses: []*http.Response{
-				{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(toolStream))},
-				{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(toolStream))},
-				{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(toolStream))},
-			},
-		}
-		sharedStore := &session.GeminiToolCalls{}
-		svc := newAntigravityCompatibilityFixture(
-			googleforward.Options{MaxLineSize: 500 * 1024 * 1024, UseIRConversion: false},
-			upstream,
-		)
-		svc.ToolCalls = sharedStore
-		require.False(t, svc.UseIRConversion())
-
-		prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
-		msgBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"weather"}],"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}]}`)
-		cMsg, recMsg := newAntigravityCompatContext(http.MethodPost, "/v1/messages", msgBody)
-		cMsg.Set("api_key", &apikey.APIKey{ID: 41})
-		resMsg, err := svc.Forward(context.Background(), gatewayhttp.NewGoogleBoundary(cMsg, svc.Options, true), prov, msgBody, false)
-		require.NoError(t, err)
-		require.NotNil(t, resMsg)
-		require.Contains(t, recMsg.Body.String(), `"call_legacy_ag"`)
-
-		chatBody := []byte(`{"model":"gemini-3.1-pro-high","messages":[{"role":"user","content":"weather"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}`)
-		cChat, recChat := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", chatBody)
-		cChat.Set("api_key", &apikey.APIKey{ID: 41})
-		resChat, err := svc.ForwardAsChatCompletions(context.Background(), gatewayhttp.NewGoogleBoundary(cChat, svc.Options, true), prov, chatBody, nil)
-		require.NoError(t, err)
-		require.NotNil(t, resChat)
-		require.Contains(t, recChat.Body.String(), `"call_legacy_ag"`)
-
-		respBody := []byte(`{"model":"gemini-3.1-pro-high","input":"weather","tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}]}`)
-		cResp, recResp := newAntigravityCompatContext(http.MethodPost, "/v1/responses", respBody)
-		cResp.Set("api_key", &apikey.APIKey{ID: 41})
-		resResp, err := svc.ForwardAsResponses(context.Background(), gatewayhttp.NewGoogleBoundary(cResp, svc.Options, true), prov, respBody, nil)
-		require.NoError(t, err)
-		require.NotNil(t, resResp)
-		require.Contains(t, recResp.Body.String(), `"call_legacy_ag"`)
-
-		// Legacy UseIRConversion=false paths must not write into CallMemory.
-		for _, m := range []string{"claude-sonnet-4-5", "gemini-3.1-pro-high"} {
-			_, recalled := svc.CallMemory(session.GeminiToolScope{
-				APIKeyID:   41,
-				ProviderID: prov.Record.ID,
-				Model:      m,
-			}).Recall("call_legacy_ag")
-			require.False(t, recalled, "legacy path should not populate CallMemory for model %s", m)
 		}
 	})
 }

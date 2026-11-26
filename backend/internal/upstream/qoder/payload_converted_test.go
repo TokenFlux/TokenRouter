@@ -111,14 +111,12 @@ func TestPayloadRequestFromIR_PreservesNormalizedSystemAndCapabilities(t *testin
 
 // TestExecutor_ConvertedRequestGatingAndStatelessRejections exercises request
 // decoding, Cursor input-shaped Chat routing, stateless Responses checks, and
-// capability gating behind UseIRConversion=true. Local rejections must return
-// *RequestError with FailureClass="invalid_request" before touching credentials
-// or upstream network clients.
+// capability gating. Local rejections must return *RequestError with
+// FailureClass="invalid_request" before touching credentials or upstream network clients.
 func TestExecutor_ConvertedRequestGatingAndStatelessRejections(t *testing.T) {
 	t.Run("cursor input chat request converts and executes", func(t *testing.T) {
 		var capturedPayload map[string]any
-		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
-		require.True(t, executor.UseIRConversion())
+		executor := NewExecutor(ExecuteOptions{})
 
 		target := &Target{
 			ProviderID: 7,
@@ -237,7 +235,7 @@ func TestExecutor_ConvertedRequestGatingAndStatelessRejections(t *testing.T) {
 			},
 		}
 
-		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{})
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				target := &Target{
@@ -273,7 +271,7 @@ func TestExecutor_ConvertedRequestGatingAndStatelessRejections(t *testing.T) {
 	t.Run("disabled tool capability prunes optional tools while keeping history", func(t *testing.T) {
 		disableTools := false
 		var sentPayload map[string]any
-		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{})
 		target := &Target{
 			ProviderID: 2,
 			Site:       SiteGlobal,
@@ -316,7 +314,7 @@ func TestExecutor_ConvertedRequestGatingAndStatelessRejections(t *testing.T) {
 
 	t.Run("standalone executor without Target.Dialect normalizes billing header and omits empty tool description", func(t *testing.T) {
 		var sentPayload map[string]any
-		executor := NewExecutor(ExecuteOptions{UseIRConversion: true})
+		executor := NewExecutor(ExecuteOptions{})
 		target := &Target{
 			ProviderID: 9,
 			Site:       SiteGlobal,
@@ -347,17 +345,18 @@ func TestExecutor_ConvertedRequestGatingAndStatelessRejections(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, res.Served)
 
-		legacyReq, err := ParseQoderAnthropicMessagesPayload(msgBody)
-		require.NoError(t, err)
-
 		sentMessages := QoderAnySlice(sentPayload["messages"])
 		require.NotEmpty(t, sentMessages)
 		sysMsg, _ := sentMessages[0].(map[string]any)
 		require.Equal(t, "system", sysMsg["role"])
 		systemPrompt, _ := sysMsg["content"].(string)
-		require.Contains(t, systemPrompt, "cch=<cch>;")
-		require.Equal(t, legacyReq.System, systemPrompt)
-		require.Equal(t, QoderFingerprintAny(legacyReq.Tools), QoderFingerprintAny(QoderAnySlice(sentPayload["tools"])))
+		require.Equal(t, "x-anthropic-billing-header: cc_version=2.1.330; cc_entrypoint=cli; cch=<cch>;\nFollow repo instructions.", systemPrompt)
+		tools := QoderAnySlice(sentPayload["tools"])
+		require.Len(t, tools, 1)
+		toolMap, _ := tools[0].(map[string]any)
+		fnMap, _ := toolMap["function"].(map[string]any)
+		require.Equal(t, "pwd_tool", fnMap["name"])
+		require.NotContains(t, fnMap, "description")
 	})
 }
 

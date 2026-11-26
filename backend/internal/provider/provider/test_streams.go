@@ -17,15 +17,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
 
 // test_streams.go converts platform test streams into content, error, and
-// completion events.
-// Provider test streams expose platform content through one typed event sink,
-// but their completion rules differ. Gemini and ordinary Anthropic accept EOF
-// as success, Qoder accepts EOF after a parsed event, and Responses requires a
-// terminal response event.
+// completion events. Provider test streams expose platform content through one
+// typed event sink, but their completion rules differ. Gemini and ordinary
+// Anthropic accept EOF as success, Qoder accepts EOF after a parsed event, and
+// Responses requires a terminal response event.
 //
 // Chat tracks both parsed JSON and finish reasons so a stream ending after a
 // finish reason can succeed while unfinished JSON fails. Gemini emits a frame's
@@ -44,7 +42,7 @@ var sseDataPrefix = regexp.MustCompile(`^data:\s*`)
 type TestStreamOutput struct{}
 
 // wireQoderProbeChatDelta extracts visible delta.content from converted Chat
-// SSE chunks during QoderIR connection probe streaming.
+// SSE chunks during Qoder connection probe streaming.
 type wireQoderProbeChatDelta struct {
 	Content string `json:"content,omitzero"` // incremental visible assistant text
 }
@@ -55,7 +53,7 @@ type wireQoderProbeChatChoice struct {
 }
 
 // wireQoderProbeChatChunk decodes converted Chat Completions SSE chunks emitted
-// by QoderIR without unmarshaling through map[string]any.
+// by TestStreamOutput.Qoder without unmarshaling through map[string]any.
 type wireQoderProbeChatChunk struct {
 	Choices []wireQoderProbeChatChoice `json:"choices,omitzero"` // converted Chat choices array
 }
@@ -98,8 +96,7 @@ func (s TestStreamOutput) Gemini(c *TestRun, body io.Reader) error {
 
 		var data map[string]any
 		// Ignore malformed frame data and continue looking for a usable platform
-		// event. Completion still follows this parser's separate terminal or EOF
-		// rule.
+		// event. Completion still follows this parser's separate terminal or EOF rule.
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
 			continue
 		}
@@ -113,8 +110,7 @@ func (s TestStreamOutput) Gemini(c *TestRun, body io.Reader) error {
 		if candidates, ok := data["candidates"].([]any); ok && len(candidates) > 0 {
 			if candidate, ok := candidates[0].(map[string]any); ok {
 				// A terminating candidate can also carry its final text or image parts.
-				// Emit those parts before finishReason returns so the preview retains that
-				// content.
+				// Emit those parts before finishReason returns so the preview retains that content.
 				if content, ok := candidate["content"].(map[string]any); ok {
 					if parts, ok := content["parts"].([]any); ok {
 						for _, part := range parts {
@@ -147,8 +143,7 @@ func (s TestStreamOutput) Gemini(c *TestRun, body io.Reader) error {
 
 		if errData, ok := data["error"].(map[string]any); ok {
 			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform
-			// shape.
+			// diagnostic until a string message is available from the expected platform shape.
 			errorMsg := "Unknown error"
 			if msg, ok := errData["message"].(string); ok {
 				errorMsg = msg
@@ -190,8 +185,7 @@ func (s TestStreamOutput) Anthropic(c *TestRun, body io.Reader) error {
 
 		var data map[string]any
 		// Ignore malformed frame data and continue looking for a usable platform
-		// event. Completion still follows this parser's separate terminal or EOF
-		// rule.
+		// event. Completion still follows this parser's separate terminal or EOF rule.
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
 			continue
 		}
@@ -210,8 +204,7 @@ func (s TestStreamOutput) Anthropic(c *TestRun, body io.Reader) error {
 			return nil
 		case "error":
 			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform
-			// shape.
+			// diagnostic until a string message is available from the expected platform shape.
 			errorMsg := "Unknown error"
 			if errData, ok := data["error"].(map[string]any); ok {
 				if msg, ok := errData["message"].(string); ok {
@@ -223,64 +216,15 @@ func (s TestStreamOutput) Anthropic(c *TestRun, body io.Reader) error {
 	}
 }
 
-// Qoder parses SSE lines, emits text deltas, and closes its supplied body. Nil
-// bodies, parser failures, scanner failures, and EOF before any parsed event
-// return a probe error.
-//
-// A done event completes immediately, while EOF after at least one parsed event
-// is also accepted as completion. This distinguishes an empty or non-event
-// response from an accepted stream that lacked an explicit final marker. The
-// scanner uses the shared upstream line ceiling, and TestRun retains any sink
-// error generated during these events.
-func (s TestStreamOutput) Qoder(c *TestRun, body io.ReadCloser) error {
-	if body == nil {
-		return s.Error(c, "Qoder response body is nil")
-	}
-	defer func() { _ = body.Close() }()
-
-	scanner := bufio.NewScanner(body)
-	// Match forwarding limits so probes accept the same maximum-sized SSE lines.
-	scanner.Buffer(make([]byte, 0, 64*1024), upstream.DefaultSSELineLimit)
-	seenEvent := false
-	for scanner.Scan() {
-		events, err := qoder.ParseSSELine(scanner.Text())
-		if err != nil {
-			return s.Error(c, err.Error())
-		}
-		for _, event := range events {
-			seenEvent = true
-			if event.Type == "text_delta" && event.Text != "" {
-				s.SendEvent(c, providercore.TestEvent{Type: "content", Text: event.Text})
-			}
-			if event.IsDone {
-				s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-				return nil
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return s.Error(c, fmt.Sprintf("Qoder stream read error: %s", err.Error()))
-	}
-	// At least one parsed Qoder event establishes an accepted stream here. Permit
-	// EOF completion for that case while an entirely empty response remains a
-	// failure.
-	if seenEvent {
-		s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-		return nil
-	}
-	return s.Error(c, "Qoder stream ended before any response")
-}
-
-// QoderIR decodes a Qoder COSY SSE response stream through protocol/sse and
+// Qoder decodes a Qoder COSY SSE response stream through protocol/sse and
 // protocol/convert, emits visible text deltas as probe content events, and
-// closes body on exit. Stage 8 switches QoderProviderTest from Qoder to this
-// method; nil bodies, wrapped upstream API errors, malformed SSE payloads,
-// reader errors, and EOF before any parsed event return a probe error.
+// closes body on exit. Nil bodies, wrapped upstream API errors, malformed SSE
+// payloads, reader errors, and EOF before any parsed event return a probe error.
 //
 // Explicit [DONE] or message_stop termination completes immediately, while
 // clean EOF after at least one parsed Qoder content, reasoning, tool, or usage
 // frame also completes after flushing any buffered text suffix.
-func (s TestStreamOutput) QoderIR(c *TestRun, body io.ReadCloser) error {
+func (s TestStreamOutput) Qoder(c *TestRun, body io.ReadCloser) error {
 	if body == nil {
 		return s.Error(c, "Qoder response body is nil")
 	}
@@ -484,8 +428,7 @@ func (s TestStreamOutput) Responses(c *TestRun, body io.Reader) error {
 
 		var data map[string]any
 		// Ignore malformed frame data and continue looking for a usable platform
-		// event. Completion still follows this parser's separate terminal or EOF
-		// rule.
+		// event. Completion still follows this parser's separate terminal or EOF rule.
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
 			continue
 		}
@@ -502,8 +445,7 @@ func (s TestStreamOutput) Responses(c *TestRun, body io.Reader) error {
 			return nil
 		case "response.failed":
 			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform
-			// shape.
+			// diagnostic until a string message is available from the expected platform shape.
 			errorMsg := "OpenAI response failed"
 			if responseData, ok := data["response"].(map[string]any); ok {
 				if errData, ok := responseData["error"].(map[string]any); ok {
@@ -515,8 +457,7 @@ func (s TestStreamOutput) Responses(c *TestRun, body io.Reader) error {
 			return s.Error(c, errorMsg)
 		case "error":
 			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform
-			// shape.
+			// diagnostic until a string message is available from the expected platform shape.
 			errorMsg := "Unknown error"
 			if errData, ok := data["error"].(map[string]any); ok {
 				if msg, ok := errData["message"].(string); ok {
@@ -537,8 +478,7 @@ func (s TestStreamOutput) SendEvent(c *TestRun, event providercore.TestEvent) {
 		return
 	}
 	// SendEvent cannot return a write failure to every parser call site. Log it
-	// while TestRun retains the first error and cancels cooperative upstream
-	// execution.
+	// while TestRun retains the first error and cancels cooperative upstream execution.
 	if err := c.Emit(event); err != nil {
 		logging.LegacyPrintf("provider.test_streams", "failed to write SSE event: %v", err)
 	}

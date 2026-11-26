@@ -376,10 +376,9 @@ func newDeferredActivityRecorder(t *testing.T) (*providercore.DeferredService, *
 }
 
 // TestGatewayService_AnthropicAPIKeyPassthrough_PrepareNativeReplay verifies
-// Anthropic API key passthrough under UseIRConversion=false and true. Disabled
-// runtimes forward trc1 envelopes verbatim, literal user "trc1:" payloads stay
-// byte-for-byte identical, matching Anthropic carriers restore raw signatures,
-// and emptied foreign-carrier turns receive a non-empty placeholder block.
+// Anthropic API key passthrough continuity-carrier replay. Literal user "trc1:"
+// payloads stay byte-for-byte identical, matching Anthropic carriers restore
+// raw signatures, and emptied foreign-carrier turns receive a non-empty placeholder block.
 func TestGatewayService_AnthropicAPIKeyPassthrough_PrepareNativeReplay(t *testing.T) {
 	anthCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemeAnthropic,
@@ -406,28 +405,18 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_PrepareNativeReplay(t *testin
 	carrierBody := []byte(`{"model":"claude-sonnet-4-6","max_tokens":128,"nonce":9007199254740993,"messages":[{"role":"user","content":"literal trc1:plain:keep"},{"role":"assistant","content":[{"type":"thinking","thinking":"stub","signature":"` + anthCarrier + `"}]},{"role":"user","content":"next"},{"role":"assistant","content":[{"type":"thinking","thinking":"foreign","signature":"` + foreignCarrier + `"}]},{"role":"user","content":"final"}]}`)
 	literalBody := []byte("{\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 128,\n  \"nonce\": 9007199254740993,\n  \"messages\": [{\"role\": \"user\", \"content\": \"literal trc1:plain:keep\"}]\n}")
 
-	// UseIRConversion=false keeps trc1: untouched.
-	upOff := &anthropicHTTPUpstreamRecorder{resp: okResp()}
-	svcOff := newPrivateRuntimeFixture(&Options{Configured: true, ResponseReadLimit: 1 << 20, UseIRConversion: false}, Dependencies{Transport: upOff}, nil)
-	cOff, _ := newPrivateHTTPFixture(httptest.NewRecorder())
-	cOff.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	_, err = passthroughFixture(svcOff, context.Background(), cOff, target, carrierBody, "claude-sonnet-4-6", "claude-sonnet-4-6", false, time.Now())
-	require.NoError(t, err)
-	require.Equal(t, anthCarrier, gjson.GetBytes(upOff.lastBody, "messages.1.content.0.signature").String())
-	require.Equal(t, foreignCarrier, gjson.GetBytes(upOff.lastBody, "messages.3.content.0.signature").String())
-
-	// UseIRConversion=true with literal user "trc1:" preserves exact bytes.
+	// Literal user "trc1:" preserves exact bytes.
 	upLit := &anthropicHTTPUpstreamRecorder{resp: okResp()}
-	svcOn := newPrivateRuntimeFixture(&Options{Configured: true, ResponseReadLimit: 1 << 20, UseIRConversion: true}, Dependencies{Transport: upLit}, nil)
+	svcOn := newPrivateRuntimeFixture(&Options{Configured: true, ResponseReadLimit: 1 << 20}, Dependencies{Transport: upLit}, nil)
 	cLit, _ := newPrivateHTTPFixture(httptest.NewRecorder())
 	cLit.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	_, err = passthroughFixture(svcOn, context.Background(), cLit, target, literalBody, "claude-sonnet-4-6", "claude-sonnet-4-6", false, time.Now())
 	require.NoError(t, err)
 	require.Equal(t, literalBody, upLit.lastBody)
 
-	// UseIRConversion=true unpacks trc1:anthropic and replaces emptied foreign turn with placeholder.
+	// Unpacks trc1:anthropic and replaces emptied foreign turn with placeholder.
 	upOn := &anthropicHTTPUpstreamRecorder{resp: okResp()}
-	svcOn2 := newPrivateRuntimeFixture(&Options{Configured: true, ResponseReadLimit: 1 << 20, UseIRConversion: true}, Dependencies{Transport: upOn}, nil)
+	svcOn2 := newPrivateRuntimeFixture(&Options{Configured: true, ResponseReadLimit: 1 << 20}, Dependencies{Transport: upOn}, nil)
 	cOn, _ := newPrivateHTTPFixture(httptest.NewRecorder())
 	cOn.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	_, err = passthroughFixture(svcOn2, context.Background(), cOn, target, carrierBody, "claude-sonnet-4-6", "claude-sonnet-4-6", false, time.Now())

@@ -14,7 +14,7 @@ import (
 )
 
 // decodedProbeEnvelope decodes a v1internal probe payload built by
-// BuildClaudeTestRequest and BuildClaudeTestRequestIR for parity assertions.
+// BuildClaudeTestRequest and BuildGeminiTestRequest for validation assertions.
 type decodedProbeEnvelope struct {
 	Project     string              `json:"project"`     // GCP project identifier
 	RequestID   string              `json:"requestId"`   // generated agent-* request ID
@@ -62,13 +62,14 @@ func decodeProbeEnvelopeBytes(t *testing.T, raw []byte) decodedProbeEnvelope {
 	return env
 }
 
-// TestBuildClaudeTestRequestIR_ParityAndValidation compares BuildClaudeTestRequestIR
-// against BuildClaudeTestRequest across default, blank, trimmed, and multi-arg
-// prompts for claude-* and gemini-* models. Each generated payload must satisfy
-// strict Gemini request rules while rejecting blank project identifiers.
-func TestBuildClaudeTestRequestIR_ParityAndValidation(t *testing.T) {
+// TestBuildClaudeTestRequest_EnvelopeAndValidation exercises BuildClaudeTestRequest
+// across default, blank, trimmed, and multi-arg prompts for claude-* and
+// gemini-* models. Each generated payload must carry the v1internal envelope,
+// default identity patch, and satisfy strict Gemini request rules while
+// rejecting blank project identifiers.
+func TestBuildClaudeTestRequest_EnvelopeAndValidation(t *testing.T) {
 	t.Run("missing_project_returns_ErrProjectIDRequired", func(t *testing.T) {
-		_, err := BuildClaudeTestRequestIR("   ", "claude-sonnet-4-5", "ping")
+		_, err := BuildClaudeTestRequest("   ", "claude-sonnet-4-5", "ping")
 		require.ErrorIs(t, err, ErrProjectIDRequired)
 	})
 
@@ -106,35 +107,32 @@ func TestBuildClaudeTestRequestIR_ParityAndValidation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			legacyBytes, err := BuildClaudeTestRequest("  proj-probe-42  ", tc.model, tc.prompts...)
+			geminiBytes, err := BuildGeminiTestRequest("  proj-probe-42  ", tc.model, tc.prompts...)
 			require.NoError(t, err)
-			irBytes, err := BuildClaudeTestRequestIR("  proj-probe-42  ", tc.model, tc.prompts...)
+			claudeBytes, err := BuildClaudeTestRequest("  proj-probe-42  ", tc.model, tc.prompts...)
 			require.NoError(t, err)
 
-			legacyEnv := decodeProbeEnvelopeBytes(t, legacyBytes)
-			irEnv := decodeProbeEnvelopeBytes(t, irBytes)
+			geminiEnv := decodeProbeEnvelopeBytes(t, geminiBytes)
+			claudeEnv := decodeProbeEnvelopeBytes(t, claudeBytes)
 
-			require.Equal(t, "proj-probe-42", irEnv.Project)
-			require.Equal(t, strings.TrimSpace(legacyEnv.Project), irEnv.Project)
-			require.Equal(t, legacyEnv.UserAgent, irEnv.UserAgent)
-			require.Equal(t, legacyEnv.RequestType, irEnv.RequestType)
-			require.Equal(t, legacyEnv.Model, irEnv.Model)
-			require.True(t, strings.HasPrefix(irEnv.RequestID, "agent-"))
+			require.Equal(t, "proj-probe-42", claudeEnv.Project)
+			require.Equal(t, geminiEnv.Project, claudeEnv.Project)
+			require.Equal(t, "antigravity", claudeEnv.UserAgent)
+			require.Equal(t, "agent", claudeEnv.RequestType)
+			require.Equal(t, tc.model, claudeEnv.Model)
+			require.True(t, strings.HasPrefix(claudeEnv.RequestID, "agent-"))
 
-			require.Len(t, irEnv.Request.Contents, 1)
-			require.Equal(t, legacyEnv.Request.Contents, irEnv.Request.Contents)
-			require.Equal(t, "user", irEnv.Request.Contents[0].Role)
-			require.Len(t, irEnv.Request.Contents[0].Parts, 1)
-			require.Equal(t, tc.wantPrompt, irEnv.Request.Contents[0].Parts[0].Text)
-			require.Equal(t, 1, irEnv.Request.GenerationConfig.MaxOutputTokens)
-			require.Equal(t, legacyEnv.Request.GenerationConfig.MaxOutputTokens, irEnv.Request.GenerationConfig.MaxOutputTokens)
+			require.Len(t, claudeEnv.Request.Contents, 1)
+			require.Equal(t, "user", claudeEnv.Request.Contents[0].Role)
+			require.Len(t, claudeEnv.Request.Contents[0].Parts, 1)
+			require.Equal(t, tc.wantPrompt, claudeEnv.Request.Contents[0].Parts[0].Text)
+			require.Equal(t, 1, claudeEnv.Request.GenerationConfig.MaxOutputTokens)
 
-			require.NotEmpty(t, irEnv.Request.SystemInstruction.Parts)
-			require.Equal(t, GetDefaultIdentityPatch(), irEnv.Request.SystemInstruction.Parts[0].Text)
-			require.Equal(t, legacyEnv.Request.SystemInstruction.Parts[0].Text, irEnv.Request.SystemInstruction.Parts[0].Text)
+			require.NotEmpty(t, claudeEnv.Request.SystemInstruction.Parts)
+			require.Equal(t, GetDefaultIdentityPatch(), claudeEnv.Request.SystemInstruction.Parts[0].Text)
 
 			// Extract the raw inner "request" object and verify strict Gemini request rules.
-			outerMembers, parseErr := parseOrderedJSONObject(irBytes)
+			outerMembers, parseErr := parseOrderedJSONObject(claudeBytes)
 			require.NoError(t, parseErr)
 			var innerRaw []byte
 			for _, m := range outerMembers {

@@ -15,9 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -79,7 +77,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 		}
 		return nil, err
 	}
-	if o.UseIRConversion && !in.Compact && o.PrepareNativeReplay != nil {
+	if !in.Compact && o.PrepareNativeReplay != nil {
 		// Unpack same-account trc1:xai envelopes or strip cross-account and
 		// foreign carriers before Grok body patching and cache-identity hashing.
 		rewritten, prepErr := o.PrepareNativeReplay(ctx, upstreamModel, body)
@@ -92,47 +90,26 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 		}
 		body = rewritten
 	}
-	var (
-		patchedBody       []byte
-		clientToolMapping bridge.ResponsesClientToolMapping
-		clientToolMap     *convert.ToolMap
-		err               error
-	)
-	if o.UseIRConversion {
-		if irPorts, ok := p.(IRClientToolPorts); ok {
-			irPorts.ClientToolMap(nil)
-		}
-		var dialect convert.Dialect
-		if o.ResolveDialect != nil {
-			dialect = o.ResolveDialect(ctx, upstreamModel, body)
-		}
-		var losses []ir.Loss
-		patchedBody, clientToolMap, losses, err = o.Codec.PatchGrokResponsesBodyWithToolMap(body, upstreamModel, dialect)
-		if err != nil {
-			p.SetError(http.StatusBadRequest, err.Error(), "")
-			p.InvalidRequest(err.Error(), "tools")
-			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
-		}
-		if len(losses) > 0 {
-			logging.FromContext(ctx).Debug(
-				"gateway.grok_responses_tool_adaptation_losses",
-				zap.Int64("provider_id", in.ProviderID),
-				zap.String("model", upstreamModel),
-				zap.Int("loss_count", len(losses)),
-			)
-		}
-		if irPorts, ok := p.(IRClientToolPorts); ok {
-			irPorts.ClientToolMap(clientToolMap)
-		}
-	} else {
-		patchedBody, clientToolMapping, err = o.Codec.PatchGrokResponsesBodyWithClientTools(body, upstreamModel)
-		if err != nil {
-			p.SetError(http.StatusBadRequest, err.Error(), "")
-			p.InvalidRequest(err.Error(), "tools")
-			return nil, err
-		}
-		p.ClientTools(clientToolMapping)
+	p.ClientToolMap(nil)
+	var dialect convert.Dialect
+	if o.ResolveDialect != nil {
+		dialect = o.ResolveDialect(ctx, upstreamModel, body)
 	}
+	patchedBody, clientToolMap, losses, err := o.Codec.PatchGrokResponsesBodyWithToolMap(body, upstreamModel, dialect)
+	if err != nil {
+		p.SetError(http.StatusBadRequest, err.Error(), "")
+		p.InvalidRequest(err.Error(), "tools")
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(err)
+	}
+	if len(losses) > 0 {
+		logging.FromContext(ctx).Debug(
+			"gateway.grok_responses_tool_adaptation_losses",
+			zap.Int64("provider_id", in.ProviderID),
+			zap.String("model", upstreamModel),
+			zap.Int("loss_count", len(losses)),
+		)
+	}
+	p.ClientToolMap(clientToolMap)
 	// Emulate Compact with a Responses summary turn and wrap the result as a compaction item.
 	if in.Compact {
 		patchedBody, err = o.Codec.BuildGrokCompactRequestBody(patchedBody)
@@ -245,10 +222,8 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 			p.ObserveSuccess(ctx, resp.Header, resp.StatusCode, upstreamModel)
 			return false, nil
 		},
-		MaxLineSize:     o.MaxLineSize,
-		ClientTools:     clientToolMapping,
-		UseIRConversion: o.UseIRConversion,
-		ClientToolMap:   clientToolMap,
+		MaxLineSize:   o.MaxLineSize,
+		ClientToolMap: clientToolMap,
 		ReadResponse: func(resp *http.Response, input upstream.AttemptInput, _ upstream.OutputSink) (upstream.ResponsesObservation, error) {
 			if input.Stream {
 				return p.ReadStream(ctx, resp, startTime, originalModel, upstreamModel)

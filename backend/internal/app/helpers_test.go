@@ -894,23 +894,20 @@ type labProvider struct {
 	Extra            map[string]any            // optional provider Extra settings
 }
 
-// labOptions configures providers, group protocol routing, timeouts, and
-// conversion engine wiring for newProtocolLabRouter.
+// labOptions configures providers, group protocol routing, and timeouts for
+// newProtocolLabRouter.
 type labOptions struct {
-	Providers         []labProvider                                         // ordered provider candidates bound to the lab group
-	AllowedProtocols  []protocolcore.ProtocolID                             // optional group allowed_protocols override
-	ProtocolFallbacks map[protocolcore.ProtocolID][]protocolcore.ProtocolID // optional group protocol_fallbacks map
-	// UseIRConversion enables protocol/convert across all assembled gateway
-	// executors and runtimes when true; omitting it keeps legacy conversion.
-	UseIRConversion     bool                               // enables IR conversion wiring across lab executors
-	MaxProviderSwitches int                                // optional failover provider switch cap
-	KeepaliveInterval   time.Duration                      // downstream SSE keepalive ping interval
-	StallTimeout        time.Duration                      // downstream SSE data idle timeout
-	HeaderTimeout       time.Duration                      // upstream HTTP response header timeout
-	Ops                 *opscore.OpsService                // optional Ops error service
-	OpsQueue            gatewayhttp.OpsErrorLogQueue       // optional Ops error capture queue
-	OnTelemetry         func(infratelemetry.RequestRecord) // optional request record capture hook
-	Pricing             map[string]*pricing.ModelPricing   // optional model price overrides
+	Providers           []labProvider                                         // ordered provider candidates bound to the lab group
+	AllowedProtocols    []protocolcore.ProtocolID                             // optional group allowed_protocols override
+	ProtocolFallbacks   map[protocolcore.ProtocolID][]protocolcore.ProtocolID // optional group protocol_fallbacks map
+	MaxProviderSwitches int                                                   // optional failover provider switch cap
+	KeepaliveInterval   time.Duration                                         // downstream SSE keepalive ping interval
+	StallTimeout        time.Duration                                         // downstream SSE data idle timeout
+	HeaderTimeout       time.Duration                                         // upstream HTTP response header timeout
+	Ops                 *opscore.OpsService                                   // optional Ops error service
+	OpsQueue            gatewayhttp.OpsErrorLogQueue                          // optional Ops error capture queue
+	OnTelemetry         func(infratelemetry.RequestRecord)                    // optional request record capture hook
+	Pricing             map[string]*pricing.ModelPricing                      // optional model price overrides
 	// HostOverrides redirects outbound HTTP requests matching lowercase target
 	// hostnames to local test server URLs while keeping official vendor BaseURLs
 	// intact on provider credentials.
@@ -1356,8 +1353,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		}
 		if input.Source.WebSockets == nil {
 			input.Source.WebSockets = &wshttp.OpenAIWebSocketExecutor{OpenAIWSDependencies: wshttp.OpenAIWSDependencies{
-				State:           input.Source.Responses.Lineage.Store,
-				UseIRConversion: input.Source.Text != nil && input.Source.Text.UseIRConversion,
+				State: input.Source.Responses.Lineage.Store,
 			}}
 		}
 		responses, sockets, cache = input.Source.Responses, input.Source.WebSockets, input.Source.Cache
@@ -1400,8 +1396,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		// fixtures usable through unified text entry points.
 		if unified == nil {
 			unified = &gatewayhttp.UnifiedTextExecutor{
-				OpenAI:          responses,
-				UseIRConversion: responses != nil && responses.Text != nil && responses.Text.UseIRConversion,
+				OpenAI: responses,
 			}
 		}
 		bindings := provideOpenAIAttemptBindings(responses, input.Keys, resources(), cyber, input.Rules, input.Moderator, GatewayCompletionRecorders{OpenAI: recorder}, input.Worker, input.Availability, input.Choices, unified, input.Generic, input.Funding, nil, planner, cache)
@@ -5392,11 +5387,9 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 //
 // Zero-valued labOptions fields default to all four text protocols, a 10s
 // keepalive interval, 5s stall and header timeouts, max(len(Providers), 1)
-// failover switches, a fresh gatewaytestkit.QoderClient capture fixture, empty
-// runtime settings, model-attribute rules, and error-passthrough rules, and
-// legacy conversion (UseIRConversion false), while background workers register
-// tb.Cleanup hooks. Setting opts.UseIRConversion propagates that flag across
-// all assembled gateway executors and runtimes.
+// failover switches, a fresh gatewaytestkit.QoderClient capture fixture, and
+// empty runtime settings, model-attribute rules, and error-passthrough rules,
+// while background workers register tb.Cleanup hooks.
 func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	tb.Helper()
 
@@ -5636,15 +5629,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		provideReasoningHistory(cache),
 		agentIdentity,
 	)
-	output.Options.UseIRConversion = opts.UseIRConversion
 	grokExecutor := provideGrokExecutor(cfg, credRuntime, transport, output, grokHealth, nil, readers, blocks, deferred, providerStore, activity, prices, connections)
-	grokExecutor.UseIRConversion = opts.UseIRConversion
 	text := openAITextExecution(cfg, providerStore, agentIdentity, credRuntime.Source, transport, nil, nil, readers, grokExecutor, output, provideAnthropicPromptCache(), compatChoices.OpenAIHTTPResponseStickyTTL, provideCompactExecutor(cfg))
-	text.UseIRConversion = opts.UseIRConversion
 	lineage := provideOpenAIEncryptedLineage(stateStore, compatChoices)
 	imagePolicy := provideOpenAIImageBridgePolicy(cfg)
 	sockets := provideOpenAIWebSockets(nil, cfg, connections, text, nil, compatChoices, lineage, imagePolicy, cache)
-	sockets.UseIRConversion = opts.UseIRConversion
 	responses := provideOpenAIResponses(text, compatChoices, lineage, imagePolicy)
 	source := &gatewayExecutionFixture{
 		Text:       text,
@@ -5675,7 +5664,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	msgOptions := messageExecutionOptions(cfg)
 	msgOptions.StreamInterval = stall
-	msgOptions.UseIRConversion = opts.UseIRConversion
 	messagesExec := gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{
 		Credentials: &providercore.MessageCredentialSource{
 			Claude: func(_ context.Context, p *providercore.Record) (string, error) {
@@ -5708,7 +5696,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	googleOpts := googleForwardOptions(cfg)
 	// Truncate stall to whole seconds for Google stream idle polling and clamp sub-second budgets to one second.
 	googleOpts.StreamInterval = max(int(stall/time.Second), 1)
-	googleOpts.UseIRConversion = opts.UseIRConversion
 	googleToolCalls := provideGeminiToolCalls()
 	geminiRuntime := &googleforward.Gemini{
 		Attributes: readers.Attributes,
@@ -5743,13 +5730,12 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	antigravityExec, antigravityTokens := buildProtocolLabAntigravityExecutor(providerStore, tokenCache, transport, health, readers, cache, googleOpts, dailyReset, activity, googleToolCalls)
 	lab.antigravityTokens = antigravityTokens
 	qoderRuntime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
-		Attributes:      readers.Attributes,
-		Tokens:          qoderTokens,
-		Client:          qoderClient,
-		Transport:       transport,
-		Health:          providerStore,
-		Conversations:   qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
-		UseIRConversion: opts.UseIRConversion,
+		Attributes:    readers.Attributes,
+		Tokens:        qoderTokens,
+		Client:        qoderClient,
+		Transport:     transport,
+		Health:        providerStore,
+		Conversations: qoder.NewQoderConversationStore(qoder.QoderConversationTTL),
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
@@ -5757,7 +5743,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		source.Responses, messagesExec, geminiExec, antigravityExec,
 		qoderRuntime, nil, nil, nil, cfg, prices,
 	)
-	unified.UseIRConversion = opts.UseIRConversion
 	lab.unified = unified
 	lab.wsExecutor = sockets
 
@@ -5810,7 +5795,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, msgBindings,
 	)
-	countTokensHTTP.UseIRConversion = opts.UseIRConversion
 	lab.countTokens = countTokensHTTP
 	openAITokensHTTP := provideOpenAITokensHTTP(
 		source.Auxiliary, funding, keys, concurrency, nil, cfg, activity,
@@ -5885,13 +5869,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	// dispatches captured entries to the caller's OpsQueue interface.
 	middleware := legacyRouteMiddleware(auth, keys, nil, nil, readers.Routing, cfg)
 	middleware.GoogleAPIKeyAuth = gin.HandlerFunc(auth)
-	if opts.UseIRConversion || len(opts.ModelAttributeRules) > 0 {
-		// Bind readers.Attributes into request context under UseIRConversion or
-		// explicit group ModelAttributeRules without altering Stage 0 legacy baselines.
-		middleware.ModelAttributes = func(c *gin.Context) {
-			c.Request = c.Request.WithContext(routing.WithModelAttributes(c.Request.Context(), readers.Attributes))
-			c.Next()
-		}
+	// Bind readers.Attributes into request context so group ModelAttributeRules
+	// and IR ConversionDialect share the active catalog and profile view.
+	middleware.ModelAttributes = func(c *gin.Context) {
+		c.Request = c.Request.WithContext(routing.WithModelAttributes(c.Request.Context(), readers.Attributes))
+		c.Next()
 	}
 	if keepaliveInterval > 0 {
 		middleware.DownstreamKeepalive = gatewayhttp.DownstreamSSEKeepalive(keepaliveInterval, stall)

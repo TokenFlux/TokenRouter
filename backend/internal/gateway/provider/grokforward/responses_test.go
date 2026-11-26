@@ -14,7 +14,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -22,18 +21,16 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
-// stubGrokPorts records request patching, tool-mapping publication, and stream
-// output while satisfying Ports and IRClientToolPorts for unit tests.
+// stubGrokPorts records request patching, ToolMap publication, and stream
+// output while satisfying Ports for Grok Responses unit tests.
 type stubGrokPorts struct {
-	sentBody          []byte                            // request body captured at Build
-	upstreamSSE       string                            // scripted SSE response payload
-	streamedOut       string                            // bytes read by ReadStream after body wrapping
-	legacyMapping     bridge.ResponsesClientToolMapping // published legacy mapping
-	legacyCalls       int                               // ClientTools call count
-	irToolMap         *convert.ToolMap                  // published IR ToolMap
-	irMapCalls        int                               // ClientToolMap call count
-	invalidReqMessage string                            // captured InvalidRequest message
-	invalidReqParam   string                            // captured InvalidRequest parameter
+	sentBody          []byte           // request body captured at Build
+	upstreamSSE       string           // scripted SSE response payload
+	streamedOut       string           // bytes read by ReadStream after body wrapping
+	irToolMap         *convert.ToolMap // published IR ToolMap
+	irMapCalls        int              // ClientToolMap call count
+	invalidReqMessage string           // captured InvalidRequest message
+	invalidReqParam   string           // captured InvalidRequest parameter
 }
 
 // BillingModel echoes the caller model name directly as the charge identity for stubbed Forward tests.
@@ -50,12 +47,6 @@ func (s *stubGrokPorts) InvalidRequest(msg, param string) {
 
 // SetError ignores diagnostic upstream status and error message recording during stubbed Forward execution.
 func (*stubGrokPorts) SetError(int, string, string) {}
-
-// ClientTools counts legacy bridge mapping publications and retains the last mapping value on stubGrokPorts.
-func (s *stubGrokPorts) ClientTools(m bridge.ResponsesClientToolMapping) {
-	s.legacyCalls++
-	s.legacyMapping = m
-}
 
 // ClientToolMap counts IR ToolMap publications and stores a detached clone of tm on stubGrokPorts.
 func (s *stubGrokPorts) ClientToolMap(tm *convert.ToolMap) {
@@ -181,12 +172,11 @@ func (*stubGrokPorts) HasTokens(u *wire.ForwardUsage) bool {
 	return u != nil && (u.InputTokens+u.OutputTokens) > 0
 }
 
-// TestForward_SwitchesBetweenLegacyAndIRClientToolsAndStreamRestorer runs
-// Grok Responses streaming requests through Forward with UseIRConversion
-// disabled and enabled. It verifies legacy bridge mapping when disabled and
-// PatchGrokResponsesBodyWithToolMap with NewResponsesToolStreamBody restoration
-// when enabled.
-func TestForward_SwitchesBetweenLegacyAndIRClientToolsAndStreamRestorer(t *testing.T) {
+// TestForward_ClientToolLoweringAndStreamRestorer runs Grok Responses streaming
+// requests through Forward with custom tools and native replay preparation. It
+// verifies PatchGrokResponsesBodyWithToolMap lowering, ToolMap publication, and
+// NewResponsesToolStreamBody restoration of custom_tool_call SSE events.
+func TestForward_ClientToolLoweringAndStreamRestorer(t *testing.T) {
 	sse := strings.Join([]string{
 		`: ping`,
 		`data: {"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","status":"in_progress"}}`,
@@ -212,31 +202,24 @@ func TestForward_SwitchesBetweenLegacyAndIRClientToolsAndStreamRestorer(t *testi
 		StartedAt:     time.Now(),
 	}
 
-	legacyPorts := &stubGrokPorts{upstreamSSE: sse}
-	_, err := Forward(context.Background(), legacyPorts, Options{
-		Codec:           grok.BodyCodec{NewID: uuid.NewString},
-		UseIRConversion: false,
-	}, in)
-	require.NoError(t, err)
-	require.Equal(t, 1, legacyPorts.legacyCalls)
-	require.Zero(t, legacyPorts.irMapCalls)
-	require.Equal(t, "function", gjson.GetBytes(legacyPorts.sentBody, "tools.0.type").String())
-	require.Contains(t, legacyPorts.streamedOut, `"type":"custom_tool_call"`)
-
-	irPorts := &stubGrokPorts{upstreamSSE: sse}
-	_, err = Forward(context.Background(), irPorts, Options{
-		Codec:           grok.BodyCodec{NewID: uuid.NewString},
-		UseIRConversion: true,
+	ports := &stubGrokPorts{upstreamSSE: sse}
+	var replayCalled bool
+	_, err := Forward(context.Background(), ports, Options{
+		Codec: grok.BodyCodec{NewID: uuid.NewString},
 		ResolveDialect: func(context.Context, string, []byte) convert.Dialect {
 			return convert.Dialect{Tools: ir.ToolSupportFunction | ir.ToolSupportHostedWebSearch}
 		},
+		PrepareNativeReplay: func(_ context.Context, _ string, b []byte) ([]byte, error) {
+			replayCalled = true
+			return b, nil
+		},
 	}, in)
 	require.NoError(t, err)
-	require.Zero(t, irPorts.legacyCalls)
-	require.Equal(t, 2, irPorts.irMapCalls) // initial clear + published ToolMap
-	require.NotNil(t, irPorts.irToolMap)
-	require.True(t, irPorts.irToolMap.HasRestorations())
-	require.Equal(t, "function", gjson.GetBytes(irPorts.sentBody, "tools.0.type").String())
-	require.Contains(t, irPorts.streamedOut, `"type":"custom_tool_call"`)
-	require.Contains(t, irPorts.streamedOut, `"input":"ls"`)
+	require.True(t, replayCalled)
+	require.Equal(t, 2, ports.irMapCalls) // initial clear + published ToolMap
+	require.NotNil(t, ports.irToolMap)
+	require.True(t, ports.irToolMap.HasRestorations())
+	require.Equal(t, "function", gjson.GetBytes(ports.sentBody, "tools.0.type").String())
+	require.Contains(t, ports.streamedOut, `"type":"custom_tool_call"`)
+	require.Contains(t, ports.streamedOut, `"input":"ls"`)
 }

@@ -479,8 +479,9 @@ func (s *GeminiOutput) resolveOpenAICompatMappedError(
 }
 
 // GeminiOpenAICompatError writes the envelope selected by the compatible
-// client protocol. Responses uses ForwardConversionOutput and a commit
-// callback; other values use ChatError, with the message returned as an error.
+// client protocol. Responses writes JSON or a streaming error frame once
+// beginGoogleError claims final error output; other values use ChatError, with
+// the message returned as an error.
 func (s *GeminiOutput) GeminiOpenAICompatError(
 	protocol gemininative.OpenAICompatProtocol,
 	status int,

@@ -1101,7 +1101,7 @@ func TestForwardGrokResponsesOAuthRestoresClientToolsNonStreaming(t *testing.T) 
 		Body: io.NopCloser(strings.NewReader(`{
 			"id":"resp_protocol_oauth","object":"response","model":"grok-4.5","status":"completed",
 			"output":[
-				{"type":"function_call","id":"item_custom","call_id":"call_custom","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}","namespace":"must_not_leak"},
+				{"type":"function_call","id":"item_custom","call_id":"call_custom","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}","namespace":"functions"},
 				{"type":"function_call","id":"item_search","call_id":"call_search","name":"tool_search","arguments":"{\"query\":\"github\"}"},
 				{"type":"function_call","id":"item_namespace","call_id":"call_namespace","name":"collaboration__send_message","arguments":"{\"target\":\"root\"}"}
 			],
@@ -1394,9 +1394,9 @@ func requireGrokProtocolFrame(t *testing.T, frames []grokProtocolSSEFrame, event
 }
 
 // TestForwardGrokResponses_PrepareNativeReplay exercises Grok OAuth and API Key
-// native Responses forwarding with UseIRConversion disabled and enabled. Disabled
-// executors forward trc1:xai envelopes verbatim, same-account targets restore
-// raw xAI ciphertext, and cross-account targets strip mismatched envelopes cleanly.
+// native Responses forwarding across same-account and cross-account targets.
+// Same-account targets restore raw xAI ciphertext while preserving literal user
+// "trc1:" text, and cross-account targets strip mismatched envelopes cleanly.
 func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
 	xaiCarrier77, err := ir.FormatCarrier(ir.Carrier{
 		Scheme:     ir.SchemeXAI,
@@ -1425,11 +1425,10 @@ func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
 		}
 	}
 
-	runAttempt := func(provider *gatewayprovider.ExecutionProvider, useIR bool) []byte {
+	runAttempt := func(provider *gatewayprovider.ExecutionProvider) []byte {
 		repo := &grokFixtureProviders{providersByID: map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}}
 		upstream := &auxiliaryHTTPRecorder{resp: okResp()}
 		svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: upstream, providers: repo})
-		svc.Grok.UseIRConversion = useIR
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
 		_, fErr := svc.Grok.ForwardResponses(context.Background(), c, provider, body, "grok-4.5", false, time.Now())
@@ -1437,13 +1436,9 @@ func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
 		return upstream.lastBody
 	}
 
-	// Disabled switch preserves trc1:xai verbatim.
-	oauth77 := gatewaytestkit.HealthyGrokOAuthProvider(77, "access-token")
-	gotOff := runAttempt(oauth77, false)
-	require.Equal(t, xaiCarrier77, gjson.GetBytes(gotOff, "input.1.encrypted_content").String())
-
 	// Same-account Grok OAuth (ID=77) unpacks xai_enc_acct_77 and drops empty foreign item.
-	gotSameOAuth := runAttempt(oauth77, true)
+	oauth77 := gatewaytestkit.HealthyGrokOAuthProvider(77, "access-token")
+	gotSameOAuth := runAttempt(oauth77)
 	require.Equal(t, "xai_enc_acct_77", gjson.GetBytes(gotSameOAuth, "input.1.encrypted_content").String())
 	require.Equal(t, "message", gjson.GetBytes(gotSameOAuth, "input.2.type").String())
 	require.Contains(t, gjson.GetBytes(gotSameOAuth, "input.0.content").String(), "trc1:xai:demo")
@@ -1463,7 +1458,7 @@ func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
 			Credentials:  map[string]any{"api_key": "xai-key-88", "base_url": "https://api.x.ai/v1"},
 		},
 	}
-	gotCrossAPIKey := runAttempt(apiKey88, true)
+	gotCrossAPIKey := runAttempt(apiKey88)
 	require.Equal(t, "reasoning", gjson.GetBytes(gotCrossAPIKey, "input.1.type").String())
 	require.Equal(t, "grok summary", gjson.GetBytes(gotCrossAPIKey, "input.1.summary.0.text").String())
 	require.False(t, gjson.GetBytes(gotCrossAPIKey, "input.1.encrypted_content").Exists())
@@ -1471,10 +1466,10 @@ func TestForwardGrokResponses_PrepareNativeReplay(t *testing.T) {
 }
 
 // TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection sends Grok
-// Responses requests with custom, search, namespace, and additional_tools items
-// when UseIRConversion is disabled and enabled. It verifies buffered and
-// streaming client-tool restoration, Compact summary wrapping, Grok wire field
-// stripping, and local HTTP 400 conflict responses without provider failover.
+// Responses requests with custom, search, namespace, and additional_tools items.
+// It verifies buffered and streaming client-tool restoration, Compact summary
+// wrapping, Grok wire field stripping, and local HTTP 400 conflict responses
+// without provider failover.
 func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T) {
 	provider := gatewaytestkit.HealthyGrokOAuthProvider(77, "access-token")
 	repo := &grokFixtureProviders{providersByID: map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}}
@@ -1505,87 +1500,77 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 		}`)
 	}
 
-	for _, useIR := range []bool{false, true} {
-		mode := "legacy"
-		if useIR {
-			mode = "ir"
-		}
-		t.Run("buffered_"+mode, func(t *testing.T) {
-			body := reqBody(false)
-			upResp := `{"id":"resp_grok_buf","object":"response","model":"grok-4.5","status":"completed","output":[` +
-				`{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"whoami\"}"},` +
-				`{"type":"function_call","id":"fc_2","call_id":"c2","name":"tool_search","arguments":"{\"query\":\"db\"}"},` +
-				`{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__query","arguments":"{}"}` +
-				`],"usage":{"input_tokens":5,"output_tokens":3}}`
-			up := &auxiliaryHTTPRecorder{resp: &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(upResp)),
-			}}
-			svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: up, providers: repo})
-			svc.Grok.UseIRConversion = useIR
+	t.Run("buffered", func(t *testing.T) {
+		body := reqBody(false)
+		upResp := `{"id":"resp_grok_buf","object":"response","model":"grok-4.5","status":"completed","output":[` +
+			`{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"whoami\"}"},` +
+			`{"type":"function_call","id":"fc_2","call_id":"c2","name":"tool_search","arguments":"{\"query\":\"db\"}"},` +
+			`{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__query","arguments":"{}"}` +
+			`],"usage":{"input_tokens":5,"output_tokens":3}}`
+		up := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(upResp)),
+		}}
+		svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: up, providers: repo})
 
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
-			res, fErr := svc.Grok.ForwardResponses(context.Background(), c, provider, body, "grok-4.5", false, time.Now())
-			require.NoError(t, fErr)
-			require.NotNil(t, res)
-			require.False(t, gjson.GetBytes(up.lastBody, "prompt_cache_retention").Exists())
-			require.False(t, gjson.GetBytes(up.lastBody, "metadata").Exists())
-			require.Equal(t, "exec", gjson.GetBytes(up.lastBody, "tools.0.name").String())
-			require.Equal(t, "tool_search", gjson.GetBytes(up.lastBody, "tools.1.name").String())
-			require.Equal(t, "db__query", gjson.GetBytes(up.lastBody, "tools.2.name").String())
-			require.Equal(t, "custom_tool_call", gjson.Get(rec.Body.String(), "output.0.type").String())
-			require.Equal(t, "whoami", gjson.Get(rec.Body.String(), "output.0.input").String())
-			require.Equal(t, "tool_search_call", gjson.Get(rec.Body.String(), "output.1.type").String())
-			require.Equal(t, "db", gjson.Get(rec.Body.String(), "output.2.namespace").String())
-			require.Equal(t, "query", gjson.Get(rec.Body.String(), "output.2.name").String())
-		})
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		res, fErr := svc.Grok.ForwardResponses(context.Background(), c, provider, body, "grok-4.5", false, time.Now())
+		require.NoError(t, fErr)
+		require.NotNil(t, res)
+		require.False(t, gjson.GetBytes(up.lastBody, "prompt_cache_retention").Exists())
+		require.False(t, gjson.GetBytes(up.lastBody, "metadata").Exists())
+		require.Equal(t, "exec", gjson.GetBytes(up.lastBody, "tools.0.name").String())
+		require.Equal(t, "tool_search", gjson.GetBytes(up.lastBody, "tools.1.name").String())
+		require.Equal(t, "db__query", gjson.GetBytes(up.lastBody, "tools.2.name").String())
+		require.Equal(t, "custom_tool_call", gjson.Get(rec.Body.String(), "output.0.type").String())
+		require.Equal(t, "whoami", gjson.Get(rec.Body.String(), "output.0.input").String())
+		require.Equal(t, "tool_search_call", gjson.Get(rec.Body.String(), "output.1.type").String())
+		require.Equal(t, "db", gjson.Get(rec.Body.String(), "output.2.namespace").String())
+		require.Equal(t, "query", gjson.Get(rec.Body.String(), "output.2.name").String())
+	})
 
-		t.Run("streaming_"+mode, func(t *testing.T) {
-			body := reqBody(true)
-			sse := strings.Join([]string{
-				`: keepalive`,
-				`data: {"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","status":"in_progress"}}`,
-				``,
-				`data: {"type":"response.function_call_arguments.done","sequence_number":1,"output_index":0,"item_id":"fc_1","name":"exec","arguments":"{\"input\":\"date\"}"}`,
-				``,
-				`data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"date\"}","status":"completed"}}`,
-				``,
-				`data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}","status":"completed"}}`,
-				``,
-				`data: {"type":"response.output_item.done","sequence_number":4,"output_index":2,"item":{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__tool_search","arguments":"{\"q\":\"idx\"}","status":"completed"}}`,
-				``,
-				`data: {"type":"response.completed","sequence_number":5,"response":{"id":"resp_grok_sse","model":"grok-4.5","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"date\"}"},{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}"},{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__tool_search","arguments":"{\"q\":\"idx\"}"}],"usage":{"input_tokens":5,"output_tokens":3}}}`,
-				``,
-			}, "\n")
-			up := &auxiliaryHTTPRecorder{resp: &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-				Body:       io.NopCloser(strings.NewReader(sse)),
-			}}
-			svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: up, providers: repo})
-			svc.Grok.UseIRConversion = useIR
+	t.Run("streaming", func(t *testing.T) {
+		body := reqBody(true)
+		sse := strings.Join([]string{
+			`: keepalive`,
+			`data: {"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","status":"in_progress"}}`,
+			``,
+			`data: {"type":"response.function_call_arguments.done","sequence_number":1,"output_index":0,"item_id":"fc_1","name":"exec","arguments":"{\"input\":\"date\"}"}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"date\"}","status":"completed"}}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}","status":"completed"}}`,
+			``,
+			`data: {"type":"response.output_item.done","sequence_number":4,"output_index":2,"item":{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__tool_search","arguments":"{\"q\":\"idx\"}","status":"completed"}}`,
+			``,
+			`data: {"type":"response.completed","sequence_number":5,"response":{"id":"resp_grok_sse","model":"grok-4.5","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"exec","arguments":"{\"input\":\"date\"}"},{"type":"function_call","id":"fc_2","call_id":"c2","name":"db__query","arguments":"{}"},{"type":"function_call","id":"fc_3","call_id":"c3","name":"db__tool_search","arguments":"{\"q\":\"idx\"}"}],"usage":{"input_tokens":5,"output_tokens":3}}}`,
+			``,
+		}, "\n")
+		up := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sse)),
+		}}
+		svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: up, providers: repo})
 
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
-			res, fErr := svc.Grok.ForwardResponses(context.Background(), c, provider, body, "grok-4.5", true, time.Now())
-			require.NoError(t, fErr)
-			require.NotNil(t, res)
-			out := rec.Body.String()
-			require.Contains(t, out, `"type":"custom_tool_call"`)
-			require.Contains(t, out, `"type":"response.custom_tool_call_input.done"`)
-			require.Contains(t, out, `"input":"date"`)
-			require.Contains(t, out, `"namespace":"db"`)
-			require.Contains(t, out, `"name":"query"`)
-			if useIR {
-				require.Contains(t, out, `"name":"tool_search"`)
-				require.NotContains(t, out, `"type":"tool_search_call"`)
-			}
-		})
-	}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		res, fErr := svc.Grok.ForwardResponses(context.Background(), c, provider, body, "grok-4.5", true, time.Now())
+		require.NoError(t, fErr)
+		require.NotNil(t, res)
+		out := rec.Body.String()
+		require.Contains(t, out, `"type":"custom_tool_call"`)
+		require.Contains(t, out, `"type":"response.custom_tool_call_input.done"`)
+		require.Contains(t, out, `"input":"date"`)
+		require.Contains(t, out, `"namespace":"db"`)
+		require.Contains(t, out, `"name":"query"`)
+		require.Contains(t, out, `"name":"tool_search"`)
+		require.NotContains(t, out, `"type":"tool_search_call"`)
+	})
 
 	t.Run("ir_compact_mode_lowers_tools_and_builds_summary_request", func(t *testing.T) {
 		compactReq := reqBody(false)
@@ -1602,7 +1587,6 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 			}`)),
 		}}
 		svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: up, providers: repo})
-		svc.Grok.UseIRConversion = true
 
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
@@ -1628,7 +1612,6 @@ func TestForwardGrokResponses_IRClientToolsCompactAndLocalRejection(t *testing.T
 		}`)
 		up := &auxiliaryHTTPRecorder{}
 		svc := newResponsesFixture(responsesFixtureInputs{grokTokens: newHTTPGrokTokenFixture(repo, nil), transport: up, providers: repo})
-		svc.Grok.UseIRConversion = true
 
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)

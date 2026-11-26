@@ -40,17 +40,7 @@ Claude Code 将 base URL 设为部署地址的 `/antigravity` 并填写 TokenRou
 
 ### 协议转换与控制参数
 
-- Anthropic Messages：经 Antigravity request transformer 转为上游 Gemini/内部格式并双向转回响应与 SSE，保留工具定义、tool choice、thinking、缓存断点、图片、usage 与停止原因；schema cleaner 清理不支持的 JSON Schema。`web_search` 保持已选模型，不强制改为 Gemini 2.5 Flash。
-- OpenAI 兼容链路：通用 Chat Completions 与 Responses 选中 Antigravity OAuth 时经过以下双向桥接，每次 failover 从原始请求重建并刷新工具名回程映射，流开始后不换号：
-
-```text
-Chat Completions / Responses
-  -> OpenAI-compatible normalized form
-  -> Anthropic request
-  -> Antigravity/Gemini upstream
-  -> Anthropic response/stream
-  -> original OpenAI protocol
-```
+- 统一单跳转换：Anthropic Messages、OpenAI Responses 与 OpenAI Chat Completions（含带顶层 `input` 的 Cursor Chat 请求）选中 Antigravity OAuth 时，统一经 `protocol/convert`（`SchemaAntigravity` 方言与 `CallMemory`）单跳编码为上游 `v1internal` GenerateContent 请求，并由合并读取器将 SSE 或缓冲响应直接编码回原客户端协议，保留工具身份、thinking 连续性信封、图片、usage 与停止原因；`web_search` 保持已选模型，不强制改为 Gemini 2.5 Flash。每次 failover 按目标提供商与模型重建转换交换状态，真实语义输出提交后不再换号。
 
 - Gemini 原生链路：`/antigravity/v1beta/*` 保持 Google 错误与流格式，不经过 OpenAI envelope。
 - 输出上限：Chat 输出转换上限 `64000`；Messages 的 Claude 路线为 `64000`、其他模型为 `65000`（均与目录值取较小值）；Gemini 直通读取自身能力。管理员覆盖与路线条件通过[统一解析器](model_catalog_and_marketplace.md#model_attributes)生效。
