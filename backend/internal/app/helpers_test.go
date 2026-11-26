@@ -142,6 +142,14 @@ import (
 // the caller restores its sink; moderation cleanup stops runtime workers before
 // joining the separately registered background callbacks.
 
+const (
+	// labCellPass, labCellFail, and labCellSkip classify T5 gateway route and T6
+	// client laboratory scenario cell evaluations across protocol lab suites.
+	labCellPass = "pass" // scenario cell satisfied all protocol and accounting laws
+	labCellFail = "fail" // scenario cell violated one or more validation rules
+	labCellSkip = "skip" // scenario lacks applicable wire fixtures or usage semantics
+)
+
 // The fixture interface assertion verifies task submission compatibility, while
 // handlerStructuredLogCaptureMu and handlerRefresherStarted coordinate
 // process-wide logging capture and per-router cancellation observations.
@@ -924,6 +932,20 @@ type labOptions struct {
 	// ModelAttributeRules seeds active group ModelAttributeRule overrides for
 	// group 42 when non-empty; nil leaves group overrides absent until SetModelAttributeRules runs.
 	ModelAttributeRules []routing.ModelAttributeRule // optional initial group model-attribute rules
+}
+
+// labCellResult records the evaluated outcome and violated rule identifiers of
+// one T5 gateway route or T6 client laboratory cell.
+type labCellResult struct {
+	Route    string                  // stable route slug such as "messages_via_openai"
+	Client   protocolcore.ProtocolID // client-facing wire protocol
+	Upstream protocolcore.ProtocolID // upstream-facing wire protocol
+	Scenario string                  // evaluated canonical or synthetic scenario slug
+	Law      string                  // evaluated T5 or T6 law identifier
+	Status   string                  // labCellPass, labCellFail, or labCellSkip
+	// Rules lists deduplicated violated rule or error codes when Status is
+	// labCellFail; passing and skipped cells leave Rules empty.
+	Rules []string
 }
 
 // protocolLabRouter bundles the assembled Gin gateway engine with in-memory

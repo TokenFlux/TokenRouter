@@ -149,8 +149,8 @@ func (s *qoderBenchStreamSink) Reset() {
 // 5,000-frame wrapped Qoder SSE stream across all three Stage 6 Qoder routes.
 // Every payload must meet its size and frame-count targets, satisfy Qoder
 // PayloadRequest structural and stateless invariants plus strict client stream
-// grammar, preserve exact billing TokenUsage parity, and keep per-iteration
-// slices bounded across repeated runs.
+// grammar, report positive input and output billing TokenUsage, and keep
+// per-iteration slices bounded across repeated runs.
 func TestBenchmarkQoderPayloadsValid(t *testing.T) {
 	assets := buildAllQoderBenchAssets(t)
 	require.Len(t, assets, len(qoderBenchRoutes))

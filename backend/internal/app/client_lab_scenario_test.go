@@ -65,6 +65,7 @@ const (
 	clientLabModeEnv      = "TOKENROUTER_CLIENTLAB_MODE"         // selects scripted, record, or live mode
 	clientLabContainerEnv = "TOKENROUTER_CLIENTLAB_CONTAINER"    // confirms execution inside disposable Dockerfile container
 	clientLabIncomingEnv  = "TOKENROUTER_CLIENTLAB_INCOMING_DIR" // overrides destination _incoming capture directory
+	clientLabTestdataDir  = "../protocol/testkit/testdata"       // relative path to testkit/testdata for record-mode _incoming captures
 
 	// ClientLab operating modes control whether mockupstream serves scripted
 	// SSE fixtures, persists raw client captures, or proxies to live providers.
@@ -78,9 +79,9 @@ const (
 	pinnedClaudeCodeVersion = "2.1.330" // locked @anthropic-ai/claude-code version
 	pinnedPiVersion         = "1.6.0"   // locked @earendil-works/pi-coding-agent version
 
-	// T6 baseline law, scenario slugs, and synthetic auth constants identify
-	// client laboratory entries and local gateway credentials.
-	lawT6Client                     = "T6_CLIENT"                    // baseline law label for T6 real-client cells
+	// T6 law, scenario slugs, and synthetic auth constants identify client
+	// laboratory cells and local gateway credentials.
+	lawT6Client                     = "T6_CLIENT"                    // law label for T6 real-client cells
 	clientLabScenarioText           = "lab_text"                     // single-turn text verification scenario slug
 	clientLabScenarioTool           = "lab_tool"                     // two-turn shell tool execution scenario slug
 	clientLabScenarioToolParallel   = "lab_tool_parallel"            // single-turn parallel shell tool execution scenario slug
@@ -414,8 +415,8 @@ type liveCanaryPrefixReadCloser struct {
 // TestClientLabConfigTemplatesAndGuards runs on every go test invocation without
 // requiring TOKENROUTER_CLIENTLAB=1. It protects pinned npm versions, template
 // rendering, .dockerignore exclusions, Dockerfile container entrypoint rules,
-// live-mode safety rejection, client JSONL parsers, and committed corpus and
-// baseline invariants.
+// live-mode safety rejection, client JSONL parsers, committed corpus fixtures,
+// and client_lab route-table invariants.
 func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 	labRoot := resolveClientLabDir(t)
 
@@ -606,7 +607,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("embedded corpus and client_lab baseline satisfy Stage 0 invariants", func(t *testing.T) {
+	t.Run("embedded client corpus and client_lab route table satisfy invariants", func(t *testing.T) {
 		corpus := testkit.DefaultCorpus()
 		clientFixtures, err := corpus.QueryFixtures(testkit.FixtureQuery{
 			Source: testkit.SourceCorpusClient,
@@ -628,23 +629,26 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			require.True(t, seenClients[wantClient], "corpus/clients must include %s recordings", wantClient)
 		}
 
-		embedded, err := testkit.ReadEmbeddedLegacyBaseline()
-		require.NoError(t, err)
-		require.NotNil(t, embedded.ClientLab, "legacy_baseline.json must contain client_lab")
 		routes := buildClientLabRoutes()
-		wantTotal := len(routes) * len(clientLabScenarios)
-		require.Equal(t, wantTotal, embedded.ClientLab.Summary.Total)
-		nativeSet := make(map[string]bool)
+		require.Len(t, routes, 25)
+		require.Equal(t, 50, len(routes)*len(clientLabScenarios))
+		seenSlugs := make(map[string]bool, len(routes))
+		nativeCount := 0
+		conversionCount := 0
 		for _, r := range routes {
+			require.NotEmpty(t, r.slug)
+			require.False(t, seenSlugs[r.slug], "duplicate client_lab route slug %s", r.slug)
+			seenSlugs[r.slug] = true
 			if r.isNative {
-				nativeSet[r.slug] = true
+				nativeCount++
+				require.Equal(t, r.profile.clientProtocol, r.provider.upstreamProtocol, r.slug)
+			} else {
+				conversionCount++
+				require.NotEqual(t, r.profile.clientProtocol, r.provider.upstreamProtocol, r.slug)
 			}
 		}
-		for _, entry := range embedded.ClientLab.Entries {
-			if nativeSet[entry.Route] {
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status, "native control %s/%s must pass", entry.Route, entry.Scenario)
-			}
-		}
+		require.Equal(t, 7, nativeCount)
+		require.Equal(t, 18, conversionCount)
 	})
 
 	t.Run("stage 7 live canary config parser and router assembly validate all five groups", func(t *testing.T) {
@@ -914,7 +918,7 @@ func TestClientLabScenarios(t *testing.T) {
 						captureDir = incomingDir
 					}
 					entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, captureDir)
-					require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					require.Equal(t, labCellPass, entry.Status,
 						"native control %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 				})
 			}
@@ -928,7 +932,7 @@ func TestClientLabScenarios(t *testing.T) {
 				cellName := route.slug + "/" + scenario
 				t.Run(cellName, func(t *testing.T) {
 					entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-					require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+					require.Equal(t, labCellPass, entry.Status,
 						"conversion route %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 				})
 			}
@@ -963,7 +967,7 @@ func TestClientLabIRResponsesUpstreamScenarios(t *testing.T) {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
 				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"IR T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
 		}
@@ -997,7 +1001,7 @@ func TestClientLabIRChatUpstreamScenarios(t *testing.T) {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
 				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"IR Chat T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
 		}
@@ -1034,7 +1038,7 @@ func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
 				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"IR Messages T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
 		}
@@ -1083,7 +1087,7 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
 				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"IR Grok Responses T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
 		}
@@ -1314,7 +1318,7 @@ func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 			cellName := route.slug + "/" + scenario
 			t.Run(cellName, func(t *testing.T) {
 				entry, diag := executeClientLabScriptedCell(t, labRoot, route, scenario, mode, "")
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"IR Gemini T6 cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 			})
 		}
@@ -1591,7 +1595,7 @@ func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
 		cellName := route.slug + "/" + clientLabScenarioTool
 		t.Run(cellName, func(t *testing.T) {
 			entry, diag := executeClientLabScriptedCell(t, labRoot, route, clientLabScenarioTool, mode, "")
-			require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+			require.Equal(t, labCellPass, entry.Status,
 				"IR Stage 7 route matrix cell %s failed (rules=%v): %s", cellName, entry.Rules, diag)
 		})
 	}
@@ -1681,7 +1685,7 @@ func resolveClientLabIncomingDir(mode clientLabMode) string {
 	if custom := strings.TrimSpace(os.Getenv(clientLabIncomingEnv)); custom != "" {
 		return custom
 	}
-	return filepath.Join(protocolLabBaselineDir, "corpus", "_incoming")
+	return filepath.Join(clientLabTestdataDir, "corpus", "_incoming")
 }
 
 // verifyInstalledClientBinaries checks that npm ci has populated codex, claude,
@@ -1734,10 +1738,10 @@ func buildClientLabRoutes() []clientLabRoute {
 }
 
 // executeClientLabScriptedCell runs one (route, scenario) cell against an
-// in-process gateway and scripted mockupstream server, returning its baseline
-// entry and diagnostic summary string. Non-empty captureDir enables raw client
+// in-process gateway and scripted mockupstream server, returning its cell
+// result and diagnostic summary string. Non-empty captureDir enables raw client
 // request capture at the gateway ingress, and protocol or subprocess failures
-// populate entry.Rules with BaselineStatusFail instead of aborting t directly.
+// populate entry.Rules with labCellFail instead of aborting t directly.
 func executeClientLabScriptedCell(
 	t *testing.T,
 	labRoot string,
@@ -1745,9 +1749,9 @@ func executeClientLabScriptedCell(
 	scenario string,
 	mode clientLabMode,
 	captureDir string,
-) (testkit.LegacyBaselineEntry, string) {
+) (labCellResult, string) {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    route.slug,
 		Client:   route.profile.clientProtocol,
 		Upstream: route.provider.upstreamProtocol,
@@ -1859,10 +1863,10 @@ func executeClientLabScriptedCell(
 	)
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry, diag
 }
@@ -2691,7 +2695,7 @@ func runStage7LiveCanaries(t *testing.T, labRoot string) {
 
 	incomingDir := strings.TrimSpace(os.Getenv(clientLabIncomingEnv))
 	if incomingDir == "" {
-		incomingDir = filepath.Join(protocolLabBaselineDir, "corpus", "_incoming")
+		incomingDir = filepath.Join(clientLabTestdataDir, "corpus", "_incoming")
 	}
 
 	ranAny := false
@@ -3769,15 +3773,15 @@ func summarizeLiveProxyExchanges(reqs []mockupstream.RecordedRequest) string {
 
 // stage2ClientLabExtendedRoutes returns all 18 Stage 2 client-to-upstream
 // matrix cells (6 native controls and 12 cross-protocol conversion routes)
-// from buildClientLabRoutes(). Gemini client and Gemini upstream cells stay
-// excluded until Stage 3 wires Gemini GenerateContent.
+// from buildClientLabRoutes(). Gemini client and Gemini upstream cells are
+// covered separately by TestClientLabIRStage3GeminiExtendedScenarios.
 func stage2ClientLabExtendedRoutes() []clientLabRoute {
 	var out []clientLabRoute
 	for _, r := range buildClientLabRoutes() {
 		if r.profile.clientProtocol == protocol.ProtocolGeminiGenerateContent {
 			continue
 		}
-		if !isStage2BaselineUpstream(r.provider.upstreamProtocol) {
+		if !isStage2TextUpstream(r.provider.upstreamProtocol) {
 			continue
 		}
 		out = append(out, r)
@@ -3785,12 +3789,25 @@ func stage2ClientLabExtendedRoutes() []clientLabRoute {
 	return out
 }
 
+// isStage2TextUpstream reports whether proto belongs to Stage 2's three
+// upstream text protocol families (Messages, Responses, and Chat Completions).
+func isStage2TextUpstream(proto protocol.ProtocolID) bool {
+	switch proto {
+	case protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions:
+		return true
+	default:
+		return false
+	}
+}
+
 // stage3ClientLabGeminiRoutes returns all seven Gemini GenerateContent T6
 // cells (six cross-protocol conversion routes plus the pi_gemini_via_gemini
 // native control) from buildClientLabRoutes() in deterministic profile order.
 // Each cell targets toggle-capable gemini-2.5-flash so non-reasoning CLI runs
 // configured with effort="none" or MAX_THINKING_TOKENS=0 encode thinkingBudget=0
-// while keeping protocolLabProviders' legacy model intact.
+// without mutating protocolLabProviders' default Gemini model.
 func stage3ClientLabGeminiRoutes() []clientLabRoute {
 	var out []clientLabRoute
 	for _, r := range buildClientLabRoutes() {

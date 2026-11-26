@@ -58,12 +58,8 @@ import (
 // Messages, Grok, OpenCode, Gemini GenerateContent, and Antigravity routes.
 
 const (
-	// protocolLabBaselineDir points from backend/internal/app to
-	// backend/internal/protocol/testkit/testdata where legacy_baseline.json lives.
-	protocolLabBaselineDir = "../protocol/testkit/testdata"
-
 	// T5 law identifiers partition stream, usage, fault, error, and multi-turn
-	// gateway route checks inside the gateway_routes section of legacy_baseline.json.
+	// gateway route checks across protocol laboratory scenario suites.
 	lawT5Stream            = "T5_STREAM"               // canonical scenario request and SSE grammar law
 	lawT5Usage             = "T5_USAGE"                // client-visible vs settled UsageLog bucket law
 	lawT5Failover          = "T5_FAILOVER"             // pre-first-byte provider switch law
@@ -677,30 +673,30 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 		t.Run(combo.slug, func(t *testing.T) {
 			for _, scenario := range protocolLabScenarios {
 				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+				require.NotEqual(t, labCellFail, streamEntry.Status,
 					"IR T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+				require.NotEqual(t, labCellFail, usageEntry.Status,
 					"IR T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 			}
 
 			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+			require.Equal(t, labCellPass, failoverEntry.Status,
 				"IR T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
 
 			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+			require.Equal(t, labCellPass, disconnectEntry.Status,
 				"IR T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
 
 			errFmtEntry := runLabErrorFormatCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+			require.Equal(t, labCellPass, errFmtEntry.Status,
 				"IR T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
 
 			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false)
-			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+			require.Equal(t, labCellPass, fromNativeEntry.Status,
 				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true)
-			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+			require.Equal(t, labCellPass, toNativeEntry.Status,
 				"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
@@ -915,30 +911,30 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 		t.Run(combo.slug, func(t *testing.T) {
 			for _, scenario := range protocolLabScenarios {
 				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+				require.NotEqual(t, labCellFail, streamEntry.Status,
 					"IR T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+				require.NotEqual(t, labCellFail, usageEntry.Status,
 					"IR T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 			}
 
 			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+			require.Equal(t, labCellPass, failoverEntry.Status,
 				"IR T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
 
 			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+			require.Equal(t, labCellPass, disconnectEntry.Status,
 				"IR T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
 
 			errFmtEntry := runLabErrorFormatCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+			require.Equal(t, labCellPass, errFmtEntry.Status,
 				"IR T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
 
 			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false)
-			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+			require.Equal(t, labCellPass, fromNativeEntry.Status,
 				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true)
-			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+			require.Equal(t, labCellPass, toNativeEntry.Status,
 				"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
@@ -1273,30 +1269,30 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 		t.Run(combo.slug, func(t *testing.T) {
 			for _, scenario := range protocolLabScenarios {
 				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+				require.NotEqual(t, labCellFail, streamEntry.Status,
 					"IR T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+				require.NotEqual(t, labCellFail, usageEntry.Status,
 					"IR T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 			}
 
 			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+			require.Equal(t, labCellPass, failoverEntry.Status,
 				"IR T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
 
 			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+			require.Equal(t, labCellPass, disconnectEntry.Status,
 				"IR T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
 
 			errFmtEntry := runLabErrorFormatCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+			require.Equal(t, labCellPass, errFmtEntry.Status,
 				"IR T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
 
 			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false)
-			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+			require.Equal(t, labCellPass, fromNativeEntry.Status,
 				"IR T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true)
-			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+			require.Equal(t, labCellPass, toNativeEntry.Status,
 				"IR T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
@@ -1838,30 +1834,30 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 		t.Run(combo.slug, func(t *testing.T) {
 			for _, scenario := range protocolLabScenarios {
 				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+				require.NotEqual(t, labCellFail, streamEntry.Status,
 					"IR Grok T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+				require.NotEqual(t, labCellFail, usageEntry.Status,
 					"IR Grok T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 			}
 
 			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+			require.Equal(t, labCellPass, failoverEntry.Status,
 				"IR Grok T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
 
 			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+			require.Equal(t, labCellPass, disconnectEntry.Status,
 				"IR Grok T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
 
 			errFmtEntry := runLabErrorFormatCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+			require.Equal(t, labCellPass, errFmtEntry.Status,
 				"IR Grok T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
 
 			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false)
-			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+			require.Equal(t, labCellPass, fromNativeEntry.Status,
 				"IR Grok T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true)
-			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+			require.Equal(t, labCellPass, toNativeEntry.Status,
 				"IR Grok T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
@@ -2306,9 +2302,9 @@ func TestProtocolLabIRNativeReplayMatrix(t *testing.T) {
 			}
 			t.Run(combo.slug, func(t *testing.T) {
 				streamOn, usageOn := runLabScenarioCell(t, corpus, combo, "reasoning_carrier_native")
-				require.Equal(t, testkit.BaselineStatusPass, streamOn.Status,
+				require.Equal(t, labCellPass, streamOn.Status,
 					"IR native replay failed for %s: rules=%v", combo.slug, streamOn.Rules)
-				require.Equal(t, testkit.BaselineStatusPass, usageOn.Status,
+				require.Equal(t, labCellPass, usageOn.Status,
 					"IR native replay usage failed for %s: rules=%v", combo.slug, usageOn.Rules)
 			})
 		}
@@ -2881,19 +2877,19 @@ func findLabProviderKind(kind string) labProviderKindSpec {
 }
 
 // runLabScenarioCell executes one canonical wire scenario over combo and returns
-// its T5_STREAM and T5_USAGE baseline entries. Scenarios without matching
-// client request or upstream stream fixtures, as well as fault scenarios on
-// T5_USAGE, return BaselineStatusSkip.
-func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, scenario string) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
+// its T5_STREAM and T5_USAGE cell results. Scenarios without matching client
+// request or upstream stream fixtures, as well as fault scenarios on T5_USAGE,
+// return labCellSkip.
+func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, scenario string) (labCellResult, labCellResult) {
 	t.Helper()
-	baseStream := testkit.LegacyBaselineEntry{
+	baseStream := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenario,
 		Law:      lawT5Stream,
 	}
-	baseUsage := testkit.LegacyBaselineEntry{
+	baseUsage := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
@@ -2918,13 +2914,13 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 
 	// reasoning_carrier_native applies only to native passthrough routes.
 	if scenario == "reasoning_carrier_native" && combo.client.protocol != combo.provider.upstreamProtocol {
-		baseStream.Status = testkit.BaselineStatusSkip
-		baseUsage.Status = testkit.BaselineStatusSkip
+		baseStream.Status = labCellSkip
+		baseUsage.Status = labCellSkip
 		return baseStream, baseUsage
 	}
 	if len(reqMatches) == 0 || len(streamMatches) == 0 {
-		baseStream.Status = testkit.BaselineStatusSkip
-		baseUsage.Status = testkit.BaselineStatusSkip
+		baseStream.Status = labCellSkip
+		baseUsage.Status = labCellSkip
 		return baseStream, baseUsage
 	}
 
@@ -2997,29 +2993,29 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 	}
 
 	if len(streamRules) > 0 {
-		baseStream.Status = testkit.BaselineStatusFail
+		baseStream.Status = labCellFail
 		baseStream.Rules = streamRules
 	} else {
-		baseStream.Status = testkit.BaselineStatusPass
+		baseStream.Status = labCellPass
 	}
 
 	if isFaultScenario {
-		baseUsage.Status = testkit.BaselineStatusSkip
+		baseUsage.Status = labCellSkip
 		return baseStream, baseUsage
 	}
 
 	if !isValidSSE200 {
-		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Status = labCellFail
 		baseUsage.Rules = []string{ruleRequestRejectedBeforeStream}
 		return baseStream, baseUsage
 	}
 
 	usageRules := compareClientAndSettledUsage(combo.client.protocol, frames, lab.UsageLogs())
 	if len(usageRules) > 0 {
-		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Status = labCellFail
 		baseUsage.Rules = usageRules
 	} else {
-		baseUsage.Status = testkit.BaselineStatusPass
+		baseUsage.Status = labCellPass
 	}
 	return baseStream, baseUsage
 }
@@ -3028,9 +3024,9 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 // Provider 1 fails before writing any semantic output. The gateway must switch
 // to Provider 2, deliver a valid client SSE stream with zero leaked bytes from
 // Provider 1, and settle exactly one UsageLog attributed to Provider 2.
-func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
@@ -3128,10 +3124,10 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -3140,9 +3136,9 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 // emits initial usage and partial semantic text. Because bytes were already
 // committed downstream, the gateway must not contact Provider 2, must append a
 // client-protocol terminal error frame, and must still settle observed partial usage.
-func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
@@ -3234,10 +3230,10 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -3245,9 +3241,9 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 // runLabErrorFormatCell verifies that an upstream HTTP 400 error is formatted
 // in the inbound client protocol's JSON error envelope. Failed pre-stream
 // exchanges must return a 4xx status without settling any UsageLog rows.
-func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
@@ -3307,10 +3303,10 @@ func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteC
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -3325,13 +3321,13 @@ func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteC
 // Turn 2's request is synthesized from Turn 1's SSE response via
 // testkit.SimulateNextTurn so cross-provider signatures, encrypted reasoning
 // payloads, and trc1: carriers face strict target-protocol validation.
-func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, convertedFirst bool) testkit.LegacyBaselineEntry {
+func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, convertedFirst bool) labCellResult {
 	t.Helper()
 	law := lawT5SwitchFromNative
 	if convertedFirst {
 		law = lawT5SwitchToNative
 	}
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
@@ -3411,7 +3407,7 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 	}
 	if status1 != http.StatusOK || !strings.Contains(strings.ToLower(ct1), "text/event-stream") {
 		rules = appendUniqueLabRule(rules, fmt.Sprintf("turn1_gateway_http_%d", status1))
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 		return entry
 	}
@@ -3428,7 +3424,7 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 	})
 	if simErr != nil {
 		rules = appendUniqueLabRule(rules, "simulate_next_turn_error")
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 		return entry
 	}
@@ -3473,10 +3469,10 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -4252,13 +4248,13 @@ func TestProtocolLabIRStage2MixedGroupAndOpenCodeMatrix(t *testing.T) {
 				t.Run(combo.slug, func(t *testing.T) {
 					for _, scenario := range []string{"text_basic", "tool_single", "reasoning_tool_replay", "usage_cache"} {
 						streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-						require.Equal(t, testkit.BaselineStatusPass, streamEntry.Status,
+						require.Equal(t, labCellPass, streamEntry.Status,
 							"OpenCode T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-						require.Equal(t, testkit.BaselineStatusPass, usageEntry.Status,
+						require.Equal(t, labCellPass, usageEntry.Status,
 							"OpenCode T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 					}
 					failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-					require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status)
+					require.Equal(t, labCellPass, failoverEntry.Status)
 				})
 			}
 		}
@@ -4575,24 +4571,10 @@ func TestProtocolLabIRStage2MixedGroupAndOpenCodeMatrix(t *testing.T) {
 	})
 }
 
-// isStage2BaselineUpstream reports whether proto belongs to Stage 2's three
-// upstream text protocol families (Messages, Responses, and Chat Completions).
-func isStage2BaselineUpstream(proto protocol.ProtocolID) bool {
-	switch proto {
-	case protocol.ProtocolAnthropicMessages,
-		protocol.ProtocolOpenAIResponses,
-		protocol.ProtocolOpenAIChatCompletions:
-		return true
-	default:
-		return false
-	}
-}
-
 // openCodeGeminiLabSpec returns the OpenCode Gemini GenerateContent provider
-// archetype shared across Stage 3 T5 and T6 IR verification suites. Using
+// archetype shared across Stage 3 T5 and T6 verification suites. Using
 // OpenCode's bundled gemini-3-flash offering resolves canonical author
-// google/gemini-3-flash-preview while keeping protocolLabProviders' 16-route
-// Stage 0 legacy baseline unchanged.
+// google/gemini-3-flash-preview without altering protocolLabProviders.
 func openCodeGeminiLabSpec() labProviderKindSpec {
 	return labProviderKindSpec{
 		kind:             "opencode_gemini",
@@ -4674,30 +4656,30 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 		t.Run(combo.slug, func(t *testing.T) {
 			for _, scenario := range protocolLabScenarios {
 				streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-				require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+				require.NotEqual(t, labCellFail, streamEntry.Status,
 					"IR Gemini T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-				require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+				require.NotEqual(t, labCellFail, usageEntry.Status,
 					"IR Gemini T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 			}
 
 			failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+			require.Equal(t, labCellPass, failoverEntry.Status,
 				"IR Gemini T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
 
 			disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+			require.Equal(t, labCellPass, disconnectEntry.Status,
 				"IR Gemini T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
 
 			errFmtEntry := runLabErrorFormatCell(t, corpus, combo)
-			require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+			require.Equal(t, labCellPass, errFmtEntry.Status,
 				"IR Gemini T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
 
 			fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false)
-			require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+			require.Equal(t, labCellPass, fromNativeEntry.Status,
 				"IR Gemini T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 			toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true)
-			require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+			require.Equal(t, labCellPass, toNativeEntry.Status,
 				"IR Gemini T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 		})
 	}
@@ -6093,8 +6075,9 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 }
 
 // antigravityLabProviderSpecs returns the Claude and Gemini Antigravity OAuth
-// provider archetypes used by Stage 4 T5 IR and legacy-vs-IR verification suites.
-// Keeping these archetypes local preserves protocolLabProviders' 16-route Stage 0 baseline.
+// provider archetypes exercised by TestProtocolLabIRAntigravityUpstreamMatrix.
+// Keeping these OAuth archetypes dedicated separates Antigravity v1internal
+// routing from the standard 16-provider protocolLabProviders table.
 func antigravityLabProviderSpecs() []labProviderKindSpec {
 	return []labProviderKindSpec{
 		{
@@ -6172,33 +6155,33 @@ func TestProtocolLabIRAntigravityUpstreamMatrix(t *testing.T) {
 				t.Run(combo.slug, func(t *testing.T) {
 					for _, scenario := range protocolLabScenarios {
 						streamEntry, usageEntry := runLabScenarioCell(t, corpus, combo, scenario)
-						require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+						require.NotEqual(t, labCellFail, streamEntry.Status,
 							"IR Antigravity T5_STREAM failed for %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-						require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+						require.NotEqual(t, labCellFail, usageEntry.Status,
 							"IR Antigravity T5_USAGE failed for %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 					}
 
 					failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-					require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+					require.Equal(t, labCellPass, failoverEntry.Status,
 						"IR Antigravity T5_FAILOVER failed for %s: rules=%v", combo.slug, failoverEntry.Rules)
 
 					disconnectEntry := runLabMidstreamDisconnectCell(t, corpus, combo)
-					require.Equal(t, testkit.BaselineStatusPass, disconnectEntry.Status,
+					require.Equal(t, labCellPass, disconnectEntry.Status,
 						"IR Antigravity T5_MIDSTREAM_DISCONNECT failed for %s: rules=%v", combo.slug, disconnectEntry.Rules)
 
 					errFmtEntry := runLabErrorFormatCell(t, corpus, combo)
-					require.Equal(t, testkit.BaselineStatusPass, errFmtEntry.Status,
+					require.Equal(t, labCellPass, errFmtEntry.Status,
 						"IR Antigravity T5_ERROR_FORMAT failed for %s: rules=%v", combo.slug, errFmtEntry.Rules)
 
 					// Generic entry points also run two-turn mixed-group native switch laws;
 					// /antigravity/v1/messages enforces ForcePlatform=antigravity (tested below).
 					if client.path == "" {
 						fromNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, false)
-						require.Equal(t, testkit.BaselineStatusPass, fromNativeEntry.Status,
+						require.Equal(t, labCellPass, fromNativeEntry.Status,
 							"IR Antigravity T5_SWITCH_FROM_NATIVE failed for %s: rules=%v", combo.slug, fromNativeEntry.Rules)
 
 						toNativeEntry := runLabSwitchRouteReplayCell(t, corpus, combo, true)
-						require.Equal(t, testkit.BaselineStatusPass, toNativeEntry.Status,
+						require.Equal(t, labCellPass, toNativeEntry.Status,
 							"IR Antigravity T5_SWITCH_TO_NATIVE failed for %s: rules=%v", combo.slug, toNativeEntry.Rules)
 					}
 				})

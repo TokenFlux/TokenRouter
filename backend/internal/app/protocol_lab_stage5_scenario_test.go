@@ -48,7 +48,7 @@ import (
 
 const (
 	// Stage 5 T5 law identifiers classify HTTP client-tool restoration and
-	// Responses WebSocket HTTP bridge multi-turn cells in the Stage 5 golden report.
+	// Responses WebSocket HTTP bridge multi-turn scenario cells.
 	lawT5ClientTools = "T5_CLIENT_TOOLS" // HTTP streaming/buffered client-tool adaptation law
 	lawT5WSBridge    = "T5_WS_BRIDGE"    // Responses WebSocket HTTP bridge client-tool law
 
@@ -123,18 +123,18 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 					"empty_response",
 				} {
 					streamEntry, usageEntry := runStage5ResponsesScenarioCell(t, corpus, combo, scenario)
-					require.Equal(t, testkit.BaselineStatusPass, streamEntry.Status,
+					require.Equal(t, labCellPass, streamEntry.Status,
 						"%s/%s stream failed: rules=%v", combo.slug, scenario, streamEntry.Rules)
-					require.Equal(t, testkit.BaselineStatusPass, usageEntry.Status,
+					require.Equal(t, labCellPass, usageEntry.Status,
 						"%s/%s usage failed: rules=%v", combo.slug, scenario, usageEntry.Rules)
 				}
 
 				failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
-				require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
+				require.Equal(t, labCellPass, failoverEntry.Status,
 					"%s failover failed: rules=%v", combo.slug, failoverEntry.Rules)
 
 				errEntry := runLabErrorFormatCell(t, corpus, combo)
-				require.True(t, errEntry.Status == testkit.BaselineStatusPass || isStage5NativeNonConvertedBehavior(combo.provider.kind, errEntry),
+				require.True(t, errEntry.Status == labCellPass || isStage5NativeNonConvertedBehavior(combo.provider.kind, errEntry),
 					"%s error format failed: rules=%v", combo.slug, errEntry.Rules)
 
 				// Client-actionable 429 rate-limit errors format as 4xx client JSON envelopes on all routes.
@@ -174,19 +174,19 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 			}
 			t.Run(combo.slug, func(t *testing.T) {
 				bufEntry := runStage5BufferedToolsCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, bufEntry.Status,
+				require.Equal(t, labCellPass, bufEntry.Status,
 					"%s buffered restoration failed: rules=%v", combo.slug, bufEntry.Rules)
 
 				scopedEntry := runStage5ScopedCustomCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, scopedEntry.Status,
+				require.Equal(t, labCellPass, scopedEntry.Status,
 					"%s scoped custom restoration failed: rules=%v", combo.slug, scopedEntry.Rules)
 
 				omitEntry := runStage5OmittedArgsDoneCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, omitEntry.Status,
+				require.Equal(t, labCellPass, omitEntry.Status,
 					"%s omitted arguments.done synthesis failed: rules=%v", combo.slug, omitEntry.Rules)
 
 				hostedEntry := runStage5HostedIntermediateEventsCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, hostedEntry.Status,
+				require.Equal(t, labCellPass, hostedEntry.Status,
 					"%s hosted intermediate events failed: rules=%v", combo.slug, hostedEntry.Rules)
 			})
 		}
@@ -530,23 +530,23 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 		for _, prov := range wsProviders {
 			t.Run(prov.kind, func(t *testing.T) {
 				entry1 := runStage5WSWarmupContinuationCell(t, prov)
-				require.Equal(t, testkit.BaselineStatusPass, entry1.Status,
+				require.Equal(t, labCellPass, entry1.Status,
 					"ws warmup continuation failed on %s: rules=%v", prov.kind, entry1.Rules)
 
 				entry2 := runStage5WSExplicitToolsResetCell(t, prov)
-				require.Equal(t, testkit.BaselineStatusPass, entry2.Status,
+				require.Equal(t, labCellPass, entry2.Status,
 					"ws explicit tools:[] reset failed on %s: rules=%v", prov.kind, entry2.Rules)
 
 				entry3 := runStage5WSPrebyteFailoverIsolationCell(t, prov)
-				require.Equal(t, testkit.BaselineStatusPass, entry3.Status,
+				require.Equal(t, labCellPass, entry3.Status,
 					"ws pre-byte failover isolation failed on %s: rules=%v", prov.kind, entry3.Rules)
 
 				entry4 := runStage5WSScopedCustomCell(t, prov)
-				require.Equal(t, testkit.BaselineStatusPass, entry4.Status,
+				require.Equal(t, labCellPass, entry4.Status,
 					"ws scoped custom failed on %s: rules=%v", prov.kind, entry4.Rules)
 
 				entry5 := runStage5WSNativeCarrierCell(t, prov)
-				require.Equal(t, testkit.BaselineStatusPass, entry5.Status,
+				require.Equal(t, labCellPass, entry5.Status,
 					"ws native carrier replay failed on %s: rules=%v", prov.kind, entry5.Rules)
 			})
 		}
@@ -561,14 +561,14 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 			}
 			t.Run("http_"+combo.slug, func(t *testing.T) {
 				entry := runStage5HTTPToolCollisionCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"HTTP collision gate failed on %s: rules=%v", combo.slug, entry.Rules)
 			})
 		}
 		for _, prov := range stage5WSBridgeProviders() {
 			t.Run("ws_"+prov.kind, func(t *testing.T) {
 				entry := runStage5WSToolCollisionCell(t, prov)
-				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
+				require.Equal(t, labCellPass, entry.Status,
 					"WS collision gate failed on %s: rules=%v", prov.kind, entry.Rules)
 			})
 		}
@@ -590,13 +590,13 @@ func stage5WSBridgeProviders() []labProviderKindSpec {
 // function-only Responses HTTP route, substituting realistic lowered
 // function_call upstream streams on tools_custom, tools_namespace, and
 // tools_search. Other scenarios delegate directly to runLabScenarioCell, while
-// client-tool scenarios return paired T5_STREAM and T5_USAGE baseline entries.
+// client-tool scenarios return paired T5_STREAM and T5_USAGE cell results.
 func runStage5ResponsesScenarioCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	scenario string,
-) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
+) (labCellResult, labCellResult) {
 	t.Helper()
 	switch scenario {
 	case "tools_custom", "tools_namespace", "tools_search":
@@ -604,14 +604,14 @@ func runStage5ResponsesScenarioCell(
 		return runLabScenarioCell(t, corpus, combo, scenario)
 	}
 
-	baseStream := testkit.LegacyBaselineEntry{
+	baseStream := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenario,
 		Law:      lawT5Stream,
 	}
-	baseUsage := testkit.LegacyBaselineEntry{
+	baseUsage := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
@@ -678,24 +678,24 @@ func runStage5ResponsesScenarioCell(
 	}
 
 	if len(streamRules) > 0 {
-		baseStream.Status = testkit.BaselineStatusFail
+		baseStream.Status = labCellFail
 		baseStream.Rules = streamRules
 	} else {
-		baseStream.Status = testkit.BaselineStatusPass
+		baseStream.Status = labCellPass
 	}
 
 	if !isValidSSE200 {
-		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Status = labCellFail
 		baseUsage.Rules = []string{ruleRequestRejectedBeforeStream}
 		return baseStream, baseUsage
 	}
 
 	usageRules := compareClientAndSettledUsage(combo.client.protocol, frames, lab.UsageLogs())
 	if len(usageRules) > 0 {
-		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Status = labCellFail
 		baseUsage.Rules = usageRules
 	} else {
-		baseUsage.Status = testkit.BaselineStatusPass
+		baseUsage.Status = labCellPass
 	}
 	return baseStream, baseUsage
 }
@@ -848,12 +848,12 @@ func stage5ClientStreamRestoredScenario(scenario string, respBody []byte) bool {
 // runStage5BufferedToolsCell exercises non-streaming (stream=false) lowering
 // and buffered JSON response restoration across custom, tool_search,
 // namespace function, and scoped namespace custom tools while preserving large
-// 64-bit integer metadata. It returns BaselineStatusPass when all four output
-// items, 64-bit integers, and settled UsageLog counts match expectations, or
-// BaselineStatusFail with violated rule codes otherwise.
-func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+// 64-bit integer metadata. It returns labCellPass when all four output items,
+// 64-bit integers, and settled UsageLog counts match expectations, or
+// labCellFail with violated rule codes otherwise.
+func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
@@ -935,10 +935,10 @@ func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) testkit.Legac
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -947,10 +947,10 @@ func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) testkit.Legac
 // declaration, verifying both function-only lowering and streaming restoration
 // of custom_tool_call with its original namespace and name. Upstream rule
 // rejections, stream grammar errors, or missing namespace metadata return
-// BaselineStatusFail with the offending rule codes.
-func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+// labCellFail with the offending rule codes.
+func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
@@ -1030,10 +1030,10 @@ func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) testkit.Legacy
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1043,9 +1043,9 @@ func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) testkit.Legacy
 // response.output_item.done without response.function_call_arguments.done. The
 // returned entry passes only when downstream SSE grammar succeeds and both
 // custom_tool_call_input.delta and custom_tool_call_input.done are synthesized.
-func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
@@ -1118,10 +1118,10 @@ func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) testkit.Leg
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1130,10 +1130,10 @@ func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) testkit.Leg
 // web_search_call.searching, and mcp_* intermediate SSE events pass through
 // untouched alongside restored custom_tool_call and namespaced function_call
 // items. Dropped intermediate frames, un-restored client tools, or UsageLog
-// mismatches record BaselineStatusFail with the corresponding rule identifier.
-func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+// mismatches record labCellFail with the corresponding rule identifier.
+func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
@@ -1202,10 +1202,10 @@ func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo) te
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1290,11 +1290,11 @@ func buildStage5HostedAndClientToolSSE(model string) string {
 // runStage5HTTPToolCollisionCell sends colliding custom/namespace/function tool
 // declarations through a two-provider group and checks for a local HTTP 400
 // invalid_request_error with param="tools". Any upstream HTTP call, provider
-// failover, schedule health penalty, or settled UsageLog row marks the entry
-// BaselineStatusFail.
-func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+// failover, schedule health penalty, or settled UsageLog row marks the cell
+// labCellFail.
+func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
@@ -1302,8 +1302,8 @@ func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) testkit.L
 		Law:      lawT5ClientTools,
 	}
 
-	// Include a custom tool alongside colliding db__query + namespace db/query so
-	// legacy NeedsOpenAIResponsesClientToolAdaptation also enters adaptation.
+	// Combine a custom tool with colliding db__query and namespace db/query
+	// declarations so flattening detects the collision during request lowering.
 	conflictBody := []byte(`{
 		"model":"gpt-5",
 		"stream":false,
@@ -1357,10 +1357,10 @@ func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) testkit.L
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1370,11 +1370,11 @@ func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) testkit.L
 // tool_search, namespace, and additional_tools; Turn 2 omitting tools and model
 // while streaming hosted intermediate events and lowered custom + namespace
 // calls; Turn 3 replaying custom_tool_call_output and function_call_output while
-// omitting tools and model. Both legacy and IR runs enforce identical checks
-// against duplicate outbound tool names, un-restored calls, and UsageLog drift.
-func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
+// omitting tools and model. Duplicate outbound tool names, un-restored calls,
+// or UsageLog drift mark the returned cell labCellFail.
+func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5WSWarmupContinuation,
@@ -1481,7 +1481,7 @@ func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec) t
 	warmRespID := extractStage5WSCompletedID(warmEvents)
 	if warmRespID == "" {
 		rules = appendUniqueLabRule(rules, "ws_warmup_missing_response_id")
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 		return entry
 	}
@@ -1546,10 +1546,10 @@ func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec) t
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1557,10 +1557,10 @@ func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec) t
 // runStage5WSExplicitToolsResetCell verifies that sending tools:[] on a later
 // WebSocket turn clears inherited LoweredTools so subsequent omitted-tools
 // turns do not leak stale lowered declarations. Any reappearance of apply_patch
-// or unexpected upstream turn count records BaselineStatusFail.
-func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
+// or unexpected upstream turn count records labCellFail.
+func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5WSExplicitToolsReset,
@@ -1645,10 +1645,10 @@ func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec) t
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1658,10 +1658,10 @@ func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec) t
 // requests (preventing duplicate tool promotion on Provider 2) and Turn 2
 // omitted-tools HTTP 429 failovers (preserving Turn 1's inherited ToolMap).
 // Leaked primary error text, duplicated declarations, or misattributed UsageLog
-// entries mark the returned baseline cell failed.
-func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
+// entries mark the returned cell failed.
+func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindSpec) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5WSPrebyteFailover,
@@ -1832,21 +1832,21 @@ func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindS
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
 
 // runStage5WSScopedCustomCell exercises a custom child tool nested inside a
 // namespace declaration over the Responses WebSocket HTTP bridge. It returns
-// BaselineStatusPass only when upstream function-only validation succeeds and
-// client frames restore custom_tool_call with namespace="code" and name="exec".
-func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
+// labCellPass only when upstream function-only validation succeeds and client
+// frames restore custom_tool_call with namespace="code" and name="exec".
+func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5WSScopedCustom,
@@ -1917,10 +1917,10 @@ func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec) testkit
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1929,9 +1929,9 @@ func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec) testkit
 // client-tool lowering on the Responses WebSocket HTTP bridge. Matching
 // same-account trc1: carriers must unpack to raw ciphertext while foreign
 // carriers strip cleanly and user-text trc1: literals stay untouched.
-func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
+func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5WSNativeCarrier,
@@ -2011,10 +2011,10 @@ func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec) testki
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -2023,9 +2023,9 @@ func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec) testki
 // WebSocket HTTP bridge and verifies WebSocket close code 1008 with zero
 // upstream requests, zero failover, and zero schedule health penalties. Any
 // non-1008 close status, upstream request, or health mutation marks the cell failed.
-func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
+func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5WSToolCollision1008,
@@ -2100,10 +2100,10 @@ func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec) testki
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -2183,7 +2183,7 @@ func extractStage5WSCompletedID(events [][]byte) string {
 // native same-protocol HTTP SSE framing or non-OpenAI error-masking behaviors
 // on requests without lowered client tools. WebSocket bridge entries and any
 // client-tool adaptation failures return false so unresolved defects fail immediately.
-func isStage5NativeNonConvertedBehavior(providerKind string, entry testkit.LegacyBaselineEntry) bool {
+func isStage5NativeNonConvertedBehavior(providerKind string, entry labCellResult) bool {
 	if entry.Client != protocol.ProtocolOpenAIResponses || entry.Upstream != protocol.ProtocolOpenAIResponses {
 		return false
 	}

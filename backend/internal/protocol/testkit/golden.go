@@ -29,12 +29,6 @@ const (
 	maxGoldenDiffLines = 40
 )
 
-// GoldenUpdateEnabled reports whether TOKENROUTER_UPDATE_GOLDEN is set to "1"
-// in the current test process environment.
-func GoldenUpdateEnabled() bool {
-	return os.Getenv(GoldenUpdateEnv) == "1"
-}
-
 // Golden compares got with testdata/golden/<name> relative to the caller test's
 // working directory, or writes got to that path when TOKENROUTER_UPDATE_GOLDEN=1.
 // Any path traversal outside testdata/golden, missing file in read mode, or

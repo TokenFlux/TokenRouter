@@ -55,7 +55,7 @@ import (
 const (
 	// Stage 6 T5 law identifiers classify Qoder buffered response folding,
 	// text-encoded and lowered tool restoration, capability/stateless gates,
-	// and conversation session reuse in stage6_qoder_legacy_vs_ir.json.
+	// and conversation session reuse across Qoder scenario cells.
 	lawT5QoderBuffer  = "T5_QODER_BUFFER"  // buffered JSON response folding and usage parity law
 	lawT5QoderTools   = "T5_QODER_TOOLS"   // XML/JSON/DSML text tools, alias reversal, and lowered tool law
 	lawT5QoderGate    = "T5_QODER_GATE"    // stateless 400, tool capability, thinking, and CommittedSSE gate law
@@ -145,18 +145,18 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 			t.Run(combo.slug, func(t *testing.T) {
 				for _, scenario := range protocolLabScenarios {
 					streamEntry, usageEntry := runStage6QoderCanonicalCell(t, corpus, combo, scenario)
-					require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
+					require.NotEqual(t, labCellFail, streamEntry.Status,
 						"IR Qoder T5_STREAM failed on %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
-					require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
+					require.NotEqual(t, labCellFail, usageEntry.Status,
 						"IR Qoder T5_USAGE failed on %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 				}
 
 				bufCacheEntry := runStage6QoderBufferedCacheCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, bufCacheEntry.Status,
+				require.Equal(t, labCellPass, bufCacheEntry.Status,
 					"IR Qoder buffered cache failed on %s: rules=%v", combo.slug, bufCacheEntry.Rules)
 
 				bufRsnEntry := runStage6QoderBufferedReasoningAndMaxTokensCell(t, combo)
-				require.Equal(t, testkit.BaselineStatusPass, bufRsnEntry.Status,
+				require.Equal(t, labCellPass, bufRsnEntry.Status,
 					"IR Qoder buffered reasoning/max_tokens failed on %s: rules=%v", combo.slug, bufRsnEntry.Rules)
 
 				for _, textToolSc := range []string{
@@ -167,18 +167,18 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 					scenarioStage6AnthropicEnvelope,
 				} {
 					toolEntry := runStage6QoderToolScenarioCell(t, combo, textToolSc)
-					require.Equal(t, testkit.BaselineStatusPass, toolEntry.Status,
+					require.Equal(t, labCellPass, toolEntry.Status,
 						"IR Qoder %s failed on %s: rules=%v", textToolSc, combo.slug, toolEntry.Rules)
 				}
 
-				for _, extraEntry := range []testkit.LegacyBaselineEntry{
+				for _, extraEntry := range []labCellResult{
 					runStage6QoderStatelessGateCell(t, combo),
 					runStage6QoderCapabilityGateCell(t, combo),
 					runStage6QoderFailoverCell(t, corpus, combo),
 					runStage6QoderMidstreamDisconnectCell(t, corpus, combo),
 					runStage6QoderErrorFormatCell(t, corpus, combo),
 				} {
-					require.Equal(t, testkit.BaselineStatusPass, extraEntry.Status,
+					require.Equal(t, labCellPass, extraEntry.Status,
 						"IR Qoder %s/%s failed on %s: rules=%v", extraEntry.Scenario, extraEntry.Law, combo.slug, extraEntry.Rules)
 				}
 			})
@@ -744,23 +744,23 @@ func stage6QoderSSEForScenario(scenario string) []byte {
 
 // runStage6QoderCanonicalCell executes one canonical section 5.5 scenario on
 // combo against a local Qoder COSY server and returns its paired T5_STREAM and
-// T5_USAGE entries. Scenarios without a client request wire fixture or native
-// passthrough-only scenarios return BaselineStatusSkip.
+// T5_USAGE results. Scenarios without a client request wire fixture or native
+// passthrough-only scenarios return labCellSkip.
 func runStage6QoderCanonicalCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	scenario string,
-) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
+) (labCellResult, labCellResult) {
 	t.Helper()
-	baseStream := testkit.LegacyBaselineEntry{
+	baseStream := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenario,
 		Law:      lawT5Stream,
 	}
-	baseUsage := testkit.LegacyBaselineEntry{
+	baseUsage := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -769,8 +769,8 @@ func runStage6QoderCanonicalCell(
 	}
 
 	if scenario == "reasoning_carrier_native" {
-		baseStream.Status = testkit.BaselineStatusSkip
-		baseUsage.Status = testkit.BaselineStatusSkip
+		baseStream.Status = labCellSkip
+		baseUsage.Status = labCellSkip
 		return baseStream, baseUsage
 	}
 
@@ -782,8 +782,8 @@ func runStage6QoderCanonicalCell(
 	})
 	require.NoError(t, err)
 	if len(reqMatches) == 0 {
-		baseStream.Status = testkit.BaselineStatusSkip
-		baseUsage.Status = testkit.BaselineStatusSkip
+		baseStream.Status = labCellSkip
+		baseUsage.Status = labCellSkip
 		return baseStream, baseUsage
 	}
 
@@ -845,28 +845,28 @@ func runStage6QoderCanonicalCell(
 	}
 
 	if len(streamRules) > 0 {
-		baseStream.Status = testkit.BaselineStatusFail
+		baseStream.Status = labCellFail
 		baseStream.Rules = streamRules
 	} else {
-		baseStream.Status = testkit.BaselineStatusPass
+		baseStream.Status = labCellPass
 	}
 
 	if isFaultScenario {
-		baseUsage.Status = testkit.BaselineStatusSkip
+		baseUsage.Status = labCellSkip
 		return baseStream, baseUsage
 	}
 	if !isValidSSE200 {
-		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Status = labCellFail
 		baseUsage.Rules = []string{ruleRequestRejectedBeforeStream}
 		return baseStream, baseUsage
 	}
 
 	usageRules := compareClientAndSettledUsage(combo.client.protocol, frames, lab.UsageLogs())
 	if len(usageRules) > 0 {
-		baseUsage.Status = testkit.BaselineStatusFail
+		baseUsage.Status = labCellFail
 		baseUsage.Rules = usageRules
 	} else {
-		baseUsage.Status = testkit.BaselineStatusPass
+		baseUsage.Status = labCellPass
 	}
 	return baseStream, baseUsage
 }
@@ -875,11 +875,11 @@ func runStage6QoderCanonicalCell(
 // buffered Qoder response folding and cached token projection (prompt_tokens=120,
 // cached_tokens=80, cacheable_tokens=15 -> InputTokens=40, CacheReadTokens=80,
 // CacheCreationTokens=0, OutputTokens=24) across client JSON and UsageLog.
-// It returns BaselineStatusPass only when outbound Qoder wire format, JSON
+// It returns labCellPass only when outbound Qoder wire format, JSON
 // content, and settled token buckets all match expectations.
-func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -918,10 +918,10 @@ func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) testkit.
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = dedupStage6Rules(rules)
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -931,9 +931,9 @@ func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) testkit.
 // truncation across all three client protocols. It checks trc1:plain carrier
 // sealing on Messages and Responses, reasoning_content preservation on Chat,
 // and protocol-native truncation stop-reason mapping.
-func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -997,10 +997,10 @@ func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRout
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = dedupStage6Rules(rules)
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1016,9 +1016,9 @@ func runStage6QoderToolScenarioCell(
 	t *testing.T,
 	combo labRouteCombo,
 	scenario string,
-) testkit.LegacyBaselineEntry {
+) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1087,10 +1087,10 @@ func runStage6QoderToolScenarioCell(
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = dedupStage6Rules(rules)
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1227,9 +1227,9 @@ func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCo
 // on combo alongside positive stateful Chat and Messages controls. Rejected
 // requests must neither invoke upstream Qoder providers nor penalize scheduler
 // health state.
-func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1335,10 +1335,10 @@ func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) testkit.
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = dedupStage6Rules(rules)
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1348,9 +1348,9 @@ func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) testkit.
 // disabled-thinking 400 rejection, and pre-committed keepalive CommittedSSE
 // terminal SSE error emission. Every local 400 gate must leave upstream call
 // counts and provider health unpenalized.
-func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1454,10 +1454,10 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) testkit
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = dedupStage6Rules(rules)
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1466,9 +1466,9 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) testkit
 // and x-anthropic-billing-header volatile 5-hex cch normalization (cch=1a2b3;
 // followed by cch=9f8e7;). Both outbound Qoder payloads must carry normalized
 // cch=<cch>; system text and reuse an identical session_id across turns.
-func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
+func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1517,10 +1517,10 @@ func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo) testkit.L
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = dedupStage6Rules(rules)
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1533,9 +1533,9 @@ func runStage6QoderFailoverCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-) testkit.LegacyBaselineEntry {
+) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1605,10 +1605,10 @@ func runStage6QoderFailoverCell(
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1621,9 +1621,9 @@ func runStage6QoderMidstreamDisconnectCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-) testkit.LegacyBaselineEntry {
+) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1704,10 +1704,10 @@ func runStage6QoderMidstreamDisconnectCell(
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1719,9 +1719,9 @@ func runStage6QoderErrorFormatCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-) testkit.LegacyBaselineEntry {
+) labCellResult {
 	t.Helper()
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1767,10 +1767,10 @@ func runStage6QoderErrorFormatCell(
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -1787,13 +1787,13 @@ func runStage6QoderSwitchRouteReplayCell(
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	convertedFirst bool,
-) testkit.LegacyBaselineEntry {
+) labCellResult {
 	t.Helper()
 	law := lawT5SwitchFromNative
 	if convertedFirst {
 		law = lawT5SwitchToNative
 	}
-	entry := testkit.LegacyBaselineEntry{
+	entry := labCellResult{
 		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
@@ -1877,7 +1877,7 @@ func runStage6QoderSwitchRouteReplayCell(
 	}
 	if status1 != http.StatusOK || !strings.Contains(strings.ToLower(ct1), "text/event-stream") {
 		rules = appendUniqueLabRule(rules, fmt.Sprintf("turn1_gateway_http_%d", status1))
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 		return entry
 	}
@@ -1897,7 +1897,7 @@ func runStage6QoderSwitchRouteReplayCell(
 	})
 	if simErr != nil {
 		rules = appendUniqueLabRule(rules, "simulate_next_turn_error")
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 		return entry
 	}
@@ -1944,10 +1944,10 @@ func runStage6QoderSwitchRouteReplayCell(
 	}
 
 	if len(rules) > 0 {
-		entry.Status = testkit.BaselineStatusFail
+		entry.Status = labCellFail
 		entry.Rules = rules
 	} else {
-		entry.Status = testkit.BaselineStatusPass
+		entry.Status = labCellPass
 	}
 	return entry
 }
@@ -2290,7 +2290,7 @@ func runStage6QoderSessionAndFingerprintSuite(
 				client:   cli,
 				provider: qoderProv,
 			})
-			require.Equal(t, testkit.BaselineStatusPass, entry.Status, "rules=%v", entry.Rules)
+			require.Equal(t, labCellPass, entry.Status, "rules=%v", entry.Rules)
 		})
 	}
 }
@@ -2420,9 +2420,9 @@ func runStage6QoderMixedGroupContinuitySuite(
 			provider: qoderProv,
 		}
 		toNat := runStage6QoderSwitchRouteReplayCell(t, corpus, combo, true)
-		require.Equal(t, testkit.BaselineStatusPass, toNat.Status, "%s T5_SWITCH_TO_NATIVE failed: %v", combo.slug, toNat.Rules)
+		require.Equal(t, labCellPass, toNat.Status, "%s T5_SWITCH_TO_NATIVE failed: %v", combo.slug, toNat.Rules)
 		fromNat := runStage6QoderSwitchRouteReplayCell(t, corpus, combo, false)
-		require.Equal(t, testkit.BaselineStatusPass, fromNat.Status, "%s T5_SWITCH_FROM_NATIVE failed: %v", combo.slug, fromNat.Rules)
+		require.Equal(t, labCellPass, fromNat.Status, "%s T5_SWITCH_FROM_NATIVE failed: %v", combo.slug, fromNat.Rules)
 	}
 
 	// 1. Messages Turn 1 on Qoder -> Turn 2 on passback Messages (deepseek_anthropic) preserves thinking text and clears signature.

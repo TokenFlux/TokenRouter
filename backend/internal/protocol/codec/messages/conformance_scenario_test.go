@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
@@ -594,7 +595,7 @@ func TestLawS7_StreamTruncationAbortsValidly(t *testing.T) {
 					Model:   "claude-sonnet-4-5",
 					Runtime: newDeterministicRuntime(),
 				})
-				var outFrames []testkit.SSEFrame
+				var outFrames []sse.Frame
 				for _, ev := range fullEvents[:cut] {
 					fBatch, _, encErr := enc.Encode(ev)
 					require.NoError(t, encErr)
