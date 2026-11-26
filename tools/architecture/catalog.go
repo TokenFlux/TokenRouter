@@ -183,7 +183,7 @@ internal/billing internal/billing/pricing internal/billing/testkit internal/crea
 internal/creative/provider internal/egress internal/egress/provider internal/gateway/...
 internal/identity internal/identity/httpapi/authctx internal/infra/httpclient/...
 internal/infra/telemetry/... internal/infra/timingwheel/... internal/moderation internal/ops
-internal/pkg/ internal/protocol internal/protocol/anthropic internal/protocol/bridge
+internal/pkg/ internal/protocol internal/protocol/anthropic
 internal/protocol/convert internal/protocol/gemini internal/protocol/google internal/protocol/ir
 internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/protocol/systemone
 internal/protocol/wirejson internal/routing internal/routing/accessview internal/routing/capability
@@ -273,7 +273,7 @@ internal/notification/smtp internal/notification/testkit internal/site`},
 internal/infra/postgres/... internal/scheduler internal/testutil/... migrations`, Tests: ""},
 		"internal/upstream": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
-internal/protocol/bridge internal/protocol/convert internal/protocol/gemini internal/protocol/google
+internal/protocol/convert internal/protocol/gemini internal/protocol/google
 internal/protocol/grok internal/protocol/ir internal/protocol/openai internal/protocol/qoder internal/protocol/sse
 internal/protocol/systemone internal/protocol/wirejson internal/routing/capability
 internal/routing/modelmap internal/upstream/...`, Tests: "internal/modelcatalog/testkit internal/protocol/testkit internal/testutil/assertion internal/testutil/rediscontainer"},
@@ -330,8 +330,6 @@ internal/gateway/requeststate internal/routing internal/upstream`, Tests: ""},
 		"internal/pkg/timezone":             {Production: "internal/pkg/timezone", Tests: ""},
 		"internal/protocol":                 {Production: "internal/protocol", Tests: ""},
 		"internal/protocol/anthropic":       {Production: "internal/protocol internal/protocol/anthropic internal/protocol/wirejson", Tests: "internal/testutil/assertion"},
-		"internal/protocol/bridge": {Production: `internal/protocol internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
-internal/protocol/openai internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/chat": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/generatecontent": {Production: `internal/protocol internal/protocol/codec/generatecontent internal/protocol/gemini
@@ -344,8 +342,7 @@ internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/convert": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/codec/generatecontent
 internal/protocol/codec/messages internal/protocol/codec/qoderchat internal/protocol/codec/responses
-internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: `internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
-internal/protocol/openai internal/protocol/testkit`},
+internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
 		"internal/protocol/gemini":               {Production: "internal/protocol internal/protocol/gemini", Tests: ""},
 		"internal/protocol/google":               {Production: "internal/protocol/google", Tests: ""},
@@ -386,7 +383,7 @@ internal/routing/httpapi/dto internal/usage internal/usage/httpapi/dto`, Tests: 
 internal/protocol internal/protocol/anthropic internal/routing/capability internal/routing/modelmap
 internal/upstream internal/upstream/anthropic/...`, Tests: "internal/testutil/rediscontainer"},
 		"internal/upstream/antigravity": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/anthropic internal/protocol/bridge internal/protocol/convert internal/protocol/gemini
+internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini
 internal/protocol/google internal/protocol/ir internal/protocol/openai internal/protocol/sse
 internal/protocol/wirejson internal/upstream internal/upstream/antigravity/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/bedrock": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/telemetry/... internal/protocol internal/protocol/anthropic internal/upstream
@@ -394,10 +391,10 @@ internal/upstream/bedrock/...`, Tests: ""},
 		"internal/upstream/deepseek": {Production: `internal/upstream/deepseek/... internal/upstream/internal/usageclient
 internal/upstream/usagecontract internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/gemini": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/anthropic internal/protocol/bridge internal/protocol/convert internal/protocol/gemini
+internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini
 internal/protocol/google internal/protocol/ir internal/protocol/openai internal/protocol/sse internal/upstream internal/upstream/gemini/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/grok": {Production: `internal/modelcatalog internal/egress/urlpolicy internal/infra/httpclient/... internal/pkg/ internal/protocol
-internal/protocol/bridge internal/protocol/convert internal/protocol/grok internal/protocol/ir
+internal/protocol/convert internal/protocol/grok internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson
 internal/upstream internal/upstream/grok/... internal/upstream/usageview`, Tests: "internal/provider/modelrules internal/modelcatalog/testkit"},
 		"internal/upstream/kimi": {Production: `internal/upstream/internal/usageclient internal/upstream/kimi/... internal/upstream/usagecontract
@@ -405,11 +402,11 @@ internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/ollama": {Production: "internal/provider/modelrules internal/modelcatalog internal/protocol/openai internal/upstream/ollama/... internal/upstream/usageview", Tests: ""},
 		"internal/upstream/openai": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
-internal/protocol/bridge internal/protocol/convert internal/protocol/ir internal/protocol/openai
+internal/protocol/convert internal/protocol/ir internal/protocol/openai
 internal/protocol/sse internal/protocol/wirejson internal/upstream
 internal/upstream/openai/...`, Tests: "internal/protocol/testkit internal/testutil/assertion"},
 		"internal/upstream/qoder": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/anthropic internal/protocol/bridge internal/protocol/convert internal/protocol/ir
+internal/protocol/anthropic internal/protocol/convert internal/protocol/ir
 internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson internal/upstream
 internal/upstream/qoder/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/usageprovider": {Production: `internal/upstream/internal/usageclient internal/upstream/usagecontract
