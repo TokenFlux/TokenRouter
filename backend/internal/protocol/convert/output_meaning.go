@@ -21,7 +21,7 @@ import (
 // and client_search tool calls, visible text, reasoning, and refusal deltas,
 // and all normal or error terminal frames ([DONE], message_stop,
 // response.completed, response.incomplete, response.failed, error, and Chat
-// error chunks) that legacy line heuristics missed.
+// error chunks) across converted and tool-adapted streams.
 
 // wireResponsesStreamProbe decodes minimal top-level fields from a native
 // OpenAI Responses SSE JSON payload for same-protocol tool stream classification.

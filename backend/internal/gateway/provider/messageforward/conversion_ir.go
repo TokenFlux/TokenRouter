@@ -157,9 +157,10 @@ func (r *bedrockEventStreamSSEReader) Close() error {
 }
 
 // NormalizeResponses delegates legacy Responses ingress normalization to the
-// shared IR provider helper so Chat-shaped messages fields convert into input
-// items without bridge subset structs. Valid objects without legacy fields
-// return body unchanged with false, while malformed JSON returns an error.
+// shared provider helper so Chat-shaped messages fields convert into input
+// items while preserving unmodeled top-level fields. Valid objects without
+// legacy fields return body unchanged with false, while malformed JSON returns
+// an error.
 func (*convertedAttempt) NormalizeResponses(body []byte) ([]byte, bool, error) {
 	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
 }

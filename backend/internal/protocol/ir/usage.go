@@ -88,9 +88,9 @@ func (u *Usage) Clone() *Usage {
 	return &out
 }
 
-// ToTokenUsage projects u into protocol.TokenUsage for billing comparison and
-// legacy accounting parity checks. Nil receivers return a zero TokenUsage value,
-// and negative or out-of-range int64 counts clamp into nonnegative int bounds.
+// ToTokenUsage projects u into gateway billing protocol.TokenUsage counters.
+// Nil receivers return a zero TokenUsage value, and negative or out-of-range
+// int64 counts clamp into nonnegative int bounds.
 func (u *Usage) ToTokenUsage() protocol.TokenUsage {
 	if u == nil {
 		return protocol.TokenUsage{}

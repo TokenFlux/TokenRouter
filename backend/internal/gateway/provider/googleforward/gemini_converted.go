@@ -641,7 +641,7 @@ func marshalSyntheticGoogleErrorBytes(code int, message string) []byte {
 // writeConvertedClientError writes a client-protocol error response via
 // ConvertedOutput when available, promoting to an untimed terminal SSE error
 // when CommittedSSE is true. Callers supplying custom Output mocks without
-// ConvertedOutput fall back to c's legacy protocol error methods.
+// ConvertedOutput fall back to c's base Output error methods.
 func (s *Gemini) writeConvertedClientError(
 	c *attempt,
 	source protocol.ProtocolID,

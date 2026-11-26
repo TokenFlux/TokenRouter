@@ -23,7 +23,7 @@ import (
 // group fallback resolution.
 //
 // Keeping both sections in one golden inventory makes route-table edits visible
-// in review and gives Stage 7 acceptance a line-by-line coverage checklist. Each
+// in review and anchors line-by-line T3, T5, and T6 route coverage checks. Each
 // route-table entry also binds to its request and response upstream families so
 // tests verify alignment with the merged gateway execution architecture.
 
@@ -96,7 +96,7 @@ type nonTextConversionEntry struct {
 // TestProtocolConversionRoutesGolden builds the capability route-table
 // conversion list alongside the five off-table conversion categories and checks
 // the rendered snapshot against testdata/golden/routes.txt. It also parses the
-// rendered lines back into structured records so Stage 7 coverage checks can
+// rendered lines back into structured records so route-coverage checks can
 // rely on unique, non-empty six-column entries.
 func TestProtocolConversionRoutesGolden(t *testing.T) {
 	t.Parallel()
@@ -172,9 +172,9 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 	}
 	require.Equal(t, expectedResponseFamilies, responseCounts)
 
-	// Verify that Anthropic Bedrock conversion routes are present in the
-	// inventory so Stage 2 merges Bedrock signing and EventStream decoding onto
-	// the Messages conversion path.
+	// Verify that Anthropic Bedrock conversion routes remain present in the
+	// inventory and bind to the shared Messages conversion request and response
+	// families alongside standard Anthropic transports.
 	require.True(t, containsConversionRoute(
 		routeTable,
 		capability.ProtocolOpenAIResponses,

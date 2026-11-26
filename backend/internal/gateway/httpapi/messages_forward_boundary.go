@@ -26,7 +26,7 @@ import (
 // distinct header defaults for native passthrough and converted output.
 
 // Interface assertions keep the request-local adapter compatible with both
-// legacy and IR-converted HTTP operations required by Messages runtime forwarding.
+// native and converted HTTP operations required by Messages runtime forwarding.
 var (
 	_ messageforward.HTTPBoundary          = (*MessageForwardBoundary)(nil)
 	_ messageforward.ConvertedHTTPBoundary = (*MessageForwardBoundary)(nil)

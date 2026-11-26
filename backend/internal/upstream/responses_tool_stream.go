@@ -290,7 +290,8 @@ func transformResponsesToolStream(
 		}
 	} else if !frameEmitted && (frameHadEvent || len(nonEventFields) > 0) {
 		// Flush unterminated non-heartbeat tail metadata before reporting any
-		// underlying scanner failure, matching legacy stream tail behavior.
+		// underlying scanner failure so downstream readers observe trailing
+		// non-comment SSE control lines.
 		if !isEmptyDataHeartbeatFrame(nonEventFields, frameHadEvent, pendingEvent) {
 			for _, field := range nonEventFields {
 				if err := writeLine(field); err != nil {

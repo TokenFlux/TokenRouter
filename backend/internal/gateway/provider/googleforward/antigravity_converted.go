@@ -1120,7 +1120,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 // writeAntigravityConvertedClientError presents a client-protocol error via
 // ConvertedOutput when available, promoting to an untimed terminal SSE error
 // when CommittedSSE is true. Custom test Output doubles lacking ConvertedOutput
-// fall back to c's legacy error methods while discarding their companion errors.
+// fall back to c's base Output error methods while discarding their companion errors.
 func (s *Antigravity) writeAntigravityConvertedClientError(
 	c *attempt,
 	source protocol.ProtocolID,

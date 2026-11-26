@@ -22,8 +22,8 @@ import (
 // the issuing scheme, verbatim Anthropic thinking text when signatures bind to
 // exact text, redaction state, and optional account-bound provider IDs.
 // ParseCarrier accepts only the six gateway schemes with canonical base64url
-// object payloads so bare upstream ciphertexts such as "gAAAA..." classify as
-// unknown without heuristic prefix sniffing.
+// object payloads so bare upstream tokens lacking a valid trc1 envelope
+// classify as SchemeUnknown.
 
 const (
 	// CarrierPrefix identifies version-1 gateway continuity carrier envelopes on
@@ -111,8 +111,8 @@ func FormatCarrier(c Carrier) (string, error) {
 // all return false without error side effects.
 //
 // Callers use the boolean result to separate authentic gateway envelopes from
-// client-supplied bare tokens such as legacy "gAAAA..." ciphertexts, which
-// convert classifies as SchemeUnknown without prefix guessing.
+// bare client-supplied tokens lacking a trc1 header, which convert classifies
+// as SchemeUnknown for same-protocol passthrough or cross-protocol pruning.
 func ParseCarrier(raw string) (Carrier, bool) {
 	if !strings.HasPrefix(raw, CarrierPrefix) {
 		return Carrier{}, false

@@ -8,10 +8,11 @@ import (
 )
 
 // antigravity.go defines output limits, thinking budgets, and parameter
-// omissions for converted Antigravity requests. The client protocol determines
-// maximum output allowances, while registered Claude and Gemini model
-// identities supply budget padding and field restrictions shared by preview
-// resolution and ConversionDialect.
+// restrictions for converted Antigravity requests. Claude identities and Chat
+// requests cap output at 64,000 tokens while other converted routes cap at
+// 65,000 tokens, every converted request reserves 1,000 budget-padding tokens,
+// and registered Opus and Gemini identities supply adaptive budgets and field
+// omissions shared by preview resolution and ConversionDialect.
 
 // antigravityPatch supplies limits and thinking encodings for converted
 // Antigravity requests. The Gemini native client protocol leaves these
@@ -28,7 +29,6 @@ func (r *Resolution) antigravityPatch(patch *modelcatalog.Attributes) {
 	if r.Target.ClientProtocol == "gemini_generate_content" {
 		return
 	}
-	// Converted non-Claude Messages routes use their separate output allowance.
 	limit := 65000
 	if strings.HasPrefix(model, "claude-") || r.Target.ClientProtocol == "openai_chat_completions" {
 		limit = AntigravityDefaultOutputLimit

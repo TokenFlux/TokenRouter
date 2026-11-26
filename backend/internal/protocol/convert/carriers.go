@@ -430,7 +430,7 @@ func selectReplayTokens(
 				joined := strings.Join(part.Reasoning.Segments, "")
 				if part.Reasoning.Token == nil && joined == "" && !part.Reasoning.Redacted {
 					if droppedToken {
-						// Omit token-only reasoning items whose foreign or legacy token
+						// Omit token-only reasoning items whose foreign or bare unknown token
 						// was stripped so target codecs do not serialize empty shells.
 						continue
 					}
