@@ -51,6 +51,16 @@ type chunkedReader struct {
 	step   int    // maximum bytes returned per Read call
 }
 
+// streamEvalContext bundles stream-level test inputs and converted outputs for
+// per-frame (Semantic, Terminal) wire-flag invariant verification.
+type streamEvalContext struct {
+	spec        routeSpec    // evaluated cross-protocol route descriptor
+	fixturePath string       // relative upstream stream fixture path
+	abnormal    bool         // true for intentional stream_truncated or stream_error_event scenarios
+	newFrames   []sse.Frame  // convert.Stream client SSE frames
+	newResp     *ir.Response // decoded convert.Stream client response when normal
+}
+
 // TestNoDirectExtraMembersIndexingAndForbiddenLibs enforces section 3.4 rule 1
 // and section 3.12 across all handwritten production Go files in convert,
 // codec/{chat,messages,responses,generatecontent,qoderchat}, and qoder.
@@ -298,12 +308,10 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 						require.NotEmpty(t, outFrames)
 						require.True(t, outFrames[len(outFrames)-1].Terminal)
 						verifyNewStreamFlagInvariants(t, streamEvalContext{
-							spec:               spec,
-							fixturePath:        sFix.Path,
-							scenario:           sFix.Scenario,
-							abnormal:           true,
-							clientIncludeUsage: true,
-							newFrames:          outFrames,
+							spec:        spec,
+							fixturePath: sFix.Path,
+							abnormal:    true,
+							newFrames:   outFrames,
 						})
 					} else {
 						// Law S4: Normal stream output reconciles ResponseEssence against reported losses.
@@ -327,13 +335,11 @@ func TestLawsS3S4S5S6S7S8_CrossProtocolResponsesAndStreams(t *testing.T) {
 						// Law S8: Client-visible usage derives from disjoint buckets and per-frame (Semantic, Terminal) flags hold.
 						verifyLawS8UsageBuckets(t, spec, clientReqBytes, rawFrames, srcResp.Usage, dstResp.Usage)
 						verifyNewStreamFlagInvariants(t, streamEvalContext{
-							spec:               spec,
-							fixturePath:        sFix.Path,
-							scenario:           sFix.Scenario,
-							abnormal:           false,
-							clientIncludeUsage: true,
-							newFrames:          outFrames,
-							newResp:            dstResp,
+							spec:        spec,
+							fixturePath: sFix.Path,
+							abnormal:    false,
+							newFrames:   outFrames,
+							newResp:     dstResp,
 						})
 					}
 
@@ -1393,7 +1399,7 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 
 		// targetCase binds one target upstream protocol to its dialect and validator options.
 		type targetCase struct {
-			name       string                           // subtest name
+			name       string                           // subtest case display name
 			upstream   protocol.ProtocolID              // target upstream protocol
 			dialect    Dialect                          // target dialect capabilities
 			validation testkit.RequestValidationOptions // strict validator options
@@ -1609,4 +1615,323 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 			require.True(t, bytes.Equal(up1, up2))
 		}
 	})
+}
+
+// decodeTargetRequestForQ4 decodes a converted upstream request back into IR
+// through DecodeUpstreamRequest for Law Q4 semantic verification. Malformed
+// JSON or invalid reconstructed IR structures return a non-nil error.
+func decodeTargetRequestForQ4(proto protocol.ProtocolID, upBytes []byte) (*ir.Request, error) {
+	return DecodeUpstreamRequest(proto, upBytes)
+}
+
+// upstreamStreamAndResponseFixtures returns all stream fixtures and
+// scenario-keyed buffered response fixtures for proto. Public protocols combine
+// wire and recorded corpus streams with wire responses, whereas
+// ProtocolQoderChat returns Qoder's wrapped SSE and buffered JSON fixtures.
+func upstreamStreamAndResponseFixtures(
+	t *testing.T,
+	proto protocol.ProtocolID,
+) ([]testkit.Fixture, map[string]testkit.Fixture) {
+	t.Helper()
+	if proto == protocol.ProtocolQoderChat {
+		return qoderUpstreamFixtures()
+	}
+	wireStreams, err := testkit.WireFixtures(proto, testkit.FixtureStream)
+	require.NoError(t, err)
+	require.NotEmpty(t, wireStreams)
+	corpusStreams, err := testkit.CorpusStreams(proto)
+	require.NoError(t, err)
+	streams := make([]testkit.Fixture, 0, len(wireStreams)+len(corpusStreams))
+	streams = append(streams, wireStreams...)
+	streams = append(streams, corpusStreams...)
+
+	wireResps, err := testkit.WireFixtures(proto, testkit.FixtureResponse)
+	require.NoError(t, err)
+	respByScenario := make(map[string]testkit.Fixture, len(wireResps))
+	for _, rf := range wireResps {
+		respByScenario[rf.Scenario] = rf
+	}
+	return streams, respByScenario
+}
+
+// verifyNewStreamFlagInvariants asserts per-frame wire (Semantic, Terminal)
+// compliance, single-final-Terminal ordering, and mutual exclusion of Semantic
+// and Terminal on ctx.newFrames. Abnormal scenarios must end with a protocol
+// error frame, while normal streams require Semantic frame presence to match
+// ResponseHasSemanticContent(ctx.newResp).
+func verifyNewStreamFlagInvariants(t *testing.T, ctx streamEvalContext) {
+	t.Helper()
+	verifyClientFrameOutputMeaning(t, ctx.spec.route.Client, ctx.newFrames, ctx.fixturePath, ctx.spec.slug)
+	require.NotEmpty(t, ctx.newFrames, "new client stream emitted zero frames on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+	for i, f := range ctx.newFrames {
+		require.False(t, f.Semantic && f.Terminal,
+			"frame[%d] cannot set both Semantic=true and Terminal=true on %s (%s)", i, ctx.fixturePath, ctx.spec.slug)
+		if i < len(ctx.newFrames)-1 {
+			require.False(t, f.Terminal,
+				"premature Terminal=true at frame[%d] of %d on %s (%s)", i, len(ctx.newFrames), ctx.fixturePath, ctx.spec.slug)
+		} else {
+			require.True(t, f.Terminal,
+				"final frame[%d] must set Terminal=true on %s (%s)", i, ctx.fixturePath, ctx.spec.slug)
+		}
+	}
+	if ctx.abnormal {
+		require.True(t, hasWireErrorFrame(ctx.spec.route.Client, ctx.newFrames),
+			"abnormal stream must terminate with a protocol error frame on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+		return
+	}
+	if ctx.newResp != nil {
+		require.Equal(t, ResponseHasSemanticContent(ctx.newResp), hasAnySemanticFrame(ctx.newFrames),
+			"Semantic=true frame presence must match ResponseHasSemanticContent on %s (%s)", ctx.fixturePath, ctx.spec.slug)
+	}
+}
+
+// verifyClientFrameOutputMeaning independently parses every frame in frames for
+// clientProto and asserts wire-protocol (Semantic, Terminal) compliance. Any
+// invalid event, misflagged frame, or non-final Terminal=true frame fails t immediately.
+func verifyClientFrameOutputMeaning(
+	t *testing.T,
+	clientProto protocol.ProtocolID,
+	frames []sse.Frame,
+	fixturePath, routeSlug string,
+) {
+	t.Helper()
+	mismatches := findWireFrameFlagMismatches(clientProto, frames)
+	require.Empty(t, mismatches,
+		"new client stream violated per-frame Semantic/Terminal wire contract on %s (%s): %v",
+		fixturePath, routeSlug, mismatches)
+}
+
+// findWireFrameFlagMismatches inspects every frame in frames against the client
+// wire protocol's independent (Semantic, Terminal) contract. It returns a slice
+// of human-readable mismatch descriptions when any frame is invalid, misflagged,
+// or followed by additional frames after Terminal=true.
+func findWireFrameFlagMismatches(clientProto protocol.ProtocolID, frames []sse.Frame) []string {
+	var mismatches []string
+	terminalCount := 0
+	seenRespSemOut := make(map[int]bool)
+	seenRespSemID := make(map[string]bool)
+	for i, f := range frames {
+		label, wantSem, wantTerm, validFrame := expectedWireFrameOutputMeaning(clientProto, f)
+		if !validFrame {
+			mismatches = append(mismatches, fmt.Sprintf("frame[%d](%s): invalid event for %s", i, label, clientProto))
+			continue
+		}
+		if clientProto == protocol.ProtocolOpenAIResponses {
+			if wantSem {
+				outIdx, hasOutIdx, itemID, _ := inspectResponsesStreamFrameItem(f.Data)
+				if hasOutIdx {
+					seenRespSemOut[outIdx] = true
+				}
+				if itemID != "" {
+					seenRespSemID[itemID] = true
+				}
+			} else if label == "response.output_item.done" {
+				outIdx, hasOutIdx, itemID, itemHasSem := inspectResponsesStreamFrameItem(f.Data)
+				alreadySaw := (hasOutIdx && seenRespSemOut[outIdx]) || (itemID != "" && seenRespSemID[itemID])
+				if !alreadySaw && itemHasSem {
+					wantSem = true
+					if hasOutIdx {
+						seenRespSemOut[outIdx] = true
+					}
+					if itemID != "" {
+						seenRespSemID[itemID] = true
+					}
+				}
+			}
+		}
+		if f.Semantic != wantSem || f.Terminal != wantTerm {
+			mismatches = append(mismatches, fmt.Sprintf(
+				"frame[%d](%s): got (Semantic=%v,Terminal=%v), want (Semantic=%v,Terminal=%v)",
+				i, label, f.Semantic, f.Terminal, wantSem, wantTerm))
+		}
+		if f.Terminal {
+			terminalCount++
+			if i != len(frames)-1 {
+				mismatches = append(mismatches, fmt.Sprintf("frame[%d](%s): premature Terminal=true before final frame", i, label))
+			}
+		}
+	}
+	if terminalCount > 1 {
+		mismatches = append(mismatches, fmt.Sprintf("multiple Terminal=true frames (%d)", terminalCount))
+	}
+	return mismatches
+}
+
+// expectedWireFrameOutputMeaning independently computes the canonical role label
+// and expected (Semantic, Terminal, validForProtocol) flags for one wire SSE
+// frame. Events unrecognized or malformed under clientProto return
+// validForProtocol=false so callers detect invalid wire events.
+func expectedWireFrameOutputMeaning(clientProto protocol.ProtocolID, f sse.Frame) (string, bool, bool, bool) {
+	trimmed := bytes.TrimSpace(f.Data)
+	switch clientProto {
+	case protocol.ProtocolAnthropicMessages:
+		ev := strings.TrimSpace(f.Event)
+		switch ev {
+		case "message_start", "content_block_stop", "message_delta", "ping":
+			return ev, false, false, true
+		case "message_stop", "error":
+			return ev, false, true, true
+		case "content_block_start":
+			var payload struct {
+				ContentBlock struct {
+					Type string `json:"type"`
+					Data string `json:"data"`
+				} `json:"content_block"`
+			}
+			_ = json.Unmarshal(trimmed, &payload, jsontext.AllowInvalidUTF8(true))
+			bt := payload.ContentBlock.Type
+			sem := bt == "tool_use" || (bt == "redacted_thinking" && payload.ContentBlock.Data != "")
+			return "content_block_start:" + bt, sem, false, true
+		case "content_block_delta":
+			var payload struct {
+				Delta struct {
+					Type        string `json:"type"`
+					Text        string `json:"text"`
+					Thinking    string `json:"thinking"`
+					Signature   string `json:"signature"`
+					PartialJSON string `json:"partial_json"`
+				} `json:"delta"`
+			}
+			_ = json.Unmarshal(trimmed, &payload, jsontext.AllowInvalidUTF8(true))
+			dt := payload.Delta.Type
+			sem := false
+			switch dt {
+			case "text_delta":
+				sem = payload.Delta.Text != ""
+			case "thinking_delta":
+				sem = payload.Delta.Thinking != ""
+			case "signature_delta":
+				sem = payload.Delta.Signature != ""
+			case "input_json_delta":
+				sem = payload.Delta.PartialJSON != ""
+			}
+			return "content_block_delta:" + dt, sem, false, true
+		default:
+			return ev, false, false, false
+		}
+
+	case protocol.ProtocolOpenAIResponses:
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			// Reject Chat-style [DONE] sentinels on OpenAI Responses streams because
+			// Responses terminates with typed response.completed, response.failed, or response.incomplete events.
+			return "[DONE]", false, true, false
+		}
+		evType, sem, term := classifyResponsesWireFrameWithEvent(trimmed, f.Event)
+		if evType == "" {
+			return "data", false, term, term
+		}
+		return evType, sem, term, true
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			return "[DONE]", false, true, true
+		}
+		var probe struct {
+			Error   jsontext.Value `json:"error"`
+			Usage   jsontext.Value `json:"usage"`
+			Choices []struct {
+				FinishReason jsontext.Value `json:"finish_reason"`
+				Delta        struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+					Reasoning        string `json:"reasoning"`
+					Refusal          string `json:"refusal"`
+					ToolCalls        []struct {
+						ID       string `json:"id"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(trimmed, &probe, jsontext.AllowInvalidUTF8(true)) != nil {
+			return "invalid_json", false, false, false
+		}
+		if len(probe.Error) > 0 && !bytes.Equal(bytes.TrimSpace(probe.Error), []byte("null")) {
+			return "chat_error", false, true, true
+		}
+		if len(probe.Choices) == 0 && len(probe.Usage) > 0 && !bytes.Equal(bytes.TrimSpace(probe.Usage), []byte("null")) {
+			return "chat_usage", false, false, true
+		}
+		hasToolOpen := false
+		hasToolArgs := false
+		hasReasoning := false
+		hasRefusal := false
+		hasText := false
+		hasFinish := false
+		for _, ch := range probe.Choices {
+			if len(ch.FinishReason) > 0 && !bytes.Equal(bytes.TrimSpace(ch.FinishReason), []byte("null")) {
+				hasFinish = true
+			}
+			for _, tc := range ch.Delta.ToolCalls {
+				if tc.ID != "" || tc.Function.Name != "" {
+					hasToolOpen = true
+				} else {
+					hasToolArgs = true
+				}
+			}
+			if ch.Delta.ReasoningContent != "" || ch.Delta.Reasoning != "" {
+				hasReasoning = true
+			}
+			if ch.Delta.Refusal != "" {
+				hasRefusal = true
+			}
+			if ch.Delta.Content != "" {
+				hasText = true
+			}
+		}
+		switch {
+		case hasToolOpen:
+			return "chat_tool_open", true, false, true
+		case hasToolArgs:
+			return "chat_tool_args_delta", true, false, true
+		case hasReasoning:
+			return "chat_reasoning_delta", true, false, true
+		case hasRefusal:
+			return "chat_refusal_delta", true, false, true
+		case hasText:
+			return "chat_text_delta", true, false, true
+		case hasFinish:
+			return "chat_finish", false, false, true
+		default:
+			return "chat_role", false, false, true
+		}
+
+	default:
+		return f.Event, false, false, false
+	}
+}
+
+// hasAnySemanticFrame reports whether at least one frame in frames carries Semantic=true.
+func hasAnySemanticFrame(frames []sse.Frame) bool {
+	for _, f := range frames {
+		if f.Semantic {
+			return true
+		}
+	}
+	return false
+}
+
+// hasWireErrorFrame reports whether frames includes a client-protocol terminal error frame.
+func hasWireErrorFrame(clientProto protocol.ProtocolID, frames []sse.Frame) bool {
+	for _, f := range frames {
+		lbl, _, _, _ := expectedWireFrameOutputMeaning(clientProto, f)
+		switch clientProto {
+		case protocol.ProtocolAnthropicMessages:
+			if lbl == "error" {
+				return true
+			}
+		case protocol.ProtocolOpenAIResponses:
+			if lbl == "response.failed" || lbl == "error" {
+				return true
+			}
+		case protocol.ProtocolOpenAIChatCompletions:
+			if lbl == "chat_error" {
+				return true
+			}
+		}
+	}
+	return false
 }

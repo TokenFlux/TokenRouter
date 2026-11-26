@@ -64,7 +64,8 @@ func CleanNativeThoughtSignatures(body []byte, placeholder string) []byte {
 // whitespace-only thoughtSignature fields with dummySignature on contents parts
 // carrying a non-nil camelCase functionCall object. Payloads without a literal
 // "functionCall" substring, malformed JSON, or requests where every call part
-// already carries a non-blank signature return body unchanged.
+// already carries a non-blank signature return body unchanged, while non-map
+// contents or part elements are skipped without aborting sibling turns.
 //
 // Modified payloads are re-encoded from decoded map[string]any containers,
 // which formats numbers through float64; marshaling errors fall back to

@@ -162,9 +162,9 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 		return nil, c.GoogleError(http.StatusNotFound, "Unsupported action: "+action)
 	}
 
-	// Supply the bridge compatibility signature for missing functionCall
-	// history before model attribute preparation, leaving existing
-	// signature values available to platform handling.
+	// Supply the protocol/gemini compatibility signature for missing
+	// functionCall history before model attribute preparation, leaving
+	// existing signature values available to platform handling.
 	body = ensureGeminiFunctionCallThoughtSignatures(body)
 
 	// Resolve the group-mapped model through provider mappings for every

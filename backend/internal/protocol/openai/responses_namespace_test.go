@@ -170,9 +170,10 @@ func TestFlattenResponsesNamespaces_RejectsNamespaceCollision(t *testing.T) {
 	require.ErrorContains(t, err, "both flatten")
 }
 
-// TestFlattenResponsesNamespaces_TruncatesOverlongNameWithHashSuffix flattens
-// a namespace/tool pair exceeding 64 bytes and restores a call emitted with
-// the hashed name back to the full namespace and child tool name.
+// TestFlattenResponsesNamespaces_TruncatesOverlongNameWithHashSuffix supplies a
+// namespace and child function whose joined name exceeds the 64-byte limit.
+// Flattening must bound the emitted name with a deterministic hash suffix, and
+// call restoration must recover both full original strings.
 func TestFlattenResponsesNamespaces_TruncatesOverlongNameWithHashSuffix(t *testing.T) {
 	longNS := strings.Repeat("enterprise_namespace_", 2)
 	longChild := "execute_very_long_diagnostic_query"
@@ -240,9 +241,11 @@ func TestRestoreResponsesNamespaceCalls_RewritesLifecycleItems(t *testing.T) {
 	}
 }
 
-// TestStripOpenAIResponsesInputNamespaces_SelectiveAndFullCleanup verifies
-// direct input namespace removal with and without tool-call retention while
-// keeping nested fields, tool declarations, and 64-bit integer precision intact.
+// TestStripOpenAIResponsesInputNamespaces_SelectiveAndFullCleanup supplies
+// mixed-case tool calls, user messages, nested content objects, and 64-bit
+// integers inside a Responses request body. Selective mode must retain call
+// namespaces while full mode removes all direct input namespaces without
+// altering nested fields or integer precision.
 func TestStripOpenAIResponsesInputNamespaces_SelectiveAndFullCleanup(t *testing.T) {
 	body := []byte(`{` +
 		`"meta":9007199254740993,` +

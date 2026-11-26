@@ -9,9 +9,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// TestObservePayload_SeparatesUsageSemanticAndTerminalEvidence checks independent
-// usageMetadata, candidate content, and finishReason flags across partial and
-// terminal Gemini response payloads.
+// TestObservePayload_SeparatesUsageSemanticAndTerminalEvidence feeds zero-count
+// usageMetadata, functionCall candidate parts, and finishReason-only frames to
+// ObservePayload. Each payload must set only its corresponding HasUsage,
+// Semantic, or Terminal flag without implying the other two states.
 func TestObservePayload_SeparatesUsageSemanticAndTerminalEvidence(t *testing.T) {
 	usageOnly := ObservePayload([]byte(`{"usageMetadata":{"promptTokenCount":0}}`))
 	require.True(t, usageOnly.HasUsage)

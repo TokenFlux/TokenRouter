@@ -341,9 +341,11 @@ func TestBufferedResponseAccumulator_CodexEvents(t *testing.T) {
 	require.Equal(t, "patch-body", out[1].Arguments)
 }
 
-// TestReconstructResponseOutputFromSSE_RawDoneCompactionAndDeltaFallback covers
-// raw done-item priority, added-compaction fallback, and delta reconstruction
-// when buffered SSE streams end with an empty terminal output array.
+// TestReconstructResponseOutputFromSSE_RawDoneCompactionAndDeltaFallback feeds
+// buffered SSE bodies covering completed items, added-only compaction items,
+// and delta-only message text. Reconstruction must prefer raw done items over
+// deltas, retain added compaction items, and recover delta text when no done
+// items exist.
 func TestReconstructResponseOutputFromSSE_RawDoneCompactionAndDeltaFallback(t *testing.T) {
 	withDone := strings.Join([]string{
 		`data: {"type":"response.output_text.delta","delta":"hel"}`,

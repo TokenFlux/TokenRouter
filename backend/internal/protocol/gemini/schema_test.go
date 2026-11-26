@@ -7,8 +7,10 @@ import (
 )
 
 // TestCleanJSONSchema_ExpandsRefsMergesCompositionsAndMigratesConstraints
-// verifies $defs/$ref expansion, allOf/anyOf merging, constraint hint suffixes,
-// nullable type array collapsing, non-string enum coercion, and idempotence.
+// builds a composite object schema with $defs/$ref, allOf, anyOf, nullable type
+// unions, non-string enums, and string constraints. CleanJSONSchema must inline
+// definitions, keep only whitelisted keys with constraint hints, coerce enums
+// to strings, and remain idempotent on a second pass.
 func TestCleanJSONSchema_ExpandsRefsMergesCompositionsAndMigratesConstraints(t *testing.T) {
 	require.Nil(t, CleanJSONSchema(nil))
 
@@ -96,8 +98,10 @@ func TestCleanJSONSchema_ExpandsRefsMergesCompositionsAndMigratesConstraints(t *
 }
 
 // TestCleanJSONSchema_EmptyObjectInjectsReasonAndDeepCleanUndefinedStripsSentinel
-// checks empty lowercase object reason-property injection, tuple items ranking,
-// and recursive "[undefined]" removal across maps and slices.
+// supplies an empty lowercase object schema and a tuple-typed array carrying
+// literal "[undefined]" map entries. Cleanup must remove "[undefined]" keys,
+// inject a required "reason" string property on the empty object, and select
+// the object branch as the array item schema.
 func TestCleanJSONSchema_EmptyObjectInjectsReasonAndDeepCleanUndefinedStripsSentinel(t *testing.T) {
 	raw := map[string]any{
 		"type":        "object",

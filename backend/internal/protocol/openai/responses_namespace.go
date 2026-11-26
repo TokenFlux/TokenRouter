@@ -164,8 +164,9 @@ func FlattenResponsesNamespacesExcept(req map[string]any, preserved map[string]b
 				continue
 			}
 			seen[flat] = true
-			// Shallow-copy each child declaration map before replacing its name
-			// while keeping nested parameter schemas shared.
+			// Clone each child declaration map at the top level before replacing its
+			// name so caller child maps keep their original tool names while sharing
+			// nested parameter schemas.
 			flatChild := make(map[string]any, len(child))
 			maps.Copy(flatChild, child)
 			flatChild["name"] = flat
@@ -286,15 +287,17 @@ func StripOpenAIResponsesInputNamespaces(body []byte, keepToolCallNamespaces boo
 }
 
 // IsOpenAIResponsesToolCallItemType reports whether itemType names one of the
-// four namespace-capable Responses call item types after trimming whitespace
-// and folding ASCII case.
+// four namespace-capable Responses call item types after trimming surrounding
+// whitespace and folding ASCII case. Blank strings and non-call item types
+// return false.
 func IsOpenAIResponsesToolCallItemType(itemType string) bool {
 	return openAIResponsesToolCallItemTypes[strings.ToLower(strings.TrimSpace(itemType))]
 }
 
 // namespaceChildren returns a non-empty "tools" slice from tool when present,
-// falling back to the legacy "children" slice alias. Returned slices share
-// backing storage with tool.
+// falling back to the legacy "children" slice alias when "tools" is absent or
+// empty. Returned slices share backing storage with tool, and missing or
+// non-slice fields return nil.
 func namespaceChildren(tool map[string]any) []any {
 	if children, ok := tool["tools"].([]any); ok && len(children) > 0 {
 		return children
@@ -351,7 +354,8 @@ func rewriteNamespaceQualifiedCall(item map[string]any, names map[string]Respons
 // rune-aligned prefix followed by "__" and 8 hex digits of SHA-256(full).
 func flattenNamespaceToolName(namespace, name string) string {
 	if namespace == "" || namespace == responsesDefaultToolNamespace {
-		// Default-scope Codex tools execute under bare names without a prefix.
+		// Keep default "functions" scope declarations and historical calls on bare
+		// names so restored responses omit redundant default namespaces.
 		return name
 	}
 	full := namespace + "__" + name
@@ -373,10 +377,10 @@ func flattenNamespaceToolName(namespace, name string) string {
 	return prefix.String() + suffix
 }
 
-// restoreResponsesNamespaceValue walks decoded JSON maps and slices in place,
-// replacing matched flat function_call names with their original child Name and
-// Namespace (omitting "namespace" for default-scope entries) and reporting
-// whether any map entry changed.
+// restoreResponsesNamespaceValue recursively mutates decoded JSON maps and
+// slices in place to restore mapped function_call names and namespaces.
+// Default-scope entries delete any existing "namespace" key rather than writing
+// an empty string, and the returned bool reports whether any call map changed.
 func restoreResponsesNamespaceValue(value any, names map[string]ResponsesNamespaceName) bool {
 	changed := false
 	switch typed := value.(type) {
@@ -409,8 +413,9 @@ func restoreResponsesNamespaceValue(value any, names map[string]ResponsesNamespa
 	return changed
 }
 
-// stringValue extracts a string from value and returns an empty string for all
-// non-string dynamic types so numeric or null JSON fields never coerce to names.
+// stringValue extracts a string from value when value holds a dynamic Go
+// string. Nil interfaces and all non-string dynamic types return an empty
+// string so numeric, boolean, or null JSON fields never coerce to tool names.
 func stringValue(value any) string {
 	text, _ := value.(string)
 	return text

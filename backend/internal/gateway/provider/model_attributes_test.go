@@ -1707,8 +1707,8 @@ func TestPrepareNativeReplay_DialectAndByteIdentity(t *testing.T) {
 // Antigravity claude-* and gemini-* families across resource/author prefixes,
 // thinking variants, count_tokens preflights, native pass-through routes, and
 // administrator overrides. Every Dialect and ReasoningCapabilities field must
-// match legacy GeminiThinking budgets, family-isolated replay schemes, and
-// convert.NewExchange encoding behavior.
+// match resolved modelrules thinking budgets, family-isolated replay schemes,
+// and convert.NewExchange encoding behavior.
 func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testing.T) {
 	t.Parallel()
 
@@ -2166,7 +2166,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 
 	t.Run("exchange_thinking_and_continuity_parity_with_legacy_antigravity", func(t *testing.T) {
 		t.Parallel()
-		// 1. Effort-only Claude Opus 4.7 converts effort to thinkingBudget via ForceBudget (matching GeminiThinking).
+		// 1. Effort-only Claude Opus 4.7 converts effort to thinkingBudget via ForceBudget (matching Antigravity budget rules).
 		opus47Res := view.Resolve(modelrules.Target{
 			Platform:         "antigravity",
 			ProviderType:     "oauth",

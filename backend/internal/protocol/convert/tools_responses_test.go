@@ -17,6 +17,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
 
+// toolCallNameRecord captures one historical tool invocation's call_id and
+// upstream function name for tool-name stability verification.
+type toolCallNameRecord struct {
+	CallID string `json:"call_id"` // correlation identifier on the historical call
+	Name   string `json:"name"`    // upstream executable tool name sent on the wire
+}
+
 // TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup exercises
 // same-protocol Responses client-tool lowering, ToolMap JSON serialization, WS
 // warmup LoweredTools inheritance, compaction/cache-breakpoint preservation,
@@ -1388,4 +1395,148 @@ func stripLowerableToolsFromRawRequest(t *testing.T, orig []byte) []byte {
 	out, err := encodeOrderedObject(members)
 	require.NoError(t, err)
 	return out
+}
+
+// extractUpstreamToolsAndCalls decodes encodedBytes for upProto and returns
+// declared callable function or tool names in order alongside historical call
+// records. Provider-hosted server tools such as web_search or googleSearch are
+// skipped so checks cover callable declarations and history invocations.
+func extractUpstreamToolsAndCalls(t *testing.T, upProto protocol.ProtocolID, encodedBytes []byte) ([]string, []toolCallNameRecord) {
+	t.Helper()
+
+	var root map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(encodedBytes, &root, jsontext.AllowInvalidUTF8(true)))
+
+	var declared []string
+	if rawTools, ok := root["tools"]; ok {
+		var list []map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal(rawTools, &list, jsontext.AllowInvalidUTF8(true)))
+		for _, item := range list {
+			if upProto == protocol.ProtocolGeminiGenerateContent {
+				if rawDecls, hasDecls := item["functionDeclarations"]; hasDecls {
+					var decls []struct {
+						Name string `json:"name"`
+					}
+					require.NoError(t, json.Unmarshal(rawDecls, &decls, jsontext.AllowInvalidUTF8(true)))
+					for _, d := range decls {
+						if d.Name != "" {
+							declared = append(declared, d.Name)
+						}
+					}
+				}
+				continue
+			}
+			var typ, name string
+			if rawT, hasT := item["type"]; hasT {
+				_ = json.Unmarshal(rawT, &typ, jsontext.AllowInvalidUTF8(true))
+			}
+			if rawN, hasN := item["name"]; hasN {
+				_ = json.Unmarshal(rawN, &name, jsontext.AllowInvalidUTF8(true))
+			}
+			if typ == "function" && name == "" {
+				if rawFn, hasFn := item["function"]; hasFn {
+					var fn struct {
+						Name string `json:"name"`
+					}
+					_ = json.Unmarshal(rawFn, &fn, jsontext.AllowInvalidUTF8(true))
+					name = fn.Name
+				}
+			}
+			// Skip provider-hosted server tools such as web_search_20250305 or x_search so
+			// callable tool declaration comparisons exclude upstream server capabilities.
+			if strings.HasPrefix(typ, "web_search") || typ == "x_search" {
+				continue
+			}
+			if name != "" {
+				declared = append(declared, name)
+			}
+		}
+	}
+
+	var calls []toolCallNameRecord
+	switch upProto {
+	case protocol.ProtocolAnthropicMessages:
+		var msgs []struct {
+			Role    string           `json:"role"`
+			Content []jsontext.Value `json:"content"`
+		}
+		if rawM, ok := root["messages"]; ok {
+			_ = json.Unmarshal(rawM, &msgs, jsontext.AllowInvalidUTF8(true))
+		}
+		for _, m := range msgs {
+			if m.Role != "assistant" {
+				continue
+			}
+			for _, blk := range m.Content {
+				var tu struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}
+				if json.Unmarshal(blk, &tu, jsontext.AllowInvalidUTF8(true)) == nil && tu.Type == "tool_use" {
+					calls = append(calls, toolCallNameRecord{CallID: tu.ID, Name: tu.Name})
+				}
+			}
+		}
+
+	case protocol.ProtocolOpenAIChatCompletions:
+		var msgs []struct {
+			Role      string `json:"role"`
+			ToolCalls []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		}
+		if rawM, ok := root["messages"]; ok {
+			_ = json.Unmarshal(rawM, &msgs, jsontext.AllowInvalidUTF8(true))
+		}
+		for _, m := range msgs {
+			for _, tc := range m.ToolCalls {
+				calls = append(calls, toolCallNameRecord{CallID: tc.ID, Name: tc.Function.Name})
+			}
+		}
+
+	case protocol.ProtocolOpenAIResponses:
+		var items []struct {
+			Type   string `json:"type"`
+			CallID string `json:"call_id"`
+			Name   string `json:"name"`
+		}
+		if rawIn, ok := root["input"]; ok {
+			_ = json.Unmarshal(rawIn, &items, jsontext.AllowInvalidUTF8(true))
+		}
+		for _, it := range items {
+			if it.Type == "function_call" || it.Type == "custom_tool_call" {
+				calls = append(calls, toolCallNameRecord{CallID: it.CallID, Name: it.Name})
+			}
+		}
+
+	case protocol.ProtocolGeminiGenerateContent:
+		var contents []struct {
+			Role  string `json:"role"`
+			Parts []struct {
+				FunctionCall *struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"functionCall"`
+			} `json:"parts"`
+		}
+		if rawC, ok := root["contents"]; ok {
+			_ = json.Unmarshal(rawC, &contents, jsontext.AllowInvalidUTF8(true))
+		}
+		for _, c := range contents {
+			if c.Role != "model" {
+				continue
+			}
+			for _, p := range c.Parts {
+				if p.FunctionCall != nil {
+					calls = append(calls, toolCallNameRecord{CallID: p.FunctionCall.ID, Name: p.FunctionCall.Name})
+				}
+			}
+		}
+	}
+
+	return declared, calls
 }

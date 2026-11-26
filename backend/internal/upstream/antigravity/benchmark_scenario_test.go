@@ -56,8 +56,8 @@ const (
 )
 
 // agBenchModelRulesView loads the embedded offline model catalog and official
-// attribute supplements once so Antigravity dialect and legacy thinking
-// resolutions match production modelrules deterministically.
+// attribute supplements once so Antigravity dialect and thinking resolutions
+// match production modelrules deterministically.
 var agBenchModelRulesView = sync.OnceValue(func() modelrules.View {
 	raw, err := modelcatalog.Offline()
 	if err != nil {
@@ -100,7 +100,7 @@ type agBenchRouteSpec struct {
 // agBenchRouteAssets bundles the prebuilt 2 MiB client request, 5,000-frame
 // v1internal SSE stream, and compact stream-init request for one Antigravity route.
 type agBenchRouteAssets struct {
-	spec         agBenchRouteSpec // route configuration
+	spec         agBenchRouteSpec // evaluated Antigravity route configuration
 	requestBody  []byte           // >= 2 MiB client request JSON payload
 	rawStreamSSE []byte           // 5,000-frame v1internal upstream SSE stream
 	streamReq    []byte           // compact client request initializing stream state
@@ -142,7 +142,7 @@ func (s *agBenchStreamSink) Reset() {
 // 5,000-frame v1internal SSE streams across all six Stage 4 Antigravity routes.
 // Every payload must satisfy size and frame-count requirements, pass v1internal
 // envelope and strict Gemini request validators plus client stream grammar
-// checks, maintain zero billing TokenUsage divergence, and avoid unbounded
+// checks, report positive billing TokenUsage counters, and avoid unbounded
 // slice growth across repeated stream iterations.
 func TestBenchmarkAntigravityPayloadsValid(t *testing.T) {
 	assets := buildAllAgBenchAssets(t)
@@ -258,7 +258,7 @@ func runNewAgBenchRequest(spec agBenchRouteSpec, body []byte) ([]byte, error) {
 		return nil, err
 	}
 	// Retain patched bytes if CleanGeminiRequest reports an error, matching
-	// prepareAntigravityWireBody because CleanAntigravitySchema already ran.
+	// prepareAntigravityWireBody fallback behavior after CleanAntigravitySchema has already sanitized schemas.
 	if cleaned, cleanErr := CleanGeminiRequest(patched); cleanErr == nil {
 		patched = cleaned
 	}
@@ -503,9 +503,9 @@ func verifyAgBenchV1InternalEnvelope(t *testing.T, targetModel string, wrapped [
 }
 
 // buildAgBenchStreamInitRequest returns a compact client request declaring
-// lookup_doc for proto so stream conversion benchmarks initialize identical tool
-// context on both engines. Non-Messages, non-Responses protocols fall back to
-// Chat Completions with stream_options.include_usage=true.
+// lookup_doc for proto so stream conversion benchmarks initialize consistent
+// tool context on convert.Exchange. Non-Messages, non-Responses protocols fall
+// back to Chat Completions with stream_options.include_usage=true.
 func buildAgBenchStreamInitRequest(proto protocol.ProtocolID) []byte {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:

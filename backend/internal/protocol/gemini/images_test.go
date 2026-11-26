@@ -6,9 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestNativeIsGeminiInlineImageMIMEType_RecognizesSupportedRasterTypes checks
-// exact lowercase GIF, JPEG, PNG, and WebP acceptance while rejecting uppercase,
-// SVG, PDF, and empty MIME strings.
+// TestNativeIsGeminiInlineImageMIMEType_RecognizesSupportedRasterTypes tests
+// lowercase raster MIME strings alongside uppercase, vector, document, and
+// blank inputs. Only exact lowercase GIF, JPEG, PNG, and WebP labels must
+// report true.
 func TestNativeIsGeminiInlineImageMIMEType_RecognizesSupportedRasterTypes(t *testing.T) {
 	for _, allowed := range []string{"image/gif", "image/jpeg", "image/png", "image/webp"} {
 		require.True(t, NativeIsGeminiInlineImageMIMEType(allowed), allowed)

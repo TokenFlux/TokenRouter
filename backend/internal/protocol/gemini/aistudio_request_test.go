@@ -8,8 +8,10 @@ import (
 )
 
 // TestNativeNormalizeGeminiRequestForAIStudio_RenamesGoogleSearchAndPreservesUntouched
-// verifies camelCase googleSearch renaming, preservation when google_search is
-// already present, and byte-slice identity when no rewrite is needed.
+// passes malformed JSON, function-only declarations, dual-key search entries,
+// and camelCase googleSearch tools to AI Studio request normalization. Only
+// standalone googleSearch entries must rename to google_search while untouched
+// inputs keep their original byte slices.
 func TestNativeNormalizeGeminiRequestForAIStudio_RenamesGoogleSearchAndPreservesUntouched(t *testing.T) {
 	malformed := []byte(`{"tools":[`)
 	require.Equal(t, malformed, NativeNormalizeGeminiRequestForAIStudio(malformed))

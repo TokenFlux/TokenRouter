@@ -29,8 +29,10 @@ import (
 // bufferedFuncCall stores added-item call identity and accumulated raw argument
 // fragments for one delta-reconstructed tool invocation.
 type bufferedFuncCall struct {
-	// CallID and Name come from response.output_item.added. Later delta events
-	// append to Args through outputIndexToFuncIdx without replacing these strings.
+	// CallID and Name record initial tool metadata announced on
+	// response.output_item.added. Subsequent argument delta events append raw
+	// fragments to Args through outputIndexToFuncIdx without overwriting either
+	// identity string.
 	CallID string // added call correlation identifier
 	Name   string // added tool name
 	// Args accumulates raw argument fragments in arrival order. Growing funcCalls
@@ -186,8 +188,8 @@ func (a *BufferedResponseAccumulator) SupplementResponseOutput(resp *ResponsesRe
 	if !a.HasContent() {
 		return
 	}
-	// Populate empty terminal output once from accumulated deltas while leaving
-	// non-empty upstream terminal arrays authoritative.
+	// Populate empty terminal output arrays once from accumulated deltas while
+	// leaving non-empty upstream terminal output items authoritative.
 	resp.Output = a.BuildOutput()
 }
 
@@ -235,12 +237,14 @@ func (r *ResponsesStreamOutputItems) Count() int {
 	return len(r.items)
 }
 
-// BuildOutput marshals stored raw items in ascending output_index order. A nil
-// or empty recorder or a JSON marshaling failure returns nil and false;
-// returned slices are freshly allocated for caller modification.
+// BuildOutput marshals stored raw items in ascending output_index order and
+// returns a newly allocated JSON array slice. A nil or empty recorder or a
+// JSON marshaling failure returns nil and false so callers can fall back to
+// delta-based output reconstruction.
 //
-// Sorting keys restores canonical stream order when response.output_item.done
-// events arrive out of order without inserting placeholders for skipped indexes.
+// Sorting recorded map keys restores canonical stream positions when
+// response.output_item.done events arrive out of order, while preserving raw
+// unmodeled item fields and omitting placeholder entries for skipped indexes.
 func (r *ResponsesStreamOutputItems) BuildOutput() ([]byte, bool) {
 	if !r.HasItems() {
 		return nil, false
@@ -308,8 +312,8 @@ func NormalizeResponsesStreamingTerminalOutput(
 		outputJSON = reconstructed
 	}
 	updated, err := sjson.SetRawBytes(data, "response.output", outputJSON)
-	// Preserve the original terminal payload when sjson patching fails rather
-	// than discarding upstream completion metadata.
+	// Preserve the original terminal event payload when sjson patching fails so
+	// callers still observe upstream completion status and usage metadata.
 	if err != nil {
 		return data, false
 	}
@@ -317,13 +321,15 @@ func NormalizeResponsesStreamingTerminalOutput(
 }
 
 // ReconstructResponseOutputFromSSE builds a JSON output array from a buffered
-// SSE stream body. It prefers CollectRawResponsesOutputItemsFromSSE so raw item
-// IDs, compaction payloads, and unmodeled fields survive verbatim without
-// appending duplicate image observations.
+// SSE stream body when a terminal response arrives with an empty output array.
+// It checks CollectRawResponsesOutputItemsFromSSE first so completed raw item
+// IDs, compaction payloads, and unmodeled vendor fields survive verbatim
+// without appending duplicate image-generation items.
 //
-// When no raw completed or compaction items exist, recognized delta events feed
-// a fresh BufferedResponseAccumulator alongside deduplicated image-generation
-// items. Empty streams or marshaling failures return nil and false.
+// When raw item collection yields nothing, recognized delta events feed a fresh
+// BufferedResponseAccumulator alongside deduplicated image-generation items
+// extracted from SSE payloads. Empty streams or JSON marshaling failures return
+// nil and false.
 func ReconstructResponseOutputFromSSE(bodyText string) ([]byte, bool) {
 	// Use raw completed items first because typed delta accumulation cannot
 	// preserve compaction items or unmodeled vendor fields.
@@ -419,12 +425,13 @@ func CollectRawResponsesOutputItemsFromSSE(bodyText string) ([]byte, bool) {
 }
 
 // BuildResponsesOutputJSON encodes accumulated delta output items followed by
-// raw imageOutputs into a single JSON array. When both sources are empty or
-// JSON encoding fails, it returns nil and false.
+// supplied raw imageOutputs into a single JSON array slice. When both sources
+// have no content or JSON marshaling or unmarshaling fails, it returns nil and
+// false without partial output.
 //
 // Modeled accumulator items are marshaled and re-sliced into json.RawMessage
-// elements so raw image-generation objects can join the same output array
-// without losing unmodeled image fields.
+// elements before appending imageOutputs so raw image-generation objects join
+// the same array without losing unmodeled vendor fields.
 func BuildResponsesOutputJSON(acc *BufferedResponseAccumulator, imageOutputs []json.RawMessage) ([]byte, bool) {
 	if (acc == nil || !acc.HasContent()) && len(imageOutputs) == 0 {
 		return nil, false

@@ -348,8 +348,10 @@ func runNewStage5StreamAdaptation(tm *ToolMap, rawStreamSSE []byte) ([]byte, err
 	return out, nil
 }
 
-// tryDecodeClientStream decodes client SSE frames for proto into an accumulated
-// ir.Response, returning any stream decoder or accumulator error encountered.
+// tryDecodeClientStream decodes client SSE frames for proto through
+// NewStreamDecoder and ir.Accumulate into a complete ir.Response. Any
+// unsupported protocol, SSE framing error, frame decode failure, or accumulator
+// invariant violation returns an error immediately.
 func tryDecodeClientStream(proto protocol.ProtocolID, frames []sse.Frame) (*ir.Response, error) {
 	dec, err := NewStreamDecoder(proto)
 	if err != nil {
@@ -1041,7 +1043,7 @@ func buildBenchChatStream5000(tb testing.TB) []byte {
 // SSE stream with exactly 5,000 frames (1,000 thought chunks + 3,990 visible
 // text chunks + 8 functionCall chunks + 1 finishReason chunk + 1 sparse
 // usageMetadata tail chunk). Distinct per-chunk prefixes keep cumulative-prefix
-// deduplication from suppressing incremental deltas on either engine.
+// deduplication from suppressing incremental deltas in StreamDecoder.
 func buildBenchGeminiStream5000(tb testing.TB) []byte {
 	tb.Helper()
 	var out []byte

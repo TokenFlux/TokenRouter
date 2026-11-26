@@ -61,8 +61,8 @@ func DeepCleanUndefined(value any) {
 	switch v := value.(type) {
 	case map[string]any:
 		for k, val := range v {
-			// Delete map keys holding the literal "[undefined]" placeholder
-			// while preserving positional elements inside JSON arrays.
+			// Delete map keys holding the literal "[undefined]" placeholder string
+			// while keeping positional elements inside JSON arrays untouched.
 			if s, ok := val.(string); ok && s == "[undefined]" {
 				delete(v, k)
 				continue
@@ -76,9 +76,10 @@ func DeepCleanUndefined(value any) {
 	}
 }
 
-// extractDefs removes map-valued root "$defs" and "definitions" entries from
-// schema and returns their merged lookup map, with "definitions" entries
-// overriding duplicate "$defs" names.
+// extractDefs deletes map-valued root "$defs" and "definitions" entries from
+// schema in place and returns their combined definition map. Legacy
+// "definitions" entries overwrite duplicate "$defs" keys, while non-map values
+// stay untouched on schema.
 func extractDefs(schema map[string]any) map[string]any {
 	defs := make(map[string]any)
 	if d, ok := schema["$defs"].(map[string]any); ok {
@@ -134,8 +135,10 @@ func flattenRefs(schema map[string]any, defs map[string]any) {
 	}
 }
 
-// deepCopy clones nested map[string]any and []any containers while returning
-// scalars and other dynamic types unchanged.
+// deepCopy recursively allocates fresh map[string]any and []any containers from
+// src so later in-place schema cleanup cannot mutate shared definitions. Nil
+// inputs return nil, while scalar values and other dynamic types return as
+// supplied; callers pass acyclic JSON-decoded values.
 func deepCopy(src any) any {
 	if src == nil {
 		return nil
@@ -158,12 +161,17 @@ func deepCopy(src any) any {
 	}
 }
 
-// cleanJSONSchemaRecursive approximates a schema map in place and returns
-// non-map values unchanged. It merges allOf branches first, traverses
-// properties or items or nested containers, folds anyOf/oneOf representatives,
-// appends constraint hints, enforces the seven-key whitelist, injects a
-// required "reason" field on empty lowercase objects, normalizes nullable
-// types, and converts non-string enum values to strings.
+// cleanJSONSchemaRecursive approximates a decoded JSON Schema map in place and
+// returns non-map values unchanged. It merges immediate allOf branches first,
+// visits properties maps preferentially over items or generic nested
+// containers, and folds the highest-ranked anyOf or oneOf branch into untyped
+// or object parents.
+//
+// Maps carrying schema keywords then migrate unsupported validation bounds into
+// description hints before applying the seven-key whitelist. Empty lowercase
+// object schemas gain a required "reason" property prior to nullable type
+// normalization so late object defaults do not receive synthetic parameters,
+// and non-string enum literals coerce to strings.
 func cleanJSONSchemaRecursive(value any) any {
 	schemaMap, ok := value.(map[string]any)
 	if !ok {
@@ -219,8 +227,8 @@ func cleanJSONSchemaRecursive(value any) any {
 		}
 	}
 
-	// Copy missing fields and properties from the selected union branch while
-	// keeping parent declarations authoritative.
+	// Copy missing fields, properties, and required names from the selected
+	// union branch while keeping explicit parent declarations authoritative.
 	if len(unionArray) > 0 {
 		if bestBranch := extractBestSchemaFromUnion(unionArray); bestBranch != nil {
 			if bestMap, ok := bestBranch.(map[string]any); ok {
@@ -267,8 +275,8 @@ func cleanJSONSchemaRecursive(value any) any {
 		hasKey(schemaMap, "allOf")
 
 	if looksLikeSchema {
-		// Append unsupported constraint hints to description before deleting
-		// non-whitelisted JSON Schema validation keywords.
+		// Record unsupported validation bounds as readable description suffixes
+		// before the seven-key whitelist deletes those validation keywords from schemaMap.
 		migrateConstraints(schemaMap)
 
 		allowedFields := map[string]bool{
@@ -360,8 +368,8 @@ func cleanJSONSchemaRecursive(value any) any {
 			schemaMap["type"] = "object"
 		}
 
-		// Append "(nullable)" once when a null alternative was collapsed out of
-		// the schema's type field.
+		// Append "(nullable)" once to description when a null alternative was
+		// collapsed out of the schema's type union or literal.
 		if isEffectivelyNullable {
 			desc, _ := schemaMap["description"].(string)
 			if !strings.Contains(desc, "nullable") {
@@ -402,9 +410,10 @@ func hasKey(m map[string]any, k string) bool {
 	return ok
 }
 
-// migrateConstraints appends present non-nil JSON Schema validation keywords to
-// m["description"] in deterministic order as a "[Constraint: ...]" suffix when
-// not already present.
+// migrateConstraints mutates m in place to append non-nil validation keywords
+// onto m["description"] in fixed key order as a "[Constraint: ...]" suffix.
+// Existing string descriptions stay ahead of the suffix, and an identical
+// suffix already present in description is not appended again.
 func migrateConstraints(m map[string]any) {
 	constraints := []struct {
 		key   string // source JSON Schema validation keyword
@@ -431,8 +440,8 @@ func migrateConstraints(m map[string]any) {
 		}
 	}
 
-	// Guard against duplicate suffixes so repeated CleanJSONSchema passes stay
-	// idempotent on already-annotated descriptions.
+	// Skip appending when description already contains the exact generated
+	// suffix so repeated CleanJSONSchema passes remain idempotent on shared maps.
 	if len(hints) > 0 {
 		suffix := fmt.Sprintf(" [Constraint: %s]", strings.Join(hints, ", "))
 		desc, _ := m["description"].(string)
@@ -442,8 +451,10 @@ func migrateConstraints(m map[string]any) {
 	}
 }
 
-// mergeAllOf deletes an array-valued "allOf" entry from m and merges immediate
-// object branches into m, keeping existing parent fields authoritative.
+// mergeAllOf deletes an array-valued "allOf" key from m and folds immediate
+// map branches into m in place. Explicit parent keys take precedence over
+// branch values, while later branches override earlier branch properties and
+// deduplicated string required names append after existing parent entries.
 func mergeAllOf(m map[string]any) {
 	allOf, ok := m["allOf"].([]any)
 	if !ok {
@@ -512,14 +523,15 @@ func mergeAllOf(m map[string]any) {
 	}
 }
 
-// extractBestSchemaFromUnion returns the first candidate in unionArray with the
-// highest scoreSchemaOption rank, or nil when unionArray is empty.
+// extractBestSchemaFromUnion selects the first element in unionArray with the
+// highest scoreSchemaOption rank so equal-ranked branches preserve input order.
+// Empty slices return nil, and a returned map shares storage with unionArray.
 func extractBestSchemaFromUnion(unionArray []any) any {
 	var bestOption any
 	bestScore := -1
 
-	// Require a strictly higher score to replace bestOption so equal-ranked
-	// union members preserve declaration order.
+	// Require a strictly higher score before replacing bestOption so union
+	// branches with identical ranks preserve their input declaration order.
 	for _, item := range unionArray {
 		score := scoreSchemaOption(item)
 		if score > bestScore {
