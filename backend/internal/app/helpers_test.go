@@ -932,7 +932,7 @@ type protocolLabRouter struct {
 	*gin.Engine // embedded HTTP handler for httptest.NewServer
 
 	Origins *session.CodexTurnOrigins // shared Codex turn-state ownership tracker
-	Cache   *protocolLabGatewayCache  // in-memory session and reasoning-content cache
+	Cache   *protocolLabGatewayCache  // in-memory sticky session and owner cache
 	APIKey  string                    // bearer credential accepted by lab routes
 
 	// groupMu serializes concurrent reads and dynamic replacements of group
@@ -4374,7 +4374,7 @@ func (t *protocolLabTransport) DoWithTLS(req *http.Request, proxy string, id int
 func (protocolLabNoSearch) Current() searchtools.Searcher { return nil }
 
 // newProtocolLabGatewayCache constructs an empty concurrency-safe in-memory
-// GatewayCache.
+// session.GatewayCache for protocol lab routers.
 func newProtocolLabGatewayCache() *protocolLabGatewayCache {
 	return &protocolLabGatewayCache{
 		sessionBindings: make(map[string]int64),
