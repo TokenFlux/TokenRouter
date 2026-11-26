@@ -25,7 +25,7 @@
     "ledger_version": 1,
     "ledger_valid": true,
     "embedded_matches_disk": true,
-    "total_entries": 1191,
+    "total_entries": 1208,
     "scope_count": 5,
     "unknown_scopes": 0,
     "unclassified_diffs": 0,
@@ -34,23 +34,23 @@
     "billing_usage_paired_probes": 19,
     "by_category": {
       "D1": 1,
-      "D10": 7,
-      "D11": 22,
+      "D10": 8,
+      "D11": 24,
       "D12": 74,
       "D13": 6,
-      "D14": 245,
-      "D2": 185,
-      "D3": 526,
+      "D14": 249,
+      "D2": 193,
+      "D3": 527,
       "D4": 1,
       "D5": 8,
       "D6": 80,
       "D7": 14,
       "D8": 20,
-      "D9": 2
+      "D9": 3
     },
     "by_direction": {
-      "native_replay": 7,
-      "request": 475,
+      "native_replay": 8,
+      "request": 491,
       "stream": 353,
       "stream_flags": 337,
       "tool_names": 19
@@ -58,23 +58,23 @@
     "scopes": [
       {
         "scope": "stage1_text",
-        "total": 382,
+        "total": 391,
         "by_category": {
           "D1": 1,
-          "D10": 7,
-          "D11": 21,
+          "D10": 8,
+          "D11": 23,
           "D12": 31,
-          "D2": 67,
-          "D3": 206,
+          "D2": 71,
+          "D3": 207,
           "D5": 5,
           "D6": 28,
           "D7": 11,
           "D8": 3,
-          "D9": 2
+          "D9": 3
         },
         "by_direction": {
-          "native_replay": 7,
-          "request": 134,
+          "native_replay": 8,
+          "request": 142,
           "stream": 113,
           "stream_flags": 125,
           "tool_names": 3
@@ -82,12 +82,12 @@
       },
       {
         "scope": "stage3_gemini",
-        "total": 174,
+        "total": 176,
         "by_category": {
           "D11": 1,
           "D12": 11,
           "D13": 6,
-          "D2": 68,
+          "D2": 70,
           "D3": 67,
           "D5": 1,
           "D6": 14,
@@ -95,7 +95,7 @@
           "D8": 4
         },
         "by_direction": {
-          "request": 68,
+          "request": 70,
           "stream": 56,
           "stream_flags": 47,
           "tool_names": 3
@@ -103,17 +103,17 @@
       },
       {
         "scope": "stage4_antigravity",
-        "total": 487,
+        "total": 491,
         "by_category": {
           "D12": 10,
-          "D14": 245,
+          "D14": 249,
           "D2": 22,
           "D3": 172,
           "D6": 32,
           "D8": 6
         },
         "by_direction": {
-          "request": 245,
+          "request": 249,
           "stream": 142,
           "stream_flags": 94,
           "tool_names": 6
@@ -137,10 +137,10 @@
       },
       {
         "scope": "stage6_qoder",
-        "total": 130,
+        "total": 132,
         "by_category": {
           "D12": 21,
-          "D2": 25,
+          "D2": 27,
           "D3": 70,
           "D4": 1,
           "D5": 2,
@@ -149,7 +149,7 @@
           "D8": 4
         },
         "by_direction": {
-          "request": 22,
+          "request": 24,
           "stream": 40,
           "stream_flags": 63,
           "tool_names": 5
@@ -159,18 +159,18 @@
     "antigravity_dual_baseline": {
       "acceptance_category": "D14",
       "adjudication_status": "accepted_option_a",
-      "total_group_evaluations": 252,
-      "total_diff_items_vs_transform": 2096,
-      "total_diff_items_vs_native": 1002,
+      "total_group_evaluations": 256,
+      "total_diff_items_vs_transform": 2143,
+      "total_diff_items_vs_native": 1046,
       "unclassified_diff_items": 0,
       "pending_adjudication_count": 0
     },
     "tool_name_reports": [
       {
         "file": "internal/protocol/convert/testdata/golden/diff/tool_names.json",
-        "total_cases": 71,
+        "total_cases": 85,
         "diff_case_count": 14,
-        "client_names_same_count": 71,
+        "client_names_same_count": 85,
         "client_name_mismatches": 0,
         "all_client_names_same": true
       },

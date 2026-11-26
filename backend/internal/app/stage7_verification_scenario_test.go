@@ -258,7 +258,7 @@ type stage7ToolNamesFileSummary struct {
 type stage7AntigravityDualDiffSummary struct {
 	AcceptanceCategory        string `json:"acceptance_category"`           // section 6.2.4 acceptance category ("D14")
 	AdjudicationStatus        string `json:"adjudication_status"`           // user adjudication status ("accepted_option_a")
-	TotalGroupEvaluations     int    `json:"total_group_evaluations"`       // total six-group corpus and probe evaluations (252)
+	TotalGroupEvaluations     int    `json:"total_group_evaluations"`       // total six-group corpus and probe evaluations (256)
 	TotalDiffItemsVsTransform int    `json:"total_diff_items_vs_transform"` // leaf JSONPath diffs vs TransformClaudeToGeminiWithOptions
 	TotalDiffItemsVsNative    int    `json:"total_diff_items_vs_native"`    // leaf JSONPath diffs vs NativeConvertClaudeMessagesToGeminiGenerateContent
 	UnclassifiedDiffItems     int    `json:"unclassified_diff_items"`       // unclassified leaf JSONPath diffs (must be 0)
@@ -280,7 +280,7 @@ type stage7DiffFinalSummary struct {
 	LedgerVersion                   int                              `json:"ledger_version"`                      // diff_ledger.json schema version (1)
 	LedgerValid                     bool                             `json:"ledger_valid"`                        // whether ValidateDiffLedger succeeded
 	EmbeddedMatchesDisk             bool                             `json:"embedded_matches_disk"`               // whether embedded and on-disk diff_ledger.json match
-	TotalEntries                    int                              `json:"total_entries"`                       // total entries across all five scopes (1191)
+	TotalEntries                    int                              `json:"total_entries"`                       // total entries across all five scopes (1208)
 	ScopeCount                      int                              `json:"scope_count"`                         // distinct verified scopes (5)
 	UnknownScopes                   int                              `json:"unknown_scopes"`                      // entries outside the five canonical scopes (0)
 	UnclassifiedDiffs               int                              `json:"unclassified_diffs"`                  // diffs outside D1..D14 (must be 0)
@@ -364,7 +364,7 @@ type stage7GrandBaselineSummary struct {
 type stage7LiveCanaryPairReport struct {
 	Group                   string              `json:"group"`                      // owning Section 6.8 Step 4 canary group slug
 	Pair                    string              `json:"pair"`                       // canonical client-to-upstream pair slug
-	ClientDriver            string              `json:"client_driver"`              // real CLI executable driver ("codex" or "claude")
+	ClientDriver            string              `json:"client_driver"`              // real CLI executable driver ("codex" or "claude-code")
 	ClientProtocol          protocol.ProtocolID `json:"client_protocol"`            // client ingress wire protocol
 	Turn1ProviderKind       string              `json:"turn1_provider_kind"`        // Turn 1 provider archetype identifier
 	Turn1UpstreamProtocol   protocol.ProtocolID `json:"turn1_upstream_protocol"`    // Turn 1 upstream wire protocol
@@ -1022,43 +1022,43 @@ func verifyStage7FinalDiffsAndToolNames(
 
 	require.Zero(t, unknownScopes, "unexpected diff_ledger scopes encountered")
 	require.Zero(t, unclassifiedDiffs, "unclassified diff_ledger entries encountered")
-	require.Equal(t, 1191, len(diskLedger.Entries))
+	require.Equal(t, 1208, len(diskLedger.Entries))
 	require.Equal(t, diskLedger.Summary.Total, len(diskLedger.Entries))
 	require.Equal(t, diskLedger.Summary.ByCategory, byCategory)
 
 	expectedByCategory := map[testkit.DiffCategory]int{
 		testkit.DiffD1:  1,
-		testkit.DiffD2:  185,
-		testkit.DiffD3:  526,
+		testkit.DiffD2:  193,
+		testkit.DiffD3:  527,
 		testkit.DiffD4:  1,
 		testkit.DiffD5:  8,
 		testkit.DiffD6:  80,
 		testkit.DiffD7:  14,
 		testkit.DiffD8:  20,
-		testkit.DiffD9:  2,
-		testkit.DiffD10: 7,
-		testkit.DiffD11: 22,
+		testkit.DiffD9:  3,
+		testkit.DiffD10: 8,
+		testkit.DiffD11: 24,
 		testkit.DiffD12: 74,
 		testkit.DiffD13: 6,
-		testkit.DiffD14: 245,
+		testkit.DiffD14: 249,
 	}
 	require.Equal(t, expectedByCategory, byCategory)
 
 	expectedByDirection := map[string]int{
-		testkit.DiffDirRequest:      475,
+		testkit.DiffDirRequest:      491,
 		testkit.DiffDirStream:       353,
 		testkit.DiffDirStreamFlags:  337,
 		testkit.DiffDirToolNames:    19,
-		testkit.DiffDirNativeReplay: 7,
+		testkit.DiffDirNativeReplay: 8,
 	}
 	require.Equal(t, expectedByDirection, byDirection)
 
 	expectedScopeTotals := map[string]int{
-		"stage1_text":            382,
-		"stage3_gemini":          174,
-		"stage4_antigravity":     487,
+		"stage1_text":            391,
+		"stage3_gemini":          176,
+		"stage4_antigravity":     491,
 		"stage5_responses_tools": 18,
-		"stage6_qoder":           130,
+		"stage6_qoder":           132,
 	}
 	scopes := make([]stage7DiffScopeBreakdown, 0, len(stage7ExpectedDiffScopes))
 	summedScopeTotal := 0
@@ -1088,9 +1088,9 @@ func verifyStage7FinalDiffsAndToolNames(
 	require.Equal(t, "stage4_antigravity_dual_baseline_acceptance_d14", agDualDoc.Stage)
 	require.Equal(t, "D14", agDualDoc.Summary.AcceptanceCategory)
 	require.Equal(t, "accepted_option_a", agDualDoc.Summary.AdjudicationStatus)
-	require.Equal(t, 252, agDualDoc.Summary.TotalGroupEvaluations)
-	require.Equal(t, 2096, agDualDoc.Summary.TotalDiffItemsVsTransform)
-	require.Equal(t, 1002, agDualDoc.Summary.TotalDiffItemsVsNative)
+	require.Equal(t, 256, agDualDoc.Summary.TotalGroupEvaluations)
+	require.Equal(t, 2143, agDualDoc.Summary.TotalDiffItemsVsTransform)
+	require.Equal(t, 1046, agDualDoc.Summary.TotalDiffItemsVsNative)
 	require.Zero(t, agDualDoc.Summary.UnclassifiedDiffItems)
 	require.Zero(t, agDualDoc.Summary.PendingAdjudicationCount)
 
@@ -1101,7 +1101,7 @@ func verifyStage7FinalDiffsAndToolNames(
 
 	convToolsRel := "internal/protocol/convert/testdata/golden/diff/tool_names.json"
 	qoderToolsRel := "internal/upstream/qoder/testdata/golden/stage6_tool_names.json"
-	convToolSummary, convDiffKeys := verifyStage7ToolNamesGolden(t, backendRoot, convToolsRel, "", 71, 14)
+	convToolSummary, convDiffKeys := verifyStage7ToolNamesGolden(t, backendRoot, convToolsRel, "", 85, 14)
 	qoderToolSummary, qoderDiffKeys := verifyStage7ToolNamesGolden(t, backendRoot, qoderToolsRel, "stage6_qoder", 29, 5)
 
 	combinedToolDiffKeys := make(map[string]bool, len(convDiffKeys)+len(qoderDiffKeys))

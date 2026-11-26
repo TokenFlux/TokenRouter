@@ -994,3 +994,56 @@ func TestVerifyEssenceMissingToolCallIDFoldedIntoUserTurn(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "missing_tool_call_id requires tool_result with empty call_id")
 }
+
+// TestVerifyEssencePreservesUnmergedLeadingRunsWhileCoalescingSplitAssistant
+// reproduces a Codex CLI Turn 2 transcript carrying two consecutive developer
+// turns and two consecutive user turns ahead of three split assistant items.
+// VerifyEssence must preserve the four unmerged developer and user turns when
+// target Chat keeps them separate and coalesce only the folded assistant run.
+func TestVerifyEssencePreservesUnmergedLeadingRunsWhileCoalescingSplitAssistant(t *testing.T) {
+	src := ir.Essence(&ir.Request{
+		Model: "gpt-5.5",
+		Messages: []ir.Message{
+			{Role: ir.RoleDeveloper, ID: "msg_d0", Parts: []ir.Part{{Kind: ir.PartText, Text: "system prompt"}}},
+			{Role: ir.RoleDeveloper, ID: "msg_d1", Parts: []ir.Part{{Kind: ir.PartText, Text: "skills"}, {Kind: ir.PartText, Text: "sandbox"}}},
+			{Role: ir.RoleUser, ID: "msg_u0", Parts: []ir.Part{{Kind: ir.PartText, Text: "env"}}},
+			{Role: ir.RoleUser, ID: "msg_u1", Parts: []ir.Part{{Kind: ir.PartText, Text: "run shell"}}},
+			{Role: ir.RoleAssistant, Parts: []ir.Part{{Kind: ir.PartReasoning, ID: "rs_1", Reasoning: &ir.Reasoning{Segments: []string{"plan"}}}}},
+			{Role: ir.RoleAssistant, ID: "msg_c1", Extra: ir.Extra{Origin: "openai_responses"}, Parts: []ir.Part{{Kind: ir.PartText, Text: "running"}}},
+			{Role: ir.RoleAssistant, Parts: []ir.Part{{Kind: ir.PartToolCall, ID: "fc_1", Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "exec_command"}, Arguments: "{}"}}}},
+			{Role: ir.RoleTool, Parts: []ir.Part{{Kind: ir.PartToolResult, ID: "fco_1", Result: &ir.ToolResult{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "exec_command"}, Content: []ir.Part{{Kind: ir.PartText, Text: "ok"}}}}}},
+		},
+	})
+	dst := ir.Essence(&ir.Request{
+		Model: "gpt-5.5",
+		Messages: []ir.Message{
+			{Role: ir.RoleDeveloper, Parts: []ir.Part{{Kind: ir.PartText, Text: "system prompt"}}},
+			{Role: ir.RoleDeveloper, Parts: []ir.Part{{Kind: ir.PartText, Text: "skills"}, {Kind: ir.PartText, Text: "sandbox"}}},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "env"}}},
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "run shell"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{
+					{Kind: ir.PartReasoning, Reasoning: &ir.Reasoning{Segments: []string{"plan"}}},
+					{Kind: ir.PartText, Text: "running"},
+					{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "exec_command"}, Arguments: "{}"}},
+				},
+			},
+			{Role: ir.RoleTool, Parts: []ir.Part{{Kind: ir.PartToolResult, Result: &ir.ToolResult{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "exec_command"}, Content: []ir.Part{{Kind: ir.PartText, Text: "ok"}}}}}},
+		},
+	})
+	losses := []ir.Loss{
+		{Kind: ir.LossIDRewritten, Path: "messages[0].id"},
+		{Kind: ir.LossIDRewritten, Path: "messages[1].id"},
+		{Kind: ir.LossIDRewritten, Path: "messages[2].id"},
+		{Kind: ir.LossIDRewritten, Path: "messages[3].id"},
+		{Kind: ir.LossIDRewritten, Path: "messages[4].parts[0].id"},
+		{Kind: ir.LossIDRewritten, Path: "messages[5].id"},
+		{Kind: ir.LossExtraDropped, Path: "messages[5]"},
+		{Kind: ir.LossIDRewritten, Path: "messages[6].parts[0].id"},
+		{Kind: ir.LossIDRewritten, Path: "messages[7].parts[0].id"},
+	}
+	diffs, err := VerifyEssence(src, dst, losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+}

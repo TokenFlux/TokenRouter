@@ -145,7 +145,6 @@ type pendingMsg struct {
 	msg                     materializedMsg // compacted turn before media relocation
 	movedMedia              []trackedPart   // media parts extracted from tool_result content
 	relocatedCallIDs        []string        // CallIDs whose tool_result media moved out
-	hadDroppedBefore        bool            // whether an entire preceding turn was tombstoned
 	originallyEmpty         bool            // whether the source turn started with zero parts
 	fromMissingToolResultID bool            // whether this RoleUser turn came from a missing_tool_call_id tool_result
 }
@@ -1146,7 +1145,7 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 	}
 	if hasDst {
 		survivingMsgs = coalesceAdjacentMaterializedTurns(survivingMsgs, dst)
-		dst.Messages = coalesceAdjacentDstToolTurns(dst.Messages, len(survivingMsgs))
+		dst.Messages = coalesceAdjacentDstToolTurns(dst.Messages, survivingMsgs)
 	}
 
 	rootParts := compactTrackedParts(td.parts)
@@ -1433,10 +1432,11 @@ func collectPromotedSearchDiscoveries(td *trackedDoc) []string {
 // relocates tool_result media attachments into the immediately following user turn.
 //
 // Source turns that started with zero parts remain when dst preserves empty
-// turns, whereas turns emptied by tombstoning omit cleanly and enable same-role
-// coalescing across the resulting gap. Folded missing-ID tool_result turns merge
-// into immediately preceding and immediately following metadata-free RoleUser
-// turns without collapsing unrelated consecutive Chat user messages.
+// turns, whereas turns emptied by tombstoning omit cleanly before
+// coalesceAdjacentMaterializedTurns aligns surviving same-role runs against dst.
+// Folded missing-ID tool_result turns merge into immediately preceding and
+// immediately following metadata-free RoleUser turns without collapsing
+// unrelated consecutive Chat user messages.
 func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst bool) []materializedMsg {
 	dstHasEmptyMsg := false
 	if hasDst && dst != nil {
@@ -1448,13 +1448,11 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 		}
 	}
 	var stage []pendingMsg
-	sawDroppedTurn := false
 	for _, m := range msgs {
-		stage = append(stage, expandTrackedMessageToPending(m, dstHasEmptyMsg, &sawDroppedTurn)...)
+		stage = append(stage, expandTrackedMessageToPending(m, dstHasEmptyMsg)...)
 	}
 
 	var out []materializedMsg
-	var hadGapBefore []bool
 	lastOutFoldedMissingID := false
 	for i := range stage {
 		cur := stage[i]
@@ -1466,7 +1464,6 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 				prev.partsReordered = prev.partsReordered || cur.msg.partsReordered
 			} else {
 				out = append(out, cur.msg)
-				hadGapBefore = append(hadGapBefore, cur.hadDroppedBefore)
 			}
 			lastOutFoldedMissingID = true
 			continue
@@ -1481,7 +1478,6 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 			lastOutFoldedMissingID = false
 		} else if len(cur.msg.parts) > 0 || cur.originallyEmpty {
 			out = append(out, cur.msg)
-			hadGapBefore = append(hadGapBefore, cur.hadDroppedBefore)
 			lastOutFoldedMissingID = false
 		}
 		if len(cur.movedMedia) == 0 {
@@ -1497,29 +1493,8 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 				role:  ir.RoleUser,
 				parts: cur.movedMedia,
 			})
-			hadGapBefore = append(hadGapBefore, false)
 			lastOutFoldedMissingID = false
 		}
-	}
-
-	// Protocols that flatten or merge adjacent turns (Responses, Messages, Gemini)
-	// coalesce two metadata-free same-role turns when an intervening turn was
-	// completely tombstoned by pairing repair or unsupported-part drops.
-	if hasDst && len(out) > len(dst.Messages) {
-		coalesced := make([]materializedMsg, 0, len(out))
-		for i, m := range out {
-			if len(coalesced) > 0 && hadGapBefore[i] && len(coalesced)+(len(out)-i) > len(dst.Messages) {
-				prev := &coalesced[len(coalesced)-1]
-				if prev.role == m.role && (prev.id == "" || prev.idRewritten) && (m.id == "" || m.idRewritten) && !prev.hasExtra && !m.hasExtra {
-					prev.parts = append(prev.parts, m.parts...)
-					prev.idRewritten = prev.idRewritten || m.idRewritten
-					prev.partsReordered = prev.partsReordered || m.partsReordered
-					continue
-				}
-			}
-			coalesced = append(coalesced, m)
-		}
-		out = coalesced
 	}
 	return out
 }
@@ -1527,8 +1502,8 @@ func buildMaterializedMessages(msgs []trackedMsg, dst *ir.EssenceDoc, hasDst boo
 // expandTrackedMessageToPending compacts one trackedMsg into zero or more
 // pendingMsg entries in part order, splitting RoleTool turns at any
 // missingIDToUser part so ID-less tool_result text materializes as RoleUser.
-// Tombstoned non-empty turns set *sawDroppedTurn true and return nil.
-func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool, sawDroppedTurn *bool) []pendingMsg {
+// Tombstoned non-empty turns return nil so adjacent surviving turns become contiguous.
+func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool) []pendingMsg {
 	origEmpty := len(m.parts) == 0
 	var out []pendingMsg
 	var liveParts []trackedPart
@@ -1550,12 +1525,10 @@ func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool, sawDropped
 			},
 			movedMedia:       moved,
 			relocatedCallIDs: relocatedCallIDs,
-			hadDroppedBefore: *sawDroppedTurn,
 		})
 		liveParts = nil
 		moved = nil
 		relocatedCallIDs = nil
-		*sawDroppedTurn = false
 	}
 
 	for _, tp := range m.parts {
@@ -1587,10 +1560,8 @@ func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool, sawDropped
 					hasExtra:    m.hasExtra,
 					idRewritten: m.idRewritten,
 				},
-				hadDroppedBefore:        *sawDroppedTurn,
 				fromMissingToolResultID: true,
 			})
-			*sawDroppedTurn = false
 			continue
 		}
 
@@ -1630,13 +1601,10 @@ func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool, sawDropped
 					idRewritten:    m.idRewritten,
 					partsReordered: m.partsReordered,
 				},
-				hadDroppedBefore: *sawDroppedTurn,
-				originallyEmpty:  true,
+				originallyEmpty: true,
 			})
-			*sawDroppedTurn = false
 			return out
 		}
-		*sawDroppedTurn = true
 		return nil
 	}
 	return out
@@ -1653,25 +1621,41 @@ func canMergeMaterializedUserTurns(a, b materializedMsg) bool {
 		!a.hasExtra && !b.hasExtra
 }
 
-// coalesceAdjacentMaterializedTurns merges adjacent same-role source turns that
-// lack surviving turn-level IDs or Extra fields when the target protocol folded
-// consecutive turns (such as multi-part tool turns or Messages consecutive user turns).
+// coalesceAdjacentMaterializedTurns merges adjacent same-role source turns when
+// the aligned contiguous role run in dst.Messages contains strictly fewer turns
+// than msgs. Nil dst documents or slices with fewer than two turns return msgs
+// unchanged without allocating.
+//
+// Comparing per-run lengths and target part capacities instead of global
+// message counts keeps consecutive developer or user turns separate on Chat
+// while still folding split assistant, user, or tool runs that the target
+// encoder merged into a single wire message.
 func coalesceAdjacentMaterializedTurns(msgs []materializedMsg, dst *ir.EssenceDoc) []materializedMsg {
-	if dst == nil || len(msgs) <= len(dst.Messages) {
+	if dst == nil || len(msgs) <= 1 {
 		return msgs
 	}
 	coalesced := make([]materializedMsg, 0, len(msgs))
 	for i, m := range msgs {
-		if len(coalesced) > 0 && len(coalesced)+(len(msgs)-i) > len(dst.Messages) {
-			prev := &coalesced[len(coalesced)-1]
-			if prev.role == m.role &&
-				(prev.id == "" || prev.idRewritten) &&
-				(m.id == "" || m.idRewritten) &&
-				!prev.hasExtra && !m.hasExtra {
-				prev.parts = append(prev.parts, m.parts...)
-				prev.idRewritten = prev.idRewritten || m.idRewritten
-				prev.partsReordered = prev.partsReordered || m.partsReordered
-				continue
+		if len(coalesced) > 0 {
+			k := len(coalesced) - 1
+			prev := &coalesced[k]
+			if k < len(dst.Messages) && prev.role == m.role && dst.Messages[k].Role == prev.role {
+				srcRun := 1 + countMaterializedSameRoleRun(msgs[i:], prev.role)
+				dstRun := countEssenceSameRoleRun(dst.Messages[k:], prev.role)
+				extraCompatible := (!prev.hasExtra && !m.hasExtra) ||
+					((prev.hasExtra || m.hasExtra) && dst.Messages[k].HasExtra)
+				withinQuota := dstRun == 1 || len(prev.parts) < len(dst.Messages[k].Parts) || len(m.parts) == 0
+				if srcRun > dstRun &&
+					(prev.id == "" || prev.idRewritten) &&
+					(m.id == "" || m.idRewritten) &&
+					extraCompatible &&
+					withinQuota {
+					mergeMaterializedPartsIntoPrev(prev, m, dst.Messages[k].Parts)
+					prev.hasExtra = prev.hasExtra || m.hasExtra
+					prev.idRewritten = prev.idRewritten || m.idRewritten
+					prev.partsReordered = prev.partsReordered || m.partsReordered
+					continue
+				}
 			}
 		}
 		coalesced = append(coalesced, m)
@@ -1679,20 +1663,82 @@ func coalesceAdjacentMaterializedTurns(msgs []materializedMsg, dst *ir.EssenceDo
 	return coalesced
 }
 
-// coalesceAdjacentDstToolTurns merges consecutive metadata-free RoleTool messages
-// on dst when a multi-result RoleTool turn expanded into per-result Chat tool messages.
-func coalesceAdjacentDstToolTurns(dstMsgs []ir.EssenceMessage, wantCount int) []ir.EssenceMessage {
-	if len(dstMsgs) <= wantCount {
+// mergeMaterializedPartsIntoPrev appends m.parts onto prev.parts in place while
+// reconciling reasoning part counts against dstParts. When the target turn
+// collapsed multiple token-free PartReasoning items into one reasoning_content
+// string, their text joins onto prev's last token-free reasoning part with "\n".
+func mergeMaterializedPartsIntoPrev(prev *materializedMsg, m materializedMsg, dstParts []ir.EssencePart) {
+	srcRsn := countTrackedPartsOfKind(prev.parts, ir.PartReasoning) + countTrackedPartsOfKind(m.parts, ir.PartReasoning)
+	dstRsn := countPartsOfKind(dstParts, ir.PartReasoning)
+	if srcRsn > dstRsn && dstRsn > 0 {
+		lastRsnIdx := -1
+		for idx, tp := range slices.Backward(prev.parts) {
+			if tp.part.Kind == ir.PartReasoning && tp.part.Token == nil {
+				lastRsnIdx = idx
+				break
+			}
+		}
+		if lastRsnIdx >= 0 {
+			for _, tp := range m.parts {
+				if tp.part.Kind == ir.PartReasoning && tp.part.Token == nil && srcRsn > dstRsn {
+					prev.parts[lastRsnIdx].part.Text += "\n" + tp.part.Text
+					srcRsn--
+					continue
+				}
+				prev.parts = append(prev.parts, tp)
+			}
+			return
+		}
+	}
+	prev.parts = append(prev.parts, m.parts...)
+}
+
+// countMaterializedSameRoleRun returns the length of the leading contiguous run
+// of turns in msgs whose role equals role.
+func countMaterializedSameRoleRun(msgs []materializedMsg, role ir.Role) int {
+	n := 0
+	for _, m := range msgs {
+		if m.role != role {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// countEssenceSameRoleRun returns the length of the leading contiguous run of
+// messages in msgs whose Role equals role.
+func countEssenceSameRoleRun(msgs []ir.EssenceMessage, role ir.Role) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Role != role {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// coalesceAdjacentDstToolTurns merges consecutive metadata-free RoleTool
+// messages in dstMsgs where the aligned contiguous RoleTool run in srcMsgs is
+// shorter, such as a multi-result RoleTool turn expanded into per-result Chat
+// tool messages. Slices with fewer than two messages return dstMsgs unchanged.
+func coalesceAdjacentDstToolTurns(dstMsgs []ir.EssenceMessage, srcMsgs []materializedMsg) []ir.EssenceMessage {
+	if len(dstMsgs) <= 1 {
 		return dstMsgs
 	}
 	coalesced := make([]ir.EssenceMessage, 0, len(dstMsgs))
 	for i, dm := range dstMsgs {
-		if len(coalesced) > 0 && len(coalesced)+(len(dstMsgs)-i) > wantCount {
-			prev := &coalesced[len(coalesced)-1]
-			if prev.Role == ir.RoleTool && dm.Role == ir.RoleTool &&
-				prev.ID == "" && dm.ID == "" && !prev.HasExtra && !dm.HasExtra {
-				prev.Parts = append(prev.Parts, dm.Parts...)
-				continue
+		if len(coalesced) > 0 {
+			k := len(coalesced) - 1
+			prev := &coalesced[k]
+			if k < len(srcMsgs) && prev.Role == ir.RoleTool && dm.Role == ir.RoleTool && srcMsgs[k].role == ir.RoleTool {
+				dstRun := 1 + countEssenceSameRoleRun(dstMsgs[i:], ir.RoleTool)
+				srcRun := countMaterializedSameRoleRun(srcMsgs[k:], ir.RoleTool)
+				if dstRun > srcRun && prev.ID == "" && dm.ID == "" && !prev.HasExtra && !dm.HasExtra {
+					prev.Parts = append(prev.Parts, dm.Parts...)
+					continue
+				}
 			}
 		}
 		coalesced = append(coalesced, dm)

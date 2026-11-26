@@ -394,6 +394,11 @@ type liveCanaryGroupSpec struct {
 // account-concurrency rejections back off cleanly before returning to
 // single-provider lab routers.
 type liveCanaryRetryTransport struct {
+	// base, defaultWait, maxWait, and maxRetries configure retry behavior at
+	// the live test-proxy boundary: a nil base falls back to
+	// http.DefaultTransport, non-positive defaultWait falls back to 15s,
+	// non-positive maxWait leaves explicit retry delays uncapped, and
+	// non-positive maxRetries disables retries.
 	base        http.RoundTripper // underlying outbound HTTP transport
 	defaultWait time.Duration     // fallback 429 wait when upstream omits retry hints
 	maxWait     time.Duration     // upper bound on a single retry backoff wait

@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -16,13 +18,12 @@ import (
 // entries for every dropped, relocated, lowered, or reordered element.
 //
 // Out-of-band System instructions fold into a leading system message, adjacent
-// assistant turns coalesce before pairing so split Responses commentary and
-// reasoning stay attached to their tool_calls, and assistant tool calls with
-// malformed JSON arguments or missing tool replies are pruned alongside orphan
-// results. Tool-result attachments relocate into attributed following user
-// turns, while plaintext reasoning obeys Dialect.ReasoningHistory and emits
-// empty reasoning_content on tool turns under tool_turns so DeepSeek thinking
-// validation succeeds when prior turns lacked thoughts.
+// assistant turns coalesce under non-empty Dialect.ReasoningHistory so split
+// cross-protocol commentary and reasoning stay attached to their tool_calls, and
+// assistant tool calls with malformed JSON arguments or missing tool replies are
+// pruned alongside orphan results. Tool-result attachments relocate into
+// attributed following user turns, while empty ReasoningHistory preserves
+// consecutive Chat assistant messages verbatim for single-protocol Law Q2 fixed points.
 
 const (
 	// customToolInputSchemaJSON defines the {"input": "..."} wrapper schema used
@@ -98,7 +99,11 @@ type stageTurn struct {
 
 // legalizeMessages converts req.System and req.Messages into legal Chat
 // wireOutMessage entries under dialect and appends all incurred Loss records onto
-// losses.
+// losses. When dialect.ReasoningHistory is non-empty, adjacent RoleAssistant
+// messages coalesce into one turn before pairing so split cross-protocol
+// reasoning, commentary, and tool calls stay together; empty ReasoningHistory
+// leaves consecutive Chat assistant messages separate to preserve single-protocol
+// Law Q2 round-trip fixed points.
 //
 // Multi-result RoleTool turns first split into individual tool slots carrying
 // their original message and part coordinates so invalid-argument calls,
@@ -109,6 +114,7 @@ func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([
 	if dialect.ToolNameMaxBytes > 0 {
 		maxNameBytes = dialect.ToolNameMaxBytes
 	}
+	coalesceAssistant := dialect.ReasoningHistory != ""
 
 	var stages []stageTurn
 	if len(req.System) > 0 {
@@ -171,15 +177,15 @@ func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([
 		}
 
 		if msg.Role == ir.RoleAssistant {
-			// Coalesce adjacent assistant turns before tool pairing so split Responses
-			// reasoning, commentary messages, and tool calls stay on one Chat assistant turn.
+			// Coalesce adjacent assistant turns only when ReasoningHistory is active so
+			// single-protocol Chat round trips keep explicit consecutive assistant turns.
 			var target *stageTurn
 			meta := stageTurnMeta{
 				path:  mPath,
 				id:    msg.ID,
 				extra: msg.Extra,
 			}
-			if len(stages) > 0 && stages[len(stages)-1].role == ir.RoleAssistant {
+			if coalesceAssistant && len(stages) > 0 && stages[len(stages)-1].role == ir.RoleAssistant {
 				target = &stages[len(stages)-1]
 				target.mergedMeta = append(target.mergedMeta, meta)
 			} else {
@@ -966,15 +972,13 @@ func encodeAssistantStageTurn(
 		}
 		unknown = restoreOrDropExtra(st.extra, st.path, losses)
 	} else {
-		// Coalesced assistant turns drop turn-level IDs and Extra maps across all
-		// merged source turns so VerifyEssence merges their surviving parts cleanly.
+		// Coalesced assistant turns rewrite turn-level IDs, preserve same-origin Chat
+		// Extra members via restoreOrDropExtra, and report LossExtraDropped on foreign origins.
 		for _, meta := range st.mergedMeta {
 			if meta.id != "" && meta.path != "" {
 				*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: meta.path + ".id"})
 			}
-			if !meta.extra.IsZero() && meta.path != "" {
-				*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: meta.path})
-			}
+			unknown = mergeUnknownMaps(unknown, restoreOrDropExtra(meta.extra, meta.path, losses))
 		}
 	}
 
@@ -1251,6 +1255,34 @@ func isLoweredToolRef(ref ir.ToolRef) bool {
 		return true
 	}
 	return ref.Namespace != ""
+}
+
+// mergeUnknownMaps merges preserved same-origin Extra fields from extra into
+// base, cloning JSON byte slices so caller maps stay unmutated. Empty extra
+// maps return base directly, and earlier keys take precedence when two
+// coalesced assistant turns declare the same extension key.
+func mergeUnknownMaps(base, extra map[string]jsontext.Value) map[string]jsontext.Value {
+	if len(extra) == 0 {
+		return base
+	}
+	if len(base) == 0 {
+		out := make(map[string]jsontext.Value, len(extra))
+		maps.Copy(out, extra)
+		for k, v := range out {
+			out[k] = jsontext.Value(bytes.Clone(v))
+		}
+		return out
+	}
+	merged := make(map[string]jsontext.Value, len(base)+len(extra))
+	for k, v := range base {
+		merged[k] = jsontext.Value(bytes.Clone(v))
+	}
+	for k, v := range extra {
+		if _, exists := merged[k]; !exists {
+			merged[k] = jsontext.Value(bytes.Clone(v))
+		}
+	}
+	return merged
 }
 
 // owningMessagePath extracts the leading "messages[n]" segment from partPath so

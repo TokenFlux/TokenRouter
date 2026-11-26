@@ -113,9 +113,10 @@ func TestSanitizeAndVerifyCorpusBoundaries(t *testing.T) {
 	require.Contains(t, err.Error(), `disallowed or non-lowercase header "cookie"`)
 }
 
-// TestDetectAndSanitizeGoogleAQKeyPrefix verifies that AQ.-prefixed Google API
-// keys are flagged by DetectSecretViolations and scrubbed by SanitizeJSONPayload
-// and SanitizeSSEPayload without disturbing trc1: continuity carriers.
+// TestDetectAndSanitizeGoogleAQKeyPrefix feeds JSON and SSE payloads carrying
+// an AQ.-prefixed Google API key alongside a trc1:gemini continuity carrier.
+// DetectSecretViolations must flag the raw key, and sanitization must redact
+// the key while preserving the continuity carrier verbatim.
 func TestDetectAndSanitizeGoogleAQKeyPrefix(t *testing.T) {
 	syntheticAQKey := "AQ.SyntheticGoogleKeyForUnitTesting0123456789"
 	rawJSON := []byte(`{"note":"key=` + syntheticAQKey + `","signature":"trc1:gemini:eyJkIjoiQ3BFQkNnSUlBeGdCIn0"}`)

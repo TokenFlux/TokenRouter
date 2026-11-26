@@ -2148,7 +2148,7 @@ func classifyDualBaselineDiffItem(
 	// 4. Exact leaf paths and value predicates under request.generationConfig
 	// (separating AG6 claude-* unsigned-thinking thinkingConfig suppression from AG9).
 	if p == "$.request.generationConfig" || strings.HasPrefix(p, "$.request.generationConfig.") {
-		return classifyGenerationConfigDiffItem(grp, fx.Body, item)
+		return classifyGenerationConfigDiffItem(grp, fx.Body, wantDoc, item)
 	}
 
 	// 5. Exact leaf paths and value predicates under request.tools (separating AG7 from AG8 without catch-all).
@@ -2331,6 +2331,7 @@ func systemInstructionPartsGroundedInSource(
 func classifyGenerationConfigDiffItem(
 	grp dualBaselineRouteGroup,
 	sourceBody []byte,
+	wantDoc map[string]any,
 	item testkit.JSONDiffItem,
 ) (string, bool) {
 	p := item.Path
@@ -2344,7 +2345,8 @@ func classifyGenerationConfigDiffItem(
 		if p == "$.request.generationConfig.thinkingConfig" {
 			return dimThinkingAndSignatures, true
 		}
-		if p == "$.request.generationConfig" && jsonObjectHasOnlyKeys(item.Want, "thinkingConfig") {
+		if p == "$.request.generationConfig" &&
+			decodedGenerationConfigHasOnlyKeys(wantDoc, "thinkingConfig", "maxOutputTokens", "stopSequences") {
 			return dimThinkingAndSignatures, true
 		}
 	}
@@ -2761,6 +2763,27 @@ func jsonObjectHasOnlyKeys(raw string, allowedKeys ...string) bool {
 		return false
 	}
 	for k := range m {
+		if !slices.Contains(allowedKeys, k) {
+			return false
+		}
+	}
+	return true
+}
+
+// decodedGenerationConfigHasOnlyKeys inspects the untruncated
+// request.generationConfig map in doc and reports whether every present member
+// key belongs to allowedKeys. Missing request containers, missing or empty
+// generationConfig maps, or disallowed keys return false.
+func decodedGenerationConfigHasOnlyKeys(doc map[string]any, allowedKeys ...string) bool {
+	reqMap, ok := doc["request"].(map[string]any)
+	if !ok {
+		return false
+	}
+	genCfg, ok := reqMap["generationConfig"].(map[string]any)
+	if !ok || len(genCfg) == 0 {
+		return false
+	}
+	for k := range genCfg {
 		if !slices.Contains(allowedKeys, k) {
 			return false
 		}

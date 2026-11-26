@@ -1094,6 +1094,310 @@
       ]
     },
     {
+      "fixture": "corpus/clients/codex/0.171.0/lab_reasoning_tool/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[1]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "google_search"
+        },
+        {
+          "kind": "output_format_approximated",
+          "path": "output.verbosity",
+          "detail": "verbosity"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "tools[3]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[8]"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[0].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].id"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "messages[1]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[2].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[3].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[5].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[5]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[6].parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "messages[6].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[7].parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[6].parts[0].call_id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[4].parts[0].id"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[4].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict_dropped"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "tools[9]",
+          "detail": "google_search"
+        },
+        {
+          "kind": "output_format_approximated",
+          "path": "output.verbosity",
+          "detail": "verbosity"
+        }
+      ]
+    },
+    {
       "fixture": "corpus/clients/codex/0.171.0/lab_text/1.request.json",
       "kind": "request",
       "losses": [

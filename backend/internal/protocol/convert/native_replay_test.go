@@ -30,6 +30,9 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 				"reasoning_carrier_native", "reasoning_encrypted_only":
 				continue
 			}
+			if fix.Scenario == "lab_reasoning_tool" && bytes.Contains(fix.Data, []byte(ir.CarrierPrefix)) {
+				continue
+			}
 			t.Run(fix.Path, func(t *testing.T) {
 				route := Route{
 					Client:   proto,

@@ -1298,60 +1298,84 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 			ReplayScheme:     ir.SchemePlain,
 			ReasoningHistory: HistoryToolTurns,
 		}
+		sawCodexSplitCommentary := false
 		for _, srcProto := range []protocol.ProtocolID{
 			protocol.ProtocolAnthropicMessages,
 			protocol.ProtocolOpenAIResponses,
 		} {
 			t.Run(string(srcProto), func(t *testing.T) {
-				reqs, err := testkit.WireFixtures(srcProto, testkit.FixtureRequest)
-				require.NoError(t, err)
-				var replayFix *testkit.Fixture
-				for i := range reqs {
-					if reqs[i].Scenario == "reasoning_tool_replay" {
-						replayFix = &reqs[i]
-						break
-					}
+				reqs := allProtocolRequestFixtures(t, srcProto)
+				for _, fix := range reqs {
+					t.Run(fix.Path, func(t *testing.T) {
+						route := Route{
+							Client:   srcProto,
+							Upstream: protocol.ProtocolOpenAIChatCompletions,
+							Dialect:  deepseekDialect,
+						}
+						ex1, err := NewExchange(fix.Data, Options{
+							Route:       route,
+							ClientModel: "deepseek-reasoner",
+							Runtime:     newDeterministicRuntime(),
+						})
+						require.NoError(t, err)
+						up1, err := ex1.UpstreamRequest()
+						require.NoError(t, err)
+
+						violations := testkit.ValidateChatRequest(up1, testkit.RequestValidationOptions{
+							DialectRules: []string{"deepseek-thinking"},
+						})
+						require.Empty(t, violations, "deepseek-thinking Q3 violations on %s: %v\nup=%s", fix.Path, violations, string(up1))
+
+						srcIR, err := DecodeRequest(srcProto, fix.Data)
+						require.NoError(t, err)
+						dstIR, err := DecodeRequest(protocol.ProtocolOpenAIChatCompletions, up1)
+						require.NoError(t, err)
+						diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
+						require.NoError(t, err, "deepseek-thinking Q4 error on %s", fix.Path)
+						require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+						ex2, err := NewExchange(fix.Data, Options{
+							Route:       route,
+							ClientModel: "deepseek-reasoner",
+							Runtime:     newDeterministicRuntime(),
+						})
+						require.NoError(t, err)
+						up2, err := ex2.UpstreamRequest()
+						require.NoError(t, err)
+						require.True(t, bytes.Equal(up1, up2))
+
+						if fix.Path == "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json" {
+							sawCodexSplitCommentary = true
+							// Assert group5_codex_to_deepseek_chat (ReplayScheme="", HistoryToolTurns)
+							// produces byte-identical output to explicit ReplayScheme=SchemePlain and
+							// coalesces trc1:plain reasoning + commentary + function_call onto one assistant turn.
+							liveCanaryRoute := Route{
+								Client:   protocol.ProtocolOpenAIResponses,
+								Upstream: protocol.ProtocolOpenAIChatCompletions,
+								Dialect: Dialect{
+									Name:             "deepseek",
+									Tools:            ToolSupportFunction,
+									ToolNameMaxBytes: 64,
+									ReasoningHistory: HistoryToolTurns,
+								},
+							}
+							exCanary, cErr := NewExchange(fix.Data, Options{
+								Route:       liveCanaryRoute,
+								ClientModel: "deepseek-reasoner",
+								Runtime:     newDeterministicRuntime(),
+							})
+							require.NoError(t, cErr)
+							upCanary, cErr := exCanary.UpstreamRequest()
+							require.NoError(t, cErr)
+							require.True(t, bytes.Equal(up1, upCanary), "group5_codex_to_deepseek_chat output must match byte-for-byte")
+							require.Contains(t, string(upCanary), `"reasoning_content":"Plan shell command to write result.txt."`)
+							require.Contains(t, string(upCanary), `"content":"Writing marker to result.txt now."`)
+						}
+					})
 				}
-				require.NotNil(t, replayFix)
-
-				route := Route{
-					Client:   srcProto,
-					Upstream: protocol.ProtocolOpenAIChatCompletions,
-					Dialect:  deepseekDialect,
-				}
-				ex1, err := NewExchange(replayFix.Data, Options{
-					Route:       route,
-					ClientModel: "deepseek-reasoner",
-					Runtime:     newDeterministicRuntime(),
-				})
-				require.NoError(t, err)
-				up1, err := ex1.UpstreamRequest()
-				require.NoError(t, err)
-
-				violations := testkit.ValidateChatRequest(up1, testkit.RequestValidationOptions{
-					DialectRules: []string{"deepseek-thinking"},
-				})
-				require.Empty(t, violations, "deepseek-thinking Q3 violations: %v\nup=%s", violations, string(up1))
-
-				srcIR, err := DecodeRequest(srcProto, replayFix.Data)
-				require.NoError(t, err)
-				dstIR, err := DecodeRequest(protocol.ProtocolOpenAIChatCompletions, up1)
-				require.NoError(t, err)
-				diffs, err := testkit.VerifyEssence(ir.Essence(srcIR), ir.Essence(dstIR), ex1.Losses())
-				require.NoError(t, err)
-				require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
-
-				ex2, err := NewExchange(replayFix.Data, Options{
-					Route:       route,
-					ClientModel: "deepseek-reasoner",
-					Runtime:     newDeterministicRuntime(),
-				})
-				require.NoError(t, err)
-				up2, err := ex2.UpstreamRequest()
-				require.NoError(t, err)
-				require.True(t, bytes.Equal(up1, up2))
 			})
 		}
+		require.True(t, sawCodexSplitCommentary, "corpus/clients/codex/0.171.0/lab_reasoning_tool/2.request.json must be exercised")
 	})
 
 	t.Run("cursor_chat_responses_input_across_target_protocols", func(t *testing.T) {

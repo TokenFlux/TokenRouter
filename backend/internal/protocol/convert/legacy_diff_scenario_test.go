@@ -837,6 +837,13 @@ func matchRequestDiffs(
 				"Drops bare unknown-scheme Anthropic thinking signature with replay_token_dropped instead of copying non-gAAAA strings into Responses encrypted_content.", "",
 				pathStartsWith("$.messages"), pathStartsWith("$.input"))
 		}
+
+	case "lab_reasoning_tool":
+		if spec.slug == "responses_to_chat" && bytes.Contains([]byte(fixturePath), []byte("/2.request.json")) {
+			addLedger(testkit.DiffD9,
+				"Recalls tool-turn reasoning_content from the trc1:plain carrier envelope and coalesces split commentary onto the tool-calling assistant turn.", "",
+				pathStartsWith("$.messages"), pathStartsWith("$.messages"))
+		}
 	}
 
 	// 4. Genuine part-order preservation where legacy reordered parts (D1).
@@ -1046,6 +1053,12 @@ func matchSingleHopRequestContractDiffs(
 			pathStartsWith("$.messages[1].parts"),
 			pathStartsWith("$.input"))
 	}
+	if spec.slug == "responses_to_messages" && scenario == "lab_reasoning_tool" {
+		addLedger(testkit.DiffD11,
+			"Maps Responses reasoning.effort=medium onto Messages output_config.effort without fabricating a 4096-token thinking.budget_tokens floor when no token budget was requested.",
+			nil,
+			pathStartsWith("$.thinking"))
+	}
 
 	// D2: Single-hop historical refusal turn preservation.
 	if scenario == "refusal" {
@@ -1087,7 +1100,7 @@ func allowD3RequestEssencePaths(legRules []string) func(testkit.JSONDiffItem) bo
 					return true
 				}
 			case "CHAT-DEEPSEEK-THINKING":
-				if strings.Contains(it.Path, ".reasoning") || strings.Contains(it.Path, ".parts") {
+				if strings.Contains(it.Path, ".reasoning") || strings.Contains(it.Path, ".parts") || strings.HasPrefix(it.Path, "$.messages") {
 					return true
 				}
 			}
@@ -1120,7 +1133,7 @@ func allowD3RequestJSONPaths(upProto protocol.ProtocolID, legRules []string) fun
 					return true
 				}
 			case "CHAT-DEEPSEEK-THINKING":
-				if strings.HasSuffix(it.Path, ".reasoning_content") {
+				if strings.HasSuffix(it.Path, ".reasoning_content") || strings.HasPrefix(it.Path, "$.messages") {
 					return true
 				}
 			}
@@ -1770,6 +1783,15 @@ func verifyRequestLedgerAcceptance(
 				"D11 HistoryNone conversion must not inject <thinking> tags on %s", entry.Fixture)
 			require.True(t, hasLossKind(ctx.newLosses, ir.LossReasoningTextDropped),
 				"D11 HistoryNone conversion must record reasoning_text_dropped on %s", entry.Fixture)
+
+		case ctx.spec.route.Client == protocol.ProtocolOpenAIResponses &&
+			ctx.spec.route.Upstream == protocol.ProtocolAnthropicMessages:
+			require.NotNil(t, srcIR.Reasoning, "D11 Responses-to-Messages entry requires source Reasoning on %s", entry.Fixture)
+			require.NotEmpty(t, srcIR.Reasoning.Effort, "D11 Responses-to-Messages entry requires effort on %s", entry.Fixture)
+			require.Nil(t, srcIR.Reasoning.BudgetTokens, "D11 Responses-to-Messages entry applies when source omits explicit BudgetTokens on %s", entry.Fixture)
+			require.NotNil(t, newIR.Reasoning, "D11 Responses-to-Messages output must preserve Reasoning effort on %s", entry.Fixture)
+			require.Equal(t, srcIR.Reasoning.Effort, newIR.Reasoning.Effort, "D11 Responses-to-Messages output must preserve effort on %s", entry.Fixture)
+			require.Nil(t, newIR.Reasoning.BudgetTokens, "D11 Responses-to-Messages output must not fabricate BudgetTokens when unrequested on %s", entry.Fixture)
 
 		default:
 			t.Fatalf("unexpected D11 route combination %s -> %s on %s", ctx.spec.route.Client, ctx.spec.route.Upstream, entry.Fixture)
@@ -3122,7 +3144,8 @@ func diffStage1NativeReplay(t *testing.T, acc *ledgerAccumulator) {
 			isCarrierFixture := fix.Scenario == "reasoning_carrier_native" ||
 				fix.Scenario == "reasoning_carrier_roundtrip" ||
 				fix.Scenario == "reasoning_token_foreign" ||
-				(ns.proto == protocol.ProtocolOpenAIResponses && fix.Scenario == "reasoning_encrypted_only")
+				(ns.proto == protocol.ProtocolOpenAIResponses && fix.Scenario == "reasoning_encrypted_only") ||
+				(fix.Scenario == "lab_reasoning_tool" && bytes.Contains(fix.Data, []byte(ir.CarrierPrefix)))
 			for _, dc := range ns.dialects {
 				route := Route{Client: ns.proto, Upstream: ns.proto, Dialect: dc.dialect}
 				got, losses, err := PrepareNativeReplay(route, fix.Data)

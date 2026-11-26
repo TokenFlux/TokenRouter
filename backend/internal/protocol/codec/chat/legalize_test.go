@@ -303,3 +303,54 @@ func TestLegalizeCoalescesSplitAssistantReasoningCommentaryAndToolCall(t *testin
 	require.NoError(t, err)
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
+
+// TestLegalizePreservesConsecutiveChatAssistantLawQ2AndSameOriginExtra feeds a
+// Chat Completions request containing consecutive role="assistant" messages
+// with same-origin Extra fields ("name") through single-protocol Law Q2
+// round-trips and explicit HistoryToolTurns coalescing. Empty ReasoningHistory
+// must preserve all four messages and zero losses, whereas HistoryToolTurns
+// must coalesce both assistant turns while retaining same-origin Extra fields.
+func TestLegalizePreservesConsecutiveChatAssistantLawQ2AndSameOriginExtra(t *testing.T) {
+	rawChat := []byte(`{
+		"model": "gpt-4o",
+		"messages": [
+			{"role": "user", "content": "Write result.txt"},
+			{"role": "assistant", "name": "planner_step", "content": "I will run the shell command now."},
+			{"role": "assistant", "content": null, "tool_calls": [
+				{"id": "call_1", "type": "function", "function": {"name": "exec_command", "arguments": "{\"cmd\":\"echo ok\"}"}}
+			]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+		]
+	}`)
+
+	dec1, err := DecodeRequest(rawChat)
+	require.NoError(t, err)
+	require.Len(t, dec1.Messages, 4)
+
+	encSingle, lossesSingle, err := EncodeRequest(dec1, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, lossesSingle, "single-protocol Chat round-trip must incur zero losses")
+	require.Empty(t, testkit.ValidateChatRequest(encSingle, testkit.RequestValidationOptions{}))
+
+	dec2, err := DecodeRequest(encSingle)
+	require.NoError(t, err)
+	require.Equal(t, dec1, dec2, "Law Q2 fixed point Dec_Chat(Enc_Chat(Dec_Chat(x))) == Dec_Chat(x) violated")
+
+	encMerged, lossesMerged, err := EncodeRequest(dec1, ir.Dialect{
+		ReasoningHistory: ir.HistoryToolTurns,
+	})
+	require.NoError(t, err)
+	require.Empty(t, lossesMerged, "same-origin Extra on coalesced Chat assistant turn must not report extra_dropped")
+	require.Contains(t, string(encMerged), `"name":"planner_step"`)
+	require.Empty(t, testkit.ValidateChatRequest(encMerged, testkit.RequestValidationOptions{
+		DialectRules: []string{"deepseek-thinking"},
+	}))
+
+	decMerged, err := DecodeRequest(encMerged)
+	require.NoError(t, err)
+	require.Len(t, decMerged.Messages, 3)
+
+	diffs, err := testkit.VerifyEssence(ir.Essence(dec1), ir.Essence(decMerged), lossesMerged)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}
