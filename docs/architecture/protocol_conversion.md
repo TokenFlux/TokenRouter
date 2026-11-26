@@ -13,13 +13,13 @@
 - [转换引擎与管线](#conversion_pipeline)：跟进请求与流式转换步骤或输出标记时读取。
 - [推理连续性](#reasoning_continuity)：维护 `trc1:` 信封、`CallMemory` 或原生路径重放时读取。
 - [工具身份降级与还原](#tool_adaptation)：修改跨协议或同协议客户端工具适配时读取。
-- [网关接线形态](#gateway_integration)：核对已接入上游族的合并入口、流控不变量或原生重放边界时读取。
+- [网关接线形态](#gateway_integration)：核对各上游协议族的合并入口、流控不变量或原生重放边界时读取。
 - [新增协议步骤](#adding_a_protocol)：接入新协议编解码器与测试套件时读取。
 
 <a id="ir_model"></a>
 ## 中间表示与不变量
 
-`protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，独立于任何单一供应商的线格式。已落地的单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses` 和 `gemini_generate_content`，另有仅实现上游侧请求编码与流解码的 `qoder_chat`。
+`protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，独立于任何单一供应商的线格式。单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses` 和 `gemini_generate_content`，另有仅实现上游侧请求编码与流解码的 `qoder_chat`。
 
 Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `tool_result` 块与 Gemini `user` 轮中的 `functionResponse` 部件拆分为独立的 `tool` 角色消息。
 
@@ -217,7 +217,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 3. Gemini 与 Antigravity 流在观测到 `finishReason` 后立即调用 `c.Complete()` 停止下游保活心跳，继续等待最多 5 秒收集稀疏 `usageMetadata` 尾帧，待上游读取结束后再调用 `Stream.Close(nil)` 发出最终 `usage` 与 `response_end`。
 4. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
 5. Gemini 上游返回签名相关 HTTP 400 时，`ExchangeConverted` 以清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的选项重建兼容请求同号重试一次，原 `Exchange` 保持用于封装新响应令牌与 `CallMemory`。
-6. Antigravity 上游返回可恢复失败时，`claude-*` 模型经 `RecoverClaudeIR` 与 `Exchange.ReencodeUpstream` 依次尝试仅剥离思考、剥离思考加工具文本降级及非 `adaptive` 思考预算修正。`gemini-*` 模型沿用 `RecoverGemini` 执行 404 备用模型切换与基于 `jsontext` 的 `thoughtSignature` 占位替换。同模型恢复保持原 `Exchange` 还原工具身份并封装连续性信封，404 备用模型回退成功后切换为备用模型的 `Exchange`。
+6. Antigravity 可恢复失败按模型族重试：`claude-*` 依次剥离思考、降级工具文本或修正非 `adaptive` 预算后重编，`gemini-*` 替换占位签名或切往 404 备用模型的 `Exchange`。
 7. Messages 原生转发（含 Anthropic、Vertex、Bedrock、兼容平台端点与 `/v1/messages/count_tokens`）和 Responses 原生转发（含 HTTP、`/v1/responses/input_tokens` 预检、专用 WS、连接池 WS 与 WS HTTP 桥）在出站前调用 `PrepareNativeReplay` 解封同方案信封或清理异源信封。
 
 后台连通性探针（`antigravity.BuildClaudeTestRequest` 与 Qoder 测试执行）以及本地或预检计数辅助入口（`PrepareAnthropicInputTokens`、`PrepareNativeInputTokens`、`tokenestimate.Anthropic`、`NormalizeOpenAIResponsesLegacyIngress`）同样直接调用上述编解码与转换管线。

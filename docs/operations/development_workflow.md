@@ -245,11 +245,11 @@ make -C backend generate
 
 | 层 | 名称 | 位置 | 验证内容 | 运行时机 |
 | --- | --- | --- | --- | --- |
-| T1 | IR 与 SSE 单元测试 | `internal/protocol/ir`、`internal/protocol/sse` | 中间表示、流事件、丢失记录与 SSE 增量读写（含切分 fuzz） | 每次 `make test-go` |
-| T2 | 单协议编解码与语法校验 | `internal/protocol` 编解码包、`protocol/testkit` | 单协议编解码、SSE 流语法、严格请求规则与 fuzz 种子 | 每次 `make test-go` |
-| T3 | 跨协议转换矩阵 | `internal/protocol` 转换测试、`protocol/testkit` | 场景乘转换路线的请求规则、流语法、断流收尾与多轮重放定律 | 每次 `make test-go` |
-| T4 | 录制语料回放 | `internal/protocol/testkit/testdata/corpus` | 清洗入库的真实客户端请求与上游流夹具回放、密钥与体积检查 | 每次 `make test-go` |
-| T5 | 网关路由场景测试 | `internal/app`（`TestProtocolLab*`） | 完整网关路由配 `testkit/mockupstream`，验证选路、切号、中途断流、错误格式、多轮切换与结算用量 | 每次 `make test-go` |
+| T1 | IR 与 SSE 单元测试 | `internal/protocol/ir`、`internal/protocol/sse` | 中间表示校验、顺序化器、累加器、`trc1:` 信封与 SSE 增量读写（含任意切分 fuzz） | 每次 `make test-go` |
+| T2 | 编解码器一致性 | `internal/protocol/codec/*`、`protocol/testkit` | 单协议请求/响应/流编解码、往返不动点定律、SSE 流语法、严格请求规则与解码器 fuzz 种子 | 每次 `make test-go` |
+| T3 | 跨协议转换矩阵 | `internal/protocol/convert`、`protocol/testkit` | 场景乘转换路线的严格请求规则、`Loss` 语义摘要对账、字节确定性、断流收尾、用量一致与多轮重放定律 | 每次 `make test-go` |
+| T4 | 录制语料回放与普查 | `internal/protocol/{codec/*,convert}`、`protocol/testkit/testdata/corpus` | 清洗入库的真实客户端请求与上游流通过全部定律、未建模字段普查快照（`golden/census`）及密钥与体积检查 | 每次 `make test-go` |
+| T5 | 网关路由场景测试 | `internal/app`（`TestProtocolLab*`、`TestStage7*`） | 完整网关路由配 `testkit/mockupstream`，验证 `routes.txt` 全路线选路、前导帧暂存切号、保活、中途断流、错误格式、转换与原生多轮切换及结算用量 | 每次 `make test-go` |
 | T6 | 客户端实验室 | `internal/app`（`TestClientLab*`）、`tools/clientlab` | 真实 Codex CLI、Claude Code 与 `pi` 子进程连入进程内网关和脚本化或代理上游 | 路径触发 PR、每晚、手动（`make test-clientlab`） |
 
 - 黄金快照：通过环境变量 `TOKENROUTER_UPDATE_GOLDEN=1` 控制 `testkit.Golden` 写回（不注册自定义 `-update` 参数，避免跨包 `go test` 因未知参数失败）。

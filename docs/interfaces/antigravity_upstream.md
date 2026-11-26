@@ -40,18 +40,18 @@ Claude Code 将 base URL 设为部署地址的 `/antigravity` 并填写 TokenRou
 
 ### 协议转换与控制参数
 
-- 统一单跳转换：Anthropic Messages、OpenAI Responses 与 OpenAI Chat Completions（含带顶层 `input` 的 Cursor Chat 请求）选中 Antigravity OAuth 时，统一经 `protocol/convert`（`SchemaAntigravity` 方言与 `CallMemory`）单跳编码为上游 `v1internal` GenerateContent 请求，并由合并读取器将 SSE 或缓冲响应直接编码回原客户端协议，保留工具身份、thinking 连续性信封、图片、usage 与停止原因；`web_search` 保持已选模型，不强制改为 Gemini 2.5 Flash。每次 failover 按目标提供商与模型重建转换交换状态，真实语义输出提交后不再换号。
-
+- 统一单跳转换：Messages、Responses 与 Chat（含带顶层 `input` 的 Cursor 请求）选中 Antigravity OAuth 时，统一经 `protocol/convert`（`SchemaAntigravity` 方言与 `CallMemory`）单跳编码为 `v1internal` 请求并由合并读取器转回原协议。
+- 工具与搜索映射：按客户端显式 `tool_choice` 与 `stop_sequences` 映射，OpenAI 兼容入口保持原工具名直发，`web_search` 提升为标准 `googleSearch` 且保持已选模型；每次 failover 重建交换状态，真实语义输出提交后停止换号。
 - Gemini 原生链路：`/antigravity/v1beta/*` 保持 Google 错误与流格式，不经过 OpenAI envelope。
-- 输出上限：Chat 输出转换上限 `64000`；Messages 的 Claude 路线为 `64000`、其他模型为 `65000`（均与目录值取较小值）；Gemini 直通读取自身能力。管理员覆盖与路线条件通过[统一解析器](model_catalog_and_marketplace.md#model_attributes)生效。
-- Thinking 控制：转换器按解析出的预算或档位发 thinking 控制。已登记 Opus 4.6/4.7/4.8 的 adaptive 编码用 `24576` 预算，客户端 effort 单独转换；签名恢复清除禁用控制，预算恢复使用修正后预算。
-- 模块归属：通用 Claude/Gemini 报文变体（`max_tokens`、metadata、tools 与 OpenAI 兼容报文分离）、schema 清理及流状态归 `protocol`；v1internal 外壳、身份补丁、原生 session ID、模型回退与流协议归 `upstream/antigravity`；授权、项目发现、令牌回填与健康归 `provider`，纯转换不反读平台状态。
+- 输出上限：客户端省略输出上限时不注入默认 `maxOutputTokens`；显式上限在 Chat 和 Messages Claude 路线受 `64000` 封顶、其余转换路线受 `65000` 封顶（与目录值取较小值，正数思考预算按 `+1000` 抬升）；管理员覆盖通过[统一解析器](model_catalog_and_marketplace.md#model_attributes)生效。
+- Thinking 连续性与恢复：Opus 4.6/4.7/4.8 adaptive 用 `24576` 预算。`claude-*` 用独立 `trc1:antigravity_claude` 信封（无令牌思考降级为文本并清空当轮 `thinkingConfig`，可恢复失败依次剥离思考、降级工具文本或修正预算）；`gemini-*` 与标准 Gemini 共用 `trc1:gemini` 信封，可恢复失败执行占位签名替换或 404 备用模型切换。
+- 模块归属：通用报文、中间表示、七键白名单 `CleanAntigravitySchema` 与流状态归 `protocol/{gemini,google,ir,codec,convert}`；`v1internal` 外壳、幂等身份补丁、模型回退与恢复策略归 `upstream/antigravity`；授权、项目发现、令牌回填与健康归 `provider`，纯转换不反读平台状态。
 
 ## 跨平台分组选号与模型额度
 
 - 跨平台同组：Antigravity 可与其他平台加入同一分组，无需混合调度开关；选择器依次校验成员、模型范围、协议路线、状态、额度与并发，`/antigravity/*` 强制 Antigravity 平台。
 - 归属与失效：客户端协议决定响应格式，分组决定权限/倍率/策略，选中提供商决定上游认证与传输。提供商移出分组或资格变更后刷新共享快照与平台桶；既有会话仍受签名、会话隔离、粘性与缓存计费约束。
-- 模型与身份补丁：模型名称与通用候选来自[统一模型目录](model_catalog_and_marketplace.md#model_catalog_resolution)，白名单为空允许任意型号；推理参数过滤、thinking 后缀与额度键由平台执行规则处理。身份提示词用通用 Antigravity 补丁，型号由请求 `model` 字段指定。
+- 模型与身份补丁：模型候选来自[统一模型目录](model_catalog_and_marketplace.md#model_catalog_resolution)，空白名单允许任意型号；`claude-*` 与 `gemini-*` 每请求读取管理员 `identity_patch_prompt`（空值回退默认身份提示词）并无损幂等前置，型号由 `model` 指定。
 - 模型解析顺序（最终模型不进行二次提供商映射）：
 
 1. 执行一次管理员配置的提供商模型映射（未命中沿用请求模型名）。
@@ -73,7 +73,7 @@ Claude Code 将 base URL 设为部署地址的 `/antigravity` 并填写 TokenRou
 
 - 执行与探测边界：单次平台交换、普通/智能重试、credits 请求、进程内模型容量冷却与响应体关闭归 `upstream/antigravity`；提供商切换、付款主体与资金完成由网关编排。指定提供商探测复用平台重试且不占用户/提供商并发槽，探针 UA 通过显式请求字段传递（不走 Context 键），不记 Ops 错误也不改动粘性会话，与转发共用关停屏障。
 - 共享流生命周期：Gemini、Messages、Chat、Responses 输出及非流式 SSE 汇总共用[Gemini 流生命周期](gemini_upstream.md#gemini_stream_lifecycle)（帧规范化、多候选终态、空事件保活、空闲截止与 5 秒用量尾帧上限）。
-- 终态与保活边界：各协议保留自有内容转换器，收到 finish reason 先结束内容，待用量尾帧结束后再发最终 usage 与终态；尾部显式上游错误不可生成成功终态（保留已观测用量）。Gemini 原生不发 `DONE` 或注释心跳；保活见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)。HTTP 提交、重试窗口关闭与语义输出分开判定，实际平台在请求期固定供完成器使用。
+- 终态与保活边界：原生与合并转换读取器收到 `finishReason` 后立即停发下游保活，在最多 5 秒窗口内收集稀疏 `usageMetadata` 尾帧，流结束后再发最终 usage 与终态（尾部上游错误不生成成功终态，保留已观测用量）；保活见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)，HTTP 提交、重试窗口关闭与语义输出分开判定。
 - 授权与刷新预算：OAuth 会话、可恢复错误同会话令牌缓存与成功/不可恢复销毁、项目/套餐发现、隐私设置与校验归 `provider`（报文变体归 `protocol/google`）。token provider 保持 project 回填冷却、缓存键、8 秒请求刷新预算、15 分钟后台刷新资格与 CAS 兼容。
 - 健康与关停：额度展示、credits/模型窗口与 `INTERNAL 500` 惩罚归提供商健康层；停止时取消在途操作并等待有限重试收尾，预算用尽报告未完成、不算排空成功。
 - 错误观测优先级：模型窗口先于一般错误处理；`503` 共享容量不足不升级为提供商冷却；缺少模型信息的 `429` 回退使用最终模型并按提供商级默认规则处理。
