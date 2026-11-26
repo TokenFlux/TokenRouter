@@ -285,3 +285,34 @@ func TestInspectRequestToleratesInvalidUTF8AndRejectsDuplicateKeys(t *testing.T)
 	_, err = InspectRequest(Endpoint{Protocol: "unknown_protocol"}, []byte(`{}`))
 	require.Error(t, err)
 }
+
+// TestInspectResponsesShellAndMCPToolOutputs feeds shell_call, local_shell_call,
+// shell_call_output, local_shell_call_output, computer_call_output, and
+// mcp_tool_call_output items into InspectRequest. All recognized tool output
+// item types must increment ToolResults and delimit assistant turn runs.
+func TestInspectResponsesShellAndMCPToolOutputs(t *testing.T) {
+	body := []byte(`{
+		"model":"grok-4.7-fast",
+		"stream":true,
+		"tools":[{"type":"shell"}],
+		"input":[
+			{"role":"user","content":"write marker"},
+			{"type":"reasoning","id":"rs_1","summary":[]},
+			{"type":"shell_call","call_id":"sh_1"},
+			{"type":"shell_call_output","call_id":"sh_1","output":[{"stdout":"ok"}]},
+			{"type":"local_shell_call","call_id":"lsh_1"},
+			{"type":"local_shell_call_output","call_id":"lsh_1","output":"ok"},
+			{"type":"mcp_call","call_id":"mcp_1"},
+			{"type":"mcp_tool_call_output","call_id":"mcp_1","output":"ok"}
+		]
+	}`)
+	summary, err := InspectRequest(Endpoint{Protocol: protocolOpenAIResponses}, body)
+	require.NoError(t, err)
+	require.Equal(t, RequestSummary{
+		Model:             "grok-4.7-fast",
+		Stream:            true,
+		HasTools:          true,
+		AssistantMessages: 3,
+		ToolResults:       3,
+	}, summary)
+}

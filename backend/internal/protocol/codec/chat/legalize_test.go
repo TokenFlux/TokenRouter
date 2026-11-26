@@ -210,3 +210,96 @@ func TestLegalizeToolPairingMediaRelocationAndEssence(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
+
+// TestLegalizeCoalescesSplitAssistantReasoningCommentaryAndToolCall reproduces
+// a Turn 2 OpenAI Responses replay where reasoning, status-annotated assistant
+// commentary, and a function_call decoded into consecutive RoleAssistant turns.
+// Under HistoryToolTurns, EncodeRequest must coalesce all three into one
+// DeepSeek-valid assistant message retaining reasoning_content and reconciling
+// every reported ir.Loss under VerifyEssence.
+func TestLegalizeCoalescesSplitAssistantReasoningCommentaryAndToolCall(t *testing.T) {
+	src := &ir.Request{
+		Model: "deepseek-flash",
+		Messages: []ir.Message{
+			{
+				Role:  ir.RoleUser,
+				ID:    "msg_user_1",
+				Parts: []ir.Part{{Kind: ir.PartText, Text: "Write marker into result.txt and confirm."}},
+			},
+			{
+				Role: ir.RoleAssistant,
+				ID:   "rs_turn_1",
+				Parts: []ir.Part{{
+					Kind: ir.PartReasoning,
+					Reasoning: &ir.Reasoning{
+						Segments: []string{"Plan shell write to result.txt."},
+						Token: &ir.ReplayToken{
+							Scheme: ir.SchemePlain,
+							Data:   "Plan shell write to result.txt.",
+						},
+					},
+				}},
+			},
+			{
+				Role: ir.RoleAssistant,
+				ID:   "msg_commentary_1",
+				Extra: ir.Extra{
+					Origin: protocol.ProtocolOpenAIResponses,
+					Members: map[string]jsontext.Value{
+						"phase":  jsontext.Value(`"commentary"`),
+						"status": jsontext.Value(`"completed"`),
+					},
+				},
+				Parts: []ir.Part{{Kind: ir.PartText, Text: "Writing result.txt now."}},
+			},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{
+						CallID:    "call_shell_1",
+						Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "exec_command"},
+						Arguments: `{"cmd":"printf marker > result.txt"}`,
+					},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID:  "call_shell_1",
+						Tool:    ir.ToolRef{Kind: ir.ToolFunction, Name: "exec_command"},
+						Content: []ir.Part{{Kind: ir.PartText, Text: "Process exited with code 0"}},
+					},
+				}},
+			},
+		},
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "exec_command",
+			Description: "Execute a command.",
+			InputSchema: jsontext.Value(`{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}`),
+		}},
+	}
+
+	encoded, losses, err := EncodeRequest(src, ir.Dialect{
+		ReasoningHistory: ir.HistoryToolTurns,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"reasoning_content":"Plan shell write to result.txt."`)
+	require.Contains(t, string(encoded), `"content":"Writing result.txt now."`)
+
+	violations := testkit.ValidateChatRequest(encoded, testkit.RequestValidationOptions{
+		DialectRules: []string{"deepseek-thinking"},
+	})
+	require.Empty(t, violations, "ValidateChatRequest(deepseek-thinking) violations: %v\nencoded=%s", violations, string(encoded))
+
+	dst, err := DecodeRequest(encoded)
+	require.NoError(t, err)
+	require.Len(t, dst.Messages, 3, "split assistant items must coalesce into one assistant message")
+
+	diffs, err := testkit.VerifyEssence(ir.Essence(src), ir.Essence(dst), losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}

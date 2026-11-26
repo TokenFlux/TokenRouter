@@ -131,14 +131,16 @@ type stagedCorpusFile struct {
 	isPayload bool   // true for *.request.json and *.stream.sse payloads
 }
 
-// buildSecretValuePatterns compiles the regular expression table for API keys
-// and tokens so package initialization avoids inline function literals.
+// buildSecretValuePatterns compiles the regular expression table for provider
+// API keys (including sk-*, AIza*, AQ.*, and xai-* prefixes), bearer tokens,
+// cloud access keys, and PEM private keys during package initialization.
 func buildSecretValuePatterns() []*regexp.Regexp {
 	return []*regexp.Regexp{
 		regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{12,}`),
 		regexp.MustCompile(`sk-proj-[A-Za-z0-9_-]{12,}`),
 		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`),
 		regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{30,}\b`),
+		regexp.MustCompile(`\bAQ\.[0-9A-Za-z_-]{20,}\b`),
 		regexp.MustCompile(`\bxai-[A-Za-z0-9_-]{16,}\b`),
 		regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`),
 		regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{16,}\b`),

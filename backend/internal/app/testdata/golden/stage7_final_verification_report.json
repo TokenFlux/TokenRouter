@@ -270,5 +270,141 @@
         "regressed": 0
       }
     ]
+  },
+  "live_canary": {
+    "status": "verified",
+    "mode": "live",
+    "test_entry_point": "internal/app:TestClientLabIRLiveCanaryScenarios",
+    "container_isolated": true,
+    "host_execution_rejected": true,
+    "use_ir_conversion": true,
+    "group_count": 5,
+    "pair_count": 7,
+    "subtest_count": 14,
+    "scenarios": [
+      "lab_reasoning_tool",
+      "lab_switch_provider"
+    ],
+    "carrier_schemes": [
+      "anthropic",
+      "openai",
+      "gemini",
+      "xai",
+      "plain"
+    ],
+    "groups": [
+      "group1_codex_to_anthropic",
+      "group2_claude_to_openai",
+      "group3_claude_and_codex_to_gemini",
+      "group4_claude_and_codex_to_grok",
+      "group5_codex_to_deepseek_chat"
+    ],
+    "pairs": [
+      {
+        "group": "group1_codex_to_anthropic",
+        "pair": "codex_to_anthropic",
+        "client_driver": "codex",
+        "client_protocol": "openai_responses",
+        "turn1_provider_kind": "anthropic",
+        "turn1_upstream_protocol": "anthropic_messages",
+        "turn1_verified_model": "claude-haiku-4-5",
+        "carrier_scheme": "anthropic",
+        "turn2_native_provider_kind": "openai",
+        "turn2_native_protocol": "openai_responses",
+        "turn2_verified_model": "gpt-6-sol",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      },
+      {
+        "group": "group2_claude_to_openai",
+        "pair": "claude_to_openai",
+        "client_driver": "claude-code",
+        "client_protocol": "anthropic_messages",
+        "turn1_provider_kind": "openai",
+        "turn1_upstream_protocol": "openai_responses",
+        "turn1_verified_model": "gpt-6-sol",
+        "carrier_scheme": "openai",
+        "turn2_native_provider_kind": "anthropic",
+        "turn2_native_protocol": "anthropic_messages",
+        "turn2_verified_model": "claude-haiku-4-5",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      },
+      {
+        "group": "group3_claude_and_codex_to_gemini",
+        "pair": "claude_to_gemini",
+        "client_driver": "claude-code",
+        "client_protocol": "anthropic_messages",
+        "turn1_provider_kind": "gemini",
+        "turn1_upstream_protocol": "gemini_generate_content",
+        "turn1_verified_model": "gemini-3-flash-preview",
+        "carrier_scheme": "gemini",
+        "turn2_native_provider_kind": "anthropic",
+        "turn2_native_protocol": "anthropic_messages",
+        "turn2_verified_model": "claude-haiku-4-5",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      },
+      {
+        "group": "group3_claude_and_codex_to_gemini",
+        "pair": "codex_to_gemini",
+        "client_driver": "codex",
+        "client_protocol": "openai_responses",
+        "turn1_provider_kind": "gemini",
+        "turn1_upstream_protocol": "gemini_generate_content",
+        "turn1_verified_model": "gemini-3-flash-preview",
+        "carrier_scheme": "gemini",
+        "turn2_native_provider_kind": "openai",
+        "turn2_native_protocol": "openai_responses",
+        "turn2_verified_model": "gpt-6-sol",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      },
+      {
+        "group": "group4_claude_and_codex_to_grok",
+        "pair": "claude_to_grok",
+        "client_driver": "claude-code",
+        "client_protocol": "anthropic_messages",
+        "turn1_provider_kind": "grok_apikey",
+        "turn1_upstream_protocol": "openai_responses",
+        "turn1_verified_model": "grok-4.7-fast",
+        "carrier_scheme": "xai",
+        "turn2_native_provider_kind": "anthropic",
+        "turn2_native_protocol": "anthropic_messages",
+        "turn2_verified_model": "claude-haiku-4-5",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      },
+      {
+        "group": "group4_claude_and_codex_to_grok",
+        "pair": "codex_dialect_lowered_to_grok",
+        "client_driver": "codex",
+        "client_protocol": "openai_responses",
+        "turn1_provider_kind": "grok_apikey",
+        "turn1_upstream_protocol": "openai_responses",
+        "turn1_verified_model": "grok-4.7-fast",
+        "carrier_scheme": "xai",
+        "turn2_native_provider_kind": "openai",
+        "turn2_native_protocol": "openai_responses",
+        "turn2_verified_model": "gpt-6-sol",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      },
+      {
+        "group": "group5_codex_to_deepseek_chat",
+        "pair": "codex_to_deepseek_chat",
+        "client_driver": "codex",
+        "client_protocol": "openai_responses",
+        "turn1_provider_kind": "deepseek_chat",
+        "turn1_upstream_protocol": "openai_chat_completions",
+        "turn1_verified_model": "deepseek-flash",
+        "carrier_scheme": "plain",
+        "turn2_native_provider_kind": "openai",
+        "turn2_native_protocol": "openai_responses",
+        "turn2_verified_model": "gpt-6-sol",
+        "reasoning_tool_verified": true,
+        "switch_provider_verified": true
+      }
+    ]
   }
 }

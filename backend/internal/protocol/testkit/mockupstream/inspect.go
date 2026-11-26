@@ -336,7 +336,8 @@ func inspectResponsesRequest(body []byte) (RequestSummary, error) {
 			if len(item.Tools) > 0 {
 				summary.HasTools = true
 			}
-		case "function_call_output", "custom_tool_call_output", "tool_search_output":
+		case "function_call_output", "custom_tool_call_output", "tool_search_output", "tool_search_call_output",
+			"local_shell_call_output", "shell_call_output", "computer_call_output", "mcp_tool_call_output":
 			summary.ToolResults++
 			inAssistant = false
 		case "message":
@@ -367,7 +368,7 @@ func inspectResponsesRequest(body []byte) (RequestSummary, error) {
 func isResponsesAssistantItem(itemType string) bool {
 	switch itemType {
 	case "reasoning", "function_call", "custom_tool_call", "tool_search_call",
-		"web_search_call", "local_shell_call", "mcp_call", "mcp_list_tools",
+		"web_search_call", "local_shell_call", "shell_call", "mcp_call", "mcp_list_tools",
 		"mcp_approval_request", "image_generation_call", "code_interpreter_call",
 		"file_search_call", "computer_call":
 		return true

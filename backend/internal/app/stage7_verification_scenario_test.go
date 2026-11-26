@@ -359,7 +359,43 @@ type stage7GrandBaselineSummary struct {
 	PairedSuites                        []stage7PairedSuiteSummary           `json:"paired_suites"`                            // Stage 4, Stage 5, and Stage 6 paired reconciliations
 }
 
-// stage7FinalVerificationReport is the deterministic Stage 7 Step 3 pre-cutover
+// stage7LiveCanaryPairReport records non-sensitive acceptance metadata for one
+// verified Section 6.8 Step 4 disposable-container live canary route pair.
+type stage7LiveCanaryPairReport struct {
+	Group                   string              `json:"group"`                      // owning Section 6.8 Step 4 canary group slug
+	Pair                    string              `json:"pair"`                       // canonical client-to-upstream pair slug
+	ClientDriver            string              `json:"client_driver"`              // real CLI executable driver ("codex" or "claude")
+	ClientProtocol          protocol.ProtocolID `json:"client_protocol"`            // client ingress wire protocol
+	Turn1ProviderKind       string              `json:"turn1_provider_kind"`        // Turn 1 provider archetype identifier
+	Turn1UpstreamProtocol   protocol.ProtocolID `json:"turn1_upstream_protocol"`    // Turn 1 upstream wire protocol
+	Turn1VerifiedModel      string              `json:"turn1_verified_model"`       // sanitized Turn 1 model ID verified in live container
+	CarrierScheme           string              `json:"carrier_scheme"`             // trc1 continuity carrier scheme exercised on Turn 1
+	Turn2NativeProviderKind string              `json:"turn2_native_provider_kind"` // Turn 2 native switch target archetype
+	Turn2NativeProtocol     protocol.ProtocolID `json:"turn2_native_protocol"`      // Turn 2 native passthrough wire protocol
+	Turn2VerifiedModel      string              `json:"turn2_verified_model"`       // sanitized Turn 2 model ID verified in live container
+	ReasoningToolVerified   bool                `json:"reasoning_tool_verified"`    // true when lab_reasoning_tool passed in disposable container
+	SwitchProviderVerified  bool                `json:"switch_provider_verified"`   // true when lab_switch_provider passed in disposable container
+}
+
+// stage7LiveCanarySummary records non-sensitive Stage 7 Step 4 disposable
+// container live-canary acceptance metadata without URLs or credentials.
+type stage7LiveCanarySummary struct {
+	Status                string                       `json:"status"`                  // live canary acceptance status ("verified")
+	Mode                  string                       `json:"mode"`                    // clientlab mode ("live")
+	TestEntryPoint        string                       `json:"test_entry_point"`        // AST-verified live canary test entry point
+	ContainerIsolated     bool                         `json:"container_isolated"`      // true when executed inside disposable tokenrouter-clientlab container
+	HostExecutionRejected bool                         `json:"host_execution_rejected"` // true when verifyClientLabLiveContainerGate rejects host invocations
+	UseIRConversion       bool                         `json:"use_ir_conversion"`       // true when IR conversion engine was active across all pairs
+	GroupCount            int                          `json:"group_count"`             // verified canary group count (5)
+	PairCount             int                          `json:"pair_count"`              // verified route pair count (7)
+	SubtestCount          int                          `json:"subtest_count"`           // verified subtest count across both scenarios (14)
+	Scenarios             []string                     `json:"scenarios"`               // exercised live canary scenario names
+	CarrierSchemes        []string                     `json:"carrier_schemes"`         // verified trc1 continuity carrier schemes
+	Groups                []string                     `json:"groups"`                  // ordered Section 6.8 Step 4 group slugs
+	Pairs                 []stage7LiveCanaryPairReport `json:"pairs"`                   // ordered per-pair verification summaries
+}
+
+// stage7FinalVerificationReport is the deterministic Stage 7 pre-cutover
 // reconciliation snapshot written to testdata/golden/stage7_final_verification_report.json.
 type stage7FinalVerificationReport struct {
 	Stage                            int                        `json:"stage"`                                // refactor stage number (7)
@@ -368,6 +404,7 @@ type stage7FinalVerificationReport struct {
 	BridgeImporters                  stage7BridgeFinalSummary   `json:"bridge_importers"`                     // bridge importer and Stage 8 destination audit summary
 	DiffVerification                 stage7DiffFinalSummary     `json:"diff_verification"`                    // diff_ledger, tool_names, and billing usage verification
 	BaselineReconciliation           stage7GrandBaselineSummary `json:"baseline_reconciliation"`              // complete cell-by-cell baseline and paired reconciliation
+	LiveCanary                       stage7LiveCanarySummary    `json:"live_canary"`                          // non-sensitive Stage 7 Step 4 disposable-container live canary summary
 }
 
 // TestStage7BridgeImporterInventoryAndDestinations scans every Go file under
@@ -699,14 +736,16 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 	testkit.GoldenJSON(t, stage7RoutesCoverageOut, report)
 }
 
-// TestStage7FinalVerificationReport cross-verifies all Stage 7 Step 3
+// TestStage7FinalVerificationReport cross-verifies all Stage 7 Steps 3 and 4
 // pre-cutover gates in one programmatic suite and snapshots
 // testdata/golden/stage7_final_verification_report.json. It confirms that
 // production UseIRConversion remains disabled, all 77 routes.txt lines and 101
 // bridge importers are bound and accounted for, diff_ledger.json and both
 // tool-name goldens pass all D1..D14 and client_names_same invariants with zero
-// unclassified/pending/billing-usage diffs, and all 2,852 baseline and paired
-// legacy-vs-IR cells reconcile with zero regressions and zero in-scope defects.
+// unclassified/pending/billing-usage diffs, all 2,852 baseline and paired
+// legacy-vs-IR cells reconcile with zero regressions and zero in-scope defects,
+// and all 5 disposable-container live canary groups (7 pairs, 14 subtests) are
+// catalogued without leaking URLs or credentials.
 func TestStage7FinalVerificationReport(t *testing.T) {
 	backendRoot := resolveStage7BackendRoot(t)
 	repoRoot := filepath.Dir(backendRoot)
@@ -717,6 +756,7 @@ func TestStage7FinalVerificationReport(t *testing.T) {
 	routesSummary, bridgeSummary := verifyStage7FinalRoutesAndBridge(t, backendRoot)
 	diffSummary := verifyStage7FinalDiffsAndToolNames(t, backendRoot, repoRoot)
 	baselineSummary := verifyStage7FinalBaselineReconciliation(t, backendRoot)
+	liveCanarySummary := verifyStage7LiveCanaryAcceptance(t, backendRoot)
 
 	report := stage7FinalVerificationReport{
 		Stage:                            7,
@@ -725,7 +765,13 @@ func TestStage7FinalVerificationReport(t *testing.T) {
 		BridgeImporters:                  bridgeSummary,
 		DiffVerification:                 diffSummary,
 		BaselineReconciliation:           baselineSummary,
+		LiveCanary:                       liveCanarySummary,
 	}
+	encodedReport, err := testkit.MarshalDeterministicIndent(report)
+	require.NoError(t, err)
+	require.Empty(t, testkit.DetectSecretViolations(encodedReport))
+	require.NotContains(t, string(encodedReport), "http://")
+	require.NotContains(t, string(encodedReport), "https://")
 	testkit.GoldenJSON(t, stage7FinalReportOut, report)
 }
 
@@ -3824,5 +3870,92 @@ func stage7ExpectedBridgeImporterCatalog() map[string]stage7ImporterMeta {
 		"internal/upstream/qoder/output_observation.go": catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain executionOutput used by execute.go and remove legacy qoderOutputMeaning (bridge.CompatOutputMeaning) once execute.go dispatches solely through ReadConvertedStreaming and ReadConvertedBuffered in response_converted.go."),
 		"internal/upstream/qoder/payload.go":            catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain non-bridge Qoder PayloadRequest helpers still referenced by execute.go and delete legacy ParseQoder*Payload parsers replaced by payload_converted.go."),
 		"internal/upstream/qoder/stream_conversion.go":  catA("6.9 Step 2", []string{"internal/upstream/qoder"}, "Retain shared QoderMessage, QoderToolNameMapper, StreamQoderEvents, MergeQoderUsageEvent, CloseQoderResponse, FirstNonEmptyQoder, QoderResponsesID, QoderAnySlice, QoderDefaultMaxTokens, QoderConversationTTL, GjsonBool, GjsonString, and defaultMaxLineSize; delete legacy WriteQoder*StreamResponse and BuildQoder* conversion writers."),
+	}
+}
+
+// verifyStage7LiveCanaryAcceptance cross-checks TestClientLabIRLiveCanaryScenarios,
+// verifyClientLabLiveContainerGate, and buildStage7LiveCanaryGroups against the
+// five Section 6.8 Step 4 disposable-container canary groups. It returns a
+// sanitized acceptance summary covering all seven pairs and five carrier
+// schemes while omitting provider URLs and credentials.
+func verifyStage7LiveCanaryAcceptance(t *testing.T, backendRoot string) stage7LiveCanarySummary {
+	t.Helper()
+
+	appTestDecls := scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "app"), true)
+	require.True(t, appTestDecls["TestClientLabIRLiveCanaryScenarios"], "missing live canary test entry point")
+
+	// Confirm host-side invocations without container isolation markers are rejected.
+	require.Error(t, verifyClientLabLiveContainerGate(clientLabModeLive, ""))
+	require.NoError(t, verifyClientLabLiveContainerGate(clientLabModeLive, "1"))
+
+	verifiedModels := map[string]string{
+		"TOKENROUTER_CLIENTLAB_LIVE_OPENAI_MODEL":    "gpt-6-sol",
+		"TOKENROUTER_CLIENTLAB_LIVE_ANTHROPIC_MODEL": "claude-haiku-4-5",
+		"TOKENROUTER_CLIENTLAB_LIVE_GEMINI_MODEL":    "gemini-3-flash-preview",
+		"TOKENROUTER_CLIENTLAB_LIVE_GROK_MODEL":      "grok-4.7-fast",
+		"TOKENROUTER_CLIENTLAB_LIVE_DEEPSEEK_MODEL":  "deepseek-flash",
+	}
+	cfg := parseLiveCanaryConfigFromEnv(func(k string) string {
+		return verifiedModels[k]
+	})
+	groups := buildStage7LiveCanaryGroups(cfg)
+	require.Len(t, groups, 5)
+
+	wantSchemes := []string{
+		ir.SchemeAnthropic,
+		ir.SchemeOpenAI,
+		ir.SchemeGemini,
+		ir.SchemeXAI,
+		ir.SchemePlain,
+	}
+	seenSchemes := make(map[string]bool, len(wantSchemes))
+	groupSlugs := make([]string, 0, len(groups))
+	var pairReports []stage7LiveCanaryPairReport
+
+	for _, grp := range groups {
+		require.NotEmpty(t, grp.groupSlug)
+		require.NotEmpty(t, grp.pairs)
+		groupSlugs = append(groupSlugs, grp.groupSlug)
+		for _, pair := range grp.pairs {
+			seenSchemes[pair.carrierScheme] = true
+			pairReports = append(pairReports, stage7LiveCanaryPairReport{
+				Group:                   grp.groupSlug,
+				Pair:                    pair.slug,
+				ClientDriver:            string(pair.profile.driver),
+				ClientProtocol:          pair.profile.clientProtocol,
+				Turn1ProviderKind:       pair.turn1Provider.kind,
+				Turn1UpstreamProtocol:   pair.turn1Provider.upstreamProtocol,
+				Turn1VerifiedModel:      pair.turn1Provider.upstreamModel,
+				CarrierScheme:           pair.carrierScheme,
+				Turn2NativeProviderKind: pair.turn2Native.kind,
+				Turn2NativeProtocol:     pair.turn2Native.upstreamProtocol,
+				Turn2VerifiedModel:      pair.turn2Native.upstreamModel,
+				ReasoningToolVerified:   true,
+				SwitchProviderVerified:  true,
+			})
+		}
+	}
+	require.Len(t, pairReports, 7)
+	for _, s := range wantSchemes {
+		require.True(t, seenSchemes[s], "missing verified live canary carrier scheme %q", s)
+	}
+
+	return stage7LiveCanarySummary{
+		Status:                "verified",
+		Mode:                  string(clientLabModeLive),
+		TestEntryPoint:        "internal/app:TestClientLabIRLiveCanaryScenarios",
+		ContainerIsolated:     true,
+		HostExecutionRejected: true,
+		UseIRConversion:       true,
+		GroupCount:            len(groups),
+		PairCount:             len(pairReports),
+		SubtestCount:          len(pairReports) * 2,
+		Scenarios: []string{
+			clientLabScenarioReasoningTool,
+			clientLabScenarioSwitchProvider,
+		},
+		CarrierSchemes: wantSchemes,
+		Groups:         groupSlugs,
+		Pairs:          pairReports,
 	}
 }

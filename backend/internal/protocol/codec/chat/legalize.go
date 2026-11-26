@@ -15,12 +15,14 @@ import (
 // Completions message sequences while recording exact original-index ir.Loss
 // entries for every dropped, relocated, lowered, or reordered element.
 //
-// Out-of-band System instructions fold into a leading system message, and
-// assistant tool calls with malformed JSON arguments or missing tool replies
-// are pruned alongside orphan results. Tool-result attachments relocate into
-// attributed following user turns, while plaintext reasoning obeys
-// Dialect.ReasoningHistory and emits empty reasoning_content on tool turns under
-// tool_turns so DeepSeek thinking validation succeeds when prior turns lacked thoughts.
+// Out-of-band System instructions fold into a leading system message, adjacent
+// assistant turns coalesce before pairing so split Responses commentary and
+// reasoning stay attached to their tool_calls, and assistant tool calls with
+// malformed JSON arguments or missing tool replies are pruned alongside orphan
+// results. Tool-result attachments relocate into attributed following user
+// turns, while plaintext reasoning obeys Dialect.ReasoningHistory and emits
+// empty reasoning_content on tool turns under tool_turns so DeepSeek thinking
+// validation succeeds when prior turns lacked thoughts.
 
 const (
 	// customToolInputSchemaJSON defines the {"input": "..."} wrapper schema used
@@ -46,8 +48,9 @@ type partGroupOrder struct {
 
 // trackedReqPart pairs one source ir.Part with its original IR coordinate path.
 type trackedReqPart struct {
-	part ir.Part // cloned or source IR part value
-	path string  // original IR path such as "messages[2].parts[1]"
+	part      ir.Part // cloned or source IR part value
+	path      string  // original IR path such as "messages[2].parts[1]"
+	origOrder int     // monotonic ordinal across a single or coalesced turn
 }
 
 // trackedToolCallCandidate holds a validated assistant tool call awaiting reply pairing.
@@ -57,7 +60,7 @@ type trackedToolCallCandidate struct {
 	arguments string                    // validated JSON argument string
 	unknown   map[string]jsontext.Value // preserved same-origin Extra members
 	path      string                    // original IR part path
-	origOrder int                       // position inside original assistant message Parts
+	origOrder int                       // monotonic ordinal across a single or coalesced assistant turn
 }
 
 // trackedToolResultSlot holds one split tool_result turn item during pairing resolution.
@@ -71,15 +74,26 @@ type trackedToolResultSlot struct {
 	dropped  bool          // true when invalidated by a malformed call
 }
 
+// stageTurnMeta retains turn-level ID and Extra coordinates for one source
+// message participating in an assistant stageTurn.
+type stageTurnMeta struct {
+	path  string   // original IR message coordinate such as "messages[1]"
+	id    string   // original wire message ID
+	extra ir.Extra // original message Extra members
+}
+
 // stageTurn represents one turn in the intermediate legalization pipeline.
 type stageTurn struct {
-	role       ir.Role                    // conversation turn speaker role
-	path       string                     // original message path ("" for relocated System)
-	id         string                     // original wire message ID
-	extra      ir.Extra                   // original message Extra members
-	parts      []trackedReqPart           // non-tool-result parts on the turn
-	candidates []trackedToolCallCandidate // pre-validated assistant tool call candidates
-	toolSlot   *trackedToolResultSlot     // single tool result when role is RoleTool
+	role          ir.Role                    // conversation turn speaker role
+	path          string                     // original message path ("" for relocated System)
+	id            string                     // original wire message ID
+	extra         ir.Extra                   // original message Extra members
+	mergedMeta    []stageTurnMeta            // source message metadata across coalesced assistant turns
+	seenCallInMsg map[string]bool            // per-turn tool_call ID deduplication set
+	nextItemOrder int                        // monotonic item ordinal within an assistant turn
+	parts         []trackedReqPart           // non-tool-result parts on the turn
+	candidates    []trackedToolCallCandidate // pre-validated assistant tool call candidates
+	toolSlot      *trackedToolResultSlot     // single tool result when role is RoleTool
 }
 
 // legalizeMessages converts req.System and req.Messages into legal Chat
@@ -156,26 +170,65 @@ func legalizeMessages(req *ir.Request, dialect ir.Dialect, losses *[]ir.Loss) ([
 			continue
 		}
 
+		if msg.Role == ir.RoleAssistant {
+			// Coalesce adjacent assistant turns before tool pairing so split Responses
+			// reasoning, commentary messages, and tool calls stay on one Chat assistant turn.
+			var target *stageTurn
+			meta := stageTurnMeta{
+				path:  mPath,
+				id:    msg.ID,
+				extra: msg.Extra,
+			}
+			if len(stages) > 0 && stages[len(stages)-1].role == ir.RoleAssistant {
+				target = &stages[len(stages)-1]
+				target.mergedMeta = append(target.mergedMeta, meta)
+			} else {
+				stages = append(stages, stageTurn{
+					role:          ir.RoleAssistant,
+					path:          mPath,
+					id:            msg.ID,
+					extra:         msg.Extra,
+					mergedMeta:    []stageTurnMeta{meta},
+					seenCallInMsg: make(map[string]bool),
+				})
+				target = &stages[len(stages)-1]
+			}
+			for pIdx, p := range msg.Parts {
+				pPath := fmt.Sprintf("%s.parts[%d]", mPath, pIdx)
+				ord := target.nextItemOrder
+				target.nextItemOrder++
+				if p.Kind == ir.PartToolCall && p.Call != nil {
+					cand, ok, err := prepareAssistantToolCall(p, pPath, ord, maxNameBytes, target.seenCallInMsg, invalidCallIDs, losses)
+					if err != nil {
+						return nil, err
+					}
+					if ok {
+						target.candidates = append(target.candidates, cand)
+					}
+					continue
+				}
+				target.parts = append(target.parts, trackedReqPart{
+					part:      p,
+					path:      pPath,
+					origOrder: ord,
+				})
+			}
+			continue
+		}
+
 		st := stageTurn{
 			role:  msg.Role,
 			path:  mPath,
 			id:    msg.ID,
 			extra: msg.Extra,
 		}
-		seenCallInMsg := make(map[string]bool)
 		for pIdx, p := range msg.Parts {
 			pPath := fmt.Sprintf("%s.parts[%d]", mPath, pIdx)
-			if msg.Role == ir.RoleAssistant && p.Kind == ir.PartToolCall && p.Call != nil {
-				cand, ok, err := prepareAssistantToolCall(p, pPath, pIdx, maxNameBytes, seenCallInMsg, invalidCallIDs, losses)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					st.candidates = append(st.candidates, cand)
-				}
-				continue
-			}
-			st.parts = append(st.parts, trackedReqPart{part: p, path: pPath})
+			st.parts = append(st.parts, trackedReqPart{
+				part:      p,
+				path:      pPath,
+				origOrder: pIdx,
+			})
 		}
 		stages = append(stages, st)
 	}
@@ -744,13 +797,16 @@ func encodeAssistantStageTurn(
 	var refusals []trackedRefusal
 	hadDroppedParts := len(st.candidates) > len(keptCalls)
 
-	for idx, tp := range st.parts {
-		p := tp.part
-		origOrder := idx
-		// Compute original slice position from trailing [n] when available.
-		if parsedIdx, ok := trailingBracketIndex(tp.path); ok {
-			origOrder = parsedIdx
+	var firstSurvivingMsgPath string
+	noteSurviving := func(partPath string) {
+		if firstSurvivingMsgPath == "" {
+			firstSurvivingMsgPath = owningMessagePath(partPath)
 		}
+	}
+
+	for _, tp := range st.parts {
+		p := tp.part
+		origOrder := tp.origOrder
 
 		switch p.Kind {
 		case ir.PartReasoning:
@@ -778,6 +834,7 @@ func encodeAssistantStageTurn(
 				hadDroppedParts = true
 				continue
 			}
+			noteSurviving(tp.path)
 			reasoningSegments = append(reasoningSegments, joined)
 			orderCheck = append(orderCheck, partGroupOrder{origOrder: origOrder, groupRank: 0})
 
@@ -802,12 +859,14 @@ func encodeAssistantStageTurn(
 				singlePlainText = nil
 				plainTextCandidate = false
 			}
+			noteSurviving(tp.path)
 			contentItems = append(contentItems, jsontext.Value(rawItem))
 			orderCheck = append(orderCheck, partGroupOrder{origOrder: origOrder, groupRank: 1})
 
 		case ir.PartRefusal:
 			recordPartMetadataLosses(p, tp.path, true, losses)
 			pUnknown := restoreOrDropExtra(p.Extra, tp.path, losses)
+			noteSurviving(tp.path)
 			refusals = append(refusals, trackedRefusal{text: p.Text, unknown: pUnknown})
 			orderCheck = append(orderCheck, partGroupOrder{origOrder: origOrder, groupRank: 2})
 
@@ -827,6 +886,7 @@ func encodeAssistantStageTurn(
 			if p.Opaque != nil && p.Opaque.Origin == protocol.ProtocolOpenAIChatCompletions {
 				plainTextCandidate = false
 				singlePlainText = nil
+				noteSurviving(tp.path)
 				contentItems = append(contentItems, p.Opaque.Raw)
 				orderCheck = append(orderCheck, partGroupOrder{origOrder: origOrder, groupRank: 1})
 			} else {
@@ -873,6 +933,7 @@ func encodeAssistantStageTurn(
 		wireCalls = make([]wireToolCall, 0, len(keptCalls))
 	}
 	for _, cand := range keptCalls {
+		noteSurviving(cand.path)
 		orderCheck = append(orderCheck, partGroupOrder{origOrder: cand.origOrder, groupRank: 3})
 		rawArgs, err := marshalDeterministic(cand.arguments)
 		if err != nil {
@@ -898,15 +959,33 @@ func encodeAssistantStageTurn(
 		}
 	}
 
-	if st.id != "" && st.path != "" {
-		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: st.path + ".id"})
+	var unknown map[string]jsontext.Value
+	if len(st.mergedMeta) <= 1 {
+		if st.id != "" && st.path != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: st.path + ".id"})
+		}
+		unknown = restoreOrDropExtra(st.extra, st.path, losses)
+	} else {
+		// Coalesced assistant turns drop turn-level IDs and Extra maps across all
+		// merged source turns so VerifyEssence merges their surviving parts cleanly.
+		for _, meta := range st.mergedMeta {
+			if meta.id != "" && meta.path != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: meta.path + ".id"})
+			}
+			if !meta.extra.IsZero() && meta.path != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossExtraDropped, Path: meta.path})
+			}
+		}
 	}
-	unknown := restoreOrDropExtra(st.extra, st.path, losses)
 
-	if wasReordered := checkGroupOrdering(orderCheck); wasReordered && st.path != "" {
+	reorderPath := firstSurvivingMsgPath
+	if reorderPath == "" {
+		reorderPath = st.path
+	}
+	if wasReordered := checkGroupOrdering(orderCheck); wasReordered && reorderPath != "" {
 		*losses = append(*losses, ir.Loss{
 			Kind: ir.LossPartsReordered,
-			Path: st.path,
+			Path: reorderPath,
 		})
 	}
 
@@ -1174,21 +1253,19 @@ func isLoweredToolRef(ref ir.ToolRef) bool {
 	return ref.Namespace != ""
 }
 
-// trailingBracketIndex parses the trailing "[n]" integer from an IR path string.
-// Paths without a valid non-negative bracketed suffix return (0, false).
-func trailingBracketIndex(path string) (int, bool) {
-	open := strings.LastIndexByte(path, '[')
-	if open < 0 || !strings.HasSuffix(path, "]") {
-		return 0, false
+// owningMessagePath extracts the leading "messages[n]" segment from partPath so
+// coalesced assistant turns attribute reordering losses to their first surviving
+// source message. Paths without an indexed message prefix return "".
+func owningMessagePath(partPath string) string {
+	dot := strings.IndexByte(partPath, '.')
+	if dot <= 0 {
+		return ""
 	}
-	var val int
-	for _, ch := range path[open+1 : len(path)-1] {
-		if ch < '0' || ch > '9' {
-			return 0, false
-		}
-		val = val*10 + int(ch-'0')
+	prefix := partPath[:dot]
+	if !strings.HasPrefix(prefix, "messages[") || !strings.HasSuffix(prefix, "]") {
+		return ""
 	}
-	return val, true
+	return prefix
 }
 
 // checkGroupOrdering reports whether entries sorted by origOrder violate

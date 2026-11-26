@@ -15,8 +15,9 @@ import (
 // Chat Completions requires every tool_calls[].id on an assistant turn to be
 // answered by contiguous role="tool" messages before the next user, assistant,
 // or system turn, rejects orphan tool results without an active assistant call
-// group, and under deepseek-thinking rejects tool-call history turns that omit
-// string reasoning_content fields on the assistant message (b567a28f9).
+// group, and under deepseek-thinking rejects active-turn unmerged commentary or
+// tool-call history turns that omit string reasoning_content fields on the
+// assistant message (b567a28f9).
 
 // ValidateChatRequest checks body against strict OpenAI Chat Completions request
 // rules under opts and returns all detected violations in scan order.
@@ -26,7 +27,9 @@ import (
 // and contiguous role="tool" messages must satisfy all pending tool_calls IDs.
 //
 // Including "deepseek-thinking" in opts.DialectRules requires string
-// reasoning_content on every assistant message that contains tool_calls.
+// reasoning_content on every assistant message that contains tool_calls, forbids
+// reasoning_content on completed non-tool assistant turns, and rejects split
+// active-turn assistant commentary messages ahead of tool_calls.
 func ValidateChatRequest(body []byte, opts RequestValidationOptions) []RuleViolation {
 	var violations []RuleViolation
 	add := func(ruleID, path, msg string) {
@@ -62,6 +65,14 @@ func ValidateChatRequest(body []byte, opts RequestValidationOptions) []RuleViola
 	}
 
 	deepseekThinking := opts.HasDialect("deepseek-thinking")
+	lastUserIdx := -1
+	for i, mNode := range msgs {
+		if mNode.kind == nodeObject {
+			if role, _, _ := nodeStringField(mNode.objVal, "role"); role == "user" {
+				lastUserIdx = i
+			}
+		}
+	}
 	var pendingCalls []string
 	satisfiedCalls := make(map[string]bool)
 	pendingAssistantIdx := -1
@@ -116,6 +127,10 @@ func ValidateChatRequest(body []byte, opts RequestValidationOptions) []RuleViola
 			if len(callIDs) > 0 {
 				pendingCalls = callIDs
 				pendingAssistantIdx = i
+			} else if deepseekThinking && i > lastUserIdx && chatHasLaterActiveToolStep(msgs[i+1:]) {
+				if _, hasFC, okFC := nodeObjectField(mObj, "function_call"); !hasFC || !okFC {
+					add("CHAT-DEEPSEEK-THINKING", mPath, "deepseek-thinking requires active-turn assistant commentary preceding tool_calls to coalesce into the tool-calling assistant message with reasoning_content")
+				}
 			}
 		}
 	}
@@ -251,4 +266,32 @@ func validateChatAssistantMessage(msgIdx int, mObj map[string]jsonNode, maxNameL
 		add("CHAT-ASSISTANT-BODY", mPath, "assistant message must have non-empty content, refusal, tool_calls, or function_call")
 	}
 	return callIDs
+}
+
+// chatHasLaterActiveToolStep reports whether any subsequent message in tail
+// carries assistant tool_calls, legacy function_call, or role="tool" within the
+// current user turn. Scanning stops at the next role="user" turn boundary.
+func chatHasLaterActiveToolStep(tail []jsonNode) bool {
+	for _, mNode := range tail {
+		if mNode.kind != nodeObject {
+			continue
+		}
+		mObj := mNode.objVal
+		role, _, _ := nodeStringField(mObj, "role")
+		if role == "user" {
+			return false
+		}
+		if role == "tool" {
+			return true
+		}
+		if role == "assistant" {
+			if tcArr, hasTC, okTC := nodeArrayField(mObj, "tool_calls"); hasTC && okTC && len(tcArr) > 0 {
+				return true
+			}
+			if _, hasFC, okFC := nodeObjectField(mObj, "function_call"); hasFC && okFC {
+				return true
+			}
+		}
+	}
+	return false
 }

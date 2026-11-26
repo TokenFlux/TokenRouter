@@ -112,3 +112,25 @@ func TestSanitizeAndVerifyCorpusBoundaries(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `disallowed or non-lowercase header "cookie"`)
 }
+
+// TestDetectAndSanitizeGoogleAQKeyPrefix verifies that AQ.-prefixed Google API
+// keys are flagged by DetectSecretViolations and scrubbed by SanitizeJSONPayload
+// and SanitizeSSEPayload without disturbing trc1: continuity carriers.
+func TestDetectAndSanitizeGoogleAQKeyPrefix(t *testing.T) {
+	syntheticAQKey := "AQ.SyntheticGoogleKeyForUnitTesting0123456789"
+	rawJSON := []byte(`{"note":"key=` + syntheticAQKey + `","signature":"trc1:gemini:eyJkIjoiQ3BFQkNnSUlBeGdCIn0"}`)
+	findings := DetectSecretViolations(rawJSON)
+	require.NotEmpty(t, findings)
+
+	sanitizedJSON, err := SanitizeJSONPayload(rawJSON)
+	require.NoError(t, err)
+	require.NotContains(t, string(sanitizedJSON), syntheticAQKey)
+	require.Contains(t, string(sanitizedJSON), RedactedKeyPlaceholder)
+	require.Contains(t, string(sanitizedJSON), "trc1:gemini:eyJkIjoiQ3BFQkNnSUlBeGdCIn0")
+	require.Empty(t, DetectSecretViolations(sanitizedJSON))
+
+	sanitizedSSE, err := SanitizeSSEPayload([]byte("data: " + string(rawJSON) + "\n\n"))
+	require.NoError(t, err)
+	require.NotContains(t, string(sanitizedSSE), syntheticAQKey)
+	require.Empty(t, DetectSecretViolations(sanitizedSSE))
+}

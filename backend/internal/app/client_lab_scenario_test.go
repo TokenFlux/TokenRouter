@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -97,7 +99,7 @@ const (
 	// Subprocess execution budgets bound scripted and live CLI invocations so
 	// malformed streams fail promptly instead of hanging test suites.
 	clientLabScriptedTimeout = 45 * time.Second  // per-invocation timeout for scripted and record runs
-	clientLabLiveTimeout     = 180 * time.Second // per-invocation timeout for live provider canaries
+	clientLabLiveTimeout     = 240 * time.Second // per-invocation timeout for live provider canaries
 
 	// T6 failure rule codes classify gateway status, subprocess exit, client
 	// event-stream errors, file side effects, turn-2 replay, and usage counts.
@@ -384,6 +386,25 @@ type liveCanaryGroupSpec struct {
 	groupSlug   string               // Section 6.8 Step 4 group identifier
 	description string               // human-readable canary purpose summary
 	pairs       []liveCanaryPairSpec // ordered CLI-to-upstream canary pairs
+}
+
+// liveCanaryRetryTransport wraps an outbound http.RoundTripper used by
+// mockupstream's ModeProxyRecord during live canary runs so transient upstream
+// HTTP 429 rate-limit windows, HTTP 503 demand spikes, and immediate SSE
+// account-concurrency rejections back off cleanly before returning to
+// single-provider lab routers.
+type liveCanaryRetryTransport struct {
+	base        http.RoundTripper // underlying outbound HTTP transport
+	defaultWait time.Duration     // fallback 429 wait when upstream omits retry hints
+	maxWait     time.Duration     // upper bound on a single retry backoff wait
+	maxRetries  int               // maximum retry attempts on transient upstream limits
+}
+
+// liveCanaryPrefixReadCloser replays pre-inspected leading SSE bytes ahead of
+// the remaining upstream response body while delegating Close to the original stream.
+type liveCanaryPrefixReadCloser struct {
+	io.Reader // combined prefix buffer and live upstream stream
+	io.Closer // underlying HTTP response body closer
 }
 
 // TestClientLabConfigTemplatesAndGuards runs on every go test invocation without
@@ -673,19 +694,81 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 				// Turn 2 must always land on the client's native protocol path.
 				require.Equal(t, pair.profile.clientProtocol, pair.turn2Native.upstreamProtocol, pair.slug)
 
-				// Verify router and provider assembly with UseIRConversion enabled
-				// without dispatching any outbound HTTP request.
+				// Verify router, dynamic Turn 2 pricing, and provider switching with
+				// UseIRConversion enabled against a local loopback fake upstream.
+				turn2SSE := buildUpstreamTextSSE(pair.turn2Native.upstreamProtocol, pair.turn2Native.upstreamModel, "canary_guard", "guard_ok")
+				turn2Mock := mockupstream.NewWithConfig(mockupstream.Config{
+					Script: testkit.Script{
+						Name:    "canary_turn2_guard",
+						Default: testkit.Reply{Raw: turn2SSE},
+					},
+				})
+				turn2Srv := httptest.NewServer(turn2Mock)
 				turn1Lab := buildLiveCanaryProviderSpec(101, "http://127.0.0.1:19901", pair.turn1Provider, pair.turn1Endpoint.apiKey)
-				turn2Lab := buildLiveCanaryProviderSpec(202, "http://127.0.0.1:19902", pair.turn2Native, pair.turn2Endpoint.apiKey)
+				turn2Lab := buildLiveCanaryProviderSpec(202, turn2Srv.URL, pair.turn2Native, pair.turn2Endpoint.apiKey)
 				router := newProtocolLabRouter(t, labOptions{
 					Providers:       []labProvider{turn1Lab},
+					Pricing:         liveCanaryPricingMap(turn1Lab, turn2Lab),
 					UseIRConversion: true,
 				})
 				router.SetProviders(t, []labProvider{turn2Lab})
+				gwSrv := httptest.NewServer(router)
+				clientSpec := stage7ClientSpecForProtocol(pair.profile.clientProtocol)
+				reqBody := stage7SampleClientStreamRequest(pair.profile.clientProtocol, pair.profile.clientModel, "guard ping")
+				status, _, respBody := sendLabClientRequest(t, gwSrv, clientSpec, reqBody)
+				gwSrv.Close()
+				turn2Srv.Close()
+				require.Equal(t, http.StatusOK, status, "%s Turn 2 pricing guard failed: %s", pair.slug, string(respBody))
+				require.Len(t, router.UsageLogs(), 1, pair.slug)
 			}
 		}
 		require.Equal(t, wantGroupSlugs, gotGroupSlugs)
 		require.Equal(t, 7, totalPairs, "five Stage 7 canary groups must expand to all seven required client-to-upstream pairs")
+
+		// Verify liveCanaryRetryTransport honors RetryInfo/Retry-After on 429 and 503.
+		attempts := 0
+		rateSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			require.Equal(t, `{"ping":"ok"}`, string(raw))
+			attempts++
+			switch attempts {
+			case 1:
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"5ms"}]}}`)
+			case 2:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"code":503,"status":"UNAVAILABLE"}}`)
+			case 3:
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\"}\n\nevent: error\ndata: {\"error\":{\"message\":\"Concurrency limit exceeded for account, please retry later\"}}\n\n")
+			default:
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\"}\n\n")
+			}
+		}))
+		defer rateSrv.Close()
+		retryClient := &http.Client{
+			Transport: &liveCanaryRetryTransport{
+				base:        rateSrv.Client().Transport,
+				defaultWait: 5 * time.Millisecond,
+				maxWait:     20 * time.Millisecond,
+				maxRetries:  4,
+			},
+		}
+		retryReq, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, rateSrv.URL, strings.NewReader(`{"ping":"ok"}`))
+		require.NoError(t, reqErr)
+		retryResp, doErr := retryClient.Do(retryReq)
+		require.NoError(t, doErr)
+		retryBody, readErr := io.ReadAll(retryResp.Body)
+		require.NoError(t, readErr)
+		require.NoError(t, retryResp.Body.Close())
+		require.Equal(t, http.StatusOK, retryResp.StatusCode)
+		require.Contains(t, string(retryBody), "response.output_item.added")
+		require.Equal(t, 4, attempts)
 
 		// Partial credentials enable reasoning_tool on the configured target while
 		// withholding switch_provider when the native Turn 2 endpoint is absent.
@@ -2393,6 +2476,211 @@ func buildLiveCanaryProviderSpec(id int64, proxyURL string, provSpec labProvider
 	return spec
 }
 
+// liveCanaryPricingMap builds synthetic per-token ModelPricing entries for
+// every model and mapping target across specs so live canary model overrides
+// remain priced both at router startup and after dynamic SetProviders switches.
+// Blank model strings and duplicate entries are skipped without overwriting
+// earlier pricing records.
+func liveCanaryPricingMap(specs ...labProvider) map[string]*pricing.ModelPricing {
+	out := make(map[string]*pricing.ModelPricing)
+	add := func(model string) {
+		trimmed := strings.TrimSpace(model)
+		if trimmed == "" || out[trimmed] != nil {
+			return
+		}
+		out[trimmed] = &pricing.ModelPricing{
+			InputPricePerToken:         1e-6,
+			OutputPricePerToken:        2e-6,
+			CacheCreationPricePerToken: 1.25e-6,
+			CacheReadPricePerToken:     0.1e-6,
+			CacheCreation5mPrice:       1.25e-6,
+			CacheCreation1hPrice:       2e-6,
+			SupportsCacheBreakdown:     true,
+			SupportsServiceTier:        true,
+		}
+	}
+	for _, s := range specs {
+		add(s.Model)
+		for _, m := range s.Models {
+			add(m)
+		}
+		for src, dst := range s.ModelMapping {
+			add(src)
+			add(dst)
+		}
+	}
+	return out
+}
+
+// newLiveCanaryHTTPClient returns an *http.Client whose transport backs off on
+// transient live-upstream HTTP 429 rate-limit windows, HTTP 503 demand spikes,
+// and immediate SSE concurrency rejections before returning to mockupstream's
+// single-provider proxy. Callers pass defaultWait to govern 429 backoff when
+// upstream responses omit explicit retry-delay hints.
+func newLiveCanaryHTTPClient(defaultWait time.Duration) *http.Client {
+	return &http.Client{
+		Transport: &liveCanaryRetryTransport{
+			base:        http.DefaultTransport,
+			defaultWait: defaultWait,
+			maxWait:     65 * time.Second,
+			maxRetries:  3,
+		},
+	}
+}
+
+// RoundTrip buffers req.Body and retries transient HTTP 429, HTTP 503, and
+// pre-output SSE concurrency rejections up to rt.maxRetries times while
+// honoring Retry-After headers, Google rpc.RetryInfo durations, and caller
+// context cancellation. Non-retryable statuses and healthy streams return
+// immediately without adding extra latency.
+//
+// Inspecting the leading SSE bytes before returning HTTP 200 prevents aborted
+// account-concurrency error streams from committing downstream status headers
+// or skewing settled UsageLog parity on single-provider canary routers.
+func (rt *liveCanaryRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	var bodyBytes []byte
+	if req.Body != nil {
+		var err error
+		bodyBytes, err = io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	maxRetries := max(rt.maxRetries, 0)
+	for attempt := 0; ; attempt++ {
+		cloned := req.Clone(req.Context())
+		if bodyBytes != nil {
+			cloned.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			cloned.ContentLength = int64(len(bodyBytes))
+		}
+		resp, err := base.RoundTrip(cloned)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == http.StatusOK && attempt < maxRetries &&
+			strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+			peeked, retrySSE := inspectLeadingLiveCanarySSE(resp.Body)
+			if retrySSE {
+				_ = resp.Body.Close()
+				// Back off at the proxy boundary when an SSE stream aborts with a
+				// concurrency error before any output item arrives so downstream HTTP 200 stays uncommitted.
+				wait := min(3*time.Second*time.Duration(attempt+1), max(rt.defaultWait, 3*time.Second))
+				if rt.maxWait > 0 && wait > rt.maxWait {
+					wait = rt.maxWait
+				}
+				timer := time.NewTimer(wait)
+				select {
+				case <-req.Context().Done():
+					timer.Stop()
+					return nil, req.Context().Err()
+				case <-timer.C:
+				}
+				continue
+			}
+			if len(peeked) > 0 {
+				resp.Body = liveCanaryPrefixReadCloser{
+					Reader: io.MultiReader(bytes.NewReader(peeked), resp.Body),
+					Closer: resp.Body,
+				}
+			}
+			return resp, nil
+		}
+		if (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) || attempt >= maxRetries {
+			return resp, nil
+		}
+
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+
+		fallback := rt.defaultWait
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			fallback = min(3*time.Second*time.Duration(attempt+1), rt.defaultWait)
+		}
+		wait := parseLiveCanaryRetryDelay(resp.Header, errBody, fallback)
+		if rt.maxWait > 0 && wait > rt.maxWait {
+			wait = rt.maxWait
+		}
+		// Wait out transient upstream RPM/TPM windows at the test-proxy boundary so
+		// single-provider lab routers do not mark the sole canary credential unschedulable.
+		timer := time.NewTimer(wait)
+		select {
+		case <-req.Context().Done():
+			timer.Stop()
+			return nil, req.Context().Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// parseLiveCanaryRetryDelay extracts a positive backoff wait from HTTP
+// Retry-After seconds or Google rpc.RetryInfo.retryDelay JSON fields, adding a
+// small safety margin when explicit hints are present. Missing or unparseable
+// hints return fallback, or 15 seconds when fallback is non-positive.
+func parseLiveCanaryRetryDelay(header http.Header, errBody []byte, fallback time.Duration) time.Duration {
+	if rawAfter := strings.TrimSpace(header.Get("Retry-After")); rawAfter != "" {
+		if secs, err := strconv.Atoi(rawAfter); err == nil && secs > 0 {
+			return time.Duration(secs)*time.Second + time.Second
+		}
+	}
+	for _, detail := range gjson.GetBytes(errBody, "error.details").Array() {
+		if strings.Contains(detail.Get("@type").String(), "RetryInfo") {
+			if rawDelay := strings.TrimSpace(detail.Get("retryDelay").String()); rawDelay != "" {
+				if parsed, err := time.ParseDuration(rawDelay); err == nil && parsed > 0 {
+					return parsed + min(parsed/4, 2*time.Second)
+				}
+			}
+		}
+	}
+	if fallback <= 0 {
+		return 15 * time.Second
+	}
+	return fallback
+}
+
+// inspectLeadingLiveCanarySSE reads up to 8 KiB from body until the first real
+// output event marker arrives or EOF is reached, reporting retrySSE=true when
+// the stream aborted immediately with an upstream concurrency or rate-limit
+// error. Healthy streams return all inspected prefix bytes with retrySSE=false
+// so callers replay them ahead of the remaining live body.
+func inspectLeadingLiveCanarySSE(body io.Reader) ([]byte, bool) {
+	var buf bytes.Buffer
+	var scratch [1024]byte
+	// Bound prefix inspection to 8 KiB so large preamble frames never buffer unboundedly.
+	for buf.Len() < 8192 {
+		n, err := body.Read(scratch[:])
+		if n > 0 {
+			_, _ = buf.Write(scratch[:n])
+			cur := buf.Bytes()
+			if bytes.Contains(cur, []byte("output_item.added")) ||
+				bytes.Contains(cur, []byte("content_block_start")) ||
+				bytes.Contains(cur, []byte("chat.completion.chunk")) ||
+				bytes.Contains(cur, []byte(`"candidates"`)) ||
+				bytes.Contains(cur, []byte("response.completed")) ||
+				bytes.Contains(cur, []byte("[DONE]")) {
+				return bytes.Clone(cur), false
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	collected := bytes.Clone(buf.Bytes())
+	lower := bytes.ToLower(collected)
+	if (bytes.Contains(lower, []byte("concurrency limit exceeded")) ||
+		bytes.Contains(lower, []byte("rate_limit_exceeded")) ||
+		bytes.Contains(lower, []byte("too many requests"))) &&
+		(bytes.Contains(lower, []byte(`"error"`)) || bytes.Contains(lower, []byte("response.failed"))) {
+		return collected, true
+	}
+	return collected, false
+}
+
 // runStage7LiveCanaries executes Section 6.8 Step 4's five live canary groups
 // via mockupstream's ModeProxyRecord with UseIRConversion enabled inside the
 // disposable container. Each configured pair runs lab_reasoning_tool and, when
@@ -2447,8 +2735,9 @@ func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair 
 	doneToken := "LIVE_RSN_DONE_" + token
 
 	proxyH := mockupstream.NewWithConfig(mockupstream.Config{
-		Mode:      mockupstream.ModeProxyRecord,
-		TargetURL: pair.turn1Endpoint.baseURL,
+		Mode:       mockupstream.ModeProxyRecord,
+		TargetURL:  pair.turn1Endpoint.baseURL,
+		HTTPClient: newLiveCanaryHTTPClient(22 * time.Second),
 		Capture: mockupstream.CaptureOptions{
 			Dir:            incomingDir,
 			FilePrefix:     "live_" + pair.slug + "_" + clientLabScenarioReasoningTool,
@@ -2467,32 +2756,37 @@ func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair 
 	upSrv := httptest.NewServer(proxyH)
 	defer upSrv.Close()
 
+	turn1Lab := buildLiveCanaryProviderSpec(101, upSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey)
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers: []labProvider{
-			buildLiveCanaryProviderSpec(101, upSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey),
-		},
-		StallTimeout:    120 * time.Second,
-		HeaderTimeout:   120 * time.Second,
+		Providers:       []labProvider{turn1Lab},
+		Pricing:         liveCanaryPricingMap(turn1Lab),
+		StallTimeout:    150 * time.Second,
+		HeaderTimeout:   150 * time.Second,
 		UseIRConversion: true,
 	})
 	gwRec := &clientLabGatewayRecorder{next: lab}
 	gwSrv := httptest.NewServer(gwRec)
 	defer gwSrv.Close()
 
-	prompt := fmt.Sprintf(
-		"Think carefully, use your shell tool to write the exact string %s into result.txt in the current working directory, and then reply including the exact string %s.",
-		token,
-		doneToken,
+	prompt := "Think carefully, use your shell tool to run `tr -d '\\r\\n' < seed.txt > result.txt && cat result.txt` in the current working directory, and then reply including LIVE_RSN_DONE_ followed immediately by the exact contents of result.txt."
+	inv := disableLiveCodexHostedWebSearch(
+		prepareClientLabInvocation(t, labRoot, pair.profile, gwSrv.URL, prompt, true),
+		pair.profile,
 	)
-	inv := prepareClientLabInvocation(t, labRoot, pair.profile, gwSrv.URL, prompt, true)
+	require.NoError(t, os.WriteFile(filepath.Join(inv.workDir, "seed.txt"), []byte(token+"\n"), 0o600))
 	res := runClientLabSubprocess(t.Context(), inv, clientLabLiveTimeout)
+	// Drain active gateway and proxy handlers after CLI exit so detached upstream
+	// streams finish closing and commit RecordedRequest and UsageLog entries before inspection.
+	gwSrv.Close()
+	upSrv.Close()
 
 	gw5xx, gen200, _ := gwRec.summary()
-	require.Zero(t, gw5xx, "gateway returned 5xx during live reasoning_tool canary on %s", pair.slug)
-	require.NoError(t, res.runErr, "stderr: %s", res.stderr)
-	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
-	require.True(t, res.completed, "stdout: %s", res.stdout)
-	require.Empty(t, res.errorMessages, "client reported errors on %s: %v", pair.slug, res.errorMessages)
+	proxyDiag := summarizeLiveProxyExchanges(proxyH.Requests())
+	require.Zero(t, gw5xx, "gateway returned 5xx during live reasoning_tool canary on %s (%s)", pair.slug, proxyDiag)
+	require.NoError(t, res.runErr, "errs=%v upstream=%s stderr=%s", res.errorMessages, proxyDiag, truncateForDiag(res.stderr, 300))
+	require.Zero(t, res.exitCode, "errs=%v upstream=%s stderr=%s", res.errorMessages, proxyDiag, truncateForDiag(res.stderr, 300))
+	require.True(t, res.completed, "errs=%v upstream=%s", res.errorMessages, proxyDiag)
+	require.Empty(t, res.errorMessages, "client reported errors on %s: %v (%s)", pair.slug, res.errorMessages, proxyDiag)
 	require.GreaterOrEqual(t, res.toolExecutions, 1)
 	require.Contains(t, res.finalText, doneToken)
 
@@ -2504,7 +2798,7 @@ func runLiveReasoningToolCanary(t *testing.T, labRoot, incomingDir string, pair 
 		require.False(t, hasUnstrippedCarrierInTokenPaths(pair.turn1Provider.upstreamProtocol, rec.Body),
 			"unstripped trc1: carrier leaked upstream on %s", pair.slug)
 	}
-	require.True(t, hasTurn2ToolResultRequest(proxyH.Requests()), "Turn 2 tool result request not observed on %s", pair.slug)
+	require.True(t, hasTurn2ToolResultRequest(proxyH.Requests()), "Turn 2 tool result request not observed on %s (%s)", pair.slug, proxyDiag)
 	require.GreaterOrEqual(t, gen200, 2)
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
@@ -2520,8 +2814,9 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 	doneToken := "LIVE_SW_DONE_" + token
 
 	firstProxy := mockupstream.NewWithConfig(mockupstream.Config{
-		Mode:      mockupstream.ModeProxyRecord,
-		TargetURL: pair.turn1Endpoint.baseURL,
+		Mode:       mockupstream.ModeProxyRecord,
+		TargetURL:  pair.turn1Endpoint.baseURL,
+		HTTPClient: newLiveCanaryHTTPClient(22 * time.Second),
 		Capture: mockupstream.CaptureOptions{
 			Dir:            incomingDir,
 			FilePrefix:     "live_" + pair.slug + "_switch_turn1",
@@ -2538,8 +2833,9 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 		},
 	})
 	secondProxy := mockupstream.NewWithConfig(mockupstream.Config{
-		Mode:      mockupstream.ModeProxyRecord,
-		TargetURL: pair.turn2Endpoint.baseURL,
+		Mode:       mockupstream.ModeProxyRecord,
+		TargetURL:  pair.turn2Endpoint.baseURL,
+		HTTPClient: newLiveCanaryHTTPClient(22 * time.Second),
 		Capture: mockupstream.CaptureOptions{
 			Dir:            incomingDir,
 			FilePrefix:     "live_" + pair.slug + "_switch_turn2_native",
@@ -2560,12 +2856,13 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 	secondSrv := httptest.NewServer(secondProxy)
 	defer secondSrv.Close()
 
+	turn1Lab := buildLiveCanaryProviderSpec(101, firstSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey)
+	turn2Lab := buildLiveCanaryProviderSpec(202, secondSrv.URL, pair.turn2Native, pair.turn2Endpoint.apiKey)
 	lab := newProtocolLabRouter(t, labOptions{
-		Providers: []labProvider{
-			buildLiveCanaryProviderSpec(101, firstSrv.URL, pair.turn1Provider, pair.turn1Endpoint.apiKey),
-		},
-		StallTimeout:    120 * time.Second,
-		HeaderTimeout:   120 * time.Second,
+		Providers:       []labProvider{turn1Lab},
+		Pricing:         liveCanaryPricingMap(turn1Lab, turn2Lab),
+		StallTimeout:    150 * time.Second,
+		HeaderTimeout:   150 * time.Second,
 		UseIRConversion: true,
 	})
 
@@ -2580,9 +2877,7 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 					// Switch the group's active provider to the native target once
 					// before forwarding Turn 2 so PrepareNativeReplay strips Turn 1's carrier.
 					switched.Do(func() {
-						lab.SetProviders(t, []labProvider{
-							buildLiveCanaryProviderSpec(202, secondSrv.URL, pair.turn2Native, pair.turn2Endpoint.apiKey),
-						})
+						lab.SetProviders(t, []labProvider{turn2Lab})
 					})
 				}
 			}
@@ -2594,22 +2889,29 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 	gwSrv := httptest.NewServer(gwRec)
 	defer gwSrv.Close()
 
-	prompt := fmt.Sprintf(
-		"Think carefully, use your shell tool to write the exact string %s into result.txt in the current working directory, and then reply including the exact string %s.",
-		token,
-		doneToken,
+	prompt := "Think carefully, use your shell tool to run `tr -d '\\r\\n' < seed.txt > result.txt && cat result.txt` in the current working directory, and then reply including LIVE_SW_DONE_ followed immediately by the exact contents of result.txt."
+	inv := disableLiveCodexHostedWebSearch(
+		prepareClientLabInvocation(t, labRoot, pair.profile, gwSrv.URL, prompt, true),
+		pair.profile,
 	)
-	inv := prepareClientLabInvocation(t, labRoot, pair.profile, gwSrv.URL, prompt, true)
+	require.NoError(t, os.WriteFile(filepath.Join(inv.workDir, "seed.txt"), []byte(token+"\n"), 0o600))
 	res := runClientLabSubprocess(t.Context(), inv, clientLabLiveTimeout)
+	// Drain active gateway and proxy handlers after CLI exit so detached upstream
+	// streams finish closing and commit RecordedRequest and UsageLog entries before inspection.
+	gwSrv.Close()
+	firstSrv.Close()
+	secondSrv.Close()
 
 	gw5xx, gen200, _ := gwRec.summary()
-	require.Zero(t, gw5xx, "gateway returned 5xx during live switch_provider canary on %s", pair.slug)
-	require.NoError(t, res.runErr, "stderr: %s", res.stderr)
-	require.Zero(t, res.exitCode, "stderr: %s stdout: %s", res.stderr, res.stdout)
-	require.True(t, res.completed, "stdout: %s", res.stdout)
-	require.Empty(t, res.errorMessages, "client reported errors on %s: %v", pair.slug, res.errorMessages)
+	turn1Diag := summarizeLiveProxyExchanges(firstProxy.Requests())
+	turn2Diag := summarizeLiveProxyExchanges(secondProxy.Requests())
+	require.Zero(t, gw5xx, "gateway returned 5xx during live switch_provider canary on %s (t1=%s t2=%s)", pair.slug, turn1Diag, turn2Diag)
+	require.NoError(t, res.runErr, "errs=%v t1=%s t2=%s stderr=%s", res.errorMessages, turn1Diag, turn2Diag, truncateForDiag(res.stderr, 300))
+	require.Zero(t, res.exitCode, "errs=%v t1=%s t2=%s stderr=%s", res.errorMessages, turn1Diag, turn2Diag, truncateForDiag(res.stderr, 300))
+	require.True(t, res.completed, "errs=%v t1=%s t2=%s", res.errorMessages, turn1Diag, turn2Diag)
+	require.Empty(t, res.errorMessages, "client reported errors on %s: %v (t1=%s t2=%s)", pair.slug, res.errorMessages, turn1Diag, turn2Diag)
 	require.NotEmpty(t, firstProxy.Requests(), "Turn 1 provider was not contacted on %s", pair.slug)
-	require.True(t, hasTurn2ToolResultRequest(secondProxy.Requests()), "Turn 2 did not land on native provider for %s", pair.slug)
+	require.True(t, hasTurn2ToolResultRequest(secondProxy.Requests()), "Turn 2 did not land on native provider for %s (t1=%s t2=%s)", pair.slug, turn1Diag, turn2Diag)
 	for _, rec := range secondProxy.Requests() {
 		require.False(t, hasUnstrippedCarrierInTokenPaths(pair.turn2Native.upstreamProtocol, rec.Body),
 			"unstripped trc1: carrier leaked on native Turn 2 (%s)", pair.slug)
@@ -2623,6 +2925,22 @@ func runLiveSwitchProviderCanary(t *testing.T, labRoot, incomingDir string, pair
 	require.Contains(t, res.finalText, doneToken)
 	require.GreaterOrEqual(t, gen200, 2)
 	require.Equal(t, gen200, len(lab.UsageLogs()))
+}
+
+// disableLiveCodexHostedWebSearch inserts `-c web_search="disabled"` into a
+// live Codex CLI invocation while preserving custom, function, and tool_search
+// client tools. Disabling server-side web_search keeps scripted corpus routes
+// untouched while avoiding Google AI Studio zero-quota Search Grounding 429s.
+func disableLiveCodexHostedWebSearch(inv clientLabInvocation, prof clientLabProfile) clientLabInvocation {
+	if prof.driver != clientDriverCodex || len(inv.args) == 0 {
+		return inv
+	}
+	// Insert right after the leading "exec" subcommand so trailing positional prompt stays last.
+	updated := make([]string, 0, len(inv.args)+2)
+	updated = append(updated, inv.args[0], "-c", `web_search="disabled"`)
+	updated = append(updated, inv.args[1:]...)
+	inv.args = updated
+	return inv
 }
 
 // generateClientLabMarker returns a deterministic marker string in record mode
@@ -2923,6 +3241,8 @@ func prepareClientLabInvocation(
 			args: []string{
 				"exec",
 				"--json",
+				"--disable", "plugins",
+				"--disable", "remote_plugin",
 				"--skip-git-repo-check",
 				"--ephemeral",
 				"--dangerously-bypass-approvals-and-sandbox",
@@ -3423,6 +3743,33 @@ func truncateForDiag(s string, maxBytes int) string {
 		return trimmed
 	}
 	return trimmed[:maxBytes] + "..."
+}
+
+// summarizeLiveProxyExchanges formats recorded live proxy exchanges as compact
+// path-and-status tokens without including upstream base URLs, headers, or
+// credentials. Non-2xx error bodies pass through testkit.SanitizeSSEPayload
+// before truncation so failure diagnostics never leak provider secrets.
+func summarizeLiveProxyExchanges(reqs []mockupstream.RecordedRequest) string {
+	if len(reqs) == 0 {
+		return "[]"
+	}
+	parts := make([]string, 0, len(reqs))
+	for i, rec := range reqs {
+		token := fmt.Sprintf("#%d:%s->%d(asst=%d,tr=%d)", i+1, rec.Path, rec.ResponseStatus, rec.Summary.AssistantMessages, rec.Summary.ToolResults)
+		if rec.Summary.ToolResults == 0 && rec.Protocol != "" && len(rec.Body) > 0 {
+			if _, inspErr := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: rec.Protocol}, rec.Body); inspErr != nil {
+				token += fmt.Sprintf("[inspectErr=%s]", truncateForDiag(inspErr.Error(), 80))
+			}
+		}
+		if rec.ResponseStatus >= http.StatusBadRequest && len(rec.ResponseBody) > 0 {
+			scrubbed, err := testkit.SanitizeSSEPayload(rec.ResponseBody)
+			if err == nil {
+				token += "(" + truncateForDiag(strings.ReplaceAll(string(scrubbed), "\n", " "), 160) + ")"
+			}
+		}
+		parts = append(parts, token)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 // describeLegacyClientLabFailureReason maps each verified failing (route,
@@ -4297,7 +4644,8 @@ func clientRequestCarriesToolResult(clientProto protocol.ProtocolID, rawBody []b
 		found := false
 		gjson.GetBytes(rawBody, "input").ForEach(func(_, item gjson.Result) bool {
 			switch item.Get("type").String() {
-			case "function_call_output", "custom_tool_call_output", "tool_search_output":
+			case "function_call_output", "custom_tool_call_output", "tool_search_output", "tool_search_call_output",
+				"local_shell_call_output", "shell_call_output", "computer_call_output", "mcp_tool_call_output":
 				found = true
 				return false
 			}

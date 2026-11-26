@@ -71,4 +71,21 @@ func TestValidateChatRequest(t *testing.T) {
 	v = ValidateChatRequest(nonToolReasoning, RequestValidationOptions{DialectRules: []string{"deepseek-thinking"}})
 	require.Len(t, v, 1)
 	require.Equal(t, "CHAT-DEEPSEEK-THINKING", v[0].RuleID)
+
+	// deepseek-thinking dialect rejects split active-turn assistant commentary ahead of tool_calls.
+	splitActiveAssistant := []byte(`{
+		"model": "deepseek-reasoner",
+		"messages": [
+			{"role": "user", "content": "Write result.txt"},
+			{"role": "assistant", "content": "I will run the shell command now."},
+			{"role": "assistant", "content": null, "reasoning_content": "", "tool_calls": [
+				{"id": "call_1", "type": "function", "function": {"name": "exec_command", "arguments": "{\"cmd\":\"echo ok\"}"}}
+			]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+		]
+	}`)
+	require.Empty(t, ValidateChatRequest(splitActiveAssistant, RequestValidationOptions{}))
+	v = ValidateChatRequest(splitActiveAssistant, RequestValidationOptions{DialectRules: []string{"deepseek-thinking"}})
+	require.Len(t, v, 1)
+	require.Equal(t, "CHAT-DEEPSEEK-THINKING", v[0].RuleID)
 }
