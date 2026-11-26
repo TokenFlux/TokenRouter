@@ -347,7 +347,7 @@ internal/protocol/codec/messages internal/protocol/codec/qoderchat internal/prot
 internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: `internal/protocol/anthropic internal/protocol/bridge internal/protocol/gemini
 internal/protocol/openai internal/protocol/testkit`},
 		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
-		"internal/protocol/gemini":               {Production: "internal/protocol/gemini", Tests: ""},
+		"internal/protocol/gemini":               {Production: "internal/protocol internal/protocol/gemini", Tests: ""},
 		"internal/protocol/google":               {Production: "internal/protocol/google", Tests: ""},
 		"internal/protocol/grok":                 {Production: "internal/protocol/grok", Tests: ""},
 		"internal/protocol/ir":                   {Production: "internal/protocol internal/protocol/ir", Tests: "internal/protocol/testkit"},
