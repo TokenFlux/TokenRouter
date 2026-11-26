@@ -6,23 +6,19 @@ import (
 	jsonv2 "encoding/json/v2"
 	"io"
 	"slices"
-
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // signature_json.go strips rejected historical thinking signatures and blocks
 // from Anthropic Messages request payloads without rounding large integers.
-// Cross-model Claude attempts and Grok OAuth conversions can reject replayed
-// signatures with HTTP 400 before output starts. Standard Claude endpoints
-// reject unsigned historical thinking blocks outright and require active tool
-// loops to omit top-level thinking when their final assistant turn no longer
-// begins with reasoning, whereas passback compatible endpoints accept unsigned
-// thinking text.
+// Cross-model Claude failover attempts can reject replayed reasoning signatures
+// with HTTP 400 before output starts. Standard Claude endpoints reject unsigned
+// historical thinking blocks outright and require active tool loops to omit
+// top-level thinking when their final assistant turn no longer begins with
+// reasoning, whereas passback-compatible endpoints accept unsigned thinking text.
 //
-// StripThinkingSignaturesJSON preserves legacy map-based Grok decryption
-// recovery with json.Number, while StripMessagesSignatureBlocksForRetryBytes
-// streams ordered jsontext members with invalid UTF-8 tolerated so untouched
-// Extra fields, key ordering, and 64-bit integer literals survive verbatim.
+// StripMessagesSignatureBlocksForRetryBytes streams ordered jsontext members
+// with invalid UTF-8 tolerated so untouched Extra fields, key ordering, and
+// 64-bit integer literals survive verbatim across standard and passback retries.
 
 const (
 	// signatureRetryAssistantPlaceholder fills an assistant content array emptied
@@ -38,74 +34,6 @@ const (
 type rawSignatureMember struct {
 	name  string         // decoded JSON member key
 	value jsontext.Value // verbatim raw JSON value slice
-}
-
-// StripThinkingSignaturesJSON removes signatures from historical thinking
-// blocks for the Grok decryption retry path. The boolean reports a successfully
-// serialized repair; false returns the supplied body unchanged.
-//
-// The decoder retains JSON numbers as json.Number so unrelated large integer
-// fields survive reserialization. String content, nonobject blocks, and
-// signatures on other block types remain untouched. Empty, malformed, or
-// incompatible request shapes produce no repair, allowing callers to decide
-// whether another retry strategy applies.
-// Decoding starts only when the quoted literal "signature" occurs in body;
-// property names expressed solely through JSON escapes bypass this repair.
-func StripThinkingSignaturesJSON(body []byte) ([]byte, bool) {
-	// Quoted values can also pass this preliminary byte scan. The decoded object
-	// and block-type checks decide whether an actual thinking signature field is
-	// removed, keeping candidate detection separate from field selection.
-	if len(body) == 0 || !bytes.Contains(body, []byte(`"signature"`)) {
-		return body, false
-	}
-	var req map[string]any
-	// Number-preserving decoding protects unrelated request metadata from the
-	// precision loss that a float64 object decoder would introduce during this repair.
-	if err := wirejson.DecodeUseNumber(body, &req); err != nil {
-		// An undecodable request cannot be selectively repaired. Return its
-		// supplied bytes so the caller retains the complete input for further error handling.
-		return body, false
-	}
-	messages, ok := req["messages"].([]any)
-	if !ok || len(messages) == 0 {
-		return body, false
-	}
-	changed := false
-	for _, rawMsg := range messages {
-		msg, ok := rawMsg.(map[string]any)
-		if !ok {
-			continue
-		}
-		content, ok := msg["content"].([]any)
-		if !ok {
-			continue
-		}
-		for _, rawBlock := range content {
-			block, ok := rawBlock.(map[string]any)
-			if !ok {
-				continue
-			}
-			if typ, _ := block["type"].(string); typ != "thinking" {
-				continue
-			}
-			if _, has := block["signature"]; has {
-				// The retry drops encrypted replay data from thinking blocks while
-				// keeping their readable thinking text available to the converted request.
-				delete(block, "signature")
-				changed = true
-			}
-		}
-	}
-	if !changed {
-		return body, false
-	}
-	out, err := wirejson.Marshal(req)
-	if err != nil {
-		// Serialization failure leaves the caller with its complete supplied
-		// body and a false repair flag, preventing a retry with partially encoded content.
-		return body, false
-	}
-	return out, true
 }
 
 // StripMessagesSignatureBlocksForRetryBytes removes rejected historical

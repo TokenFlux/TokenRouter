@@ -18,7 +18,7 @@
 //   - tool_continuation.go: context checks for continuing tool calls.
 //
 // File groups:
-//   - types.go, responses_stream_event_wire.go, compatibility_fields.go: protocol fields and JSON codecs.
+//   - types.go, compatibility_fields.go: protocol fields and JSON codecs.
 //   - compat_continuation.go, compaction_trigger.go, encrypted_replay.go, input_helpers.go, previous_response_id.go: input items, continuation trimming, compaction, and history replay.
 //   - tool_continuation.go, tool_schema.go, responses_namespace.go: tool continuation, parameter schema cleanup, and Responses namespace flattening/restoration.
 //   - response_forward_wire.go, response_lifecycle.go, response_reconstruction.go, response_terminal.go: response reading, lifecycle events, output reconstruction, and terminal events.
