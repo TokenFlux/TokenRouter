@@ -937,7 +937,6 @@ type labOptions struct {
 // labCellResult records the evaluated outcome and violated rule identifiers of
 // one T5 gateway route or T6 client laboratory cell.
 type labCellResult struct {
-	Route    string                  // stable route slug such as "messages_via_openai"
 	Client   protocolcore.ProtocolID // client-facing wire protocol
 	Upstream protocolcore.ProtocolID // upstream-facing wire protocol
 	Scenario string                  // evaluated canonical or synthetic scenario slug

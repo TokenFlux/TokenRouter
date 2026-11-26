@@ -605,14 +605,12 @@ func runStage5ResponsesScenarioCell(
 	}
 
 	baseStream := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenario,
 		Law:      lawT5Stream,
 	}
 	baseUsage := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenario,
@@ -854,7 +852,6 @@ func stage5ClientStreamRestoredScenario(scenario string, respBody []byte) bool {
 func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5BufferedTools,
@@ -951,7 +948,6 @@ func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) labCellResult
 func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5ScopedCustom,
@@ -1046,7 +1042,6 @@ func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) labCellResult 
 func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5OmittedArgsDone,
@@ -1134,7 +1129,6 @@ func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) labCellResu
 func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5HostedStreamEvents,
@@ -1295,7 +1289,6 @@ func buildStage5HostedAndClientToolSSE(model string) string {
 func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   protocol.ProtocolOpenAIResponses,
 		Upstream: protocol.ProtocolOpenAIResponses,
 		Scenario: scenarioStage5ToolCollision400,

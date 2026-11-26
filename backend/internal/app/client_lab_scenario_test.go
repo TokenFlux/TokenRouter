@@ -120,8 +120,8 @@ const (
 )
 
 var (
-	// clientLabScenarios lists the Stage 0 T6 scenarios executed across every
-	// client profile and target upstream route.
+	// clientLabScenarios lists the core single-turn text and two-turn shell
+	// tool T6 scenarios executed across every client profile and upstream route.
 	clientLabScenarios = []string{
 		clientLabScenarioText,
 		clientLabScenarioTool,
@@ -280,7 +280,7 @@ type clientLabProfile struct {
 
 // clientLabRoute pairs one clientLabProfile with one upstream labProviderKindSpec.
 type clientLabRoute struct {
-	slug     string              // stable baseline route name "<profile>_via_<provider>"
+	slug     string              // stable route cell name "<profile>_via_<provider>"
 	profile  clientLabProfile    // CLI client configuration
 	provider labProviderKindSpec // target upstream provider specification
 	isNative bool                // whether client and upstream protocols match natively
@@ -1752,7 +1752,6 @@ func executeClientLabScriptedCell(
 ) (labCellResult, string) {
 	t.Helper()
 	entry := labCellResult{
-		Route:    route.slug,
 		Client:   route.profile.clientProtocol,
 		Upstream: route.provider.upstreamProtocol,
 		Scenario: scenario,

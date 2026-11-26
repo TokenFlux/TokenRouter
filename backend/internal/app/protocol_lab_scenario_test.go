@@ -1777,8 +1777,9 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 }
 
 // grokLabProviderSpecs returns the OAuth and API Key Grok Responses provider
-// specifications shared across Stage 2 Step 3d T5 and T6 IR verification suites.
-// Keeping these archetypes local preserves protocolLabProviders' 16-route Stage 0 baseline.
+// specifications shared across Grok T5 and T6 verification suites. Keeping
+// these archetypes dedicated leaves the five-provider protocolLabProviders
+// table and its 16-route activeLabRouteCombos matrix unchanged.
 func grokLabProviderSpecs() []labProviderKindSpec {
 	return []labProviderKindSpec{
 		{
@@ -2883,14 +2884,12 @@ func findLabProviderKind(kind string) labProviderKindSpec {
 func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo, scenario string) (labCellResult, labCellResult) {
 	t.Helper()
 	baseStream := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenario,
 		Law:      lawT5Stream,
 	}
 	baseUsage := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenario,
@@ -3027,7 +3026,6 @@ func runLabScenarioCell(t *testing.T, corpus *testkit.Corpus, combo labRouteComb
 func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenarioPreByteFailover,
@@ -3139,7 +3137,6 @@ func runLabPreByteFailoverCell(t *testing.T, corpus *testkit.Corpus, combo labRo
 func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenarioDisconnectAfterData,
@@ -3244,7 +3241,6 @@ func runLabMidstreamDisconnectCell(t *testing.T, corpus *testkit.Corpus, combo l
 func runLabErrorFormatCell(t *testing.T, corpus *testkit.Corpus, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: scenarioUpstreamHTTPError,
@@ -3328,7 +3324,6 @@ func runLabSwitchRouteReplayCell(t *testing.T, corpus *testkit.Corpus, combo lab
 		law = lawT5SwitchToNative
 	}
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: combo.provider.upstreamProtocol,
 		Scenario: "reasoning_tool_replay",
@@ -4183,8 +4178,8 @@ func hasLeakedForeignReplayToken(prov labProviderKindSpec, body []byte) bool {
 }
 
 // appendUniqueLabRule appends rule to list while preserving insertion order for
-// deterministic baseline rules slices. Empty rule strings and rules already
-// present in list return list unchanged.
+// deterministic labCellResult.Rules slices. Empty rule strings and rules
+// already present in list return list unchanged.
 func appendUniqueLabRule(list []string, rule string) []string {
 	if rule == "" || slices.Contains(list, rule) {
 		return list
@@ -4591,8 +4586,9 @@ func openCodeGeminiLabSpec() labProviderKindSpec {
 }
 
 // vertexGeminiLabSpec returns the Google Vertex service_account Gemini
-// GenerateContent provider archetype shared across Stage 3 T5 and T6 IR suites.
-// Keeping this specification local preserves protocolLabProviders' 16-route baseline.
+// GenerateContent provider archetype shared across Gemini T5 and T6 suites.
+// Keeping this specification dedicated leaves the five-provider
+// protocolLabProviders table and its 16-route activeLabRouteCombos matrix unchanged.
 func vertexGeminiLabSpec() labProviderKindSpec {
 	return labProviderKindSpec{
 		kind:             "gemini_vertex",
@@ -6077,7 +6073,8 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 // antigravityLabProviderSpecs returns the Claude and Gemini Antigravity OAuth
 // provider archetypes exercised by TestProtocolLabIRAntigravityUpstreamMatrix.
 // Keeping these OAuth archetypes dedicated separates Antigravity v1internal
-// routing from the standard 16-provider protocolLabProviders table.
+// routing from the five-provider protocolLabProviders table and its 16-route
+// activeLabRouteCombos matrix.
 func antigravityLabProviderSpecs() []labProviderKindSpec {
 	return []labProviderKindSpec{
 		{

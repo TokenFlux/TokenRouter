@@ -754,14 +754,12 @@ func runStage6QoderCanonicalCell(
 ) (labCellResult, labCellResult) {
 	t.Helper()
 	baseStream := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenario,
 		Law:      lawT5Stream,
 	}
 	baseUsage := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenario,
@@ -880,7 +878,6 @@ func runStage6QoderCanonicalCell(
 func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioStage6BufferedCache,
@@ -934,7 +931,6 @@ func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) labCellR
 func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioStage6BufferedReasoning,
@@ -1019,7 +1015,6 @@ func runStage6QoderToolScenarioCell(
 ) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenario,
@@ -1230,7 +1225,6 @@ func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCo
 func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioStage6StatelessGate,
@@ -1351,7 +1345,6 @@ func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) labCellR
 func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioStage6CapabilityGate,
@@ -1469,7 +1462,6 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) labCell
 func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioStage6SessionReuseCCH,
@@ -1536,7 +1528,6 @@ func runStage6QoderFailoverCell(
 ) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioPreByteFailover,
@@ -1624,7 +1615,6 @@ func runStage6QoderMidstreamDisconnectCell(
 ) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioDisconnectAfterData,
@@ -1722,7 +1712,6 @@ func runStage6QoderErrorFormatCell(
 ) labCellResult {
 	t.Helper()
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: scenarioUpstreamHTTPError,
@@ -1794,7 +1783,6 @@ func runStage6QoderSwitchRouteReplayCell(
 		law = lawT5SwitchToNative
 	}
 	entry := labCellResult{
-		Route:    combo.slug,
 		Client:   combo.client.protocol,
 		Upstream: protocol.ProtocolQoderChat,
 		Scenario: "reasoning_tool_replay",
