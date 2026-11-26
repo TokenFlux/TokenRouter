@@ -21,8 +21,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -586,7 +586,7 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 		},
 		IsModelNotFound: upstream.IsModelNotFoundOrBare404,
 		CleanSignatures: func(rawBody []byte) []byte {
-			return replaceGeminiThoughtSignaturesLossless(rawBody, bridge.DummyThoughtSignature)
+			return replaceGeminiThoughtSignaturesLossless(rawBody, gemini.DummyThoughtSignature)
 		},
 		ReadErrorBody: s.readUpstreamErrorBody,
 		ErrorDetail:   s.getUpstreamErrorDetail,

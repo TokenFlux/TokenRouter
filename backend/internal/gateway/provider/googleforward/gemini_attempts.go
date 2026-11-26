@@ -21,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -57,11 +56,10 @@ const (
 
 	geminiAppliedTempPolicyHeader = "X-TokenRouter-Internal-Temp-Policy-Applied" // applied temporary-policy marker
 
-	// Missing functionCall thought signatures receive this sentinel through the
-	// shared bridge so converted tool history can use the compatibility request
-	// representation.
+	// Missing functionCall thought signatures receive this sentinel through
+	// protocol/gemini so native tool history uses the compatibility marker.
 	// Protocol reference: https://ai.google.dev/gemini-api/docs/thought-signatures
-	geminiDummyThoughtSignature = "skip_thought_signature_validator"
+	geminiDummyThoughtSignature = gemini.DummyThoughtSignature
 
 	geminiCustomCodeSkippedClientMessage = "Upstream gateway error" // custom-code miss client message
 )
@@ -582,10 +580,10 @@ func (s *Gemini) applyGeminiUpstreamErrorPolicy(
 }
 
 // ensureGeminiFunctionCallThoughtSignatures delegates missing function-call
-// signature compatibility to the native bridge. It supplies the configured
-// sentinel while the bridge owns JSON parsing and returned byte-slice handling.
+// signature compatibility to protocol/gemini. It supplies the configured
+// sentinel while protocol/gemini owns JSON parsing and byte-slice fallback.
 func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
-	return bridge.NativeEnsureGeminiFunctionCallThoughtSignatures(bridge.NativeGeminiOptions{DummyThoughtSignature: geminiDummyThoughtSignature}, body)
+	return gemini.NativeEnsureGeminiFunctionCallThoughtSignatures(geminiDummyThoughtSignature, body)
 }
 
 // extractImageInputSize returns the trimmed camelCase request image-size hint.

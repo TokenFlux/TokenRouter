@@ -12,7 +12,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -267,19 +266,19 @@ func UnwrapGeminiResponse(raw []byte) ([]byte, error) {
 	return raw, nil
 }
 
-// ExtractGeminiUsage copies bridge token buckets into upstream usage,
+// ExtractGeminiUsage copies native Gemini token buckets into upstream usage,
 // returning nil for absent metadata. Explicit null or zero metadata yields
 // zero counters; cached input is separated from prompt input and thinking
 // joins candidate output.
 func ExtractGeminiUsage(data []byte) *upstream.TokenUsage {
-	return LegacyNativeGeminiUsage(bridge.NativeExtractGeminiUsage(data))
+	return LegacyNativeGeminiUsage(geminiwire.NativeExtractGeminiUsage(data))
 }
 
-// LegacyNativeGeminiUsage copies the bridge token counters into a fresh
+// LegacyNativeGeminiUsage copies native Gemini token counters into a fresh
 // upstream usage value. Nil input returns nil, and the four integer buckets
 // retain their supplied accounting values.
-func LegacyNativeGeminiUsage(usage *bridge.NativeGeminiUsage) *upstream.TokenUsage {
-	return bridge.NativeUsageProjection(usage)
+func LegacyNativeGeminiUsage(usage *geminiwire.NativeGeminiUsage) *upstream.TokenUsage {
+	return geminiwire.NativeUsageProjection(usage)
 }
 
 // observeRaw synchronously invokes the optional raw observer with the supplied

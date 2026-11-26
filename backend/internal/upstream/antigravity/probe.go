@@ -13,8 +13,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
@@ -126,7 +126,7 @@ func BuildClaudeTestRequest(projectID, mappedModel string, prompts ...string) ([
 		replayScheme = ir.SchemeAntigravityClaude
 	case strings.HasPrefix(lowerModel, "gemini-"):
 		replayScheme = ir.SchemeGemini
-		placeholderToken = bridge.DummyThoughtSignature
+		placeholderToken = gemini.DummyThoughtSignature
 	}
 
 	outputLimit := modelrules.AntigravityDefaultOutputLimit

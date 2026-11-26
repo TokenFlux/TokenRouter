@@ -4,8 +4,8 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // response_tools.go stores tool restoration mappings for active requests, later
@@ -30,7 +30,7 @@ type ResponseTools struct {
 	mu                        sync.RWMutex                             // mapping reference publication lock
 	openaiToolMap             *convert.ToolMap                         // OpenAI IR lowered-tool identity map
 	grokToolMap               *convert.ToolMap                         // Grok IR lowered-tool identity map
-	namespaces                map[string]bridge.ResponsesNamespaceName // shared flattened namespace reverse map
+	namespaces                map[string]openai.ResponsesNamespaceName // shared flattened namespace reverse map
 	activeNames, sessionNames map[string]string                        // active-turn name restoration and future-session name restoration
 	bridgeToolMap             *convert.ToolMap                         // captured next HTTP-bridge IR tool state
 	bridgeToolMapPresent      bool                                     // IR bridge tool state publication presence flag
@@ -39,7 +39,7 @@ type ResponseTools struct {
 // Namespaces returns the captured namespace-name map under a read lock, or nil
 // for nil state. The map remains shared after unlocking; callers read it
 // immutably and publish a replacement to change names.
-func (s *ResponseTools) Namespaces() map[string]bridge.ResponsesNamespaceName {
+func (s *ResponseTools) Namespaces() map[string]openai.ResponsesNamespaceName {
 	if s == nil {
 		return nil
 	}
@@ -51,7 +51,7 @@ func (s *ResponseTools) Namespaces() map[string]bridge.ResponsesNamespaceName {
 // SetNamespaces publishes the supplied namespace map and ignores nil state. It
 // retains that map rather than cloning it; callers leave its contents unchanged
 // while request output may still read its names.
-func (s *ResponseTools) SetNamespaces(names map[string]bridge.ResponsesNamespaceName) {
+func (s *ResponseTools) SetNamespaces(names map[string]openai.ResponsesNamespaceName) {
 	if s == nil {
 		return
 	}

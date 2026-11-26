@@ -161,14 +161,6 @@ func ResponseHasSemanticContent(resp *ir.Response) bool {
 	return false
 }
 
-// classifyResponsesWireFrame inspects a single native Responses SSE payload
-// using encoding/json/v2 and returns its trimmed event type alongside Semantic
-// and Terminal flags for NewResponsesToolStream. Non-JSON sentinels such as
-// [DONE] mark Terminal=true without failing.
-func classifyResponsesWireFrame(payload []byte) (string, bool, bool) {
-	return classifyResponsesWireFrameWithEvent(payload, "")
-}
-
 // classifyResponsesWireFrameWithEvent inspects a single native Responses SSE
 // payload and optional SSE event header, falling back to fallbackEvent when the
 // JSON payload omits a top-level type discriminator. Empty payloads or non-JSON

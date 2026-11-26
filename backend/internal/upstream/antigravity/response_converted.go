@@ -15,7 +15,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -805,7 +804,7 @@ func extractAntigravityBillingUsage(data []byte) *upstream.TokenUsage {
 	if err := validateAntigravityUsagePayload(data); err != nil {
 		return nil
 	}
-	return bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(data))
+	return gemini.NativeUsageProjection(gemini.NativeExtractGeminiUsage(data))
 }
 
 // observe merges non-null usageMetadata fields from unwrappedBody after wirejson
@@ -876,7 +875,7 @@ func (a *antigravityRawUsageAccumulator) observe(unwrappedBody []byte) (*upstrea
 	if err != nil {
 		return nil, true
 	}
-	return bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(envelopeBytes)), true
+	return gemini.NativeUsageProjection(gemini.NativeExtractGeminiUsage(envelopeBytes)), true
 }
 
 // parseOrderedJSONObject scans a top-level JSON object from raw into detached

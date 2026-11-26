@@ -11,7 +11,6 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -89,7 +88,7 @@ func (s *ResponseAdapter) HandleGeminiStreamingResponse(c *upstream.OutputContex
 			return nil
 		}
 		s.observeRaw(event.Data)
-		if usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(event.Data)); usage != nil {
+		if usage := protocolgemini.NativeUsageProjection(protocolgemini.NativeExtractGeminiUsage(event.Data)); usage != nil {
 			result.Usage = usage
 		}
 		if c.Err() != nil {
@@ -102,7 +101,7 @@ func (s *ResponseAdapter) HandleGeminiStreamingResponse(c *upstream.OutputContex
 		c.Writer.Flush()
 		return nil
 	})
-	if usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(observed.UsageJSON)); usage != nil {
+	if usage := protocolgemini.NativeUsageProjection(protocolgemini.NativeExtractGeminiUsage(observed.UsageJSON)); usage != nil {
 		result.Usage = usage
 	}
 	result.ClientDisconnect = c.Err() != nil || errors.Is(err, context.Canceled) || (s.Options.Context != nil && s.Options.Context.Err() != nil)
@@ -132,7 +131,7 @@ func (s *ResponseAdapter) HandleGeminiStreamToNonStreaming(c *upstream.OutputCon
 		IdleTimeout:   time.Duration(s.Options.StreamDataIntervalTimeout) * time.Second,
 		MaxFrameBytes: s.Options.MaxLineSize, Candidates: s.Options.Candidates, Unwrap: s.UnwrapV1InternalResponse,
 	}, s.observeRaw)
-	usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(observed.UsageJSON))
+	usage := protocolgemini.NativeUsageProjection(protocolgemini.NativeExtractGeminiUsage(observed.UsageJSON))
 	if usage == nil {
 		usage = &upstream.TokenUsage{}
 	}

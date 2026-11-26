@@ -1176,8 +1176,7 @@
       "t3_tests": [
         "internal/protocol/convert:TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup",
         "internal/protocol/convert:TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks",
-        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation",
-        "internal/protocol/convert:TestLegacyDiffStage5ResponsesToolsScenarios"
+        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete",
@@ -1195,8 +1194,7 @@
       "t3_tests": [
         "internal/protocol/convert:TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup",
         "internal/protocol/convert:TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks",
-        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation",
-        "internal/protocol/convert:TestLegacyDiffStage5ResponsesToolsScenarios"
+        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete",
@@ -1214,8 +1212,7 @@
       "t3_tests": [
         "internal/protocol/convert:TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup",
         "internal/protocol/convert:TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks",
-        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation",
-        "internal/protocol/convert:TestLegacyDiffStage5ResponsesToolsScenarios"
+        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete",
@@ -1233,8 +1230,7 @@
       "t3_tests": [
         "internal/protocol/convert:TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup",
         "internal/protocol/convert:TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks",
-        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation",
-        "internal/protocol/convert:TestLegacyDiffStage5ResponsesToolsScenarios"
+        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete",
@@ -1252,8 +1248,7 @@
       "t3_tests": [
         "internal/protocol/convert:TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup",
         "internal/protocol/convert:TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks",
-        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation",
-        "internal/protocol/convert:TestLegacyDiffStage5ResponsesToolsScenarios"
+        "internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete",

@@ -21,8 +21,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -392,7 +392,7 @@ func buildAgBenchRouteSpecs() []agBenchRouteSpec {
 // gatewayprovider.ConversionDialect from a resolved modelrules.Resolution and
 // mappedModel prefix. Claude targets select SchemeAntigravityClaude with
 // ForceBudget=true and empty PlaceholderToken, whereas Gemini targets select
-// SchemeGemini with bridge.DummyThoughtSignature.
+// SchemeGemini with gemini.DummyThoughtSignature.
 func buildAgBenchDialect(
 	res modelrules.Resolution,
 	source protocol.ProtocolID,
@@ -414,7 +414,7 @@ func buildAgBenchDialect(
 	}
 
 	replayScheme := ir.SchemeGemini
-	placeholder := bridge.DummyThoughtSignature
+	placeholder := gemini.DummyThoughtSignature
 	if isClaude {
 		replayScheme = ir.SchemeAntigravityClaude
 		placeholder = ""

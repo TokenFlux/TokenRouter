@@ -13,8 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -716,7 +716,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			wantReplayScheme: ir.SchemeGemini,
 			wantHistory:      convert.HistoryNone,
 			wantSchema:       convert.SchemaGemini,
-			wantPlaceholder:  bridge.DummyThoughtSignature,
+			wantPlaceholder:  gemini.DummyThoughtSignature,
 		},
 		{
 			name:             "gemini_vertex_service_account_resource_model",
@@ -730,7 +730,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			wantReplayScheme: ir.SchemeGemini,
 			wantHistory:      convert.HistoryNone,
 			wantSchema:       convert.SchemaGemini,
-			wantPlaceholder:  bridge.DummyThoughtSignature,
+			wantPlaceholder:  gemini.DummyThoughtSignature,
 		},
 		{
 			name:             "gemini_count_tokens_clears_scheme_and_placeholder",
@@ -773,7 +773,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			wantReplayScheme: ir.SchemeGemini,
 			wantHistory:      convert.HistoryNone,
 			wantSchema:       convert.SchemaAntigravity,
-			wantPlaceholder:  bridge.DummyThoughtSignature,
+			wantPlaceholder:  gemini.DummyThoughtSignature,
 			wantForceBudget:  false,
 		},
 		{
@@ -921,7 +921,7 @@ func TestConversionDialect_PlatformsAuthAndReplaySchemes(t *testing.T) {
 			wantReplayScheme: ir.SchemeGemini,
 			wantHistory:      convert.HistoryNone,
 			wantSchema:       convert.SchemaGemini,
-			wantPlaceholder:  bridge.DummyThoughtSignature,
+			wantPlaceholder:  gemini.DummyThoughtSignature,
 		},
 		{
 			name:             "opencode_minimax_passback_messages",
@@ -1863,7 +1863,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "anthropic_messages",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   65000,
@@ -1876,7 +1876,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "openai_responses",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   65000,
@@ -1889,7 +1889,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "openai_chat_completions",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   64000,
@@ -1902,7 +1902,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "anthropic_messages",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   65000,
@@ -1915,7 +1915,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "anthropic_messages",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   65000,
@@ -1929,7 +1929,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "openai_responses",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   65000,
@@ -1943,7 +1943,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "anthropic_messages",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   32768,
@@ -1956,7 +1956,7 @@ func TestConversionDialect_AntigravityModelFamiliesAndThinkingAlignment(t *testi
 				clientProto:       "gemini_generate_content",
 				upstream:          protocol.ProtocolGeminiGenerateContent,
 				wantScheme:        ir.SchemeGemini,
-				wantPlaceholder:   bridge.DummyThoughtSignature,
+				wantPlaceholder:   gemini.DummyThoughtSignature,
 				wantForceBudget:   false,
 				wantAdaptive:      0,
 				wantOutputLimit:   65536,

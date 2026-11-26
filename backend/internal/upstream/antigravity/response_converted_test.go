@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -195,7 +195,7 @@ func newTestAntigravityExchange(
 ) *convert.Exchange {
 	t.Helper()
 	scheme := ir.SchemeGemini
-	placeholder := bridge.DummyThoughtSignature
+	placeholder := gemini.DummyThoughtSignature
 	if isClaude {
 		scheme = ir.SchemeAntigravityClaude
 		placeholder = ""

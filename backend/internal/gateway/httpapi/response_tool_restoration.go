@@ -13,7 +13,6 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -243,7 +242,7 @@ func FlattenOpenAIResponsesNamespaces(c *gin.Context, body []byte) ([]byte, erro
 	if err := json.Unmarshal(body, &requestBody); err != nil {
 		return body, fmt.Errorf("decode OpenAI namespace body: %w", err)
 	}
-	names, changed, err := protocolbridge.FlattenResponsesNamespacesExcept(requestBody, map[string]bool{"image_gen": true})
+	names, changed, err := openaicore.FlattenResponsesNamespacesExcept(requestBody, map[string]bool{"image_gen": true})
 	if err != nil {
 		return body, err
 	}
@@ -269,7 +268,7 @@ func RestoreOpenAIResponsesNamespacePayload(c *gin.Context, payload []byte) ([]b
 	if len(names) == 0 || !json.Valid(payload) {
 		return payload, nil
 	}
-	restored, changed, err := protocolbridge.RestoreResponsesNamespaceCalls(payload, names)
+	restored, changed, err := openaicore.RestoreResponsesNamespaceCalls(payload, names)
 	if err != nil {
 		return payload, err
 	}
@@ -321,7 +320,7 @@ func responseTools(c *gin.Context, create bool) *requeststate.ResponseTools {
 // for the request. Empty input retains existing names; callers use
 // ClearOpenAIResponsesNamespaceNames to remove them. Published map storage is
 // shared and remains immutable while restoration reads it.
-func SetOpenAIResponsesNamespaceNames(c *gin.Context, names map[string]protocolbridge.ResponsesNamespaceName) {
+func SetOpenAIResponsesNamespaceNames(c *gin.Context, names map[string]openaicore.ResponsesNamespaceName) {
 	if len(names) > 0 {
 		responseTools(c, true).SetNamespaces(names)
 	}
@@ -336,7 +335,7 @@ func ClearOpenAIResponsesNamespaceNames(c *gin.Context) { responseTools(c, false
 // OpenAIResponsesNamespaceNames returns the shared namespace reverse-name map
 // from request state. Missing state yields nil; callers read the map immutably
 // and use setters to publish a replacement for later restoration.
-func OpenAIResponsesNamespaceNames(c *gin.Context) map[string]protocolbridge.ResponsesNamespaceName {
+func OpenAIResponsesNamespaceNames(c *gin.Context) map[string]openaicore.ResponsesNamespaceName {
 	return responseTools(c, false).Namespaces()
 }
 

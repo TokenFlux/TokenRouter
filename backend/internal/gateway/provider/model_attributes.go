@@ -17,8 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -294,7 +294,7 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		// thoughtSignature placeholders, whereas Gemini and Antigravity gemini-*
 		// routes need them on unsigned step-leading calls.
 		if platform != "antigravity" || strings.HasPrefix(antigravityModel, "gemini-") {
-			placeholderToken = bridge.DummyThoughtSignature
+			placeholderToken = gemini.DummyThoughtSignature
 		}
 	}
 

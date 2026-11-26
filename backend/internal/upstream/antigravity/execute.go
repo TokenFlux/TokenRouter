@@ -13,7 +13,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -240,7 +239,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 				// discarded encoding error leaves counters unchanged, while usage presence
 				// still accumulates from the raw observation.
 				payload, _ := json.Marshal(map[string]any{"usageMetadata": observedUsage})
-				if usage := bridge.NativeUsageProjection(bridge.NativeExtractGeminiUsage(payload)); usage != nil {
+				if usage := geminiwire.NativeUsageProjection(geminiwire.NativeExtractGeminiUsage(payload)); usage != nil {
 					result.Usage = *usage
 				}
 			}

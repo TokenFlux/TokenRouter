@@ -1170,7 +1170,6 @@ func buildStage7CoverageForLine(
 				"internal/protocol/convert:TestAdaptAndRestoreResponsesTools_CustomNamespaceSearchAndWSWarmup",
 				"internal/protocol/convert:TestRestoreResponsesToolsAndStream_HostedEventsEnvelopesAndQuirks",
 				"internal/protocol/convert:TestRecordedResponsesCorpus_LosslessPrecheckAndFieldPreservation",
-				"internal/protocol/convert:TestLegacyDiffStage5ResponsesToolsScenarios",
 			},
 			T5Tests: []string{
 				"internal/app:TestProtocolLabStage7RouteMatrixComplete",

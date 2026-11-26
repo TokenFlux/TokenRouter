@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
@@ -27,7 +27,7 @@ import (
 // InjectIdentityPatchToGeminiRequest and CleanGeminiRequest decode mutable JSON
 // maps and reencode when their conditions require changes. Existing camelCase
 // declaration arrays take precedence. Directly supplied schema maps can be
-// mutated by bridge cleaners; byte wrappers work on separately decoded objects.
+// mutated by schema cleaners; byte wrappers work on separately decoded objects.
 
 const (
 	// MaxTokensBudgetPadding defines the additional output allowance above
@@ -475,16 +475,16 @@ func CleanGeminiRequest(body []byte) ([]byte, error) {
 	return json.Marshal(payload)
 }
 
-// CleanJSONSchema delegates recursive schema adaptation and returns the
-// bridge-selected map. Schema and nested maps can be mutated, so callers copy
-// mutable schema data shared with other requests before cleanup. Acyclic
-// containers, terminating references, and comparable union-required entries
-// are required by the shared cleaner; malformed values can panic.
-func CleanJSONSchema(schema map[string]any) map[string]any { return bridge.CleanJSONSchema(schema) }
+// CleanJSONSchema delegates recursive schema adaptation to protocol/gemini and
+// returns the mutated schema map. Schema and nested maps can be mutated, so
+// callers copy mutable schema data shared with other requests before cleanup.
+// Acyclic containers, terminating references, and comparable union-required
+// entries are required by the shared cleaner; malformed values can panic.
+func CleanJSONSchema(schema map[string]any) map[string]any { return gemini.CleanJSONSchema(schema) }
 
-// DeepCleanUndefined delegates recursive undefined-field removal to the
-// bridge. Object maps within value can be mutated, so callers isolate mutable
-// schema data they share with other requests before applying cleanup. The
-// input needs acyclic ordinary maps and arrays because recursive traversal
+// DeepCleanUndefined delegates recursive undefined-field removal to
+// protocol/gemini. Object maps within value can be mutated, so callers isolate
+// mutable schema data they share with other requests before applying cleanup.
+// The input needs acyclic ordinary maps and arrays because recursive traversal
 // has no cycle guard.
-func DeepCleanUndefined(value any) { bridge.DeepCleanUndefined(value) }
+func DeepCleanUndefined(value any) { gemini.DeepCleanUndefined(value) }

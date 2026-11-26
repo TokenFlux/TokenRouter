@@ -10,10 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
@@ -22,11 +19,11 @@ import (
 // conversion and same-protocol client-tool adaptation across exchange.go,
 // stream.go, registry.go, dialect.go, tools_lower.go, tools_raise.go,
 // tools_map.go, tools_responses.go, carriers.go, markers.go, and
-// output_meaning.go against the legacy protocol/bridge pipeline on all six
-// Stage 1 text routes, all three Stage 3 Gemini GenerateContent routes, and
-// Stage 5 same-protocol OpenAI Responses client-tool adaptation. Each benchmark
-// constructs deterministic wire payloads once during setup and compares
-// per-operation latency, byte throughput, and heap allocations.
+// output_meaning.go on all six Stage 1 text routes, all three Stage 3 Gemini
+// GenerateContent routes, and Stage 5 same-protocol OpenAI Responses
+// client-tool adaptation. Each benchmark constructs deterministic wire payloads
+// once during setup and reports per-operation latency, byte throughput, and
+// heap allocations.
 //
 // Request benchmarks convert 2 MiB multi-turn client payloads containing system
 // prompts, tool schemas, continuity carriers, lowered custom/namespace/search
@@ -38,42 +35,40 @@ import (
 // verified outside benchmark runs.
 
 const (
-	// benchMinRequestBytes, benchSerializationMarginBytes, and benchStreamFrameCount
-	// govern payload sizing for the 2 MiB request and 5,000-frame streaming
-	// conversion and tool-adaptation benchmarks.
-	benchMinRequestBytes          = 2 * 1024 * 1024 // minimum 2 MiB serialized client request payload
-	benchSerializationMarginBytes = 65536           // extra turn target keeping marshaled JSON comfortably above 2 MiB
-	benchStreamFrameCount         = 5000            // exact upstream SSE frame count per stream benchmark
+	// benchMinRequestBytes, benchSerializationMarginBytes, benchStreamFrameCount,
+	// and stage5ResponsesRouteSlug govern payload sizing and sub-benchmark naming
+	// for the 2 MiB request and 5,000-frame streaming benchmarks.
+	benchMinRequestBytes          = 2 * 1024 * 1024                 // minimum 2 MiB serialized client request payload
+	benchSerializationMarginBytes = 65536                           // extra turn target keeping marshaled JSON comfortably above 2 MiB
+	benchStreamFrameCount         = 5000                            // exact upstream SSE frame count per stream benchmark
+	stage5ResponsesRouteSlug      = "responses_same_protocol_tools" // route slug for Stage 5 same-protocol Responses tool adaptation
 )
 
-// benchRouteAssets caches the prebuilt 2 MiB client request, 5,000-frame raw
-// upstream SSE stream, and lowered legacy tool mapping for one cross-protocol route.
+// benchRouteAssets caches the prebuilt 2 MiB client request and 5,000-frame raw
+// upstream SSE stream for one cross-protocol route.
 type benchRouteAssets struct {
-	spec         routeSpec                         // cross-protocol route configuration and client model
-	requestBody  []byte                            // >= 2 MiB valid client request JSON payload
-	rawStreamSSE []byte                            // 5,000-frame valid upstream SSE wire stream
-	streamReq    []byte                            // compact client request initializing stream state
-	legMapping   bridge.ResponsesClientToolMapping // precomputed legacy tool mapping for stream runs
-	includeUsage bool                              // whether Chat client stream includes terminal usage
+	spec         routeSpec // cross-protocol route configuration and client model
+	requestBody  []byte    // >= 2 MiB valid client request JSON payload
+	rawStreamSSE []byte    // 5,000-frame valid upstream SSE wire stream
+	streamReq    []byte    // compact client request initializing stream state
 }
 
 // benchStage5Assets caches the prebuilt 2 MiB client request, 5,000-frame
-// upstream Responses SSE stream, and lowered tool mappings for Stage 5
-// same-protocol Responses client-tool adaptation benchmarks.
+// upstream Responses SSE stream, and lowered ToolMap for Stage 5 same-protocol
+// Responses client-tool adaptation benchmarks.
 type benchStage5Assets struct {
-	dialect      Dialect                           // function-only target Responses dialect
-	requestBody  []byte                            // >= 2 MiB Responses request mixing client tools and non-tool items
-	rawStreamSSE []byte                            // 5,000-frame lowered upstream Responses SSE stream
-	newToolMap   *ToolMap                          // precomputed convert ToolMap for stream restoration
-	legMapping   bridge.ResponsesClientToolMapping // precomputed legacy mapping for stream restoration
+	dialect      Dialect  // function-only target Responses dialect
+	requestBody  []byte   // >= 2 MiB Responses request mixing client tools and non-tool items
+	rawStreamSSE []byte   // 5,000-frame lowered upstream Responses SSE stream
+	newToolMap   *ToolMap // precomputed convert ToolMap for stream restoration
 }
 
 // TestBenchmarkPayloadsValid builds the 2 MiB request payloads and 5,000-frame
 // upstream SSE streams across all six Stage 1 text routes, all three Stage 3
 // Gemini routes, and Stage 5 same-protocol Responses client-tool adaptation.
-// Every payload must meet its size or frame-count target, convert without error
-// on both engines, pass strict target request and stream grammar validators, and
-// keep per-iteration Exchange and stream slices bounded across repeated runs.
+// Every payload must meet its size or frame-count target, convert without error,
+// pass strict target request and stream grammar validators, and keep
+// per-iteration Exchange and stream slices bounded across repeated runs.
 func TestBenchmarkPayloadsValid(t *testing.T) {
 	assets := buildAllBenchRouteAssets(t)
 	require.Len(t, assets, len(stage1Routes)+len(stage3GeminiRoutes))
@@ -91,10 +86,6 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 			require.NoError(t, err)
 			reqViol := testkit.ValidateRequestRules(item.spec.route.Upstream, newReqBytes, item.spec.validation)
 			require.Empty(t, reqViol, "new converted 2 MiB request violated %s rules: %v", item.spec.slug, reqViol)
-
-			legReqBytes, _, _, err := legacyConvertRequest(item.spec.slug, item.requestBody)
-			require.NoError(t, err)
-			require.NotEmpty(t, legReqBytes)
 
 			ex, err := NewExchange(item.streamReq, Options{
 				Route:       item.spec.route,
@@ -118,10 +109,6 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 			outFrames := parseFramesForValidation(t, newStreamBytes)
 			gramViol := testkit.ValidateStreamGrammar(item.spec.route.Client, outFrames, testkit.GrammarOptions{})
 			require.Empty(t, gramViol, "new converted 5,000-frame stream violated %s grammar: %v", item.spec.slug, gramViol)
-
-			legStreamBytes, err := runLegacyStreamConversion(item.spec.slug, item.spec.clientMdl, item.legMapping, item.includeUsage, item.rawStreamSSE)
-			require.NoError(t, err)
-			require.NotEmpty(t, legStreamBytes)
 		})
 	}
 
@@ -140,15 +127,6 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 			DialectRules: []string{"function-only"},
 		})
 		require.Empty(t, reqViol, "Stage 5 adapted 2 MiB request violated function-only rules: %v", reqViol)
-
-		legReqBytes, legMap, err := bridge.AdaptResponsesClientToolsJSONWithMapping(
-			s5.requestBody,
-			"OpenAI",
-			bridge.ResponsesClientToolMapping{},
-		)
-		require.NoError(t, err)
-		require.NotEmpty(t, legReqBytes)
-		require.True(t, legMap.ToolSearch)
 
 		var newStreamBytes []byte
 		var firstStreamLen int
@@ -188,18 +166,13 @@ func TestBenchmarkPayloadsValid(t *testing.T) {
 		}
 		require.True(t, sawCustom && sawSearch && sawNamespace,
 			"Stage 5 5,000-frame stream must restore custom, tool_search, and namespaced function calls")
-
-		legStreamBytes, err := runLegacyStage5StreamAdaptation(s5.legMapping, s5.rawStreamSSE)
-		require.NoError(t, err)
-		require.NotEmpty(t, legStreamBytes)
 	})
 }
 
 // BenchmarkRequestConversion2MB drives 2 MiB multi-turn client request payloads
-// through convert.Exchange and legacy protocol/bridge across all six Stage 1
-// text routes and all three Stage 3 Gemini routes. Each sub-benchmark reports
-// per-operation latency, byte throughput, and heap allocations against the 2x
-// acceptance ceiling.
+// through convert.Exchange across all six Stage 1 text routes and all three
+// Stage 3 Gemini routes. Each sub-benchmark reports per-operation latency, byte
+// throughput, and heap allocations.
 func BenchmarkRequestConversion2MB(b *testing.B) {
 	assets := buildAllBenchRouteAssets(b)
 
@@ -215,27 +188,15 @@ func BenchmarkRequestConversion2MB(b *testing.B) {
 				}
 			}
 		})
-
-		b.Run(item.spec.slug+"/legacy", func(b *testing.B) {
-			b.SetBytes(int64(len(item.requestBody)))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				out, _, _, err := legacyConvertRequest(item.spec.slug, item.requestBody)
-				if err != nil || len(out) == 0 {
-					b.Fatalf("legacy request conversion failed on %s: %v", item.spec.slug, err)
-				}
-			}
-		})
 	}
 }
 
 // BenchmarkStreamConversion5000Frames streams 5,000-frame upstream SSE payloads
-// containing reasoning, text, and tool-call deltas through convert.Stream and
-// legacy protocol/bridge state machines across all six Stage 1 text routes and
-// all three Stage 3 Gemini routes. Each sub-benchmark measures end-to-end frame
-// scanning, conversion, semantic classification, and SSE wire serialization
-// while resetting per-iteration response losses on the shared Exchange.
+// containing reasoning, text, and tool-call deltas through convert.Stream
+// across all six Stage 1 text routes and all three Stage 3 Gemini routes. Each
+// sub-benchmark measures end-to-end frame scanning, conversion, semantic
+// classification, and SSE wire serialization while resetting per-iteration
+// response losses on the shared Exchange.
 func BenchmarkStreamConversion5000Frames(b *testing.B) {
 	assets := buildAllBenchRouteAssets(b)
 
@@ -265,32 +226,13 @@ func BenchmarkStreamConversion5000Frames(b *testing.B) {
 				ex.recordedLosses = ex.recordedLosses[:reqLossLen]
 			}
 		})
-
-		b.Run(item.spec.slug+"/legacy", func(b *testing.B) {
-			b.SetBytes(int64(len(item.rawStreamSSE)))
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				out, runErr := runLegacyStreamConversion(
-					item.spec.slug,
-					item.spec.clientMdl,
-					item.legMapping,
-					item.includeUsage,
-					item.rawStreamSSE,
-				)
-				if runErr != nil || len(out) == 0 {
-					b.Fatalf("legacy stream conversion failed on %s: %v", item.spec.slug, runErr)
-				}
-			}
-		})
 	}
 }
 
-// BenchmarkResponsesToolAdaptation2MB compares Stage 5 lightweight same-protocol
-// Responses client-tool lowering (AdaptResponsesTools) against legacy
-// bridge.AdaptResponsesClientToolsJSONWithMapping on a 2 MiB payload mixing
-// custom, namespace, and tool_search items with large non-tool turns. Each
-// sub-benchmark measures per-operation latency, throughput, and heap allocations.
+// BenchmarkResponsesToolAdaptation2MB benchmarks Stage 5 lightweight
+// same-protocol Responses client-tool lowering (AdaptResponsesTools) on a 2 MiB
+// payload mixing custom, namespace, and tool_search items with large non-tool
+// turns. It reports per-operation latency, throughput, and heap allocations.
 func BenchmarkResponsesToolAdaptation2MB(b *testing.B) {
 	s5 := buildStage5BenchAssets(b)
 
@@ -305,30 +247,13 @@ func BenchmarkResponsesToolAdaptation2MB(b *testing.B) {
 			}
 		}
 	})
-
-	b.Run(stage5ResponsesRouteSlug+"/legacy", func(b *testing.B) {
-		b.SetBytes(int64(len(s5.requestBody)))
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			out, _, err := bridge.AdaptResponsesClientToolsJSONWithMapping(
-				s5.requestBody,
-				"OpenAI",
-				bridge.ResponsesClientToolMapping{},
-			)
-			if err != nil || len(out) == 0 {
-				b.Fatalf("AdaptResponsesClientToolsJSONWithMapping failed: %v", err)
-			}
-		}
-	})
 }
 
-// BenchmarkResponsesToolStream5000Frames compares Stage 5 NewResponsesToolStream
-// against legacy bridge.NewResponsesClientToolStreamRestorer and
-// CompatOutputMeaning on a 5,000-frame upstream Responses SSE stream carrying
+// BenchmarkResponsesToolStream5000Frames benchmarks Stage 5
+// NewResponsesToolStream on a 5,000-frame upstream Responses SSE stream carrying
 // reasoning, message text, and lowered custom, tool_search, and namespace calls.
-// Each sub-benchmark measures end-to-end SSE scanning, restoration, semantic
-// classification, and wire serialization against the 2x acceptance ceiling.
+// It measures end-to-end SSE scanning, restoration, semantic classification, and
+// wire serialization.
 func BenchmarkResponsesToolStream5000Frames(b *testing.B) {
 	s5 := buildStage5BenchAssets(b)
 
@@ -340,18 +265,6 @@ func BenchmarkResponsesToolStream5000Frames(b *testing.B) {
 			out, err := runNewStage5StreamAdaptation(s5.newToolMap, s5.rawStreamSSE)
 			if err != nil || len(out) == 0 {
 				b.Fatalf("NewResponsesToolStream failed: %v", err)
-			}
-		}
-	})
-
-	b.Run(stage5ResponsesRouteSlug+"/legacy", func(b *testing.B) {
-		b.SetBytes(int64(len(s5.rawStreamSSE)))
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			out, err := runLegacyStage5StreamAdaptation(s5.legMapping, s5.rawStreamSSE)
-			if err != nil || len(out) == 0 {
-				b.Fatalf("ResponsesClientToolStreamRestorer failed: %v", err)
 			}
 		}
 	})
@@ -404,397 +317,6 @@ func runNewStreamConversion(ex *Exchange, rawStreamSSE []byte) ([]byte, error) {
 	return out, nil
 }
 
-// runLegacyStreamConversion scans rawStreamSSE with sse.NewReader, drives the
-// matching legacy protocol/bridge stream converter, classifies output frames
-// via bridge.CompatOutputMeaning, and appends serialized client SSE bytes.
-// Malformed upstream event frames are skipped in place to match legacy
-// production stream readers, whereas scanner errors return an error.
-func runLegacyStreamConversion(
-	slug string,
-	clientMdl string,
-	mapping bridge.ResponsesClientToolMapping,
-	includeUsage bool,
-	rawStreamSSE []byte,
-) ([]byte, error) {
-	rtSrc := &deterministicBridgeRuntime{}
-	rt := rtSrc.bridgeRuntime()
-	rd := sse.NewReader(bytes.NewReader(rawStreamSSE))
-	out := make([]byte, 0, len(rawStreamSSE))
-
-	// Suppress CompatOutputMeaning, json.Unmarshal, json.Marshal, and RestoreEvent
-	// errors across the per-route loops below because legacy upstream stream
-	// readers skip malformed SSE frames in place and treat unparseable output
-	// probes as non-semantic frames rather than aborting the stream.
-	appendFrame := func(f sse.Frame) {
-		start := len(out)
-		out = sse.Append(out, f)
-		_, _ = bridge.CompatOutputMeaning(out[start:])
-	}
-
-	switch slug {
-	case "messages_to_responses":
-		st := bridge.NewResponsesEventToAnthropicState(rt)
-		st.Model = clientMdl
-		var acc protocolopenai.UsageAccumulator
-		sawTerm := false
-		terminated := false
-		for rd.Scan() {
-			f := rd.Frame()
-			trimmed := strings.TrimSpace(string(f.Data))
-			if trimmed == "" || terminated || trimmed == "[DONE]" {
-				continue
-			}
-			payload := protocolopenai.OpenAICompatPayloadWithEventType(string(f.Data), f.Event)
-			var evt bridge.ResponsesStreamEvent
-			if err := json.Unmarshal([]byte(payload), &evt); err != nil {
-				continue
-			}
-			_ = acc.ObserveResponsesEvent([]byte(payload), &evt)
-			switch strings.TrimSpace(evt.Type) {
-			case "response.completed", "response.done", "response.incomplete":
-				sawTerm = true
-				terminated = true
-			}
-			for _, e := range bridge.ResponsesEventToAnthropicEvents(&evt, st) {
-				raw, _ := json.Marshal(e)
-				appendFrame(sse.Frame{Event: e.Type, Data: raw})
-			}
-		}
-		if !st.MessageStopSent && sawTerm {
-			for _, e := range bridge.FinalizeResponsesAnthropicStream(st) {
-				raw, _ := json.Marshal(e)
-				appendFrame(sse.Frame{Event: e.Type, Data: raw})
-			}
-		}
-
-	case "messages_to_chat":
-		st := bridge.NewChatCompletionsToAnthropicStreamState(rt, clientMdl)
-		var acc protocolopenai.UsageAccumulator
-		for rd.Scan() {
-			f := rd.Frame()
-			trimmed := strings.TrimSpace(string(f.Data))
-			if trimmed == "" || trimmed == "[DONE]" {
-				continue
-			}
-			var probe struct {
-				Usage json.RawMessage `json:"usage"`
-			}
-			_ = json.Unmarshal([]byte(trimmed), &probe)
-			var snap *protocolopenai.ResponsesUsage
-			if len(bytes.TrimSpace(probe.Usage)) > 0 && probe.Usage[0] == '{' {
-				snap = acc.Observe(probe.Usage)
-			}
-			var chunk bridge.ChatCompletionsChunk
-			if err := json.Unmarshal([]byte(trimmed), &chunk); err != nil {
-				continue
-			}
-			if snap != nil {
-				chunk.Usage = protocolopenai.ChatUsageFromResponses(snap)
-			}
-			for _, e := range bridge.ChatCompletionsChunkToAnthropicEvents(rt, &chunk, st) {
-				raw, _ := json.Marshal(e)
-				appendFrame(sse.Frame{Event: e.Type, Data: raw})
-			}
-		}
-		if !st.MessageStopSent {
-			for _, e := range bridge.FinalizeChatCompletionsAnthropicStream(rt, st) {
-				raw, _ := json.Marshal(e)
-				appendFrame(sse.Frame{Event: e.Type, Data: raw})
-			}
-		}
-
-	case "responses_to_messages":
-		st := bridge.NewAnthropicEventToResponsesState(rt)
-		st.Model = clientMdl
-		restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
-		var usage protocol.TokenUsage
-		emitEvts := func(evts []bridge.ResponsesStreamEvent) {
-			for _, evt := range evts {
-				raw, _ := json.Marshal(evt)
-				restored, _, _ := restorer.RestoreEvent(raw)
-				for _, r := range restored {
-					appendFrame(sse.Frame{Event: evt.Type, Data: r})
-				}
-			}
-		}
-		for rd.Scan() {
-			f := rd.Frame()
-			trimmed := bytes.TrimSpace(f.Data)
-			if len(trimmed) == 0 {
-				continue
-			}
-			var evt bridge.AnthropicStreamEvent
-			if err := json.Unmarshal(trimmed, &evt); err != nil {
-				continue
-			}
-			if evt.Type == "" {
-				evt.Type = f.Event
-			}
-			protocolanthropic.NormalizeStreamUsage(trimmed, &evt, &usage)
-			emitEvts(bridge.AnthropicEventToResponsesEvents(rt, &evt, st))
-		}
-		emitEvts(bridge.FinalizeAnthropicResponsesStream(st))
-
-	case "responses_to_chat":
-		st := bridge.NewChatCompletionsToResponsesStreamState(rt, clientMdl)
-		st.CustomTools = mapping.CustomTools
-		st.FunctionTools = mapping.FunctionTools
-		st.ToolSearchDeclared = mapping.ToolSearch
-		st.NamespaceTools = mapping.NamespaceTools
-		var acc protocolopenai.UsageAccumulator
-		for rd.Scan() {
-			f := rd.Frame()
-			trimmed := strings.TrimSpace(string(f.Data))
-			if trimmed == "" || trimmed == "[DONE]" {
-				continue
-			}
-			var probe struct {
-				Usage json.RawMessage `json:"usage"`
-			}
-			_ = json.Unmarshal([]byte(trimmed), &probe)
-			var snap *protocolopenai.ResponsesUsage
-			if len(bytes.TrimSpace(probe.Usage)) > 0 && probe.Usage[0] == '{' {
-				snap = acc.Observe(probe.Usage)
-			}
-			var chunk bridge.ChatCompletionsChunk
-			if err := json.Unmarshal([]byte(trimmed), &chunk); err != nil {
-				continue
-			}
-			if snap != nil {
-				chunk.Usage = protocolopenai.ChatUsageFromResponses(snap)
-			}
-			for _, e := range bridge.ChatCompletionsChunkToResponsesEvents(rt, &chunk, st) {
-				raw, _ := json.Marshal(e)
-				appendFrame(sse.Frame{Event: e.Type, Data: raw})
-			}
-		}
-		if !st.CompletedSent {
-			for _, e := range bridge.FinalizeChatCompletionsResponsesStream(rt, st) {
-				raw, _ := json.Marshal(e)
-				appendFrame(sse.Frame{Event: e.Type, Data: raw})
-			}
-			appendFrame(sse.Frame{Data: []byte("[DONE]")})
-		}
-
-	case "chat_to_responses":
-		st := bridge.NewResponsesEventToChatState(rt)
-		st.Model = clientMdl
-		st.IncludeUsage = true
-		var acc protocolopenai.UsageAccumulator
-		sawTerm := false
-		terminated := false
-		for rd.Scan() {
-			f := rd.Frame()
-			trimmed := strings.TrimSpace(string(f.Data))
-			if trimmed == "" || terminated || trimmed == "[DONE]" {
-				continue
-			}
-			payload := protocolopenai.OpenAICompatPayloadWithEventType(string(f.Data), f.Event)
-			var evt bridge.ResponsesStreamEvent
-			if err := json.Unmarshal([]byte(payload), &evt); err != nil {
-				continue
-			}
-			_ = acc.ObserveResponsesEvent([]byte(payload), &evt)
-			switch strings.TrimSpace(evt.Type) {
-			case "response.completed", "response.done", "response.incomplete":
-				sawTerm = true
-				terminated = true
-			}
-			for _, ch := range bridge.ResponsesEventToChatChunks(&evt, st) {
-				raw, _ := json.Marshal(ch)
-				appendFrame(sse.Frame{Data: raw})
-			}
-		}
-		if sawTerm {
-			for _, ch := range bridge.FinalizeResponsesChatStream(st) {
-				raw, _ := json.Marshal(ch)
-				appendFrame(sse.Frame{Data: raw})
-			}
-			appendFrame(sse.Frame{Data: []byte("[DONE]")})
-		}
-
-	case "chat_to_messages":
-		anthSt := bridge.NewAnthropicEventToResponsesState(rt)
-		anthSt.Model = clientMdl
-		ccSt := bridge.NewResponsesEventToChatState(rt)
-		ccSt.Model = clientMdl
-		ccSt.IncludeUsage = includeUsage
-		var usage protocol.TokenUsage
-		for rd.Scan() {
-			f := rd.Frame()
-			trimmed := bytes.TrimSpace(f.Data)
-			if len(trimmed) == 0 {
-				continue
-			}
-			var evt bridge.AnthropicStreamEvent
-			if err := json.Unmarshal(trimmed, &evt); err != nil {
-				continue
-			}
-			if evt.Type == "" {
-				evt.Type = f.Event
-			}
-			protocolanthropic.NormalizeStreamUsage(trimmed, &evt, &usage)
-			for _, re := range bridge.AnthropicEventToResponsesEvents(rt, &evt, anthSt) {
-				for _, ch := range bridge.ResponsesEventToChatChunks(&re, ccSt) {
-					raw, _ := json.Marshal(ch)
-					appendFrame(sse.Frame{Data: raw})
-				}
-			}
-		}
-		for _, re := range bridge.FinalizeAnthropicResponsesStream(anthSt) {
-			for _, ch := range bridge.ResponsesEventToChatChunks(&re, ccSt) {
-				raw, _ := json.Marshal(ch)
-				appendFrame(sse.Frame{Data: raw})
-			}
-		}
-		for _, ch := range bridge.FinalizeResponsesChatStream(ccSt) {
-			raw, _ := json.Marshal(ch)
-			appendFrame(sse.Frame{Data: raw})
-		}
-		appendFrame(sse.Frame{Data: []byte("[DONE]")})
-
-	case "messages_to_gemini":
-		gemRT := bridge.NativeGeminiRuntime{
-			MessageID: func() string { return "msg_legacy_gemini" },
-			RandomHex: func(n int) string {
-				buf := make([]byte, max(n, 1))
-				_, _ = rt.ReadRandom(buf)
-				return fmt.Sprintf("%x", buf)
-			},
-		}
-		st := bridge.NewNativeGeminiMessagesStream(gemRT)
-		for ev := range st.Begin("msg_legacy_gemini", clientMdl) {
-			if ev.Name == "" {
-				continue
-			}
-			raw, _ := json.Marshal(ev.Data)
-			appendFrame(sse.Frame{Event: ev.Name, Data: raw})
-		}
-		var mergedUsage map[string]json.RawMessage
-		for rd.Scan() {
-			payload, rawData, skip, done, _, _, hasErr := legacyGeminiFrameStep(rd.Frame(), &mergedUsage)
-			if skip || hasErr {
-				continue
-			}
-			if done {
-				break
-			}
-			for ev := range st.Process(payload, rawData) {
-				if ev.Name == "" {
-					continue
-				}
-				raw, _ := json.Marshal(ev.Data)
-				appendFrame(sse.Frame{Event: ev.Name, Data: raw})
-			}
-		}
-		if len(mergedUsage) > 0 {
-			usageBytes, _ := json.Marshal(map[string]any{"usageMetadata": mergedUsage})
-			var usagePayload map[string]any
-			_ = json.Unmarshal(usageBytes, &usagePayload)
-			for range st.Process(usagePayload, usageBytes) {
-			}
-		}
-		for ev := range st.Finish() {
-			if ev.Name == "" {
-				continue
-			}
-			raw, _ := json.Marshal(ev.Data)
-			appendFrame(sse.Frame{Event: ev.Name, Data: raw})
-		}
-
-	case "responses_to_gemini", "chat_to_gemini":
-		gemRT := bridge.NativeGeminiRuntime{
-			MessageID: func() string { return "msg_legacy_gemini" },
-			RandomHex: func(n int) string {
-				buf := make([]byte, max(n, 1))
-				_, _ = rt.ReadRandom(buf)
-				return fmt.Sprintf("%x", buf)
-			},
-		}
-		st := bridge.NewNativeGeminiCompatStream(gemRT)
-		anthState := bridge.NewAnthropicEventToResponsesState(rt)
-		anthState.Model = clientMdl
-		ccState := bridge.NewResponsesEventToChatState(rt)
-		ccState.Model = clientMdl
-		ccState.IncludeUsage = includeUsage
-		restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
-
-		emitResponsesEvent := func(resEvt bridge.ResponsesStreamEvent) {
-			if slug == "responses_to_gemini" {
-				raw, _ := json.Marshal(resEvt)
-				restored, _, _ := restorer.RestoreEvent(raw)
-				for _, r := range restored {
-					var hdr struct {
-						Type string `json:"type"` // restored Responses SSE event type
-					}
-					_ = json.Unmarshal(r, &hdr)
-					appendFrame(sse.Frame{Event: hdr.Type, Data: r})
-				}
-				return
-			}
-			for _, ch := range bridge.ResponsesEventToChatChunks(&resEvt, ccState) {
-				raw, _ := json.Marshal(ch)
-				appendFrame(sse.Frame{Data: raw})
-			}
-		}
-		emitAnthropicEvent := func(evt *bridge.AnthropicStreamEvent) {
-			for _, resEvt := range bridge.AnthropicEventToResponsesEvents(rt, evt, anthState) {
-				emitResponsesEvent(resEvt)
-			}
-		}
-
-		for ev := range st.Begin("msg_legacy_gemini", clientMdl) {
-			emitAnthropicEvent(ev)
-		}
-		var mergedUsage map[string]json.RawMessage
-		for rd.Scan() {
-			payload, rawData, skip, done, _, _, hasErr := legacyGeminiFrameStep(rd.Frame(), &mergedUsage)
-			if skip || hasErr {
-				continue
-			}
-			if done {
-				break
-			}
-			for ev := range st.Process(payload, rawData) {
-				emitAnthropicEvent(ev)
-			}
-		}
-		if len(mergedUsage) > 0 {
-			usageBytes, _ := json.Marshal(map[string]any{"usageMetadata": mergedUsage})
-			var usagePayload map[string]any
-			_ = json.Unmarshal(usageBytes, &usagePayload)
-			for range st.Process(usagePayload, usageBytes) {
-			}
-		}
-		for ev := range st.Finish() {
-			if ev.Type == "message_delta" {
-				u := st.Usage()
-				anthState.InputTokens = u.InputTokens
-				anthState.CacheReadInputTokens = u.CacheReadInputTokens
-			}
-			emitAnthropicEvent(ev)
-		}
-		for _, resEvt := range bridge.FinalizeAnthropicResponsesStream(anthState) {
-			emitResponsesEvent(resEvt)
-		}
-		if slug == "chat_to_gemini" {
-			for _, ch := range bridge.FinalizeResponsesChatStream(ccState) {
-				raw, _ := json.Marshal(ch)
-				appendFrame(sse.Frame{Data: raw})
-			}
-			appendFrame(sse.Frame{Data: []byte("[DONE]")})
-		}
-
-	default:
-		return nil, fmt.Errorf("unknown route %q", slug)
-	}
-
-	if err := rd.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // runNewStage5StreamAdaptation scans rawStreamSSE with sse.NewReader, restores
 // lowered client tool calls through NewResponsesToolStream, and serializes
 // client SSE frames via sse.Append. Any scanner or restoration error returns
@@ -826,61 +348,32 @@ func runNewStage5StreamAdaptation(tm *ToolMap, rawStreamSSE []byte) ([]byte, err
 	return out, nil
 }
 
-// runLegacyStage5StreamAdaptation scans rawStreamSSE with sse.NewReader, drives
-// legacy bridge.NewResponsesClientToolStreamRestorer, classifies emitted frames
-// via bridge.CompatOutputMeaning, and appends serialized SSE wire bytes.
-// Malformed upstream frames or SSE scanner failures return an error immediately.
-func runLegacyStage5StreamAdaptation(
-	mapping bridge.ResponsesClientToolMapping,
-	rawStreamSSE []byte,
-) ([]byte, error) {
-	restorer := bridge.NewResponsesClientToolStreamRestorer(mapping)
-	rd := sse.NewReader(bytes.NewReader(rawStreamSSE))
-	out := make([]byte, 0, len(rawStreamSSE))
-
+// tryDecodeClientStream decodes client SSE frames for proto into an accumulated
+// ir.Response, returning any stream decoder or accumulator error encountered.
+func tryDecodeClientStream(proto protocol.ProtocolID, frames []sse.Frame) (*ir.Response, error) {
+	dec, err := NewStreamDecoder(proto)
+	if err != nil {
+		return nil, err
+	}
+	var events []ir.Event
+	rd := sse.NewReader(bytes.NewReader(formatSSEFrames(frames)))
 	for rd.Scan() {
-		f := rd.Frame()
-		trimmed := bytes.TrimSpace(f.Data)
-		if len(trimmed) == 0 {
-			continue
+		batch, dErr := dec.Decode(rd.Frame())
+		if dErr != nil {
+			return nil, dErr
 		}
-		payloads, _, err := restorer.RestoreEvent(f.Data)
-		if err != nil {
-			return nil, err
-		}
-		hadHeader := strings.TrimSpace(f.Event) != ""
-		for _, p := range payloads {
-			hdr := ""
-			if hadHeader {
-				var env struct {
-					Type string `json:"type"` // restored Responses SSE event type
-				}
-				// Suppress unmarshal errors on restored event headers so non-object
-				// sentinels fall back to the incoming SSE event header without failing.
-				_ = json.Unmarshal(p, &env)
-				if env.Type != "" {
-					hdr = env.Type
-				} else {
-					hdr = f.Event
-				}
-			}
-			start := len(out)
-			out = sse.Append(out, sse.Frame{Event: hdr, Data: p})
-			// Suppress CompatOutputMeaning parse errors to match legacy stream
-			// observation on unparseable or sentinel frames.
-			_, _ = bridge.CompatOutputMeaning(out[start:])
-		}
+		events = append(events, batch...)
 	}
 	if err := rd.Err(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	events = append(events, dec.Close(nil)...)
+	return ir.Accumulate(events)
 }
 
 // buildAllBenchRouteAssets constructs deterministic 2 MiB client request bodies
 // and 5,000-frame upstream SSE streams for all six Stage 1 text routes and all
-// three Stage 3 Gemini routes. Any fixture marshaling or legacy tool-mapping
-// setup failure aborts tb immediately.
+// three Stage 3 Gemini routes. Any fixture marshaling failure aborts tb.
 func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 	tb.Helper()
 
@@ -902,27 +395,19 @@ func buildAllBenchRouteAssets(tb testing.TB) []benchRouteAssets {
 
 	out := make([]benchRouteAssets, 0, len(allSpecs))
 	for _, spec := range allSpecs {
-		streamReq := buildStreamInitRequest(spec.route.Client)
-		_, mapping, _, err := legacyConvertRequest(spec.slug, streamReq)
-		if err != nil {
-			tb.Fatalf("legacyConvertRequest(%s) setup failed: %v", spec.slug, err)
-		}
 		out = append(out, benchRouteAssets{
 			spec:         spec,
 			requestBody:  reqByProto[spec.route.Client],
 			rawStreamSSE: streamByProto[spec.route.Upstream],
-			streamReq:    streamReq,
-			legMapping:   mapping,
-			includeUsage: spec.route.Client == protocol.ProtocolOpenAIChatCompletions,
+			streamReq:    buildStreamInitRequest(spec.route.Client),
 		})
 	}
 	return out
 }
 
 // buildStage5BenchAssets constructs deterministic 2 MiB client request and
-// 5,000-frame upstream SSE stream fixtures alongside precomputed restoration
-// mappings for Stage 5 same-protocol Responses client-tool benchmarks. Any
-// setup error aborts tb immediately.
+// 5,000-frame upstream SSE stream fixtures alongside a precomputed ToolMap for
+// Stage 5 same-protocol Responses client-tool benchmarks. Any setup error aborts tb.
 func buildStage5BenchAssets(tb testing.TB) benchStage5Assets {
 	tb.Helper()
 	dialect := Dialect{
@@ -935,27 +420,18 @@ func buildStage5BenchAssets(tb testing.TB) benchStage5Assets {
 	if err != nil {
 		tb.Fatalf("AdaptResponsesTools setup failed: %v", err)
 	}
-	_, legMap, err := bridge.AdaptResponsesClientToolsJSONWithMapping(
-		reqBody,
-		"OpenAI",
-		bridge.ResponsesClientToolMapping{},
-	)
-	if err != nil {
-		tb.Fatalf("AdaptResponsesClientToolsJSONWithMapping setup failed: %v", err)
-	}
 	return benchStage5Assets{
 		dialect:      dialect,
 		requestBody:  reqBody,
 		rawStreamSSE: buildBenchStage5ResponsesToolsStream5000(tb),
 		newToolMap:   newTM,
-		legMapping:   legMap,
 	}
 }
 
 // buildStreamInitRequest returns a compact client request declaring lookup_doc
-// for proto so stream conversion benchmarks initialize identical tool context
-// on convert.Exchange and legacy stream converters. Non-Messages, non-Responses
-// protocols fall back to Chat Completions with stream_options.include_usage=true.
+// for proto so stream conversion benchmarks initialize tool context on
+// convert.Exchange. Non-Messages, non-Responses protocols fall back to Chat
+// Completions with stream_options.include_usage=true.
 func buildStreamInitRequest(proto protocol.ProtocolID) []byte {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:

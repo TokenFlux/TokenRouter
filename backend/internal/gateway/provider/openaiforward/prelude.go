@@ -10,7 +10,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -292,7 +292,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// disposable.
 	if p.StripNamespacesRequired(value.Transport, profile.Passthrough) {
 		keep := p.KeepNamespaces(value.Transport, profile.Passthrough, value.Compact)
-		body, err = protocolbridge.StripOpenAIResponsesInputNamespaces(body, keep)
+		body, err = protocolopenai.StripOpenAIResponsesInputNamespaces(body, keep)
 		if err != nil {
 			p.Reject(Rejection{Status: 400, Type: "invalid_request_error", Message: err.Error(), Param: "input", ObserveUpstream: true})
 			return nil, err
