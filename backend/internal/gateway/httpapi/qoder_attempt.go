@@ -28,25 +28,17 @@ import (
 // carry observed tokens, duration and disconnect state into completion, with
 // no synthesized first-token timing.
 
-// ForwardQoderAttempt executes one selected Qoder target and writes through
-// the current Gin response. The first nonblank explicit response model wins,
-// otherwise the trimmed body model is used; callers own provider failover and
-// completion.
+// forwardQoderAttempt executes one selected Qoder target, binds gateway
+// terminal SSE error callbacks onto Target, and writes through the current Gin
+// response. Setting deferRetryableCommitted leaves pre-semantic refreshable or
+// switchable errors unwritten on keepalive-committed SSE streams so
+// UnifiedTextExecutor can run same-target credential refresh and outer provider
+// failover first.
 //
-// Errors are observed, and retain a partial result only when
-// execution reports both Served and HasUsage. Returned usage, duration and
-// client-disconnect state come from execution without synthesized first-token
-// timing.
+// The first nonblank explicit response model wins, falling back to the trimmed
+// body model; errors are observed and retain a partial result only when
+// execution reports both Served and HasUsage.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#qoder_gateway_execution
-func ForwardQoderAttempt(ctx context.Context, c *gin.Context, runtime *gatewayadapter.QoderRuntime, value *provider.Record, body []byte, wire protocol.ProtocolID, responseModels ...string) (*forward.MessagesResult, error) {
-	return forwardQoderAttempt(ctx, c, runtime, value, body, wire, false, responseModels...)
-}
-
-// forwardQoderAttempt executes one Qoder target and binds gateway terminal SSE
-// error callbacks onto Target. Setting deferRetryableCommitted leaves
-// pre-semantic refreshable or switchable errors unwritten on keepalive-committed
-// SSE streams so UnifiedTextExecutor can run same-target credential refresh and
-// outer provider failover first.
 func forwardQoderAttempt(
 	ctx context.Context,
 	c *gin.Context,

@@ -15,9 +15,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// cache_usage_scenario_test.go covers response.go and response_converted.go together.
-// It compares wire usage and internal accounting across Messages, Chat, and
-// Responses, including cache counts arriving after Gemini candidate completion.
+// cache_usage_scenario_test.go covers response.go and response_converted.go
+// across Anthropic Messages, OpenAI Chat, and OpenAI Responses clients. It
+// verifies wire usage and internal billing accounting when sparse cache token
+// counts arrive after Gemini candidate completion.
 
 // cacheWireSink captures serialized client payloads for protocol-level assertions.
 type cacheWireSink struct {

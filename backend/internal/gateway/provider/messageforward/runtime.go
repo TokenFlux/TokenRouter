@@ -11,11 +11,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// runtime.go starts Messages, counting, Chat, and Responses flows with fresh
-// attempt state. Each Messages entry creates its own preparation state before
-// invoking gateway/forward, Chat and Responses delegate to the merged IR
-// Converted flow across Anthropic, Vertex, and Bedrock targets, and counting
-// uses its retained HTTP response to finish telemetry without a usage writer.
+// runtime.go starts native Messages, token counting, and converted OpenAI
+// flows with fresh attempt state. Each native Messages entry creates its own
+// preparation state before invoking gateway/forward, Converted executes OpenAI
+// Chat or Responses requests across Anthropic, Vertex, and Bedrock targets, and
+// Count uses its retained HTTP response to finish telemetry without a usage writer.
 
 // Execute forwards one parsed Messages request using fresh attempt state for
 // the selected provider. gateway/forward controls preparation and partial
@@ -48,18 +48,6 @@ func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewa
 		telemetry.ObserveRequestResult(ctx, telemetry.RequestAttemptFromResponse(adapter.response), failure)
 	}()
 	return forward.CountTokens(ctx, adapter, adapter.input(), parsed)
-}
-
-// Chat converts an OpenAI Chat Completions body through an Anthropic, Vertex,
-// or Bedrock attempt via Converted and returns Messages completion metadata.
-func (r *Runtime) Chat(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
-	return r.Converted(ctx, output, target, protocol.ProtocolOpenAIChatCompletions, body)
-}
-
-// Responses converts an OpenAI Responses body through an Anthropic, Vertex, or
-// Bedrock attempt via Converted and returns Messages completion metadata.
-func (r *Runtime) Responses(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, body []byte) (*forward.MessagesResult, error) {
-	return r.Converted(ctx, output, target, protocol.ProtocolOpenAIResponses, body)
 }
 
 // Converted executes one IR-based OpenAI Chat or Responses conversion attempt

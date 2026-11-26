@@ -27,7 +27,7 @@ import (
 // state.
 type openAIChatExecutionAdapter struct {
 	// openAIMessagesExecutionAdapter shares the current attempt provider, context
-	// and services with RunChat; mutations during preparation remain visible here.
+	// and services with RunConvertedResponses; mutations during preparation remain visible here.
 	*openAIMessagesExecutionAdapter
 }
 
@@ -54,7 +54,7 @@ func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (openaiexe
 }
 
 // DispatchChat delegates the selected route and converts its forward result
-// for RunChat. An unhandled Grok conversion with no error falls back to
+// for RunConvertedResponses. An unhandled Grok conversion with no error falls back to
 // RawChat using the same body, model, key and TLS selection.
 func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route openaiexecution.Dispatch, body []byte, key, model string) (*openaiexecution.Result, error) {
 	var r *protocolforward.OpenAIResult
@@ -155,7 +155,7 @@ func (p *openAIChatExecutionAdapter) UpstreamSessionKey(id int64, key string) st
 }
 
 // ChatErrorResponse applies Chat HTTP-error handling to the supplied response
-// and model. It returns the handler error with no result; RunChat has already
+// and model. It returns the handler error with no result; RunConvertedResponses has already
 // installed the captured error body for this handler to read.
 func (p *openAIChatExecutionAdapter) ChatErrorResponse(r *http.Response, model string) (*openaiexecution.Result, error) {
 	_, err := p.s.chatError(r, p.c, p.provider, model)

@@ -220,9 +220,10 @@ func TestBuildQoderPayloadUsesCNModelAndClientVersion(t *testing.T) {
 	require.Equal(t, "1.1.86-hotfix.5.3", business["version"])
 }
 
-// TestBuildQoderPayloadAddsCacheControlToLastEligibleTextBlock checks that
-// AddQoderEphemeralCacheControl places the ephemeral cache marker on the last
-// nonblank text block when no explicit cache_control exists.
+// TestBuildQoderPayloadAddsCacheControlToLastEligibleTextBlock builds a Qoder
+// payload from an Anthropic Messages request without explicit cache markers.
+// AddQoderEphemeralCacheControl must attach an ephemeral cache marker only to
+// the final nonblank text block.
 func TestBuildQoderPayloadAddsCacheControlToLastEligibleTextBlock(t *testing.T) {
 	body := []byte(`{
 		"model":"claude-sonnet-4-5",

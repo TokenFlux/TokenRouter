@@ -115,10 +115,10 @@ func TestGeminiForwardConverted_CallMemoryReplayAndSignatureRetryWithStripEffort
 					_, err := executor.Forward(t.Context(), c1, provider, []byte(turn1Body))
 					require.NoError(t, err)
 				case "responses":
-					_, err := executor.ForwardAsResponses(t.Context(), c1, provider, []byte(turn1Body), nil)
+					_, err := executor.ForwardConverted(t.Context(), c1, provider, protocol.ProtocolOpenAIResponses, []byte(turn1Body))
 					require.NoError(t, err)
 				case "chat":
-					_, err := executor.ForwardAsChatCompletions(t.Context(), c1, provider, []byte(turn1Body))
+					_, err := executor.ForwardConverted(t.Context(), c1, provider, protocol.ProtocolOpenAIChatCompletions, []byte(turn1Body))
 					require.NoError(t, err)
 				}
 
@@ -282,7 +282,7 @@ func TestGeminiForwardConverted_CursorInputShapedChatSingleHopPreservesToolMapAn
 	c.Set("api_key", &apikey.APIKey{ID: 44})
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(cursorBody))
 
-	res, err := svc.ForwardAsChatCompletions(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, []byte(cursorBody))
+	res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIChatCompletions, []byte(cursorBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.NotNil(t, res.ReasoningEffort)
@@ -304,7 +304,7 @@ func TestGeminiForwardConverted_CursorInputShapedChatSingleHopPreservesToolMapAn
 }
 
 // TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
-// sends a Responses hosted web_search request through ForwardAsResponses onto
+// sends a Responses hosted web_search request through ForwardConverted onto
 // AI Studio API-key and project-bearing Code Assist OAuth Gemini targets. AI
 // Studio REST requests must normalize googleSearch to google_search, whereas
 // Code Assist OAuth requests must wrap v1internal SSE without snake-case tool
@@ -342,7 +342,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(reqBody))
 
-		res, err := svc.ForwardAsResponses(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, []byte(reqBody), nil)
+		res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Contains(t, capturedURL, "/v1beta/models/gemini-2.5-flash:generateContent")
@@ -383,7 +383,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(reqBody))
 
-		res, err := svc.ForwardAsResponses(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, []byte(reqBody), nil)
+		res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Contains(t, capturedURL, "/v1internal:streamGenerateContent?alt=sse")
@@ -686,7 +686,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-		res, err := svc.ForwardAsResponses(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, legacyResponsesBody, nil)
+		res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, legacyResponsesBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Contains(t, string(stub.requestBodies[0]), "9007199254740993")

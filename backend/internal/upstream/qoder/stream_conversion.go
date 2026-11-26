@@ -2,7 +2,6 @@ package qoder
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -481,31 +479,6 @@ func QoderStringField(values map[string]any, key string) string {
 	return strings.TrimSpace(fmt.Sprint(value))
 }
 
-// QoderTextFromEvents concatenates visible text deltas in the supplied event
-// order.
-func QoderTextFromEvents(events []SSEEvent) string {
-	var buf bytes.Buffer
-	for _, event := range events {
-		if event.Type == "text_delta" && event.Text != "" {
-			_, _ = buf.WriteString(event.Text)
-		}
-	}
-	return buf.String()
-}
-
-// NonEmptyStrings filters exactly empty strings in place and returns the reused
-// slice prefix. Whitespace-only strings remain present, and callers own the
-// input backing array because retained values overwrite its earlier elements.
-func NonEmptyStrings(values []string) []string {
-	out := values[:0]
-	for _, value := range values {
-		if value != "" {
-			out = append(out, value)
-		}
-	}
-	return out
-}
-
 // TruncateRunes limits text by Unicode code-point count and returns empty for
 // nonpositive limits. A short input retains its supplied string; truncation can
 // divide a grapheme that contains multiple runes.
@@ -519,29 +492,6 @@ func TruncateRunes(value string, limit int) string {
 	}
 	// Truncation counts Unicode code points, leaving the preceding complete runes.
 	return string(runes[:limit])
-}
-
-// GjsonString reads a top-level string field after decoding the complete JSON
-// object. Malformed JSON, missing key, or a nonstring value returns empty text;
-// path is a literal key rather than a dotted selector.
-func GjsonString(body []byte, path string) string {
-	var decoded map[string]any
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		// Complete JSON decode failure leaves no usable top-level field. The empty
-		// result matches this helper's handling of missing or nonstring optional
-		// values.
-		return ""
-	}
-	value, _ := decoded[path].(string)
-	return value
-}
-
-// GjsonBool reads a selector and applies gjson's boolean conversion to its
-// result. True literals, recognized true strings, and nonzero numbers produce
-// true; missing, null, unsupported, or unrecognized string values produce
-// false.
-func GjsonBool(body []byte, path string) bool {
-	return gjson.GetBytes(body, path).Bool()
 }
 
 // FirstNonEmptyQoder selects the first candidate containing non-whitespace

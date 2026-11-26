@@ -11,15 +11,14 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // response_stream.go reads Antigravity v1internal SSE for native Gemini
-// streaming or buffered collection and exposes shared stream writer and request
-// image-size helpers.
+// streaming or buffered collection and exposes shared envelope unwrapping and
+// request image-size helpers.
 //
 // Antigravity generation arrives as Gemini data inside v1internal SSE frames,
 // even for buffered client requests. Native and converted readers share
@@ -66,110 +65,6 @@ type (
 		ClientDisconnect bool
 	}
 )
-
-// ClientWriter writes and flushes synchronously while retaining a
-// client-disconnect observation for stream handlers.
-type ClientWriter struct {
-	// w is the borrowed stream destination; ClientWriter writes synchronously and
-	// leaves its closing or request lifecycle to the output owner.
-	w upstream.OutputWriter
-	// flusher is required for successful writes and supplies synchronous flush
-	// calls; its interface reports no flush error to ClientWriter.
-	flusher http.Flusher
-	// disconnected stays true after a write error, suppressing later writes while
-	// the owning handler can continue upstream usage collection.
-	disconnected bool
-	prefix       string // response-path diagnostic log prefix
-	// beforeFirstWrite optionally prepares headers before output; it is cleared
-	// before invocation so serialized reentry does not invoke the hook again.
-	beforeFirstWrite func()
-}
-
-// NewClientWriter constructs a serial-use stream writer borrowing w and a
-// nonnil flusher. Callers own resource closing and decide whether to continue
-// upstream collection after Disconnected becomes true.
-func NewClientWriter(w upstream.OutputWriter, flusher http.Flusher, prefix string) *ClientWriter {
-	return &ClientWriter{w: w, flusher: flusher, prefix: prefix}
-}
-
-// Write prepares the first output, writes p synchronously, and flushes after a
-// successful write. A prior disconnect or write error returns false; the
-// flusher reports no delivery error, and callers serialize access.
-func (cw *ClientWriter) Write(p []byte) bool {
-	if cw.disconnected {
-		return false
-	}
-	cw.prepareFirstWrite()
-	if _, err := cw.w.Write(p); err != nil {
-		cw.markDisconnected()
-		return false
-	}
-	cw.flusher.Flush()
-	return true
-}
-
-// Fprintf prepares the first output, formats into the borrowed destination,
-// and flushes on successful writing. Write failure or prior disconnect returns
-// false; callers serialize access and own downstream resource cleanup.
-func (cw *ClientWriter) Fprintf(format string, args ...any) bool {
-	if cw.disconnected {
-		return false
-	}
-	cw.prepareFirstWrite()
-	if _, err := fmt.Fprintf(cw.w, format, args...); err != nil {
-		cw.markDisconnected()
-		return false
-	}
-	cw.flusher.Flush()
-	return true
-}
-
-// Disconnected reports whether this writer has already observed a client write
-// failure.
-func (cw *ClientWriter) Disconnected() bool { return cw.disconnected }
-
-// prepareFirstWrite invokes the optional header-preparation hook before its
-// first participating write. It clears the hook before invocation to tolerate
-// serialized reentry; callers serialize access to writer state.
-//
-// Clearing precedes callback execution because a nested write can invoke this
-// helper again. That nested write can begin the response before the outer
-// write emits bytes, so the hook prepares its headers before starting nested
-// output. A nested write failure can mark disconnect; this hook itself does
-// not abort the outer Write or Fprintf call.
-func (cw *ClientWriter) prepareFirstWrite() {
-	if cw.beforeFirstWrite == nil {
-		return
-	}
-	prepare := cw.beforeFirstWrite
-	// Clear the hook before invoking it so a callback that performs a serialized
-	// nested write does not recursively prepare the same output head.
-	cw.beforeFirstWrite = nil
-	prepare()
-}
-
-// markDisconnected retains the client-write failure observation and logs its
-// response path.
-func (cw *ClientWriter) markDisconnected() {
-	cw.disconnected = true
-	logger.LegacyPrintf("service.antigravity_gateway", "Client disconnected during streaming (%s), continuing to drain upstream for billing", cw.prefix)
-}
-
-// HandleStreamReadError classifies cancellation or a read error after client
-// disconnect as handled collection termination. A handled result tells the
-// caller to return collected usage with disconnect=true; other errors retain
-// ordinary failure handling.
-func HandleStreamReadError(err error, clientDisconnected bool, prefix string) (disconnect bool, handled bool) {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		logger.LegacyPrintf("service.antigravity_gateway", "Context canceled during streaming (%s), returning collected usage", prefix)
-		return true, true
-	}
-	if clientDisconnected {
-		logger.LegacyPrintf("service.antigravity_gateway", "Upstream read error after client disconnect (%s): %v, returning collected usage", prefix, err)
-		return true, true
-	}
-	return false, false
-}
 
 // HandleGeminiStreamingResponse unwraps and normalizes native Gemini SSE frames.
 // Shared consumption validates completion and provider errors before delivery.

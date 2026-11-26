@@ -30,12 +30,12 @@ import (
 	openaiwsv2 "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws/relay"
 )
 
-// Fast policy checks read a frame's current or retained session model before
-// deciding whether its service tier is accepted, removed or blocked. These
-// scenarios compare default policy, user rules, explicit force and filtering,
-// including requests that omit model or tier after a prior turn. Post-policy
-// metadata describes the actual accepted frame rather than the client's
-// pre-filter tier.
+// passthrough_policy_scenario_test.go covers openai_ws_v2_passthrough_adapter.go
+// and openai_ws_ingress_execution_adapter.go across service-tier policy,
+// native carrier replay, and waiting-admission barriers. Fast policy checks
+// read a frame's current or retained session model before deciding whether its
+// service tier is accepted, removed, or blocked across default policy, user
+// rules, explicit force, and turns that omit model or tier.
 //
 // Fixture frame wrappers call the production policy and lifecycle helpers
 // while retaining observable scripted reads and writes. Separate usage atoms

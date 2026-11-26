@@ -24,8 +24,8 @@ import (
 )
 
 // response_converted.go reads streaming and buffered OpenAI Responses SSE
-// streams through convert.Exchange for any client protocol while preserving
-// upstream billing usage, pre-conversion model observation, and failover windows.
+// streams through convert.Exchange for any client protocol while defining
+// shared CompatResponseResult metadata and serialized SSE header writers.
 // OutputContext.NextEvent marks every non-empty payload write as CommitForRetry,
 // so writing a non-semantic leading frame (such as message_start or an opening
 // assistant role chunk) immediately would close provider failover before actual
@@ -39,6 +39,36 @@ import (
 // remain eligible for retry. Response headers stay deferred via OutputContext
 // until actual client frames flush, while early-committed HTTP 200 SSE streams
 // receive untimed client-protocol terminal error events on failure or timeout.
+
+// CompatResponseResult carries reader-specific usage and upstream/request
+// metadata for inbound result adaptation.
+type CompatResponseResult struct {
+	// ReasoningEffort is the optional request reasoning level. ResolvedTier is the
+	// optional request tier. Both can share caller-owned string storage; readers
+	// lacking these annotations leave them nil, and consumers keep pointed-to values stable.
+	ReasoningEffort, ResolvedTier *string
+	// ResponseID is a Responses turn ID when the selected reader records it;
+	// readers omitting turn identity leave this field empty.
+	ResponseID string
+	// ClientDisconnect is populated by stream readers when downstream delivery
+	// fails or policy forces output halt, while buffered readers leave it zero.
+	ClientDisconnect bool
+	// RequestID is the upstream HTTP request identity. Model is the client model.
+	// UpstreamModel is the selected upstream request model. UpstreamResponseModel
+	// is the raw model echoed by the upstream response before client rewriting.
+	// ServiceTier is the observed upstream response tier. These describe the same
+	// attempt independently of ResponseID and the inbound handler's separately
+	// selected billing model.
+	RequestID, Model, UpstreamModel, UpstreamResponseModel, ServiceTier string
+	// UpstreamHeaders shares the response header map with the executor; callers
+	// clone it before edits that would alter another consumer's observation.
+	UpstreamHeaders http.Header
+	Usage           wire.ForwardUsage // observed upstream billing usage
+	Stream          bool              // client streaming response mode
+	Duration        time.Duration     // total response handling duration
+
+	SearchCount int // observed native search calls
+}
 
 // ConvertedFailure describes either a pre-output failover error or the client
 // status, type, code, and message selected for an unrecoverable stream failure.
@@ -117,6 +147,29 @@ type convertedResponseModelTracker struct {
 	nonTerminal         string // unanimous non-terminal response.model candidate
 	nonTerminalConflict bool   // true when non-terminal frames disagreed on model
 	terminal            string // authoritative terminal response.model value
+}
+
+// NewCompatStreamHeaderWriter returns a closure that commits filtered HTTP 200
+// SSE headers on its first invocation. Construction retains headers and the
+// required filter without writing. Serialize closure calls: its ordinary
+// boolean is set before filtering/writing, and repeated calls perform no
+// further header work.
+func NewCompatStreamHeaderWriter(c *upstream.OutputContext, headers http.Header, filter func(http.Header, http.Header)) func() {
+	written := false
+	return func() {
+		if written {
+			return
+		}
+		// Claim this serialized closure before filtering and committing headers,
+		// so later conversion chunks cannot repeat the first-output header side effects.
+		written = true
+		filter(c.Writer.Header(), headers)
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
+		c.Writer.WriteHeader(http.StatusOK)
+	}
 }
 
 // ReadConvertedBuffered reads an upstream Responses SSE body through

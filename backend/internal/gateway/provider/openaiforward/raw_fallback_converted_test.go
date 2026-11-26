@@ -205,12 +205,12 @@ func (f *fakeConvertedRawChatPorts) ConvertedRawOptions(_ *http.Response, source
 // CyberPolicy reports f.cyberMarked to simulate upstream cyber-policy detection.
 func (f *fakeConvertedRawChatPorts) CyberPolicy() bool { return f.cyberMarked }
 
-// TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache
+// TestRunConvertedRawChat_ResponsesRecoversPlainCarrierWithoutReasoningHistoryCache
 // sends a summary-less Responses reasoning item carrying a trc1:plain carrier
-// through ResponsesViaRawChat. It verifies that reasoning_content reaches the
+// through RunConvertedRawChat. It verifies that reasoning_content reaches the
 // Chat upstream, PrepareModel runs after encoding, and Grok prompt_cache_key
 // fields are stripped before sending.
-func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(t *testing.T) {
+func TestRunConvertedRawChat_ResponsesRecoversPlainCarrierWithoutReasoningHistoryCache(t *testing.T) {
 	plainCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemePlain,
 		Text:   "Check migration lock order before running DDL.",
@@ -235,10 +235,10 @@ func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(
 		},
 	}
 
-	res, err := ResponsesViaRawChat(t.Context(), []byte(reqBody), ports)
+	res, err := RunConvertedRawChat(t.Context(), protocol.ProtocolOpenAIResponses, []byte(reqBody), "", ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
-	require.Equal(t, 1, ports.preparedCalls, "ResponsesViaRawChat must call PrepareModel after encoding")
+	require.Equal(t, 1, ports.preparedCalls, "RunConvertedRawChat must call PrepareModel after encoding")
 	require.True(t, ports.grokUsageCalled)
 	require.Equal(t, RawChatEndpoint, res.UpstreamEndpoint)
 	require.Equal(t, "deepseek-reasoner", res.UpstreamResponseModel)
@@ -252,11 +252,11 @@ func TestResponsesViaRawChat_IRRecoversPlainCarrierWithoutReasoningHistoryCache(
 	require.Contains(t, ports.sinkBuf.String(), "Migration complete.")
 }
 
-// TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel sends an
-// Anthropic Messages request with StripEffort=true through MessagesViaRawChat.
-// It verifies post-encoding PrepareModel execution, pre-stripped
-// ReasoningEffort retention on Result, and source-protocol HTTP >= 400 error routing.
-func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *testing.T) {
+// TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel
+// sends an Anthropic Messages request with StripEffort=true through
+// RunConvertedRawChat. It verifies post-encoding PrepareModel execution,
+// pre-stripped ReasoningEffort retention on Result, and source-protocol HTTP >= 400 error routing.
+func TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel(t *testing.T) {
 	reqBody := `{"model":"claude-sonnet-4-5","max_tokens":512,"stream":false,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"summarize"}]}`
 	jsonReply := `{"id":"chatcmpl_m1","object":"chat.completion","created":1760001100,"model":"glm-5","choices":[{"index":0,"message":{"role":"assistant","content":"Summary ready."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":6,"total_tokens":24}}`
 
@@ -271,7 +271,7 @@ func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *test
 		},
 	}
 
-	res, err := MessagesViaRawChat(t.Context(), []byte(reqBody), "claude-sonnet-4-5", ports)
+	res, err := RunConvertedRawChat(t.Context(), protocol.ProtocolAnthropicMessages, []byte(reqBody), "claude-sonnet-4-5", ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.Equal(t, 1, ports.preparedCalls)
@@ -291,7 +291,7 @@ func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *test
 			Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"invalid parameter"}}`)),
 		},
 	}
-	_, err = MessagesViaRawChat(t.Context(), []byte(reqBody), "claude-sonnet-4-5", errPorts)
+	_, err = RunConvertedRawChat(t.Context(), protocol.ProtocolAnthropicMessages, []byte(reqBody), "claude-sonnet-4-5", errPorts)
 	require.NoError(t, err)
 	require.Equal(t, protocol.ProtocolAnthropicMessages, errPorts.errSource)
 
@@ -311,7 +311,7 @@ func TestMessagesViaRawChat_IRPreservesPreStrippedEffortAndPreparesModel(t *test
 			Body:       io.NopCloser(strings.NewReader(jsonReply)),
 		},
 	}
-	_, err = MessagesViaRawChat(t.Context(), []byte(disabledMaxReq), "claude-sonnet-4-5", minPorts)
+	_, err = RunConvertedRawChat(t.Context(), protocol.ProtocolAnthropicMessages, []byte(disabledMaxReq), "claude-sonnet-4-5", minPorts)
 	require.NoError(t, err)
 	require.Len(t, minPorts.sentBodies, 1)
 	require.Contains(t, string(minPorts.sentBodies[0]), `"reasoning_effort":"minimal"`)

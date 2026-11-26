@@ -8,6 +8,7 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // openai_text_anthropic.go dispatches Messages, Chat, and Responses requests to
@@ -49,7 +50,7 @@ func (s *OpenAITextExecutor) NativeChat(
 		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider},
 		kind:                           openaiexecution.NativeChat,
 	}
-	result, err := openaiexecution.ForwardNativeChat(ctx, body, defaultMappedModel, adapter)
+	result, err := openaiexecution.ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIChatCompletions, body, defaultMappedModel, adapter)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err
@@ -69,7 +70,7 @@ func (s *OpenAITextExecutor) NativeResponses(
 		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider},
 		kind:                           openaiexecution.NativeResponses,
 	}
-	result, err := openaiexecution.ForwardNativeResponses(ctx, body, defaultMappedModel, adapter)
+	result, err := openaiexecution.ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIResponses, body, defaultMappedModel, adapter)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err

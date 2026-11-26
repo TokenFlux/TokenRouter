@@ -16,9 +16,10 @@ import (
 )
 
 // cache_usage_scenario_test.go covers response_stream.go and
-// response_converted.go. A terminal candidate precedes sparse cache metadata,
-// requiring every client protocol to postpone final usage until the shared
-// reader finishes.
+// response_converted.go across Anthropic Messages, OpenAI Chat, and OpenAI
+// Responses clients. When a terminal candidate arrives before sparse cache
+// metadata, every client protocol must postpone final usage emission until the
+// shared stream reader finishes collecting trailing counters.
 
 // cacheClientSink retains serialized protocol output without network effects.
 type cacheClientSink struct {

@@ -9,6 +9,7 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // openai_text_raw.go dispatches native and converted requests to Chat-only
@@ -50,7 +51,7 @@ func (s *OpenAITextExecutor) MessagesViaRawChat(
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
 	ports := s.newConvertedRawChatAdapter(c, provider, openaiexecution.NativeMessages, tlsRouterMatch)
-	result, err := openaiexecution.MessagesViaRawChat(ctx, body, defaultMappedModel, ports)
+	result, err := openaiexecution.RunConvertedRawChat(ctx, protocol.ProtocolAnthropicMessages, body, defaultMappedModel, ports)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err
@@ -67,7 +68,7 @@ func (s *OpenAITextExecutor) ResponsesViaRawChat(
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
 	ports := s.newConvertedRawChatAdapter(c, provider, openaiexecution.NativeResponses, tlsRouterMatch)
-	result, err := openaiexecution.ResponsesViaRawChat(ctx, body, ports)
+	result, err := openaiexecution.RunConvertedRawChat(ctx, protocol.ProtocolOpenAIResponses, body, "", ports)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err

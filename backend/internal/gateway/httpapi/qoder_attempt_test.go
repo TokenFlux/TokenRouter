@@ -174,7 +174,7 @@ func TestQoderForwardContextDetachesStreamingFromClientCancellation(t *testing.T
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
 			body := []byte(`{"model":"auto","stream":` + strconv.FormatBool(stream) + `,"messages":[{"role":"user","content":"hi"}]}`)
-			result, err := ForwardQoderAttempt(ctx, c, fixture.Runtime, value, body, protocolcore.ProtocolOpenAIChatCompletions)
+			result, err := forwardQoderAttempt(ctx, c, fixture.Runtime, value, body, protocolcore.ProtocolOpenAIChatCompletions, false)
 			require.Equal(t, 1, calls)
 			if stream {
 				require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestQoderForwardPartialResult(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	result, err := ForwardQoderAttempt(c.Request.Context(), c, s.Runtime, a, []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolOpenAIChatCompletions)
+	result, err := forwardQoderAttempt(c.Request.Context(), c, s.Runtime, a, []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolOpenAIChatCompletions, false)
 	if err == nil || !strings.Contains(rec.Body.String(), "served") {
 		t.Fatalf("fixture did not reach post-output failure: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestQoderCanceledBeforeForward(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
-	_, err := ForwardQoderAttempt(ctx, c, s.Runtime, a, []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolOpenAIChatCompletions)
+	_, err := forwardQoderAttempt(ctx, c, s.Runtime, a, []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolOpenAIChatCompletions, false)
 	if len(client.Requests) != 0 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("already canceled request starts %d upstream inference(s); err=%v", len(client.Requests), err)
 	}
@@ -260,7 +260,7 @@ func TestQoderGatewayAllowsExplicitPreviewCompatibilityMapping(t *testing.T) {
 	}
 	body := []byte(`{"model":"qwen3.8-max-preview","messages":[{"role":"user","content":"hi"}],"stream":true}`)
 
-	result, err := ForwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions)
+	result, err := forwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, false)
 
 	require.NoError(t, err)
 	require.Equal(t, "qwen3.8-max-preview", result.Model)
@@ -286,7 +286,7 @@ func TestQoderGatewayForwardUsesOriginalModelAfterGroupMapping(t *testing.T) {
 			path: "/v1/chat/completions",
 			body: []byte(`{"model":"qmodel","messages":[{"role":"user","content":"hi"}],"stream":false}`),
 			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*forwardcore.MessagesResult, error) {
-				return ForwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, responseModel)
+				return forwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, false, responseModel)
 			},
 		},
 		{
@@ -294,7 +294,7 @@ func TestQoderGatewayForwardUsesOriginalModelAfterGroupMapping(t *testing.T) {
 			path: "/v1/responses",
 			body: []byte(`{"model":"qmodel","input":"hi","stream":false}`),
 			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*forwardcore.MessagesResult, error) {
-				return ForwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIResponses, responseModel)
+				return forwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIResponses, false, responseModel)
 			},
 		},
 		{
@@ -302,7 +302,7 @@ func TestQoderGatewayForwardUsesOriginalModelAfterGroupMapping(t *testing.T) {
 			path: "/v1/messages",
 			body: []byte(`{"model":"qmodel","max_tokens":16,"messages":[{"role":"user","content":"hi"}],"stream":false}`),
 			call: func(ctx context.Context, svc *gatewaytestkit.QoderFixture, c *gin.Context, provider *providercore.Record, body []byte, responseModel string) (*forwardcore.MessagesResult, error) {
-				return ForwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages, responseModel)
+				return forwardQoderAttempt(ctx, c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages, false, responseModel)
 			},
 		},
 	}
@@ -751,7 +751,7 @@ func TestQoderGatewayDoesNotCommitConversationOnUpstreamFailure(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	_, err := ForwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions)
+	_, err := forwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, false)
 	require.Error(t, err)
 
 	client.Err = nil
@@ -799,7 +799,7 @@ func TestQoderGatewayReservesConversationAfterUpstreamAcceptsBeforeStreamComplet
 	// independently; join forwarding after pipe completion before reading its error.
 	go func() {
 		defer wg.Done()
-		_, firstErr = ForwardQoderAttempt(context.Background(), firstCtx, svc.Runtime, provider, body1, protocolcore.ProtocolAnthropicMessages)
+		_, firstErr = forwardQoderAttempt(context.Background(), firstCtx, svc.Runtime, provider, body1, protocolcore.ProtocolAnthropicMessages, false)
 	}()
 	client.waitForCalls(1)
 
@@ -859,7 +859,7 @@ func TestQoderGatewayDoesNotCommitFailedPostToolStreamAsComplete(t *testing.T) {
 	// independently; join forwarding after pipe completion before reading its error.
 	go func() {
 		defer wg.Done()
-		_, firstErr = ForwardQoderAttempt(context.Background(), firstCtx, svc.Runtime, provider, body1, protocolcore.ProtocolAnthropicMessages)
+		_, firstErr = forwardQoderAttempt(context.Background(), firstCtx, svc.Runtime, provider, body1, protocolcore.ProtocolAnthropicMessages, false)
 	}()
 	client.waitForCalls(1)
 
@@ -872,7 +872,7 @@ func TestQoderGatewayDoesNotCommitFailedPostToolStreamAsComplete(t *testing.T) {
 	failedCtx, _ := gin.CreateTestContext(failedRec)
 	failedCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body2))
 	failedCtx.Request.Header.Set("User-Agent", "claude-cli/2.1.177 (external, cli)")
-	_, failedErr := ForwardQoderAttempt(context.Background(), failedCtx, svc.Runtime, provider, body2, protocolcore.ProtocolAnthropicMessages)
+	_, failedErr := forwardQoderAttempt(context.Background(), failedCtx, svc.Runtime, provider, body2, protocolcore.ProtocolAnthropicMessages, false)
 	require.Error(t, failedErr)
 
 	retryPayload := qoderForwardMessagesForTest(t, svc, provider, "", body2, qoderHeader("User-Agent", "claude-cli/2.1.177 (external, cli)"))
@@ -935,7 +935,7 @@ func TestQoderGatewayRollsBackAcceptedConversationOnStreamParseFailure(t *testin
 	failedCtx, _ := gin.CreateTestContext(failedRec)
 	failedCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body2))
 	failedCtx.Request.Header.Set("User-Agent", "claude-cli/2.1.177 (external, cli)")
-	_, failedErr := ForwardQoderAttempt(context.Background(), failedCtx, svc.Runtime, provider, body2, protocolcore.ProtocolAnthropicMessages)
+	_, failedErr := forwardQoderAttempt(context.Background(), failedCtx, svc.Runtime, provider, body2, protocolcore.ProtocolAnthropicMessages, false)
 	require.Error(t, failedErr)
 
 	client.Body = "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"OK\\\"}}]}\"}\n\n" +
@@ -1367,7 +1367,7 @@ func TestQoderGatewayUsageComesFromUpstreamSSE(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
-	result, err := ForwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages)
+	result, err := forwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages, false)
 
 	require.NoError(t, err)
 	require.Equal(t, 1234, result.Usage.InputTokens)
@@ -1783,7 +1783,7 @@ func TestQoderGatewayForwardChatCompletionsHonorsCanceledContext(t *testing.T) {
 	}})
 	svc := gatewaytestkit.NewQoderFixture(tokenSource, nil, nil)
 
-	_, err := ForwardQoderAttempt(ctx, c, svc.Runtime, provider, []byte(`{"model":"auto","messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolOpenAIChatCompletions)
+	_, err := forwardQoderAttempt(ctx, c, svc.Runtime, provider, []byte(`{"model":"auto","messages":[{"role":"user","content":"hi"}]}`), protocolcore.ProtocolOpenAIChatCompletions, false)
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, c.Writer.Written())
@@ -1856,7 +1856,7 @@ func qoderForwardChatCompletionsResultAndBodyForTest(t *testing.T, svc *gatewayt
 	for _, header := range headers {
 		c.Request.Header.Set(header.key, header.value)
 	}
-	result, err := ForwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions)
+	result, err := forwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, false)
 	require.NoError(t, err)
 	return result, rec.Body.String()
 }
@@ -1913,7 +1913,7 @@ func qoderForwardMessagesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit.
 	if strings.EqualFold(strings.TrimSpace(c.Request.Header.Get("X-Test-Claude-Code-Context")), "true") {
 		c.Request = c.Request.WithContext(requeststate.SetClaudeCodeClient(c.Request.Context(), true))
 	}
-	result, err := ForwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages)
+	result, err := forwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolAnthropicMessages, false)
 	require.NoError(t, err)
 	return result, rec.Body.String()
 }
@@ -1933,7 +1933,7 @@ func qoderForwardResponsesResultAndBodyForTest(t *testing.T, svc *gatewaytestkit
 			c.Request.Header.Set(header.key, header.value)
 		}
 	}
-	result, err := ForwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIResponses)
+	result, err := forwardQoderAttempt(context.Background(), c, svc.Runtime, provider, body, protocolcore.ProtocolOpenAIResponses, false)
 	require.NoError(t, err)
 	return result, rec.Body.String()
 }
@@ -2449,11 +2449,11 @@ func TestQoderThinkingFlowsThroughAllEndpoints(t *testing.T) {
 			var err error
 			switch tt.endpoint {
 			case "chat":
-				_, err = ForwardQoderAttempt(context.Background(), c, service.Runtime, provider, []byte(tt.body), protocolcore.ProtocolOpenAIChatCompletions)
+				_, err = forwardQoderAttempt(context.Background(), c, service.Runtime, provider, []byte(tt.body), protocolcore.ProtocolOpenAIChatCompletions, false)
 			case "responses":
-				_, err = ForwardQoderAttempt(context.Background(), c, service.Runtime, provider, []byte(tt.body), protocolcore.ProtocolOpenAIResponses)
+				_, err = forwardQoderAttempt(context.Background(), c, service.Runtime, provider, []byte(tt.body), protocolcore.ProtocolOpenAIResponses, false)
 			case "messages":
-				_, err = ForwardQoderAttempt(context.Background(), c, service.Runtime, provider, []byte(tt.body), protocolcore.ProtocolAnthropicMessages)
+				_, err = forwardQoderAttempt(context.Background(), c, service.Runtime, provider, []byte(tt.body), protocolcore.ProtocolAnthropicMessages, false)
 			default:
 				t.Fatalf("unexpected endpoint %q", tt.endpoint)
 			}
@@ -2503,7 +2503,7 @@ func TestQoderThinkingUsesProviderMappedRouteKey(t *testing.T) {
 		"stream":true
 	}`)
 
-	result, err := ForwardQoderAttempt(context.Background(), c, service.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions)
+	result, err := forwardQoderAttempt(context.Background(), c, service.Runtime, provider, body, protocolcore.ProtocolOpenAIChatCompletions, false)
 	require.NoError(t, err)
 	require.Equal(t, "qmodel_38max", result.UpstreamModel)
 	payload := qoderLastUpstreamPayloadForTest(t, client)

@@ -30,13 +30,12 @@ import (
 	geminicli "github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 )
 
-// gemini_attempts.go executes Gemini Messages and native actions and assembles
-// their response observations.
-// Gemini Messages and native actions use one selected-provider exchange while
-// keeping the client model and upstream model separate. Project-bearing OAuth
-// generation can request an upstream stream for a buffered client, and native
-// counting can return an estimate when the OAuth token lacks the required
-// scope.
+// gemini_attempts.go executes native Gemini actions and shared exchange retries,
+// assembling response observations and provider error classifications. Native
+// generation and counting use one selected-provider exchange while keeping the
+// client model and upstream model separate. Project-bearing OAuth generation
+// can request an upstream stream for a buffered client, and native counting can
+// return an estimate when the OAuth token lacks the required scope.
 //
 // Temporary error rules can be applied inside the retry loop before final
 // presentation. An internal response marker carries that completed decision so
@@ -124,13 +123,6 @@ func (s *Gemini) validateUpstreamBaseURL(raw string) (string, error) {
 	return normalized, nil
 }
 
-// Forward converts one selected-provider Anthropic Messages request into Gemini
-// via ForwardConverted and returns separate client and wire model metadata.
-// @project-doc docs/interfaces/gemini_upstream.md#gemini_native_execution
-func (s *Gemini) Forward(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, body []byte) (*forwardcore.MessagesResult, error) {
-	return s.ForwardConverted(ctx, output, provider, protocolcore.ProtocolAnthropicMessages, body)
-}
-
 // ForwardNative executes generateContent, streamGenerateContent, or countTokens
 // for a selected provider. Missing model, action, or body receives a local
 // Google error, and native part/signature cleanup precedes attribute
@@ -142,6 +134,7 @@ func (s *Gemini) Forward(ctx context.Context, output Output, provider *gatewaypr
 // use provider policy and protocol presentation, while successful generation
 // returns separate logical model, wire model, token usage, and image
 // observations.
+// @project-doc docs/interfaces/gemini_upstream.md#gemini_native_execution
 func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*forwardcore.MessagesResult, error) {
 	c := &attempt{Output: output}
 

@@ -396,17 +396,3 @@ func patchConvertedChatBody(body []byte, patch convertedChatBodyPatch) ([]byte, 
 
 	return encodeConvertedObjectMembers(members)
 }
-
-// MessagesViaRawChat converts an Anthropic Messages request into a Chat
-// Completions exchange via RunConvertedRawChat and writes Messages output.
-// Callers keep ctx and request bindings alive until reading finishes.
-func MessagesViaRawChat(ctx context.Context, body []byte, defaultMappedModel string, p ConvertedRawChatPorts) (*Result, error) {
-	return RunConvertedRawChat(ctx, protocol.ProtocolAnthropicMessages, body, defaultMappedModel, p)
-}
-
-// ResponsesViaRawChat converts an OpenAI Responses request into a Chat
-// Completions exchange via RunConvertedRawChat and writes Responses output.
-// Callers keep ctx and request bindings alive until reading finishes.
-func ResponsesViaRawChat(ctx context.Context, body []byte, p ConvertedRawChatPorts) (*Result, error) {
-	return RunConvertedRawChat(ctx, protocol.ProtocolOpenAIResponses, body, "", p)
-}

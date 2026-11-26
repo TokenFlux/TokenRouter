@@ -12,15 +12,16 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 )
 
-// openai_protocol_execution_chat.go dispatches Chat execution through the
-// merged IR Responses runner and shared request services.
-// Chat execution creates one attempt adapter around the selected provider and
-// shared request services. The runner owns conversion and response recovery,
-// while the HTTP facade captures the upstream model from a returned result,
-// including a partial result that accompanies an error.
+// openai_protocol_execution.go defines OpenAITextExecutor and dispatches Chat
+// Completions and Anthropic Messages execution through the merged IR Responses
+// runner and shared request services. Each entry constructs a request-local
+// attempt adapter around the selected provider, delegates conversion and
+// response recovery to RunConvertedResponses, and captures observed upstream
+// response models onto the Gin context before returning results and errors.
 
 // OpenAITextExecutor binds app-owned protocol execution and shared session
 // services. Each entry creates request-local adapter state while these service
@@ -46,7 +47,7 @@ type OpenAITextExecutor struct {
 	// Codex quota-header observation service
 	CodexUsage *provideradapter.CodexUsageObserver
 	// ForcedTemplate supplies optional Codex instructions for Messages conversion;
-	// RunMessages skips template rendering when this configured text is empty.
+	// RunConvertedResponses skips template rendering when this configured text is empty.
 	ForcedTemplate string
 	// ResponseTTL supplies PromptCache.Bind expiry. Configure this callback before
 	// Messages execution can publish a new digest-chain cache binding.
@@ -71,11 +72,11 @@ func (s *OpenAITextExecutor) Chat(
 
 // ChatWithCacheIsolation executes Chat using a new adapter for this call.
 // compatPromptCacheTenantIsolated records whether the supplied key already
-// carries API-key isolation, preventing RunChat from isolating that seed
-// again; returned partial observations can accompany an error.
+// carries API-key isolation, preventing RunConvertedResponses from isolating
+// that seed again; returned partial observations can accompany an error.
 func (s *OpenAITextExecutor) ChatWithCacheIsolation(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error) {
 	p := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
-	result, err := openaiexecution.RunChat(ctx, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
+	result, err := openaiexecution.RunConvertedResponses(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err
@@ -92,4 +93,29 @@ func (s *OpenAITextExecutor) chatError(
 	requestedModel ...string,
 ) (*forwardcore.OpenAIResult, error) {
 	return s.Output.CompatError(resp, c, provider, WriteForwardChatError, WriteForwardChatErrorBody, requestedModel...)
+}
+
+// Messages executes one selected provider attempt through RunConvertedResponses
+// for Anthropic Messages input. The HTTP context and bound services remain live
+// through synchronous output and model capture; callers inspect both returned
+// observation and error before deciding completion or another provider.
+func (s *OpenAITextExecutor) Messages(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error) {
+	ports := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
+	result, err := openaiexecution.RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel, false, ports)
+	out := openaiexecution.ToForwardResult(result)
+	captureResponseModel(c, out)
+	return out, err
+}
+
+// messagesError handles an upstream HTTP rejection using Anthropic envelope
+// and body writers. The caller owns response closure and may supply a
+// scheduling model; CompatError can return a failover signal before final
+// client error output.
+func (s *OpenAITextExecutor) messagesError(
+	resp *http.Response,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	requestedModel ...string,
+) (*forwardcore.OpenAIResult, error) {
+	return s.Output.CompatError(resp, c, provider, WriteForwardAnthropicError, WriteForwardAnthropicErrorBody, requestedModel...)
 }

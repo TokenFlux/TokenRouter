@@ -1213,18 +1213,3 @@ func deleteConvertedMember(members []rawConvertedMember, name string) []rawConve
 		return m.name == name
 	})
 }
-
-// RunMessages executes an Anthropic Messages attempt through the merged IR
-// Responses runner or delegates non-Responses provider routes via p. Callers
-// keep ctx and request bindings alive until response reading completes.
-func RunMessages(ctx context.Context, body []byte, promptCacheKey, defaultMappedModel string, p ConvertedResponsesPorts) (*Result, error) {
-	return RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, body, promptCacheKey, defaultMappedModel, false, p)
-}
-
-// RunChat executes an OpenAI Chat Completions attempt through the merged IR
-// Responses runner or delegates non-Responses provider routes via p.
-// compatPromptCacheTenantIsolated prevents double API-key isolation when the
-// caller-supplied promptCacheKey is already tenant-scoped.
-func RunChat(ctx context.Context, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, p ConvertedResponsesPorts) (*Result, error) {
-	return RunConvertedResponses(ctx, protocol.ProtocolOpenAIChatCompletions, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
-}

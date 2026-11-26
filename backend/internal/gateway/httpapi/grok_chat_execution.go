@@ -404,7 +404,7 @@ func (s *GrokExecutor) grokHealth() *provideradapter.GrokHealth {
 }
 
 // handleConvertedChatHTTPError classifies an upstream HTTP >= 400 response for
-// chatResponsesIR and applies Grok provider health policy at most once per
+// ChatResponses and applies Grok provider health policy at most once per
 // attempt. Request-scoped cyber-policy, content-policy, invalid-parameter, and
 // oversize rejections write terminal Chat errors directly without penalizing
 // provider health or scheduling cooldowns.

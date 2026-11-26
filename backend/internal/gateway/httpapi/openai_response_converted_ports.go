@@ -30,8 +30,8 @@ type openAIConvertedResponsesAdapter struct {
 	*openAIChatExecutionAdapter // shared Messages and Chat attempt services
 }
 
-// newConvertedResponsesAdapter constructs an attempt-scoped adapter that routes
-// RunMessages and RunChat into RunConvertedResponses.
+// newConvertedResponsesAdapter constructs an attempt-scoped adapter for
+// converted Messages and Chat execution through RunConvertedResponses.
 func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,

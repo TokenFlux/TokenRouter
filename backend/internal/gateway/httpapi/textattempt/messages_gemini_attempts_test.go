@@ -35,9 +35,9 @@ func TestGeminiMessagesAcquireAdmissionTiming(t *testing.T) {
 }
 
 // TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError dispatches
-// a forced-Gemini Messages attempt returning MODEL_CAPABILITY_UNSUPPORTED and
-// confirms that ReportSchedule is skipped so client capability rejections do
-// not penalize healthy Gemini accounts.
+// a forced-Gemini Messages attempt returning MODEL_CAPABILITY_UNSUPPORTED.
+// ReportSchedule must stay uninvoked so client capability rejections do not
+// penalize healthy Gemini accounts.
 func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testing.T) {
 	reported := 0
 	runtime := New(Bindings{

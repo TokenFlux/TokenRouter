@@ -23,8 +23,8 @@ import (
 )
 
 // fakeConvertedAnthropicPorts implements ConvertedAnthropicPorts to verify
-// ForwardNativeResponses, ForwardNativeChat, phase ordering, and HTTP 400
-// signature-stripping retries in unit tests.
+// ForwardConvertedAnthropic phase ordering, source-protocol dispatch, and HTTP
+// 400 signature-stripping retries in unit tests.
 type fakeConvertedAnthropicPorts struct {
 	profile       MessagesProfile            // provider profile snapshot
 	upstreamModel string                     // mapped upstream model returned by UpstreamModel
@@ -214,10 +214,10 @@ func (*fakeConvertedAnthropicPorts) ConvertedOutputOptions(*http.Response, proto
 }
 
 // TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch
-// exercises ForwardNativeResponses and ForwardNativeChat alongside strict
-// Mimic -> CacheLimit -> PrepareModel -> CacheTTL ordering. It also confirms
-// cross-Claude-model signature 400 lossless stripping retries and
-// DropTemperature dialect rules on compatible passback endpoints.
+// exercises ForwardConvertedAnthropic across Responses and Chat inputs
+// alongside strict Mimic -> CacheLimit -> PrepareModel -> CacheTTL ordering.
+// It also confirms cross-Claude-model signature 400 lossless stripping retries
+// and DropTemperature dialect rules on compatible passback endpoints.
 func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *testing.T) {
 	t.Run("oauth_mimic_cache_limit_prepare_model_1h_ttl_and_signature_400_retry", func(t *testing.T) {
 		carrier, err := ir.FormatCarrier(ir.Carrier{
@@ -248,7 +248,7 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 			responses: []*http.Response{sig400},
 		}
 
-		res, err := ForwardNativeResponses(context.Background(), reqBody, "", ports)
+		res, err := ForwardConvertedAnthropic(context.Background(), protocol.ProtocolOpenAIResponses, reqBody, "", ports)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, 1, ports.sigRetries)
@@ -286,7 +286,7 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 			passback: true,
 		}
 
-		res, err := ForwardNativeChat(context.Background(), chatBody, "", ports)
+		res, err := ForwardConvertedAnthropic(context.Background(), protocol.ProtocolOpenAIChatCompletions, chatBody, "", ports)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, ports.sentBodies, 1)

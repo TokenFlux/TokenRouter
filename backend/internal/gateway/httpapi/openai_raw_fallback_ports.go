@@ -106,8 +106,8 @@ func (p *openAIRawFallbackAdapter) ResponsesError(ctx context.Context, r *http.R
 	return openaiexecution.FromForwardResult(v), e
 }
 
-// newConvertedRawChatAdapter constructs an attempt-scoped adapter that routes
-// MessagesViaRawChat and ResponsesViaRawChat into RunConvertedRawChat.
+// newConvertedRawChatAdapter constructs an attempt-scoped adapter for converted
+// Messages and Responses execution through RunConvertedRawChat.
 func (s *OpenAITextExecutor) newConvertedRawChatAdapter(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,

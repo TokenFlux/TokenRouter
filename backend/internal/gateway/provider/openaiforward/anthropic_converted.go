@@ -446,17 +446,3 @@ func extractConvertedAnthropicSpeedBytes(wireBody []byte) string {
 	}
 	return strings.TrimSpace(speed)
 }
-
-// ForwardNativeResponses converts an OpenAI Responses request into one
-// compatible Anthropic Messages exchange via ForwardConvertedAnthropic and
-// reads Responses output. Callers retain ctx and p until reading completes.
-func ForwardNativeResponses(ctx context.Context, body []byte, defaultMappedModel string, p ConvertedAnthropicPorts) (*Result, error) {
-	return ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIResponses, body, defaultMappedModel, p)
-}
-
-// ForwardNativeChat converts an OpenAI Chat Completions request into one
-// compatible Anthropic Messages exchange via ForwardConvertedAnthropic and
-// reads Chat Completions output. Callers retain ctx and p until reading completes.
-func ForwardNativeChat(ctx context.Context, body []byte, defaultMappedModel string, p ConvertedAnthropicPorts) (*Result, error) {
-	return ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIChatCompletions, body, defaultMappedModel, p)
-}

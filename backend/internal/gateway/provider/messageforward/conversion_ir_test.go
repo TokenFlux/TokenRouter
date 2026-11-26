@@ -239,7 +239,7 @@ func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 		provider := buildTestSigV4BedrockProvider("us-east-1")
 
 		reqBody := []byte(`{"model":"claude-sonnet-4-6","stream":true,"service_tier":"priority","input":"greet me"}`)
-		res, err := svc.Responses(context.Background(), boundary, provider, reqBody)
+		res, err := svc.Converted(context.Background(), boundary, provider, protocol.ProtocolOpenAIResponses, reqBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, capture.requests, 1)
@@ -299,7 +299,7 @@ func TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream(t *testing.T) {
 		}
 
 		reqBody := []byte(`{"model":"claude-sonnet-4-6","stream":false,"messages":[{"role":"user","content":"greet me"}]}`)
-		res, err := svc.Chat(context.Background(), boundary, provider, reqBody)
+		res, err := svc.Converted(context.Background(), boundary, provider, protocol.ProtocolOpenAIChatCompletions, reqBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, capture.requests, 1)
@@ -333,7 +333,7 @@ func TestRuntimeConverted_BedrockRegionalRoutingError(t *testing.T) {
 	// claude-sonnet-4-6 is restricted to BedrockCommercialSources, so us-gov-west-1 is rejected.
 	provider := buildTestSigV4BedrockProvider("us-gov-west-1")
 
-	_, err := svc.Responses(context.Background(), boundary, provider, []byte(`{"model":"claude-sonnet-4-6","input":"hi"}`))
+	_, err := svc.Converted(context.Background(), boundary, provider, protocol.ProtocolOpenAIResponses, []byte(`{"model":"claude-sonnet-4-6","input":"hi"}`))
 	require.Error(t, err)
 	assert.Empty(t, capture.requests)
 }
@@ -391,7 +391,7 @@ func TestRuntimeConverted_BedrockSignature400StrippingReSignsPayload(t *testing.
 	boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 	provider := buildTestSigV4BedrockProvider("us-east-1")
 
-	res, err := svc.Responses(context.Background(), boundary, provider, []byte(reqBody))
+	res, err := svc.Converted(context.Background(), boundary, provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.Len(t, capture.requests, 2)
@@ -438,7 +438,7 @@ func TestRuntimeConverted_BedrockPreSemanticExceptionFailover(t *testing.T) {
 	boundary := newConvertedBoundaryFixture(t, rec, "/v1/responses")
 	provider := buildTestSigV4BedrockProvider("us-east-1")
 
-	res, err := svc.Responses(context.Background(), boundary, provider, []byte(`{"model":"claude-sonnet-4-6","stream":true,"input":"hi"}`))
+	res, err := svc.Converted(context.Background(), boundary, provider, protocol.ProtocolOpenAIResponses, []byte(`{"model":"claude-sonnet-4-6","stream":true,"input":"hi"}`))
 	require.Error(t, err)
 	assert.Nil(t, res)
 
@@ -544,7 +544,7 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 			},
 		}
 
-		res, err := svc.Responses(context.Background(), boundary, provider, []byte(`{"model":"claude-sonnet-4-6","stream":true,"service_tier":"priority","input":"hello vertex"}`))
+		res, err := svc.Converted(context.Background(), boundary, provider, protocol.ProtocolOpenAIResponses, []byte(`{"model":"claude-sonnet-4-6","stream":true,"service_tier":"priority","input":"hello vertex"}`))
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, capture.requests, 1)
@@ -615,7 +615,7 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 			"input":"list files",
 			"tools":[{"type":"custom","name":"session_exec","description":"run shell command"}]
 		}`)
-		res, err := svc.Responses(ctx, boundary, provider, reqBody)
+		res, err := svc.Converted(ctx, boundary, provider, protocol.ProtocolOpenAIResponses, reqBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, capture.bodies, 1)

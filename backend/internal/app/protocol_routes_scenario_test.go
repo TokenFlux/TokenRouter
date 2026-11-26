@@ -292,7 +292,7 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 		return nil, err
 	}
 
-	// OpenAI-compatible RunChat handles Responses-shaped Cursor input directly on
+	// OpenAI-compatible RunConvertedResponses handles Responses-shaped Cursor input directly on
 	// OpenAI, Kimi, DeepSeek, and OpenCode Responses routes, while Grok rejects
 	// top-level input in GrokChatResponsesBridgeEligibility and only converts
 	// input on explicit non-Responses routes before platform dispatch.

@@ -643,7 +643,7 @@ func TestGrokChatResponsesIR_ClientValidation400AndCommittedSSE(t *testing.T) {
 
 // TestGrokChatResponsesIR_SingleHealthEvaluationAndMissingUsage exercises
 // upstream HTTP >= 400 error handling and empty-usage HTTP 200 responses on
-// chatResponsesIR. It verifies single-pass health and Ops evaluation, Retry-After
+// ChatResponses. It verifies single-pass health and Ops evaluation, Retry-After
 // preservation on HTTP 429, content-policy 403 isolation, and grok_missing_usage
 // failover before buffered Chat JSON is committed.
 func TestGrokChatResponsesIR_SingleHealthEvaluationAndMissingUsage(t *testing.T) {

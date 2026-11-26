@@ -16,9 +16,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// usage_accounting_scenario_test.go covers response_converted.go and
-// response_chat.go with the shared protocol usage accumulator. Client
-// completion must preserve image accounting after sparse terminal observations.
+// usage_accounting_scenario_test.go covers response_converted.go and the shared
+// protocol/openai usage accumulator across converted Messages and Chat streams.
+// Client completion events and returned billing usage must preserve image token
+// accounting across sparse, omitted, and reset terminal usage observations.
 
 // accountingStreamSink captures converted stream payloads for terminal assertions.
 type accountingStreamSink struct {

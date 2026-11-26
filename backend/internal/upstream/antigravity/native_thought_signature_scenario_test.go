@@ -11,9 +11,10 @@ import (
 )
 
 // native_thought_signature_scenario_test.go covers payload.go and
-// protocol/gemini/signature_cleaner.go by checking nested thoughtSignature
-// replacement across contents and cachedContent parts alongside unrelated
-// signature fields and malformed JSON input.
+// protocol/gemini/signature_cleaner.go across nested GenerateContent payloads.
+// Cleanup must replace thoughtSignature values inside contents and
+// cachedContent parts while preserving unrelated signature fields and returning
+// malformed JSON bytes unchanged.
 
 // TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures
 // supplies thought signatures in text, function-call, and cached-content

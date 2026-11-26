@@ -47,29 +47,6 @@ import (
 // once across HTTP and stream failures while keeping logical client models,
 // mapped wire models, and raw UpstreamResponseModel observations distinct.
 
-// ForwardAsResponses converts one OpenAI Responses body into a selected Gemini
-// attempt via ForwardConverted and returns Messages completion metadata.
-func (s *Gemini) ForwardAsResponses(
-	ctx context.Context,
-	output Output,
-	provider *gatewayprovider.ExecutionProvider,
-	body []byte,
-	_ *requeststate.ParsedRequest,
-) (*forward.MessagesResult, error) {
-	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIResponses, body)
-}
-
-// ForwardAsChatCompletions converts one OpenAI Chat Completions body into a
-// selected Gemini attempt via ForwardConverted and returns Messages completion metadata.
-func (s *Gemini) ForwardAsChatCompletions(
-	ctx context.Context,
-	output Output,
-	provider *gatewayprovider.ExecutionProvider,
-	body []byte,
-) (*forward.MessagesResult, error) {
-	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIChatCompletions, body)
-}
-
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected-provider Gemini attempt via
 // convert.Exchange and reads streaming or buffered client output through

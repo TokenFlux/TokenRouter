@@ -211,7 +211,8 @@ func TestResolveGeminiImageCount(t *testing.T) {
 
 // TestAntigravityCallMemoryScoping exercises Antigravity and Gemini CallMemory
 // across nil receivers, invalid scopes, shared GeminiToolCalls stores,
-// standalone zero-value fallbacks, and Exchange round trips.
+// standalone zero-value fallbacks, and Exchange round trips. Valid scopes must
+// persist upstream call metadata per provider and model without cross-scope leaks.
 func TestAntigravityCallMemoryScoping(t *testing.T) {
 	validScope := session.GeminiToolScope{
 		APIKeyID:   41,

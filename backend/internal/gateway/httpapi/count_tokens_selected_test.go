@@ -189,12 +189,12 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 	}
 }
 
-// TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch
-// exercises Messages count_tokens to Gemini across API-key and OAuth targets.
-// ReplayScheme and PlaceholderToken must stay empty so historical signatures
-// and placeholders never enter generateContentRequest, while 64-bit schema
-// bounds and OAuth scope fallbacks hold.
-func TestSelectedGeminiCountIRConversionOmitsSignaturesAndHonorsHandlerSwitch(t *testing.T) {
+// TestSelectedGeminiCountIRConversionOmitsSignatures exercises Messages
+// count_tokens to Gemini across API-key and OAuth targets. ReplayScheme and
+// PlaceholderToken must stay empty so historical signatures and placeholders
+// never enter generateContentRequest, while 64-bit schema bounds and OAuth
+// scope fallbacks hold.
+func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 	t.Run("ir_conversion_omits_signatures_and_preserves_64bit_schema", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)

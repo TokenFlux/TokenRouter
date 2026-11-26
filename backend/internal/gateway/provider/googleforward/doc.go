@@ -4,7 +4,7 @@
 // and recovery. HTTP presentation remains synchronous with the calling request.
 //
 // Start with:
-//   - gemini_attempts.go: native GenerateContent and Messages delegation entry points.
+//   - gemini_attempts.go: native GenerateContent forwarding and shared retry helpers.
 //   - gemini_converted.go: IR-based Gemini conversion, recovery, and response reading.
 //   - antigravity_converted.go: IR-based Antigravity conversion, recovery, and response reading.
 //

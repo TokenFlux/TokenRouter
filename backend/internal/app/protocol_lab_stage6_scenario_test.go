@@ -127,9 +127,9 @@ type protocolLabQoderUpstream struct {
 // streaming and buffered folding, failover, mid-stream partial settlement, and
 // mixed-group carrier continuity across Anthropic Messages (/v1/messages),
 // OpenAI Responses (/v1/responses and /responses), and OpenAI Chat Completions
-// (/v1/chat/completions and /chat/completions) across both
+// (/v1/chat/completions and /chat/completions). Subtests verify both
 // gateway/testkit.QoderClient in-memory capture and protocolLabQoderClient
-// multi-provider HTTP transport.
+// multi-provider HTTP transport without regressions.
 func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	qoderProv := stage6QoderLabProviderSpec()
@@ -144,18 +144,18 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 			}
 			t.Run(combo.slug, func(t *testing.T) {
 				for _, scenario := range protocolLabScenarios {
-					streamEntry, usageEntry := runStage6QoderCanonicalCell(t, corpus, combo, scenario, true)
+					streamEntry, usageEntry := runStage6QoderCanonicalCell(t, corpus, combo, scenario)
 					require.NotEqual(t, testkit.BaselineStatusFail, streamEntry.Status,
 						"IR Qoder T5_STREAM failed on %s/%s: rules=%v", combo.slug, scenario, streamEntry.Rules)
 					require.NotEqual(t, testkit.BaselineStatusFail, usageEntry.Status,
 						"IR Qoder T5_USAGE failed on %s/%s: rules=%v", combo.slug, scenario, usageEntry.Rules)
 				}
 
-				bufCacheEntry := runStage6QoderBufferedCacheCell(t, combo, true)
+				bufCacheEntry := runStage6QoderBufferedCacheCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, bufCacheEntry.Status,
 					"IR Qoder buffered cache failed on %s: rules=%v", combo.slug, bufCacheEntry.Rules)
 
-				bufRsnEntry := runStage6QoderBufferedReasoningAndMaxTokensCell(t, combo, true)
+				bufRsnEntry := runStage6QoderBufferedReasoningAndMaxTokensCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, bufRsnEntry.Status,
 					"IR Qoder buffered reasoning/max_tokens failed on %s: rules=%v", combo.slug, bufRsnEntry.Rules)
 
@@ -166,17 +166,17 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 					scenarioStage6ToolAliasClient,
 					scenarioStage6AnthropicEnvelope,
 				} {
-					toolEntry := runStage6QoderToolScenarioCell(t, combo, textToolSc, true)
+					toolEntry := runStage6QoderToolScenarioCell(t, combo, textToolSc)
 					require.Equal(t, testkit.BaselineStatusPass, toolEntry.Status,
 						"IR Qoder %s failed on %s: rules=%v", textToolSc, combo.slug, toolEntry.Rules)
 				}
 
 				for _, extraEntry := range []testkit.LegacyBaselineEntry{
-					runStage6QoderStatelessGateCell(t, combo, true),
-					runStage6QoderCapabilityGateCell(t, combo, true),
-					runStage6QoderFailoverCell(t, corpus, combo, true),
-					runStage6QoderMidstreamDisconnectCell(t, corpus, combo, true),
-					runStage6QoderErrorFormatCell(t, corpus, combo, true),
+					runStage6QoderStatelessGateCell(t, combo),
+					runStage6QoderCapabilityGateCell(t, combo),
+					runStage6QoderFailoverCell(t, corpus, combo),
+					runStage6QoderMidstreamDisconnectCell(t, corpus, combo),
+					runStage6QoderErrorFormatCell(t, corpus, combo),
 				} {
 					require.Equal(t, testkit.BaselineStatusPass, extraEntry.Status,
 						"IR Qoder %s/%s failed on %s: rules=%v", extraEntry.Scenario, extraEntry.Law, combo.slug, extraEntry.Rules)
@@ -751,7 +751,6 @@ func runStage6QoderCanonicalCell(
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	scenario string,
-	_ bool,
 ) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
 	t.Helper()
 	baseStream := testkit.LegacyBaselineEntry{
@@ -877,8 +876,8 @@ func runStage6QoderCanonicalCell(
 // cached_tokens=80, cacheable_tokens=15 -> InputTokens=40, CacheReadTokens=80,
 // CacheCreationTokens=0, OutputTokens=24) across client JSON and UsageLog.
 // It returns BaselineStatusPass only when outbound Qoder wire format, JSON
-// content, and settled token buckets all match expectations under useIR.
-func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+// content, and settled token buckets all match expectations.
+func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -931,8 +930,8 @@ func runStage6QoderBufferedCacheCell(t *testing.T, combo labRouteCombo, _ bool) 
 // Qoder buffered conversion on reasoning output plus finish_reason=length
 // truncation across all three client protocols. It checks trc1:plain carrier
 // sealing on Messages and Responses, reasoning_content preservation on Chat,
-// and protocol-native truncation stop-reason mapping under useIR.
-func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+// and protocol-native truncation stop-reason mapping.
+func runStage6QoderBufferedReasoningAndMaxTokensCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1017,7 +1016,6 @@ func runStage6QoderToolScenarioCell(
 	t *testing.T,
 	combo labRouteCombo,
 	scenario string,
-	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1030,7 +1028,7 @@ func runStage6QoderToolScenarioCell(
 
 	var rules []string
 	if scenario == scenarioStage6ToolAliasClient {
-		rules = runStage6ToolAliasAndClientRestorationChecks(t, combo, true)
+		rules = runStage6ToolAliasAndClientRestorationChecks(t, combo)
 	} else {
 		ssePayload := stage6QoderSSEForScenario(scenario)
 		wantFresh, wantCacheRead, wantOutput := stage6ExpectedToolScenarioUsage(scenario)
@@ -1120,7 +1118,7 @@ func stage6ExpectedToolScenarioUsage(scenario string) (int, int, int) {
 // Messages/Chat and custom.exec plus scoped namespace lowering on Responses.
 // Both streaming SSE and buffered JSON responses are checked, returning any
 // violated rule identifiers.
-func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCombo, _ bool) []string {
+func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCombo) []string {
 	t.Helper()
 	var rules []string
 
@@ -1229,7 +1227,7 @@ func runStage6ToolAliasAndClientRestorationChecks(t *testing.T, combo labRouteCo
 // on combo alongside positive stateful Chat and Messages controls. Rejected
 // requests must neither invoke upstream Qoder providers nor penalize scheduler
 // health state.
-func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1350,7 +1348,7 @@ func runStage6QoderStatelessGateCell(t *testing.T, combo labRouteCombo, _ bool) 
 // disabled-thinking 400 rejection, and pre-committed keepalive CommittedSSE
 // terminal SSE error emission. Every local 400 gate must leave upstream call
 // counts and provider health unpenalized.
-func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1468,7 +1466,7 @@ func runStage6QoderCapabilityGateCell(t *testing.T, combo labRouteCombo, _ bool)
 // and x-anthropic-billing-header volatile 5-hex cch normalization (cch=1a2b3;
 // followed by cch=9f8e7;). Both outbound Qoder payloads must carry normalized
 // cch=<cch>; system text and reuse an identical session_id across turns.
-func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage6QoderSessionReuseCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1535,7 +1533,6 @@ func runStage6QoderFailoverCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1624,7 +1621,6 @@ func runStage6QoderMidstreamDisconnectCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1723,7 +1719,6 @@ func runStage6QoderErrorFormatCell(
 	t *testing.T,
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
-	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
@@ -1792,7 +1787,6 @@ func runStage6QoderSwitchRouteReplayCell(
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	convertedFirst bool,
-	_ bool,
 ) testkit.LegacyBaselineEntry {
 	t.Helper()
 	law := lawT5SwitchFromNative
@@ -2295,7 +2289,7 @@ func runStage6QoderSessionAndFingerprintSuite(
 				slug:     cli.slug + "_via_qoder",
 				client:   cli,
 				provider: qoderProv,
-			}, true)
+			})
 			require.Equal(t, testkit.BaselineStatusPass, entry.Status, "rules=%v", entry.Rules)
 		})
 	}
@@ -2425,9 +2419,9 @@ func runStage6QoderMixedGroupContinuitySuite(
 			client:   cli,
 			provider: qoderProv,
 		}
-		toNat := runStage6QoderSwitchRouteReplayCell(t, corpus, combo, true, true)
+		toNat := runStage6QoderSwitchRouteReplayCell(t, corpus, combo, true)
 		require.Equal(t, testkit.BaselineStatusPass, toNat.Status, "%s T5_SWITCH_TO_NATIVE failed: %v", combo.slug, toNat.Rules)
-		fromNat := runStage6QoderSwitchRouteReplayCell(t, corpus, combo, false, true)
+		fromNat := runStage6QoderSwitchRouteReplayCell(t, corpus, combo, false)
 		require.Equal(t, testkit.BaselineStatusPass, fromNat.Status, "%s T5_SWITCH_FROM_NATIVE failed: %v", combo.slug, fromNat.Rules)
 	}
 

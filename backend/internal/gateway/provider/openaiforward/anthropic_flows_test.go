@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -277,7 +278,7 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 			dialect:       convert.Dialect{Tools: convert.ToolSupportFunction, ToolNameMaxBytes: 128},
 			force1h:       true,
 		}
-		_, err := ForwardNativeResponses(enabledCtx, respBody, "", ports)
+		_, err := ForwardConvertedAnthropic(enabledCtx, protocol.ProtocolOpenAIResponses, respBody, "", ports)
 		require.NoError(t, err)
 		require.Len(t, ports.sentBodies, 1)
 		require.NotContains(t, string(ports.sentBodies[0]), "cache_control")
@@ -291,7 +292,7 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 			dialect:       convert.Dialect{Tools: convert.ToolSupportFunction, ToolNameMaxBytes: 128},
 			force1h:       true,
 		}
-		_, err := ForwardNativeChat(enabledCtx, chatBody, "", ports)
+		_, err := ForwardConvertedAnthropic(enabledCtx, protocol.ProtocolOpenAIChatCompletions, chatBody, "", ports)
 		require.NoError(t, err)
 		require.Len(t, ports.sentBodies, 1)
 		require.NotContains(t, string(ports.sentBodies[0]), "cache_control")
@@ -301,6 +302,8 @@ func TestForwardNativeAnthropicFlows_RewritesExistingMessagesCacheControlWithout
 // TestForwardNativeMessages_PrepareNativeMessagesReplay exercises compatible
 // platform ForwardNativeMessages carrier replay across literal user text,
 // OpenCode Claude signature restoration, and Kimi passback unsigned thinking.
+// Matching envelopes must unpack cleanly while foreign tokens drop without
+// altering literal user text.
 func TestForwardNativeMessages_PrepareNativeMessagesReplay(t *testing.T) {
 	anthCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemeAnthropic,

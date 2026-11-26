@@ -52,42 +52,6 @@ import (
 // 404 model fallback, and provider health policy evaluates at most once across
 // HTTP and HTTP 200 SSE stream failures.
 
-// Forward executes one Anthropic Messages request through a selected Antigravity
-// OAuth provider via ForwardConverted and returns Messages completion metadata.
-func (s *Antigravity) Forward(
-	ctx context.Context,
-	output Output,
-	provider *gatewayprovider.ExecutionProvider,
-	body []byte,
-	isStickySession bool,
-) (*forwardcore.MessagesResult, error) {
-	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolAnthropicMessages, body, isStickySession)
-}
-
-// ForwardAsChatCompletions converts one OpenAI Chat Completions body into a
-// selected Antigravity OAuth attempt via ForwardConverted.
-func (s *Antigravity) ForwardAsChatCompletions(
-	ctx context.Context,
-	output Output,
-	provider *gatewayprovider.ExecutionProvider,
-	body []byte,
-	_ *requeststate.ParsedRequest,
-) (*forwardcore.MessagesResult, error) {
-	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIChatCompletions, body, false)
-}
-
-// ForwardAsResponses converts one OpenAI Responses body into a selected
-// Antigravity OAuth attempt via ForwardConverted.
-func (s *Antigravity) ForwardAsResponses(
-	ctx context.Context,
-	output Output,
-	provider *gatewayprovider.ExecutionProvider,
-	body []byte,
-	_ *requeststate.ParsedRequest,
-) (*forwardcore.MessagesResult, error) {
-	return s.ForwardConverted(ctx, output, provider, protocol.ProtocolOpenAIResponses, body, false)
-}
-
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
 // Chat Completions request into a selected Antigravity OAuth v1internal attempt
 // via convert.Exchange, runs family-matched recovery on rejected exchanges, and

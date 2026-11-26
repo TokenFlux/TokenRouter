@@ -18,7 +18,6 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // antigravityFailingWriter rejects output after a configurable count of
@@ -77,49 +76,6 @@ func TestHandleGeminiStreamingResponse_NormalComplete(t *testing.T) {
 	require.Contains(t, body, "Hello")
 	require.Contains(t, body, "world")
 	require.NotContains(t, body, "event: error")
-}
-
-// TestAntigravityClientWriter compares successful output, immediate failure,
-// and another write after disconnection. The writer reports delivery status,
-// records disconnection, and keeps subsequent writes unsuccessful for the
-// exercised cases.
-func TestAntigravityClientWriter(t *testing.T) {
-	t.Run("normal write succeeds", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		flusher, _ := c.Writer.(http.Flusher)
-		cw := antigravity.NewClientWriter(upstream.NewOutputContext(gatewayhttp.NewResponseSink(c)).Writer, flusher, "test")
-
-		ok := cw.Write([]byte("hello"))
-		require.True(t, ok)
-		require.False(t, cw.Disconnected())
-		require.Contains(t, rec.Body.String(), "hello")
-	})
-
-	t.Run("write failure marks disconnected", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		fw := &antigravityFailingWriter{ResponseWriter: c.Writer, failAfter: 0}
-		flusher, _ := c.Writer.(http.Flusher)
-		cw := antigravity.NewClientWriter(upstream.NewOutputContext(gatewayhttp.ResponseSink{Writer: fw}).Writer, flusher, "test")
-
-		ok := cw.Write([]byte("hello"))
-		require.False(t, ok)
-		require.True(t, cw.Disconnected())
-	})
-
-	t.Run("subsequent writes are no-op", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		fw := &antigravityFailingWriter{ResponseWriter: c.Writer, failAfter: 0}
-		flusher, _ := c.Writer.(http.Flusher)
-		cw := antigravity.NewClientWriter(upstream.NewOutputContext(gatewayhttp.ResponseSink{Writer: fw}).Writer, flusher, "test")
-
-		cw.Write([]byte("first"))
-		ok := cw.Fprintf("second %d", 2)
-		require.False(t, ok)
-		require.True(t, cw.Disconnected())
-	})
 }
 
 // TestUnwrapV1InternalResponse compares wrapped, unwrapped, scalar/null,

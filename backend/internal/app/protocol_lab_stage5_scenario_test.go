@@ -122,18 +122,18 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 					"usage_cache",
 					"empty_response",
 				} {
-					streamEntry, usageEntry := runStage5ResponsesScenarioCell(t, corpus, combo, scenario, true)
+					streamEntry, usageEntry := runStage5ResponsesScenarioCell(t, corpus, combo, scenario)
 					require.Equal(t, testkit.BaselineStatusPass, streamEntry.Status,
 						"%s/%s stream failed: rules=%v", combo.slug, scenario, streamEntry.Rules)
 					require.Equal(t, testkit.BaselineStatusPass, usageEntry.Status,
 						"%s/%s usage failed: rules=%v", combo.slug, scenario, usageEntry.Rules)
 				}
 
-				failoverEntry := runLabPreByteFailoverCell(t, corpus, combo, true)
+				failoverEntry := runLabPreByteFailoverCell(t, corpus, combo)
 				require.Equal(t, testkit.BaselineStatusPass, failoverEntry.Status,
 					"%s failover failed: rules=%v", combo.slug, failoverEntry.Rules)
 
-				errEntry := runLabErrorFormatCell(t, corpus, combo, true)
+				errEntry := runLabErrorFormatCell(t, corpus, combo)
 				require.True(t, errEntry.Status == testkit.BaselineStatusPass || isStage5NativeNonConvertedBehavior(combo.provider.kind, errEntry),
 					"%s error format failed: rules=%v", combo.slug, errEntry.Rules)
 
@@ -173,19 +173,19 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 				provider: prov,
 			}
 			t.Run(combo.slug, func(t *testing.T) {
-				bufEntry := runStage5BufferedToolsCell(t, combo, true)
+				bufEntry := runStage5BufferedToolsCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, bufEntry.Status,
 					"%s buffered restoration failed: rules=%v", combo.slug, bufEntry.Rules)
 
-				scopedEntry := runStage5ScopedCustomCell(t, combo, true)
+				scopedEntry := runStage5ScopedCustomCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, scopedEntry.Status,
 					"%s scoped custom restoration failed: rules=%v", combo.slug, scopedEntry.Rules)
 
-				omitEntry := runStage5OmittedArgsDoneCell(t, combo, true)
+				omitEntry := runStage5OmittedArgsDoneCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, omitEntry.Status,
 					"%s omitted arguments.done synthesis failed: rules=%v", combo.slug, omitEntry.Rules)
 
-				hostedEntry := runStage5HostedIntermediateEventsCell(t, combo, true)
+				hostedEntry := runStage5HostedIntermediateEventsCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, hostedEntry.Status,
 					"%s hosted intermediate events failed: rules=%v", combo.slug, hostedEntry.Rules)
 			})
@@ -529,23 +529,23 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 		wsProviders := stage5WSBridgeProviders()
 		for _, prov := range wsProviders {
 			t.Run(prov.kind, func(t *testing.T) {
-				entry1 := runStage5WSWarmupContinuationCell(t, prov, true)
+				entry1 := runStage5WSWarmupContinuationCell(t, prov)
 				require.Equal(t, testkit.BaselineStatusPass, entry1.Status,
 					"ws warmup continuation failed on %s: rules=%v", prov.kind, entry1.Rules)
 
-				entry2 := runStage5WSExplicitToolsResetCell(t, prov, true)
+				entry2 := runStage5WSExplicitToolsResetCell(t, prov)
 				require.Equal(t, testkit.BaselineStatusPass, entry2.Status,
 					"ws explicit tools:[] reset failed on %s: rules=%v", prov.kind, entry2.Rules)
 
-				entry3 := runStage5WSPrebyteFailoverIsolationCell(t, prov, true)
+				entry3 := runStage5WSPrebyteFailoverIsolationCell(t, prov)
 				require.Equal(t, testkit.BaselineStatusPass, entry3.Status,
 					"ws pre-byte failover isolation failed on %s: rules=%v", prov.kind, entry3.Rules)
 
-				entry4 := runStage5WSScopedCustomCell(t, prov, true)
+				entry4 := runStage5WSScopedCustomCell(t, prov)
 				require.Equal(t, testkit.BaselineStatusPass, entry4.Status,
 					"ws scoped custom failed on %s: rules=%v", prov.kind, entry4.Rules)
 
-				entry5 := runStage5WSNativeCarrierCell(t, prov, true)
+				entry5 := runStage5WSNativeCarrierCell(t, prov)
 				require.Equal(t, testkit.BaselineStatusPass, entry5.Status,
 					"ws native carrier replay failed on %s: rules=%v", prov.kind, entry5.Rules)
 			})
@@ -560,14 +560,14 @@ func TestProtocolLabIRStage5ResponsesClientToolsMatrix(t *testing.T) {
 				provider: prov,
 			}
 			t.Run("http_"+combo.slug, func(t *testing.T) {
-				entry := runStage5HTTPToolCollisionCell(t, combo, true)
+				entry := runStage5HTTPToolCollisionCell(t, combo)
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"HTTP collision gate failed on %s: rules=%v", combo.slug, entry.Rules)
 			})
 		}
 		for _, prov := range stage5WSBridgeProviders() {
 			t.Run("ws_"+prov.kind, func(t *testing.T) {
-				entry := runStage5WSToolCollisionCell(t, prov, true)
+				entry := runStage5WSToolCollisionCell(t, prov)
 				require.Equal(t, testkit.BaselineStatusPass, entry.Status,
 					"WS collision gate failed on %s: rules=%v", prov.kind, entry.Rules)
 			})
@@ -596,13 +596,12 @@ func runStage5ResponsesScenarioCell(
 	corpus *testkit.Corpus,
 	combo labRouteCombo,
 	scenario string,
-	_ bool,
 ) (testkit.LegacyBaselineEntry, testkit.LegacyBaselineEntry) {
 	t.Helper()
 	switch scenario {
 	case "tools_custom", "tools_namespace", "tools_search":
 	default:
-		return runLabScenarioCell(t, corpus, combo, scenario, true)
+		return runLabScenarioCell(t, corpus, combo, scenario)
 	}
 
 	baseStream := testkit.LegacyBaselineEntry{
@@ -852,7 +851,7 @@ func stage5ClientStreamRestoredScenario(scenario string, respBody []byte) bool {
 // 64-bit integer metadata. It returns BaselineStatusPass when all four output
 // items, 64-bit integers, and settled UsageLog counts match expectations, or
 // BaselineStatusFail with violated rule codes otherwise.
-func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -949,7 +948,7 @@ func runStage5BufferedToolsCell(t *testing.T, combo labRouteCombo, _ bool) testk
 // of custom_tool_call with its original namespace and name. Upstream rule
 // rejections, stream grammar errors, or missing namespace metadata return
 // BaselineStatusFail with the offending rule codes.
-func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1044,7 +1043,7 @@ func runStage5ScopedCustomCell(t *testing.T, combo labRouteCombo, _ bool) testki
 // response.output_item.done without response.function_call_arguments.done. The
 // returned entry passes only when downstream SSE grammar succeeds and both
 // custom_tool_call_input.delta and custom_tool_call_input.done are synthesized.
-func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1132,7 +1131,7 @@ func runStage5OmittedArgsDoneCell(t *testing.T, combo labRouteCombo, _ bool) tes
 // untouched alongside restored custom_tool_call and namespaced function_call
 // items. Dropped intermediate frames, un-restored client tools, or UsageLog
 // mismatches record BaselineStatusFail with the corresponding rule identifier.
-func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage5HostedIntermediateEventsCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1293,7 +1292,7 @@ func buildStage5HostedAndClientToolSSE(model string) string {
 // invalid_request_error with param="tools". Any upstream HTTP call, provider
 // failover, schedule health penalty, or settled UsageLog row marks the entry
 // BaselineStatusFail.
-func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo, _ bool) testkit.LegacyBaselineEntry {
+func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Route:    combo.slug,
@@ -1373,7 +1372,7 @@ func runStage5HTTPToolCollisionCell(t *testing.T, combo labRouteCombo, _ bool) t
 // calls; Turn 3 replaying custom_tool_call_output and function_call_output while
 // omitting tools and model. Both legacy and IR runs enforce identical checks
 // against duplicate outbound tool names, un-restored calls, and UsageLog drift.
-func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec, _ bool) testkit.LegacyBaselineEntry {
+func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Client:   protocol.ProtocolResponsesWebSocket,
@@ -1559,7 +1558,7 @@ func runStage5WSWarmupContinuationCell(t *testing.T, prov labProviderKindSpec, _
 // WebSocket turn clears inherited LoweredTools so subsequent omitted-tools
 // turns do not leak stale lowered declarations. Any reappearance of apply_patch
 // or unexpected upstream turn count records BaselineStatusFail.
-func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec, _ bool) testkit.LegacyBaselineEntry {
+func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Client:   protocol.ProtocolResponsesWebSocket,
@@ -1660,7 +1659,7 @@ func runStage5WSExplicitToolsResetCell(t *testing.T, prov labProviderKindSpec, _
 // omitted-tools HTTP 429 failovers (preserving Turn 1's inherited ToolMap).
 // Leaked primary error text, duplicated declarations, or misattributed UsageLog
 // entries mark the returned baseline cell failed.
-func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindSpec, _ bool) testkit.LegacyBaselineEntry {
+func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Client:   protocol.ProtocolResponsesWebSocket,
@@ -1845,7 +1844,7 @@ func runStage5WSPrebyteFailoverIsolationCell(t *testing.T, prov labProviderKindS
 // namespace declaration over the Responses WebSocket HTTP bridge. It returns
 // BaselineStatusPass only when upstream function-only validation succeeds and
 // client frames restore custom_tool_call with namespace="code" and name="exec".
-func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec, _ bool) testkit.LegacyBaselineEntry {
+func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Client:   protocol.ProtocolResponsesWebSocket,
@@ -1930,7 +1929,7 @@ func runStage5WSScopedCustomCell(t *testing.T, prov labProviderKindSpec, _ bool)
 // client-tool lowering on the Responses WebSocket HTTP bridge. Matching
 // same-account trc1: carriers must unpack to raw ciphertext while foreign
 // carriers strip cleanly and user-text trc1: literals stay untouched.
-func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec, _ bool) testkit.LegacyBaselineEntry {
+func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Client:   protocol.ProtocolResponsesWebSocket,
@@ -2024,7 +2023,7 @@ func runStage5WSNativeCarrierCell(t *testing.T, prov labProviderKindSpec, _ bool
 // WebSocket HTTP bridge and verifies WebSocket close code 1008 with zero
 // upstream requests, zero failover, and zero schedule health penalties. Any
 // non-1008 close status, upstream request, or health mutation marks the cell failed.
-func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec, _ bool) testkit.LegacyBaselineEntry {
+func runStage5WSToolCollisionCell(t *testing.T, prov labProviderKindSpec) testkit.LegacyBaselineEntry {
 	t.Helper()
 	entry := testkit.LegacyBaselineEntry{
 		Client:   protocol.ProtocolResponsesWebSocket,
