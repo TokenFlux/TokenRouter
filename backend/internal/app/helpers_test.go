@@ -984,16 +984,15 @@ type protocolLabKeyRepo struct {
 	user                    *identity.User     // active user summary with positive balance
 }
 
-// protocolLabGatewayCache implements session.GatewayCache and
-// session.ReasoningContentCache in memory with mutex synchronization.
+// protocolLabGatewayCache implements session.GatewayCache in memory with mutex
+// synchronization.
 type protocolLabGatewayCache struct {
 	// mu serializes concurrent reads, SetNX ownership claims, and writes across
-	// sessionBindings, ownerGroups, and reasoningByItem during parallel HTTP
-	// requests and stream completions.
-	mu              sync.Mutex        // cache map access lock
-	sessionBindings map[string]int64  // sticky provider IDs by group and hash
-	ownerGroups     map[string]int64  // owning group IDs by user, source, and hash
-	reasoningByItem map[string]string // cached plain reasoning text by item ID
+	// sessionBindings and ownerGroups during parallel HTTP requests and stream
+	// completions.
+	mu              sync.Mutex       // cache map access lock
+	sessionBindings map[string]int64 // sticky provider IDs by group and hash
+	ownerGroups     map[string]int64 // owning group IDs by user, source, and hash
 }
 
 // protocolLabGroupRepo serves cloned snapshots of protocolLabRouter's active
@@ -3237,7 +3236,7 @@ func newOpenAIExecutionAndSelectionFixture(
 	}}
 	connections := openaiws.NewOpenAIWSConnections(openAIWSPoolOptions(cfg), nil)
 	identity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerRepo, nil, connections.InvalidateProvider)
-	output := provideOpenAIResponseOutput(cfg, provideOpenAIResponseHealth(healthObserver, blocks, modelTransient, deferredService), grokHealth, healthObserver, headerFilter, turnHeaders, proxyCircuit, stateStore, choices, provideReasoningHistory(cache), identity)
+	output := provideOpenAIResponseOutput(cfg, provideOpenAIResponseHealth(healthObserver, blocks, modelTransient, deferredService), grokHealth, healthObserver, headerFilter, turnHeaders, proxyCircuit, stateStore, choices, identity)
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("GatewayRequestsAndAttempts")}
 	grokExecutor := provideGrokExecutor(cfg, credentials, httpUpstream, output, grokHealth, tlsFPProfileService, settingService, blocks, deferredService, providerRepo, activity, resolver, connections)
 	var routers *egress.TLSFingerprintRouterService
@@ -4375,12 +4374,11 @@ func (t *protocolLabTransport) DoWithTLS(req *http.Request, proxy string, id int
 func (protocolLabNoSearch) Current() searchtools.Searcher { return nil }
 
 // newProtocolLabGatewayCache constructs an empty concurrency-safe in-memory
-// GatewayCache and ReasoningContentCache.
+// GatewayCache.
 func newProtocolLabGatewayCache() *protocolLabGatewayCache {
 	return &protocolLabGatewayCache{
 		sessionBindings: make(map[string]int64),
 		ownerGroups:     make(map[string]int64),
-		reasoningByItem: make(map[string]string),
 	}
 }
 
@@ -4448,34 +4446,6 @@ func (c *protocolLabGatewayCache) GetSessionOwnerGroupID(_ context.Context, user
 // RefreshSessionOwnerTTL accepts session-owner TTL refresh calls as a no-op in memory.
 func (c *protocolLabGatewayCache) RefreshSessionOwnerTTL(context.Context, int64, string, string, time.Duration) error {
 	return nil
-}
-
-// SetReasoningContent stores plain reasoning text keyed by itemID in
-// c.reasoningByItem under c.mu. Blank item IDs or empty reasoning strings
-// return nil immediately without mutating cached entries.
-func (c *protocolLabGatewayCache) SetReasoningContent(_ context.Context, itemID, content string, _ time.Duration) error {
-	if itemID == "" || content == "" {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.reasoningByItem[itemID] = content
-	return nil
-}
-
-// GetReasoningContent looks up cached plain reasoning text for itemID in
-// c.reasoningByItem under c.mu. Blank or unknown item IDs return an empty
-// string together with session.ErrReasoningContentNotFound.
-func (c *protocolLabGatewayCache) GetReasoningContent(_ context.Context, itemID string) (string, error) {
-	if itemID == "" {
-		return "", session.ErrReasoningContentNotFound
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if text, ok := c.reasoningByItem[itemID]; ok {
-		return text, nil
-	}
-	return "", session.ErrReasoningContentNotFound
 }
 
 // GetByID returns a detached copy of the lab router's active routing group when
@@ -5626,7 +5596,6 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		proxyCircuit,
 		stateStore,
 		compatChoices,
-		provideReasoningHistory(cache),
 		agentIdentity,
 	)
 	grokExecutor := provideGrokExecutor(cfg, credRuntime, transport, output, grokHealth, nil, readers, blocks, deferred, providerStore, activity, prices, connections)

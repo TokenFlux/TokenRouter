@@ -205,12 +205,12 @@ func (f *fakeConvertedRawChatPorts) ConvertedRawOptions(_ *http.Response, source
 // CyberPolicy reports f.cyberMarked to simulate upstream cyber-policy detection.
 func (f *fakeConvertedRawChatPorts) CyberPolicy() bool { return f.cyberMarked }
 
-// TestRunConvertedRawChat_ResponsesRecoversPlainCarrierWithoutReasoningHistoryCache
-// sends a summary-less Responses reasoning item carrying a trc1:plain carrier
-// through RunConvertedRawChat. It verifies that reasoning_content reaches the
-// Chat upstream, PrepareModel runs after encoding, and Grok prompt_cache_key
-// fields are stripped before sending.
-func TestRunConvertedRawChat_ResponsesRecoversPlainCarrierWithoutReasoningHistoryCache(t *testing.T) {
+// TestRunConvertedRawChat_ResponsesRecoversPlainCarrier sends a summary-less
+// Responses reasoning item carrying a trc1:plain carrier through
+// RunConvertedRawChat. It verifies that reasoning_content reaches the Chat
+// upstream, PrepareModel runs after encoding, and Grok prompt_cache_key fields
+// are stripped before sending.
+func TestRunConvertedRawChat_ResponsesRecoversPlainCarrier(t *testing.T) {
 	plainCarrier, err := ir.FormatCarrier(ir.Carrier{
 		Scheme: ir.SchemePlain,
 		Text:   "Check migration lock order before running DDL.",

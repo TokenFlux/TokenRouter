@@ -1136,17 +1136,6 @@ func (c *comboCacheAndStore) ReleaseGrokVideoBilled(_ context.Context, _ string)
 	return nil
 }
 
-// SetReasoningContent accepts fixture content and stores no reasoning history.
-func (c *comboCacheAndStore) SetReasoningContent(_ context.Context, _ string, _ string, _ time.Duration) error {
-	return nil
-}
-
-// GetReasoningContent returns the reasoning-content-missing sentinel for every
-// fixture lookup.
-func (c *comboCacheAndStore) GetReasoningContent(_ context.Context, _ string) (string, error) {
-	return "", gatewaysession.ErrReasoningContentNotFound
-}
-
 // SetCyberSessionBlocked delegates fixture block marking to the embedded
 // in-memory store. TTL reaches that store but is ignored there; callers
 // serialize the map mutation before subsequent scoped lookup assertions.
@@ -1381,11 +1370,6 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	}
 	output.Responses = state
 	output.ProxyCircuit = egress.NewProxyStreamCircuit(egress.DefaultProxyStreamCircuitSettings())
-	// Use reasoning history only when the supplied cache exposes that
-	// interface; other cache fixtures leave the history dependency absent
-	// for its own read handling.
-	history, _ := v.cache.(gatewaysession.ReasoningContentCache)
-	output.Reasoning = &gatewaysession.ReasoningHistory{Cache: history, Warn: gatewayprovider.WarnReasoningCacheFailure}
 	output.Redact = requests.Identity.Redact
 	choicesOptions := selection.DefaultOptions()
 	if v.options != nil {
@@ -2470,11 +2454,6 @@ func newResponsesFixture(v responsesFixtureInputs) *OpenAIResponsesExecutor {
 	}
 	aux.Output.Corrector = openaicore.NewCodexToolCorrector()
 	aux.Output.Turns = aux.Requests.Turns
-	// A cache without reasoning-history support leaves that optional
-	// dependency absent; the shared history reader owns the resulting
-	// missing-content handling during forwarding.
-	history, _ := v.cache.(gatewaysession.ReasoningContentCache)
-	aux.Output.Reasoning = &gatewaysession.ReasoningHistory{Cache: history}
 	store := gatewaysession.NewOpenAIWSStateStore(v.cache, gatewayprovider.LogOpenAIWSModeInfo)
 	aux.Output.Responses = store
 	aux.Output.ResponseTTL = func() time.Duration { return time.Hour }
@@ -2982,8 +2961,8 @@ func newObservedLogger(t *testing.T) (*zap.Logger, *observer.ObservedLogs) {
 
 // newResponseOutputForTest constructs output with shared runtime and
 // transient-model health state. A zero read limit selects 64 MiB, while other
-// values remain supplied; turns, response sticky TTL, proxy circuit and
-// reasoning warnings receive fixture dependencies.
+// values remain supplied; turns, response sticky TTL, and proxy circuit receive
+// fixture dependencies.
 func newResponseOutputForTest(options OpenAIResponseOptions) *OpenAIResponseOutput {
 	if options.ReadLimit == 0 {
 		options.ReadLimit = 64 << 20
@@ -2998,7 +2977,6 @@ func newResponseOutputForTest(options OpenAIResponseOptions) *OpenAIResponseOutp
 		}},
 		Turns:        &CodexTurnStateHeaders{Origins: gatewaysession.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }},
 		ProxyCircuit: egress.NewProxyStreamCircuit(egress.DefaultProxyStreamCircuitSettings()),
-		Reasoning:    &gatewaysession.ReasoningHistory{Warn: gatewayprovider.WarnReasoningCacheFailure},
 		ResponseTTL:  func() time.Duration { return time.Hour },
 	}
 }

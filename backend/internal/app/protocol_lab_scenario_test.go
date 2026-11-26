@@ -24,7 +24,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
@@ -282,11 +281,11 @@ type clientObservedUsage struct {
 }
 
 // TestProtocolLabRouterEndpointsAndCache exercises newProtocolLabRouter's
-// in-memory session and reasoning caches, group protocol_fallbacks gating, and
-// auxiliary endpoint wiring. It protects non-nil route registration across
-// models, count_tokens, input_tokens, Antigravity, and Qoder paths.
+// in-memory session cache, group protocol_fallbacks gating, and auxiliary
+// endpoint wiring. It protects non-nil route registration across models,
+// count_tokens, input_tokens, Antigravity, and Qoder paths.
 func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
-	t.Run("in-memory GatewayCache and ReasoningContentCache", func(t *testing.T) {
+	t.Run("in-memory GatewayCache", func(t *testing.T) {
 		cache := newProtocolLabGatewayCache()
 		ctx := t.Context()
 
@@ -309,13 +308,6 @@ func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
 		ownerGroup, err := cache.GetSessionOwnerGroupID(ctx, 7, "messages", "hash-a")
 		require.NoError(t, err)
 		require.Equal(t, int64(42), ownerGroup)
-
-		_, err = cache.GetReasoningContent(ctx, "rs_1")
-		require.ErrorIs(t, err, session.ErrReasoningContentNotFound)
-		require.NoError(t, cache.SetReasoningContent(ctx, "rs_1", "step-by-step thought", time.Hour))
-		thought, err := cache.GetReasoningContent(ctx, "rs_1")
-		require.NoError(t, err)
-		require.Equal(t, "step-by-step thought", thought)
 	})
 
 	t.Run("models count_tokens input_tokens antigravity and qoder routes", func(t *testing.T) {
@@ -1043,10 +1035,6 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 		frames1, err := readAllSSEFrames(resp1)
 		require.NoError(t, err)
 		require.Empty(t, testkit.ValidateStreamGrammar(protocol.ProtocolOpenAIResponses, frames1, testkit.GrammarOptions{}))
-
-		// Verify ReasoningContentCache stayed completely untouched on Turn 1.
-		_, cacheErr := lab.Cache.GetReasoningContent(t.Context(), "rs_0")
-		require.ErrorIs(t, cacheErr, session.ErrReasoningContentNotFound)
 
 		turn2Raw, simErr := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
 			PrevRequest:              turn1Req,

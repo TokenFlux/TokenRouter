@@ -76,10 +76,7 @@ type OpenAIResponseOptions struct {
 // selected protocol and retain the request context until all reading callbacks
 // finish.
 type OpenAIResponseOutput struct {
-	// Reasoning supplies shared optional lookup and caching. Its nil or missing
-	// cache path returns absent lookup text and skips history publication.
-	Reasoning *session.ReasoningHistory // shared reasoning history service
-	Options   OpenAIResponseOptions     // startup response reader settings
+	Options OpenAIResponseOptions // startup response reader settings
 	// OpenAI response health policy
 	Health     *provideradapter.OpenAIResponseHealth
 	GrokHealth *provideradapter.GrokHealth // Grok response health policy

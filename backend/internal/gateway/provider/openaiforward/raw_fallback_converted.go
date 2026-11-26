@@ -27,7 +27,7 @@ import (
 // Responses clients. Both client protocols share one convert.Exchange request
 // pipeline and the merged ReadRawChatConvertedStreaming and
 // ReadRawChatConvertedBuffered response readers without round-tripping payloads
-// through subset structs or consulting Redis ReasoningHistory caches.
+// through subset structs or consulting external reasoning caches.
 //
 // Plaintext reasoning continuity travels inside trc1:plain carrier envelopes
 // across turns, while post-encoding model-attribute adjustments run uniformly

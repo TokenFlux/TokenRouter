@@ -97,8 +97,6 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 
 非流式 OpenAI 兼容响应的 usage 按 `usage` > `response.usage` > `data.usage` > `data.response.usage` 顺序解析，同层读取 hosted image usage，避免混用不同 envelope。
 
-推理历史缓存（`ReasoningHistory`）保留客户端 reasoning item ID，TTL 7 天、单次操作预算 2 秒；读取失败放行，写入失败仅记日志，缓存过期或丢失后不可恢复。
-
 <a id="images_url_backfill"></a>
 ## 图片与 GIF
 

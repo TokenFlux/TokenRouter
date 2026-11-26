@@ -24,9 +24,8 @@
 //     protocol digests and retain continuation bindings.
 //   - gemini_tool_calls.go retains original Gemini and Antigravity tool IDs
 //     and replay tokens within the Key and upstream that produced them.
-//   - openai_ws_state_store.go, compat_responses.go, reasoning_history.go hold
-//     response continuity, rejection sets, opaque state, and recoverable
-//     reasoning text.
+//   - openai_ws_state_store.go, compat_responses.go hold response continuity,
+//     rejection sets, and opaque state.
 //   - cyber_keys.go, cyber_transcript.go, cyber_blocks.go, cyber_store_adapter.go
 //     derive explicit or transcript block identities and apply scoped storage
 //     lookup.

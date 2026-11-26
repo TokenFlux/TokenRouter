@@ -28,7 +28,6 @@ var gatewayExecutionProviders = wire.NewSet(
 	provideCompactExecutor,
 	provideOpenAIResponseHealth,
 	provideOpenAIResponseOutput,
-	provideReasoningHistory,
 	provideRequestCredentialExecutor,
 	gatewayadapter.NewRoutePlanner,
 	provideRetryCooldown,
