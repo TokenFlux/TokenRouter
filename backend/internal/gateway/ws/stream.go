@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -133,6 +134,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 			ResponseHeaders:             lease.Headers(),
 			Duration:                    time.Since(turnStart),
 			Timings:                     performance.Clone(),
+			ProtocolConversion:          telemetry.ProtocolConversionFromContext(ctx),
 		}
 		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
 			result.WSReplayInput = replayInput

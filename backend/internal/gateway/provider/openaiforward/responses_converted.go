@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -717,6 +718,9 @@ func runConvertedChatToResponses(
 			p.SourceError(protocol.ProtocolOpenAIChatCompletions, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("patch responses-shape chat body: %w", err))
 		}
+		// Replace Exchange's unused re-encoded request losses with losses from the
+		// raw Cursor body actually sent upstream while preserving response losses.
+		exchange.ReplaceRequestLosses(cursorPatchedRequestLosses(body, CursorResponsesUnsupportedFields))
 	} else {
 		responsesBody, err = exchange.UpstreamRequest()
 		if err != nil {
@@ -952,6 +956,61 @@ func isConvertedThinkingDisabledBytes(rawObj jsontext.Value) bool {
 		}
 	}
 	return disabled
+}
+
+// cursorPatchedRequestLosses computes request-side ir.Loss records for fields
+// actually removed from a raw Cursor Responses-shaped body sent directly to a
+// Responses upstream. Consumed stream_options.include_usage toggles and null
+// stream_options values produce no loss because Exchange applies include_usage
+// on response encoding, whereas removed extension fields record extra_dropped.
+func cursorPatchedRequestLosses(body []byte, deletedFields []string) []ir.Loss {
+	if len(deletedFields) == 0 {
+		return nil
+	}
+	members, err := readConvertedObjectMembers(body)
+	if err != nil {
+		return nil
+	}
+	var losses []ir.Loss
+	for _, key := range deletedFields {
+		rawVal, ok := findConvertedMember(members, key)
+		if !ok {
+			continue
+		}
+		if key == "stream_options" {
+			if !cursorStreamOptionsHasDroppedKeys(rawVal) {
+				continue
+			}
+		}
+		losses = append(losses, ir.Loss{
+			Kind:   ir.LossExtraDropped,
+			Path:   key,
+			Detail: key,
+		})
+	}
+	return losses
+}
+
+// cursorStreamOptionsHasDroppedKeys reports whether rawVal carries any
+// stream_options content other than null or the consumed include_usage toggle.
+func cursorStreamOptionsHasDroppedKeys(rawVal jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(rawVal)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	if trimmed[0] != '{' {
+		return true
+	}
+	subMembers, err := readConvertedObjectMembers(trimmed)
+	if err != nil {
+		return true
+	}
+	for _, m := range subMembers {
+		if m.name != "include_usage" {
+			return true
+		}
+	}
+	return false
 }
 
 // patchConvertedResponsesBody applies model, stream, service_tier, effort,

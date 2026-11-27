@@ -167,3 +167,79 @@ func TestCopyProtocolConversionScopeAndWithoutRequestCapture(t *testing.T) {
 	masked := WithoutRequestCapture(turnCtx)
 	require.Nil(t, ProtocolConversionFromContext(masked))
 }
+
+// TestWithRequestProvider_SameProviderRetryIsolatesScopeAndPreservesFailedAttempt
+// reproduces a pool-mode retry that selects the same provider ID after an HTTP
+// 502 failure. Re-invoking WithRequestProvider on the previous attempt's context
+// must start an empty conversion scope so the retry records single loss counts
+// without double-counting while leaving Attempt 1's failed snapshot intact.
+func TestWithRequestProvider_SameProviderRetryIsolatesScopeAndPreservesFailedAttempt(t *testing.T) {
+	var latest RequestRecord
+	base := WithRequestCapture(context.Background(), RequestRecord{
+		RequestID: "req-same-provider-retry",
+		State:     "running",
+	}, func(rec RequestRecord) {
+		latest = rec
+	})
+
+	// Attempt 1 on provider 10 observes both native_replay and tool_adapted, then fails with 502.
+	ctxAttempt1 := WithRequestProvider(base, 10, "X-Request-ID")
+	ObserveProtocolConversion(ctxAttempt1, NewProtocolConversion(
+		ConversionModeNativeReplay,
+		"openai_responses",
+		"openai_responses",
+		"openai",
+		"openai",
+		map[string]int{"replay_token_dropped": 1},
+	))
+	ObserveProtocolConversion(ctxAttempt1, NewProtocolConversion(
+		ConversionModeToolAdapted,
+		"openai_responses",
+		"openai_responses",
+		"openai",
+		"",
+		map[string]int{"tool_lowered": 1},
+	))
+	dispatch1 := BeginRequestAttempt(ctxAttempt1, 1)
+	ref1 := RequestAttemptFromContext(dispatch1)
+	ObserveRequestHeaders(dispatch1, ref1, http.Header{"X-Request-Id": []string{"up-502"}}, http.StatusBadGateway)
+
+	// Pool retry selects provider 10 again on the existing request context.
+	ctxAttempt2 := WithRequestProvider(ctxAttempt1, 10, "X-Request-ID")
+	require.Nil(t, ProtocolConversionFromContext(ctxAttempt2), "same-provider retry must start with an empty scope")
+	ObserveProtocolConversion(ctxAttempt2, NewProtocolConversion(
+		ConversionModeNativeReplay,
+		"openai_responses",
+		"openai_responses",
+		"openai",
+		"openai",
+		map[string]int{"replay_token_dropped": 1},
+	))
+	ObserveProtocolConversion(ctxAttempt2, NewProtocolConversion(
+		ConversionModeToolAdapted,
+		"openai_responses",
+		"openai_responses",
+		"openai",
+		"",
+		map[string]int{"tool_lowered": 1},
+	))
+	dispatch2 := BeginRequestAttempt(ctxAttempt2, 2)
+	ref2 := RequestAttemptFromContext(dispatch2)
+	ObserveRequestHeaders(dispatch2, ref2, http.Header{"X-Request-Id": []string{"up-200"}}, http.StatusOK)
+	ObserveRequestResult(dispatch2, ref2, nil)
+
+	wantLosses := map[string]int{
+		"replay_token_dropped": 1,
+		"tool_lowered":         1,
+	}
+	gotFinal := ProtocolConversionFromContext(ctxAttempt2)
+	require.NotNil(t, gotFinal)
+	require.Equal(t, ConversionModeToolAdapted, gotFinal.Mode)
+	require.Equal(t, wantLosses, gotFinal.LossCounts)
+
+	require.Len(t, latest.Attempts, 2)
+	require.NotNil(t, latest.Attempts[0].ProtocolConversion)
+	require.Equal(t, wantLosses, latest.Attempts[0].ProtocolConversion.LossCounts)
+	require.NotNil(t, latest.Attempts[1].ProtocolConversion)
+	require.Equal(t, wantLosses, latest.Attempts[1].ProtocolConversion.LossCounts)
+}

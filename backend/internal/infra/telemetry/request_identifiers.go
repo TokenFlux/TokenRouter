@@ -40,25 +40,21 @@ type RequestAttemptRef struct {
 // WithRequestProvider snapshots the diagnostic header for one provider selection.
 // Blank configuration selects X-Request-ID. Call before dispatch and retain the
 // returned context for that selection; later provider mutations cannot alter it.
-// When ctx has no conversion scope yet, or switches to a different provider ID,
-// a fresh conversion scope is attached so failover attempts never inherit an
-// earlier provider's conversion state.
+// Every call attaches a fresh conversion scope so both cross-provider failover
+// and same-provider retries start cleanly without reusing an earlier attempt's
+// accumulated conversion losses while preserving already recorded attempts.
 // @project-doc docs/operations/request_lookup.md#request_identifier_sources
 func WithRequestProvider(ctx context.Context, providerID int64, header string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	prevProvider := RequestProvider(ctx).ProviderID
 	header = strings.TrimSpace(header)
 	if header == "" {
 		header = "X-Request-ID"
 	}
 	selection := RequestAttemptRef{ProviderID: providerID, Header: http.CanonicalHeaderKey(header)}
 	ctx = context.WithValue(ctx, requestProviderKey, selection)
-	if _, hasScope := ctx.Value(requestConversionScopeKey).(*protocolConversionScope); !hasScope || prevProvider != providerID {
-		ctx = WithProtocolConversionScope(ctx)
-	}
-	return ctx
+	return WithProtocolConversionScope(ctx)
 }
 
 // RequestProvider reads the immutable provider selection used by diagnostic capture.

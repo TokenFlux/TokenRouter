@@ -2044,13 +2044,15 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 	require.Error(t, bufErr)
 	require.GreaterOrEqual(t, chatToGemBuf.LossCounts()[string(ir.LossReplayTokenDropped)], 1)
 
-	// ReencodeUpstreamLosses returns remapped losses for mutated requests without mutating original Exchange.
-	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect) (bool, error) {
+	// ReencodeUpstreamLosses returns remapped pipeline, mutation, and encoder losses
+	// for mutated requests without mutating the original Exchange.
+	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect) ([]ir.Loss, bool, error) {
 		req.Messages[0].Parts[0].Cache = &ir.CacheMark{}
-		return true, nil
+		return []ir.Loss{{Kind: ir.LossReplayTokenDropped, Path: "messages[0].parts[0]"}}, true, nil
 	})
 	require.NoError(t, reErr)
 	require.True(t, changed)
 	require.NotEmpty(t, reBytes)
-	require.NotEmpty(t, reLosses)
+	require.Contains(t, reLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[0].parts[0]"})
+	require.Contains(t, reLosses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: "messages[0].parts[0]"})
 }

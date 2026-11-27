@@ -350,6 +350,7 @@ func ReadConvertedAnthropicStreaming(
 	errTypeDefault := defaultAnthropicConvertedErrorType(options.DefaultErrorType, exchange.Info())
 	collector := newConvertedAnthropicUsageCollector(resp, requestID, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, true)
 	stream := exchange.Stream()
+	var scanErr error
 	defer func() {
 		snap := upstream.FinalizeExchangeConversion(ctx, exchange)
 		if result != nil {
@@ -357,11 +358,17 @@ func ReadConvertedAnthropicStreaming(
 		}
 	}()
 	defer func() {
-		if err != nil {
-			// Flush any unclosed stream sealer losses onto exchange before
-			// FinalizeExchangeConversion snapshots cumulative LossCounts.
-			_, _ = stream.Close(err)
+		// Close any still-open stream before FinalizeExchangeConversion runs so
+		// post-disconnect read or idle failures that return a nil error still
+		// commit observed response losses onto exchange; closed streams are a no-op.
+		closeCause := err
+		if closeCause == nil {
+			closeCause = scanErr
 		}
+		if closeCause == nil {
+			closeCause = context.Canceled
+		}
+		_, _ = stream.Close(closeCause)
 	}()
 
 	headersPrepared := false
@@ -654,7 +661,7 @@ func ReadConvertedAnthropicStreaming(
 		return false
 	}
 
-	scanErr := scanAnthropicSSEFrames(resp.Body, options.MaxFrameBytes, readAnthropicStreamInterval(options.StreamInterval), processFrame)
+	scanErr = scanAnthropicSSEFrames(resp.Body, options.MaxFrameBytes, readAnthropicStreamInterval(options.StreamInterval), processFrame)
 
 	if streamFailoverErr != nil {
 		return nil, streamFailoverErr

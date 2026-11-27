@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -86,12 +87,17 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 	require.Contains(t, string(initialGemini), `"thoughtSignature":"stale_sonnet_sig"`)
 	require.Contains(t, string(initialGemini), `9007199254740993`)
 
-	// Verify Exchange.ReencodeUpstream preserves >53-bit integer literals verbatim
-	// prior to CleanGeminiRequest and WrapV1InternalRequest post-processing.
-	stage1Reencoded, stage1Changed, stage1Err := ex.ReencodeUpstream(stripIRThinkingForClaudeRecovery)
+	// Verify Exchange.ReencodeUpstreamLosses preserves >53-bit integer literals
+	// verbatim and reports removed signatures plus inlined reasoning text.
+	stage1Reencoded, stage1Losses, stage1Changed, stage1Err := ex.ReencodeUpstreamLosses(stripIRThinkingForClaudeRecovery)
 	require.NoError(t, stage1Err)
 	require.True(t, stage1Changed)
 	require.Contains(t, string(stage1Reencoded), `9007199254740993`)
+	require.Equal(t, map[string]int{
+		string(ir.LossToolLowered):          3,
+		string(ir.LossReplayTokenDropped):   1,
+		string(ir.LossReasoningTextInlined): 1,
+	}, upstream.CountLosses(stage1Losses))
 
 	initialResp := &http.Response{
 		StatusCode: http.StatusBadRequest,
@@ -103,7 +109,9 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 	var observations []RetryObservation
 	successSSE := `data: {"responseId":"resp_recovered_1","modelVersion":"claude-opus-4-6-thinking","response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"fresh thought","thought":true,"thoughtSignature":"sig_fresh_opus"},{"functionCall":{"id":"up_new_patch","name":"apply_patch","args":{"input":"*** End Patch"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":9,"thoughtsTokenCount":5}}}` + "\n\n"
 
-	recoveredResp := RecoverClaudeIR(t.Context(), ClaudeIRRecoveryInput{
+	recoveryCtx := telemetry.WithRequestProvider(t.Context(), 9, "X-Request-ID")
+	upstream.ObserveExchangeConversion(recoveryCtx, ex)
+	recoveredResp := RecoverClaudeIR(recoveryCtx, ClaudeIRRecoveryInput{
 		ProviderID:          9,
 		ProviderName:        "ag-claude-acct",
 		Prefix:              "[test]",
@@ -138,6 +146,15 @@ func TestRecoverClaudeIR_ThinkingOnlyStagePreservesToolsExchangeAndCarrierSealin
 	require.Len(t, retriedBodies, 1, "thinking-only stage must succeed without invoking stage 2")
 	require.Len(t, observations, 1)
 	require.Equal(t, "signature_error", observations[0].Kind)
+	wantStage1Counts := map[string]int{
+		string(ir.LossToolLowered):          3,
+		string(ir.LossReplayTokenDropped):   1,
+		string(ir.LossReasoningTextInlined): 1,
+	}
+	require.Equal(t, wantStage1Counts, ex.LossCounts())
+	stagedAfterRecovery := telemetry.ProtocolConversionFromContext(recoveryCtx)
+	require.NotNil(t, stagedAfterRecovery)
+	require.Equal(t, wantStage1Counts, stagedAfterRecovery.LossCounts)
 
 	sent := decodeTestRecoveryEnvelope(t, retriedBodies[0])
 	require.Equal(t, "proj-ag-9", sent.Project)

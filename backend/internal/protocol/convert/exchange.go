@@ -211,17 +211,24 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 // Nil receivers, nil mutate callbacks, or pipeline and encoder failures return
 // an error alongside changed == false.
 func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, bool, error) {
-	encoded, _, changed, err := x.ReencodeUpstreamLosses(mutate)
+	if mutate == nil {
+		return nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
+	}
+	encoded, _, changed, err := x.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect) ([]ir.Loss, bool, error) {
+		c, e := mutate(req, dialect)
+		return nil, c, e
+	})
 	return encoded, changed, err
 }
 
 // ReencodeUpstreamLosses runs the detached request transformation and mutation
 // pipeline identically to ReencodeUpstream and also returns the remapped
-// original-coordinate request ir.Loss slice produced for the mutated payload.
+// original-coordinate request ir.Loss slice combining pre-mutation pipeline
+// losses, recovery losses reported by mutate, and post-mutation encoder losses.
 // Callers that dispatch the returned bytes on a same-provider retry can pass the
 // returned losses to ReplaceRequestLosses while leaving x untouched on skipped
 // or unattempted candidates.
-func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, []ir.Loss, bool, error) {
+func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *Dialect) ([]ir.Loss, bool, error)) ([]byte, []ir.Loss, bool, error) {
 	if x == nil {
 		return nil, nil, false, errors.New("convert: nil Exchange")
 	}
@@ -254,10 +261,13 @@ func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *
 
 	dialect := x.route.Dialect
 	dialect.Reasoning = dialect.Reasoning.Clone()
-	changed, err := mutate(work, &dialect)
+	mutateLosses, changed, err := mutate(work, &dialect)
 	if err != nil || !changed {
 		return nil, nil, false, err
 	}
+	// Remap recovery-stage losses against pre-mutation work coordinates before
+	// target request encoding appends any post-mutation encoder losses.
+	pipelineLosses = remapEncoderLosses(pipelineLosses, mutateLosses, coords)
 	ir.Link(work)
 
 	encoded, encLosses, err := x.upCodec.EncodeRequest(work, dialect)

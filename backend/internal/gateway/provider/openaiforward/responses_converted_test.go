@@ -761,3 +761,84 @@ func TestCursorMixedShape_StripsUnsupportedFields(t *testing.T) {
 	assert.True(t, gjson.GetBytes(result, "input").IsArray())
 	assert.Equal(t, "user", gjson.GetBytes(result, "input.0.role").String())
 }
+
+// TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayload
+// sends a Cursor input-shaped /v1/chat/completions payload carrying a custom
+// tool directly to a Responses upstream. Because the raw body preserves
+// type=custom tools instead of using Exchange's lowered request, diagnostics
+// must omit phantom tool_lowered while recording actual dropped fields and
+// response-side conversion losses.
+func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayload(t *testing.T) {
+	signedSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_cur_diag\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"gAAAA_resp_sig\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"cursor ok\"}]}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_cur_diag\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n"
+
+	t.Run("preserves_custom_tool_without_phantom_tool_lowered_and_keeps_response_losses", func(t *testing.T) {
+		cursorBody := []byte(`{` +
+			`"model":"gpt-5.4",` +
+			`"stream":false,` +
+			`"stream_options":{"include_usage":true},` +
+			`"tools":[{"type":"custom","name":"apply_patch","description":"Apply patch"}],` +
+			`"input":[{"type":"message","role":"user","content":"patch it"}]` +
+			`}`)
+
+		ports := &fakeConvertedPorts{
+			chatProfile: ChatProfile{
+				MessagesProfile:      MessagesProfile{Profile: Profile{Platform: "openai", Type: "apikey"}, ID: 21},
+				Protocol:             protocol.ProtocolOpenAIResponses,
+				ProtocolSlotDefaults: true,
+				OpenAIAPIKey:         true,
+			},
+			responses: []*http.Response{{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(signedSSE)),
+			}},
+		}
+		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, ports)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Len(t, ports.sentBodies, 1)
+		require.Equal(t, "custom", gjson.GetBytes(ports.sentBodies[0], "tools.0.type").String())
+		require.NotNil(t, res.ProtocolConversion)
+		require.NotContains(t, res.ProtocolConversion.LossCounts, string(ir.LossToolLowered))
+		require.Equal(t, 1, res.ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+	})
+
+	t.Run("records_extra_dropped_for_stripped_cursor_unsupported_fields", func(t *testing.T) {
+		cursorBody := []byte(`{` +
+			`"model":"gpt-5.4",` +
+			`"stream":false,` +
+			`"prompt_cache_retention":"24h",` +
+			`"metadata":{"trace":"1"},` +
+			`"tools":[{"type":"custom","name":"apply_patch","description":"Apply patch"}],` +
+			`"input":[{"type":"message","role":"user","content":"patch it"}]` +
+			`}`)
+
+		ports := &fakeConvertedPorts{
+			chatProfile: ChatProfile{
+				MessagesProfile:      MessagesProfile{Profile: Profile{Platform: "openai", Type: "apikey"}, ID: 21},
+				Protocol:             protocol.ProtocolOpenAIResponses,
+				ProtocolSlotDefaults: true,
+				OpenAIAPIKey:         true,
+			},
+			responses: []*http.Response{{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(signedSSE)),
+			}},
+		}
+		res, err := RunConvertedResponses(t.Context(), protocol.ProtocolOpenAIChatCompletions, cursorBody, "", "", false, ports)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.NotNil(t, res.ProtocolConversion)
+		require.NotContains(t, res.ProtocolConversion.LossCounts, string(ir.LossToolLowered))
+		require.Equal(t, 2, res.ProtocolConversion.LossCounts[string(ir.LossExtraDropped)])
+		require.Equal(t, 1, res.ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+	})
+}
