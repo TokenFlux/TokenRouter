@@ -127,6 +127,12 @@ type RequestCapture struct {
 	record          RequestRecord            // current logical request snapshot
 	observe         func(RequestRecord)      // optional record publication callback
 	conversionScope *protocolConversionScope // fallback conversion slot when no attempt scope is bound
+
+	// latestDispatch and wireStatus belong to the most recent generation dispatch.
+	// mu protects both fields. Each retry has a distinct reference even when
+	// bounded request history can no longer retain additional attempts.
+	latestDispatch *RequestAttemptRef // current dispatch identity
+	wireStatus     int                // status received in its response headers
 }
 
 // NewRequestID returns a randomly generated UUID with version-four and RFC

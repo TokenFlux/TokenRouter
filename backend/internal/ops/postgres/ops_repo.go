@@ -18,11 +18,11 @@ import (
 
 // ops_repo.go stores and queries Ops errors and system logs, including
 // resolution and cleanup audit records.
-// Ops error lists and details return effective client HTTP status (preferring
-// client_status_code over logical status_code) separately from nullable
-// upstream status (falling back to status_code on legacy upstream_http
-// cyber_policy rows), including recovered provider rows whose final client
-// response succeeded. Logical status_code still controls ordinary request-error
+// Lists and details report observed client and upstream HTTP statuses separately.
+// Older writers allow the saved logical status to supply a missing client code.
+// Historical upstream_http cyber_policy rows also retain their policy response
+// as an upstream status. Recovered attempts keep the successful client response.
+// Logical status_code still controls ordinary request-error
 // admission, with the cyber_policy exception retaining streamed rejections and
 // provider-health filters opting into recovered attempts. Model filtering and
 // ordering also differ: filtering uses the saved requested model whenever it is
@@ -77,9 +77,10 @@ INSERT INTO ops_error_logs (
   response_latency_ms,
   created_at,
   api_key_prefix,
-  client_status_code
+  client_status_code,
+  legacy_client_status
 ) VALUES (
-  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38
+  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,FALSE
 )`
 
 // likePatternReplacer escapes literal model wildcards inside LIKE patterns, and
@@ -250,9 +251,10 @@ func opsInsertErrorLogArgs(input *ops.OpsInsertErrorLogInput) []any {
 // opsEffectiveClientStatusSQL returns the SQL expression for displayed,
 // filtered, and sorted client HTTP status on alias. Saved client_status_code
 // takes precedence over logical status_code so in-band stream errors keep HTTP
-// 200 while historical rows without client_status_code fall back to status_code.
+// 200. Only older writers permit fallback to the logical code. Current rows
+// without an HTTP response use zero in the numeric API and sort projection.
 func opsEffectiveClientStatusSQL(alias string) string {
-	return fmt.Sprintf("COALESCE(%s.client_status_code, %s.status_code, 0)", alias, alias)
+	return fmt.Sprintf("COALESCE(ops_client_http_status(%s.client_status_code, %s.status_code, %s.legacy_client_status), 0)", alias, alias, alias)
 }
 
 // opsEffectiveUpstreamStatusSQL returns the SQL expression for displayed,
@@ -264,8 +266,8 @@ func opsEffectiveUpstreamStatusSQL(alias string) string {
 	return fmt.Sprintf(
 		"CASE WHEN %s.upstream_status_code IS NOT NULL THEN %s.upstream_status_code "+
 			"WHEN %s.error_type = 'cyber_policy' AND LOWER(COALESCE(%s.error_source, '')) = 'upstream_http' "+
-			"AND COALESCE(%s.status_code, 0) > 0 THEN %s.status_code ELSE NULL END",
-		alias, alias, alias, alias, alias, alias,
+			"AND %s.legacy_client_status AND COALESCE(%s.status_code, 0) > 0 THEN %s.status_code ELSE NULL END",
+		alias, alias, alias, alias, alias, alias, alias,
 	)
 }
 
@@ -306,9 +308,9 @@ func opsErrorLogsOrderBy(filter *ops.OpsErrorLogFilter) string {
 //
 // Count and page are separate statements and can observe different writes.
 // Client status prefers saved client_status_code before logical status_code and
-// defaults to zero when both are NULL, while upstream status remains nullable,
-// preserves explicit zero, and derives legacy upstream_http cyber_policy
-// statuses; stored account_auth phases are returned as provider_auth. Optional
+// defaults to zero for current writers without a wire status. Upstream status
+// remains nullable, preserves explicit zero, and derives legacy upstream_http
+// cyber_policy statuses; stored account_auth phases are returned as provider_auth. Optional
 // IDs and timestamps receive independent scalar pointers, while integer status
 // and request type conversions are unchecked. Query, scan, and iteration
 // failures reject the list.
@@ -539,7 +541,7 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 // GetErrorLogByID loads one positive error identity with stored diagnostic data
 // and current joined names. Missing rows return the database's no-rows error
 // for OpsService to classify. Client status prefers client_status_code before
-// logical status_code and defaults to zero when both are NULL, while upstream
+// legacy logical status_code and defaults to zero when unavailable, while upstream
 // status remains nullable, preserves explicit zero, and derives legacy
 // upstream_http cyber_policy statuses.
 //

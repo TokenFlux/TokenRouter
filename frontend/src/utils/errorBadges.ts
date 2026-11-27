@@ -1,4 +1,4 @@
-import type { UsageRequestType } from '@/api/usage.types'
+import type { UsageRequestType, UserErrorRequest } from '@/api/usage.types'
 
 /**
  * errorBadges.ts maps request failures to badge classes, translation keys, and
@@ -18,6 +18,17 @@ import type { UsageRequestType } from '@/api/usage.types'
  * UsageRequestKind names the request categories shared with usage API rows.
  */
 export type UsageRequestKind = UsageRequestType
+
+/**
+ * showsLegacyStreamStatus identifies streamed errors displaying a historical fallback.
+ * A positive display code with no independently recorded client status comes from
+ * the older writer's classification, including a 200 stored for a policy event.
+ */
+export function showsLegacyStreamStatus(
+  row: Pick<UserErrorRequest, 'stream' | 'status_code' | 'client_status_code'>,
+): boolean {
+  return row.stream === true && row.status_code > 0 && row.client_status_code == null
+}
 
 /**
  * statusCodeBadgeClass selects severity colors from an HTTP status number. Server

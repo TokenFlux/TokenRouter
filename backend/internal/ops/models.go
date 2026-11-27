@@ -58,12 +58,13 @@ type OpsErrorLog struct {
 	Severity string `json:"severity"` // recorded P0-P3 severity label
 
 	// StatusCode is the effective HTTP status returned to the client, preferring
-	// saved ClientStatusCode and falling back to LogicalStatusCode for historical
-	// or non-HTTP observations, or zero when neither is positive.
+	// saved ClientStatusCode. Only legacy writers permit fallback to LogicalStatusCode.
+	// Current observations without a client HTTP response return zero.
 	// ClientStatusCode carries the raw committed wire HTTP status when stored,
 	// LogicalStatusCode carries the SLA/admission classification status, and
 	// UpstreamStatusCode carries the provider status separately, including zero
-	// for pre-dispatch credential failures and derived upstream cyber_policy rows.
+	// for pre-dispatch credential failures. Legacy upstream cyber_policy records
+	// can supply an upstream code from their recorded policy response.
 	StatusCode         int    `json:"status_code"`                    // effective client HTTP status
 	ClientStatusCode   *int   `json:"client_status_code,omitempty"`   // optional recorded wire HTTP status
 	LogicalStatusCode  int    `json:"logical_status_code,omitempty"`  // stored logical classification status

@@ -53,7 +53,6 @@
             v-if="
               detail.logical_status_code &&
               detail.logical_status_code >= 400 &&
-              detail.status_code > 0 &&
               detail.logical_status_code !== detail.status_code
             "
             class="flex items-center gap-2"
@@ -79,11 +78,11 @@
           </div>
         </div>
         <p
-          v-if="detail.stream && detail.status_code >= 400 && detail.client_status_code == null"
+          v-if="showsLegacyStreamStatus(detail)"
           class="mt-2 text-xs text-gray-500 dark:text-dark-400"
           data-testid="historical-client-status-note"
         >
-          {{ t('admin.ops.errorDetail.historicalClientStatusFallback') }}
+          {{ t('usage.errors.detail.historicalClientStatusFallback') }}
         </p>
         <dl
           class="mt-4 grid min-w-0 grid-cols-1 gap-4 rounded-surface bg-gray-50 p-4 dark:bg-dark-950 sm:grid-cols-2"
@@ -181,14 +180,8 @@
               >
               <span
                 class="rounded-compact px-2 py-1 font-mono text-xs font-semibold"
-                :class="
-                  statusBadgeClass(
-                    attempt.detail.upstream_status_code ?? attempt.detail.status_code,
-                  )
-                "
-                >{{
-                  attempt.detail.upstream_status_code ?? attempt.detail.status_code ?? '—'
-                }}</span
+                :class="statusBadgeClass(attempt.detail.upstream_status_code)"
+                >{{ attempt.detail.upstream_status_code ?? '—' }}</span
               >
               <time class="text-xs text-gray-500 dark:text-dark-400 sm:ml-auto">{{
                 formatDateTime(attempt.detail.created_at)
@@ -377,6 +370,7 @@ import RequestIdLink from '@/components/common/RequestIdLink.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
 import { useClipboard } from '@/composables/useClipboard'
+import { showsLegacyStreamStatus } from '@/utils/errorBadges'
 import { formatDateTime } from '@/utils/format'
 import {
   formatErrorPayload,

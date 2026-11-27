@@ -143,7 +143,11 @@
               class="inline-flex items-center rounded-compact px-2 py-0.5 text-xs font-medium"
               :class="getStatusClass(row.status_code)"
             >
-              {{ row.status_code }}
+              {{
+                showsLegacyStreamStatus(row)
+                  ? t('usage.errors.fallbackStatus', { status: row.status_code })
+                  : row.status_code
+              }}
             </span>
             <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
             <span
@@ -245,7 +249,7 @@ import type { OpsErrorLog } from '@/api/admin/ops'
 import type { Column } from '@/components/common/table/types'
 import { getSeverityClass, formatDateTime } from './opsErrorFormatting'
 import { mapErrorCategory } from '@/utils/errorCategory'
-import { mapErrorSortKey, statusCodeBadgeClass } from '@/utils/errorBadges'
+import { mapErrorSortKey, showsLegacyStreamStatus, statusCodeBadgeClass } from '@/utils/errorBadges'
 
 // OpsErrorLogTable.vue renders error rows with request identities, routing
 // context, separate client and upstream HTTP statuses, and diagnostic messages.

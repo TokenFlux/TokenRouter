@@ -355,7 +355,8 @@ func BuildPolicyOpsEntry(meta OpsMeta, mark *Mark) *ops.OpsInsertErrorLogInput {
 
 // BuildSessionBlockedOpsEntry returns a locally rejected session Ops row
 // with logical status 403 and ClientStatusCode set from committed ClientStatus
-// or 403. It uses gateway_local/platform origin, P3 severity and cyber-blocked
+// when available. WebSocket rejections leave the wire status absent. The entry
+// uses gateway_local/platform origin, P3 severity and cyber-blocked
 // request classification, with business limitation set and the session key in
 // ErrorBody.
 //
@@ -367,10 +368,6 @@ func BuildPolicyOpsEntry(meta OpsMeta, mark *Mark) *ops.OpsInsertErrorLogInput {
 func BuildSessionBlockedOpsEntry(meta OpsMeta) *ops.OpsInsertErrorLogInput {
 	// Encode cyber-blocked request type in the Ops int16 representation.
 	rt := int16(usage.RequestTypeCyberBlocked)
-	clientStatus := 403
-	if meta.ClientStatus > 0 {
-		clientStatus = meta.ClientStatus
-	}
 	entry := &ops.OpsInsertErrorLogInput{
 		RequestID:         meta.RequestID,
 		ClientRequestID:   meta.ClientRequestID,
@@ -387,13 +384,15 @@ func BuildSessionBlockedOpsEntry(meta OpsMeta) *ops.OpsInsertErrorLogInput {
 		ErrorType:         "cyber_policy_session_blocked",
 		Severity:          "P3",
 		StatusCode:        403,
-		ClientStatusCode:  &clientStatus,
 		IsBusinessLimited: true,
 		ErrorMessage:      "cyber_policy_session_blocked: request rejected locally by session block",
 		ErrorBody:         "session_block_key=" + meta.SessionBlockKey,
 		ErrorSource:       "gateway_local",
 		ErrorOwner:        "platform",
 		CreatedAt:         meta.CreatedAt,
+	}
+	if meta.ClientStatus > 0 {
+		entry.ClientStatusCode = &meta.ClientStatus
 	}
 	if meta.UserID > 0 {
 		entry.UserID = &meta.UserID

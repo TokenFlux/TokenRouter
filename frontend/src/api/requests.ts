@@ -81,7 +81,8 @@ export interface RequestDetail {
   errors:
     | {
         id: number // Record identifier value.
-        status_code: number // HTTP status code.
+        status_code: number // Effective client HTTP status.
+        logical_status_code?: number // Error classification for this observation.
         phase: string // Recorded lifecycle phase.
       }[]
     | null // Recorded failure details.

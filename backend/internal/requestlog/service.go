@@ -93,9 +93,13 @@ type Usage struct {
 
 // Failure references a retained error row selected after its ownership check.
 type Failure struct {
-	ID     int64  `json:"id"`          // retained error row ID
-	Status int    `json:"status_code"` // recorded HTTP error status
-	Phase  string `json:"phase"`       // recorded request error phase
+	ID int64 `json:"id"` // retained error row ID
+	// Status and LogicalStatus come from the same error record. Status supplies the
+	// client result for a missing summary, while LogicalStatus retains the failure
+	// classification after a stream has already committed its headers.
+	Status        int    `json:"status_code"`                   // effective client HTTP status
+	LogicalStatus int    `json:"logical_status_code,omitempty"` // saved Ops classification status
+	Phase         string `json:"phase"`                         // recorded request error phase
 }
 
 // Detail joins a stored or inferred request summary with retained diagnostic

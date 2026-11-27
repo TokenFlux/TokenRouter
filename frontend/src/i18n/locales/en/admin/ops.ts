@@ -315,8 +315,6 @@ export default {
       status: 'Client Status',
       logicalStatus: 'Logical Status',
       upstreamStatus: 'Upstream Status',
-      historicalClientStatusFallback:
-        'Historical stream record has no separate HTTP wire status; client status shows the stored logical error code.',
       message: 'Message',
       summary: 'Error summary',
       summarySource: 'Source: {source}',

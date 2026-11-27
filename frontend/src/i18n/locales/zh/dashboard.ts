@@ -676,6 +676,7 @@ export default {
       modelPlaceholder: '搜索模型',
       allCategories: '全部分类',
       allStatuses: '全部客户端状态码',
+      fallbackStatus: '逻辑 {status}',
       allUpstreamStatuses: '全部上游状态码',
       empty: '暂无错误请求',
       failedToLoad: '加载错误请求失败',
@@ -693,6 +694,8 @@ export default {
       detail: {
         title: '错误请求详情',
         responseBody: '上游响应内容',
+        historicalClientStatusFallback:
+          '这条记录未单独保存客户端 HTTP 状态码，当前显示的是留存的逻辑错误码。',
         upstreamStatus: '上游状态码',
         loadFailed: '加载详情失败，请稍后重试',
       },

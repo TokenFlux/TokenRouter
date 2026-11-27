@@ -281,14 +281,20 @@ describe('OpsErrorDetailModal', () => {
   // inspected.
   it('shows the upstream status of recovered attempts', async () => {
     mocks.listRequestErrorUpstreamErrors.mockResolvedValue({
-      items: [errorRecord(10, { status_code: 200, upstream_status_code: 429 })],
-      total: 1,
+      items: [
+        errorRecord(10, { status_code: 200, upstream_status_code: 429 }),
+        errorRecord(11, { status_code: 200, upstream_status_code: null }),
+        errorRecord(12, { status_code: 503, upstream_status_code: 0 }),
+      ],
+      total: 3,
     })
     const wrapper = mountDialog()
     await flushPromises()
     const attempt = wrapper.find('[data-testid="upstream-attempts"] li')
     expect(attempt.text()).toContain('429')
     expect(attempt.text()).not.toContain('200')
+    const badges = wrapper.findAll('[data-testid="upstream-attempts"] li .font-mono')
+    expect(badges.map((badge) => badge.text())).toEqual(['429', '—', '0'])
     wrapper.unmount()
   })
 
@@ -319,7 +325,7 @@ describe('OpsErrorDetailModal', () => {
         status_code: 200,
         client_status_code: 200,
         logical_status_code: 400,
-        upstream_status_code: 400,
+        upstream_status_code: 200,
         stream: true,
       }),
     )
@@ -347,7 +353,7 @@ describe('OpsErrorDetailModal', () => {
     const legacyStreamWrapper = mountDialog({ errorId: 2 })
     await flushPromises()
     expect(legacyStreamWrapper.find('[data-testid="historical-client-status-note"]').text()).toBe(
-      'admin.ops.errorDetail.historicalClientStatusFallback',
+      'usage.errors.detail.historicalClientStatusFallback',
     )
     legacyStreamWrapper.unmount()
   })

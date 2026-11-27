@@ -705,6 +705,7 @@ export default {
       modelPlaceholder: 'Search model',
       allCategories: 'All categories',
       allStatuses: 'All client status codes',
+      fallbackStatus: 'Logical {status}',
       allUpstreamStatuses: 'All upstream status codes',
       empty: 'No error requests',
       failedToLoad: 'Failed to load error requests',
@@ -722,6 +723,8 @@ export default {
       detail: {
         title: 'Error Request Detail',
         responseBody: 'Response Body',
+        historicalClientStatusFallback:
+          'No separate client HTTP status was recorded. The displayed code comes from the stored error classification.',
         upstreamStatus: 'Upstream Status',
         loadFailed: 'Failed to load detail, please try again',
       },

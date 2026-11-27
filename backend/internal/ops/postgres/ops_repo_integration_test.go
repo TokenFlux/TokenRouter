@@ -131,12 +131,13 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, plain.APIKeyPrefix)
 	validID, err := repo.InsertErrorLog(ctx, &ops.OpsInsertErrorLogInput{
-		ErrorPhase:   "request",
-		ErrorType:    "api_error",
-		Severity:     "error",
-		StatusCode:   402,
-		CreatedAt:    time.Now(),
-		APIKeyPrefix: "sk-valid",
+		ErrorPhase:       "request",
+		ErrorType:        "api_error",
+		Severity:         "error",
+		StatusCode:       402,
+		ClientStatusCode: new(402),
+		CreatedAt:        time.Now(),
+		APIKeyPrefix:     "sk-valid",
 	})
 	require.NoError(t, err)
 
@@ -149,6 +150,7 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 		ErrorType:          "upstream_error",
 		Severity:           "error",
 		StatusCode:         503,
+		ClientStatusCode:   new(503),
 		UpstreamStatusCode: &zero,
 		CreatedAt:          time.Now(),
 	})
@@ -167,6 +169,7 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 		ErrorOwner:         "provider",
 		Severity:           "error",
 		StatusCode:         502,
+		ClientStatusCode:   new(502),
 		UpstreamStatusCode: &upstreamForbidden,
 		CreatedAt:          time.Now(),
 	})
@@ -185,6 +188,7 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 		ErrorOwner:         "provider",
 		Severity:           "warning",
 		StatusCode:         200,
+		ClientStatusCode:   new(200),
 		UpstreamStatusCode: &upstreamRateLimit,
 		CreatedAt:          time.Now(),
 	})
@@ -207,11 +211,12 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 	// Other buckets must exclude client 200 on recovered rows and upstream 0 on
 	// credential failures while retaining genuinely unlisted status codes.
 	clientTeapotID, err := repo.InsertErrorLog(ctx, &ops.OpsInsertErrorLogInput{
-		ErrorPhase: "request",
-		ErrorType:  "invalid_request_error",
-		Severity:   "warning",
-		StatusCode: 418,
-		CreatedAt:  time.Now(),
+		ErrorPhase:       "request",
+		ErrorType:        "invalid_request_error",
+		Severity:         "warning",
+		StatusCode:       418,
+		ClientStatusCode: new(418),
+		CreatedAt:        time.Now(),
 	})
 	require.NoError(t, err)
 
@@ -222,6 +227,7 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 		ErrorOwner:         "provider",
 		Severity:           "error",
 		StatusCode:         502,
+		ClientStatusCode:   new(502),
 		UpstreamStatusCode: &upstreamTimeout524,
 		CreatedAt:          time.Now(),
 	})
@@ -296,12 +302,28 @@ func TestListAndDetailErrorLogs_StreamClientStatusAndHistoricalCyberPolicyFallba
 		Severity:           "P2",
 		StatusCode:         logicalBadRequest,
 		ClientStatusCode:   &wireOK,
-		UpstreamStatusCode: &logicalBadRequest,
+		UpstreamStatusCode: &wireOK,
 		Stream:             true,
 		ErrorMessage:       "input exceeds the context window",
 		CreatedAt:          time.Now().UTC(),
 	})
 	require.NoError(t, err)
+
+	// An upgraded WebSocket returns a close frame. The stored logical 403
+	// must stay available without matching a filter for a client HTTP 403.
+	wsID, err := repo.InsertErrorLog(ctx, &ops.OpsInsertErrorLogInput{
+		ErrorPhase: "request", ErrorType: "cyber_policy_session_blocked", Severity: "P3",
+		StatusCode: 403, IsBusinessLimited: true, CreatedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	ws, err := repo.GetErrorLogByID(ctx, wsID)
+	require.NoError(t, err)
+	require.Nil(t, ws.ClientStatusCode)
+	require.Zero(t, ws.StatusCode)
+	require.Equal(t, 403, ws.LogicalStatusCode)
+	clientForbidden, err := repo.ListErrorLogs(ctx, &ops.OpsErrorLogFilter{StatusCodes: []int{403}, View: "all"})
+	require.NoError(t, err)
+	require.Empty(t, clientForbidden.Errors)
 
 	var legacyStreamID int64
 	err = integrationDB.QueryRowContext(ctx, `
@@ -322,7 +344,7 @@ func TestListAndDetailErrorLogs_StreamClientStatusAndHistoricalCyberPolicyFallba
 	require.Equal(t, 200, *sseDetail.ClientStatusCode)
 	require.Equal(t, 400, sseDetail.LogicalStatusCode)
 	require.NotNil(t, sseDetail.UpstreamStatusCode)
-	require.Equal(t, 400, *sseDetail.UpstreamStatusCode)
+	require.Equal(t, 200, *sseDetail.UpstreamStatusCode)
 
 	legacyDetail, err := repo.GetErrorLogByID(ctx, legacyStreamID)
 	require.NoError(t, err)

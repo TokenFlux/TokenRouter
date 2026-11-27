@@ -137,6 +137,7 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 			RequestedModel:     "gpt-4-turbo",
 			InboundEndpoint:    "/v1/chat/completions",
 			StatusCode:         502,
+			ClientStatusCode:   new(502),
 			UpstreamStatusCode: &upstreamStatus,
 			Platform:           "openai",
 			Phase:              "upstream",
@@ -167,6 +168,9 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 	}
 	if out.ErrorBody != src.ErrorBody {
 		t.Errorf("ErrorBody mismatch")
+	}
+	if out.ClientStatusCode == nil || *out.ClientStatusCode != 502 {
+		t.Fatal("missing client wire status")
 	}
 	if out.UpstreamStatusCode == nil || *out.UpstreamStatusCode != 503 {
 		t.Errorf("UpstreamStatusCode mismatch")

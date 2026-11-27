@@ -38,7 +38,7 @@ describe('ops locale key completeness', () => {
     'admin.ops.errorDetail.status',
     'admin.ops.errorDetail.logicalStatus',
     'admin.ops.errorDetail.upstreamStatus',
-    'admin.ops.errorDetail.historicalClientStatusFallback',
+    'usage.errors.detail.historicalClientStatusFallback',
     'admin.ops.errorDetail.summary',
     'admin.ops.errorDetail.summarySource',
     'admin.ops.errorDetail.requestInfo',

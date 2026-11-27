@@ -311,8 +311,6 @@ export default {
       status: '客户端状态码',
       logicalStatus: '逻辑错误码',
       upstreamStatus: '上游状态码',
-      historicalClientStatusFallback:
-        '历史流式记录未单独保存实际 HTTP 响应状态码，客户端状态码按保存的逻辑错误码展示。',
       message: '消息',
       summary: '错误摘要',
       summarySource: '来源：{source}',

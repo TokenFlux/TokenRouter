@@ -330,7 +330,8 @@ export interface UserErrorRequest {
   created_at: string // Record creation timestamp.
   model: string // Requested model identifier.
   inbound_endpoint: string // Client request endpoint.
-  status_code: number // Observed HTTP status.
+  status_code: number // Effective client status, including legacy fallback.
+  client_status_code?: number | null // Observed client HTTP status.
   category: string // Request failure category.
   platform: string // Upstream service platform.
   message: string // Human-readable result message.

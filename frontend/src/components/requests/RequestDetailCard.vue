@@ -658,8 +658,18 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
               class="flex w-full items-center gap-4 px-4 py-3 text-left text-sm transition-colors hover:bg-gray-50 dark:hover:bg-dark-800"
               @click="emit('openError', failure.id)"
             >
-              <span class="font-mono text-xs font-medium" :class="statusClass(failure.status_code)"
-                >HTTP {{ failure.status_code }}</span
+              <span
+                class="font-mono text-xs font-medium"
+                :class="statusClass(failure.status_code)"
+                >{{ failure.status_code > 0 ? `HTTP ${failure.status_code}` : '—' }}</span
+              >
+              <span
+                v-if="
+                  failure.logical_status_code && failure.logical_status_code !== failure.status_code
+                "
+                class="text-xs text-gray-500 dark:text-dark-400"
+                >{{ t('admin.ops.errorDetail.logicalStatus') }}
+                {{ failure.logical_status_code }}</span
               >
               <span class="text-gray-700 dark:text-dark-100">{{ phaseLabel(failure.phase) }}</span>
               <span class="font-mono text-xs text-gray-400 dark:text-dark-400"

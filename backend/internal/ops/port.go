@@ -303,8 +303,8 @@ type OpsInsertErrorLogInput struct {
 	// StatusCode holds captured final-client status or a logical stream failure
 	// chosen by the producer for SLA and admission rules. ClientStatusCode
 	// separately records the committed HTTP wire status returned to the client
-	// when positive; nil or nonpositive values encode SQL NULL and fall back to
-	// StatusCode on read.
+	// when positive. Nil or nonpositive values leave the client HTTP status
+	// unknown for observations submitted by this writer.
 	StatusCode       int  // captured logical or final failure status
 	ClientStatusCode *int // optional committed client HTTP wire status
 	// IsBusinessLimited is the captured exclusion signal. Query-time ignored

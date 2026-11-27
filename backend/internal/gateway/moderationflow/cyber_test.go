@@ -163,4 +163,10 @@ func TestBuildPolicyOpsEntryPopulatesUpstreamAndCommittedClientStatus(t *testing
 	require.NotNil(t, blockedEntry.ClientStatusCode)
 	require.Equal(t, 200, *blockedEntry.ClientStatusCode)
 	require.Nil(t, blockedEntry.UpstreamStatusCode)
+
+	// A blocked session on an upgraded connection emits a WebSocket frame.
+	// Its logical forbidden status is available even though no HTTP response was sent.
+	wsEntry := BuildSessionBlockedOpsEntry(OpsMeta{SessionBlockKey: "blocked"})
+	require.Equal(t, 403, wsEntry.StatusCode)
+	require.Nil(t, wsEntry.ClientStatusCode)
 }
