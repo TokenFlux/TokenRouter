@@ -113,11 +113,9 @@ func ProjectCompletionKey(v *apikey.APIKey) *completion.KeySnapshot {
 	}
 	if g := v.Group; g != nil {
 		out.Group = &completion.GroupSnapshot{
-			ID: g.ID,
-
-			RateMultiplier:     g.RateMultiplier,
-			Location:           time.Local,
-			SupportsOpenAIFast: true,
+			ID:             g.ID,
+			RateMultiplier: g.RateMultiplier,
+			Location:       time.Local,
 		}
 	}
 	return completion.SnapshotKey(out)

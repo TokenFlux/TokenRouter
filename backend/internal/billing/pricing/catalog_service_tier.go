@@ -10,7 +10,8 @@ import (
 
 // catalog_service_tier.go converts the directory's supported mode prices into
 // bucket adjustments and evaluates them at the request's pricing instant.
-// Per-bucket prices serve both settlement and displayed service-tier quotes.
+// Per-bucket prices serve settlement, displayed service-tier quotes, and
+// route-restricted marketplace views.
 //
 // Explicit mode prices take precedence over a corresponding multiplier. A
 // known base price lets the explicit mode amount retain its relative effect
@@ -250,6 +251,78 @@ func (r CatalogServicePrice) adjustOptional(key string, base *float64) *float64 
 		return new(value)
 	}
 	return nil
+}
+
+// HasFlexDisplayPricing reports displayable token prices with a configured Flex
+// multiplier or a compiled flex directory rule.
+func HasFlexDisplayPricing(pricing *ModelPricing) bool {
+	return HasAnyDisplayTokenPricing(pricing) &&
+		(pricing.FlexMultiplier != nil || hasCatalogServiceTier(pricing, "flex"))
+}
+
+// restrictModelPricingServiceTiers returns a copy of pricing with disallowed
+// Fast, Flex, and Ultrafast modifiers and directory rules removed across root
+// and nested context tiers. Date-only calendar rules remain intact because they
+// adjust standard token rates. Nil input returns nil.
+func restrictModelPricingServiceTiers(pricing *ModelPricing, allowed ServiceTierSupport) *ModelPricing {
+	if pricing == nil || (allowed.Fast && allowed.Flex && allowed.Ultrafast) {
+		return pricing
+	}
+	out := *pricing
+	if len(pricing.ContextPrices) > 0 {
+		out.ContextPrices = make([]ContextModelPrice, len(pricing.ContextPrices))
+		for i, tier := range pricing.ContextPrices {
+			out.ContextPrices[i] = ContextModelPrice{
+				Threshold: tier.Threshold,
+				Pricing:   restrictModelPricingServiceTiers(tier.Pricing, allowed),
+			}
+		}
+	}
+	if !allowed.Fast {
+		out.FastModeMultiplier = nil
+		out.FastMultiplier = nil
+		out.PriorityInputPresent = false
+		out.PriorityOutputPresent = false
+		out.PriorityCacheReadPresent = false
+		out.PriorityCacheWritePresent = false
+		out.InputPricePerTokenPriority = 0
+		out.OutputPricePerTokenPriority = 0
+		out.CacheCreationPricePerTokenPriority = 0
+		out.CacheReadPricePerTokenPriority = 0
+	}
+	if !allowed.Flex {
+		out.FlexMultiplier = nil
+	}
+	if len(pricing.ServiceTierPrices) > 0 {
+		filtered := make([]CatalogServicePrice, 0, len(pricing.ServiceTierPrices))
+		for _, row := range pricing.ServiceTierPrices {
+			if !serviceTierRuleAllowed(row.Tier, allowed) {
+				continue
+			}
+			filtered = append(filtered, row)
+		}
+		out.ServiceTierPrices = filtered
+	}
+	out.SupportsServiceTier = HasFastModeDisplayPricing(&out) || HasFlexDisplayPricing(&out) || hasCatalogServiceTier(&out, "ultrafast")
+	return &out
+}
+
+// serviceTierRuleAllowed reports whether a compiled service-price tier remains
+// active under allowed. Empty tiers represent shared calendar adjustments and
+// stay enabled across all routes.
+func serviceTierRuleAllowed(tier string, allowed ServiceTierSupport) bool {
+	switch NormalizeBillingServiceTier(tier) {
+	case "":
+		return true
+	case "priority", "fast":
+		return allowed.Fast
+	case "flex":
+		return allowed.Flex
+	case "ultrafast":
+		return allowed.Ultrafast
+	default:
+		return false
+	}
 }
 
 // hasCatalogServiceTier reports whether any compiled adjustment declares the tier.

@@ -128,7 +128,7 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 		result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "fast_", "priority", false)...)
 		hasFast = true
 	}
-	hasFlex := base.FlexMultiplier != nil
+	hasFlex := pricing.HasFlexDisplayPricing(base)
 	if hasFlex {
 		result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "flex_", "flex", false)...)
 	}
@@ -166,7 +166,7 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 			if _, ok := pricing.FastModeDisplayPricing(intervalPricing); ok {
 				prices = append(prices, defaultTokenPrices(intervalPricing, raw, "fast_", "priority", false)...)
 			}
-			if intervalPricing.SupportsServiceTier {
+			if pricing.HasFlexDisplayPricing(intervalPricing) {
 				prices = append(prices, defaultTokenPrices(intervalPricing, raw, "flex_", "flex", false)...)
 			}
 			result.ContextIntervals = append(result.ContextIntervals, pricing.DefaultPriceInterval{MinTokens: start, MaxTokens: end, Prices: prices})

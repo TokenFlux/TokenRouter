@@ -79,12 +79,12 @@ func (s marketplaceStats) PublicStats(ctx context.Context) (routingdto.ModelMark
 	return routingdto.ModelMarketplaceStats{TodayTokens: value.TodayTokens, TotalTokens: value.TotalTokens, TotalUsers: value.TotalUsers}, nil
 }
 
-// Quote delegates the requested group/model and display multipliers to billing
-// public pricing.
+// Quote delegates the requested group/model, display multiplier, and optional
+// route service-tier filter to billing public pricing.
 func (p marketplacePrices) Quote(ctx context.Context, request routing.MarketplaceQuoteRequest) pricing.ModelDisplayPricing {
 	return p.resolver.PublicQuote(ctx, billing.PublicQuoteInput{PricingInput: billing.PricingInput{
 		Model: request.Model, GroupID: &request.GroupID,
-	}, RateMultiplier: request.RateMultiplier, FreeFastApplicable: request.FreeFastApplicable})
+	}, RateMultiplier: request.RateMultiplier, ServiceTiers: request.ServiceTiers})
 }
 
 // GetModelModalities delegates input and output modality reads to the shared

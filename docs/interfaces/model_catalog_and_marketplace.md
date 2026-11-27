@@ -238,11 +238,25 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 - 合成长上下文档时，普通档与 priority/Fast 档的缓存创建（统一及各 TTL 写入价）与读取价均按输入侧倍率缩放。展示补齐手动区间前后及中间有基础价的范围，缺价范围不显示零价也不借用相邻区间；仅所有正上下文范围有价且普通与 Fast 一致时才压平为单一价格。
 - 零价区间保留范围标签与切换入口，JSON 省略零字段不代表缺价；区间价已含分组倍率。计费模型、价卡、服务层级、最终 effort、用量、时刻和倍率相同时，提供商平台不构成额外售价维度。以上游模型计费时先按提供商映射确定型号，多路线无法给出一致报价时标记歧义，不猜低价。
 
-### Fast、分时、Max 与缓存分档展示
+<a id="marketplace_service_tiers"></a>
+### 服务档位、分时、Max 与缓存分档展示
 
-- 分组关联的价格配置开启 `free_openai_fast` 时，模型广场的 Fast 用户价与 Standard 基础价和上下文档一致（同时检查默认价和有效区间，含仅配区间的自定义模型）；仅调整展示副本，不影响结算 Fast `total_cost` 与提供商统计。
+模型广场按分组内该模型的全部候选提供商路由取能力并集，仅在至少存在一条可执行且可结算的路线时展示对应的 `Fast`、`Flex` 或 `Ultrafast` 报价：
+
+| 候选路由平台与条件 | 允许展示的非标准档位 |
+| --- | --- |
+| `openai`（`openai_fast_policy` 为 `follow_request`） | `Fast`、`Flex`、`Ultrafast` |
+| `openai`（`openai_fast_policy` 为 `force_off`） | `Flex` |
+| `openai`（`openai_fast_policy` 为 `force_priority` 或 `force_ultrafast`） | `Fast`、`Ultrafast` |
+| `grok` | `Fast` |
+| `anthropic`（仅 `apikey` 认证） | `Fast` |
+| `opencode`（上游协议 `anthropic_messages`） | `Fast` |
+| `opencode`（上游协议 `openai_responses` 或 `openai_chat_completions`） | `Fast`、`Flex`、`Ultrafast` |
+| `anthropic` 非 `apikey` 认证、`gemini`、`antigravity`、`qoder`、`jev`、`kimi`、`zhipu`、`deepseek` 及其他协议 | 无（仅展示标准档） |
+
+- 裁剪在公开报价副本上执行，不影响目录原始规则与实际结算；若自定义价卡的多个上下文区间仅在被隐藏的服务档位上存在差异，模型广场会自动合并为单一区间展示。
 - token 基础单价对应分时 1x 时段与非 `max` 档位。校验通过的价格配置分时规则（分组条目覆盖优先）随报价下发 `time_pricing`（时区、`weekdays_only`、各时段倍率），正数且非 1 的 `max_reasoning_effort_multiplier` 单独下发。
-- 模型广场将分时与 Max 和 Fast 并列切换，选中后视图内全部 token 单价（含 Fast）乘对应倍率；未覆盖全天或仅工作日生效时增加 1x「其他时段」，默认选中规则时区此刻时段并注明时区与生效日。目录分时规则按报价生成时刻直接乘入单价。
+- 模型广场将分时、Max 与服务档位并列切换，选中后视图内全部 token 单价乘对应倍率；未覆盖全天或仅工作日生效时增加 1x「其他时段」，默认选中规则时区此刻时段并注明时区与生效日。目录分时规则按报价生成时刻直接乘入单价。
 - 共享价格配置与提供商统计 API 支持统一写入价 `cache_write_price` 及独立 TTL 分档字段 `cache_write_5m_price`、`cache_write_1h_price`、`cache_write_30m_price`、`cache_write_12h_price`（覆盖与结算规则见[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)）。公开报价下发对应单价字段，明确为 `0` 的免费 TTL 分档在模型广场照常显示零价行。
 
 ### 图片、视频与缺价展示

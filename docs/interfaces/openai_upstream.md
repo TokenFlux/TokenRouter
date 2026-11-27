@@ -151,8 +151,6 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 其他平台忽略此策略，公开分组接口不暴露该管理字段。认证快照缓存与失效见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
 
-免费 Fast（`free_openai_fast`）属于价格配置的用户计费策略，不改变出站 `service_tier`。当 OpenAI 提供商实际按 `priority` 或 `fast` 计费时，用户侧 `ActualCost` 与统一结算按同一模型、价卡、高峰和长上下文规则重算为 Standard 价格，Usage Log 的 `total_cost` 与提供商统计/额度仍记 Fast 成本（缺少 Standard 价格时走缺价零成本流程）。
-
 ### 推理档位上限
 
 分组可配置 `max_reasoning_effort` 与超限动作 `max_reasoning_effort_over_limit`（默认 `downgrade`，可选 `deny`）：

@@ -202,16 +202,16 @@ type MarketplaceAvailability interface {
 	GetSummaryByGroupIDs(context.Context, []int64, int, int, string, time.Time) (map[int64]*GroupAvailabilitySummary, error)
 }
 
-// MarketplaceQuoteRequest identifies the group and model used for a public
-// price quote.
+// MarketplaceQuoteRequest identifies the group, model, and optional route
+// service-tier filter used for a public price quote.
 type MarketplaceQuoteRequest struct {
 	Model          string  // complete intended pricing model
 	GroupID        int64   // associated product group ID
 	RateMultiplier float64 // group user-price scaling factor
-	// FreeFastApplicable enables the quote reader's configured Standard-equivalent
-	// display when supported. PublicModelPricing supplies true; the pricing
-	// configuration and reader determine whether free Fast applies.
-	FreeFastApplicable bool // apply configured free-Fast display
+	// ServiceTiers restricts non-standard token service tiers to those supported
+	// by at least one resolved group route. Nil leaves all resolved tiers
+	// visible.
+	ServiceTiers *pricing.ServiceTierSupport // optional route-supported service tiers
 }
 
 // MarketplacePrices supplies model quotes and optional legacy modality
@@ -812,26 +812,90 @@ func (s *Marketplace) ModelModalities(modelDef MarketplaceModelDef) ([]string, [
 }
 
 // RequestableModelPricing quotes the resolver's trimmed PricingModel, falling
-// back to the public ID when blank. Marketplace performs no further model
-// mapping here, so the resolver's selected billing identity remains the
-// argument supplied to the quote reader.
+// back to the public ID when blank. Resolved provider targets restrict
+// non-standard service-tier quotes to tiers executable by at least one group
+// route, while definitions without targets retain unrestricted quotes.
+// @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers
 func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group, model MarketplaceModelDef) pricing.ModelDisplayPricing {
+	if s.prices == nil {
+		return pricing.UnknownDisplayPricing()
+	}
 	pricingModel := strings.TrimSpace(model.PricingModel)
 	if pricingModel == "" {
 		pricingModel = model.ID
 	}
-	return s.PublicModelPricing(ctx, group, pricingModel)
+	var serviceTiers *pricing.ServiceTierSupport
+	if len(model.AttributeTargets) > 0 {
+		supported := marketplaceRouteServiceTiers(group, model.AttributeTargets)
+		serviceTiers = &supported
+	}
+	return s.prices.Quote(ctx, MarketplaceQuoteRequest{
+		Model:          pricingModel,
+		GroupID:        group.ID,
+		RateMultiplier: group.RateMultiplier,
+		ServiceTiers:   serviceTiers,
+	})
 }
 
-// PublicModelPricing requests a model quote with the group's base factor and
-// free-Fast display applicability. A missing price reader returns unknown
-// pricing; otherwise callers supply a non-nil group and the complete intended
-// pricing model.
+// marketplaceRouteServiceTiers computes the union of non-standard token service
+// tiers that at least one resolved group route can execute and settle.
+func marketplaceRouteServiceTiers(group *Group, targets []modelrules.Target) pricing.ServiceTierSupport {
+	var out pricing.ServiceTierSupport
+	openAIPolicy := group.EffectiveOpenAIFastPolicy()
+	for _, target := range targets {
+		tier := targetServiceTiers(target, openAIPolicy)
+		out.Fast = out.Fast || tier.Fast
+		out.Flex = out.Flex || tier.Flex
+		out.Ultrafast = out.Ultrafast || tier.Ultrafast
+		if out.Fast && out.Flex && out.Ultrafast {
+			return out
+		}
+	}
+	return out
+}
+
+// targetServiceTiers returns the service tiers supported by a single resolved
+// provider target under the group's effective OpenAI acceleration policy.
+func targetServiceTiers(target modelrules.Target, openAIPolicy string) pricing.ServiceTierSupport {
+	switch target.Platform {
+	case capability.PlatformOpenAI:
+		switch openAIPolicy {
+		case GroupOpenAIFastPolicyForceOff:
+			return pricing.ServiceTierSupport{Flex: true}
+		case GroupOpenAIFastPolicyForcePriority, GroupOpenAIFastPolicyForceUltrafast:
+			return pricing.ServiceTierSupport{Fast: true, Ultrafast: true}
+		default:
+			return pricing.ServiceTierSupport{Fast: true, Flex: true, Ultrafast: true}
+		}
+	case capability.PlatformGrok:
+		return pricing.ServiceTierSupport{Fast: true}
+	case capability.PlatformAnthropic:
+		if target.ProviderType == capability.ProviderTypeAPIKey {
+			return pricing.ServiceTierSupport{Fast: true}
+		}
+		return pricing.ServiceTierSupport{}
+	case capability.PlatformOpenCode:
+		switch capability.ProtocolID(target.UpstreamProtocol) {
+		case capability.ProtocolAnthropicMessages:
+			return pricing.ServiceTierSupport{Fast: true}
+		case capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions:
+			return pricing.ServiceTierSupport{Fast: true, Flex: true, Ultrafast: true}
+		default:
+			return pricing.ServiceTierSupport{}
+		}
+	default:
+		return pricing.ServiceTierSupport{}
+	}
+}
+
+// PublicModelPricing requests an unrestricted model quote with the group's base
+// rate multiplier. A missing price reader returns unknown pricing; otherwise
+// callers supply a non-nil group and the complete intended pricing model.
 func (s *Marketplace) PublicModelPricing(ctx context.Context, group *Group, model string) pricing.ModelDisplayPricing {
 	if s.prices == nil {
 		return pricing.UnknownDisplayPricing()
 	}
-	return s.prices.Quote(ctx, MarketplaceQuoteRequest{Model: model, GroupID: group.ID, RateMultiplier: group.RateMultiplier, FreeFastApplicable: true})
+	return s.prices.Quote(ctx, MarketplaceQuoteRequest{Model: model, GroupID: group.ID, RateMultiplier: group.RateMultiplier})
 }
 
 // resolveGroupModels returns definitions from the configured per-group

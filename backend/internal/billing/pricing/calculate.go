@@ -1074,26 +1074,6 @@ func selectFastModeDisplayPricing(pricing *ModelPricing, at time.Time) (*ModelPr
 	return &fastPricing, true
 }
 
-// ResolvedHasFastModeDisplayPricing reports Fast display availability across
-// effective token prices. It checks the available default and then each
-// configured interval, including interval-only cards. Nil resolution and other
-// billing modes return false.
-func ResolvedHasFastModeDisplayPricing(resolved *ResolvedPricing) bool {
-	if resolved == nil || resolved.Mode != BillingModeToken {
-		return false
-	}
-	if HasFastModeDisplayPricing(resolved.tokenPricingForInterval(nil)) {
-		return true
-	}
-	for i := range resolved.Intervals {
-		pricing := resolved.tokenPricingForInterval(&resolved.Intervals[i])
-		if HasFastModeDisplayPricing(pricing) {
-			return true
-		}
-	}
-	return false
-}
-
 // HasFastModeDisplayPricing reports displayable token prices with any Fast
 // pricing indicator. A configured factor, presence flag, or positive legacy
 // priority amount qualifies. An explicit zero priority amount needs its

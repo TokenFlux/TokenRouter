@@ -203,10 +203,6 @@ type GroupSnapshot struct {
 	// Location controls peak-window interpretation. SnapshotKey retains this
 	// pointer, so callers treat the supplied timezone object as immutable data.
 	Location *time.Location
-	// FreeOpenAIFast: standard-priced Fast enabled. SupportsOpenAIFast: group capability flag.
-	// Both flags participate with the credential provider's OpenAI classification
-	// and the billed premium tier before user allocation can use standard prices.
-	FreeOpenAIFast, SupportsOpenAIFast bool
 	// WebSearchPricePerCall: Alpha search dollars per call.
 	// SearchPricePer1k: search dollars per thousand operations.
 	// These optional prices distinguish inherited defaults from an explicitly free
