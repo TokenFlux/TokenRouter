@@ -94,6 +94,13 @@ type ReencodeEditor struct {
 	losses []ir.Loss     // already-remapped recovery-stage losses
 }
 
+// ReencodePartSource identifies the working part or nested member from which
+// a replacement part originated. A negative Part marks a synthetic part.
+type ReencodePartSource struct {
+	Part   int    // pre-replacement part index
+	Suffix string // optional nested IR path relative to the source part
+}
+
 // cursorChatControls holds Chat Completions top-level controls extracted from
 // an input-shaped Cursor request before delegating to the Responses decoder.
 type cursorChatControls struct {
@@ -125,43 +132,38 @@ func (e *ReencodeEditor) RecordPartLoss(msgIndex, partIndex int, kind ir.LossKin
 	if e == nil || kind == "" {
 		return
 	}
-	if e.coords != nil && msgIndex >= 0 && msgIndex < len(e.coords.partIdx) && partIndex >= 0 && partIndex < len(e.coords.partIdx[msgIndex]) {
-		if e.coords.partIdx[msgIndex][partIndex] < 0 {
-			return
-		}
+	path := e.coords.origPartPath(msgIndex, partIndex)
+	if path != "" {
+		e.losses = append(e.losses, ir.Loss{Kind: kind, Path: path})
 	}
-	e.losses = append(e.losses, ir.Loss{
-		Kind: kind,
-		Path: e.coords.origPartPath(msgIndex, partIndex),
-	})
 }
 
-// SetMessageParts replaces req.Messages[msgIndex].Parts with parts and updates
-// e's coordinate map from sourcePartIndices so subsequent target encoding
-// remaps losses onto the original client part indices. Each sourcePartIndices[i]
-// identifies the pre-replacement index in req.Messages[msgIndex].Parts that
-// produced parts[i], or a negative value when parts[i] is synthetic.
-func (e *ReencodeEditor) SetMessageParts(msgIndex int, parts []ir.Part, sourcePartIndices []int) {
+// SetMessageParts replaces the working message parts and retains their
+// original client paths for subsequent encoder losses. Each replacement names
+// its pre-edit source part and an optional suffix such as .result.content[1].
+// A missing or negative source index identifies a synthetic part.
+//
+// Resolve every source before publishing the new paths, since a second edit
+// of the same message refers to the results of the first edit. Siblings
+// promoted from a tool result retain separate paths through both edits.
+func (e *ReencodeEditor) SetMessageParts(msgIndex int, parts []ir.Part, sources []ReencodePartSource) {
 	if e == nil || e.req == nil || msgIndex < 0 || msgIndex >= len(e.req.Messages) {
 		return
 	}
-	e.req.Messages[msgIndex].Parts = parts
-	if e.coords == nil || msgIndex >= len(e.coords.partIdx) {
-		return
-	}
-	prev := e.coords.partIdx[msgIndex]
-	next := make([]int, len(parts))
-	for i := range parts {
-		orig := -1
-		if i < len(sourcePartIndices) {
-			src := sourcePartIndices[i]
-			if src >= 0 && src < len(prev) {
-				orig = prev[src]
+	msg := &e.req.Messages[msgIndex]
+	paths := make([]string, len(parts))
+	for i, source := range sources[:min(len(sources), len(parts))] {
+		if source.Part >= 0 && source.Part < len(msg.Parts) {
+			if path := e.coords.origPartPath(msgIndex, source.Part); path != "" {
+				paths[i] = path + source.Suffix
 			}
 		}
-		next[i] = orig
 	}
-	e.coords.partIdx[msgIndex] = next
+	if e.coords.editedPartPaths == nil {
+		e.coords.editedPartPaths = make(map[int][]string)
+	}
+	e.coords.editedPartPaths[msgIndex] = paths
+	msg.Parts = parts
 }
 
 // NeedsConversion reports whether route requires cross-protocol IR conversion.

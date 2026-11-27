@@ -3,6 +3,7 @@ package antigravity
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -354,7 +355,7 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit 
 			continue
 		}
 		filtered := make([]ir.Part, 0, len(msg.Parts))
-		sourceParts := make([]int, 0, len(msg.Parts))
+		sourceParts := make([]convert.ReencodePartSource, 0, len(msg.Parts))
 		modifiedMsg := false
 		for p, part := range msg.Parts {
 			switch part.Kind {
@@ -376,7 +377,7 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit 
 								Kind: ir.PartText,
 								Text: text,
 							})
-							sourceParts = append(sourceParts, p)
+							sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
 							edit.RecordPartLoss(m, p, ir.LossReasoningTextInlined)
 						} else if !hasToken {
 							edit.RecordPartLoss(m, p, ir.LossReasoningTextDropped)
@@ -396,10 +397,10 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit 
 					modifiedMsg = true
 				}
 				filtered = append(filtered, part)
-				sourceParts = append(sourceParts, p)
+				sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
 			default:
 				filtered = append(filtered, part)
-				sourceParts = append(sourceParts, p)
+				sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
 			}
 		}
 		if !modifiedMsg {
@@ -412,7 +413,7 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit 
 				Kind: ir.PartText,
 				Text: "(content removed)",
 			})
-			sourceParts = append(sourceParts, -1)
+			sourceParts = append(sourceParts, convert.ReencodePartSource{Part: -1})
 		}
 		if edit != nil {
 			edit.SetMessageParts(m, filtered, sourceParts)
@@ -446,7 +447,7 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 			continue
 		}
 		filtered := make([]ir.Part, 0, len(msg.Parts))
-		sourceParts := make([]int, 0, len(msg.Parts))
+		sourceParts := make([]convert.ReencodePartSource, 0, len(msg.Parts))
 		modifiedMsg := false
 		for p, part := range msg.Parts {
 			switch part.Kind {
@@ -468,7 +469,7 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 								Kind: ir.PartText,
 								Text: text,
 							})
-							sourceParts = append(sourceParts, p)
+							sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
 							edit.RecordPartLoss(m, p, ir.LossReasoningTextInlined)
 						} else if !hasToken {
 							edit.RecordPartLoss(m, p, ir.LossReasoningTextDropped)
@@ -482,41 +483,43 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 				if part.Call.Token != nil && part.Call.Token.Data != "" {
 					edit.RecordPartLoss(m, p, ir.LossReplayTokenDropped)
 				}
-				if part.Cache != nil {
-					// Record cache_mark_dropped when replacing a cached tool call with
-					// a plain text part that drops the original cache breakpoint.
-					edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
-				}
-				// Record structured tool-call text degradation distinctly from
-				// tool_lowered so custom-tool lowering and history inlining do not collide.
-				edit.RecordPartLoss(m, p, ir.LossToolHistoryInlined)
+				recordInlinedToolHistoryLosses(edit, m, p, part)
 				modifiedMsg = true
 				filtered = append(filtered, ir.Part{
 					Kind: ir.PartText,
 					Text: formatDowngradedIRToolCall(part.Call),
 				})
-				sourceParts = append(sourceParts, p)
+				sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
 			case ir.PartToolResult:
 				if part.Result == nil {
 					continue
 				}
-				if part.Cache != nil {
-					// Record cache_mark_dropped when replacing a cached tool result with
-					// downgraded text parts that omit the original cache breakpoint.
-					edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
-				}
-				// Record structured tool-result text degradation and attribute every
-				// expanded text or media part back to the original tool-result slot.
-				edit.RecordPartLoss(m, p, ir.LossToolHistoryInlined)
+				recordInlinedToolHistoryLosses(edit, m, p, part)
 				modifiedMsg = true
-				downgraded := formatDowngradedIRToolResultParts(part.Result)
-				filtered = append(filtered, downgraded...)
-				for range downgraded {
-					sourceParts = append(sourceParts, p)
+				filtered = append(filtered, ir.Part{Kind: ir.PartText, Text: formatDowngradedIRToolResult(part.Result)})
+				sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
+				for i, child := range part.Result.Content {
+					suffix := fmt.Sprintf(".result.content[%d]", i)
+					if child.Kind == ir.PartMedia {
+						// Keep the attachment and its nested source address together so
+						// later encoder losses on separate images retain distinct paths.
+						filtered = append(filtered, child)
+						sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p, Suffix: suffix})
+						continue
+					}
+					// Only the child's text survives in the joined header. Record any
+					// discarded metadata before the original content slots disappear.
+					path := fmt.Sprintf("messages[%d].parts[%d]%s", m, p, suffix)
+					if child.Cache != nil {
+						edit.RecordLoss(ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
+					}
+					if !child.Extra.IsZero() {
+						edit.RecordLoss(ir.Loss{Kind: ir.LossExtraDropped, Path: path})
+					}
 				}
 			default:
 				filtered = append(filtered, part)
-				sourceParts = append(sourceParts, p)
+				sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p})
 			}
 		}
 		if !modifiedMsg {
@@ -534,7 +537,7 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 				Kind: ir.PartText,
 				Text: "(content removed)",
 			})
-			sourceParts = append(sourceParts, -1)
+			sourceParts = append(sourceParts, convert.ReencodePartSource{Part: -1})
 		}
 		if edit != nil {
 			edit.SetMessageParts(m, filtered, sourceParts)
@@ -544,6 +547,23 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 		changed = true
 	}
 	return changed, nil
+}
+
+// recordInlinedToolHistoryLosses attributes the replacement of a structured
+// history block to its source slot. The rendered text contains the correlation
+// ID in its header, while optional item IDs, cache breakpoints and provider
+// extensions on the original block have no representation in that text.
+func recordInlinedToolHistoryLosses(edit *convert.ReencodeEditor, m, p int, part ir.Part) {
+	edit.RecordPartLoss(m, p, ir.LossToolHistoryInlined)
+	if part.Cache != nil {
+		edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
+	}
+	if !part.Extra.IsZero() {
+		edit.RecordPartLoss(m, p, ir.LossExtraDropped)
+	}
+	if part.ID != "" {
+		edit.RecordLoss(ir.Loss{Kind: ir.LossIDRewritten, Path: fmt.Sprintf("messages[%d].parts[%d].id", m, p)})
+	}
 }
 
 // formatDowngradedIRToolCall renders a structured IR ToolCall into the readable
@@ -564,10 +584,10 @@ func formatDowngradedIRToolCall(call *ir.ToolCall) string {
 	return text
 }
 
-// formatDowngradedIRToolResultParts renders an IR ToolResult into a readable
-// "(tool_result)" text part followed by any preserved media attachments. Error
-// results append "is_error=true" to the header before joining non-empty text lines.
-func formatDowngradedIRToolResultParts(res *ir.ToolResult) []ir.Part {
+// formatDowngradedIRToolResult joins the tool correlation header and its
+// nonempty text children into the visible user message used during recovery.
+// The caller emits media as separate parts in their original order.
+func formatDowngradedIRToolResult(res *ir.ToolResult) string {
 	header := "(tool_result)"
 	if res.CallID != "" {
 		header += " tool_use_id=" + res.CallID
@@ -576,29 +596,13 @@ func formatDowngradedIRToolResultParts(res *ir.ToolResult) []ir.Part {
 		header += " is_error=true"
 	}
 
-	var textLines []string
-	var mediaParts []ir.Part
-	for _, sub := range res.Content {
-		switch sub.Kind {
-		case ir.PartText:
-			if sub.Text != "" {
-				textLines = append(textLines, sub.Text)
-			}
-		case ir.PartMedia:
-			mediaParts = append(mediaParts, sub)
+	lines := []string{header}
+	for _, child := range res.Content {
+		if child.Kind == ir.PartText && child.Text != "" {
+			lines = append(lines, child.Text)
 		}
 	}
-	if len(textLines) > 0 {
-		header += "\n" + strings.Join(textLines, "\n")
-	}
-
-	out := make([]ir.Part, 0, 1+len(mediaParts))
-	out = append(out, ir.Part{
-		Kind: ir.PartText,
-		Text: header,
-	})
-	out = append(out, mediaParts...)
-	return out
+	return strings.Join(lines, "\n")
 }
 
 // applyIRBudgetRectification configures explicit enabled thinking with

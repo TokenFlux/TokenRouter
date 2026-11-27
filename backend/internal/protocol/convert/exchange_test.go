@@ -2092,7 +2092,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 	require.NoError(t, err)
 	shiftedBytes, shiftedLosses, shiftedChanged, shiftedErr := shiftedEx.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
 		edit.RecordPartLoss(1, 0, ir.LossReplayTokenDropped)
-		edit.SetMessageParts(1, []ir.Part{req.Messages[1].Parts[1]}, []int{1})
+		edit.SetMessageParts(1, []ir.Part{req.Messages[1].Parts[1]}, []ReencodePartSource{{Part: 1}})
 		return true, nil
 	})
 	require.NoError(t, shiftedErr)
@@ -2112,7 +2112,7 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 	// encoder losses rather than emitting negative indices.
 	synthBytes, synthLosses, synthChanged, synthErr := shiftedEx.ReencodeUpstreamLosses(func(_ *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
 		edit.RecordPartLoss(1, 0, ir.LossReplayTokenDropped)
-		edit.SetMessageParts(1, []ir.Part{{Kind: ir.PartText, Text: "(content removed)", Cache: &ir.CacheMark{}}}, []int{-1})
+		edit.SetMessageParts(1, []ir.Part{{Kind: ir.PartText, Text: "(content removed)", Cache: &ir.CacheMark{}}}, []ReencodePartSource{{Part: -1}})
 		return true, nil
 	})
 	require.NoError(t, synthErr)

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -344,7 +345,7 @@ func TestRecoverClaudeIR_ThinkingPlusToolsStageAndBudgetRectification(t *testing
 
 // TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords
 // exercises three Claude signature-recovery edge cases: stripping a tool-call
-// signature from a tool-only assistant message, recording tool_lowered losses
+// signature from a tool-only assistant message, recording tool_history_inlined losses
 // when stage two downgrades unsigned tool_use and tool_result blocks to text,
 // and preserving original part indices on post-mutation cache_mark_dropped losses.
 func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(t *testing.T) {
@@ -429,13 +430,14 @@ func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(
 			]
 		}`)
 		customEx := newTestAntigravityExchange(t, protocol.ProtocolOpenAIResponses, customRespBody, "claude-sonnet-4-5-thinking", true, nil)
-		_, customLosses, customChanged, customErr := customEx.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+		customRetry, customLosses, customChanged, customErr := customEx.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
 		require.NoError(t, customErr)
 		require.True(t, customChanged)
 		require.Equal(t, map[string]int{
 			string(ir.LossToolLowered):        3,
 			string(ir.LossToolHistoryInlined): 2,
 		}, upstream.CountLosses(customLosses))
+		requireRecoveryEssence(t, protocol.ProtocolOpenAIResponses, customRespBody, customRetry, customLosses)
 	})
 
 	t.Run("stage1_removing_encrypted_thinking_keeps_cached_text_loss_on_original_part_index", func(t *testing.T) {
@@ -471,4 +473,88 @@ func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(
 		}
 		require.True(t, foundCacheLoss, "expected cache_mark_dropped loss for cached text part")
 	})
+}
+
+// TestClaudeRecoveryNestedToolResult compares the actual retry bytes with the
+// original Messages request. Every nested cache mark must retain its own path,
+// and a change to the recovered history must fail semantic verification.
+func TestClaudeRecoveryNestedToolResult(t *testing.T) {
+	body := []byte(`{
+		"model":"claude-sonnet-4-5-thinking","max_tokens":256,
+		"messages":[
+			{"role":"user","content":"hi"},
+			{"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"lookup","vendor_tag":true,"input":{"z":9007199254740993,"a":"ok"}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","is_error":true,"content":[
+				{"type":"text","text":"first","vendor_tag":true,"cache_control":{"type":"ephemeral"}},
+				{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="},"cache_control":{"type":"ephemeral"}},
+				{"type":"text","text":"second","cache_control":{"type":"ephemeral"}},
+				{"type":"image","source":{"type":"base64","media_type":"image/png","data":"eW8="},"cache_control":{"type":"ephemeral"}}
+			]}]}
+		]
+	}`)
+	ex := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, body, "claude-sonnet-4-5-thinking", true, nil)
+	retry, losses, changed, err := ex.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+	require.NoError(t, err)
+	require.True(t, changed)
+	var cachePaths []string
+	for _, loss := range losses {
+		if loss.Kind == ir.LossCacheMarkDropped {
+			cachePaths = append(cachePaths, loss.Path)
+		}
+	}
+	require.ElementsMatch(t, []string{
+		"messages[2].parts[0].result.content[0]", "messages[2].parts[0].result.content[1]",
+		"messages[2].parts[0].result.content[2]", "messages[2].parts[0].result.content[3]",
+	}, cachePaths)
+	require.Contains(t, losses, ir.Loss{Kind: ir.LossExtraDropped, Path: "messages[2].parts[0].result.content[0]"})
+	src, dst := requireRecoveryEssence(t, protocol.ProtocolAnthropicMessages, body, retry, losses)
+
+	for _, change := range []func(*ir.EssenceDoc){
+		func(d *ir.EssenceDoc) {
+			d.Messages[1].Parts[0].Text = strings.ReplaceAll(d.Messages[1].Parts[0].Text, "lookup", "wrong")
+		},
+		func(d *ir.EssenceDoc) {
+			d.Messages[1].Parts[0].Text = strings.ReplaceAll(d.Messages[1].Parts[0].Text, "9007199254740993", "9007199254740992")
+		},
+		func(d *ir.EssenceDoc) { d.Messages[2].Parts[0].Text = "" },
+		func(d *ir.EssenceDoc) { d.Messages[2].Role = ir.RoleTool },
+		func(d *ir.EssenceDoc) { d.Messages[2].Parts = d.Messages[2].Parts[:2] },
+	} {
+		corrupt := ir.Essence(dst)
+		change(&corrupt)
+		diff, verifyErr := testkit.VerifyEssence(src, corrupt, losses)
+		require.True(t, verifyErr != nil || len(diff) > 0, "unreported change passed verification")
+	}
+
+	// A remembered upstream call ID changes both headers while leaving argument
+	// and result text untouched. Corruption of the paired result must remain visible.
+	memory := &testScopedCallMemory{}
+	memory.Remember("call_1", convert.CallBinding{UpstreamID: "upstream_42"})
+	recalled := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, body, "claude-sonnet-4-5-thinking", true, memory)
+	retry, losses, changed, err = recalled.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Contains(t, string(retry), "tool_use_id=upstream_42")
+	src, dst = requireRecoveryEssence(t, protocol.ProtocolAnthropicMessages, body, retry, losses)
+	corrupt := ir.Essence(dst)
+	corrupt.Messages[2].Parts[0].Text = strings.Replace(corrupt.Messages[2].Parts[0].Text, "upstream_42", "wrong", 1)
+	diff, err := testkit.VerifyEssence(src, corrupt, losses)
+	require.NoError(t, err)
+	require.NotEmpty(t, diff)
+}
+
+// requireRecoveryEssence decodes both sides of a real retry and verifies that
+// its recorded losses explain the wire changes. The returned source summary and
+// decoded destination allow callers to check additional mutations independently.
+func requireRecoveryEssence(t *testing.T, source protocol.ProtocolID, body, retry []byte, losses []ir.Loss) (ir.EssenceDoc, *ir.Request) {
+	t.Helper()
+	request, err := convert.DecodeRequest(source, body)
+	require.NoError(t, err)
+	recovered, err := convert.DecodeUpstreamRequest(protocol.ProtocolGeminiGenerateContent, retry)
+	require.NoError(t, err)
+	src := ir.Essence(request)
+	diff, err := testkit.VerifyEssence(src, ir.Essence(recovered), losses)
+	require.NoError(t, err)
+	require.Empty(t, diff)
+	return src, recovered
 }

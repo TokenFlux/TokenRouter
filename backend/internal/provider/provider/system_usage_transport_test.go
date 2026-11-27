@@ -57,6 +57,8 @@ func TestSystemUsageTransportProtocols(t *testing.T) {
 		state    string // expected usage completeness
 	}{
 		{"responses", "openai", "/v1/responses", "/v1/responses", "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"input_tokens_details\":{\"cached_tokens\":4}}}}\n\n", true, 8, 3, 4, "complete"},
+		{"responses behind models-proxy", "openai", "/v1beta/models-proxy/v1/responses", "/v1/responses", "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"input_tokens_details\":{\"cached_tokens\":4}}}}\n\n", true, 8, 3, 4, "complete"},
+		{"responses under model path", "openai", "/v1beta/models/local/v1/responses", "/v1/responses", "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"input_tokens_details\":{\"cached_tokens\":4}}}}\n\n", true, 8, 3, 4, "complete"},
 		{"chat trailer", "openai", "/v1/chat/completions", "/v1/chat/completions", "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n", true, 12, 3, 0, "complete"},
 		{"messages", "anthropic", "/v1/messages", "/v1/messages", "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":8,\"output_tokens\":0,\"cache_read_input_tokens\":4}}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\n\ndata: {\"type\":\"message_stop\"}\n\n", true, 8, 3, 4, "complete"},
 		{"gemini", "gemini", "/v1/models/test:streamGenerateContent", "/v1beta/models", "data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":12,\"cachedContentTokenCount\":4,\"candidatesTokenCount\":2,\"thoughtsTokenCount\":1}}\n\n", true, 8, 3, 4, "complete"},
@@ -221,4 +223,12 @@ func TestSystemUsageRecordingUsesLifecycle(t *testing.T) {
 	operator = 99
 	pending()
 	require.Equal(t, 1, writes)
+}
+
+// TestNormalizeSystemUsageEndpointModelPathBoundaries checks the fallback for
+// model resources without a recognized action suffix. Similar proxy names must
+// retain their diagnostic path unless a known operation supplies a label.
+func TestNormalizeSystemUsageEndpointModelPathBoundaries(t *testing.T) {
+	require.Equal(t, "/v1beta/models", normalizeSystemUsageEndpoint("/tenant/v1beta/models/local", "gemini"))
+	require.Equal(t, "/tenant/v1beta/models-proxy", normalizeSystemUsageEndpoint("/tenant/v1beta/models-proxy", "openai"))
 }

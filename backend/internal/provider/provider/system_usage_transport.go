@@ -278,8 +278,7 @@ func normalizeSystemUsageEndpoint(rawPath, platform string) string {
 	case isSystemMessagesPath(path):
 		return "/v1/messages"
 	case strings.HasSuffix(lower, ":generatecontent") ||
-		strings.HasSuffix(lower, ":streamgeneratecontent") ||
-		strings.Contains(lower, "/v1beta/models"):
+		strings.HasSuffix(lower, ":streamgeneratecontent"):
 		return "/v1beta/models"
 	case strings.HasSuffix(lower, "/chat/completions"):
 		return "/v1/chat/completions"
@@ -295,6 +294,10 @@ func normalizeSystemUsageEndpoint(rawPath, platform string) string {
 		strings.HasSuffix(lower, "/system-one") ||
 		strings.HasSuffix(lower, "/system_one"):
 		return "/v1/systemone"
+	case strings.HasSuffix(lower, "/v1beta/models") || strings.Contains(lower, "/v1beta/models/"):
+		// A proxy may mount another inference API under a model path. Explicit
+		// operation suffixes above take precedence over this model-family label.
+		return "/v1beta/models"
 	default:
 		return path
 	}
