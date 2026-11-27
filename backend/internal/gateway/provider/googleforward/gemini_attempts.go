@@ -130,8 +130,8 @@ func (s *Gemini) validateUpstreamBaseURL(raw string) (string, error) {
 // client mode. Insufficient OAuth counting scope selects a local estimate with
 // empty result usage, before custom error policy handling. Other HTTP failures
 // use provider policy and protocol presentation, while successful generation
-// returns separate logical model, wire model, token usage, and image
-// observations.
+// returns separate logical model, wire model, token usage, recorded reasoning
+// effort, and image observations.
 // @project-doc docs/interfaces/gemini_upstream.md#gemini_native_execution
 func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*forwardcore.MessagesResult, error) {
 	c := &attempt{Output: output}
@@ -177,6 +177,12 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	body, err = applyGeminiModelParameters(body, attributes)
 	if err != nil {
 		return nil, err
+	}
+	// Capture native Gemini thinkingLevel before effort_model_mapping_strip_effort
+	// deletes the wire field so generation usage logs keep the executed effort.
+	var reasoningEffort *string
+	if action != "countTokens" {
+		reasoningEffort = requeststate.ExtractGeminiReasoningEffortFromBody(body)
 	}
 	if gatewayprovider.ExecutionModelPolicy(provider).ShouldStripWireEffort(ctx, originalModel) {
 		body = requeststate.StripWireReasoningEffort(body, protocolcore.ProtocolGeminiGenerateContent)
@@ -349,6 +355,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 		Stream:                result.Stream,
 		Duration:              result.Duration,
 		Timings:               result.Timings,
+		ReasoningEffort:       reasoningEffort,
 		ClientDisconnect:      result.ClientDisconnect,
 		ImageCount:            imageCount,
 		ImageSize:             imageSize,

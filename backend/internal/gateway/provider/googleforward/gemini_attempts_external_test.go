@@ -25,6 +25,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -1985,5 +1986,145 @@ func TestGeminiForwardNativeSamplingFieldSpellings(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestGeminiForwardNative_RecordsReasoningEffort exercises buffered, streaming,
+// snake_case, strip-effort mapping, minimal, and countTokens native Gemini
+// exchanges. Generation results must record normalized thinkingLevel even when
+// effort_model_mapping_strip_effort removes the wire field, while minimal and
+// countTokens leave ReasoningEffort nil.
+func TestGeminiForwardNative_RecordsReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name           string // scenario label for diagnostics
+		action         string // Gemini native URL action
+		stream         bool   // whether client requested streaming SSE
+		body           string // inbound native Gemini request JSON
+		stripEffort    bool   // whether provider strips wire thinkingLevel after mapping
+		responseBody   string // upstream HTTP response payload
+		contentType    string // upstream Content-Type header
+		wantEffort     string // expected recorded ReasoningEffort; empty expects nil
+		wantWireLevel  bool   // whether upstream body should still carry thinkingLevel
+		wantMappedName string // expected upstream model recorded on result
+	}{
+		{
+			name:           "buffered HIGH",
+			action:         "generateContent",
+			stream:         false,
+			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`,
+			responseBody:   `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`,
+			contentType:    "application/json",
+			wantEffort:     "high",
+			wantWireLevel:  true,
+			wantMappedName: "gemini-4-hydrogen",
+		},
+		{
+			name:           "streaming HIGH",
+			action:         "streamGenerateContent",
+			stream:         true,
+			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`,
+			responseBody:   "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5}}\n\n",
+			contentType:    "text/event-stream",
+			wantEffort:     "high",
+			wantWireLevel:  true,
+			wantMappedName: "gemini-4-hydrogen",
+		},
+		{
+			name:           "snake_case MEDIUM",
+			action:         "generateContent",
+			stream:         false,
+			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generation_config":{"thinking_config":{"thinking_level":"MEDIUM"}}}`,
+			responseBody:   `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`,
+			contentType:    "application/json",
+			wantEffort:     "medium",
+			wantWireLevel:  true,
+			wantMappedName: "gemini-4-hydrogen",
+		},
+		{
+			name:           "strip effort preserves recorded effort",
+			action:         "generateContent",
+			stream:         false,
+			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`,
+			stripEffort:    true,
+			responseBody:   `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`,
+			contentType:    "application/json",
+			wantEffort:     "high",
+			wantWireLevel:  false,
+			wantMappedName: "gemini-4-hydrogen-high",
+		},
+		{
+			name:           "minimal stays nil",
+			action:         "generateContent",
+			stream:         false,
+			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"MINIMAL"}}}`,
+			responseBody:   `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`,
+			contentType:    "application/json",
+			wantEffort:     "",
+			wantWireLevel:  true,
+			wantMappedName: "gemini-4-hydrogen",
+		},
+		{
+			name:           "countTokens leaves effort nil",
+			action:         "countTokens",
+			stream:         false,
+			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`,
+			responseBody:   `{"totalTokens":42}`,
+			contentType:    "application/json",
+			wantEffort:     "",
+			wantWireLevel:  true,
+			wantMappedName: "gemini-4-hydrogen",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &geminiCompatHTTPUpstreamStub{
+				response: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {tc.contentType}},
+					Body:       io.NopCloser(strings.NewReader(tc.responseBody)),
+				},
+			}
+			svc := newGeminiFixture(geminiDependencies{httpUpstream: stub, cfg: &googleforward.Options{}})
+			creds := map[string]any{"api_key": "fixture"}
+			if tc.stripEffort {
+				creds[providercore.EffortModelMappingCredentialKey] = map[string]any{
+					"gemini-4-hydrogen": map[string]any{"high": "gemini-4-hydrogen-high"},
+				}
+				creds[providercore.EffortModelMappingStripEffortCredentialKey] = true
+			}
+			provider := &gatewayprovider.ExecutionProvider{
+				Record: providercore.Record{
+					ID:          1,
+					Platform:    capability.PlatformGemini,
+					Type:        capability.ProviderTypeAPIKey,
+					Credentials: creds,
+				},
+			}
+			body := []byte(tc.body)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-4-hydrogen:"+tc.action, bytes.NewReader(body))
+			ctx := requeststate.WithRoutingReasoningEffort(
+				context.Background(),
+				requeststate.ExtractRoutingReasoningEffort(body, protocolcore.ProtocolGeminiGenerateContent),
+			)
+
+			res, err := svc.ForwardNative(ctx, gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, "gemini-4-hydrogen", tc.action, tc.stream, body)
+			require.NoError(t, err)
+			require.NotNil(t, res)
+			require.Equal(t, tc.wantMappedName, res.UpstreamModel)
+			if tc.wantEffort == "" {
+				require.Nil(t, res.ReasoningEffort)
+			} else {
+				require.NotNil(t, res.ReasoningEffort)
+				require.Equal(t, tc.wantEffort, *res.ReasoningEffort)
+			}
+			sent, readErr := io.ReadAll(stub.lastReq.Body)
+			require.NoError(t, readErr)
+			hasLevel := gjson.GetBytes(sent, "generationConfig.thinkingConfig.thinkingLevel").Exists() ||
+				gjson.GetBytes(sent, "generation_config.thinking_config.thinking_level").Exists()
+			require.Equal(t, tc.wantWireLevel, hasLevel)
+		})
 	}
 }
