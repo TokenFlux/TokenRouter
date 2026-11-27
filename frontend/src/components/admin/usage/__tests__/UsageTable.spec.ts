@@ -1411,9 +1411,10 @@ it('renders administrator cache-write anomaly badges and raw upstream tooltip de
 })
 
 // UsageTable is shared by user and administrator pages. Protocol conversion
-// badges and floating details must remain hidden by default and render only
-// when showProtocolConversion is explicitly enabled on rows with conversion metadata.
-it('renders protocol conversion badge and floating details only when showProtocolConversion is enabled', async () => {
+// info buttons and floating details must remain hidden by default and render
+// only when showProtocolConversion is enabled on rows with conversion metadata,
+// while endpoint containers override td nowrap so long upstream paths wrap.
+it('renders protocol conversion info button, wrapping endpoint cell, and floating details only when enabled', async () => {
   const convertedRow = {
     ...baseImageRow,
     request_id: 'req-conv-admin',
@@ -1446,7 +1447,7 @@ it('renders protocol conversion badge and floating details only when showProtoco
       stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
     },
   })
-  expect(userWrapper.find('[data-testid="protocol-conversion-badge"]').exists()).toBe(false)
+  expect(userWrapper.find('[data-testid="protocol-conversion-info-button"]').exists()).toBe(false)
   expect(userWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(false)
   userWrapper.unmount()
 
@@ -1463,16 +1464,18 @@ it('renders protocol conversion badge and floating details only when showProtoco
     },
   })
 
-  const badge = adminWrapper.get('[data-testid="protocol-conversion-badge"]')
-  expect(badge.text()).toContain('IR converted')
-  expect(adminWrapper.get('[data-testid="protocol-conversion-loss-pill"]').text()).toContain('3')
+  const infoButton = adminWrapper.get('[data-testid="protocol-conversion-info-button"]')
+  expect(infoButton.attributes('title')).toBe('Protocol conversion')
+  expect(infoButton.attributes('aria-label')).toBe('Protocol conversion')
+  expect(infoButton.element.parentElement?.classList.contains('whitespace-normal')).toBe(true)
 
-  await badge.trigger('click')
+  await infoButton.trigger('click')
   await nextTick()
   await nextMotionFrame()
 
   const tooltip = adminWrapper.get('[data-testid="protocol-conversion-tooltip"]')
   expect(tooltip.text()).toContain('Protocol conversion')
+  expect(tooltip.text()).toContain('IR converted')
   expect(tooltip.text()).toContain('Anthropic Messages')
   expect(tooltip.text()).toContain('Gemini GenerateContent')
   expect(tooltip.text()).toContain('gemini')
@@ -1481,12 +1484,12 @@ it('renders protocol conversion badge and floating details only when showProtoco
   expect(tooltip.text()).toContain('Replay token dropped')
   expect(tooltip.text()).toContain('×1')
 
-  // Pointer exit leaves a click-pinned tooltip open until the badge is clicked again.
-  await badge.trigger('mouseleave')
+  // Pointer exit leaves a click-pinned tooltip open until the info button is clicked again.
+  await infoButton.trigger('mouseleave')
   expect(adminWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(true)
 
-  // Clicking the pinned badge a second time dismisses the tooltip.
-  await badge.trigger('click')
+  // Clicking the pinned info button a second time dismisses the tooltip.
+  await infoButton.trigger('click')
   await nextTick()
   await nextMotionFrame()
   expect(adminWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(false)

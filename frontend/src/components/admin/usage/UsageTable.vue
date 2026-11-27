@@ -142,40 +142,35 @@
         </template>
 
         <template #cell-endpoint="{ row }">
-          <div class="max-w-[320px] space-y-1 text-xs">
-            <div class="break-all text-gray-700 dark:text-gray-300">
-              <span class="font-medium text-gray-500 dark:text-gray-400"
-                >{{ t('usage.inbound') }}:</span
-              >
-              <span class="ml-1">{{ row.inbound_endpoint?.trim() || '-' }}</span>
-            </div>
-            <div v-if="showUpstreamEndpoint" class="break-all text-gray-700 dark:text-gray-300">
-              <span class="font-medium text-gray-500 dark:text-gray-400"
-                >{{ t('usage.upstream') }}:</span
-              >
-              <span class="ml-1">{{ row.upstream_endpoint?.trim() || '-' }}</span>
-            </div>
-            <div v-if="showProtocolConversion && row.protocol_conversion" class="pt-0.5">
-              <button
-                type="button"
-                data-testid="protocol-conversion-badge"
-                class="inline-flex cursor-help items-center gap-1 rounded-compact px-1.5 py-0.5 text-xs font-medium leading-tight"
-                :class="getProtocolConversionBadgeClass(row.protocol_conversion.mode)"
-                @mouseenter="showConversionTooltip($event, row)"
-                @mouseleave="hideConversionTooltip"
-                @click.stop="toggleConversionTooltip($event, row)"
-              >
-                <span>{{
-                  getProtocolConversionModeLabel(row.protocol_conversion.mode, translateKey)
-                }}</span>
-                <span
-                  v-if="getProtocolConversionTotalLosses(row.protocol_conversion) > 0"
-                  data-testid="protocol-conversion-loss-pill"
-                  class="tabular-nums opacity-80"
-                  >· {{ getProtocolConversionTotalLosses(row.protocol_conversion) }}</span
+          <!-- Override DataTable's td whitespace-nowrap so long upstream paths wrap inside max-w instead of overlapping adjacent columns. -->
+          <div class="flex max-w-[320px] items-center gap-1.5 whitespace-normal text-xs">
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="break-all text-gray-700 dark:text-gray-300">
+                <span class="font-medium text-gray-500 dark:text-gray-400"
+                  >{{ t('usage.inbound') }}:</span
                 >
-              </button>
+                <span class="ml-1">{{ row.inbound_endpoint?.trim() || '-' }}</span>
+              </div>
+              <div v-if="showUpstreamEndpoint" class="break-all text-gray-700 dark:text-gray-300">
+                <span class="font-medium text-gray-500 dark:text-gray-400"
+                  >{{ t('usage.upstream') }}:</span
+                >
+                <span class="ml-1">{{ row.upstream_endpoint?.trim() || '-' }}</span>
+              </div>
             </div>
+            <button
+              v-if="showProtocolConversion && row.protocol_conversion"
+              type="button"
+              data-testid="protocol-conversion-info-button"
+              class="group relative flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full bg-gray-100 text-gray-400 transition-colors hover:bg-primary-100 hover:text-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:bg-dark-700 dark:text-gray-500 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+              :aria-label="t('requests.protocolConversion.title')"
+              :title="t('requests.protocolConversion.title')"
+              @mouseenter="showConversionTooltip($event, row)"
+              @mouseleave="hideConversionTooltip"
+              @click.stop="toggleConversionTooltip($event, row)"
+            >
+              <Icon name="infoCircle" size="xs" />
+            </button>
           </div>
         </template>
 
@@ -1283,10 +1278,8 @@ import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 import {
-  getProtocolConversionBadgeClass,
   getProtocolConversionLossItems,
   getProtocolConversionModeLabel,
-  getProtocolConversionTotalLosses,
   getProtocolDisplayName,
 } from '@/utils/protocolConversion'
 import type { AdminUsageLog } from '@/api/usage.types'
@@ -1338,8 +1331,8 @@ interface Props {
   // when presenting only actual user charges.
   showStandardCost?: boolean
   showUpstreamEndpoint?: boolean // upstream endpoint visibility flag
-  // showProtocolConversion enables administrator protocol conversion badges and detail
-  // tooltips; user-facing tables keep it false so internal route details stay hidden.
+  // showProtocolConversion enables administrator protocol conversion info triggers and
+  // detail tooltips; user-facing tables keep it false so internal route details stay hidden.
   showProtocolConversion?: boolean
   // userClickable permits member names to emit administrator balance navigation; user pages
   // disable this action for team member rows.
