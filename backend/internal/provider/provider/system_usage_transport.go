@@ -114,7 +114,8 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	model, stream, size, tier, effort, imageModel := systemRequestDimensions(req, scope.RequestedModel)
 	started := time.Now()
 	multiplier := value.BillingRateMultiplier()
-	endpoint := req.URL.Path
+	rawPath := req.URL.Path
+	endpoint := normalizeSystemUsageEndpoint(rawPath)
 	row := &usage.UsageLog{
 		RequestID: uuid.NewString(), RequestSource: scope.Source, ProviderID: id, Platform: value.Platform, Model: model, RequestedModel: strings.TrimSpace(scope.RequestedModel), UpstreamModel: &model, Stream: stream, CreatedAt: started, ProviderRateMultiplier: &multiplier, UpstreamEndpoint: &endpoint,
 		SystemUsage: &usage.SystemUsage{MappedModel: strings.TrimSpace(scope.MappedModel), PricingModel: imageModel, ParentRequestID: scope.ParentRequestID, OperatorUserID: scope.OperatorUserID, Outcome: "failed", UsageState: "missing", CostState: "unknown"},
@@ -183,12 +184,12 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	body.observer.platform = value.Platform
 	// Cache fields also occur in OpenAI-compatible replies. Request endpoints
 	// identify Messages semantics even when a JSON error omits its message type.
-	body.observer.messages = strings.Contains(endpoint, "/messages") ||
-		strings.Contains(endpoint, "rawPredict") ||
-		strings.Contains(endpoint, "RawPredict") ||
-		strings.Contains(endpoint, "/invoke") ||
+	body.observer.messages = strings.Contains(rawPath, "/messages") ||
+		strings.Contains(rawPath, "rawPredict") ||
+		strings.Contains(rawPath, "RawPredict") ||
+		strings.Contains(rawPath, "/invoke") ||
 		req.Header.Get("anthropic-version") != ""
-	body.observer.image = strings.Contains(endpoint, "/images/") || imageModel != ""
+	body.observer.image = strings.Contains(rawPath, "/images/") || imageModel != ""
 	response.Body = body
 	return response, nil
 }
@@ -245,6 +246,45 @@ func (b *systemUsageBody) Close() error {
 		b.closeErr = errors.Join(b.closeErr, b.transport.record(b.ctx, b.row, b.providerType))
 	})
 	return b.closeErr
+}
+
+// normalizeSystemUsageEndpoint collapses raw outbound model request URLs into
+// canonical gateway endpoint labels so system probes and tests match ordinary
+// gateway upstream_endpoint rows and statistics without embedding model names
+// or cloud resource paths. Antigravity v1internal streaming paths stay distinct
+// from standard Gemini model-action URLs, and unrecognized paths return trimmed
+// unchanged so diagnostics remain visible.
+func normalizeSystemUsageEndpoint(rawPath string) string {
+	path := strings.TrimSpace(rawPath)
+	switch {
+	case strings.Contains(path, "/v1internal:streamGenerateContent"):
+		return "/v1internal:streamGenerateContent"
+	case strings.Contains(path, "/messages") ||
+		strings.Contains(path, "rawPredict") ||
+		strings.Contains(path, "RawPredict") ||
+		strings.Contains(path, "/invoke"):
+		return "/v1/messages"
+	case strings.Contains(path, "generateContent") ||
+		strings.Contains(path, "streamGenerateContent") ||
+		strings.Contains(path, "/v1beta/models"):
+		return "/v1beta/models"
+	case strings.Contains(path, "chat/completions"):
+		return "/v1/chat/completions"
+	case strings.Contains(path, "responses/compact"):
+		return "/v1/responses/compact"
+	case strings.Contains(path, "responses"):
+		return "/v1/responses"
+	case strings.Contains(path, "/images/generations"):
+		return "/v1/images/generations"
+	case strings.Contains(path, "/images/edits"):
+		return "/v1/images/edits"
+	case strings.Contains(path, "systemone") ||
+		strings.Contains(path, "system-one") ||
+		strings.Contains(path, "system_one"):
+		return "/v1/systemone"
+	default:
+		return path
+	}
 }
 
 // systemModelEndpoint restricts recording to supported inference endpoint shapes.
