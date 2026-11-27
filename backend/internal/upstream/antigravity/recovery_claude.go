@@ -360,6 +360,11 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit 
 			switch part.Kind {
 			case ir.PartReasoning:
 				modifiedMsg = true
+				if part.Cache != nil {
+					// Record cache_mark_dropped when removing or inlining a cached
+					// reasoning block so the dropped breakpoint remains accounted for.
+					edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
+				}
 				if part.Reasoning != nil {
 					hasToken := part.Reasoning.Token != nil && part.Reasoning.Token.Data != ""
 					if hasToken || part.Reasoning.Redacted {
@@ -447,6 +452,11 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 			switch part.Kind {
 			case ir.PartReasoning:
 				modifiedMsg = true
+				if part.Cache != nil {
+					// Record cache_mark_dropped when removing or inlining a cached
+					// reasoning block so the dropped breakpoint remains accounted for.
+					edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
+				}
 				if part.Reasoning != nil {
 					hasToken := part.Reasoning.Token != nil && part.Reasoning.Token.Data != ""
 					if hasToken || part.Reasoning.Redacted {
@@ -472,9 +482,14 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 				if part.Call.Token != nil && part.Call.Token.Data != "" {
 					edit.RecordPartLoss(m, p, ir.LossReplayTokenDropped)
 				}
-				// Record structured tool-call text degradation so stage-two retries
-				// report lossy history conversion even when the call had no signature.
-				edit.RecordPartLoss(m, p, ir.LossToolLowered)
+				if part.Cache != nil {
+					// Record cache_mark_dropped when replacing a cached tool call with
+					// a plain text part that drops the original cache breakpoint.
+					edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
+				}
+				// Record structured tool-call text degradation distinctly from
+				// tool_lowered so custom-tool lowering and history inlining do not collide.
+				edit.RecordPartLoss(m, p, ir.LossToolHistoryInlined)
 				modifiedMsg = true
 				filtered = append(filtered, ir.Part{
 					Kind: ir.PartText,
@@ -485,9 +500,14 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 				if part.Result == nil {
 					continue
 				}
+				if part.Cache != nil {
+					// Record cache_mark_dropped when replacing a cached tool result with
+					// downgraded text parts that omit the original cache breakpoint.
+					edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
+				}
 				// Record structured tool-result text degradation and attribute every
 				// expanded text or media part back to the original tool-result slot.
-				edit.RecordPartLoss(m, p, ir.LossToolLowered)
+				edit.RecordPartLoss(m, p, ir.LossToolHistoryInlined)
 				modifiedMsg = true
 				downgraded := formatDowngradedIRToolResultParts(part.Result)
 				filtered = append(filtered, downgraded...)

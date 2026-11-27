@@ -387,7 +387,7 @@ func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(
 		}, upstream.CountLosses(losses))
 	})
 
-	t.Run("stage2_records_tool_lowered_when_downgrading_unsigned_tool_history", func(t *testing.T) {
+	t.Run("stage2_records_tool_history_inlined_and_cache_marks_without_colliding_with_tool_lowered", func(t *testing.T) {
 		msgBody := []byte(`{
 			"model":"claude-sonnet-4-5-thinking",
 			"max_tokens":1024,
@@ -395,10 +395,10 @@ func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(
 			"messages":[
 				{"role":"user","content":"check status"},
 				{"role":"assistant","content":[
-					{"type":"tool_use","id":"toolu_unsigned_1","name":"run_check","input":{"cmd":"uptime"}}
+					{"type":"tool_use","id":"toolu_unsigned_1","name":"run_check","input":{"cmd":"uptime"},"cache_control":{"type":"ephemeral"}}
 				]},
 				{"role":"user","content":[
-					{"type":"tool_result","tool_use_id":"toolu_unsigned_1","content":"up 2 days"}
+					{"type":"tool_result","tool_use_id":"toolu_unsigned_1","content":"up 2 days","cache_control":{"type":"ephemeral"}}
 				]}
 			]
 		}`)
@@ -412,8 +412,30 @@ func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(
 		require.Contains(t, string(reencoded), "(tool_use) name=run_check id=toolu_unsigned_1")
 		require.Contains(t, string(reencoded), "(tool_result) tool_use_id=toolu_unsigned_1")
 		require.Equal(t, map[string]int{
-			string(ir.LossToolLowered): 2,
+			string(ir.LossToolHistoryInlined): 2,
+			string(ir.LossCacheMarkDropped):   2,
 		}, upstream.CountLosses(losses))
+
+		// Custom tools lowered in the request pipeline must remain distinct from
+		// stage-two tool-history text inlining on the same message part paths.
+		customRespBody := []byte(`{
+			"model":"claude-sonnet-4-5-thinking",
+			"stream":false,
+			"tools":[{"type":"custom","name":"apply_patch","description":"Apply patch"}],
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"patch file"}]},
+				{"type":"custom_tool_call","call_id":"call_patch_s2","name":"apply_patch","input":"*** Begin Patch"},
+				{"type":"custom_tool_call_output","call_id":"call_patch_s2","output":"patched"}
+			]
+		}`)
+		customEx := newTestAntigravityExchange(t, protocol.ProtocolOpenAIResponses, customRespBody, "claude-sonnet-4-5-thinking", true, nil)
+		_, customLosses, customChanged, customErr := customEx.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+		require.NoError(t, customErr)
+		require.True(t, customChanged)
+		require.Equal(t, map[string]int{
+			string(ir.LossToolLowered):        3,
+			string(ir.LossToolHistoryInlined): 2,
+		}, upstream.CountLosses(customLosses))
 	})
 
 	t.Run("stage1_removing_encrypted_thinking_keeps_cached_text_loss_on_original_part_index", func(t *testing.T) {

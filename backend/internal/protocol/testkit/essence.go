@@ -237,7 +237,7 @@ func VerifyEssence(src, dst ir.EssenceDoc, losses []ir.Loss) ([]JSONDiffItem, er
 	return JSONDiff(srcBytes, dstBytes)
 }
 
-// buildLossDispatch constructs the complete dispatch table of 23 LossKind handlers.
+// buildLossDispatch constructs the complete dispatch table of 24 LossKind handlers.
 func buildLossDispatch() map[ir.LossKind]lossRecordHandler {
 	return map[ir.LossKind]lossRecordHandler{
 		ir.LossExtraDropped:             recordExtraDropped,
@@ -250,6 +250,7 @@ func buildLossDispatch() map[ir.LossKind]lossRecordHandler {
 		ir.LossMediaUnsupported:         recordMediaUnsupported,
 		ir.LossMediaRelocated:           recordMediaRelocated,
 		ir.LossToolLowered:              recordToolLowered,
+		ir.LossToolHistoryInlined:       recordToolHistoryInlined,
 		ir.LossToolChoiceApproximated:   recordToolChoiceApproximated,
 		ir.LossHostedToolDropped:        recordHostedToolDropped,
 		ir.LossSchemaApproximated:       recordSchemaApproximated,
@@ -633,6 +634,32 @@ func recordReasoningTextInlined(doc *trackedDoc, loss ir.Loss) error {
 		Kind:     ir.PartText,
 		ID:       tp.part.ID,
 		Text:     joined,
+		CacheTTL: tp.part.CacheTTL,
+		HasExtra: tp.part.HasExtra,
+	}
+	tp.inlined = true
+	tp.dropped = false
+	return nil
+}
+
+// recordToolHistoryInlined converts a structured tool-call or tool-result part
+// into a visible text part while clearing structured call/result metadata.
+// Recovery retries emit this loss when downgrading tool history into readable text.
+func recordToolHistoryInlined(doc *trackedDoc, loss ir.Loss) error {
+	steps, err := parseIRPath(loss.Path)
+	if err != nil {
+		return err
+	}
+	tp, err := locateTrackedPart(doc, steps, false)
+	if err != nil {
+		return err
+	}
+	if tp.part.Kind != ir.PartToolCall && tp.part.Kind != ir.PartToolResult {
+		return fmt.Errorf("part kind is %q, want tool_call or tool_result", tp.part.Kind)
+	}
+	tp.part = ir.EssencePart{
+		Kind:     ir.PartText,
+		ID:       tp.part.ID,
 		CacheTTL: tp.part.CacheTTL,
 		HasExtra: tp.part.HasExtra,
 	}

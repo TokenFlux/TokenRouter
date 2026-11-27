@@ -188,6 +188,7 @@ export default {
       stop_dropped: 'Stop sequence dropped',
       system_relocated: 'System prompt relocated',
       tool_choice_approximated: 'Tool choice approximated',
+      tool_history_inlined: 'Tool history inlined as text',
       tool_lowered: 'Client tool lowered',
       tool_pairing_repaired: 'Tool call pairing repaired',
     },

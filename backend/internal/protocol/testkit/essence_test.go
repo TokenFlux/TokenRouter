@@ -36,6 +36,7 @@ func TestSupportedLossKindsCoversAllIRLosses(t *testing.T) {
 		ir.LossStopDropped,
 		ir.LossSystemRelocated,
 		ir.LossToolChoiceApproximated,
+		ir.LossToolHistoryInlined,
 		ir.LossToolLowered,
 		ir.LossToolPairingRepaired,
 	}

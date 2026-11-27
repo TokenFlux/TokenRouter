@@ -15,7 +15,7 @@ import type { ProtocolConversion } from '@/api/usage.types'
 // protocolConversion.spec.ts verifies administrator protocol-conversion badge
 // labels, wire-protocol route formatting, deterministic LossKind sorting,
 // structural equality checks, and bilingual locale key symmetry across all
-// twenty-three canonical IR LossKind values.
+// twenty-four canonical IR LossKind values.
 
 // CANONICAL_LOSS_KINDS lists every LossKind emitted by backend/internal/protocol/ir/loss.go.
 const CANONICAL_LOSS_KINDS = [
@@ -40,6 +40,7 @@ const CANONICAL_LOSS_KINDS = [
   'stop_dropped',
   'system_relocated',
   'tool_choice_approximated',
+  'tool_history_inlined',
   'tool_lowered',
   'tool_pairing_repaired',
 ] as const

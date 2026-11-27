@@ -1499,9 +1499,18 @@ func logExchangeLossesDebug(exchange *convert.Exchange, requestID string) {
 	)
 }
 
-// convertedRequestContext selects ctx when non-nil, falling back to resp's
-// request context or context.Background for reader diagnostic updates.
+// convertedRequestContext prefers resp.Request.Context() when the dispatched
+// upstream request carries an active attempt reference or conversion scope so
+// recursive retries finalize response losses on the actual retry attempt rather
+// than a stale outer Gin context. Otherwise it selects ctx when non-nil,
+// falling back to resp's request context or context.Background.
 func convertedRequestContext(ctx context.Context, resp *http.Response) context.Context {
+	if resp != nil && resp.Request != nil {
+		if reqCtx := resp.Request.Context(); telemetry.RequestAttemptFromContext(reqCtx).Number > 0 ||
+			telemetry.ProtocolConversionFromContext(reqCtx) != nil {
+			return reqCtx
+		}
+	}
 	if ctx != nil {
 		return ctx
 	}

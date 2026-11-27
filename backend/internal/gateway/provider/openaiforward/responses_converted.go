@@ -522,6 +522,11 @@ func runConvertedMessagesToResponses(
 
 	output := upstream.NewDeferredOutputContext(p.Sink())
 	convOpts := p.ConvertedResponseOptions(resp, protocol.ProtocolAnthropicMessages, originalModel, billingModel, upstreamModel, len(body))
+	if ctx != nil {
+		// Pass the active retry context so FinalizeExchangeConversion updates this
+		// attempt's isolated scope even when resp.Request is synthetic in tests.
+		convOpts.RequestContext = ctx
+	}
 	var nativeResult *openai.CompatResponseResult
 	var handleErr error
 	if clientStream {
@@ -862,6 +867,11 @@ func runConvertedChatToResponses(
 
 	output := upstream.NewDeferredOutputContext(p.Sink())
 	convOpts := p.ConvertedResponseOptions(resp, protocol.ProtocolOpenAIChatCompletions, originalModel, billingModel, upstreamModel, len(body))
+	if ctx != nil {
+		// Pass the active retry context so FinalizeExchangeConversion updates this
+		// attempt's isolated scope even when resp.Request is synthetic in tests.
+		convOpts.RequestContext = ctx
+	}
 	var nativeResult *openai.CompatResponseResult
 	var handleErr error
 	if clientStream {

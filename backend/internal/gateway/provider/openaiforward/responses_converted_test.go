@@ -38,6 +38,8 @@ type fakeConvertedPorts struct {
 	sentBodies          [][]byte                        // outbound HTTP request bodies sent via Send
 	sentConversions     []*telemetry.ProtocolConversion // conversion snapshots observed on each Send request context
 	traceHTTPAttempts   bool                            // when true, Send registers HTTP attempts via timing.BeginHTTPTrace
+	agentIdentity       bool                            // simulated IsAgentIdentity flag for task-recovery tests
+	responseRequestCtx  context.Context                 // optional stale RequestContext injected into ConvertedResponseOptions
 	responses           []*http.Response                // queued HTTP responses returned by Send
 	sinkBuf             bytes.Buffer                    // downstream bytes captured by Sink
 	sinkStatus          int                             // committed HTTP status on Sink
@@ -301,8 +303,8 @@ func (f *fakeConvertedPorts) ReadUpstreamError(r *http.Response) ([]byte, string
 	return b, string(b)
 }
 
-// IsAgentIdentity returns false so Agent Identity task recovery stays inactive by default.
-func (f *fakeConvertedPorts) IsAgentIdentity(context.Context) bool { return false }
+// IsAgentIdentity returns the configured Agent Identity flag for task recovery tests.
+func (f *fakeConvertedPorts) IsAgentIdentity(context.Context) bool { return f.agentIdentity }
 
 // RecoverAgentTask returns a nil error immediately in unit test stubs.
 func (f *fakeConvertedPorts) RecoverAgentTask(context.Context) error { return nil }
@@ -338,9 +340,12 @@ func (f *fakeConvertedPorts) BindTurnState(context.Context, string, string) {}
 // Sink returns a testForwardSink writing status and payload bytes onto f.
 func (f *fakeConvertedPorts) Sink() upstream.OutputSink { return &testForwardSink{owner: f} }
 
-// ConvertedResponseOptions returns zero-valued ConvertedResponseOptions for unit test readers.
+// ConvertedResponseOptions returns ConvertedResponseOptions carrying any
+// configured responseRequestCtx to mirror Gin's initial c.Request.Context().
 func (f *fakeConvertedPorts) ConvertedResponseOptions(*http.Response, protocol.ProtocolID, string, string, string, int) openai.ConvertedResponseOptions {
-	return openai.ConvertedResponseOptions{}
+	return openai.ConvertedResponseOptions{
+		RequestContext: f.responseRequestCtx,
+	}
 }
 
 // CyberPolicy returns false so completions proceed unless cyber rejection is tested directly.
@@ -921,6 +926,70 @@ func TestRunConvertedResponses_ContinuationRecoveryIsolatesConversionScope(t *te
 	require.NotNil(t, latest.Attempts[1].ProtocolConversion)
 	require.Equal(t, 1, latest.Attempts[0].ProtocolConversion.LossCounts[string(ir.LossCacheMarkDropped)])
 	require.Equal(t, 1, latest.Attempts[1].ProtocolConversion.LossCounts[string(ir.LossCacheMarkDropped)])
+}
+
+// TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
+// triggers an HTTP 401 Agent Identity task recovery followed by a 200 OK
+// response carrying response-side conversion losses while ConvertedResponseOptions
+// supplies the initial outer context. Both the returned Result and the second
+// recorded RequestRecord attempt must receive the response-side LossCounts.
+func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt(t *testing.T) {
+	signedSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_retry_ok\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"gAAAA_retry_sig\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"retry ok\"}]}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_retry_ok\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n"
+
+	var latest telemetry.RequestRecord
+	outerCtx := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{
+		RequestID: "req_retry_resp_loss",
+		StartedAt: time.Now(),
+		State:     "running",
+	}, func(rec telemetry.RequestRecord) {
+		latest = rec
+	})
+	outerCtx = telemetry.WithRequestProvider(outerCtx, 21, "X-Request-Id")
+
+	ports := &fakeConvertedPorts{
+		chatProfile: ChatProfile{
+			MessagesProfile:      MessagesProfile{Profile: Profile{Platform: "openai", Type: "apikey"}, ID: 21},
+			Protocol:             protocol.ProtocolOpenAIResponses,
+			ProtocolSlotDefaults: true,
+			OpenAIAPIKey:         true,
+		},
+		traceHTTPAttempts:  true,
+		agentIdentity:      true,
+		responseRequestCtx: outerCtx,
+		responses: []*http.Response{
+			{
+				StatusCode: http.StatusUnauthorized,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"invalid_task_id","message":"Invalid task id"}}`)),
+			},
+			{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(signedSSE)),
+			},
+		},
+	}
+
+	reqBody := []byte(`{"model":"gpt-5.4","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
+	res, err := RunConvertedResponses(outerCtx, protocol.ProtocolOpenAIChatCompletions, reqBody, "", "", false, ports)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.NotNil(t, res.ProtocolConversion)
+	require.Equal(t, 1, res.ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+	require.Equal(t, 2, res.ProtocolConversion.LossCounts[string(ir.LossIDRewritten)])
+
+	require.Len(t, latest.Attempts, 2)
+	require.Equal(t, http.StatusUnauthorized, latest.Attempts[0].Status)
+	require.Equal(t, http.StatusOK, latest.Attempts[1].Status)
+	require.NotNil(t, latest.Attempts[1].ProtocolConversion)
+	require.Equal(t, res.ProtocolConversion.LossCounts, latest.Attempts[1].ProtocolConversion.LossCounts)
 }
 
 // BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields measures patching

@@ -188,6 +188,7 @@ export default {
       stop_dropped: '禁用停止词已省略',
       system_relocated: '系统指令已归并或移位',
       tool_choice_approximated: '工具选择约束已近似',
+      tool_history_inlined: '工具历史已降级为文本',
       tool_lowered: '客户端工具已降级为函数',
       tool_pairing_repaired: '工具调用配对已修复',
     },
