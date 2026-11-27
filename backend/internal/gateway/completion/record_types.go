@@ -53,6 +53,9 @@ type Result struct {
 	// Timings owns the frozen observations of the exchange producing this usage.
 	// Completion clones it before asynchronous processing and never mutates its values.
 	Timings *timing.Performance
+	// ProtocolConversion carries bounded protocol transformation diagnostics for
+	// administrator usage logs; nil indicates pure lossless native passthrough.
+	ProtocolConversion *telemetry.ProtocolConversion
 
 	// UpstreamResponseModel retains the pre-conversion declaration; an empty
 	// value yields unknown mismatch evidence rather than a requested-model substitute.

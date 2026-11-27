@@ -23,7 +23,9 @@ import (
 // original client tool declarations, response formatting, and include_usage
 // flags accurately. UpstreamRequest runs the transformation pipeline once via
 // sync.Once, caching deterministic upstream wire bytes and remapped
-// original-coordinate ir.Loss records for subsequent inspection.
+// original-coordinate request ir.Loss records while response, stream, and
+// buffer converters accumulate response-side losses separately so retry
+// adoption can replace request losses without disturbing response accounting.
 
 // Route pairs the client-facing wire protocol, upstream wire protocol, and
 // target endpoint Dialect for one conversion attempt.
@@ -72,14 +74,15 @@ type Exchange struct {
 	info                RequestInfo         // pre-stripping client request metadata
 
 	// reqOnce initializes upstreamBytes, upstreamErr, and toolMap at most once
-	// during ensureUpstreamPrepared, while mu guards appending response or buffer
-	// loss records onto recordedLosses after initial request preparation finishes.
+	// during ensureUpstreamPrepared, while mu guards requestLosses and
+	// responseLosses across retry replacement and response completion stages.
 	reqOnce        sync.Once  // ensures UpstreamRequest encodes at most once
 	upstreamBytes  []byte     // cached deterministic upstream request JSON bytes
 	upstreamErr    error      // cached error from upstream request preparation
 	toolMap        *ToolMap   // lowered ToolMap produced during request preparation
-	mu             sync.Mutex // guards recordedLosses across request and response stages
-	recordedLosses []ir.Loss  // cumulative Loss records in original coordinates
+	mu             sync.Mutex // guards requestLosses and responseLosses
+	requestLosses  []ir.Loss  // request-stage Loss records in original coordinates
+	responseLosses []ir.Loss  // cumulative response-stage Loss records
 }
 
 // cursorChatControls holds Chat Completions top-level controls extracted from
@@ -208,54 +211,137 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 // Nil receivers, nil mutate callbacks, or pipeline and encoder failures return
 // an error alongside changed == false.
 func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, bool, error) {
+	encoded, _, changed, err := x.ReencodeUpstreamLosses(mutate)
+	return encoded, changed, err
+}
+
+// ReencodeUpstreamLosses runs the detached request transformation and mutation
+// pipeline identically to ReencodeUpstream and also returns the remapped
+// original-coordinate request ir.Loss slice produced for the mutated payload.
+// Callers that dispatch the returned bytes on a same-provider retry can pass the
+// returned losses to ReplaceRequestLosses while leaving x untouched on skipped
+// or unattempted candidates.
+func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, []ir.Loss, bool, error) {
 	if x == nil {
-		return nil, false, errors.New("convert: nil Exchange")
+		return nil, nil, false, errors.New("convert: nil Exchange")
 	}
 	if mutate == nil {
-		return nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
+		return nil, nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
 	}
 	x.ensureUpstreamPrepared()
 	if x.upstreamErr != nil {
-		return nil, false, x.upstreamErr
+		return nil, nil, false, x.upstreamErr
 	}
 
 	work := x.origReq.Clone()
 	coords := newSourceCoords(work)
-	_, recalledSlots := openCarriers(work, coords, x.route, x.calls)
-	_ = stripClientMarkers(work, coords, x.route)
-	if _, _, err := lowerTools(work, coords, x.route, x.inheritedMap); err != nil {
-		return nil, false, err
+	var pipelineLosses []ir.Loss
+	carrierLosses, recalledSlots := openCarriers(work, coords, x.route, x.calls)
+	pipelineLosses = append(pipelineLosses, carrierLosses...)
+	pipelineLosses = append(pipelineLosses, stripClientMarkers(work, coords, x.route)...)
+	_, toolLosses, err := lowerTools(work, coords, x.route, x.inheritedMap)
+	if err != nil {
+		return nil, nil, false, err
 	}
-	_ = selectReplayTokens(work, coords, x.route, recalledSlots)
-	if _, err := applyDialectRequestAdjustments(work, coords, x.route); err != nil {
-		return nil, false, err
+	pipelineLosses = append(pipelineLosses, toolLosses...)
+	pipelineLosses = append(pipelineLosses, selectReplayTokens(work, coords, x.route, recalledSlots)...)
+	dialectLosses, err := applyDialectRequestAdjustments(work, coords, x.route)
+	if err != nil {
+		return nil, nil, false, err
 	}
+	pipelineLosses = append(pipelineLosses, dialectLosses...)
 	ir.Link(work)
 
 	dialect := x.route.Dialect
 	dialect.Reasoning = dialect.Reasoning.Clone()
 	changed, err := mutate(work, &dialect)
 	if err != nil || !changed {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	ir.Link(work)
 
-	encoded, _, err := x.upCodec.EncodeRequest(work, dialect)
+	encoded, encLosses, err := x.upCodec.EncodeRequest(work, dialect)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	return encoded, true, nil
+	combined := remapEncoderLosses(pipelineLosses, encLosses, coords)
+	return encoded, combined, true, nil
+}
+
+// ReplaceRequestLosses overwrites the request-stage ir.Loss slice on x with an
+// independent copy of losses while preserving any response-stage losses already
+// or subsequently recorded on x. Same-provider retry paths invoke this method
+// after adopting a fallback request payload so final diagnostics reflect the
+// request actually accepted upstream rather than the rejected first draft.
+func (x *Exchange) ReplaceRequestLosses(losses []ir.Loss) {
+	if x == nil {
+		return
+	}
+	x.ensureUpstreamPrepared()
+	x.mu.Lock()
+	x.requestLosses = slices.Clone(losses)
+	x.mu.Unlock()
+}
+
+// Route returns an independent copy of x's resolved client protocol, upstream
+// protocol, and effective Dialect configuration. Nil receivers return a zero
+// Route value without panicking.
+func (x *Exchange) Route() Route {
+	if x == nil {
+		return Route{}
+	}
+	out := x.route
+	out.Dialect = x.route.Dialect.Clone()
+	return out
 }
 
 // Losses returns a detached copy of all ir.Loss entries recorded so far by
-// UpstreamRequest and any completed Response, Stream, or Buffer conversions on x.
-// Invoking Losses triggers lazy request preparation when UpstreamRequest has not
-// yet run, and mutating the returned slice never alters x's internal loss log.
+// UpstreamRequest (or ReplaceRequestLosses) followed by any completed Response,
+// Stream, or Buffer conversions on x. Invoking Losses triggers lazy request
+// preparation when UpstreamRequest has not yet run, and mutating the returned
+// slice never alters x's internal loss logs.
 func (x *Exchange) Losses() []ir.Loss {
+	if x == nil {
+		return nil
+	}
 	x.ensureUpstreamPrepared()
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return slices.Clone(x.recordedLosses)
+	if len(x.requestLosses) == 0 && len(x.responseLosses) == 0 {
+		return nil
+	}
+	return slices.Concat(x.requestLosses, x.responseLosses)
+}
+
+// LossCounts aggregates all request-stage and response-stage ir.Loss entries
+// recorded so far on x by LossKind string. Nil exchanges or lossless conversions
+// return nil without allocating a map, and callers own the returned map.
+func (x *Exchange) LossCounts() map[string]int {
+	if x == nil {
+		return nil
+	}
+	x.ensureUpstreamPrepared()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	total := len(x.requestLosses) + len(x.responseLosses)
+	if total == 0 {
+		return nil
+	}
+	counts := make(map[string]int, min(total, 8))
+	for _, loss := range x.requestLosses {
+		if loss.Kind != "" {
+			counts[string(loss.Kind)]++
+		}
+	}
+	for _, loss := range x.responseLosses {
+		if loss.Kind != "" {
+			counts[string(loss.Kind)]++
+		}
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	return counts
 }
 
 // ToolMap returns an independent deep copy of the lowered ToolMap constructed
@@ -324,7 +410,7 @@ func (x *Exchange) Buffer() *Buffer {
 
 // ensureUpstreamPrepared executes x's request IR transformation and upstream
 // encoding pipeline at most once on a detached clone of origReq. Cached
-// upstreamBytes, upstreamErr, toolMap, and initial recordedLosses persist for
+// upstreamBytes, upstreamErr, toolMap, and initial requestLosses persist for
 // all subsequent UpstreamRequest, Response, Stream, Buffer, and Losses calls.
 func (x *Exchange) ensureUpstreamPrepared() {
 	x.reqOnce.Do(func() {
@@ -367,7 +453,7 @@ func (x *Exchange) ensureUpstreamPrepared() {
 		combined := remapEncoderLosses(pipelineLosses, encLosses, coords)
 		x.upstreamBytes = encoded
 		x.mu.Lock()
-		x.recordedLosses = combined
+		x.requestLosses = combined
 		x.mu.Unlock()
 	})
 }
@@ -378,7 +464,7 @@ func (x *Exchange) appendLosses(extra []ir.Loss) {
 		return
 	}
 	x.mu.Lock()
-	x.recordedLosses = append(x.recordedLosses, extra...)
+	x.responseLosses = append(x.responseLosses, extra...)
 	x.mu.Unlock()
 }
 

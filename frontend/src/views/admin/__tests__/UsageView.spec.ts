@@ -1138,4 +1138,46 @@ describe('admin UsageView ranking tab', () => {
     expect((wrapper.vm as any).filters.user_id).toBe(5)
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ user_id: 5 }), expect.anything())
   })
+
+  // Administrator /admin/usage must enable showProtocolConversion on the shared
+  // UsageTable so converted rows display their mode badge and diagnostic tooltip.
+  it('enables showProtocolConversion on the administrator UsageTable', async () => {
+    const AdminUsageTableStub = defineComponent({
+      name: 'UsageTable',
+      props: [
+        'showProtocolConversion', // administrator protocol-conversion visibility flag
+      ],
+      template: '<div data-test="admin-usage-table" />',
+    })
+    const wrapper = mount(UsageView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          UsageStatsCards: true,
+          UsageFilters: UsageFiltersStub,
+          UsageTable: AdminUsageTableStub,
+          UsageExportDialog: UsageExportDialogStub,
+          UsageCleanupDialog: true,
+          UserBalanceHistoryModal: true,
+          Pagination: true,
+          Select: true,
+          DateRangePicker: true,
+          Icon: true,
+          TokenUsageTrend: true,
+          ModelDistributionChart: true,
+          GroupDistributionChart: true,
+          EndpointDistributionChart: true,
+          UserTokenRanking: UserTokenRankingStub,
+          OpsErrorLogTable: true,
+          OpsErrorDetailModal: true,
+        },
+      },
+    })
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+
+    const table = wrapper.findComponent(AdminUsageTableStub)
+    expect(table.exists()).toBe(true)
+    expect(table.props('showProtocolConversion')).toBe(true)
+  })
 })

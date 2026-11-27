@@ -214,6 +214,7 @@ func (s *Recorder) BuildRecordUsageLog(
 	requestID := input.RequestID
 	usageLog := &UsageLog{
 		Timings:               result.Timings.Clone(),
+		ProtocolConversion:    result.ProtocolConversion.Clone(),
 		UserID:                actorID(apiKey, user),
 		BillingUserID:         user.ID,
 		TeamID:                apiKey.TeamID,
@@ -460,6 +461,7 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 
 	usageLog := &UsageLog{
 		Timings:               result.Timings.Clone(),
+		ProtocolConversion:    result.ProtocolConversion.Clone(),
 		UserID:                actorID(apiKey, user),
 		BillingUserID:         user.ID,
 		TeamID:                apiKey.TeamID,

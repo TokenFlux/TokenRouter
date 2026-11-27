@@ -145,6 +145,10 @@ func (UsageLog) Fields() []ent.Field {
 		field.JSON("cache_write_anomaly", map[string]any{}).
 			Optional().
 			SchemaType(map[string]string{dialect.Postgres: "jsonb"}),
+		// Administrator protocol conversion diagnostics; null on lossless native passthrough rows.
+		field.JSON("protocol_conversion", map[string]any{}).
+			Optional().
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}),
 
 		// USD input-token cost.
 		field.Float("input_cost").

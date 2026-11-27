@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -285,14 +286,23 @@ func (p openAIForwardPreludeAdapter) AdaptClientTools(ctx context.Context, model
 		wrapped := fmt.Errorf("adapt DeepSeek Responses client tools: %w", err)
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", wrapped.Error()).WithCause(wrapped)
 	}
+	reqCtx := p.resolveContext(ctx)
 	if len(losses) > 0 {
-		logging.FromContext(p.resolveContext(ctx)).Debug(
+		logging.FromContext(reqCtx).Debug(
 			"gateway.prelude_responses_tool_adaptation_losses",
 			zap.Int64("provider_id", p.provider.Record.ID),
 			zap.String("model", model),
 			zap.Int("loss_count", len(losses)),
 		)
 	}
+	upstream.ObserveToolAdaptedConversion(
+		reqCtx,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIResponses,
+		dialect,
+		toolMap,
+		losses,
+	)
 	// Publish the active ToolMap only after lowering succeeds so response
 	// restoration matches the outgoing request bytes adopted by PreparePrelude.
 	SetOpenAIResponsesClientToolMap(p.c, toolMap)

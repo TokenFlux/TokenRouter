@@ -18,6 +18,7 @@ import (
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // conversion.go forwards OpenAI Responses and Chat Completions requests through
@@ -117,6 +118,7 @@ func AsConverted(
 		p.WriteClientError(400, "invalid_request_error", err.Error())
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted anthropic request: %w", err))
 	}
+	upstream.ObserveExchangeConversion(ctx, exchange)
 
 	baseAnthropicBody, err = patchConvertedMessagesBodyBytes(baseAnthropicBody, mappedModel)
 	if err != nil {

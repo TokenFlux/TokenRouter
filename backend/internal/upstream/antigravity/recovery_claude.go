@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // recovery_claude.go retries rejected Antigravity Claude exchanges with staged
@@ -163,7 +165,7 @@ func RecoverClaudeIR(
 
 		lastGeminiBody := input.InitialGeminiBody
 		for _, stage := range stages {
-			reencodedGemini, changed, txErr := input.Exchange.ReencodeUpstream(stage.mutate)
+			reencodedGemini, stageLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(stage.mutate)
 			if txErr != nil || !changed || (len(lastGeminiBody) > 0 && bytes.Equal(reencodedGemini, lastGeminiBody)) {
 				continue
 			}
@@ -178,6 +180,12 @@ func RecoverClaudeIR(
 			if wrapErr != nil || options.Retry == nil {
 				continue
 			}
+
+			// Adopt the degraded request's remapped losses before dispatching the
+			// replacement attempt so retry attempts and final usage reflect the
+			// actually accepted wire payload without double-counting prior stages.
+			input.Exchange.ReplaceRequestLosses(stageLosses)
+			telemetry.ReplaceProtocolConversion(ctx, upstream.ExchangeConversion(input.Exchange))
 
 			logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: detected signature-related 400, retrying once (%s)", input.ProviderID, stage.name)
 
@@ -274,7 +282,7 @@ func RecoverClaudeIR(
 				})
 			}
 
-			reencodedBudget, changed, txErr := input.Exchange.ReencodeUpstream(func(req *ir.Request, dialect *convert.Dialect) (bool, error) {
+			reencodedBudget, budgetLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(func(req *ir.Request, dialect *convert.Dialect) (bool, error) {
 				return applyIRBudgetRectification(req, dialect, options.BudgetTokens, options.MinMaxTokens, options.MaxTokens), nil
 			})
 			if txErr == nil && changed && options.Retry != nil {
@@ -285,6 +293,10 @@ func RecoverClaudeIR(
 					reencodedBudget,
 				)
 				if wrapErr == nil {
+					// Adopt the budget-rectified request losses before dispatching the
+					// retry so final conversion diagnostics match the sent payload.
+					input.Exchange.ReplaceRequestLosses(budgetLosses)
+					telemetry.ReplaceProtocolConversion(ctx, upstream.ExchangeConversion(input.Exchange))
 					logger.LegacyPrintf("service.antigravity_gateway", "Antigravity provider %d: detected budget_tokens constraint error, retrying with rectified budget (budget_tokens=%d, max_tokens=%d)", input.ProviderID, options.BudgetTokens, options.MaxTokens)
 					retryResp, retryErr := options.Retry(wrappedBudget)
 					if retryErr == nil {

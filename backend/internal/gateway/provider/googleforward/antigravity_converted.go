@@ -16,6 +16,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -204,6 +205,7 @@ func (s *Antigravity) ForwardConverted(
 		s.writeAntigravityConvertedClientError(c, source, originalModel, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted antigravity request: %w", err))
 	}
+	upstream.ObserveExchangeConversion(modelCtx, exchange)
 
 	customIdentityPrompt := ""
 	if s.Gateway != nil {
@@ -425,6 +427,7 @@ func (s *Antigravity) ForwardConverted(
 		Stream:                clientStream,
 		Duration:              result.Duration,
 		Timings:               result.Timings,
+		ProtocolConversion:    result.ProtocolConversion,
 		ReasoningEffort:       reasoningEffort,
 		ImageCount:            imageCount,
 		ImageSize:             imageSize,
@@ -560,6 +563,7 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 				fbPatched = fbCleaned
 			}
 			fallbackExchange = fbEx
+			telemetry.ReplaceProtocolConversion(ctx, upstream.ExchangeConversion(fbEx))
 			return fbPatched, nil
 		},
 		Retry: func(retryBody []byte) (*http.Response, error) {

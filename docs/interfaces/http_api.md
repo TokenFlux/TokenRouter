@@ -347,7 +347,7 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 
 ### 使用记录性能观测与计时
 
-性能观测唯一保存在 `usage_logs.timings`。普通用量接口返回由该行派生的 `ttft_ms`、`tps` 和 `ttft_mode`，管理员接口另返回 `detailed_timing`。请求详情按请求 ID 批量关联 usage 并分别展示，不回写请求摘要，也不从 Ops 日志补值；历史无快照记录显示未记录。
+性能观测唯一保存在 `usage_logs.timings`。普通用量接口返回由该行派生的 `ttft_ms`、`tps` 和 `ttft_mode`，管理员接口（`AdminUsageLog`）另返回 `detailed_timing` 以及按需记录的 `protocol_conversion` 协议转换诊断（普通 `/api/v1/usage` 省略该字段，详见[信息丢失上报](../architecture/protocol_conversion.md#loss_accounting)）。请求详情按请求 ID 批量关联 usage 并分别展示，不回写请求摘要，也不从 Ops 日志补值；历史无快照记录显示未记录。
 
 `timings` 保存当次模式、上游流式与完成状态、usage 完整性及 `values` 中的毫秒观测，所有事件时刻均以所属逻辑请求入口为参考：
 

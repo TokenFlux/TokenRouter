@@ -49,7 +49,8 @@ const findUsageSQL = `WITH selected_usage AS MATERIALIZED (
 )
 SELECT u.id,COALESCE(u.request_id,''),u.created_at,COALESCE(u.user_id,0),COALESCE(u.team_id,0),COALESCE(u.api_key_id,0),
  COALESCE(u.requested_model,u.model),u.input_tokens,u.output_tokens,u.actual_cost,u.duration_ms,u.timings,u.request_source,u.system_usage,
- CASE WHEN u.system_usage->>'cost_state' = 'unknown' THEN NULL ELSE COALESCE(u.provider_stats_cost,u.total_cost)*COALESCE(u.provider_rate_multiplier,1) END
+ CASE WHEN u.system_usage->>'cost_state' = 'unknown' THEN NULL ELSE COALESCE(u.provider_stats_cost,u.total_cost)*COALESCE(u.provider_rate_multiplier,1) END,
+ u.protocol_conversion
  FROM selected_usage JOIN usage_logs u ON u.id=selected_usage.id
  ORDER BY selected_usage.created_at DESC`
 
@@ -276,12 +277,19 @@ func (s *Store) findUsage(ctx context.Context, ids []string, searchID string, us
 		var usageDuration sql.NullInt64
 		var systemJSON []byte
 		var providerCost sql.NullFloat64
+		var conversionJSON []byte
 		if err = rows.Scan(&usage.ID, &record.RequestID, &record.StartedAt, &record.UserID, &record.TeamID, &record.APIKeyID,
-			&usage.Model, &usage.InputTokens, &usage.OutputTokens, &usage.ActualCost, &usageDuration, &timingsJSON, &usage.RequestSource, &systemJSON, &providerCost); err != nil {
+			&usage.Model, &usage.InputTokens, &usage.OutputTokens, &usage.ActualCost, &usageDuration, &timingsJSON, &usage.RequestSource, &systemJSON, &providerCost, &conversionJSON); err != nil {
 			return err
 		}
 		if admin && providerCost.Valid {
 			usage.ProviderCost = &providerCost.Float64
+		}
+		if admin && len(conversionJSON) > 0 && string(conversionJSON) != "null" {
+			var decoded telemetry.ProtocolConversion
+			if err := json.Unmarshal(conversionJSON, &decoded); err == nil {
+				usage.ProtocolConversion = telemetry.NormalizeProtocolConversion(&decoded)
+			}
 		}
 		if len(systemJSON) > 0 {
 			if err := json.Unmarshal(systemJSON, &usage.SystemUsage); err != nil {

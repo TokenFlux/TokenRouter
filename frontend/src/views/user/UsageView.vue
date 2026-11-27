@@ -322,6 +322,7 @@
           :show-provider-billing="false"
           :show-standard-cost="false"
           :show-upstream-endpoint="false"
+          :show-protocol-conversion="false"
           :user-clickable="false"
           :compact-user-column="isTeamOwner"
           :show-ip-geo-toolbar="false"

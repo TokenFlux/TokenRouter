@@ -162,6 +162,7 @@ func (s *GrokExecutor) ChatResponses(
 		WriteGrokForwardInvalidRequest(c, err.Error(), "")
 		return nil, true, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode grok responses bridge request: %w", err))
 	}
+	upstream.ObserveExchangeConversion(ctx, exchange)
 
 	var deleteFields []string
 	if isResponsesShape {

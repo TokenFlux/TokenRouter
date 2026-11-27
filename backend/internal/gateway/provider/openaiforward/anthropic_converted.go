@@ -223,6 +223,7 @@ func ForwardConvertedAnthropic(
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted anthropic request: %w", err))
 	}
+	upstream.ObserveExchangeConversion(ctx, exchange)
 
 	baseAnthropicBody, err = patchConvertedAnthropicBodyBytes(baseAnthropicBody, upstreamModel)
 	if err != nil {

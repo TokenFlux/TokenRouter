@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // passthrough_contract.go defines provider operations and session inputs for
@@ -311,11 +312,15 @@ func prepareOutboundNativeReplay(ctx context.Context, port any, providerID int64
 		}
 		dialect = resolved
 	}
-	rewritten, _, err := convert.PrepareNativeReplay(convert.Route{
+	route := convert.Route{
 		Client:   protocol.ProtocolResponsesWebSocket,
 		Upstream: protocol.ProtocolResponsesWebSocket,
 		Dialect:  dialect,
-	}, body)
+	}
+	rewritten, losses, applied, err := convert.PrepareNativeReplayWithStatus(route, body)
+	if err == nil && applied {
+		upstream.ObserveNativeReplayConversion(ctx, route, losses, applied)
+	}
 	return rewritten, err
 }
 

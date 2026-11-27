@@ -1943,3 +1943,114 @@ func TestExchange_MapUpstreamToolNameComposesWithLoweredTools(t *testing.T) {
 	require.Contains(t, string(unaryJSON), `"type":"custom_tool_call","status":"completed","call_id":"call_bash_1","name":"bash","input":"pwd"`)
 	require.Contains(t, string(unaryJSON), `"type":"function_call","status":"completed","call_id":"call_ns_fn_1","namespace":"ops","name":"read_log"`)
 }
+
+// TestExchange_DiagnosticRouteLossCountsAndAbnormalClose verifies that Exchange
+// exposes detached Route copies, aggregates request and response losses by
+// LossKind, replaces request losses cleanly on retry adoption, and retains
+// response-side losses when Stream.Close or Buffer.Close terminates with an error.
+func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
+	var nilEx *Exchange
+	require.Equal(t, Route{}, nilEx.Route())
+	require.Nil(t, nilEx.LossCounts())
+	require.Nil(t, nilEx.Losses())
+
+	reqBody := []byte(`{
+		"model":"claude-sonnet-4-5",
+		"max_tokens":256,
+		"temperature":0.7,
+		"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]
+	}`)
+	ex, err := NewExchange(reqBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolOpenAIChatCompletions,
+		},
+	})
+	require.NoError(t, err)
+	require.Nil(t, ex.LossCounts())
+
+	msgToChat, err := NewExchange(reqBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolOpenAIChatCompletions,
+			Dialect: Dialect{
+				Name:            "openai",
+				DropTemperature: true,
+			},
+		},
+		ClientModel: "claude-sonnet-4-5",
+		Runtime:     newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+
+	gotRoute := msgToChat.Route()
+	require.Equal(t, protocol.ProtocolAnthropicMessages, gotRoute.Client)
+	require.Equal(t, protocol.ProtocolOpenAIChatCompletions, gotRoute.Upstream)
+	require.Equal(t, "openai", gotRoute.Dialect.Name)
+
+	_, err = msgToChat.UpstreamRequest()
+	require.NoError(t, err)
+	reqCounts := msgToChat.LossCounts()
+	require.Equal(t, 1, reqCounts[string(ir.LossSamplingDropped)])
+	require.Equal(t, 1, reqCounts[string(ir.LossCacheMarkDropped)])
+
+	// ReplaceRequestLosses swaps request-stage losses without dropping subsequent response losses.
+	msgToChat.ReplaceRequestLosses([]ir.Loss{{Kind: ir.LossReplayTokenDropped, Path: "messages[0]"}})
+	require.Equal(t, map[string]int{string(ir.LossReplayTokenDropped): 1}, msgToChat.LossCounts())
+
+	// Abnormal Stream.Close(cause) and Buffer.Close(cause) commit sealer losses onto Exchange.
+	geminiStreamFrames := []sse.Frame{
+		{Data: []byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"answer","thoughtSignature":"sig_gem_1"}]}}]}`)},
+	}
+	chatToGem, err := NewExchange([]byte(`{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`), Options{
+		Route: Route{
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect: Dialect{
+				Name:         "gemini",
+				ReplayScheme: ir.SchemeGemini,
+			},
+		},
+		Runtime: newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	st := chatToGem.Stream()
+	for _, f := range geminiStreamFrames {
+		_, wErr := st.Write(f)
+		require.NoError(t, wErr)
+	}
+	_, closeErr := st.Close(errors.New("upstream transport reset"))
+	require.NoError(t, closeErr)
+	require.GreaterOrEqual(t, chatToGem.LossCounts()[string(ir.LossReplayTokenDropped)], 1)
+
+	// Abnormal Buffer.Close(cause) returns cause while still committing response-side losses.
+	chatToGemBuf, err := NewExchange([]byte(`{"model":"gpt-5","stream":false,"messages":[{"role":"user","content":"hi"}]}`), Options{
+		Route: Route{
+			Client:   protocol.ProtocolOpenAIChatCompletions,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect: Dialect{
+				Name:         "gemini",
+				ReplayScheme: ir.SchemeGemini,
+			},
+		},
+		Runtime: newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	buf := chatToGemBuf.Buffer()
+	for _, f := range geminiStreamFrames {
+		require.NoError(t, buf.Write(f))
+	}
+	_, bufErr := buf.Close(errors.New("upstream read timeout"))
+	require.Error(t, bufErr)
+	require.GreaterOrEqual(t, chatToGemBuf.LossCounts()[string(ir.LossReplayTokenDropped)], 1)
+
+	// ReencodeUpstreamLosses returns remapped losses for mutated requests without mutating original Exchange.
+	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect) (bool, error) {
+		req.Messages[0].Parts[0].Cache = &ir.CacheMark{}
+		return true, nil
+	})
+	require.NoError(t, reErr)
+	require.True(t, changed)
+	require.NotEmpty(t, reBytes)
+	require.NotEmpty(t, reLosses)
+}

@@ -616,6 +616,8 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	var (
 		clientToolMap           *convert.ToolMap
 		sessionToolMap          *convert.ToolMap
+		bridgeToolDialect       convert.Dialect
+		bridgeToolLosses        []ir.Loss
 		commitSessionToolMap    bool
 		sessionToolMapCommitted bool
 	)
@@ -631,6 +633,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		// tools[] was omitted so replayed warmup carriers cannot shadow inherited session tools.
 		inheritedMap, _ := gatewayhttp.OpenAIWSHTTPBridgeToolMapFromContext(c)
 		dialect := s.resolveWSHTTPBridgeDialect(ctx, provider, body, routingModel, originalModel)
+		bridgeToolDialect = dialect
 		if convert.NeedsResponsesToolAdaptation(dialect, body, inheritedMap) {
 			var losses []ir.Loss
 			body, clientToolMap, losses, err = convert.AdaptResponsesTools(body, dialect, inheritedMap)
@@ -638,6 +641,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				wrapped := fmt.Errorf("adapt %s client tools: %w", openAIWSHTTPBridgeToolUpstreamName(provider), err)
 				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", wrapped.Error()).WithCause(wrapped)
 			}
+			bridgeToolLosses = losses
 			if len(losses) > 0 {
 				logging.FromContext(ctx).Debug(
 					"gateway.ws_http_bridge_tool_adaptation_losses",
@@ -673,6 +677,16 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			publishSessionToolMap()
 		}
 		return warmupResult, warmupErr
+	}
+	if functionToolUpstream {
+		upstream.ObserveToolAdaptedConversion(
+			ctx,
+			protocolcore.ProtocolResponsesWebSocket,
+			protocolcore.ProtocolOpenAIResponses,
+			bridgeToolDialect,
+			clientToolMap,
+			bridgeToolLosses,
+		)
 	}
 	if s.Requests == nil || s.Requests.Transport == nil {
 		return nil, errors.New("openai http upstream is nil")

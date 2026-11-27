@@ -178,6 +178,7 @@
           :columns="visibleColumns"
           compact-user-column
           :show-ip-geo-toolbar="false"
+          :show-protocol-conversion="true"
           :server-side-sort="true"
           :default-sort-key="'created_at'"
           :default-sort-order="'desc'"

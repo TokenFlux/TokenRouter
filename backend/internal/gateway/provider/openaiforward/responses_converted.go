@@ -235,6 +235,7 @@ func runConvertedMessagesToResponses(
 		p.SourceError(protocol.ProtocolAnthropicMessages, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted responses request: %w", err))
 	}
+	upstream.ObserveExchangeConversion(ctx, exchange)
 
 	tierOverride := ""
 	if p.BetaFast() {
@@ -731,6 +732,7 @@ func runConvertedChatToResponses(
 			return nil, fmt.Errorf("patch converted responses request: %w", err)
 		}
 	}
+	upstream.ObserveExchangeConversion(ctx, exchange)
 
 	logFields := []zap.Field{
 		zap.Int64("provider_id", profile.ID),
