@@ -109,10 +109,7 @@ func catalogServiceTierPricing(pricing *ModelPricing, tier string, at time.Time)
 		tier == "flex" && pricing.FlexMultiplier != nil {
 		return nil, false
 	}
-	for _, row := range pricing.ServiceTierPrices {
-		if row.Tier != tier || !row.appliesAt(at) {
-			continue
-		}
+	if row := activeCatalogTier(pricing, tier, at); row != nil {
 		return row.applyToTokenRates(pricing), true
 	}
 	return nil, false
@@ -253,11 +250,32 @@ func (r CatalogServicePrice) adjustOptional(key string, base *float64) *float64 
 	return nil
 }
 
-// HasFlexDisplayPricing reports displayable token prices with a configured Flex
-// multiplier or a compiled flex directory rule.
-func HasFlexDisplayPricing(pricing *ModelPricing) bool {
-	return HasAnyDisplayTokenPricing(pricing) &&
-		(pricing.FlexMultiplier != nil || hasCatalogServiceTier(pricing, "flex"))
+// activeCatalogTier returns the first directory rule applicable to the named
+// service tier on the supplied market date. The pointer borrows immutable
+// catalog storage. Nil indicates that the directory supplies no current rate.
+func activeCatalogTier(pricing *ModelPricing, tier string, at time.Time) *CatalogServicePrice {
+	for i := range pricing.ServiceTierPrices {
+		row := &pricing.ServiceTierPrices[i]
+		if row.Tier == tier && row.appliesAt(at) {
+			return row
+		}
+	}
+	return nil
+}
+
+// DisplayServiceTiersAt identifies the current service-tier prices of one
+// effective token band. Manual multipliers remain available outside directory
+// date windows. A missing or undisplayable base yields no tiers, while explicit
+// zero amounts retain their availability independently of the resulting price.
+func DisplayServiceTiersAt(pricing *ModelPricing, at time.Time) ServiceTierSupport {
+	if !HasAnyDisplayTokenPricing(pricing) {
+		return ServiceTierSupport{}
+	}
+	return ServiceTierSupport{
+		Fast:      hasLegacyFastDisplayPricing(pricing) || activeCatalogTier(pricing, "priority", at) != nil,
+		Flex:      pricing.FlexMultiplier != nil || activeCatalogTier(pricing, "flex", at) != nil,
+		Ultrafast: activeCatalogTier(pricing, "ultrafast", at) != nil,
+	}
 }
 
 // restrictModelPricingServiceTiers returns a copy of pricing with disallowed
@@ -303,7 +321,8 @@ func restrictModelPricingServiceTiers(pricing *ModelPricing, allowed ServiceTier
 		}
 		out.ServiceTierPrices = filtered
 	}
-	out.SupportsServiceTier = HasFastModeDisplayPricing(&out) || HasFlexDisplayPricing(&out) || hasCatalogServiceTier(&out, "ultrafast")
+	out.SupportsServiceTier = hasLegacyFastDisplayPricing(&out) || out.FlexMultiplier != nil ||
+		slices.ContainsFunc(out.ServiceTierPrices, func(row CatalogServicePrice) bool { return row.Tier != "" })
 	return &out
 }
 

@@ -214,9 +214,18 @@ type MarketplaceQuoteRequest struct {
 	ServiceTiers *pricing.ServiceTierSupport // optional route-supported service tiers
 }
 
+// MarketplaceTierPolicy returns the non-standard token tiers reachable on one
+// resolved target under the group's acceleration policy. The policy captures
+// one listing's global settings and does not require an authenticated API key.
+type MarketplaceTierPolicy func(modelrules.Target, string) pricing.ServiceTierSupport
+
 // MarketplacePrices supplies model quotes and optional legacy modality
 // metadata.
 type MarketplacePrices interface {
+	// ServiceTierPolicy snapshots the gateway rules for one listing. The returned
+	// function must remain usable for every group and model in that listing,
+	// including when stored settings are absent.
+	ServiceTierPolicy(context.Context) MarketplaceTierPolicy
 	// Quote calculates public display pricing for the supplied model and group.
 	Quote(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing
 	// GetModelModalities returns legacy catalog input and output modalities for
@@ -348,10 +357,11 @@ func (s *Marketplace) ListVisible(ctx context.Context, exclusiveGroupIDs []int64
 		capacityMap = s.getVisibleCapacityMap(ctx, visibleGroups)
 	}
 	availabilityMap := s.getVisibleAvailabilityMap(ctx, visibleGroups)
+	tierPolicy := s.serviceTierPolicy(ctx)
 	out := make([]ModelMarketplaceGroup, 0, len(visibleGroups))
 	for i := range visibleGroups {
 		group := &visibleGroups[i]
-		models := s.buildPublicModels(ctx, group, definitions[group.ID], attributes[group.ID])
+		models := s.buildPublicModels(ctx, group, definitions[group.ID], attributes[group.ID], tierPolicy)
 
 		var officialPriceRatio *float64
 		var officialPriceRMBEquivalent *float64
@@ -703,7 +713,7 @@ func (s *Marketplace) BuildPublicModels(ctx context.Context, group *Group, model
 	}
 
 	attributes := s.readAttributes(ctx, map[int64][]MarketplaceModelDef{group.ID: modelDefs})
-	return s.buildPublicModels(ctx, group, modelDefs, attributes[group.ID])
+	return s.buildPublicModels(ctx, group, modelDefs, attributes[group.ID], s.serviceTierPolicy(ctx))
 }
 
 // readAttributes converts visible model definitions into one grouped attribute
@@ -748,12 +758,12 @@ func (s *Marketplace) readAttributes(ctx context.Context, definitions map[int64]
 // pricing metadata is consulted only when no attribute reader is installed.
 // Protocol slices, per-protocol attribute maps, and nested attribute storage
 // retain their source allocations. The returned presentation remains read-only.
-func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, modelDefs []MarketplaceModelDef, attributes map[string]MarketplaceModelAttributes) []ModelMarketplaceModel {
+func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, modelDefs []MarketplaceModelDef, attributes map[string]MarketplaceModelAttributes, tierPolicy MarketplaceTierPolicy) []ModelMarketplaceModel {
 	models := make([]ModelMarketplaceModel, 0, len(modelDefs))
 	for _, modelDef := range modelDefs {
 		pricing := pricing.UnknownDisplayPricing()
 		if s.prices != nil && !modelDef.PricingAmbiguous {
-			pricing = s.RequestableModelPricing(ctx, group, modelDef)
+			pricing = s.requestableModelPricing(ctx, group, modelDef, tierPolicy)
 		}
 		var inputModalities, outputModalities []string
 		var presentation *EffectiveModelAttributes
@@ -817,6 +827,24 @@ func (s *Marketplace) ModelModalities(modelDef MarketplaceModelDef) ([]string, [
 // route, while definitions without targets retain unrestricted quotes.
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers
 func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group, model MarketplaceModelDef) pricing.ModelDisplayPricing {
+	return s.requestableModelPricing(ctx, group, model, s.serviceTierPolicy(ctx))
+}
+
+// serviceTierPolicy loads one policy snapshot for the entire quote batch.
+// A marketplace without a price reader can still serve model attributes and
+// returns nil here because it will skip all price calculations.
+func (s *Marketplace) serviceTierPolicy(ctx context.Context) MarketplaceTierPolicy {
+	if s.prices == nil {
+		return nil
+	}
+	return s.prices.ServiceTierPolicy(ctx)
+}
+
+// requestableModelPricing quotes one definition against the supplied listing
+// snapshot. A mixed group can advertise a price when one of its routes
+// supports that tier. The billing reader applies the resulting union to its
+// resolved price, preserving unpriced and explicitly free amounts.
+func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group, model MarketplaceModelDef, policy MarketplaceTierPolicy) pricing.ModelDisplayPricing {
 	if s.prices == nil {
 		return pricing.UnknownDisplayPricing()
 	}
@@ -826,7 +854,7 @@ func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group,
 	}
 	var serviceTiers *pricing.ServiceTierSupport
 	if len(model.AttributeTargets) > 0 {
-		supported := marketplaceRouteServiceTiers(group, model.AttributeTargets)
+		supported := marketplaceRouteServiceTiers(group, model.AttributeTargets, policy)
 		serviceTiers = &supported
 	}
 	return s.prices.Quote(ctx, MarketplaceQuoteRequest{
@@ -838,12 +866,14 @@ func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group,
 }
 
 // marketplaceRouteServiceTiers computes the union of non-standard token service
-// tiers that at least one resolved group route can execute and settle.
-func marketplaceRouteServiceTiers(group *Group, targets []modelrules.Target) pricing.ServiceTierSupport {
+// tiers that at least one resolved group route can execute and settle. The
+// caller supplies the same non-nil policy snapshot for every target, so a
+// settings change cannot split the advertised prices within one listing.
+func marketplaceRouteServiceTiers(group *Group, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
 	var out pricing.ServiceTierSupport
 	openAIPolicy := group.EffectiveOpenAIFastPolicy()
 	for _, target := range targets {
-		tier := targetServiceTiers(target, openAIPolicy)
+		tier := policy(target, openAIPolicy)
 		out.Fast = out.Fast || tier.Fast
 		out.Flex = out.Flex || tier.Flex
 		out.Ultrafast = out.Ultrafast || tier.Ultrafast
@@ -852,40 +882,6 @@ func marketplaceRouteServiceTiers(group *Group, targets []modelrules.Target) pri
 		}
 	}
 	return out
-}
-
-// targetServiceTiers returns the service tiers supported by a single resolved
-// provider target under the group's effective OpenAI acceleration policy.
-func targetServiceTiers(target modelrules.Target, openAIPolicy string) pricing.ServiceTierSupport {
-	switch target.Platform {
-	case capability.PlatformOpenAI:
-		switch openAIPolicy {
-		case GroupOpenAIFastPolicyForceOff:
-			return pricing.ServiceTierSupport{Flex: true}
-		case GroupOpenAIFastPolicyForcePriority, GroupOpenAIFastPolicyForceUltrafast:
-			return pricing.ServiceTierSupport{Fast: true, Ultrafast: true}
-		default:
-			return pricing.ServiceTierSupport{Fast: true, Flex: true, Ultrafast: true}
-		}
-	case capability.PlatformGrok:
-		return pricing.ServiceTierSupport{Fast: true}
-	case capability.PlatformAnthropic:
-		if target.ProviderType == capability.ProviderTypeAPIKey {
-			return pricing.ServiceTierSupport{Fast: true}
-		}
-		return pricing.ServiceTierSupport{}
-	case capability.PlatformOpenCode:
-		switch capability.ProtocolID(target.UpstreamProtocol) {
-		case capability.ProtocolAnthropicMessages:
-			return pricing.ServiceTierSupport{Fast: true}
-		case capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions:
-			return pricing.ServiceTierSupport{Fast: true, Flex: true, Ultrafast: true}
-		default:
-			return pricing.ServiceTierSupport{}
-		}
-	default:
-		return pricing.ServiceTierSupport{}
-	}
 }
 
 // PublicModelPricing requests an unrestricted model quote with the group's base

@@ -162,8 +162,8 @@ type ProviderSnapshot struct {
 	// ResetForbiddenCounterOnSuccess clears accumulated forbidden evidence after
 	// a result is accepted, independently of the model's pricing policy.
 	ResetForbiddenCounterOnSuccess bool
-	// CredentialProviderID names a shadow's credential parent. OpenAI tier and
-	// free-Fast eligibility use that parent; usage attribution keeps this provider ID.
+	// CredentialProviderID names a shadow's credential parent. The parent's OAuth
+	// credentials determine how to interpret a default tier echoed by the upstream.
 	CredentialProviderID *int64
 	Notification         *billing.QuotaNotifyProvider // captured quota notification settings
 }
@@ -310,8 +310,8 @@ type RateReader interface {
 // ProviderReader resolves the credential owner used by OpenAI billing policy.
 type ProviderReader interface {
 	// CredentialProvider returns the selected provider or its credential parent for
-	// OpenAI tier eligibility. A nil successful result supplies no OAuth or free-Fast
-	// eligibility; errors stop RecordOpenAI before cost calculation and settlement.
+	// OpenAI tier resolution. A nil result uses ordinary tier comparison. Lookup
+	// errors stop RecordOpenAI before cost calculation and settlement.
 	CredentialProvider(context.Context, ProviderSnapshot) (*ProviderSnapshot, error)
 }
 type (

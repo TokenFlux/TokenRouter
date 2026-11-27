@@ -198,6 +198,11 @@ func (g marketplaceFixtureGroups) ListActive(ctx context.Context) ([]routing.Gro
 	return out, err
 }
 
+// ServiceTierPolicy uses the gateway's default public rules for offline quotes.
+func (p marketplaceFixturePrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
+	return gatewayprovider.MarketplaceTierPolicy(nil, nil)
+}
+
 // Quote resolves a marketplace model quote using the fixture's resolver and
 // group rate. An absent resolver creates a calculator-backed resolver with
 // production identity lookup; ServiceTiers is forwarded to public quoting.

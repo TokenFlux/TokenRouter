@@ -241,18 +241,15 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 <a id="marketplace_service_tiers"></a>
 ### 服务档位、分时、Max 与缓存分档展示
 
-模型广场按分组内该模型的全部候选提供商路由取能力并集，仅在至少存在一条可执行且可结算的路线时展示对应的 `Fast`、`Flex` 或 `Ultrafast` 报价：
-
-| 候选路由平台与条件 | 允许展示的非标准档位 |
+| 客户端入口与上游路线 | 公开报价规则 |
 | --- | --- |
-| `openai`（`openai_fast_policy` 为 `follow_request`） | `Fast`、`Flex`、`Ultrafast` |
-| `openai`（`openai_fast_policy` 为 `force_off`） | `Flex` |
-| `openai`（`openai_fast_policy` 为 `force_priority` 或 `force_ultrafast`） | `Fast`、`Ultrafast` |
-| `grok` | `Fast` |
-| `anthropic`（仅 `apikey` 认证） | `Fast` |
-| `opencode`（上游协议 `anthropic_messages`） | `Fast` |
-| `opencode`（上游协议 `openai_responses` 或 `openai_chat_completions`） | `Fast`、`Flex`、`Ultrafast` |
-| `anthropic` 非 `apikey` 认证、`gemini`、`antigravity`、`qoder`、`jev`、`kimi`、`zhipu`、`deepseek` 及其他协议 | 无（仅展示标准档） |
+| Chat、Responses、Responses WebSocket 或 Compact 走 OpenAI、Grok 或 OpenCode 的 OpenAI 兼容文本上游 | 按实际出站的 `priority`、`flex` 或 `ultrafast` 显示对应价格。OpenAI 路线应用分组策略，所有经过档位策略的路线共用全局规则。 |
+| Messages 转 OpenAI 兼容文本上游 | 客户端可通过 Fast 速度请求 Priority，分组或全局规则可以改写最终档位。 |
+| Anthropic API Key、OAuth 或 Setup Token 走 Messages | 最终 beta header 允许 Fast 时展示 Fast 价。默认 beta 策略过滤 Fast；提供商可覆盖 header，全局 block 仍生效。 |
+| OpenCode 走原生 Messages | 可展示 Fast 价，提供商固定的 beta header 须包含 Fast。 |
+| Embeddings、独立搜索、媒体入口、Bedrock、Vertex Claude、Gemini、Antigravity、Qoder、SystemOne、Kimi、智谱、DeepSeek | 这些路线不贡献非标准 token 档位。 |
+
+公开与个人广场均按分组报价。每次列表查询读取一次 OpenAI 档位规则和 Anthropic beta 规则，按目标型号、认证方式和协议求出各路线的出站档位，再取并集。报价使用跟随请求的 Key 策略，仅应用全局规则；个人或 Key 的例外按实际请求结算。[OpenAI 档位策略](openai_upstream.md#openai_fast_policy)
 
 - 裁剪在公开报价副本上执行，不影响目录原始规则与实际结算；若自定义价卡的多个上下文区间仅在被隐藏的服务档位上存在差异，模型广场会自动合并为单一区间展示。
 - token 基础单价对应分时 1x 时段与非 `max` 档位。校验通过的价格配置分时规则（分组条目覆盖优先）随报价下发 `time_pricing`（时区、`weekdays_only`、各时段倍率），正数且非 1 的 `max_reasoning_effort_multiplier` 单独下发。
@@ -284,6 +281,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 - 「网关默认价格」只读，日常改价在共享「价格配置」完成（一配置多分组，未关联分组用目录默认价，提供商成本规则独立）。工具栏左侧为搜索框和筛选面板（含平台、计费模式），右侧刷新按钮仅重查列表。
 - 离线手动更新与后台本地重载共用同一流程并内部持有更新锁。缓存文件不可读时优先用内存目录，只读缓存目录不影响本地补充生效；候选价格完整校验失败时保留已发布版本与错误状态。
 - 列表合并目录属性与价格条目（含未定价型号），单次查询固定目录版本与时间，分页后计算当页基础价与分时倍率（分组、用户、订阅倍率在报价与结算阶段应用）。详情标明各类单位与缓存、档位、长上下文规则，区分明确零价与未定价；批量图片和创作台使用任务保存时快照。
+- 默认目录与广场按报价时刻选择有效服务档位。绝对上下文阶梯使用本档单价和目录规则，Fast、Flex 与推理倍率继承根价格，与结算一致。
 - 输出模态不决定计费模式：仅目录有明确按张价或命中专用媒体规则时才展示按张/按秒价，历史通用媒体默认价不计入；聊天模型图片元数据不切为图片计费。仅 token 报价按 token 展示，全缺价显示未定价；Gemini Image 图片 token 费率与计费模式分开解释，Omni 与 Deep Research 用普通输出价；价格配置不改写目录来源。
 
 <a id="model_attributes"></a>

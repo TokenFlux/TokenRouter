@@ -167,9 +167,8 @@ func (UsageLog) Fields() []ent.Field {
 			Default(0).
 			SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}),
 		// total_cost retains the pricing cost before funding multipliers, while
-		// actual_cost records the user-side amount. Free-OpenAI-Fast policy can
-		// reprice user funding at Standard while retaining the upstream Fast
-		// base for provider statistics.
+		// actual_cost records the user-side amount after funding allocation.
+		// Both use the effective service tier recorded for this request.
 		// USD pricing-base total.
 		field.Float("total_cost").
 			Default(0).
