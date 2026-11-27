@@ -1409,6 +1409,7 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				var mu sync.Mutex
 				var bodies [][]byte
+				var record telemetry.RequestRecord
 				upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					raw, readErr := io.ReadAll(r.Body)
 					if readErr != nil {
@@ -1443,6 +1444,11 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 				}
 				lab := newProtocolLabRouter(t, labOptions{
 					Providers: []labProvider{prov},
+					OnTelemetry: func(snapshot telemetry.RequestRecord) {
+						mu.Lock()
+						defer mu.Unlock()
+						record = snapshot
+					},
 				})
 				gwSrv := httptest.NewServer(lab)
 				defer gwSrv.Close()
@@ -1458,7 +1464,17 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 				require.Equal(t, "EqQBCrossModelSig", gjson.GetBytes(captured[0], "messages.1.content.0.signature").String())
 				require.Equal(t, "tool_use", gjson.GetBytes(captured[1], "messages.1.content.0.type").String())
 				require.Equal(t, "9007199254740993", gjson.GetBytes(captured[1], "messages.1.content.0.input.id").Raw)
-				require.Len(t, lab.UsageLogs(), 1)
+				logs := lab.UsageLogs()
+				require.Len(t, logs, 1)
+				mu.Lock()
+				final := record
+				mu.Unlock()
+				require.Len(t, final.Attempts, 2)
+				require.NotNil(t, final.Attempts[0].ProtocolConversion)
+				require.Zero(t, final.Attempts[0].ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+				require.NotNil(t, final.Attempts[1].ProtocolConversion)
+				require.Equal(t, 1, final.Attempts[1].ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+				require.Equal(t, final.Attempts[1].ProtocolConversion, logs[0].ProtocolConversion)
 			})
 		}
 	})
@@ -1997,6 +2013,10 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 		require.Len(t, p301H.Requests(), 4)
 		require.Contains(t, string(p301H.Requests()[2].Body), "xai_turn1_blob_p301")
 		require.NotContains(t, string(p301H.Requests()[3].Body), "xai_turn1_blob_p301")
+		logs := lab.UsageLogs()
+		require.NotEmpty(t, logs)
+		require.NotNil(t, logs[len(logs)-1].ProtocolConversion)
+		require.Positive(t, logs[len(logs)-1].ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
 		require.Contains(t, string(p301H.Requests()[3].Body), `\"order_id\":9007199254740993`)
 
 		// Switching to ProviderID 302 drops ProviderID 301's xai carrier locally.
@@ -2049,6 +2069,10 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 		require.Len(t, p302RetryH.Requests(), 2)
 		require.Contains(t, string(p302RetryH.Requests()[0].Body), "xai_cursor_stale_302")
 		require.NotContains(t, string(p302RetryH.Requests()[1].Body), "xai_cursor_stale_302")
+		logs = lab.UsageLogs()
+		require.NotEmpty(t, logs)
+		require.NotNil(t, logs[len(logs)-1].ProtocolConversion)
+		require.Positive(t, logs[len(logs)-1].ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
 		require.Contains(t, string(p302RetryH.Requests()[1].Body), `\"order_id\":9007199254740993`)
 	})
 
@@ -7063,6 +7087,7 @@ func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKin
 
 			var mu sync.Mutex
 			var attempts [][]byte
+			var record telemetry.RequestRecord
 			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, rErr := io.ReadAll(r.Body)
 				require.NoError(t, rErr)
@@ -7087,6 +7112,11 @@ func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKin
 			defer upSrv.Close()
 
 			lab := newProtocolLabRouter(t, labOptions{
+				OnTelemetry: func(snapshot telemetry.RequestRecord) {
+					mu.Lock()
+					defer mu.Unlock()
+					record = snapshot
+				},
 				Providers: []labProvider{makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])},
 			})
 			gwSrv := httptest.NewServer(lab)
@@ -7116,6 +7146,17 @@ func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKin
 			require.Equal(t, "stale_gem_sig_turn1", gjson.GetBytes(gotAttempts[0], "contents.1.parts.0.thoughtSignature").String())
 			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(gotAttempts[1], "contents.1.parts.0.thoughtSignature").String())
 			require.Equal(t, "skip_thought_signature_validator", gjson.GetBytes(gotAttempts[1], "contents.1.parts.1.thoughtSignature").String())
+			mu.Lock()
+			final := record
+			mu.Unlock()
+			require.Len(t, final.Attempts, 2)
+			require.NotNil(t, final.Attempts[0].ProtocolConversion)
+			require.Zero(t, final.Attempts[0].ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+			require.NotNil(t, final.Attempts[1].ProtocolConversion)
+			require.Equal(t, 1, final.Attempts[1].ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.Equal(t, final.Attempts[1].ProtocolConversion, logs[0].ProtocolConversion)
 		})
 
 		t.Run("model_404_fallback_switches_exchange_and_persists_two_turn_call_memory", func(t *testing.T) {

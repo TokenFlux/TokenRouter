@@ -66,6 +66,7 @@ type trackedPart struct {
 	dropped          bool             // true when a loss omitted this part
 	textTokenDropped bool             // true when replay_token_dropped cleared a text-attached token
 	inlined          bool             // true after reasoning_text_inlined converted this part
+	historyToolName  string           // executable name captured before inlining a call
 	// historyKind retains the original call or result kind through expansion.
 	// historyCallID links a rendered header to later results when a separate
 	// loss permits the upstream to rewrite the source call's identifier.
@@ -666,6 +667,7 @@ func recordToolHistoryInlined(doc *trackedDoc, loss ir.Loss) error {
 		return fmt.Errorf("part kind is %q, want tool_call or tool_result", tp.part.Kind)
 	}
 	tp.historyKind = tp.part.Kind
+	tp.historyToolName = loss.Detail
 	return nil
 }
 
@@ -1270,7 +1272,7 @@ func materializeToolHistory(td *trackedDoc, dst *ir.EssenceDoc) {
 				partIDRewritten: slot.partIDRewritten,
 			}
 			if call := slot.part.Call; call != nil {
-				text.part.Text = inlinedToolCallText(call, slot.toolLowered, td.tools, dst)
+				text.part.Text = inlinedToolCallText(&slot, td.tools, dst)
 				text.historyKind = ir.PartToolCall
 				text.historyCallID = call.CallID
 				text.callIDRewritten = slot.callIDRewritten
@@ -1329,10 +1331,11 @@ func materializeToolHistory(td *trackedDoc, dst *ir.EssenceDoc) {
 // Only declarations that survive on the target consume a wire index. Keep the
 // original call ID in the expected header until the alignment pass checks any
 // separately recorded identifier rewrite against the corresponding result.
-func inlinedToolCallText(call *ir.EssenceToolCall, lowered bool, tools []trackedTool, dst *ir.EssenceDoc) string {
+func inlinedToolCallText(slot *trackedPart, tools []trackedTool, dst *ir.EssenceDoc) string {
+	call := slot.part.Call
 	name := call.Tool.Name
 	args := call.Arguments
-	if lowered {
+	if slot.toolLowered {
 		if call.Tool.Kind == ir.ToolCustom {
 			// Wrapping a free-text custom argument as a JSON string preserves embedded
 			// whitespace and quotes when the upstream dialect accepts functions only.
@@ -1342,7 +1345,12 @@ func inlinedToolCallText(call *ir.EssenceToolCall, lowered bool, tools []tracked
 		if call.Tool.Kind == ir.ToolClientSearch {
 			name = "tool_search"
 		}
-		if dst != nil {
+		if slot.historyToolName != "" {
+			// Historical calls can outlive their declaration. Use the independently
+			// recorded lowering result even when the current request omits the declaration.
+			name = slot.historyToolName
+		}
+		if dst != nil && slot.historyToolName == "" {
 			index := 0
 			for _, t := range tools {
 				if t.dropped {

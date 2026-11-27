@@ -108,7 +108,7 @@ func RunConvertedResponses(
 ) (*Result, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
-		return runConvertedMessagesToResponses(ctx, body, promptCacheKey, defaultMappedModel, p)
+		return runConvertedMessagesToResponses(ctx, body, promptCacheKey, defaultMappedModel, protocolanthropic.SignatureRetryLosses{}, p)
 	case protocol.ProtocolOpenAIChatCompletions:
 		return runConvertedChatToResponses(ctx, body, promptCacheKey, defaultMappedModel, compatPromptCacheTenantIsolated, p)
 	default:
@@ -132,6 +132,7 @@ func runConvertedMessagesToResponses(
 	body []byte,
 	promptCacheKey string,
 	defaultMappedModel string,
+	sourceLosses protocolanthropic.SignatureRetryLosses,
 	p ConvertedResponsesPorts,
 ) (*Result, error) {
 	profile, route, err := p.PrepareMessages(ctx)
@@ -237,6 +238,11 @@ func runConvertedMessagesToResponses(
 	if err != nil {
 		p.SourceError(protocol.ProtocolAnthropicMessages, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted responses request: %w", err))
+	}
+	// A recursive Grok recovery may already have stripped the client Messages
+	// body. Those losses belong to this rebuilt request across continuation retries.
+	if sourceLosses.Tokens > 0 || sourceLosses.Reasoning > 0 {
+		exchange.SetSignatureRetryLosses(sourceLosses.Tokens, sourceLosses.Reasoning)
 	}
 	upstream.ObserveExchangeConversion(ctx, exchange)
 
@@ -415,6 +421,7 @@ func runConvertedMessagesToResponses(
 	// Retry once on Grok HTTP 400 after stripping invalid replayed encrypted
 	// reasoning content before treating the error as terminal or switching providers.
 	var resp *http.Response
+	var droppedCiphertexts int
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
 			if profile.Platform != "grok" {
@@ -426,6 +433,7 @@ func runConvertedMessagesToResponses(
 			if err != nil {
 				return nil, fmt.Errorf("build grok retry request: %w", err)
 			}
+			upstream.StageSignatureRetry(ctx, exchange, sourceLosses.Tokens+droppedCiphertexts, sourceLosses.Reasoning)
 		}
 		resp, err = p.Send(upstreamReq)
 		if err != nil {
@@ -444,12 +452,13 @@ func runConvertedMessagesToResponses(
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
-		retryBody, changed := protocolopenai.StripResponsesEncryptedReasoningBytes(responsesBody)
+		retryBody, changed, dropped := protocolopenai.StripResponsesEncryptedReasoningWithCount(responsesBody)
 		if !changed {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
 		responsesBody = retryBody
+		droppedCiphertexts = dropped
 		logging.L().Info("openai messages (ir): retrying after stripping invalid Grok encrypted_content",
 			zap.Int64("provider_id", profile.ID),
 			zap.Bool("cache_identity_present", strings.TrimSpace(grokCacheIdentity) != ""),
@@ -468,7 +477,7 @@ func runConvertedMessagesToResponses(
 				return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
 			}
 			retryCtx := telemetry.WithProtocolConversionScope(requeststate.WithAgentTaskRecovery(ctx))
-			return RunConvertedResponses(retryCtx, protocol.ProtocolAnthropicMessages, body, callerPromptCacheKey, defaultMappedModel, false, p)
+			return runConvertedMessagesToResponses(retryCtx, body, callerPromptCacheKey, defaultMappedModel, sourceLosses, p)
 		}
 		respBody = p.RedactErrorBody(ctx, respBody)
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
@@ -489,7 +498,7 @@ func runConvertedMessagesToResponses(
 				zap.Bool("compat_continuation_supported", profile.ContinuationSupported),
 			)
 			retryCtx := telemetry.WithProtocolConversionScope(ctx)
-			return RunConvertedResponses(retryCtx, protocol.ProtocolAnthropicMessages, body, callerPromptCacheKey, defaultMappedModel, false, p)
+			return runConvertedMessagesToResponses(retryCtx, body, callerPromptCacheKey, defaultMappedModel, sourceLosses, p)
 		}
 		if profile.Platform == "grok" &&
 			gatewayprovider.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
@@ -497,12 +506,12 @@ func runConvertedMessagesToResponses(
 			// Strip rejected thinking signatures and empty redacted blocks losslessly via
 			// jsontext in an isolated conversion scope so a subsequent Grok replay
 			// retains readable thinking text without summing prior attempt losses.
-			if strippedBody, strippedOK := protocolanthropic.StripMessagesSignatureBlocksForRetryBytes(body, true); strippedOK {
+			if strippedBody, strippedOK, losses := protocolanthropic.StripMessagesSignatureBlocksWithLosses(body, true); strippedOK {
 				logging.L().Info("openai messages (ir): stripping thinking signatures for Grok failover retry",
 					zap.Int64("provider_id", profile.ID),
 				)
 				retryCtx := telemetry.WithProtocolConversionScope(gatewayprovider.GrokBodyCodec().MarkGrokEncryptedContentStripRetried(ctx))
-				return RunConvertedResponses(retryCtx, protocol.ProtocolAnthropicMessages, strippedBody, callerPromptCacheKey, defaultMappedModel, false, p)
+				return runConvertedMessagesToResponses(retryCtx, strippedBody, callerPromptCacheKey, defaultMappedModel, losses, p)
 			}
 		}
 		if foErr := p.FailoverHTTP(ctx, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {

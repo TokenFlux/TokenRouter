@@ -554,7 +554,13 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 // ID in its header, while optional item IDs, cache breakpoints and provider
 // extensions on the original block have no representation in that text.
 func recordInlinedToolHistoryLosses(edit *convert.ReencodeEditor, m, p int, part ir.Part) {
-	edit.RecordPartLoss(m, p, ir.LossToolHistoryInlined)
+	// A past call may no longer have a declaration. Its resolved name still
+	// belongs to the conversion evidence so verification can check the rendered header.
+	loss := ir.Loss{Kind: ir.LossToolHistoryInlined, Path: fmt.Sprintf("messages[%d].parts[%d]", m, p)}
+	if part.Call != nil {
+		loss.Detail = part.Call.Tool.Name
+	}
+	edit.RecordLoss(loss)
 	if part.Cache != nil {
 		edit.RecordPartLoss(m, p, ir.LossCacheMarkDropped)
 	}

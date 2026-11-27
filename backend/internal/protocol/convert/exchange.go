@@ -80,9 +80,14 @@ type Exchange struct {
 	upstreamBytes  []byte     // cached deterministic upstream request JSON bytes
 	upstreamErr    error      // cached error from upstream request preparation
 	toolMap        *ToolMap   // lowered ToolMap produced during request preparation
-	mu             sync.Mutex // guards requestLosses and responseLosses
+	mu             sync.Mutex // guards both IR slices and wire retry counts
 	requestLosses  []ir.Loss  // request-stage Loss records in original coordinates
 	responseLosses []ir.Loss  // cumulative response-stage Loss records
+	// retryTokensDropped and retryReasoningDropped count removals from the
+	// encoded payload after the IR pass. A replacement IR request clears both
+	// counters before another wire retry can contribute its own observations.
+	retryTokensDropped    int // nonempty wire replay tokens discarded
+	retryReasoningDropped int // visible wire thinking blocks discarded
 }
 
 // ReencodeEditor records recovery-stage ir.Loss entries in pre-mutation
@@ -389,7 +394,23 @@ func (x *Exchange) ReplaceRequestLosses(losses []ir.Loss) {
 	x.ensureUpstreamPrepared()
 	x.mu.Lock()
 	x.requestLosses = slices.Clone(losses)
+	x.retryTokensDropped = 0
+	x.retryReasoningDropped = 0
 	x.mu.Unlock()
+}
+
+// SetSignatureRetryLosses records additional transformations made directly to
+// the encoded request on a signature retry. Counts describe the adopted payload
+// relative to the original encoding. Replacing them preserves response losses
+// and makes observing the same retry twice idempotent.
+func (x *Exchange) SetSignatureRetryLosses(tokens, reasoning int) {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.retryTokensDropped = tokens
+	x.retryReasoningDropped = reasoning
 }
 
 // Route returns an independent copy of x's resolved client protocol, upstream
@@ -408,7 +429,8 @@ func (x *Exchange) Route() Route {
 // UpstreamRequest (or ReplaceRequestLosses) followed by any completed Response,
 // Stream, or Buffer conversions on x. Invoking Losses triggers lazy request
 // preparation when UpstreamRequest has not yet run, and mutating the returned
-// slice never alters x's internal loss logs.
+// slice never alters x's internal loss logs. LossCounts additionally includes
+// signature recovery performed on encoded bytes without original IR coordinates.
 func (x *Exchange) Losses() []ir.Loss {
 	if x == nil {
 		return nil
@@ -422,9 +444,9 @@ func (x *Exchange) Losses() []ir.Loss {
 	return slices.Concat(x.requestLosses, x.responseLosses)
 }
 
-// LossCounts aggregates all request-stage and response-stage ir.Loss entries
-// recorded so far on x by LossKind string. Nil exchanges or lossless conversions
-// return nil without allocating a map, and callers own the returned map.
+// LossCounts combines request and response IR losses with the active wire
+// retry counts. A nil exchange or a lossless conversion returns nil without
+// allocating a map. Callers own the returned map.
 func (x *Exchange) LossCounts() map[string]int {
 	if x == nil {
 		return nil
@@ -433,10 +455,16 @@ func (x *Exchange) LossCounts() map[string]int {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	total := len(x.requestLosses) + len(x.responseLosses)
-	if total == 0 {
+	if total == 0 && x.retryTokensDropped == 0 && x.retryReasoningDropped == 0 {
 		return nil
 	}
 	counts := make(map[string]int, min(total, 8))
+	if x.retryTokensDropped > 0 {
+		counts[string(ir.LossReplayTokenDropped)] = x.retryTokensDropped
+	}
+	if x.retryReasoningDropped > 0 {
+		counts[string(ir.LossReasoningTextDropped)] = x.retryReasoningDropped
+	}
 	for _, loss := range x.requestLosses {
 		if loss.Kind != "" {
 			counts[string(loss.Kind)]++

@@ -558,3 +558,31 @@ func requireRecoveryEssence(t *testing.T, source protocol.ProtocolID, body, retr
 	require.Empty(t, diff)
 	return src, recovered
 }
+
+// TestRecoveryInlinesUndeclaredToolName verifies a historical call whose
+// declaration is absent from the current request. Both custom and function
+// calls retain their sanitized executable names and reject unrelated wire names.
+func TestRecoveryInlinesUndeclaredToolName(t *testing.T) {
+	for _, kind := range []string{"custom", "function"} {
+		t.Run(kind, func(t *testing.T) {
+			call := `{"type":"function_call","name":"vendor.patch","call_id":"c1","arguments":"{}"}`
+			output := "function_call_output"
+			if kind == "custom" {
+				call = `{"type":"custom_tool_call","name":"vendor.patch","call_id":"c1","input":"abc"}`
+				output = "custom_tool_call_output"
+			}
+			raw := []byte(`{"model":"claude-sonnet-4-5-thinking","input":[{"type":"message","role":"user","content":"x"},` + call + `,{"type":"` + output + `","call_id":"c1","output":"ok"}]}`)
+			ex := newTestAntigravityExchange(t, protocol.ProtocolOpenAIResponses, raw, "claude-sonnet-4-5-thinking", true, nil)
+			retry, losses, changed, err := ex.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.Contains(t, string(retry), "name=vendor_patch")
+			src, dst := requireRecoveryEssence(t, protocol.ProtocolOpenAIResponses, raw, retry, losses)
+			bad := ir.Essence(dst)
+			bad.Messages[1].Parts[0].Text = strings.Replace(bad.Messages[1].Parts[0].Text, "vendor_patch", "unknown", 1)
+			diff, err := testkit.VerifyEssence(src, bad, losses)
+			require.NoError(t, err)
+			require.NotEmpty(t, diff)
+		})
+	}
+}

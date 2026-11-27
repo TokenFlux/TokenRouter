@@ -1966,8 +1966,9 @@ const updateConversionTooltip = async (event: MouseEvent, row: AdminUsageLog) =>
   conversionTooltipReady.value = true
 }
 
-// showConversionTooltip starts transient hover inspection of row's protocol conversion.
+// showConversionTooltip opens hover details while no row has been pinned by a click.
 const showConversionTooltip = (event: MouseEvent, row: AdminUsageLog) => {
+  if (conversionTooltipPinned.value) return
   void updateConversionTooltip(event, row)
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -323,7 +324,10 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 		fresh, refreshErr := e.QoderRefresh.RefreshProviderSession(ctx, &target.Record)
 		if refreshErr == nil && fresh != nil {
 			target.Record = *fresh
-			result, err = forwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source, true)
+			// The refreshed credential sends a newly converted request. Give that
+			// dispatch its own counters while retaining the original request recorder.
+			retryCtx := telemetry.WithProtocolConversionScope(ctx)
+			result, err = forwardQoderAttempt(retryCtx, c, e.Qoder, &target.Record, body, source, true)
 		}
 	}
 	if local, ok := errors.AsType[*qoder.RequestError](err); ok {

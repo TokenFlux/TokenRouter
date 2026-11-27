@@ -1453,7 +1453,15 @@ it('renders protocol conversion info button, wrapping endpoint cell, and floatin
 
   const adminWrapper = mount(UsageTable, {
     props: {
-      data: [convertedRow],
+      data: [
+        convertedRow,
+        {
+          ...convertedRow,
+          id: 991,
+          request_id: 'req-other',
+          protocol_conversion: { ...convertedRow.protocol_conversion, dialect: 'other-dialect' },
+        },
+      ],
       columns: [{ key: 'endpoint', label: 'Endpoint' }],
       loading: false,
       showUpstreamEndpoint: true,
@@ -1464,7 +1472,9 @@ it('renders protocol conversion info button, wrapping endpoint cell, and floatin
     },
   })
 
-  const infoButton = adminWrapper.get('[data-testid="protocol-conversion-info-button"]')
+  const [infoButton, otherButton] = adminWrapper.findAll(
+    '[data-testid="protocol-conversion-info-button"]',
+  )
   expect(infoButton.attributes('title')).toBe('Protocol conversion')
   expect(infoButton.attributes('aria-label')).toBe('Protocol conversion')
   expect(infoButton.element.parentElement?.classList.contains('whitespace-normal')).toBe(true)
@@ -1488,8 +1498,15 @@ it('renders protocol conversion info button, wrapping endpoint cell, and floatin
   await infoButton.trigger('mouseleave')
   expect(adminWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(true)
 
-  // Clicking the pinned info button a second time dismisses the tooltip.
-  await infoButton.trigger('click')
+  await otherButton.trigger('mouseenter')
+  await nextTick()
+  expect(tooltip.text()).not.toContain('other-dialect')
+  await otherButton.trigger('click')
+  await nextTick()
+  expect(tooltip.text()).toContain('other-dialect')
+
+  // A second click on the newly pinned row closes its panel.
+  await otherButton.trigger('click')
   await nextTick()
   await nextMotionFrame()
   expect(adminWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(false)

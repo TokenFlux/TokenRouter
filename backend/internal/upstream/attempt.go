@@ -187,6 +187,17 @@ func ObserveExchangeConversion(ctx context.Context, ex *convert.Exchange) *telem
 	return snap
 }
 
+// StageSignatureRetry records the wire losses of the replacement body before
+// its HTTP dispatch. The rejected exchange keeps its original snapshot, and
+// subsequent response finalization includes the same retry counts exactly once.
+func StageSignatureRetry(ctx context.Context, ex *convert.Exchange, tokens, reasoning int) {
+	if ex == nil {
+		return
+	}
+	ex.SetSignatureRetryLosses(tokens, reasoning)
+	telemetry.ReplaceProtocolConversion(ctx, ExchangeConversion(ex))
+}
+
 // FinalizeExchangeConversion replaces ctx's staged attempt conversion snapshot
 // with ex's combined request-and-response diagnostics after stream, buffer, or
 // unary response conversion finishes and returns that detached snapshot.
@@ -212,13 +223,20 @@ func ObserveToolAdaptedConversion(
 	if !convert.HasResponsesToolAdaptation(tools, losses) {
 		return nil
 	}
+	return ObserveToolConversionCounts(ctx, clientProto, upstreamProto, dialect, CountLosses(losses))
+}
+
+// ObserveToolConversionCounts stages a tool adaptation confirmed by a request
+// transformer. Callers supply only edits applied to the outbound bytes so
+// native replay and namespace lowering can share the attempt's diagnostic scope.
+func ObserveToolConversionCounts(ctx context.Context, clientProto, upstreamProto protocol.ProtocolID, dialect convert.Dialect, counts map[string]int) *telemetry.ProtocolConversion {
 	snap := telemetry.NewProtocolConversion(
 		telemetry.ConversionModeToolAdapted,
 		string(clientProto),
 		string(upstreamProto),
 		dialect.Name,
 		dialect.ReplayScheme,
-		CountLosses(losses),
+		counts,
 	)
 	if snap != nil {
 		telemetry.ObserveProtocolConversion(ctx, snap)

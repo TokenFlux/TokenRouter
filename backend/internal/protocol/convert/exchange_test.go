@@ -2023,6 +2023,17 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 	require.NoError(t, closeErr)
 	require.GreaterOrEqual(t, chatToGem.LossCounts()[string(ir.LossReplayTokenDropped)], 1)
 
+	// Re-observing the same wire retry must preserve the response-side loss
+	// exactly once. An independently re-encoded request replaces all wire counts.
+	beforeRetry := chatToGem.LossCounts()[string(ir.LossReplayTokenDropped)]
+	chatToGem.SetSignatureRetryLosses(2, 1)
+	chatToGem.SetSignatureRetryLosses(2, 1)
+	require.Equal(t, beforeRetry+2, chatToGem.LossCounts()[string(ir.LossReplayTokenDropped)])
+	require.Equal(t, 1, chatToGem.LossCounts()[string(ir.LossReasoningTextDropped)])
+	chatToGem.ReplaceRequestLosses(nil)
+	require.Equal(t, beforeRetry, chatToGem.LossCounts()[string(ir.LossReplayTokenDropped)])
+	require.Zero(t, chatToGem.LossCounts()[string(ir.LossReasoningTextDropped)])
+
 	// Abnormal Buffer.Close(cause) returns cause while still committing response-side losses.
 	chatToGemBuf, err := NewExchange([]byte(`{"model":"gpt-5","stream":false,"messages":[{"role":"user","content":"hi"}]}`), Options{
 		Route: Route{
