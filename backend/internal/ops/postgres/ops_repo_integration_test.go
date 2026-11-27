@@ -156,8 +156,53 @@ func TestGetErrorLogByID_APIKeyPrefixAndUpstreamStatus(t *testing.T) {
 
 	credentialFailure, err := repo.GetErrorLogByID(ctx, credentialFailureID)
 	require.NoError(t, err)
+	require.Equal(t, 503, credentialFailure.StatusCode)
 	require.NotNil(t, credentialFailure.UpstreamStatusCode)
 	require.Zero(t, *credentialFailure.UpstreamStatusCode)
+
+	upstreamForbidden := 403
+	failedUpstreamID, err := repo.InsertErrorLog(ctx, &ops.OpsInsertErrorLogInput{
+		ErrorPhase:         "upstream",
+		ErrorType:          "upstream_error",
+		ErrorOwner:         "provider",
+		Severity:           "error",
+		StatusCode:         502,
+		UpstreamStatusCode: &upstreamForbidden,
+		CreatedAt:          time.Now(),
+	})
+	require.NoError(t, err)
+
+	failedUpstream, err := repo.GetErrorLogByID(ctx, failedUpstreamID)
+	require.NoError(t, err)
+	require.Equal(t, 502, failedUpstream.StatusCode)
+	require.NotNil(t, failedUpstream.UpstreamStatusCode)
+	require.Equal(t, 403, *failedUpstream.UpstreamStatusCode)
+
+	upstreamRateLimit := 429
+	recoveredID, err := repo.InsertErrorLog(ctx, &ops.OpsInsertErrorLogInput{
+		ErrorPhase:         "upstream",
+		ErrorType:          "upstream_error",
+		ErrorOwner:         "provider",
+		Severity:           "warning",
+		StatusCode:         200,
+		UpstreamStatusCode: &upstreamRateLimit,
+		CreatedAt:          time.Now(),
+	})
+	require.NoError(t, err)
+
+	recoveredList, err := repo.ListErrorLogs(ctx, &ops.OpsErrorLogFilter{
+		Phase:                    "upstream",
+		IncludeRecoveredUpstream: true,
+		StatusCodes:              []int{200},
+		UpstreamStatusCodes:      []int{429},
+		View:                     "all",
+	})
+	require.NoError(t, err)
+	require.Len(t, recoveredList.Errors, 1)
+	require.Equal(t, recoveredID, recoveredList.Errors[0].ID)
+	require.Equal(t, 200, recoveredList.Errors[0].StatusCode)
+	require.NotNil(t, recoveredList.Errors[0].UpstreamStatusCode)
+	require.Equal(t, 429, *recoveredList.Errors[0].UpstreamStatusCode)
 }
 
 // TestOpsRepositoryBatchInsertErrorLogs inserts two prepared observations with

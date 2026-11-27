@@ -89,12 +89,14 @@ export function numericRequestTypeKind(
 }
 
 /**
- * mapErrorSortKey converts the status column key into status_code. Every other key is
- * returned unchanged, allowing the table's remaining column names to pass directly to
- * its sort request.
+ * mapErrorSortKey converts table status column keys into their backend sort fields.
+ * Every other key is returned unchanged, allowing the table's remaining column names
+ * to pass directly to its sort request.
  */
 export function mapErrorSortKey(key: string): string {
-  return key === 'status' ? 'status_code' : key
+  if (key === 'status') return 'status_code'
+  if (key === 'upstream_status') return 'upstream_status_code'
+  return key
 }
 
 /**

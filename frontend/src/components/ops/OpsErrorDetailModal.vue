@@ -45,8 +45,8 @@
             }}</span>
             <span
               class="rounded-compact px-2 py-1 font-mono font-semibold"
-              :class="statusBadgeClass(detail.status_code)"
-              >{{ detail.status_code }}</span
+              :class="statusBadgeClass(detail.status_code || null)"
+              >{{ detail.status_code > 0 ? detail.status_code : '—' }}</span
             >
           </div>
           <div class="flex items-center gap-2">
@@ -502,9 +502,9 @@ function formatRequestType(value: number | null | undefined): string {
   }
 }
 
-/** statusBadgeClass applies status color while leaving missing codes neutral.
- * Callers retain the numeric status next to the color. A missing upstream status
- * uses neutral styling and is displayed separately as a placeholder.
+/** statusBadgeClass applies status color while leaving missing or zero codes neutral.
+ * Callers retain the numeric status or placeholder next to the badge. Unrecorded
+ * client statuses and missing upstream statuses both receive neutral styling.
  */
 function statusBadgeClass(code: number | null | undefined): string {
   if (code && code >= 500) return 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300'

@@ -666,7 +666,7 @@ export default {
       time: '时间',
       model: '模型',
       endpoint: '端点',
-      status: '状态码',
+      status: '客户端状态码',
       category: '分类',
       platform: '平台',
       message: '错误信息',
@@ -675,7 +675,8 @@ export default {
       allKeys: '全部 Key',
       modelPlaceholder: '搜索模型',
       allCategories: '全部分类',
-      allStatuses: '全部状态码',
+      allStatuses: '全部客户端状态码',
+      allUpstreamStatuses: '全部上游状态码',
       empty: '暂无错误请求',
       failedToLoad: '加载错误请求失败',
       categories: {

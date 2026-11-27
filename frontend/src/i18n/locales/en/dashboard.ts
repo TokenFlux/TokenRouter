@@ -695,7 +695,7 @@ export default {
       time: 'Time',
       model: 'Model',
       endpoint: 'Endpoint',
-      status: 'Status',
+      status: 'Client Status',
       category: 'Category',
       platform: 'Platform',
       message: 'Message',
@@ -704,7 +704,8 @@ export default {
       allKeys: 'All keys',
       modelPlaceholder: 'Search model',
       allCategories: 'All categories',
-      allStatuses: 'All status codes',
+      allStatuses: 'All client status codes',
+      allUpstreamStatuses: 'All upstream status codes',
       empty: 'No error requests',
       failedToLoad: 'Failed to load error requests',
       categories: {

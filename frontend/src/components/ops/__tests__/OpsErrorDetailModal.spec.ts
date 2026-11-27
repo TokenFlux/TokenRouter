@@ -291,4 +291,21 @@ describe('OpsErrorDetailModal', () => {
     expect(attempt.text()).not.toContain('200')
     wrapper.unmount()
   })
+
+  // Summary badges pair the gateway client status with any recorded upstream
+  // status, including explicit zero on pre-dispatch credential failures. Both
+  // values must remain distinct in the rendered summary header.
+  it('displays client status_code separately from upstream_status_code in the summary', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValueOnce(
+      errorRecord(1, { status_code: 503, upstream_status_code: 0 }),
+    )
+    const wrapper = mountDialog()
+    await flushPromises()
+    const summaryText = wrapper.find('[data-testid="error-summary"]').text()
+    expect(summaryText).toContain('admin.ops.errorDetail.status')
+    expect(summaryText).toContain('503')
+    expect(summaryText).toContain('admin.ops.errorDetail.upstreamStatus')
+    expect(summaryText).toContain('0')
+    wrapper.unmount()
+  })
 })

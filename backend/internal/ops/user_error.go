@@ -21,14 +21,13 @@ type UserErrorRequest struct {
 	// the recorded requested model when available.
 	Model           string `json:"model"`            // user-visible requested model label
 	InboundEndpoint string `json:"inbound_endpoint"` // observed incoming endpoint path
-	// StatusCode copies the internal query display status. PostgreSQL prefers a
-	// nonnull upstream status, then client status, then zero, so this value can
-	// differ from the final client response code.
-	StatusCode int    `json:"status_code"`
-	Category   string `json:"category"` // frontend error category code
-	Platform   string `json:"platform"` // recorded execution platform snapshot
-	Message    string `json:"message"`  // gateway error description text
-	KeyName    string `json:"key_name"` // owner-visible API-key name
+	// StatusCode copies the recorded client HTTP status returned by the gateway,
+	// or zero when no positive client status was stored.
+	StatusCode int    `json:"status_code"` // recorded client HTTP status
+	Category   string `json:"category"`    // frontend error category code
+	Platform   string `json:"platform"`    // recorded execution platform snapshot
+	Message    string `json:"message"`     // gateway error description text
+	KeyName    string `json:"key_name"`    // owner-visible API-key name
 	// KeyDeleted copies the joined API-key soft-deletion flag. PostgreSQL sets it
 	// when api_keys.deleted_at is present; false also covers a missing joined key
 	// row.

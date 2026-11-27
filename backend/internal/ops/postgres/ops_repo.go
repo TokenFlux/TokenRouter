@@ -18,8 +18,9 @@ import (
 
 // ops_repo.go stores and queries Ops errors and system logs, including
 // resolution and cleanup audit records.
-// Ops error lists can display an upstream status even when the final client
-// request recovered successfully. The final status still controls ordinary
+// Ops error lists and details return the recorded client status separately from
+// the nullable upstream status, including recovered provider rows whose final
+// client response succeeded. The final status still controls ordinary
 // request-error admission, with the cyber_policy exception retaining streamed
 // rejections and provider-health filters opting into recovered attempts. Model
 // filtering and ordering also differ: filtering uses the saved requested model
@@ -239,8 +240,8 @@ func opsInsertErrorLogArgs(input *ops.OpsInsertErrorLogInput) []any {
 
 // opsErrorLogsOrderBy returns a validated sort expression with ID ordering in
 // the same direction to break ties. Unknown columns select creation time, only
-// asc selects ascending order, and model sorting falls back from blank
-// requested model to execution model.
+// asc selects ascending order, model sorting falls back from blank requested
+// model to execution model, and upstream_status_code places NULL values last.
 func opsErrorLogsOrderBy(filter *ops.OpsErrorLogFilter) string {
 	sortBy := ""
 	sortOrder := ""
@@ -249,23 +250,21 @@ func opsErrorLogsOrderBy(filter *ops.OpsErrorLogFilter) string {
 		sortOrder = strings.ToLower(strings.TrimSpace(filter.SortOrder))
 	}
 
-	var column string
-	switch sortBy {
-	case "model":
-		column = "COALESCE(NULLIF(TRIM(e.requested_model), ''), e.model)"
-	case "status_code":
-		// Match the displayed status when sorting recovered attempts: a present
-		// upstream code wins over the final client code, including a stored zero.
-		column = "COALESCE(e.upstream_status_code, e.status_code, 0)"
-	default:
-		column = "e.created_at"
-	}
-
 	dir := "DESC"
 	if sortOrder == "asc" {
 		dir = "ASC"
 	}
-	return fmt.Sprintf("%s %s, e.id %s", column, dir, dir)
+
+	switch sortBy {
+	case "model":
+		return fmt.Sprintf("COALESCE(NULLIF(TRIM(e.requested_model), ''), e.model) %s, e.id %s", dir, dir)
+	case "status_code":
+		return fmt.Sprintf("COALESCE(e.status_code, 0) %s, e.id %s", dir, dir)
+	case "upstream_status_code":
+		return fmt.Sprintf("e.upstream_status_code %s NULLS LAST, e.id %s", dir, dir)
+	default:
+		return fmt.Sprintf("e.created_at %s, e.id %s", dir, dir)
+	}
 }
 
 // ListErrorLogs returns error observations and current joined display names
@@ -275,11 +274,12 @@ func opsErrorLogsOrderBy(filter *ops.OpsErrorLogFilter) string {
 // breaker.
 //
 // Count and page are separate statements and can observe different writes.
-// Displayed status prefers a nonnull upstream status over final client status,
-// even when zero; stored account_auth phases are returned as provider_auth.
-// Optional IDs and timestamps receive independent scalar pointers, while
-// integer status and request type conversions are unchecked. Query, scan, and
-// iteration failures reject the list.
+// Client status defaults to zero when NULL, while upstream status remains
+// independently nullable and preserves explicit zero; stored account_auth
+// phases are returned as provider_auth. Optional IDs and timestamps receive
+// independent scalar pointers, while integer status and request type
+// conversions are unchecked. Query, scan, and iteration failures reject the
+// list.
 func (r *Store) ListErrorLogs(ctx context.Context, filter *ops.OpsErrorLogFilter) (*ops.OpsErrorLogList, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("nil ops repository")
@@ -321,7 +321,8 @@ SELECT
   COALESCE(e.error_owner, ''),
   COALESCE(e.error_source, ''),
   e.severity,
-  COALESCE(e.upstream_status_code, e.status_code, 0),
+  COALESCE(e.status_code, 0),
+  e.upstream_status_code,
   COALESCE(e.platform, ''),
   COALESCE(e.model, ''),
   COALESCE(e.resolved, false),
@@ -371,6 +372,7 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 	for rows.Next() {
 		var item ops.OpsErrorLog
 		var statusCode sql.NullInt64
+		var upstreamStatusCode sql.NullInt64
 		var clientIP sql.NullString
 		var userID sql.NullInt64
 		var apiKeyID sql.NullInt64
@@ -394,6 +396,7 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 			&item.Source,
 			&item.Severity,
 			&statusCode,
+			&upstreamStatusCode,
 			&item.Platform,
 			&item.Model,
 			&item.Resolved,
@@ -437,6 +440,10 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 		}
 		item.ResolvedByUserName = resolvedByName
 		item.StatusCode = int(statusCode.Int64)
+		if upstreamStatusCode.Valid {
+			v := int(upstreamStatusCode.Int64)
+			item.UpstreamStatusCode = &v
+		}
 		if clientIP.Valid {
 			s := clientIP.String
 			item.ClientIP = &s
@@ -488,9 +495,8 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 
 // GetErrorLogByID loads one positive error identity with stored diagnostic data
 // and current joined names. Missing rows return the database's no-rows error
-// for OpsService to classify. The upstream status remains independently
-// nullable, while the displayed status prefers it over final client status,
-// including an explicit zero.
+// for OpsService to classify. Client status defaults to zero when NULL, while
+// upstream status remains independently nullable and preserves an explicit zero.
 //
 // Saved account_auth becomes provider_auth, and upstream JSON null becomes an
 // empty string for downstream parsing. Optional IDs, timestamps, timings, and
@@ -514,7 +520,7 @@ SELECT
   COALESCE(e.error_owner, ''),
   COALESCE(e.error_source, ''),
   e.severity,
-  COALESCE(e.upstream_status_code, e.status_code, 0),
+  COALESCE(e.status_code, 0),
   COALESCE(e.platform, ''),
   COALESCE(e.model, ''),
   COALESCE(e.resolved, false),
@@ -1060,12 +1066,14 @@ func escapeLikePattern(s string) string {
 //
 // Positive identity values add conjunctive restrictions. Explicit phase
 // matching accepts stored account_auth for provider_auth, while phase/type
-// arrays remain caller-supplied except that legacy addition. Display-status
-// filtering prefers upstream status; explicit status lists take precedence over
-// the Other category. Model filtering prefers any nonnull requested model,
-// including blank, unlike model ordering's blank fallback. Fuzzy model text is
-// escaped, but free text and user-email searches retain LIKE wildcards. Request
-// correlation uses lookup candidates with exact-local precedence.
+// arrays remain caller-supplied except that legacy addition. Client and
+// upstream status filters apply independently, with explicit lists taking
+// precedence over their respective Other categories and upstream predicates
+// requiring a nonnull upstream_status_code. Model filtering prefers any nonnull
+// requested model, including blank, unlike model ordering's blank fallback.
+// Fuzzy model text is escaped, but free text and user-email searches retain
+// LIKE wildcards. Request correlation uses lookup candidates with exact-local
+// precedence.
 func buildOpsErrorLogsWhere(filter *ops.OpsErrorLogFilter) (string, []any) {
 	clauses := make([]string, 0, 12)
 	args := make([]any, 0, 12)
@@ -1160,16 +1168,24 @@ func buildOpsErrorLogsWhere(filter *ops.OpsErrorLogFilter) (string, []any) {
 		// behavior so malformed selectors do not expose every excluded observation.
 		clauses = append(clauses, slaCountableSQL)
 	}
+	commonStatuses := []int{400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
 	if len(filter.StatusCodes) > 0 {
 		args = append(args, pq.Array(filter.StatusCodes))
-		clauses = append(clauses, "COALESCE(e.upstream_status_code, e.status_code, 0) = ANY($"+itoa(len(args))+")")
+		clauses = append(clauses, "COALESCE(e.status_code, 0) = ANY($"+itoa(len(args))+")")
 	} else if filter.StatusCodesOther {
-		// Other excludes the dashboard's common displayed-status list. A nonempty
-		// explicit status list takes precedence and never reaches this inverse
-		// category.
-		known := []int{400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
-		args = append(args, pq.Array(known))
-		clauses = append(clauses, "NOT (COALESCE(e.upstream_status_code, e.status_code, 0) = ANY($"+itoa(len(args))+"))")
+		// Other excludes the dashboard's common status list when no explicit client
+		// status list is supplied.
+		args = append(args, pq.Array(commonStatuses))
+		clauses = append(clauses, "NOT (COALESCE(e.status_code, 0) = ANY($"+itoa(len(args))+"))")
+	}
+	if len(filter.UpstreamStatusCodes) > 0 {
+		args = append(args, pq.Array(filter.UpstreamStatusCodes))
+		clauses = append(clauses, "e.upstream_status_code = ANY($"+itoa(len(args))+")")
+	} else if filter.UpstreamStatusCodesOther {
+		// Require a recorded upstream status so local client or routing rejections
+		// with NULL upstream_status_code do not match the upstream Other bucket.
+		args = append(args, pq.Array(commonStatuses))
+		clauses = append(clauses, "(e.upstream_status_code IS NOT NULL AND NOT (e.upstream_status_code = ANY($"+itoa(len(args))+")))")
 	}
 	// Correlate internal and external IDs through request_lookup_ids with
 	// exact-local precedence. A supplied ClientRequestID adds its own conjunctive
