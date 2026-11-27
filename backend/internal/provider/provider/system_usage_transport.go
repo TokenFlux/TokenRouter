@@ -115,7 +115,7 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	started := time.Now()
 	multiplier := value.BillingRateMultiplier()
 	rawPath := req.URL.Path
-	endpoint := normalizeSystemUsageEndpoint(rawPath)
+	endpoint := normalizeSystemUsageEndpoint(rawPath, value.Platform)
 	row := &usage.UsageLog{
 		RequestID: uuid.NewString(), RequestSource: scope.Source, ProviderID: id, Platform: value.Platform, Model: model, RequestedModel: strings.TrimSpace(scope.RequestedModel), UpstreamModel: &model, Stream: stream, CreatedAt: started, ProviderRateMultiplier: &multiplier, UpstreamEndpoint: &endpoint,
 		SystemUsage: &usage.SystemUsage{MappedModel: strings.TrimSpace(scope.MappedModel), PricingModel: imageModel, ParentRequestID: scope.ParentRequestID, OperatorUserID: scope.OperatorUserID, Outcome: "failed", UsageState: "missing", CostState: "unknown"},
@@ -182,12 +182,10 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 		body.observer.sse = false
 	}
 	body.observer.platform = value.Platform
-	// Cache fields also occur in OpenAI-compatible replies. Request endpoints
-	// identify Messages semantics even when a JSON error omits its message type.
-	body.observer.messages = strings.Contains(rawPath, "/messages") ||
-		strings.Contains(rawPath, "rawPredict") ||
-		strings.Contains(rawPath, "RawPredict") ||
-		strings.Contains(rawPath, "/invoke") ||
+	// Cache fields also occur in OpenAI-compatible replies. Action-suffix and
+	// terminal-segment matching identify Messages endpoints without misreading
+	// cloud resource names such as GCP projects named "messages-prod".
+	body.observer.messages = isSystemMessagesPath(rawPath) ||
 		req.Header.Get("anthropic-version") != ""
 	body.observer.image = strings.Contains(rawPath, "/images/") || imageModel != ""
 	response.Body = body
@@ -248,39 +246,54 @@ func (b *systemUsageBody) Close() error {
 	return b.closeErr
 }
 
+// isSystemMessagesPath reports whether rawPath targets an Anthropic Messages,
+// Vertex Anthropic rawPredict, or Bedrock invoke operation using terminal
+// segment and action-suffix matching so resource names like "messages-prod"
+// in Vertex Gemini URLs cannot trigger Messages classification.
+func isSystemMessagesPath(rawPath string) bool {
+	lower := strings.ToLower(strings.TrimRight(strings.TrimSpace(rawPath), "/"))
+	return strings.HasSuffix(lower, "/messages") ||
+		strings.HasSuffix(lower, ":rawpredict") ||
+		strings.HasSuffix(lower, ":streamrawpredict") ||
+		strings.HasSuffix(lower, "/invoke") ||
+		strings.HasSuffix(lower, "/invoke-with-response-stream")
+}
+
 // normalizeSystemUsageEndpoint collapses raw outbound model request URLs into
-// canonical gateway endpoint labels so system probes and tests match ordinary
-// gateway upstream_endpoint rows and statistics without embedding model names
-// or cloud resource paths. Antigravity v1internal streaming paths stay distinct
-// from standard Gemini model-action URLs, and unrecognized paths return trimmed
-// unchanged so diagnostics remain visible.
-func normalizeSystemUsageEndpoint(rawPath string) string {
+// canonical gateway endpoint labels using both provider platform and terminal
+// operation suffixes so system probes and tests match ordinary gateway
+// upstream_endpoint statistics. Antigravity v1internal streaming paths stay
+// distinct from Gemini Code Assist v1internal probes (which normalize to
+// /v1beta/models like gateway Gemini traffic), cloud project names cannot shadow
+// action suffixes, and unrecognized paths return trimmed unchanged.
+func normalizeSystemUsageEndpoint(rawPath, platform string) string {
 	path := strings.TrimSpace(rawPath)
+	lower := strings.ToLower(strings.TrimRight(path, "/"))
+	normPlatform := strings.ToLower(strings.TrimSpace(platform))
 	switch {
-	case strings.Contains(path, "/v1internal:streamGenerateContent"):
+	case normPlatform == "antigravity" &&
+		(strings.HasSuffix(lower, "/v1internal:streamgeneratecontent") ||
+			strings.HasSuffix(lower, "/v1internal:generatecontent")):
 		return "/v1internal:streamGenerateContent"
-	case strings.Contains(path, "/messages") ||
-		strings.Contains(path, "rawPredict") ||
-		strings.Contains(path, "RawPredict") ||
-		strings.Contains(path, "/invoke"):
+	case isSystemMessagesPath(path):
 		return "/v1/messages"
-	case strings.Contains(path, "generateContent") ||
-		strings.Contains(path, "streamGenerateContent") ||
-		strings.Contains(path, "/v1beta/models"):
+	case strings.HasSuffix(lower, ":generatecontent") ||
+		strings.HasSuffix(lower, ":streamgeneratecontent") ||
+		strings.Contains(lower, "/v1beta/models"):
 		return "/v1beta/models"
-	case strings.Contains(path, "chat/completions"):
+	case strings.HasSuffix(lower, "/chat/completions"):
 		return "/v1/chat/completions"
-	case strings.Contains(path, "responses/compact"):
+	case strings.HasSuffix(lower, "/responses/compact"):
 		return "/v1/responses/compact"
-	case strings.Contains(path, "responses"):
+	case strings.HasSuffix(lower, "/responses"):
 		return "/v1/responses"
-	case strings.Contains(path, "/images/generations"):
+	case strings.HasSuffix(lower, "/images/generations"):
 		return "/v1/images/generations"
-	case strings.Contains(path, "/images/edits"):
+	case strings.HasSuffix(lower, "/images/edits"):
 		return "/v1/images/edits"
-	case strings.Contains(path, "systemone") ||
-		strings.Contains(path, "system-one") ||
-		strings.Contains(path, "system_one"):
+	case strings.HasSuffix(lower, "/systemone") ||
+		strings.HasSuffix(lower, "/system-one") ||
+		strings.HasSuffix(lower, "/system_one"):
 		return "/v1/systemone"
 	default:
 		return path
