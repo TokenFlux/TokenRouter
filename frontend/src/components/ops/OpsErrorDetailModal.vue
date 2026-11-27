@@ -49,6 +49,24 @@
               >{{ detail.status_code > 0 ? detail.status_code : '—' }}</span
             >
           </div>
+          <div
+            v-if="
+              detail.logical_status_code &&
+              detail.logical_status_code >= 400 &&
+              detail.status_code > 0 &&
+              detail.logical_status_code !== detail.status_code
+            "
+            class="flex items-center gap-2"
+          >
+            <span class="text-gray-500 dark:text-dark-400">{{
+              t('admin.ops.errorDetail.logicalStatus')
+            }}</span>
+            <span
+              class="rounded-compact px-2 py-1 font-mono font-semibold"
+              :class="statusBadgeClass(detail.logical_status_code)"
+              >{{ detail.logical_status_code }}</span
+            >
+          </div>
           <div class="flex items-center gap-2">
             <span class="text-gray-500 dark:text-dark-400">{{
               t('admin.ops.errorDetail.upstreamStatus')
@@ -60,6 +78,13 @@
             >
           </div>
         </div>
+        <p
+          v-if="detail.stream && detail.status_code >= 400 && detail.client_status_code == null"
+          class="mt-2 text-xs text-gray-500 dark:text-dark-400"
+          data-testid="historical-client-status-note"
+        >
+          {{ t('admin.ops.errorDetail.historicalClientStatusFallback') }}
+        </p>
         <dl
           class="mt-4 grid min-w-0 grid-cols-1 gap-4 rounded-surface bg-gray-50 p-4 dark:bg-dark-950 sm:grid-cols-2"
         >

@@ -779,9 +779,10 @@ func (h *OpsHandler) UpdateErrorResolution(c *gin.Context) {
 
 // applyOpsErrorStatusParams parses client and upstream status-code lists and
 // Other-bucket flags onto filter, writing a HTTP 400 response and returning
-// false when either comma-separated list contains negative or non-integer text.
-// Supply usable Gin context and filter pointers; blank comma segments are
-// skipped and recognized truthy flags set their corresponding Other booleans.
+// false when either comma-separated list contains negative, out-of-range
+// 32-bit, or non-integer text. Supply usable Gin context and filter pointers;
+// blank comma segments are skipped and recognized truthy flags set their
+// corresponding Other booleans.
 func applyOpsErrorStatusParams(c *gin.Context, filter *ops.OpsErrorLogFilter) bool {
 	codes, ok := parseOpsStatusCodesParam(c.Query("status_codes"))
 	if !ok {
@@ -802,9 +803,10 @@ func applyOpsErrorStatusParams(c *gin.Context, filter *ops.OpsErrorLogFilter) bo
 }
 
 // parseOpsStatusCodesParam parses a comma-separated status query string into
-// nonnegative integers, preserving duplicates and explicit zero while skipping
-// blank segments. It returns false when any nonblank segment fails integer
-// conversion or is negative.
+// nonnegative 32-bit integers, preserving duplicates and explicit zero while
+// skipping blank segments. It returns false when any nonblank segment fails
+// 32-bit signed integer conversion or is negative, preventing PostgreSQL INT4
+// array binding overflow on 64-bit runtimes.
 func parseOpsStatusCodesParam(raw string) ([]int, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -817,11 +819,11 @@ func parseOpsStatusCodesParam(raw string) ([]int, bool) {
 		if p == "" {
 			continue
 		}
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
+		n64, err := strconv.ParseInt(p, 10, 32)
+		if err != nil || n64 < 0 {
 			return nil, false
 		}
-		out = append(out, n)
+		out = append(out, int(n64))
 	}
 	return out, true
 }

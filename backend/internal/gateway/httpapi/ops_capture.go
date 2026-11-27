@@ -746,15 +746,16 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 			return
 		}
 
-		status := c.Writer.Status()
+		wireStatus := c.Writer.Status()
+		status := wireStatus
 		if status < 400 {
 			if parsed.StreamFailure {
 				status = opscore.InferStreamFailureStatus(parsed)
 			} else {
 				if len(GetOpsStreamErrors(c)) > 0 {
-					logOpsStreamError(c, ops, status, queue, access)
+					logOpsStreamError(c, ops, wireStatus, queue, access)
 				} else {
-					logOpsRecoveredUpstream(c, ops, status, queue, access)
+					logOpsRecoveredUpstream(c, ops, wireStatus, queue, access)
 				}
 				return
 			}
@@ -779,6 +780,10 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 		entry.ErrorType = normalizedType
 		entry.Severity = opscore.ClassifySeverity(normalizedType, status)
 		entry.StatusCode = status
+		if wireStatus >= http.StatusOK {
+			clientStatus := wireStatus
+			entry.ClientStatusCode = &clientStatus
+		}
 		entry.IsBusinessLimited = isBusinessLimited
 		entry.ErrorMessage = parsed.Message
 		entry.ErrorBody = opscore.SanitizeOpsSSEDataForPersistence(body)
@@ -903,6 +908,10 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *opscore.OpsService, finalStatu
 
 	entry := buildBaseOpsErrorLogInput(c, access, false)
 	entry.StatusCode = finalStatus
+	if finalStatus >= http.StatusOK {
+		clientStatus := finalStatus
+		entry.ClientStatusCode = &clientStatus
+	}
 	entry.UpstreamStatusCode = probe.UpstreamStatusCode
 	entry.UpstreamErrorMessage = probe.UpstreamErrorMessage
 	entry.UpstreamErrorDetail = probe.UpstreamErrorDetail
@@ -1013,6 +1022,10 @@ func logOpsStreamErrorValue(c *gin.Context, ops *opscore.OpsService, wireStatus 
 	entry.ErrorType = normalizedType
 	entry.Severity = opscore.ClassifySeverity(normalizedType, classifyStatus)
 	entry.StatusCode = recordedStatus
+	if streamErr.Turn == 0 && wireStatus >= http.StatusOK {
+		clientStatus := wireStatus
+		entry.ClientStatusCode = &clientStatus
+	}
 	entry.IsBusinessLimited = isBusinessLimited
 	entry.ErrorMessage = streamErr.Message
 	entry.ErrorBody = errorBody

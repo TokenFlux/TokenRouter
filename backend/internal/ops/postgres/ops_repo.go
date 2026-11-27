@@ -18,14 +18,15 @@ import (
 
 // ops_repo.go stores and queries Ops errors and system logs, including
 // resolution and cleanup audit records.
-// Ops error lists and details return the recorded client status separately from
-// the nullable upstream status, including recovered provider rows whose final
-// client response succeeded. The final status still controls ordinary
-// request-error admission, with the cyber_policy exception retaining streamed
-// rejections and provider-health filters opting into recovered attempts. Model
-// filtering and ordering also differ: filtering uses the saved requested model
-// whenever it is nonnull, while ordering treats a blank requested model as
-// absent.
+// Ops error lists and details return effective client HTTP status (preferring
+// client_status_code over logical status_code) separately from nullable
+// upstream status (falling back to status_code on legacy upstream_http
+// cyber_policy rows), including recovered provider rows whose final client
+// response succeeded. Logical status_code still controls ordinary request-error
+// admission, with the cyber_policy exception retaining streamed rejections and
+// provider-health filters opting into recovered attempts. Model filtering and
+// ordering also differ: filtering uses the saved requested model whenever it is
+// nonnull, while ordering treats a blank requested model as absent.
 //
 // Writes encode optional values according to their consumers. General numeric
 // encoders map zero to NULL, but the upstream status encoder preserves explicit
@@ -75,14 +76,20 @@ INSERT INTO ops_error_logs (
   upstream_latency_ms,
   response_latency_ms,
   created_at,
-  api_key_prefix
+  api_key_prefix,
+  client_status_code
 ) VALUES (
-  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37
+  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38
 )`
 
-// likePatternReplacer makes fuzzy model names literal inside PostgreSQL LIKE
-// patterns while surrounding percent signs provide substring matching.
-var likePatternReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+// likePatternReplacer escapes literal model wildcards inside LIKE patterns, and
+// the status slices define each filter menu's listed codes excluded by Other.
+var (
+	likePatternReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+	opsCommonClientStatusCodes   = []int{200, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
+	opsCommonUpstreamStatusCodes = []int{0, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
+)
 
 // Store executes Ops queries and transactional writes through the caller's SQL
 // pool.
@@ -188,8 +195,9 @@ func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInser
 
 // opsInsertErrorLogArgs encodes a nonnil prepared observation in the shared
 // insert's exact column order. Blank platforms become unknown; general
-// zero-valued optional integers become NULL, while an explicit upstream status
-// zero survives for provider credential failures.
+// zero-valued optional integers and nonpositive client wire statuses become
+// NULL, while an explicit upstream status zero survives for provider credential
+// failures.
 func opsInsertErrorLogArgs(input *ops.OpsInsertErrorLogInput) []any {
 	// Store unknown when the observation lacks a platform. Queries retain this
 	// saved dimension even if current providers or group membership change later.
@@ -235,7 +243,30 @@ func opsInsertErrorLogArgs(input *ops.OpsInsertErrorLogInput) []any {
 		opsNullInt64(input.ResponseLatencyMs),
 		input.CreatedAt,
 		opsNullString(input.APIKeyPrefix),
+		opsPositiveNullIntPointer(input.ClientStatusCode),
 	}
+}
+
+// opsEffectiveClientStatusSQL returns the SQL expression for displayed,
+// filtered, and sorted client HTTP status on alias. Saved client_status_code
+// takes precedence over logical status_code so in-band stream errors keep HTTP
+// 200 while historical rows without client_status_code fall back to status_code.
+func opsEffectiveClientStatusSQL(alias string) string {
+	return fmt.Sprintf("COALESCE(%s.client_status_code, %s.status_code, 0)", alias, alias)
+}
+
+// opsEffectiveUpstreamStatusSQL returns the SQL expression for displayed,
+// filtered, and sorted upstream HTTP status on alias. Stored
+// upstream_status_code wins, including zero for provider_auth; historical
+// cyber_policy rows from upstream_http fall back to positive status_code saved
+// before BuildPolicyOpsEntry populated upstream_status_code.
+func opsEffectiveUpstreamStatusSQL(alias string) string {
+	return fmt.Sprintf(
+		"CASE WHEN %s.upstream_status_code IS NOT NULL THEN %s.upstream_status_code "+
+			"WHEN %s.error_type = 'cyber_policy' AND LOWER(COALESCE(%s.error_source, '')) = 'upstream_http' "+
+			"AND COALESCE(%s.status_code, 0) > 0 THEN %s.status_code ELSE NULL END",
+		alias, alias, alias, alias, alias, alias,
+	)
 }
 
 // opsErrorLogsOrderBy returns a validated sort expression with ID ordering in
@@ -259,9 +290,9 @@ func opsErrorLogsOrderBy(filter *ops.OpsErrorLogFilter) string {
 	case "model":
 		return fmt.Sprintf("COALESCE(NULLIF(TRIM(e.requested_model), ''), e.model) %s, e.id %s", dir, dir)
 	case "status_code":
-		return fmt.Sprintf("COALESCE(e.status_code, 0) %s, e.id %s", dir, dir)
+		return fmt.Sprintf("%s %s, e.id %s", opsEffectiveClientStatusSQL("e"), dir, dir)
 	case "upstream_status_code":
-		return fmt.Sprintf("e.upstream_status_code %s NULLS LAST, e.id %s", dir, dir)
+		return fmt.Sprintf("%s %s NULLS LAST, e.id %s", opsEffectiveUpstreamStatusSQL("e"), dir, dir)
 	default:
 		return fmt.Sprintf("e.created_at %s, e.id %s", dir, dir)
 	}
@@ -274,12 +305,13 @@ func opsErrorLogsOrderBy(filter *ops.OpsErrorLogFilter) string {
 // breaker.
 //
 // Count and page are separate statements and can observe different writes.
-// Client status defaults to zero when NULL, while upstream status remains
-// independently nullable and preserves explicit zero; stored account_auth
-// phases are returned as provider_auth. Optional IDs and timestamps receive
-// independent scalar pointers, while integer status and request type
-// conversions are unchecked. Query, scan, and iteration failures reject the
-// list.
+// Client status prefers saved client_status_code before logical status_code and
+// defaults to zero when both are NULL, while upstream status remains nullable,
+// preserves explicit zero, and derives legacy upstream_http cyber_policy
+// statuses; stored account_auth phases are returned as provider_auth. Optional
+// IDs and timestamps receive independent scalar pointers, while integer status
+// and request type conversions are unchecked. Query, scan, and iteration
+// failures reject the list.
 func (r *Store) ListErrorLogs(ctx context.Context, filter *ops.OpsErrorLogFilter) (*ops.OpsErrorLogList, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("nil ops repository")
@@ -321,8 +353,10 @@ SELECT
   COALESCE(e.error_owner, ''),
   COALESCE(e.error_source, ''),
   e.severity,
+  ` + opsEffectiveClientStatusSQL("e") + `,
+  e.client_status_code,
   COALESCE(e.status_code, 0),
-  e.upstream_status_code,
+  ` + opsEffectiveUpstreamStatusSQL("e") + `,
   COALESCE(e.platform, ''),
   COALESCE(e.model, ''),
   COALESCE(e.resolved, false),
@@ -372,6 +406,8 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 	for rows.Next() {
 		var item ops.OpsErrorLog
 		var statusCode sql.NullInt64
+		var clientStatusCode sql.NullInt64
+		var logicalStatusCode sql.NullInt64
 		var upstreamStatusCode sql.NullInt64
 		var clientIP sql.NullString
 		var userID sql.NullInt64
@@ -396,6 +432,8 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 			&item.Source,
 			&item.Severity,
 			&statusCode,
+			&clientStatusCode,
+			&logicalStatusCode,
 			&upstreamStatusCode,
 			&item.Platform,
 			&item.Model,
@@ -440,6 +478,11 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 		}
 		item.ResolvedByUserName = resolvedByName
 		item.StatusCode = int(statusCode.Int64)
+		if clientStatusCode.Valid {
+			v := int(clientStatusCode.Int64)
+			item.ClientStatusCode = &v
+		}
+		item.LogicalStatusCode = int(logicalStatusCode.Int64)
 		if upstreamStatusCode.Valid {
 			v := int(upstreamStatusCode.Int64)
 			item.UpstreamStatusCode = &v
@@ -495,8 +538,10 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 
 // GetErrorLogByID loads one positive error identity with stored diagnostic data
 // and current joined names. Missing rows return the database's no-rows error
-// for OpsService to classify. Client status defaults to zero when NULL, while
-// upstream status remains independently nullable and preserves an explicit zero.
+// for OpsService to classify. Client status prefers client_status_code before
+// logical status_code and defaults to zero when both are NULL, while upstream
+// status remains nullable, preserves explicit zero, and derives legacy
+// upstream_http cyber_policy statuses.
 //
 // Saved account_auth becomes provider_auth, and upstream JSON null becomes an
 // empty string for downstream parsing. Optional IDs, timestamps, timings, and
@@ -520,6 +565,8 @@ SELECT
   COALESCE(e.error_owner, ''),
   COALESCE(e.error_source, ''),
   e.severity,
+  ` + opsEffectiveClientStatusSQL("e") + `,
+  e.client_status_code,
   COALESCE(e.status_code, 0),
   COALESCE(e.platform, ''),
   COALESCE(e.model, ''),
@@ -530,7 +577,7 @@ SELECT
   COALESCE(e.request_id, ''),
   COALESCE(e.error_message, ''),
   COALESCE(e.error_body, ''),
-  e.upstream_status_code,
+  ` + opsEffectiveUpstreamStatusSQL("e") + `,
   COALESCE(e.upstream_error_message, ''),
   COALESCE(e.upstream_error_detail, ''),
   COALESCE(e.upstream_errors::text, ''),
@@ -568,6 +615,8 @@ LIMIT 1`
 
 	var out ops.OpsErrorLogDetail
 	var statusCode sql.NullInt64
+	var clientStatusCode sql.NullInt64
+	var logicalStatusCode sql.NullInt64
 	var upstreamStatusCode sql.NullInt64
 	var resolvedAt sql.NullTime
 	var resolvedBy sql.NullInt64
@@ -593,6 +642,8 @@ LIMIT 1`
 		&out.Source,
 		&out.Severity,
 		&statusCode,
+		&clientStatusCode,
+		&logicalStatusCode,
 		&out.Platform,
 		&out.Model,
 		&out.Resolved,
@@ -639,6 +690,11 @@ LIMIT 1`
 	// nil. Display status and request type narrow integer widths unchecked after
 	// the database scan.
 	out.StatusCode = int(statusCode.Int64)
+	if clientStatusCode.Valid {
+		v := int(clientStatusCode.Int64)
+		out.ClientStatusCode = &v
+	}
+	out.LogicalStatusCode = int(logicalStatusCode.Int64)
 	if resolvedAt.Valid {
 		t := resolvedAt.Time
 		out.ResolvedAt = &t
@@ -1168,24 +1224,25 @@ func buildOpsErrorLogsWhere(filter *ops.OpsErrorLogFilter) (string, []any) {
 		// behavior so malformed selectors do not expose every excluded observation.
 		clauses = append(clauses, slaCountableSQL)
 	}
-	commonStatuses := []int{400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
+	clientStatusExpr := opsEffectiveClientStatusSQL("e")
+	upstreamStatusExpr := opsEffectiveUpstreamStatusSQL("e")
 	if len(filter.StatusCodes) > 0 {
 		args = append(args, pq.Array(filter.StatusCodes))
-		clauses = append(clauses, "COALESCE(e.status_code, 0) = ANY($"+itoa(len(args))+")")
+		clauses = append(clauses, clientStatusExpr+" = ANY($"+itoa(len(args))+")")
 	} else if filter.StatusCodesOther {
-		// Other excludes the dashboard's common status list when no explicit client
-		// status list is supplied.
-		args = append(args, pq.Array(commonStatuses))
-		clauses = append(clauses, "NOT (COALESCE(e.status_code, 0) = ANY($"+itoa(len(args))+"))")
+		// Exclude every status listed in the client status menu (including 200) and
+		// require a positive status so unrecorded rows do not match Other.
+		args = append(args, pq.Array(opsCommonClientStatusCodes))
+		clauses = append(clauses, "("+clientStatusExpr+" > 0 AND NOT ("+clientStatusExpr+" = ANY($"+itoa(len(args))+")))")
 	}
 	if len(filter.UpstreamStatusCodes) > 0 {
 		args = append(args, pq.Array(filter.UpstreamStatusCodes))
-		clauses = append(clauses, "e.upstream_status_code = ANY($"+itoa(len(args))+")")
+		clauses = append(clauses, upstreamStatusExpr+" = ANY($"+itoa(len(args))+")")
 	} else if filter.UpstreamStatusCodesOther {
-		// Require a recorded upstream status so local client or routing rejections
-		// with NULL upstream_status_code do not match the upstream Other bucket.
-		args = append(args, pq.Array(commonStatuses))
-		clauses = append(clauses, "(e.upstream_status_code IS NOT NULL AND NOT (e.upstream_status_code = ANY($"+itoa(len(args))+")))")
+		// Require a present upstream status and exclude every status listed in the
+		// upstream menu (including 0 for provider_auth credential failures).
+		args = append(args, pq.Array(opsCommonUpstreamStatusCodes))
+		clauses = append(clauses, "("+upstreamStatusExpr+" IS NOT NULL AND NOT ("+upstreamStatusExpr+" = ANY($"+itoa(len(args))+")))")
 	}
 	// Correlate internal and external IDs through request_lookup_ids with
 	// exact-local precedence. A supplied ClientRequestID adds its own conjunctive
@@ -1489,6 +1546,15 @@ func opsNullInt(v any) any {
 	default:
 		return sql.NullInt64{}
 	}
+}
+
+// opsPositiveNullIntPointer encodes a positive optional status as SQL integer
+// data, mapping nil and nonpositive values to NULL.
+func opsPositiveNullIntPointer(v *int) any {
+	if v == nil || *v <= 0 {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: int64(*v), Valid: true}
 }
 
 // opsNullableIntPointer encodes a status or pool count while preserving an

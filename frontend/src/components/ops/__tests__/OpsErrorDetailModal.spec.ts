@@ -308,4 +308,47 @@ describe('OpsErrorDetailModal', () => {
     expect(summaryText).toContain('0')
     wrapper.unmount()
   })
+
+  // SSE terminal errors commit HTTP 200 before delivering an in-band failure,
+  // while historical stream records lack a separate saved client_status_code.
+  // Summary badges must show logical_status_code when wire 200 differs and show
+  // the fallback note only when historical stream records omit wire status.
+  it('shows logical status on HTTP 200 stream errors and explains historical stream fallback', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValueOnce(
+      errorRecord(1, {
+        status_code: 200,
+        client_status_code: 200,
+        logical_status_code: 400,
+        upstream_status_code: 400,
+        stream: true,
+      }),
+    )
+    const liveStreamWrapper = mountDialog()
+    await flushPromises()
+    const liveSummary = liveStreamWrapper.find('[data-testid="error-summary"]').text()
+    expect(liveSummary).toContain('admin.ops.errorDetail.status')
+    expect(liveSummary).toContain('200')
+    expect(liveSummary).toContain('admin.ops.errorDetail.logicalStatus')
+    expect(liveSummary).toContain('400')
+    expect(liveStreamWrapper.find('[data-testid="historical-client-status-note"]').exists()).toBe(
+      false,
+    )
+    liveStreamWrapper.unmount()
+
+    mocks.getRequestErrorDetail.mockResolvedValueOnce(
+      errorRecord(2, {
+        status_code: 400,
+        client_status_code: null,
+        logical_status_code: 400,
+        upstream_status_code: 400,
+        stream: true,
+      }),
+    )
+    const legacyStreamWrapper = mountDialog({ errorId: 2 })
+    await flushPromises()
+    expect(legacyStreamWrapper.find('[data-testid="historical-client-status-note"]').text()).toBe(
+      'admin.ops.errorDetail.historicalClientStatusFallback',
+    )
+    legacyStreamWrapper.unmount()
+  })
 })

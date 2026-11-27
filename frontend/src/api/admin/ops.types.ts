@@ -931,6 +931,8 @@ export interface OpsErrorLog {
 
   severity: OpsSeverity // Recorded severity level.
   status_code: number // Client HTTP status code.
+  client_status_code?: number | null // Recorded wire HTTP status code.
+  logical_status_code?: number // Logical SLA classification status code.
   upstream_status_code?: number | null // Upstream HTTP status code.
   platform: string // Provider platform identifier.
   model: string // Model identifier value.

@@ -542,10 +542,11 @@ const errorCategoryOptions = computed<SelectOption[]>(() =>
   ),
 )
 
-// statusCodeOptions uses common client status codes independently of current rows so
-// later-page errors remain selectable.
+// statusCodeOptions includes HTTP 200 for in-band stream errors alongside common client
+// failure status codes so later-page errors remain selectable.
 const statusCodeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.errors.allStatuses') },
+  { value: 200, label: '200' },
   ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: String(c) })),
 ])
 

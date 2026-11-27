@@ -255,6 +255,8 @@ export default {
       viewExcluded: 'Excluded',
       allClientStatuses: 'All Client Statuses',
       allUpstreamStatuses: 'All Upstream Statuses',
+      selectedClientStatus: 'Client Status: {status}',
+      selectedUpstreamStatus: 'Upstream Status: {status}',
       statusCodeOther: 'Other',
       owner: {
         provider: 'Provider',
@@ -311,7 +313,10 @@ export default {
       time: 'Time',
       phase: 'Phase',
       status: 'Client Status',
+      logicalStatus: 'Logical Status',
       upstreamStatus: 'Upstream Status',
+      historicalClientStatusFallback:
+        'Historical stream record has no separate HTTP wire status; client status shows the stored logical error code.',
       message: 'Message',
       summary: 'Error summary',
       summarySource: 'Source: {source}',

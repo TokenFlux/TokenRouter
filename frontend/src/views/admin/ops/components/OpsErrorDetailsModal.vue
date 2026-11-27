@@ -91,7 +91,7 @@ const modalTitle = computed(() => {
 })
 
 const clientStatusSelectOptions = computed(() => {
-  const codes = props.errorType === 'upstream' ? [200, ...commonStatusCodes] : commonStatusCodes
+  const codes = [200, ...commonStatusCodes]
   return [
     { value: null, label: t('admin.ops.errorDetails.allClientStatuses') },
     ...codes.map((c) => ({ value: c, label: String(c) })),
@@ -294,9 +294,6 @@ watch(
       props.errorType,
     ] as const,
   () => {
-    if (props.errorType !== 'upstream' && clientStatusCode.value === 200) {
-      clientStatusCode.value = null
-    }
     if (!props.show) return
     page.value = 1
     fetchErrorLogs()
@@ -382,22 +379,45 @@ watch(
             <Select
               :model-value="clientStatusCode"
               :options="clientStatusSelectOptions"
+              :aria-label="t('admin.ops.errorLog.status')"
               @update:model-value="clientStatusCode = $event as any"
-            />
+            >
+              <template #selected="{ option }">
+                {{
+                  clientStatusCode === null
+                    ? option?.label || t('admin.ops.errorDetails.allClientStatuses')
+                    : t('admin.ops.errorDetails.selectedClientStatus', {
+                        status: option?.label ?? String(clientStatusCode),
+                      })
+                }}
+              </template>
+            </Select>
           </div>
 
           <div class="col-span-1 xl:col-span-2 compact-select">
             <Select
               :model-value="upstreamStatusCode"
               :options="upstreamStatusSelectOptions"
+              :aria-label="t('admin.ops.errorLog.upstreamStatus')"
               @update:model-value="upstreamStatusCode = $event as any"
-            />
+            >
+              <template #selected="{ option }">
+                {{
+                  upstreamStatusCode === null
+                    ? option?.label || t('admin.ops.errorDetails.allUpstreamStatuses')
+                    : t('admin.ops.errorDetails.selectedUpstreamStatus', {
+                        status: option?.label ?? String(upstreamStatusCode),
+                      })
+                }}
+              </template>
+            </Select>
           </div>
 
           <div class="compact-select">
             <Select
               :model-value="phase"
               :options="phaseSelectOptions"
+              :aria-label="t('admin.ops.errorLog.phase')"
               @update:model-value="phase = String($event ?? '')"
             />
           </div>
@@ -406,6 +426,7 @@ watch(
             <Select
               :model-value="errorOwner"
               :options="ownerSelectOptions"
+              :aria-label="t('admin.ops.errorDetail.classificationKeys.owner')"
               @update:model-value="errorOwner = String($event ?? '')"
             />
           </div>
@@ -414,6 +435,7 @@ watch(
             <Select
               :model-value="viewMode"
               :options="viewModeSelectOptions"
+              :aria-label="t('admin.ops.errorLog.type')"
               @update:model-value="viewMode = $event as any"
             />
           </div>

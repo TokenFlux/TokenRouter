@@ -251,6 +251,8 @@ export default {
       viewExcluded: '排除项',
       allClientStatuses: '全部客户端状态码',
       allUpstreamStatuses: '全部上游状态码',
+      selectedClientStatus: '客户端状态码：{status}',
+      selectedUpstreamStatus: '上游状态码：{status}',
       statusCodeOther: '其他',
       owner: {
         provider: '服务商',
@@ -307,7 +309,10 @@ export default {
       time: '时间',
       phase: '阶段',
       status: '客户端状态码',
+      logicalStatus: '逻辑错误码',
       upstreamStatus: '上游状态码',
+      historicalClientStatusFallback:
+        '历史流式记录未单独保存实际 HTTP 响应状态码，客户端状态码按保存的逻辑错误码展示。',
       message: '消息',
       summary: '错误摘要',
       summarySource: '来源：{source}',

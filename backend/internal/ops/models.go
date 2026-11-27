@@ -57,11 +57,16 @@ type OpsErrorLog struct {
 
 	Severity string `json:"severity"` // recorded P0-P3 severity label
 
-	// StatusCode is the stored HTTP status returned to the client, or zero when
-	// no positive client status was recorded. UpstreamStatusCode carries the
-	// provider attempt status separately, including an explicit zero for
-	// pre-dispatch credential failures.
-	StatusCode         int    `json:"status_code"`                    // recorded client HTTP status
+	// StatusCode is the effective HTTP status returned to the client, preferring
+	// saved ClientStatusCode and falling back to LogicalStatusCode for historical
+	// or non-HTTP observations, or zero when neither is positive.
+	// ClientStatusCode carries the raw committed wire HTTP status when stored,
+	// LogicalStatusCode carries the SLA/admission classification status, and
+	// UpstreamStatusCode carries the provider status separately, including zero
+	// for pre-dispatch credential failures and derived upstream cyber_policy rows.
+	StatusCode         int    `json:"status_code"`                    // effective client HTTP status
+	ClientStatusCode   *int   `json:"client_status_code,omitempty"`   // optional recorded wire HTTP status
+	LogicalStatusCode  int    `json:"logical_status_code,omitempty"`  // stored logical classification status
 	UpstreamStatusCode *int   `json:"upstream_status_code,omitempty"` // optional stored upstream status
 	Platform           string `json:"platform"`                       // recorded execution platform snapshot
 	Model              string `json:"model"`                          // recorded execution model label
@@ -168,15 +173,15 @@ type OpsErrorLogFilter struct {
 	GroupID    *int64 // optional positive group selection
 	ProviderID *int64 // optional positive provider selection
 
-	// StatusCodes selects recorded client HTTP statuses when nonempty and takes
-	// precedence over StatusCodesOther, which excludes the common error-status set
-	// when no explicit client status list is supplied. UpstreamStatusCodes and
-	// UpstreamStatusCodesOther apply the same precedence independently to nonnull
-	// stored upstream statuses.
+	// StatusCodes selects effective client HTTP statuses when nonempty and takes
+	// precedence over StatusCodesOther, which excludes the client menu's listed
+	// statuses (200 plus common 4xx/5xx codes) when positive. UpstreamStatusCodes
+	// and UpstreamStatusCodesOther apply the same precedence independently to
+	// present upstream statuses, excluding 0 plus common 4xx/5xx codes for Other.
 	StatusCodes              []int // requested client HTTP status values
-	StatusCodesOther         bool  // exclude common client HTTP statuses
+	StatusCodesOther         bool  // exclude listed client HTTP statuses
 	UpstreamStatusCodes      []int // requested upstream HTTP status values
-	UpstreamStatusCodesOther bool  // exclude common upstream HTTP statuses
+	UpstreamStatusCodesOther bool  // exclude listed upstream HTTP statuses
 	// Phase is trimmed and lowercased for equality matching. provider_auth also
 	// includes legacy account_auth rows; this selection participates in
 	// recovered-row eligibility when its explicit opt-in is set.

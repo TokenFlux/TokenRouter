@@ -94,4 +94,16 @@ func TestApplyOpsErrorStatusParams(t *testing.T) {
 	cBadUpstream.Request = httptest.NewRequest(http.MethodGet, "/?upstream_status_codes=bad", nil)
 	require.False(t, applyOpsErrorStatusParams(cBadUpstream, &ops.OpsErrorLogFilter{}))
 	require.Equal(t, http.StatusBadRequest, wBadUpstream.Code)
+
+	wOverflowClient := httptest.NewRecorder()
+	cOverflowClient, _ := gin.CreateTestContext(wOverflowClient)
+	cOverflowClient.Request = httptest.NewRequest(http.MethodGet, "/?status_codes=2147483648", nil)
+	require.False(t, applyOpsErrorStatusParams(cOverflowClient, &ops.OpsErrorLogFilter{}))
+	require.Equal(t, http.StatusBadRequest, wOverflowClient.Code)
+
+	wOverflowUpstream := httptest.NewRecorder()
+	cOverflowUpstream, _ := gin.CreateTestContext(wOverflowUpstream)
+	cOverflowUpstream.Request = httptest.NewRequest(http.MethodGet, "/?upstream_status_codes=2147483648", nil)
+	require.False(t, applyOpsErrorStatusParams(cOverflowUpstream, &ops.OpsErrorLogFilter{}))
+	require.Equal(t, http.StatusBadRequest, wOverflowUpstream.Code)
 }
