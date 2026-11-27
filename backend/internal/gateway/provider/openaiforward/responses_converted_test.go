@@ -4,17 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -25,23 +29,25 @@ import (
 
 // fakeConvertedPorts provides controllable in-memory stubs for RunConvertedResponses unit tests.
 type fakeConvertedPorts struct {
-	msgProfile          MessagesProfile               // returned by PrepareMessages
-	msgRoute            Dispatch                      // returned by PrepareMessages
-	chatProfile         ChatProfile                   // returned by PrepareChat
-	dispatchedRoute     Dispatch                      // recorded DispatchChat/DispatchMessages target
-	dispatchedBody      []byte                        // recorded body passed to DispatchChat/DispatchMessages
-	cursorConverted     bool                          // true when ConvertCursorResponsesToChat ran
-	sentBodies          [][]byte                      // outbound HTTP request bodies sent via Send
-	responses           []*http.Response              // queued HTTP responses returned by Send
-	sinkBuf             bytes.Buffer                  // downstream bytes captured by Sink
-	sinkStatus          int                           // committed HTTP status on Sink
-	boundResponseID     string                        // last ResponseID bound after success
-	boundDigestChain    string                        // last Anthropic digest chain bound after success
-	deletedContinuation bool                          // true when DeleteResponseID ran on recovery
-	prevResponseID      string                        // simulated saved previous_response_id
-	continuationEnabled bool                          // simulated ContinuationEnabled flag
-	replayScheme        string                        // optional replay scheme override for ResolveResponsesDialect
-	reasoning           convert.ReasoningCapabilities // optional model reasoning capabilities for ResolveResponsesDialect
+	msgProfile          MessagesProfile                 // returned by PrepareMessages
+	msgRoute            Dispatch                        // returned by PrepareMessages
+	chatProfile         ChatProfile                     // returned by PrepareChat
+	dispatchedRoute     Dispatch                        // recorded DispatchChat/DispatchMessages target
+	dispatchedBody      []byte                          // recorded body passed to DispatchChat/DispatchMessages
+	cursorConverted     bool                            // true when ConvertCursorResponsesToChat ran
+	sentBodies          [][]byte                        // outbound HTTP request bodies sent via Send
+	sentConversions     []*telemetry.ProtocolConversion // conversion snapshots observed on each Send request context
+	traceHTTPAttempts   bool                            // when true, Send registers HTTP attempts via timing.BeginHTTPTrace
+	responses           []*http.Response                // queued HTTP responses returned by Send
+	sinkBuf             bytes.Buffer                    // downstream bytes captured by Sink
+	sinkStatus          int                             // committed HTTP status on Sink
+	boundResponseID     string                          // last ResponseID bound after success
+	boundDigestChain    string                          // last Anthropic digest chain bound after success
+	deletedContinuation bool                            // true when DeleteResponseID ran on recovery
+	prevResponseID      string                          // simulated saved previous_response_id
+	continuationEnabled bool                            // simulated ContinuationEnabled flag
+	replayScheme        string                          // optional replay scheme override for ResolveResponsesDialect
+	reasoning           convert.ReasoningCapabilities   // optional model reasoning capabilities for ResolveResponsesDialect
 }
 
 // testForwardSink implements upstream.OutputSink over fakeConvertedPorts to
@@ -263,12 +269,20 @@ func (f *fakeConvertedPorts) Header(string) string { return "" }
 // PrepareTransport performs no proxy setup in unit test stubs.
 func (f *fakeConvertedPorts) PrepareTransport() {}
 
-// Send records the outbound request body bytes and returns the next queued HTTP response on f.
+// Send records the outbound request body bytes and conversion snapshot,
+// optionally registers an HTTP attempt on r.Context(), and returns the next
+// queued HTTP response on f.
 func (f *fakeConvertedPorts) Send(r *http.Request) (*http.Response, error) {
 	raw, _ := io.ReadAll(r.Body)
 	f.sentBodies = append(f.sentBodies, raw)
+	f.sentConversions = append(f.sentConversions, telemetry.ProtocolConversionFromContext(r.Context()))
 	resp := f.responses[0]
 	f.responses = f.responses[1:]
+	if f.traceHTTPAttempts {
+		traceCtx := timing.BeginHTTPTrace(r.Context())
+		resp.Request = r.WithContext(traceCtx)
+		timing.ObserveResponse(traceCtx, resp)
+	}
 	return resp, nil
 }
 
@@ -841,4 +855,97 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 		require.Equal(t, 2, res.ProtocolConversion.LossCounts[string(ir.LossExtraDropped)])
 		require.Equal(t, 1, res.ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
 	})
+}
+
+// TestRunConvertedResponses_ContinuationRecoveryIsolatesConversionScope triggers
+// a previous_response_not_found HTTP 400 followed by an HTTP 503 on a Messages
+// request carrying one cache_control breakpoint. Both dispatches and their
+// recorded RequestRecord attempts must report cache_mark_dropped=1 rather than
+// summing losses across the recursive rebuild.
+func TestRunConvertedResponses_ContinuationRecoveryIsolatesConversionScope(t *testing.T) {
+	var latest telemetry.RequestRecord
+	ctx := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{
+		RequestID: "req_cont_iso",
+		StartedAt: time.Now(),
+		State:     "running",
+	}, func(rec telemetry.RequestRecord) {
+		latest = rec
+	})
+	ctx = telemetry.WithRequestProvider(ctx, 11, "X-Request-Id")
+
+	ports := &fakeConvertedPorts{
+		msgProfile: MessagesProfile{
+			Profile:               Profile{Platform: "openai", Type: "apikey"},
+			ID:                    11,
+			ContinuationSupported: true,
+		},
+		msgRoute:            DispatchResponses,
+		continuationEnabled: true,
+		prevResponseID:      "resp_stale_iso",
+		traceHTTPAttempts:   true,
+		responses: []*http.Response{
+			{
+				StatusCode: http.StatusBadRequest,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"previous_response_not_found","message":"Previous response not found"}}`)),
+			},
+			{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"server_error","message":"upstream unavailable"}}`)),
+			},
+		},
+	}
+
+	reqBody := []byte(`{` +
+		`"model":"claude-sonnet-4-5",` +
+		`"max_tokens":256,` +
+		`"stream":false,` +
+		`"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"turn-1","cache_control":{"type":"ephemeral"}}]},` +
+		`{"role":"assistant","content":"reply-1"},` +
+		`{"role":"user","content":"turn-2"}` +
+		`]` +
+		`}`)
+
+	_, err := RunConvertedResponses(ctx, protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
+	require.Error(t, err)
+	require.Len(t, ports.sentConversions, 2)
+	require.NotNil(t, ports.sentConversions[0])
+	require.NotNil(t, ports.sentConversions[1])
+	require.Equal(t, 1, ports.sentConversions[0].LossCounts[string(ir.LossCacheMarkDropped)])
+	require.Equal(t, 1, ports.sentConversions[1].LossCounts[string(ir.LossCacheMarkDropped)])
+
+	require.Len(t, latest.Attempts, 2)
+	require.NotNil(t, latest.Attempts[0].ProtocolConversion)
+	require.NotNil(t, latest.Attempts[1].ProtocolConversion)
+	require.Equal(t, 1, latest.Attempts[0].ProtocolConversion.LossCounts[string(ir.LossCacheMarkDropped)])
+	require.Equal(t, 1, latest.Attempts[1].ProtocolConversion.LossCounts[string(ir.LossCacheMarkDropped)])
+}
+
+// BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields measures patching
+// a 1 MiB Cursor Responses-shaped body without unsupported extension fields
+// while collecting deletion losses in the same top-level parse.
+func BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields(b *testing.B) {
+	largeText := strings.Repeat("a", 1<<20)
+	body := []byte(`{"model":"gpt-5.4","stream":false,"input":[{"type":"message","role":"user","content":"` + largeText + `"}]}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var losses []ir.Loss
+		out, _, err := patchConvertedResponsesBody(body, convertedResponsesBodyPatch{
+			Model:                "gpt-5.4",
+			ForceStream:          true,
+			DeleteFields:         CursorResponsesUnsupportedFields,
+			NormalizeServiceTier: true,
+			OnDeleteField: func(key string, rawVal jsontext.Value) {
+				if loss, ok := cursorDeletedFieldLoss(key, rawVal); ok {
+					losses = append(losses, loss)
+				}
+			},
+		})
+		if err != nil || len(out) == 0 || len(losses) != 0 {
+			b.Fatalf("unexpected patch result: err=%v len=%d losses=%d", err, len(out), len(losses))
+		}
+	}
 }

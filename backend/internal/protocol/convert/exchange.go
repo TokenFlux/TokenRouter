@@ -85,12 +85,83 @@ type Exchange struct {
 	responseLosses []ir.Loss  // cumulative response-stage Loss records
 }
 
+// ReencodeEditor records recovery-stage ir.Loss entries in pre-mutation
+// coordinates and keeps working message part indices aligned with sourceCoords
+// when a ReencodeUpstreamLosses callback adds, removes, or expands parts.
+type ReencodeEditor struct {
+	req    *ir.Request   // detached working request mutated by the callback
+	coords *sourceCoords // source coordinate table updated in lockstep with req
+	losses []ir.Loss     // already-remapped recovery-stage losses
+}
+
 // cursorChatControls holds Chat Completions top-level controls extracted from
 // an input-shaped Cursor request before delegating to the Responses decoder.
 type cursorChatControls struct {
 	includeUsage    *bool    // extracted stream_options.include_usage toggle
 	reasoningEffort string   // extracted top-level reasoning_effort value
 	stop            []string // extracted scalar or array stop sequences
+}
+
+// RecordLoss remaps loss.Path against the current working-request coordinates
+// and appends the resulting original-coordinate ir.Loss onto e. Nil editors,
+// empty loss kinds, or paths targeting synthetic recovery items are ignored.
+func (e *ReencodeEditor) RecordLoss(loss ir.Loss) {
+	if e == nil || loss.Kind == "" {
+		return
+	}
+	remapped, keep := remapSingleLossPath(loss.Path, e.coords)
+	if !keep {
+		return
+	}
+	loss.Path = remapped
+	e.losses = append(e.losses, loss)
+}
+
+// RecordPartLoss records a recovery-stage ir.Loss for working
+// req.Messages[msgIndex].Parts[partIndex] using current pre-mutation coordinates.
+// Call this before SetMessageParts shifts part indices in the same message;
+// synthetic parts without a source slot are omitted cleanly.
+func (e *ReencodeEditor) RecordPartLoss(msgIndex, partIndex int, kind ir.LossKind) {
+	if e == nil || kind == "" {
+		return
+	}
+	if e.coords != nil && msgIndex >= 0 && msgIndex < len(e.coords.partIdx) && partIndex >= 0 && partIndex < len(e.coords.partIdx[msgIndex]) {
+		if e.coords.partIdx[msgIndex][partIndex] < 0 {
+			return
+		}
+	}
+	e.losses = append(e.losses, ir.Loss{
+		Kind: kind,
+		Path: e.coords.origPartPath(msgIndex, partIndex),
+	})
+}
+
+// SetMessageParts replaces req.Messages[msgIndex].Parts with parts and updates
+// e's coordinate map from sourcePartIndices so subsequent target encoding
+// remaps losses onto the original client part indices. Each sourcePartIndices[i]
+// identifies the pre-replacement index in req.Messages[msgIndex].Parts that
+// produced parts[i], or a negative value when parts[i] is synthetic.
+func (e *ReencodeEditor) SetMessageParts(msgIndex int, parts []ir.Part, sourcePartIndices []int) {
+	if e == nil || e.req == nil || msgIndex < 0 || msgIndex >= len(e.req.Messages) {
+		return
+	}
+	e.req.Messages[msgIndex].Parts = parts
+	if e.coords == nil || msgIndex >= len(e.coords.partIdx) {
+		return
+	}
+	prev := e.coords.partIdx[msgIndex]
+	next := make([]int, len(parts))
+	for i := range parts {
+		orig := -1
+		if i < len(sourcePartIndices) {
+			src := sourcePartIndices[i]
+			if src >= 0 && src < len(prev) {
+				orig = prev[src]
+			}
+		}
+		next[i] = orig
+	}
+	e.coords.partIdx[msgIndex] = next
 }
 
 // NeedsConversion reports whether route requires cross-protocol IR conversion.
@@ -214,9 +285,8 @@ func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialec
 	if mutate == nil {
 		return nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
 	}
-	encoded, _, changed, err := x.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect) ([]ir.Loss, bool, error) {
-		c, e := mutate(req, dialect)
-		return nil, c, e
+	encoded, _, changed, err := x.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect, _ *ReencodeEditor) (bool, error) {
+		return mutate(req, dialect)
 	})
 	return encoded, changed, err
 }
@@ -224,11 +294,11 @@ func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialec
 // ReencodeUpstreamLosses runs the detached request transformation and mutation
 // pipeline identically to ReencodeUpstream and also returns the remapped
 // original-coordinate request ir.Loss slice combining pre-mutation pipeline
-// losses, recovery losses reported by mutate, and post-mutation encoder losses.
-// Callers that dispatch the returned bytes on a same-provider retry can pass the
-// returned losses to ReplaceRequestLosses while leaving x untouched on skipped
-// or unattempted candidates.
-func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *Dialect) ([]ir.Loss, bool, error)) ([]byte, []ir.Loss, bool, error) {
+// losses, recovery losses recorded on edit, and post-mutation encoder losses.
+// Callers mutating message part slices should update them through
+// edit.SetMessageParts after calling edit.RecordPartLoss so post-mutation
+// encoder losses remap to their original client part indices.
+func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *Dialect, edit *ReencodeEditor) (bool, error)) ([]byte, []ir.Loss, bool, error) {
 	if x == nil {
 		return nil, nil, false, errors.New("convert: nil Exchange")
 	}
@@ -261,13 +331,18 @@ func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *
 
 	dialect := x.route.Dialect
 	dialect.Reasoning = dialect.Reasoning.Clone()
-	mutateLosses, changed, err := mutate(work, &dialect)
+	editor := &ReencodeEditor{
+		req:    work,
+		coords: coords,
+	}
+	changed, err := mutate(work, &dialect, editor)
 	if err != nil || !changed {
 		return nil, nil, false, err
 	}
-	// Remap recovery-stage losses against pre-mutation work coordinates before
-	// target request encoding appends any post-mutation encoder losses.
-	pipelineLosses = remapEncoderLosses(pipelineLosses, mutateLosses, coords)
+	// Merge already-remapped recovery losses before post-mutation encoding so
+	// deduplication suppresses overlaps while post-mutation encoder losses remap
+	// through coords updated by editor.SetMessageParts.
+	pipelineLosses = appendUniqueLosses(pipelineLosses, editor.losses)
 	ir.Link(work)
 
 	encoded, encLosses, err := x.upCodec.EncodeRequest(work, dialect)
@@ -276,6 +351,28 @@ func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *
 	}
 	combined := remapEncoderLosses(pipelineLosses, encLosses, coords)
 	return encoded, combined, true, nil
+}
+
+// appendUniqueLosses appends extra onto base while skipping duplicate ir.Loss
+// values already present in base or earlier in extra.
+func appendUniqueLosses(base, extra []ir.Loss) []ir.Loss {
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[ir.Loss]bool, len(base)+len(extra))
+	out := make([]ir.Loss, 0, len(base)+len(extra))
+	for _, l := range base {
+		seen[l] = true
+		out = append(out, l)
+	}
+	for _, l := range extra {
+		if seen[l] {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+	}
+	return out
 }
 
 // ReplaceRequestLosses overwrites the request-stage ir.Loss slice on x with an

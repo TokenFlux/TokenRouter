@@ -3,7 +3,6 @@ package antigravity
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -157,8 +156,8 @@ func RecoverClaudeIR(
 		// Try thinking-only removal ahead of tool-block downgrading so structured
 		// functionCall and functionResponse turns survive whenever possible.
 		stages := []struct {
-			name   string                                                       // diagnostic recovery stage label
-			mutate func(*ir.Request, *convert.Dialect) ([]ir.Loss, bool, error) // detached IR mutation stage
+			name   string                                                                     // diagnostic recovery stage label
+			mutate func(*ir.Request, *convert.Dialect, *convert.ReencodeEditor) (bool, error) // detached IR mutation stage
 		}{
 			{name: "thinking-only", mutate: stripIRThinkingForClaudeRecovery},
 			{name: "thinking+tools", mutate: stripIRThinkingAndToolsForClaudeRecovery},
@@ -283,8 +282,8 @@ func RecoverClaudeIR(
 				})
 			}
 
-			reencodedBudget, budgetLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(func(req *ir.Request, dialect *convert.Dialect) ([]ir.Loss, bool, error) {
-				return nil, applyIRBudgetRectification(req, dialect, options.BudgetTokens, options.MinMaxTokens, options.MaxTokens), nil
+			reencodedBudget, budgetLosses, changed, txErr := input.Exchange.ReencodeUpstreamLosses(func(req *ir.Request, dialect *convert.Dialect, _ *convert.ReencodeEditor) (bool, error) {
+				return applyIRBudgetRectification(req, dialect, options.BudgetTokens, options.MinMaxTokens, options.MaxTokens), nil
 			})
 			if txErr == nil && changed && options.Retry != nil {
 				wrappedBudget, wrapErr := wrapClaudeRecoveryGeminiBody(
@@ -335,15 +334,15 @@ func RecoverClaudeIR(
 
 // stripIRThinkingForClaudeRecovery disables top-level reasoning, clears any
 // tool-call replay tokens, converts readable historical reasoning segments to
-// plain text parts, removes redacted reasoning parts, and returns the resulting
-// recovery-stage ir.Loss entries in pre-mutation coordinates. Messages emptied
-// by reasoning removal receive a "(content removed)" placeholder part.
-func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect) ([]ir.Loss, bool, error) {
+// plain text parts, removes redacted reasoning parts, and records recovery-stage
+// ir.Loss entries while keeping source part coordinates aligned through edit.
+// Messages emptied by reasoning removal receive a synthetic "(content removed)"
+// placeholder part.
+func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit *convert.ReencodeEditor) (bool, error) {
 	if req == nil {
-		return nil, false, nil
+		return false, nil
 	}
 	changed := false
-	var losses []ir.Loss
 	if req.Reasoning != nil {
 		req.Reasoning = nil
 		changed = true
@@ -355,16 +354,16 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect) ([]ir
 			continue
 		}
 		filtered := make([]ir.Part, 0, len(msg.Parts))
+		sourceParts := make([]int, 0, len(msg.Parts))
 		modifiedMsg := false
 		for p, part := range msg.Parts {
-			pPath := fmt.Sprintf("messages[%d].parts[%d]", m, p)
 			switch part.Kind {
 			case ir.PartReasoning:
 				modifiedMsg = true
 				if part.Reasoning != nil {
 					hasToken := part.Reasoning.Token != nil && part.Reasoning.Token.Data != ""
 					if hasToken || part.Reasoning.Redacted {
-						losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+						edit.RecordPartLoss(m, p, ir.LossReplayTokenDropped)
 					}
 					if !part.Reasoning.Redacted {
 						if text := strings.Join(part.Reasoning.Segments, ""); text != "" {
@@ -372,25 +371,30 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect) ([]ir
 								Kind: ir.PartText,
 								Text: text,
 							})
-							losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextInlined, Path: pPath})
+							sourceParts = append(sourceParts, p)
+							edit.RecordPartLoss(m, p, ir.LossReasoningTextInlined)
 						} else if !hasToken {
-							losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
+							edit.RecordPartLoss(m, p, ir.LossReasoningTextDropped)
 						}
 					}
 				}
 			case ir.PartToolCall:
 				if part.Call != nil && part.Call.Token != nil {
 					if part.Call.Token.Data != "" {
-						losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+						edit.RecordPartLoss(m, p, ir.LossReplayTokenDropped)
 					}
 					callCopy := *part.Call
 					callCopy.Token = nil
 					part.Call = &callCopy
-					changed = true
+					// Mark the message modified so tool-only turns write back the cleared
+					// call copy rather than leaving the rejected signature on msg.Parts.
+					modifiedMsg = true
 				}
 				filtered = append(filtered, part)
+				sourceParts = append(sourceParts, p)
 			default:
 				filtered = append(filtered, part)
+				sourceParts = append(sourceParts, p)
 			}
 		}
 		if !modifiedMsg {
@@ -403,24 +407,29 @@ func stripIRThinkingForClaudeRecovery(req *ir.Request, _ *convert.Dialect) ([]ir
 				Kind: ir.PartText,
 				Text: "(content removed)",
 			})
+			sourceParts = append(sourceParts, -1)
 		}
-		msg.Parts = filtered
+		if edit != nil {
+			edit.SetMessageParts(m, filtered, sourceParts)
+		} else {
+			msg.Parts = filtered
+		}
 		changed = true
 	}
-	return losses, changed, nil
+	return changed, nil
 }
 
 // stripIRThinkingAndToolsForClaudeRecovery disables top-level reasoning,
 // downgrades historical reasoning, tool calls, and tool results into readable
-// text parts for the second Claude signature recovery stage, and returns the
-// resulting recovery-stage ir.Loss entries in pre-mutation coordinates.
-// Dedicated RoleTool messages convert to RoleUser while retaining embedded media attachments.
-func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialect) ([]ir.Loss, bool, error) {
+// text parts for the second Claude signature recovery stage, and records
+// recovery-stage ir.Loss entries while keeping source part coordinates aligned
+// through edit. Dedicated RoleTool messages convert to RoleUser while retaining
+// embedded media attachments.
+func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialect, edit *convert.ReencodeEditor) (bool, error) {
 	if req == nil {
-		return nil, false, nil
+		return false, nil
 	}
 	changed := false
-	var losses []ir.Loss
 	if req.Reasoning != nil {
 		req.Reasoning = nil
 		changed = true
@@ -432,16 +441,16 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 			continue
 		}
 		filtered := make([]ir.Part, 0, len(msg.Parts))
+		sourceParts := make([]int, 0, len(msg.Parts))
 		modifiedMsg := false
 		for p, part := range msg.Parts {
-			pPath := fmt.Sprintf("messages[%d].parts[%d]", m, p)
 			switch part.Kind {
 			case ir.PartReasoning:
 				modifiedMsg = true
 				if part.Reasoning != nil {
 					hasToken := part.Reasoning.Token != nil && part.Reasoning.Token.Data != ""
 					if hasToken || part.Reasoning.Redacted {
-						losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+						edit.RecordPartLoss(m, p, ir.LossReplayTokenDropped)
 					}
 					if !part.Reasoning.Redacted {
 						if text := strings.Join(part.Reasoning.Segments, ""); text != "" {
@@ -449,9 +458,10 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 								Kind: ir.PartText,
 								Text: text,
 							})
-							losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextInlined, Path: pPath})
+							sourceParts = append(sourceParts, p)
+							edit.RecordPartLoss(m, p, ir.LossReasoningTextInlined)
 						} else if !hasToken {
-							losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
+							edit.RecordPartLoss(m, p, ir.LossReasoningTextDropped)
 						}
 					}
 				}
@@ -460,21 +470,33 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 					continue
 				}
 				if part.Call.Token != nil && part.Call.Token.Data != "" {
-					losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+					edit.RecordPartLoss(m, p, ir.LossReplayTokenDropped)
 				}
+				// Record structured tool-call text degradation so stage-two retries
+				// report lossy history conversion even when the call had no signature.
+				edit.RecordPartLoss(m, p, ir.LossToolLowered)
 				modifiedMsg = true
 				filtered = append(filtered, ir.Part{
 					Kind: ir.PartText,
 					Text: formatDowngradedIRToolCall(part.Call),
 				})
+				sourceParts = append(sourceParts, p)
 			case ir.PartToolResult:
 				if part.Result == nil {
 					continue
 				}
+				// Record structured tool-result text degradation and attribute every
+				// expanded text or media part back to the original tool-result slot.
+				edit.RecordPartLoss(m, p, ir.LossToolLowered)
 				modifiedMsg = true
-				filtered = append(filtered, formatDowngradedIRToolResultParts(part.Result)...)
+				downgraded := formatDowngradedIRToolResultParts(part.Result)
+				filtered = append(filtered, downgraded...)
+				for range downgraded {
+					sourceParts = append(sourceParts, p)
+				}
 			default:
 				filtered = append(filtered, part)
+				sourceParts = append(sourceParts, p)
 			}
 		}
 		if !modifiedMsg {
@@ -492,11 +514,16 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 				Kind: ir.PartText,
 				Text: "(content removed)",
 			})
+			sourceParts = append(sourceParts, -1)
 		}
-		msg.Parts = filtered
+		if edit != nil {
+			edit.SetMessageParts(m, filtered, sourceParts)
+		} else {
+			msg.Parts = filtered
+		}
 		changed = true
 	}
-	return losses, changed, nil
+	return changed, nil
 }
 
 // formatDowngradedIRToolCall renders a structured IR ToolCall into the readable

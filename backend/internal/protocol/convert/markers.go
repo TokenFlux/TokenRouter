@@ -294,15 +294,27 @@ func remapSingleLossPath(path string, coords *sourceCoords) (string, bool) {
 				pIdx, afterPart, okPart := parseLeadingBracketIndex(afterMsg[len(".parts"):])
 				if okPart && mIdx < len(coords.partIdx) && pIdx >= 0 && pIdx < len(coords.partIdx[mIdx]) {
 					origP := coords.partIdx[mIdx][pIdx]
+					if origP < 0 {
+						// Omit encoder losses targeting synthetic parts absent from the decoded client request.
+						return "", false
+					}
 					return fmt.Sprintf("system[%d]%s", origP, afterPart), true
 				}
 			}
 			return "system", true
 		}
+		if origM < 0 {
+			// Omit encoder losses targeting synthetic messages absent from the decoded client request.
+			return "", false
+		}
 		if strings.HasPrefix(afterMsg, ".parts[") {
 			pIdx, afterPart, okPart := parseLeadingBracketIndex(afterMsg[len(".parts"):])
 			if okPart && mIdx < len(coords.partIdx) && pIdx >= 0 && pIdx < len(coords.partIdx[mIdx]) {
 				origP := coords.partIdx[mIdx][pIdx]
+				if origP < 0 {
+					// Omit encoder losses targeting synthetic recovery placeholder parts.
+					return "", false
+				}
 				return fmt.Sprintf("messages[%d].parts[%d]%s", origM, origP, afterPart), true
 			}
 		}

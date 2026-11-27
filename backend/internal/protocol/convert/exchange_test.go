@@ -2044,15 +2044,82 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 	require.Error(t, bufErr)
 	require.GreaterOrEqual(t, chatToGemBuf.LossCounts()[string(ir.LossReplayTokenDropped)], 1)
 
-	// ReencodeUpstreamLosses returns remapped pipeline, mutation, and encoder losses
-	// for mutated requests without mutating the original Exchange.
-	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect) ([]ir.Loss, bool, error) {
+	// ReencodeUpstreamLosses remaps recovery losses via ReencodeEditor and
+	// updates source coordinates when parts are removed or replaced before encoding.
+	reBytes, reLosses, changed, reErr := chatToGemBuf.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
 		req.Messages[0].Parts[0].Cache = &ir.CacheMark{}
-		return []ir.Loss{{Kind: ir.LossReplayTokenDropped, Path: "messages[0].parts[0]"}}, true, nil
+		edit.RecordPartLoss(0, 0, ir.LossReplayTokenDropped)
+		return true, nil
 	})
 	require.NoError(t, reErr)
 	require.True(t, changed)
 	require.NotEmpty(t, reBytes)
 	require.Contains(t, reLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[0].parts[0]"})
 	require.Contains(t, reLosses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: "messages[0].parts[0]"})
+
+	// Removing parts[0] during recovery must shift coordinates so post-mutation
+	// encoder losses on the surviving part still point to original parts[1],
+	// while synthetic placeholder parts omit synthetic encoder losses.
+	encOnlyCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAntigravityClaude,
+		Data:   "enc_secret_sig",
+	})
+	require.NoError(t, err)
+	msgWithEncryptedAndCachedText := []byte(`{
+		"model":"claude-sonnet-4-5",
+		"max_tokens":256,
+		"messages":[
+			{"role":"user","content":"continue"},
+			{"role":"assistant","content":[
+				{"type":"thinking","thinking":"","signature":"` + encOnlyCarrier + `"},
+				{"type":"text","text":"cached answer","cache_control":{"type":"ephemeral"}}
+			]},
+			{"role":"user","content":"next"}
+		]
+	}`)
+	shiftedEx, err := NewExchange(msgWithEncryptedAndCachedText, Options{
+		Route: Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect: Dialect{
+				Name:          "antigravity",
+				ReplayScheme:  ir.SchemeAntigravityClaude,
+				SchemaDialect: SchemaAntigravity,
+			},
+		},
+		Runtime: newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	shiftedBytes, shiftedLosses, shiftedChanged, shiftedErr := shiftedEx.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
+		edit.RecordPartLoss(1, 0, ir.LossReplayTokenDropped)
+		edit.SetMessageParts(1, []ir.Part{req.Messages[1].Parts[1]}, []int{1})
+		return true, nil
+	})
+	require.NoError(t, shiftedErr)
+	require.True(t, shiftedChanged)
+	require.NotEmpty(t, shiftedBytes)
+	require.Contains(t, shiftedLosses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[1].parts[0]"})
+	foundShiftedCache := false
+	for _, loss := range shiftedLosses {
+		if loss.Kind == ir.LossCacheMarkDropped {
+			require.True(t, strings.HasPrefix(loss.Path, "messages[1].parts[1]"), "expected shifted cache_mark_dropped on messages[1].parts[1], got %q", loss.Path)
+			foundShiftedCache = true
+		}
+	}
+	require.True(t, foundShiftedCache, "expected cache_mark_dropped loss on surviving cached text part")
+
+	// Synthetic replacement parts tagged with source index -1 must suppress
+	// encoder losses rather than emitting negative indices.
+	synthBytes, synthLosses, synthChanged, synthErr := shiftedEx.ReencodeUpstreamLosses(func(_ *ir.Request, _ *Dialect, edit *ReencodeEditor) (bool, error) {
+		edit.RecordPartLoss(1, 0, ir.LossReplayTokenDropped)
+		edit.SetMessageParts(1, []ir.Part{{Kind: ir.PartText, Text: "(content removed)", Cache: &ir.CacheMark{}}}, []int{-1})
+		return true, nil
+	})
+	require.NoError(t, synthErr)
+	require.True(t, synthChanged)
+	require.NotEmpty(t, synthBytes)
+	for _, loss := range synthLosses {
+		require.NotContains(t, loss.Path, "[-1]")
+		require.NotEqual(t, ir.LossCacheMarkDropped, loss.Kind)
+	}
 }

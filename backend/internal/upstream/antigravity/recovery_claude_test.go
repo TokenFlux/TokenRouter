@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -338,5 +339,114 @@ func TestRecoverClaudeIR_ThinkingPlusToolsStageAndBudgetRectification(t *testing
 		require.NoError(t, err)
 		require.NoError(t, outResp.Body.Close())
 		require.Contains(t, string(restoredBody), ">= 1024")
+	})
+}
+
+// TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords
+// exercises three Claude signature-recovery edge cases: stripping a tool-call
+// signature from a tool-only assistant message, recording tool_lowered losses
+// when stage two downgrades unsigned tool_use and tool_result blocks to text,
+// and preserving original part indices on post-mutation cache_mark_dropped losses.
+func TestRecoverClaudeIR_ToolOnlySignatureStripStage2ToolLossesAndShiftedCoords(t *testing.T) {
+	t.Run("stage1_strips_rejected_tool_signature_from_tool_only_assistant_message", func(t *testing.T) {
+		msgBody := []byte(`{
+			"model":"claude-sonnet-4-5-thinking",
+			"max_tokens":1024,
+			"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}],
+			"messages":[
+				{"role":"user","content":"look up status"},
+				{"role":"assistant","content":[
+					{"type":"tool_use","id":"toolu_signed_only","name":"lookup","input":{"q":"health"}}
+				]},
+				{"role":"user","content":[
+					{"type":"tool_result","tool_use_id":"toolu_signed_only","content":"ok"}
+				]}
+			]
+		}`)
+
+		mem := &testScopedCallMemory{}
+		mem.Remember("toolu_signed_only", convert.CallBinding{
+			UpstreamID: "toolu_signed_only",
+			Token: &ir.ReplayToken{
+				Scheme: ir.SchemeAntigravityClaude,
+				Data:   "rejected_tool_sig_42",
+			},
+		})
+		ex := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, msgBody, "claude-sonnet-4-5-thinking", true, mem)
+		initialGemini, err := ex.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(initialGemini), `"thoughtSignature":"rejected_tool_sig_42"`)
+
+		reencoded, losses, changed, err := ex.ReencodeUpstreamLosses(stripIRThinkingForClaudeRecovery)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.NotContains(t, string(reencoded), "rejected_tool_sig_42")
+		require.NotContains(t, string(reencoded), `"thoughtSignature"`)
+		require.Equal(t, map[string]int{
+			string(ir.LossReplayTokenDropped): 1,
+		}, upstream.CountLosses(losses))
+	})
+
+	t.Run("stage2_records_tool_lowered_when_downgrading_unsigned_tool_history", func(t *testing.T) {
+		msgBody := []byte(`{
+			"model":"claude-sonnet-4-5-thinking",
+			"max_tokens":1024,
+			"tools":[{"name":"run_check","input_schema":{"type":"object","properties":{"cmd":{"type":"string"}}}}],
+			"messages":[
+				{"role":"user","content":"check status"},
+				{"role":"assistant","content":[
+					{"type":"tool_use","id":"toolu_unsigned_1","name":"run_check","input":{"cmd":"uptime"}}
+				]},
+				{"role":"user","content":[
+					{"type":"tool_result","tool_use_id":"toolu_unsigned_1","content":"up 2 days"}
+				]}
+			]
+		}`)
+
+		ex := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, msgBody, "claude-sonnet-4-5-thinking", true, nil)
+		reencoded, losses, changed, err := ex.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.NotContains(t, string(reencoded), `"functionCall"`)
+		require.NotContains(t, string(reencoded), `"functionResponse"`)
+		require.Contains(t, string(reencoded), "(tool_use) name=run_check id=toolu_unsigned_1")
+		require.Contains(t, string(reencoded), "(tool_result) tool_use_id=toolu_unsigned_1")
+		require.Equal(t, map[string]int{
+			string(ir.LossToolLowered): 2,
+		}, upstream.CountLosses(losses))
+	})
+
+	t.Run("stage1_removing_encrypted_thinking_keeps_cached_text_loss_on_original_part_index", func(t *testing.T) {
+		encOnlyCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeAntigravityClaude,
+			Data:   "enc_only_sig_block",
+		})
+		require.NoError(t, err)
+		msgBody := []byte(`{
+			"model":"claude-sonnet-4-5-thinking",
+			"max_tokens":1024,
+			"messages":[
+				{"role":"user","content":"question"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"","signature":"` + encOnlyCarrier + `"},
+					{"type":"text","text":"cached reply","cache_control":{"type":"ephemeral"}}
+				]},
+				{"role":"user","content":"follow up"}
+			]
+		}`)
+
+		ex := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, msgBody, "claude-sonnet-4-5-thinking", true, nil)
+		_, losses, changed, err := ex.ReencodeUpstreamLosses(stripIRThinkingForClaudeRecovery)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "messages[1].parts[0]"})
+		foundCacheLoss := false
+		for _, loss := range losses {
+			if loss.Kind == ir.LossCacheMarkDropped {
+				require.True(t, strings.HasPrefix(loss.Path, "messages[1].parts[1]"), "cache_mark_dropped must point to original parts[1], got %q", loss.Path)
+				foundCacheLoss = true
+			}
+		}
+		require.True(t, foundCacheLoss, "expected cache_mark_dropped loss for cached text part")
 	})
 }
