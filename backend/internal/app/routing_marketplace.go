@@ -27,8 +27,9 @@ import (
 // receives current attributes and availability probes. Its statistics adapter
 // exposes dashboard token/user totals, while price and modality calls delegate
 // to shared billing components so public presentation uses the assembled
-// pricing readers. Personal browsing reads explicit grants from current user
-// storage without passing identity records into routing or changing public visibility.
+// pricing readers. Personal browsing reads explicit grants and public-group
+// denials from current user storage without passing identity records into
+// routing or changing public visibility.
 
 // marketplacePrices adapts billing quotes and model modalities for marketplace
 // presentation.
@@ -44,23 +45,28 @@ type marketplaceStats struct {
 	source *usage.DashboardService // public dashboard totals
 }
 
-// marketplaceGroupAccess narrows current user storage to exclusive group grants.
+// marketplaceGroupAccess narrows current user storage to marketplace group
+// visibility lists.
 type marketplaceGroupAccess struct {
 	users identity.UserRepository // current identity storage reader
 }
 
-// AllowedGroupIDs reads explicit exclusive grants without administrator bypass.
-// Missing or inactive accounts fail closed. Returned IDs are copied so callers
-// cannot mutate the identity repository's loaded permission slice.
-func (a marketplaceGroupAccess) AllowedGroupIDs(ctx context.Context, userID int64) ([]int64, error) {
+// GroupAccess reads explicit exclusive grants and public-group denials without
+// administrator bypass. Missing or inactive accounts fail closed. Returned IDs
+// are copied so callers cannot mutate the identity repository's loaded
+// permission slices.
+func (a marketplaceGroupAccess) GroupAccess(ctx context.Context, userID int64) (routing.MarketplaceAccess, error) {
 	user, err := a.users.GetByID(ctx, userID)
 	if err != nil {
-		return nil, err
+		return routing.MarketplaceAccess{}, err
 	}
 	if user == nil || !user.IsActive() {
-		return nil, apperror.Unauthorized("UNAUTHORIZED", "User not active")
+		return routing.MarketplaceAccess{}, apperror.Unauthorized("UNAUTHORIZED", "User not active")
 	}
-	return slices.Clone(user.AllowedGroups), nil
+	return routing.MarketplaceAccess{
+		AllowedGroups:        slices.Clone(user.AllowedGroups),
+		DisabledPublicGroups: slices.Clone(user.DisabledPublicGroups),
+	}, nil
 }
 
 // provideMarketplace binds groups, settings, requestable models, and
@@ -115,9 +121,10 @@ func (p marketplacePrices) GetModelModalities(model string) ([]string, []string)
 	return p.calculator.GetModelModalities(model)
 }
 
-// provideMarketplaceHTTP combines the marketplace with public statistics and grants.
-// The identity store supplies fresh personal permissions independently of the
-// homepage reader; the same handler serves separately registered visibility scopes.
+// provideMarketplaceHTTP combines the marketplace with public statistics and
+// account group permissions. The identity store supplies fresh personal
+// permissions independently of the homepage reader; the same handler serves
+// separately registered visibility scopes.
 func provideMarketplaceHTTP(core *routing.Marketplace, dashboard *usage.DashboardService, users *identitypostgres.UserStore) *routinghttp.MarketplaceHandler {
 	return routinghttp.NewMarketplaceHandler(core, marketplaceStats{source: dashboard}, marketplaceGroupAccess{users: users})
 }

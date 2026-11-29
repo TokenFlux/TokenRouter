@@ -79,13 +79,13 @@
 | 接口 | 认证与缓存 | 可见分组范围 |
 | --- | --- | --- |
 | `/api/v1/marketplace/models` | 公开（首页复用） | `active`、非 `exclusive`、至少有一个 `active` 提供商且有可请求模型的分组 |
-| `/api/v1/marketplace/models/available` | JWT，`Cache-Control: private, no-store` | 公开分组 + 当前用户 `AllowedGroups` 授权的专属分组（管理员同样按本人授权查询） |
+| `/api/v1/marketplace/models/available` | JWT，`Cache-Control: private, no-store` | 未在当前用户 `DisabledPublicGroups` 中的公开分组 + `AllowedGroups` 授权的专属分组（管理员同样按本人配置查询） |
 
 可见性与展示规则：
 
-- 专属分组授权读取当前账户存储，读取失败返回错误，客户端不能指定其他用户或范围。专属分组同样须满足启用、活跃提供商和可请求模型条件；容量与探测历史只查询筛选后的可见分组。
-- 响应字段 `is_exclusive` 标识专属分组。前端在品牌标签前显示金色皇冠「专属」胶囊并将专属分组置顶；两类内部按后台顺序和 ID 排序，不因临时价格或实时错误重排。
-- 个人禁用列表不影响市场浏览，价格沿用分组报价（不叠加个人倍率或团队范围）。切换账户立即清空旧目录，请求代次与账户身份校验阻止迟到响应写回。
+- 个人市场读取当前账户存储中的 `AllowedGroups` 与 `DisabledPublicGroups`，读取失败返回错误，客户端不能指定其他用户或覆盖权限范围。公开与专属分组均须满足启用、活跃提供商和可请求模型条件，容量与探测历史只查询筛选后的可见分组。
+- 响应字段 `is_exclusive` 标识专属分组。前端在品牌标签前显示金色皇冠「专属」胶囊并将专属分组置顶，两类内部按后台顺序和 ID 排序，不因临时价格或实时错误重排。
+- 公开市场不读取个人分组权限，个人市场排除 `DisabledPublicGroups` 中的公开分组（与创建 API Key 的分组绑定规则一致），价格沿用分组报价（不叠加个人倍率或团队范围）。切换账户立即清空旧目录，请求代次与账户身份校验阻止迟到响应写回。
 - 展示品牌优先取 `display_brand`，为空时取分组名。公开分组返回描述、品牌、倍率和模型数，不暴露单一上游平台；模型保留自身厂商与能力信息，与展示品牌无关。
 - 分组「基本信息」提供「显示最高优惠标签」和「显示倍率标签」（默认开启），存在 `routing_policy.features_config` 的 `hide_marketplace_max_discount` 和 `hide_marketplace_rate_multiplier`（`true` 隐藏，随创建、编辑、复制保存）。
 - 市场接口将上述开关下发为 `hide_max_discount` 和 `hide_rate_multiplier` 供前端隐藏标题徽章，不影响计价与兑换计算；最高优惠标签仍要求存在有效折扣。

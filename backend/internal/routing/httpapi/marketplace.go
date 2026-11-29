@@ -14,13 +14,13 @@ import (
 )
 
 // marketplace.go serves public and personal model listings with homepage
-// statistics.
-// Public model browsing can omit current capacity aggregation while retaining
-// model, price, and availability data returned by routing. The HTTP parameter
-// selects that work before the marketplace query; homepage totals use a
-// separate statistics reader and the same success envelope. Personal browsing
-// reads current grants for the authenticated subject, and private responses
-// instruct shared and browser HTTP caches not to store their contents.
+// statistics. Public model browsing can omit current capacity aggregation while
+// retaining model, price, and availability data returned by routing. The HTTP
+// parameter selects that work before the marketplace query, and homepage totals
+// use a separate statistics reader with the same success envelope. Personal
+// browsing reads current exclusive grants and public-group denials for the
+// authenticated subject, and private responses instruct shared and browser HTTP
+// caches not to store their contents.
 
 // MarketplaceStatsReader supplies token and user totals for public homepage
 // responses.
@@ -31,12 +31,14 @@ type MarketplaceStatsReader interface {
 	PublicStats(context.Context) (dto.ModelMarketplaceStats, error)
 }
 
-// MarketplaceGroupAccess reads current exclusive grants for authenticated users.
+// MarketplaceGroupAccess reads current group visibility permissions for
+// authenticated users.
 type MarketplaceGroupAccess interface {
-	// AllowedGroupIDs returns current exclusive grants for the supplied account.
-	// A read failure must return an error rather than an empty permission set;
-	// callers must authenticate userID before invoking this method.
-	AllowedGroupIDs(context.Context, int64) ([]int64, error)
+	// GroupAccess returns current exclusive grants and public-group denials for
+	// the supplied account. A read failure must return an error rather than an
+	// empty permission set; callers must authenticate userID before invoking this
+	// method.
+	GroupAccess(context.Context, int64) (routing.MarketplaceAccess, error)
 }
 
 // MarketplaceHandler serves public and personal browsing with aggregate homepage
@@ -44,12 +46,12 @@ type MarketplaceGroupAccess interface {
 type MarketplaceHandler struct {
 	marketplace *routing.Marketplace   // authorized group model reader
 	stats       MarketplaceStatsReader // public homepage totals reader
-	access      MarketplaceGroupAccess // current exclusive grant reader
+	access      MarketplaceGroupAccess // current account group permission reader
 }
 
-// NewMarketplaceHandler binds marketplace data, public statistics, and user grants.
-// The access reader is required for personal queries; a nil reader leaves public
-// queries usable and makes personal queries fail closed.
+// NewMarketplaceHandler binds marketplace data, public statistics, and account
+// group permissions. The access reader is required for personal queries; a nil
+// reader leaves public queries usable and makes personal queries fail closed.
 func NewMarketplaceHandler(marketplace *routing.Marketplace, stats MarketplaceStatsReader, access MarketplaceGroupAccess) *MarketplaceHandler {
 	return &MarketplaceHandler{marketplace: marketplace, stats: stats, access: access}
 }
@@ -72,9 +74,10 @@ func (h *MarketplaceHandler) ListPublic(c *gin.Context) {
 	httpx.Success(c, dto.ModelMarketplaceGroupsFromRouting(groups))
 }
 
-// ListAvailable returns public groups and the authenticated user's exclusive groups.
-// User identity comes only from JWT middleware; query parameters cannot select
-// another account or grant access. Permission failures stop catalog assembly,
+// ListAvailable returns eligible public groups and authorized exclusive groups
+// for the authenticated user. User identity comes only from JWT middleware, so
+// query parameters cannot select another account or override server-stored
+// grants and public-group denials. Permission failures stop catalog assembly,
 // and include_capacity has the same default and validation as public browsing.
 func (h *MarketplaceHandler) ListAvailable(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
@@ -92,12 +95,16 @@ func (h *MarketplaceHandler) ListAvailable(c *gin.Context) {
 		httpx.ErrorFrom(c, apperror.InternalServer("MARKETPLACE_ACCESS_UNAVAILABLE", "Marketplace permissions are unavailable"))
 		return
 	}
-	allowed, err := h.access.AllowedGroupIDs(c.Request.Context(), subject.UserID)
+	access, err := h.access.GroupAccess(c.Request.Context(), subject.UserID)
 	if err != nil {
 		httpx.ErrorFrom(c, err)
 		return
 	}
-	groups, err := h.marketplace.ListVisible(c.Request.Context(), allowed, routing.MarketplaceListOptions{IncludeCapacity: includeCapacity})
+	groups, err := h.marketplace.ListVisible(
+		c.Request.Context(),
+		access,
+		routing.MarketplaceListOptions{IncludeCapacity: includeCapacity},
+	)
 	if err != nil {
 		httpx.ErrorFrom(c, err)
 		return
@@ -128,7 +135,8 @@ func RegisterPublicMarketplaceRoutes(v1 *gin.RouterGroup, endpoint *MarketplaceH
 
 // RegisterUserMarketplaceRoutes binds personal browsing below authenticated routes.
 // The caller installs JWT, panel limits, and audit middleware before registration;
-// public marketplace registration remains separate and never consults user grants.
+// public marketplace registration remains separate and never consults user group
+// permissions.
 func RegisterUserMarketplaceRoutes(authenticated *gin.RouterGroup, endpoint *MarketplaceHandler) {
 	authenticated.GET("/marketplace/models/available", endpoint.ListAvailable)
 }

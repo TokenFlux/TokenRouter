@@ -17,9 +17,10 @@ import (
 )
 
 // marketplace_test.go verifies public and authenticated marketplace HTTP contracts.
-// Controlled grants expose authorization changes between requests, while real
-// catalog assembly and JSON decoding protect group isolation, response metadata,
-// and optional capacity behavior without a database or upstream provider.
+// Controlled group permissions expose grant and public-denial changes between
+// requests, while real catalog assembly and JSON decoding protect group
+// isolation, response metadata, and optional capacity behavior without a
+// database or upstream provider.
 
 // marketplaceHTTPGroups supplies one group with provider membership for
 // market browsing tests.
@@ -38,11 +39,12 @@ type marketplaceHTTPModels struct{}
 // marketplacePersonalGroups provides public and exclusive groups in repository order.
 type marketplacePersonalGroups struct{}
 
-// marketplaceHTTPAccess supplies mutable grants and records authenticated account reads.
+// marketplaceHTTPAccess supplies mutable group permissions and records
+// authenticated account reads.
 type marketplaceHTTPAccess struct {
-	allowed []int64 // current exclusive group grants
-	userID  int64   // last authenticated account identifier
-	err     error   // injected permission read failure
+	access routing.MarketplaceAccess // current server-side group permissions
+	userID int64                     // last authenticated account identifier
+	err    error                     // injected permission read failure
 }
 
 // ListActive returns one fixture group with an active provider association.
@@ -114,21 +116,25 @@ func (marketplacePersonalGroups) ListActive(context.Context) ([]routing.Group, e
 		{ID: 1, ActiveProviderCount: 1},
 		{ID: 2, ActiveProviderCount: 1, IsExclusive: true},
 		{ID: 3, ActiveProviderCount: 1, IsExclusive: true},
+		{ID: 4, ActiveProviderCount: 1},
 	}, nil
 }
 
-// AllowedGroupIDs records the account before returning the currently configured grants.
-func (a *marketplaceHTTPAccess) AllowedGroupIDs(_ context.Context, userID int64) ([]int64, error) {
+// GroupAccess records userID on the stub and returns the configured exclusive
+// grants, public-group denials, and optional read error. Tests mutate access
+// and err between requests while keeping slices read-only during a call.
+func (a *marketplaceHTTPAccess) GroupAccess(_ context.Context, userID int64) (routing.MarketplaceAccess, error) {
 	a.userID = userID
-	return a.allowed, a.err
+	return a.access, a.err
 }
 
-// TestMarketplacePersonalAuthorization serves requests before and after grant
-// revocation. Authentication context determines the account, and public requests,
-// foreign grants, malformed options, and permission failures cannot expose private groups.
+// TestMarketplacePersonalAuthorization serves requests across grant changes and
+// public-group denials. Authentication context determines the account, and
+// public requests, spoofed query parameters, malformed options, and permission
+// failures cannot expose denied or private groups.
 func TestMarketplacePersonalAuthorization(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	access := &marketplaceHTTPAccess{allowed: []int64{2}}
+	access := &marketplaceHTTPAccess{access: routing.MarketplaceAccess{AllowedGroups: []int64{2}}}
 	capacity := &marketplaceHTTPCapacity{}
 	core := routing.NewMarketplace(marketplacePersonalGroups{}, nil, marketplaceHTTPModels{}, routing.RequestableResolver{}, nil, capacity, nil, routing.MarketplaceOptions{})
 	handler := NewMarketplaceHandler(core, nil, access)
@@ -143,24 +149,26 @@ func TestMarketplacePersonalAuthorization(t *testing.T) {
 	})
 	RegisterUserMarketplaceRoutes(personal, handler)
 	for _, scenario := range []struct {
-		name          string  // named authorization scenario
-		path          string  // requested relative endpoint
-		authenticated bool    // installs the fixture identity
-		grants        []int64 // current server-side permissions
-		readErr       error   // permission reader failure
-		status        int     // expected HTTP status
-		ids           []int64 // expected visible group order
+		name          string                    // named authorization scenario
+		path          string                    // requested relative endpoint
+		authenticated bool                      // installs the fixture identity
+		permissions   routing.MarketplaceAccess // current server-side permissions
+		readErr       error                     // permission reader failure
+		status        int                       // expected HTTP status
+		ids           []int64                   // expected visible group order
 	}{
-		{"anonymous", "/models/available", false, []int64{2}, nil, 401, nil},
-		{"own grants", "/models/available?include_capacity=false&user_id=8&allowed_groups=3", true, []int64{2}, nil, 200, []int64{2, 1}},
-		{"other account", "/models/available?include_capacity=false", true, []int64{3}, nil, 200, []int64{3, 1}},
-		{"revoked", "/models/available?include_capacity=false", true, nil, nil, 200, []int64{1}},
-		{"public", "/models?include_capacity=false", true, []int64{2}, nil, 200, []int64{1}},
-		{"invalid option", "/models/available?include_capacity=bad", true, []int64{2}, nil, 400, nil},
-		{"read failure", "/models/available", true, []int64{2}, errors.New("permission store unavailable"), 500, nil},
+		{"anonymous", "/models/available", false, routing.MarketplaceAccess{AllowedGroups: []int64{2}}, nil, 401, nil},
+		{"own grants", "/models/available?include_capacity=false&user_id=8&allowed_groups=3&disabled_public_groups=4", true, routing.MarketplaceAccess{AllowedGroups: []int64{2}}, nil, 200, []int64{2, 1, 4}},
+		{"other account", "/models/available?include_capacity=false", true, routing.MarketplaceAccess{AllowedGroups: []int64{3}}, nil, 200, []int64{3, 1, 4}},
+		{"revoked", "/models/available?include_capacity=false", true, routing.MarketplaceAccess{}, nil, 200, []int64{1, 4}},
+		{"disabled public group", "/models/available?include_capacity=false", true, routing.MarketplaceAccess{AllowedGroups: []int64{2}, DisabledPublicGroups: []int64{1}}, nil, 200, []int64{2, 4}},
+		{"all public disabled", "/models/available?include_capacity=false", true, routing.MarketplaceAccess{DisabledPublicGroups: []int64{1, 4}}, nil, 200, []int64{}},
+		{"public", "/models?include_capacity=false", true, routing.MarketplaceAccess{AllowedGroups: []int64{2}, DisabledPublicGroups: []int64{1}}, nil, 200, []int64{1, 4}},
+		{"invalid option", "/models/available?include_capacity=bad", true, routing.MarketplaceAccess{AllowedGroups: []int64{2}}, nil, 400, nil},
+		{"read failure", "/models/available", true, routing.MarketplaceAccess{AllowedGroups: []int64{2}}, errors.New("permission store unavailable"), 500, nil},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			access.allowed = scenario.grants
+			access.access = scenario.permissions
 			access.err = scenario.readErr
 			request := httptest.NewRequest(http.MethodGet, "/api/v1/marketplace"+scenario.path, nil)
 			if scenario.authenticated {
@@ -180,7 +188,7 @@ func TestMarketplacePersonalAuthorization(t *testing.T) {
 			ids := make([]int64, 0, len(body.Data))
 			for _, group := range body.Data {
 				ids = append(ids, group.ID)
-				require.Equal(t, group.ID != 1, group.IsExclusive)
+				require.Equal(t, group.ID == 2 || group.ID == 3, group.IsExclusive)
 			}
 			require.Equal(t, scenario.ids, ids)
 			if scenario.name != "public" {

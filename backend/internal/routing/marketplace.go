@@ -18,12 +18,12 @@ import (
 )
 
 // marketplace.go assembles authorized group model listings with quotes, route
-// attributes, and optional observations.
-// Visible groups must have active provider counts and requestable model
-// definitions before prices or observations are assembled. Group visibility
-// requires explicit grants for exclusive groups and a resolved catalog.
-// Exclusive results precede public groups; repository order remains stable
-// within each category. Public entrypoints supply no exclusive grants.
+// attributes, and optional observations. Visible groups must have active
+// provider counts and requestable model definitions before prices or
+// observations are assembled. Group visibility requires explicit grants for
+// exclusive groups, excludes denied public groups, and requires a resolved
+// catalog. Exclusive results precede public groups; repository order remains
+// stable within each category. Public entrypoints supply zero-value access.
 //
 // Provider prefetch can share rows across groups; failure selects per-group
 // model resolution instead. Visible definitions retain public IDs, pricing
@@ -110,6 +110,17 @@ type ModelMarketplaceModel struct {
 	// all execute natively. This distinguishes the native subset from the overall
 	// requestable entries carried in Protocols.
 	NativeProtocols []capability.ProtocolID // protocols native across resolved routes
+}
+
+// MarketplaceAccess carries per-account group visibility restrictions for
+// personal marketplace queries. The zero value grants no exclusive groups and
+// denies no public groups.
+type MarketplaceAccess struct {
+	// AllowedGroups admits exclusive groups by ID, while DisabledPublicGroups
+	// excludes public groups by ID; cross-category IDs have no effect on the
+	// other group kind.
+	AllowedGroups        []int64 // authorized exclusive group IDs
+	DisabledPublicGroups []int64 // denied public group IDs
 }
 
 // MarketplaceListOptions chooses whether a marketplace query includes runtime
@@ -277,26 +288,30 @@ func NewMarketplace(groups MarketplaceGroups, settings MarketplaceSettings, mode
 }
 
 // ListPublic returns only public groups using the shared marketplace assembly.
-// No exclusive grants are supplied, even when the HTTP caller happens to have
-// a session. Repository failures and model-resolution failures return errors.
+// No exclusive grants or public-group denials are supplied, even when the HTTP
+// caller happens to have a session. Repository failures and model-resolution
+// failures return errors.
 func (s *Marketplace) ListPublic(ctx context.Context, options MarketplaceListOptions) ([]ModelMarketplaceGroup, error) {
-	return s.ListVisible(ctx, nil, options)
+	return s.ListVisible(ctx, MarketplaceAccess{}, options)
 }
 
-// ListVisible assembles public groups and explicitly authorized exclusive groups.
-// Callers obtain exclusiveGroupIDs from trusted, current user permissions;
-// nil grants restrict the result to public groups. Active repository records
-// require active providers and requestable models before display enrichment.
+// ListVisible assembles eligible public groups and explicitly authorized
+// exclusive groups for an account. Callers populate access from trusted,
+// current user permissions: AllowedGroups admits exclusive groups,
+// DisabledPublicGroups excludes public groups, and the zero value restricts
+// results to all eligible public groups. Active repository records also require
+// active providers and requestable models before display enrichment.
 //
-// Authorization filtering precedes model resolution, attribute batching, and
-// optional observation reads. Exclusive groups precede public groups while
-// preserving repository order within each category. Provider prefetch failures
-// fall back to individual reads; model-resolution failures abort the query.
-// Optional attributes, observations, and currency metadata may remain absent
-// without hiding otherwise eligible groups. IncludeCapacity disables capacity
-// work when false, while probe history remains limited to visible groups.
+// Group access filtering precedes provider prefetch, model resolution,
+// attribute batching, and optional observation reads so excluded groups incur
+// no catalog work. Exclusive groups precede public groups while preserving
+// repository order within each category. Provider prefetch failures fall back
+// to individual reads; model-resolution failures abort the query. Optional
+// attributes, observations, and currency metadata may remain absent without
+// hiding otherwise eligible groups. IncludeCapacity disables capacity work when
+// false, while probe history remains limited to visible groups.
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_visibility
-func (s *Marketplace) ListVisible(ctx context.Context, exclusiveGroupIDs []int64, options MarketplaceListOptions) ([]ModelMarketplaceGroup, error) {
+func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess, options MarketplaceListOptions) ([]ModelMarketplaceGroup, error) {
 	if s.requestable.Attributes != nil && ModelAttributesFromContext(ctx) == nil {
 		ctx = WithModelAttributes(ctx, s.requestable.Attributes)
 	}
@@ -305,20 +320,41 @@ func (s *Marketplace) ListVisible(ctx context.Context, exclusiveGroupIDs []int64
 		return nil, fmt.Errorf("list active groups: %w", err)
 	}
 
-	allowed := make(map[int64]struct{}, len(exclusiveGroupIDs))
-	for _, id := range exclusiveGroupIDs {
+	allowed := make(map[int64]struct{}, len(access.AllowedGroups))
+	for _, id := range access.AllowedGroups {
 		allowed[id] = struct{}{}
+	}
+	disabledPublic := make(map[int64]struct{}, len(access.DisabledPublicGroups))
+	for _, id := range access.DisabledPublicGroups {
+		disabledPublic[id] = struct{}{}
+	}
+
+	eligibleGroups := make([]Group, 0, len(groups))
+	for i := range groups {
+		group := &groups[i]
+		if group.ActiveProviderCount <= 0 {
+			continue
+		}
+		if group.IsExclusive {
+			if _, authorized := allowed[group.ID]; !authorized {
+				continue
+			}
+		} else {
+			if _, denied := disabledPublic[group.ID]; denied {
+				continue
+			}
+		}
+		eligibleGroups = append(eligibleGroups, *group)
+	}
+	if len(eligibleGroups) == 0 {
+		return []ModelMarketplaceGroup{}, nil
 	}
 
 	providersByGroup, providersPrefetched := s.PrefetchProviders(ctx)
-	visibleGroups := make([]Group, 0, len(groups))
-	definitions := make(map[int64][]MarketplaceModelDef, len(groups))
-	for i := range groups {
-		group := &groups[i]
-		_, authorized := allowed[group.ID]
-		if (group.IsExclusive && !authorized) || group.ActiveProviderCount <= 0 {
-			continue
-		}
+	visibleGroups := make([]Group, 0, len(eligibleGroups))
+	definitions := make(map[int64][]MarketplaceModelDef, len(eligibleGroups))
+	for i := range eligibleGroups {
+		group := &eligibleGroups[i]
 
 		var models []MarketplaceModelDef
 		var resolveErr error

@@ -109,6 +109,13 @@ type marketplaceSettingRepoStub struct {
 	settings                map[string]string // supplied stored setting strings
 }
 
+// marketplaceCountingModels records provider-prefetch and per-group model
+// resolution calls while returning one requestable model per queried group.
+type marketplaceCountingModels struct {
+	prefetchCalls int     // recorded provider prefetch count
+	resolved      []int64 // recorded resolved group IDs
+}
+
 // TestMarketplaceHeaderTagVisibility decodes stored display flags and lists a
 // public group. Only boolean true hides each tag, and quote requests continue
 // to receive the configured group multiplier for every flag combination.
@@ -1117,6 +1124,30 @@ func TestMarketplaceUsesRouteAttributes(t *testing.T) {
 	require.False(t, *result[0].Attributes.Temperature)
 }
 
+// Prefetch increments prefetchCalls and reports prefetch unavailable without an
+// error. That false result directs ListVisible to invoke
+// ResolveRequestableModels individually for each eligible group.
+func (m *marketplaceCountingModels) Prefetch(context.Context) ([]routing.CatalogueProvider, bool, error) {
+	m.prefetchCalls++
+	return nil, false, nil
+}
+
+// ResolveRequestableModels records the dereferenced group ID and returns one
+// alias model definition. Callers must pass a non-nil id pointer and treat the
+// returned protocol slices as shared fixture storage.
+func (m *marketplaceCountingModels) ResolveRequestableModels(_ context.Context, id *int64, _ string) routing.RequestableModelsResult {
+	m.resolved = append(m.resolved, *id)
+	return routing.RequestableModelsResult{
+		Models: []routing.RequestableModel{{
+			ID:              "alias",
+			PricingModel:    "priced",
+			UpstreamModels:  []string{"upstream"},
+			Protocols:       marketplaceLoadingProtocols,
+			NativeProtocols: marketplaceLoadingProtocols[:1],
+		}},
+	}
+}
+
 // TestMarketplaceExclusiveVisibility grants a private group alongside a public
 // catalog. Grants control every enrichment read, while provider/model exclusions,
 // public-only access, category order, and unchanged pricing remain observable.
@@ -1131,7 +1162,11 @@ func TestMarketplaceExclusiveVisibility(t *testing.T) {
 		observations := &marketplaceLoadingObservations{}
 		prices := &marketplaceLoadingPrices{}
 		svc := routing.NewMarketplace(groups, nil, marketplaceLoadingModels{}, routing.RequestableResolver{}, prices, observations, observations, routing.MarketplaceOptions{Now: time.Now})
-		result, err := svc.ListVisible(context.Background(), []int64{1, 3, 4, 99}, routing.MarketplaceListOptions{IncludeCapacity: includeCapacity})
+		result, err := svc.ListVisible(
+			context.Background(),
+			routing.MarketplaceAccess{AllowedGroups: []int64{1, 3, 4, 99}},
+			routing.MarketplaceListOptions{IncludeCapacity: includeCapacity},
+		)
 		require.NoError(t, err)
 		require.Len(t, result, 2)
 		require.Equal(t, int64(1), result[0].ID)
@@ -1152,10 +1187,85 @@ func TestMarketplaceExclusiveVisibility(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, public, 1)
 		require.Equal(t, int64(2), public[0].ID)
-		denied, err := svc.ListVisible(context.Background(), []int64{99}, routing.MarketplaceListOptions{})
+		denied, err := svc.ListVisible(
+			context.Background(),
+			routing.MarketplaceAccess{AllowedGroups: []int64{99}},
+			routing.MarketplaceListOptions{},
+		)
 		require.NoError(t, err)
 		require.Equal(t, public, denied)
 	}
+}
+
+// TestMarketplaceDisabledPublicGroups denies selected public groups while
+// combining cross-category IDs in both permission slices. Denied public groups
+// skip provider prefetch, model resolution, attribute reads, capacity, and
+// probe history, while public browsing continues to expose all active public
+// groups.
+func TestMarketplaceDisabledPublicGroups(t *testing.T) {
+	groups := &marketplaceGroupRepoStub{groups: []routing.Group{
+		{ID: 10, ActiveProviderCount: 1, RateMultiplier: 1, AvailabilityProbeConfig: routing.GroupAvailabilityProbeConfig{Enabled: true}},
+		{ID: 20, ActiveProviderCount: 1, RateMultiplier: 2, AvailabilityProbeConfig: routing.GroupAvailabilityProbeConfig{Enabled: true}},
+		{ID: 30, ActiveProviderCount: 1, RateMultiplier: 3, IsExclusive: true, AvailabilityProbeConfig: routing.GroupAvailabilityProbeConfig{Enabled: true}},
+	}}
+	models := &marketplaceCountingModels{}
+	observations := &marketplaceLoadingObservations{}
+	prices := &marketplaceLoadingPrices{}
+	attributeGroups := []int64(nil)
+	options := routing.MarketplaceOptions{
+		Now: time.Now,
+		Attributes: func(_ context.Context, defs map[int64][]routing.RequestableModel) (map[int64]map[string]routing.MarketplaceModelAttributes, error) {
+			for id := range defs {
+				attributeGroups = append(attributeGroups, id)
+			}
+			return nil, nil
+		},
+	}
+	svc := routing.NewMarketplace(groups, nil, models, routing.RequestableResolver{}, prices, observations, observations, options)
+
+	result, err := svc.ListVisible(
+		context.Background(),
+		routing.MarketplaceAccess{
+			AllowedGroups:        []int64{10, 30},
+			DisabledPublicGroups: []int64{10, 30},
+		},
+		routing.MarketplaceListOptions{IncludeCapacity: true},
+	)
+	require.NoError(t, err)
+	require.Len(t, result, 2)
+	require.Equal(t, int64(30), result[0].ID)
+	require.True(t, result[0].IsExclusive)
+	require.Equal(t, int64(20), result[1].ID)
+	require.False(t, result[1].IsExclusive)
+	require.Equal(t, 1, models.prefetchCalls)
+	require.Equal(t, []int64{20, 30}, models.resolved)
+	require.ElementsMatch(t, []int64{20, 30}, attributeGroups)
+	require.Equal(t, []int64{30, 20}, observations.capacityGroups)
+	require.Equal(t, []int64{30, 20}, observations.availabilityGroups)
+
+	models.prefetchCalls = 0
+	models.resolved = nil
+	attributeGroups = nil
+	observations = &marketplaceLoadingObservations{}
+	svcAllDenied := routing.NewMarketplace(groups, nil, models, routing.RequestableResolver{}, prices, observations, observations, options)
+	empty, err := svcAllDenied.ListVisible(
+		context.Background(),
+		routing.MarketplaceAccess{DisabledPublicGroups: []int64{10, 20}},
+		routing.MarketplaceListOptions{IncludeCapacity: true},
+	)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	require.Zero(t, models.prefetchCalls)
+	require.Empty(t, models.resolved)
+	require.Empty(t, attributeGroups)
+	require.Zero(t, observations.capacityCalls)
+	require.Nil(t, observations.availabilityGroups)
+
+	public, err := svcAllDenied.ListPublic(context.Background(), routing.MarketplaceListOptions{})
+	require.NoError(t, err)
+	require.Len(t, public, 2)
+	require.Equal(t, int64(10), public[0].ID)
+	require.Equal(t, int64(20), public[1].ID)
 }
 
 // TestMarketplaceServiceTiersFollowRouteAndPolicy evaluates marketplace display
