@@ -1247,9 +1247,10 @@ func serializeMessagesMediaBlock(
 }
 
 // serializeToolResultSlot encodes one paired trackedToolResultSlot into a
-// Messages "tool_result" JSON block while keeping nested images inside content[].
-// Single plain-text results serialize as compact string content, whereas mixed
-// or cache-annotated results serialize as inner block arrays.
+// Messages "tool_result" JSON block while keeping nested images, documents, and
+// tool_reference blocks inside content[]. Single plain-text results serialize as
+// compact string content, whereas tool_reference, media, mixed, or
+// cache-annotated results serialize as inner block arrays.
 func serializeToolResultSlot(slot *trackedToolResultSlot, losses *[]ir.Loss) (jsontext.Value, error) {
 	cache := encodeCacheControl(slot.part.Cache, slot.partPath+".cache", losses)
 	unknown := restoreOrDropExtra(slot.part.Extra, slot.partPath, losses)
@@ -1312,11 +1313,33 @@ func serializeToolResultSlot(slot *trackedToolResultSlot, losses *[]ir.Loss) (js
 			if ok {
 				innerBlocks = append(innerBlocks, rawMedia)
 			}
+
+		case ir.PartToolReference:
+			// Force block-array serialization even when tool_reference is the sole
+			// item because Anthropic requires typed object elements for tool references.
+			plainCandidate = false
+			singlePlainText = nil
+			if child.ToolRef == nil || strings.TrimSpace(child.ToolRef.Name) == "" {
+				continue
+			}
+			cCache := encodeCacheControl(child.Cache, cPath+".cache", losses)
+			cUnknown := restoreOrDropExtra(child.Extra, cPath, losses)
+			rawRef, err := marshalDeterministic(wireToolReferenceBlock{
+				Type:         "tool_reference",
+				ToolName:     child.ToolRef.Name,
+				CacheControl: cCache,
+				Unknown:      cUnknown,
+			})
+			if err != nil {
+				return nil, err
+			}
+			innerBlocks = append(innerBlocks, jsontext.Value(rawRef))
 		}
 	}
 
 	// Emit compact string content for empty or single unannotated plain-text
-	// outputs, and use inner block arrays whenever media, cache_control, or Extra exist.
+	// outputs, and use inner block arrays whenever tool_reference, media,
+	// cache_control, or Extra exist.
 	var contentVal jsontext.Value
 	switch {
 	case len(innerBlocks) == 0:

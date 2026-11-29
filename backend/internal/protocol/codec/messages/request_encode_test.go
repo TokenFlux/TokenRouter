@@ -259,3 +259,59 @@ func TestEncodeRequestThinkingModesAndSingleProtocolLawQ2(t *testing.T) {
 		require.Equal(t, dec1, dec2, "Law Q2 violated for native Messages effort=%s", effort)
 	}
 }
+
+// TestEncodeRequestToolReferenceForeignMetadataLosses encodes a single nested
+// PartToolReference carrying a synthetic Part.ID and foreign OpenAI Extra
+// members. EncodeRequest must keep tool_result.content serialized as a block
+// array, emit id_rewritten and extra_dropped losses, and pass VerifyEssence.
+func TestEncodeRequestToolReferenceForeignMetadataLosses(t *testing.T) {
+	maxOut := int64(256)
+	req := &ir.Request{
+		Model:           "claude-sonnet-4-5",
+		MaxOutputTokens: &maxOut,
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "ToolSearch",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "search"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "toolu_1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "toolu_1",
+						Content: []ir.Part{{
+							Kind:    ir.PartToolReference,
+							ID:      "ref_item_1",
+							ToolRef: &ir.ToolReference{Name: "lookup_ticket"},
+							Extra: ir.Extra{
+								Origin:  protocol.ProtocolOpenAIResponses,
+								Members: map[string]jsontext.Value{"x_foreign": jsontext.Value(`1`)},
+							},
+						}},
+					},
+				}},
+			},
+		},
+	}
+
+	encoded, losses, err := EncodeRequest(req, ir.Dialect{})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]`)
+	require.Empty(t, testkit.ValidateMessagesRequest(encoded, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+	redecoded, err := DecodeRequest(encoded)
+	require.NoError(t, err)
+	diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(redecoded), losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}

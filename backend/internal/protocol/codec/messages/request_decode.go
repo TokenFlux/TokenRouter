@@ -826,6 +826,13 @@ func decodeRequestBlock(raw jsontext.Value, msgRole ir.Role) (ir.Part, bool, err
 		}
 		return decodeToolResultBlock(trimmed)
 
+	case "tool_reference":
+		var ref wireToolReferenceBlock
+		if err := unmarshalJSONObject(trimmed, &ref); err != nil {
+			return ir.Part{}, false, err
+		}
+		return ir.Part{}, false, errors.New("tool_reference block is only allowed inside tool_result content")
+
 	case "":
 		return ir.Part{}, false, errors.New("content block requires non-empty type")
 
@@ -915,8 +922,8 @@ func decodeMediaRequestBlock(trimmed []byte, modality ir.MediaType, allowOpaqueF
 }
 
 // decodeToolResultBlock parses an Anthropic "tool_result" block into a
-// PartToolResult carrying non-nil text and media Content parts. Scalar string
-// and block-array payloads normalize into Content while other JSON types error.
+// PartToolResult carrying non-nil text, media, and tool_reference Content parts.
+// Scalar string and block-array payloads normalize into Content while other JSON types error.
 func decodeToolResultBlock(trimmed []byte) (ir.Part, bool, error) {
 	var tr wireToolResultBlock
 	if err := unmarshalJSONObject(trimmed, &tr); err != nil {
@@ -976,10 +983,11 @@ func decodeToolResultBlock(trimmed []byte) (ir.Part, bool, error) {
 	}, true, nil
 }
 
-// decodeToolResultInnerBlock parses one nested text, image, or document block
-// inside a tool_result content array. Empty placeholder text blocks return
-// keep=false, while unsupported inner block types return an error so decoded
-// ToolResult.Content slices always satisfy ir.Validate.
+// decodeToolResultInnerBlock parses one nested text, image, document, or
+// tool_reference block inside a tool_result content array. Empty placeholder
+// text blocks return keep=false, while blank tool_reference names or unsupported
+// inner block types return an error so decoded ToolResult.Content slices always
+// satisfy ir.Validate.
 func decodeToolResultInnerBlock(raw jsontext.Value) (ir.Part, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	blockType, fastOK := peekKnownBlockType(trimmed)
@@ -1017,6 +1025,25 @@ func decodeToolResultInnerBlock(raw jsontext.Value) (ir.Part, bool, error) {
 
 	case "document":
 		return decodeMediaRequestBlock(trimmed, ir.MediaDocument, false)
+
+	case "tool_reference":
+		var ref wireToolReferenceBlock
+		if err := unmarshalJSONObject(trimmed, &ref); err != nil {
+			return ir.Part{}, false, err
+		}
+		if strings.TrimSpace(ref.ToolName) == "" {
+			return ir.Part{}, false, errors.New("tool_reference block requires non-empty tool_name")
+		}
+		cache, err := decodeCacheControl(ref.CacheControl)
+		if err != nil {
+			return ir.Part{}, false, err
+		}
+		return ir.Part{
+			Kind:    ir.PartToolReference,
+			ToolRef: &ir.ToolReference{Name: ref.ToolName},
+			Cache:   cache,
+			Extra:   toExtra(ref.Unknown),
+		}, true, nil
 
 	default:
 		if fastOK {
@@ -1076,7 +1103,7 @@ func appendJSONArrayElementSpans(dst [][]byte, trimmed []byte) ([][]byte, error)
 
 // peekKnownBlockType extracts an unescaped "type" string constant when "type"
 // is either the leading or the trailing top-level member of trimmed and matches
-// one of the seven modeled Anthropic request content block kinds. Checking both
+// one of the eight modeled Anthropic request content block kinds. Checking both
 // ends covers struct-ordered SDK payloads ("type" first) and sorted-map JSON
 // payloads ("type" last) with zero allocations while falling back to full
 // wireTypeProbe decoding for escaped, middle-positioned, or unknown types.
@@ -1091,7 +1118,7 @@ func peekKnownBlockType(trimmed []byte) (string, bool) {
 }
 
 // peekLeadingKnownBlockType checks whether the opening member of trimmed is an
-// unescaped "type" key matching one of the seven modeled content block kinds.
+// unescaped "type" key matching one of the eight modeled content block kinds.
 // Callers must pass a slice of at least ten bytes beginning with '{'; escaped
 // characters, control bytes, non-"type" first keys, or unknown kinds return ("", false).
 func peekLeadingKnownBlockType(trimmed []byte) (string, bool) {
@@ -1166,7 +1193,7 @@ func peekTrailingKnownBlockType(trimmed []byte) (string, bool) {
 	return typ, true
 }
 
-// matchKnownBlockType maps raw unescaped block-type bytes onto one of the seven
+// matchKnownBlockType maps raw unescaped block-type bytes onto one of the eight
 // modeled Anthropic request block constants without allocating on the heap.
 // Unrecognized or empty byte slices return ("", false) so callers fall back to wireTypeProbe.
 func matchKnownBlockType(raw []byte) (string, bool) {
@@ -1185,6 +1212,8 @@ func matchKnownBlockType(raw []byte) (string, bool) {
 		return "tool_use", true
 	case "tool_result":
 		return "tool_result", true
+	case "tool_reference":
+		return "tool_reference", true
 	default:
 		return "", false
 	}

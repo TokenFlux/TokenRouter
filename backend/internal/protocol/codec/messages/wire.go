@@ -196,10 +196,18 @@ type wireToolUseBlock struct {
 type wireToolResultBlock struct {
 	Type         string                    `json:"type"`                   // fixed "tool_result" block discriminator
 	ToolUseID    string                    `json:"tool_use_id"`            // correlated assistant tool_use ID
-	Content      jsontext.Value            `json:"content,omitzero"`       // scalar string or inner text/media array
+	Content      jsontext.Value            `json:"content,omitzero"`       // scalar string or inner text/media/tool_reference array
 	IsError      bool                      `json:"is_error,omitzero"`      // true when tool execution failed
 	CacheControl *wireCacheControl         `json:"cache_control,omitzero"` // optional prompt cache breakpoint
 	Unknown      map[string]jsontext.Value `json:",embed"`                 // unmodeled tool_result members
+}
+
+// wireToolReferenceBlock decodes or serializes a Messages "tool_reference" block inside tool_result.content.
+type wireToolReferenceBlock struct {
+	Type         string                    `json:"type"`                   // fixed "tool_reference" block discriminator
+	ToolName     string                    `json:"tool_name"`              // referenced tool identifier
+	CacheControl *wireCacheControl         `json:"cache_control,omitzero"` // optional prompt cache breakpoint
+	Unknown      map[string]jsontext.Value `json:",embed"`                 // unmodeled tool_reference members
 }
 
 // wireInboundTool decodes one entry from the top-level Messages tools array.

@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -379,6 +380,9 @@ func inspectMessagesContent(msgIdx int, role string, mObj map[string]jsonNode, o
 			}
 			validateMessagesToolResultInner(bPath, bObj, add)
 
+		case "tool_reference":
+			add("MSG-TOOL-PAIRING", bPath, "tool_reference block may only appear inside tool_result content")
+
 		default:
 			if role == "user" {
 				sawNonToolResultInUser = true
@@ -388,7 +392,8 @@ func inspectMessagesContent(msgIdx int, role string, mObj map[string]jsonNode, o
 	return toolUses, toolResults, startsWithThinking
 }
 
-// validateMessagesToolResultInner rejects empty text blocks nested inside a tool_result content array.
+// validateMessagesToolResultInner rejects empty text blocks and blank
+// tool_reference names nested inside a tool_result content array.
 func validateMessagesToolResultInner(basePath string, bObj map[string]jsonNode, add func(string, string, string)) {
 	inner, hasInner := bObj["content"]
 	if !hasInner || inner.kind != nodeArray {
@@ -398,9 +403,15 @@ func validateMessagesToolResultInner(basePath string, bObj map[string]jsonNode, 
 		if item.kind != nodeObject {
 			continue
 		}
-		if iType, _, _ := nodeStringField(item.objVal, "type"); iType == "text" {
+		iType, _, _ := nodeStringField(item.objVal, "type")
+		switch iType {
+		case "text":
 			if txt, _, _ := nodeStringField(item.objVal, "text"); txt == "" {
 				add("MSG-EMPTY-TEXT", fmt.Sprintf("%s.content[%d].text", basePath, i), "nested tool_result text block must not be empty")
+			}
+		case "tool_reference":
+			if toolName, _, _ := nodeStringField(item.objVal, "tool_name"); strings.TrimSpace(toolName) == "" {
+				add("MSG-TOOL-NAME", fmt.Sprintf("%s.content[%d].tool_name", basePath, i), "nested tool_reference block requires non-empty tool_name")
 			}
 		}
 	}

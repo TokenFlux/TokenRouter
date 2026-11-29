@@ -132,3 +132,74 @@ func TestEncodeRequestDialectControlsAndExtensions(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
+
+// TestEncodeRequestStandaloneToolReferenceFallback encodes unlowered
+// PartToolReference blocks inside Chat tool replies across normal, mixed-metadata,
+// and structured error results. Encoded payloads must pass strict Chat request
+// validation and reconcile every semantic difference under VerifyEssence.
+func TestEncodeRequestStandaloneToolReferenceFallback(t *testing.T) {
+	req := &ir.Request{
+		Model: "gpt-4.1",
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "ToolSearch",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "search"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{
+					{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`}},
+					{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "c2", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`}},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID: "c1",
+							Content: []ir.Part{
+								{Kind: ir.PartText, Text: "found:"},
+								{
+									Kind:    ir.PartToolReference,
+									ID:      "ref_chat_1",
+									ToolRef: &ir.ToolReference{Name: "lookup_ticket"},
+									Cache:   &ir.CacheMark{TTL: "5m"},
+									Extra: ir.Extra{
+										Origin:  protocol.ProtocolAnthropicMessages,
+										Members: map[string]jsontext.Value{"x_ref": jsontext.Value(`1`)},
+									},
+								},
+							},
+						},
+					},
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID:  "c2",
+							IsError: true,
+							Content: []ir.Part{
+								{Kind: ir.PartText, Text: "err:"},
+								{Kind: ir.PartToolReference, ToolRef: &ir.ToolReference{Name: "close_ticket"}},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	encoded, losses, err := EncodeRequest(req, ir.Dialect{})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"lookup_ticket"`)
+	require.Empty(t, testkit.ValidateChatRequest(encoded, testkit.RequestValidationOptions{}))
+
+	dst, err := DecodeRequest(encoded)
+	require.NoError(t, err)
+	diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(dst), losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}

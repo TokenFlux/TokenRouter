@@ -47,7 +47,7 @@ type openStreamPart struct {
 
 // Validate checks structural invariants on req, including Part union branch
 // exclusivity, message roles, dedicated tool-turn placement, ToolResult.Content
-// text/media restrictions, tool declarations, and raw JSON extension values.
+// text/media/tool_reference restrictions, tool declarations, and raw JSON extension values.
 // Nil requests or any violated invariant return a path-qualified error.
 func Validate(req *Request) error {
 	if req == nil {
@@ -330,7 +330,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 
 	switch p.Kind {
 	case PartText:
-		if p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {
+		if p.Reasoning != nil || p.Call != nil || p.Result != nil || p.ToolRef != nil || p.Media != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: text part must not populate non-text union branches", path)
 		}
 		if p.Token != nil && (loc == locSystem || loc == locToolResult || (loc == locMessage && msgRole != RoleAssistant)) {
@@ -354,7 +354,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		return validateReplayToken(p.Token, path+".token", loc == locStreamStart)
 
 	case PartRefusal:
-		if p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {
+		if p.Reasoning != nil || p.Call != nil || p.Result != nil || p.ToolRef != nil || p.Media != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: refusal part must not populate non-refusal union branches", path)
 		}
 		return nil
@@ -363,7 +363,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		if p.Reasoning == nil {
 			return fmt.Errorf("%s: reasoning part requires non-nil reasoning branch", path)
 		}
-		if p.Text != "" || p.Call != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {
+		if p.Text != "" || p.Call != nil || p.Result != nil || p.ToolRef != nil || p.Media != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: reasoning part must not populate other union branches", path)
 		}
 		return validateReplayToken(p.Reasoning.Token, path+".reasoning.token", loc == locStreamStart)
@@ -372,7 +372,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		if p.Call == nil {
 			return fmt.Errorf("%s: tool_call part requires non-nil call branch", path)
 		}
-		if p.Text != "" || p.Reasoning != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {
+		if p.Text != "" || p.Reasoning != nil || p.Result != nil || p.ToolRef != nil || p.Media != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: tool_call part must not populate other union branches", path)
 		}
 		if loc == locMessage && p.Call.Incomplete {
@@ -387,7 +387,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		if p.Result == nil {
 			return fmt.Errorf("%s: tool_result part requires non-nil result branch", path)
 		}
-		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.Media != nil || p.Opaque != nil {
+		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.ToolRef != nil || p.Media != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: tool_result part must not populate other union branches", path)
 		}
 		if isNonZeroToolRef(p.Result.Tool) {
@@ -397,8 +397,8 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		}
 		for i, child := range p.Result.Content {
 			cPath := fmt.Sprintf("%s.result.content[%d]", path, i)
-			if child.Kind != PartText && child.Kind != PartMedia {
-				return fmt.Errorf("%s: tool_result content allows only text and media parts, got %q", cPath, child.Kind)
+			if child.Kind != PartText && child.Kind != PartMedia && child.Kind != PartToolReference {
+				return fmt.Errorf("%s: tool_result content allows only text, media, and tool_reference parts, got %q", cPath, child.Kind)
 			}
 			if err := validatePart(child, cPath, locToolResult, ""); err != nil {
 				return err
@@ -406,11 +406,23 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		}
 		return nil
 
+	case PartToolReference:
+		if p.ToolRef == nil {
+			return fmt.Errorf("%s: tool_reference part requires non-nil tool_ref branch", path)
+		}
+		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Media != nil || p.Opaque != nil {
+			return fmt.Errorf("%s: tool_reference part must not populate other union branches", path)
+		}
+		if strings.TrimSpace(p.ToolRef.Name) == "" {
+			return fmt.Errorf("%s.tool_ref: tool_reference requires non-empty name", path)
+		}
+		return nil
+
 	case PartMedia:
 		if p.Media == nil {
 			return fmt.Errorf("%s: media part requires non-nil media branch", path)
 		}
-		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Opaque != nil {
+		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.Result != nil || p.ToolRef != nil || p.Opaque != nil {
 			return fmt.Errorf("%s: media part must not populate other union branches", path)
 		}
 		return validateMedia(*p.Media, path+".media", loc == locStreamStart)
@@ -419,7 +431,7 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 		if p.Opaque == nil {
 			return fmt.Errorf("%s: opaque part requires non-nil opaque branch", path)
 		}
-		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.Result != nil || p.Media != nil {
+		if p.Text != "" || p.Reasoning != nil || p.Call != nil || p.Result != nil || p.ToolRef != nil || p.Media != nil {
 			return fmt.Errorf("%s: opaque part must not populate other union branches", path)
 		}
 		return validateOpaqueItem(*p.Opaque, path+".opaque")
@@ -430,13 +442,17 @@ func validatePart(p Part, path string, loc partLocation, msgRole Role) error {
 }
 
 // validatePartLocation enforces container and speaker-role placement rules for
-// kind. Tool turns accept only tool_result parts, tool calls require assistant
+// kind. Tool turns accept only tool_result parts, tool_reference parts appear
+// exclusively inside nested tool_result content, tool calls require assistant
 // turns or response output, and system or nested tool_result slices reject calls.
 func validatePartLocation(kind PartKind, path string, loc partLocation, msgRole Role) error {
 	switch kind {
-	case PartText, PartReasoning, PartToolCall, PartToolResult, PartMedia, PartRefusal, PartOpaque:
+	case PartText, PartReasoning, PartToolCall, PartToolResult, PartToolReference, PartMedia, PartRefusal, PartOpaque:
 	default:
 		return fmt.Errorf("%s: invalid part kind %q", path, kind)
+	}
+	if kind == PartToolReference && loc != locToolResult {
+		return fmt.Errorf("%s: tool_reference part is only allowed inside tool_result content", path)
 	}
 
 	switch loc {
@@ -455,8 +471,8 @@ func validatePartLocation(kind PartKind, path string, loc partLocation, msgRole 
 			return fmt.Errorf("%s: tool_call part is only allowed in assistant messages, got role %q", path, msgRole)
 		}
 	case locToolResult:
-		if kind != PartText && kind != PartMedia {
-			return fmt.Errorf("%s: tool_result content allows only text and media parts, got %q", path, kind)
+		if kind != PartText && kind != PartMedia && kind != PartToolReference {
+			return fmt.Errorf("%s: tool_result content allows only text, media, and tool_reference parts, got %q", path, kind)
 		}
 	case locResponse, locStreamStart, locStreamEnd:
 		if kind == PartToolResult {

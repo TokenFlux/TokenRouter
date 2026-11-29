@@ -507,9 +507,16 @@ func stripIRThinkingAndToolsForClaudeRecovery(req *ir.Request, _ *convert.Dialec
 						sourceParts = append(sourceParts, convert.ReencodePartSource{Part: p, Suffix: suffix})
 						continue
 					}
-					// Only the child's text survives in the joined header. Record any
-					// discarded metadata before the original content slots disappear.
+					// Only the child's text or tool_reference name survives in the joined
+					// header. Record any discarded metadata or unlowered reference kind
+					// before the original content slots disappear.
 					path := fmt.Sprintf("messages[%d].parts[%d]%s", m, p, suffix)
+					if child.Kind == ir.PartToolReference {
+						edit.RecordLoss(ir.Loss{Kind: ir.LossToolLowered, Path: path})
+					}
+					if child.ID != "" {
+						edit.RecordLoss(ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+					}
 					if child.Cache != nil {
 						edit.RecordLoss(ir.Loss{Kind: ir.LossCacheMarkDropped, Path: path})
 					}
@@ -591,8 +598,8 @@ func formatDowngradedIRToolCall(call *ir.ToolCall) string {
 }
 
 // formatDowngradedIRToolResult joins the tool correlation header and its
-// nonempty text children into the visible user message used during recovery.
-// The caller emits media as separate parts in their original order.
+// nonempty text or tool_reference children into the visible user message used
+// during recovery. The caller emits media as separate parts in their original order.
 func formatDowngradedIRToolResult(res *ir.ToolResult) string {
 	header := "(tool_result)"
 	if res.CallID != "" {
@@ -604,8 +611,15 @@ func formatDowngradedIRToolResult(res *ir.ToolResult) string {
 
 	lines := []string{header}
 	for _, child := range res.Content {
-		if child.Kind == ir.PartText && child.Text != "" {
-			lines = append(lines, child.Text)
+		switch child.Kind {
+		case ir.PartText:
+			if child.Text != "" {
+				lines = append(lines, child.Text)
+			}
+		case ir.PartToolReference:
+			if child.ToolRef != nil && child.ToolRef.Name != "" {
+				lines = append(lines, child.ToolRef.Name)
+			}
 		}
 	}
 	return strings.Join(lines, "\n")

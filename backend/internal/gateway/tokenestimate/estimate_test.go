@@ -421,3 +421,52 @@ func TestProjectCountingPayloadPreservesPreviousResponseID(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"model":"gpt-5.4","input":"full"}`, string(marshaledWithoutPrev))
 }
+
+// TestAnthropicEstimatesToolReferenceBlocks feeds Anthropic Messages payloads
+// containing single and mixed tool_reference blocks inside tool_result.content
+// into Anthropic. Token estimation must succeed without decoding errors and
+// increase as additional tool_reference entries are appended.
+func TestAnthropicEstimatesToolReferenceBlocks(t *testing.T) {
+	singleRef := []byte(`{
+		"model": "claude-sonnet-4-5",
+		"max_tokens": 512,
+		"tools": [
+			{"name": "ToolSearch", "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}}},
+			{"name": "lookup_ticket", "defer_loading": true, "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}}}
+		],
+		"messages": [
+			{"role": "user", "content": "Find ticket tools."},
+			{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "ToolSearch", "input": {"query": "ticket"}}]},
+			{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "tool_reference", "tool_name": "lookup_ticket"}]}]}
+		]
+	}`)
+	cntSingle, err := Anthropic(singleRef)
+	require.NoError(t, err)
+	require.Positive(t, cntSingle)
+
+	mixedRef := []byte(`{
+		"model": "claude-sonnet-4-5",
+		"max_tokens": 512,
+		"tools": [
+			{"name": "ToolSearch", "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}}},
+			{"name": "lookup_ticket", "defer_loading": true, "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}}},
+			{"name": "close_support_ticket_with_audit_summary", "defer_loading": true, "input_schema": {"type": "object"}}
+		],
+		"messages": [
+			{"role": "user", "content": "Find ticket tools."},
+			{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "ToolSearch", "input": {"query": "ticket"}}]},
+			{"role": "user", "content": [{
+				"type": "tool_result",
+				"tool_use_id": "toolu_1",
+				"content": [
+					{"type": "text", "text": "Discovered matched tools for support operations:"},
+					{"type": "tool_reference", "tool_name": "lookup_ticket"},
+					{"type": "tool_reference", "tool_name": "close_support_ticket_with_audit_summary"}
+				]
+			}]}
+		]
+	}`)
+	cntMixed, err := Anthropic(mixedRef)
+	require.NoError(t, err)
+	require.Greater(t, cntMixed, cntSingle)
+}

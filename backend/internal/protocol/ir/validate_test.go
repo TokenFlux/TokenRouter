@@ -423,3 +423,91 @@ func TestValidateStreamInvariants(t *testing.T) {
 		})
 	}
 }
+
+// TestValidatePartToolReferenceLocationAndUnionExclusivity checks placement and
+// union exclusivity invariants for PartToolReference across requests, responses,
+// and streams. Valid tool_reference items inside ToolResult.Content must pass,
+// while outer locations, blank names, and conflicting union branches must fail.
+func TestValidatePartToolReferenceLocationAndUnionExclusivity(t *testing.T) {
+	validReq := &Request{
+		Model: "claude-sonnet-4-5",
+		Messages: []Message{
+			{Role: RoleUser, Parts: []Part{{Kind: PartText, Text: "find tool"}}},
+			{
+				Role: RoleAssistant,
+				Parts: []Part{{
+					Kind: PartToolCall,
+					Call: &ToolCall{CallID: "toolu_1", Tool: ToolRef{Kind: ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: RoleTool,
+				Parts: []Part{{
+					Kind: PartToolResult,
+					Result: &ToolResult{
+						CallID: "toolu_1",
+						Content: []Part{
+							{Kind: PartText, Text: "matched:"},
+							{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}},
+						},
+					},
+				}},
+			},
+		},
+	}
+	require.NoError(t, Validate(validReq))
+
+	// Reject PartToolReference outside ToolResult.Content.
+	sysReq := validReq.Clone()
+	sysReq.System = []Part{{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}}}
+	require.Error(t, Validate(sysReq))
+
+	for _, role := range []Role{RoleUser, RoleAssistant, RoleTool} {
+		roleReq := validReq.Clone()
+		roleReq.Messages = append(roleReq.Messages, Message{
+			Role:  role,
+			Parts: []Part{{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}}},
+		})
+		require.Error(t, Validate(roleReq), "role=%s must reject top-level PartToolReference", role)
+	}
+
+	require.Error(t, ValidateResponse(&Response{
+		Parts:  []Part{{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}}},
+		Finish: Finish{Reason: FinishStop},
+	}))
+
+	require.Error(t, ValidateStream([]Event{
+		{Kind: EventResponseStart, Response: &ResponseMeta{ID: "r1"}},
+		{Kind: EventPartStart, Index: 0, Part: &Part{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}}},
+		{Kind: EventPartEnd, Index: 0, Part: &Part{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}}},
+		{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishStop}},
+	}))
+
+	require.Error(t, ValidateStream([]Event{
+		{Kind: EventResponseStart, Response: &ResponseMeta{ID: "r2"}},
+		{Kind: EventPartStart, Index: 0, Part: &Part{Kind: PartText}},
+		{Kind: EventPartEnd, Index: 0, Part: &Part{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}}},
+		{Kind: EventResponseEnd, Finish: &Finish{Reason: FinishStop}},
+	}))
+
+	// Reject missing/blank ToolRef and conflicting union fields on PartToolReference.
+	badChildren := []Part{
+		{Kind: PartToolReference},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "   "}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Text: "conflict"},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Media: &Media{Type: MediaImage, Source: MediaSourceURL, Data: "https://example.com/x.png"}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Reasoning: &Reasoning{Segments: []string{"x"}}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Call: &ToolCall{CallID: "c2", Tool: ToolRef{Kind: ToolFunction, Name: "fn"}}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Result: &ToolResult{CallID: "c2", Content: []Part{}}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Opaque: &OpaqueItem{Origin: protocol.ProtocolAnthropicMessages, Type: "x", Raw: jsontext.Value(`{}`)}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Annotations: []Annotation{{Kind: "url_citation", URL: "https://example.com"}}},
+		{Kind: PartToolReference, ToolRef: &ToolReference{Name: "fn"}, Token: &ReplayToken{Data: "tok"}},
+		{Kind: PartText, Text: "ok", ToolRef: &ToolReference{Name: "fn"}},
+		{Kind: PartMedia, Media: &Media{Type: MediaImage, Source: MediaSourceURL, Data: "https://example.com/x.png"}, ToolRef: &ToolReference{Name: "fn"}},
+	}
+	for i, bad := range badChildren {
+		badReq := validReq.Clone()
+		badReq.Messages[2].Parts[0].Result.Content = []Part{bad}
+		require.Error(t, Validate(badReq), "bad child %d (%+v) must fail Validate", i, bad)
+	}
+}

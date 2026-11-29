@@ -1039,11 +1039,12 @@ func encodeAssistantStageTurn(
 // encodePairedToolReply encodes one claimed tool_result slot into a role="tool"
 // wireOutMessage and returns any relocated user-turn attribution and media parts.
 //
-// Chat role="tool" messages accept only text content, so supported image,
-// audio, or document attachments inside result.Content move into a following
-// user message with "[Tool output media for call <id>]" while leaving
-// toolOutputMediaMarker inside the role="tool" content and recording LossMediaRelocated.
-// Error results wrap joined text inside {"error": "...", "is_error": true}.
+// Chat role="tool" messages accept only text content, so nested tool_reference
+// items lower into text with LossToolLowered and supported image, audio, or
+// document attachments inside result.Content move into a following user message
+// with "[Tool output media for call <id>]" while leaving toolOutputMediaMarker
+// inside the role="tool" content and recording LossMediaRelocated. Error results
+// wrap joined text inside {"error": "...", "is_error": true}.
 func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wireOutMessage, []jsontext.Value, error) {
 	if slot.msgID != "" && slot.msgPath != "" {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: slot.msgPath + ".id"})
@@ -1066,6 +1067,24 @@ func encodePairedToolReply(slot *trackedToolResultSlot, losses *[]ir.Loss) (wire
 		switch child.Kind {
 		case ir.PartText:
 			textParts = append(textParts, trackedReqPart{part: child, path: cPath})
+		case ir.PartToolReference:
+			if child.ToolRef == nil {
+				continue
+			}
+			// Lower standalone tool_reference blocks into PartText while keeping ID,
+			// Cache, and Extra on the tracked part so encodeToolResultContent emits
+			// standard Chat metadata losses at cPath.
+			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: cPath})
+			textParts = append(textParts, trackedReqPart{
+				part: ir.Part{
+					Kind:  ir.PartText,
+					ID:    child.ID,
+					Text:  child.ToolRef.Name,
+					Cache: child.Cache,
+					Extra: child.Extra,
+				},
+				path: cPath,
+			})
 		case ir.PartMedia:
 			recordPartMetadataLosses(child, cPath, true, losses)
 			cUnknown := restoreOrDropExtra(child.Extra, cPath, losses)

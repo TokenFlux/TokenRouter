@@ -294,6 +294,130 @@ func TestDecodeAndEncodeSubObjectUnknownFieldsAndDisabledThinkingEffort(t *testi
 	}
 }
 
+// TestDecodeAndEncodeToolReferenceRoundTripAndRejections decodes Anthropic
+// Messages tool_result blocks containing single and interleaved tool_reference
+// items alongside cache_control and vendor Extra members. Valid tool_reference
+// blocks must round-trip as block arrays with zero Loss and byte-identical Law
+// Q2 fixed points, while blank tool_name values, duplicate JSON keys, and
+// top-level tool_reference blocks outside tool_result.content must fail decoding.
+func TestDecodeAndEncodeToolReferenceRoundTripAndRejections(t *testing.T) {
+	singleBody := []byte(`{"model":"claude-sonnet-4-5","max_tokens":512,"tools":[{"name":"ToolSearch","input_schema":{"type":"object"}},{"name":"lookup_ticket","defer_loading":true,"input_schema":{"type":"object","properties":{"id":{"type":"string"}}}}],"messages":[{"role":"user","content":"Find the ticket tool."},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_search","name":"ToolSearch","input":{"query":"ticket"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_search","content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]}]}]}`)
+	require.Empty(t, testkit.ValidateMessagesRequest(singleBody, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+	decSingle, err := DecodeRequest(singleBody)
+	require.NoError(t, err)
+	require.Len(t, decSingle.Messages[2].Parts[0].Result.Content, 1)
+	require.Equal(t, ir.PartToolReference, decSingle.Messages[2].Parts[0].Result.Content[0].Kind)
+	require.Equal(t, "lookup_ticket", decSingle.Messages[2].Parts[0].Result.Content[0].ToolRef.Name)
+
+	encSingle, lossesSingle, err := EncodeRequest(decSingle, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, lossesSingle)
+	require.Contains(t, string(encSingle), `"content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]`)
+	require.Empty(t, testkit.ValidateMessagesRequest(encSingle, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+	redecSingle, err := DecodeRequest(encSingle)
+	require.NoError(t, err)
+	reencSingle, lossesSingle2, err := EncodeRequest(redecSingle, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, lossesSingle2)
+	require.Equal(t, encSingle, reencSingle)
+
+	// Interleaved [text, tool_reference(with cache_control + extra), image, tool_reference(trailing type), document] preserves exact element order.
+	mixedBody := []byte(`{
+		"model": "claude-sonnet-4-5",
+		"max_tokens": 512,
+		"tools": [{"name": "ToolSearch", "input_schema": {"type": "object"}}],
+		"messages": [
+			{"role": "user", "content": "Search tools."},
+			{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_mix", "name": "ToolSearch", "input": {"query": "ops"}}]},
+			{"role": "user", "content": [{
+				"type": "tool_result",
+				"tool_use_id": "toolu_mix",
+				"content": [
+					{"type": "text", "text": "Matched tools:"},
+					{"type": "tool_reference", "tool_name": "lookup_ticket", "cache_control": {"type": "ephemeral", "ttl": "1h"}, "x_vendor": "v1"},
+					{"type": "image", "source": {"type": "url", "url": "https://example.com/icon.png"}},
+					{"tool_name": "close_ticket", "x_mid": 2, "type": "tool_reference"},
+					{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "` + testkit.SyntheticPDFDataBase64 + `"}}
+				]
+			}]}
+		]
+	}`)
+	require.Empty(t, testkit.ValidateMessagesRequest(mixedBody, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+	decMixed, err := DecodeRequest(mixedBody)
+	require.NoError(t, err)
+	gotParts := decMixed.Messages[2].Parts[0].Result.Content
+	require.Len(t, gotParts, 5)
+	require.Equal(t, ir.PartText, gotParts[0].Kind)
+	require.Equal(t, ir.PartToolReference, gotParts[1].Kind)
+	require.Equal(t, "lookup_ticket", gotParts[1].ToolRef.Name)
+	require.Equal(t, "1h", gotParts[1].Cache.TTL)
+	require.Equal(t, `"v1"`, string(gotParts[1].Extra.Members["x_vendor"]))
+	require.Equal(t, ir.PartMedia, gotParts[2].Kind)
+	require.Equal(t, ir.MediaImage, gotParts[2].Media.Type)
+	require.Equal(t, ir.PartToolReference, gotParts[3].Kind)
+	require.Equal(t, "close_ticket", gotParts[3].ToolRef.Name)
+	require.Equal(t, `2`, string(gotParts[3].Extra.Members["x_mid"]))
+	require.Equal(t, ir.PartMedia, gotParts[4].Kind)
+	require.Equal(t, ir.MediaDocument, gotParts[4].Media.Type)
+
+	encMixed, lossesMixed, err := EncodeRequest(decMixed, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, lossesMixed)
+	redecMixed, err := DecodeRequest(encMixed)
+	require.NoError(t, err)
+	reencMixed, lossesMixed2, err := EncodeRequest(redecMixed, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, lossesMixed2)
+	require.Equal(t, encMixed, reencMixed)
+
+	invalidBodies := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "empty tool_name",
+			raw:  `{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":"x"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":""}]}]}]}`,
+			want: "non-empty tool_name",
+		},
+		{
+			name: "whitespace tool_name",
+			raw:  `{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":"x"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"   "}]}]}]}`,
+			want: "non-empty tool_name",
+		},
+		{
+			name: "duplicate key inside tool_reference",
+			raw:  `{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":"x"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"a","tool_name":"b"}]}]}]}`,
+			want: "duplicate",
+		},
+		{
+			name: "top-level user tool_reference rejected",
+			raw:  `{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]}]}`,
+			want: "only allowed inside tool_result content",
+		},
+		{
+			name: "top-level assistant tool_reference rejected",
+			raw:  `{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]}]}`,
+			want: "only allowed inside tool_result content",
+		},
+		{
+			name: "top-level tool_reference still rejects duplicate JSON keys",
+			raw:  `{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":[{"type":"tool_reference","tool_name":"a","tool_name":"b"}]}]}`,
+			want: "duplicate",
+		},
+	}
+	for _, tc := range invalidBodies {
+		t.Run(tc.name, func(t *testing.T) {
+			_, decErr := DecodeRequest([]byte(tc.raw))
+			require.Error(t, decErr)
+			require.Contains(t, decErr.Error(), tc.want)
+		})
+	}
+}
+
 // FuzzRequestDecode feeds arbitrary byte slices into DecodeRequest seeded with
 // all wire and recorded corpus Messages request fixtures. Every decoded request
 // must pass ir.Validate, encode deterministically, and satisfy Law Q2 when
@@ -315,6 +439,7 @@ func FuzzRequestDecode(f *testing.F) {
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"tools":[{"name":"fn_a","input_schema":{"type":"object"}},{"name":"fn_b","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"run"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn_a","input":{}},{"type":"tool_use","id":"t2","name":"fn_b","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"r2"},{"type":"tool_result","tool_use_id":"t1","content":"r1"}]}]}`))
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":1024,"display":"omitted"},"metadata":{"user_id":"u1","team":"core"},"output_config":{"effort":"medium","format":{"type":"json_schema","schema":{"type":"object"},"x_fmt":1},"x_oc":2},"tools":[{"name":"fn","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto","x_tc":3},"messages":[{"role":"user","content":"hi"}]}`))
 	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":" application/pdf ","data":"AAAA"},"x_doc":true},{"type":"0000","0000":"x"}]}]}`))
+	f.Add([]byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"tools":[{"name":"ToolSearch","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"q"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"ToolSearch","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"lookup_ticket","cache_control":{"type":"ephemeral"},"x_ref":1}]}]}]}`))
 	f.Add(append(append([]byte(`{"model":"claude-sonnet-4-5","max_tokens":128,"messages":[{"role":"user","content":[{"type":"text","text":"u`), 0xff), []byte(`"}]},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"r"}]}`+`]}`+`]}`)...))
 
 	f.Fuzz(func(t *testing.T, data []byte) {

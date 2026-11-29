@@ -1040,7 +1040,8 @@ func serializeToolResultRun(
 }
 
 // buildFunctionResponsePayload constructs the required JSON object for
-// functionResponse.response and extracts nested media parts for sibling
+// functionResponse.response, lowers standalone nested tool_reference items into
+// text with LossToolLowered, and extracts nested media parts for sibling
 // user-turn relocation with LossMediaRelocated. Non-error single-part JSON
 // objects pass through directly unless they match reserved wrapper keys,
 // whereas plain text wraps inside {"content":...} under standard Gemini or
@@ -1067,6 +1068,20 @@ func buildFunctionResponsePayload(
 			}
 			_ = restoreOrDropExtra(child.Extra, cPath, losses)
 			textPieces = append(textPieces, child.Text)
+
+		case ir.PartToolReference:
+			if child.ToolRef == nil {
+				continue
+			}
+			if child.ID != "" {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: cPath + ".id"})
+			}
+			if child.Cache != nil {
+				*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: cPath})
+			}
+			_ = restoreOrDropExtra(child.Extra, cPath, losses)
+			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: cPath})
+			textPieces = append(textPieces, child.ToolRef.Name)
 
 		case ir.PartMedia:
 			if mediaVal, ok := encodeMediaPart(child, cPath, losses); ok {

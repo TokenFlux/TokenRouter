@@ -429,6 +429,64 @@ func TestCarrierParsesAndRoundTripsEmbeddedWireFixtures(t *testing.T) {
 	require.True(t, sawGAAAA)
 }
 
+// TestEssenceSummarizesPartToolReference checks that ir.Essence projects nested
+// PartToolReference blocks onto EssencePart.ToolRef alongside CacheTTL and
+// HasExtra flags, and reconciles lowered PartText targets under VerifyEssence.
+func TestEssenceSummarizesPartToolReference(t *testing.T) {
+	src := &ir.Request{
+		Model: "claude-sonnet-4-5",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "search"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c1",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+						Content: []ir.Part{{
+							Kind:    ir.PartToolReference,
+							ToolRef: &ir.ToolReference{Name: "lookup_ticket"},
+							Cache:   &ir.CacheMark{TTL: "5m"},
+							Extra: ir.Extra{
+								Origin:  protocol.ProtocolAnthropicMessages,
+								Members: map[string]jsontext.Value{"x_ref": jsontext.Value(`true`)},
+							},
+						}},
+					},
+				}},
+			},
+		},
+	}
+
+	srcDoc := ir.Essence(src)
+	gotChild := srcDoc.Messages[2].Parts[0].Result.Content[0]
+	require.Equal(t, ir.PartToolReference, gotChild.Kind)
+	require.Equal(t, "lookup_ticket", gotChild.ToolRef)
+	require.Equal(t, "5m", gotChild.CacheTTL)
+	require.True(t, gotChild.HasExtra)
+
+	dst := src.Clone()
+	dst.Messages[2].Parts[0].Result.Content[0] = ir.Part{
+		Kind: ir.PartText,
+		Text: "lookup_ticket",
+	}
+	diffs, err := testkit.VerifyEssence(srcDoc, ir.Essence(dst), []ir.Loss{
+		{Kind: ir.LossToolLowered, Path: "messages[2].parts[0].result.content[0]"},
+		{Kind: ir.LossCacheMarkDropped, Path: "messages[2].parts[0].result.content[0]"},
+		{Kind: ir.LossExtraDropped, Path: "messages[2].parts[0].result.content[0]"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}
+
 // extractJSONStringsWithPrefix collects all JSON string values in raw starting
 // with prefix. Decoding stops at EOF or the first token error and returns the
 // matched strings in scan order.

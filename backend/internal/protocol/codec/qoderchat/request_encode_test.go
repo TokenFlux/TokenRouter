@@ -407,3 +407,66 @@ func TestEncodeRequestChatAndMessagesStatelessExemptions(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, diffsBracketed, testkit.FormatJSONDiff(diffsBracketed))
 }
+
+// TestEncodeRequestStandaloneToolReferenceFallback encodes unlowered
+// PartToolReference items inside paired Qoder tool replies and ID-less folded
+// tool results. Both paths must preserve exact block order, emit tool_lowered
+// losses, and reconcile cleanly via VerifyEssence.
+func TestEncodeRequestStandaloneToolReferenceFallback(t *testing.T) {
+	req := &ir.Request{
+		Model: "qwen3.8-max",
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "ToolSearch",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "search"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c1",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+						Content: []ir.Part{
+							{Kind: ir.PartText, Text: "found:"},
+							{Kind: ir.PartToolReference, ToolRef: &ir.ToolReference{Name: "lookup_ticket"}},
+						},
+					},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "",
+						Content: []ir.Part{{
+							Kind:    ir.PartToolReference,
+							ToolRef: &ir.ToolReference{Name: "close_ticket"},
+						}},
+					},
+				}},
+			},
+		},
+	}
+
+	encoded, losses, err := qoderchat.EncodeRequest(req, ir.Dialect{StatelessResponses: false})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"lookup_ticket"`)
+	require.Contains(t, string(encoded), `"close_ticket"`)
+
+	dst, err := qoderchat.DecodePayloadRequest(encoded)
+	require.NoError(t, err)
+	diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(dst), losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}

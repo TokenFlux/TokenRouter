@@ -677,6 +677,22 @@ func encodeInputMessagePart(p ir.Part, role ir.Role, path string, losses *[]ir.L
 		*losses = append(*losses, ir.Loss{Kind: ir.LossOpaqueItemDropped, Path: path, Detail: detail})
 		return nil, false, nil
 
+	case ir.PartToolReference:
+		if p.ToolRef == nil {
+			return nil, false, nil
+		}
+		if p.ID != "" {
+			*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: path + ".id"})
+		}
+		*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: path})
+		out := wireOutputTextPartWrite{
+			Type:    "input_text",
+			Text:    p.ToolRef.Name,
+			Unknown: pUnknown,
+		}
+		encoded, err := marshalDeterministic(out)
+		return jsontext.Value(encoded), err == nil, err
+
 	case ir.PartReasoning:
 		// Non-assistant messages cannot carry reasoning blocks on Responses wire;
 		// emit token and text tombstones so VerifyEssence drops unpacked carrier segments too.
@@ -1155,8 +1171,9 @@ func encodePlannedToolOutputItem(p ir.Part, pr plannedResult, path string, losse
 }
 
 // encodeToolResultOutputValue serializes res.Content and res.IsError into a
-// JSON string or content-part array for a Responses *_output item. Error
-// results wrap concatenated text inside a deterministic is_error JSON string.
+// JSON string or content-part array for a Responses *_output item. Standalone
+// unlowered PartToolReference items lower into text with LossToolLowered, and
+// error results wrap concatenated text inside a deterministic is_error JSON string.
 func encodeToolResultOutputValue(res *ir.ToolResult, path string, losses *[]ir.Loss) (jsontext.Value, error) {
 	if res.IsError {
 		var errParts []string
@@ -1169,6 +1186,14 @@ func encodeToolResultOutputValue(res *ir.ToolResult, path string, losses *[]ir.L
 			switch child.Kind {
 			case ir.PartText:
 				errParts = append(errParts, child.Text)
+			case ir.PartToolReference:
+				if child.ID != "" {
+					*losses = append(*losses, ir.Loss{Kind: ir.LossIDRewritten, Path: cPath + ".id"})
+				}
+				*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: cPath})
+				if child.ToolRef != nil {
+					errParts = append(errParts, child.ToolRef.Name)
+				}
 			case ir.PartMedia:
 				*losses = append(*losses, ir.Loss{Kind: ir.LossMediaUnsupported, Path: cPath})
 			}
@@ -1191,6 +1216,14 @@ func encodeToolResultOutputValue(res *ir.ToolResult, path string, losses *[]ir.L
 	}
 	if len(res.Content) == 1 && isPlainMetadataFreeText(res.Content[0]) && res.Content[0].Text != "" {
 		strBytes, err := marshalDeterministic(res.Content[0].Text)
+		return jsontext.Value(strBytes), err
+	}
+	if len(res.Content) == 1 && isPlainMetadataFreeToolRef(res.Content[0]) {
+		// Emit a compact scalar string when a standalone single metadata-free
+		// tool_reference lowers directly inside Responses request encoding,
+		// matching convert.lowerTools followed by PartText serialization.
+		*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: path + ".result.content[0]"})
+		strBytes, err := marshalDeterministic(res.Content[0].ToolRef.Name)
 		return jsontext.Value(strBytes), err
 	}
 
@@ -1408,6 +1441,19 @@ func encodeAnnotation(a ir.Annotation, path string, losses *[]ir.Loss) wireAnnot
 // annotations, replay token, cache breakpoint, or Extra members.
 func isPlainMetadataFreeText(p ir.Part) bool {
 	return p.Kind == ir.PartText &&
+		p.ID == "" &&
+		len(p.Annotations) == 0 &&
+		p.Token == nil &&
+		p.Cache == nil &&
+		p.Extra.IsZero()
+}
+
+// isPlainMetadataFreeToolRef reports whether p is a PartToolReference with a
+// non-empty tool name and no wire ID, annotations, replay token, cache mark, or Extra members.
+func isPlainMetadataFreeToolRef(p ir.Part) bool {
+	return p.Kind == ir.PartToolReference &&
+		p.ToolRef != nil &&
+		p.ToolRef.Name != "" &&
 		p.ID == "" &&
 		len(p.Annotations) == 0 &&
 		p.Token == nil &&

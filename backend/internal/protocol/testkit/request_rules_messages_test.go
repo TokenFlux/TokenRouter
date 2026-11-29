@@ -86,4 +86,20 @@ func TestValidateMessagesRequest(t *testing.T) {
 	require.Len(t, v, 1)
 	require.Equal(t, "MSG-THINKING", v[0].RuleID)
 	require.Equal(t, "$.output_config.effort", v[0].Path)
+
+	// Nested tool_reference inside tool_result passes with non-empty tool_name and fails MSG-TOOL-NAME when blank.
+	validToolRef := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"ToolSearch","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]}]}]}`)
+	require.Empty(t, ValidateMessagesRequest(validToolRef, RequestValidationOptions{StrictTopLevel: true}))
+
+	blankToolRef := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"ToolSearch","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"   "}]}]}]}`)
+	v = ValidateMessagesRequest(blankToolRef, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "MSG-TOOL-NAME", v[0].RuleID)
+	require.Equal(t, "$.messages[2].content[0].content[0].tool_name", v[0].Path)
+
+	topLevelToolRef := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"messages":[{"role":"user","content":[{"type":"tool_reference","tool_name":"lookup_ticket"}]}]}`)
+	v = ValidateMessagesRequest(topLevelToolRef, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "MSG-TOOL-PAIRING", v[0].RuleID)
+	require.Equal(t, "$.messages[0].content[0]", v[0].Path)
 }

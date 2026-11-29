@@ -66,13 +66,13 @@ type trackedPart struct {
 	dropped          bool             // true when a loss omitted this part
 	textTokenDropped bool             // true when replay_token_dropped cleared a text-attached token
 	inlined          bool             // true after reasoning_text_inlined converted this part
-	historyToolName  string           // executable name captured before inlining a call
+	historyToolName  string           // executable name captured before inlining a call or lowering a tool_reference
 	// historyKind retains the original call or result kind through expansion.
 	// historyCallID links a rendered header to later results when a separate
 	// loss permits the upstream to rewrite the source call's identifier.
 	historyKind     ir.PartKind // original inlined variant
 	historyCallID   string      // source call identifier
-	toolLowered     bool        // true when tool_lowered targeted this call or result
+	toolLowered     bool        // true when tool_lowered targeted this call, result, or tool_reference
 	wasCustom       bool        // true when a lowered call originated as ToolCustom
 	partIDRewritten bool        // true when id_rewritten targeted Part.ID
 	callIDRewritten bool        // true when id_rewritten targeted CallID on call or result
@@ -795,11 +795,13 @@ func recordMediaRelocated(doc *trackedDoc, loss ir.Loss) error {
 	return nil
 }
 
-// recordToolLowered flags a tool declaration or historical call/result slot for
-// phase-two surviving-ordinal lowering alignment. Antigravity legacy search
-// functions report Detail "promoted_google_search" when promoted into a built-in
-// googleSearch declaration or "duplicate_web_search" when deduplicated against
-// an earlier search declaration.
+// recordToolLowered flags a tool declaration, historical call/result slot, or
+// nested tool_reference part for phase-two surviving-ordinal lowering alignment.
+// Antigravity legacy search functions report Detail "promoted_google_search"
+// when promoted into a built-in googleSearch declaration or
+// "duplicate_web_search" when deduplicated against an earlier search
+// declaration, while lowered tool_reference items store any sanitized target
+// tool name from loss.Detail in historyToolName.
 func recordToolLowered(doc *trackedDoc, loss ir.Loss) error {
 	steps, err := parseIRPath(loss.Path)
 	if err != nil {
@@ -831,10 +833,13 @@ func recordToolLowered(doc *trackedDoc, loss ir.Loss) error {
 	if err != nil {
 		return err
 	}
-	if tp.part.Call == nil && tp.part.Result == nil {
-		return fmt.Errorf("part at %q is neither tool_call nor tool_result", loss.Path)
+	if tp.part.Call == nil && tp.part.Result == nil && tp.part.Kind != ir.PartToolReference {
+		return fmt.Errorf("part at %q is not tool_call, tool_result, or tool_reference", loss.Path)
 	}
 	tp.toolLowered = true
+	if tp.part.Kind == ir.PartToolReference {
+		tp.historyToolName = loss.Detail
+	}
 	if tp.part.Call != nil && tp.part.Call.Tool.Kind == ir.ToolCustom {
 		tp.wasCustom = true
 	}
@@ -1300,8 +1305,12 @@ func materializeToolHistory(td *trackedDoc, dst *ir.EssenceDoc) {
 					media = append(media, child)
 					continue
 				}
-				if child.part.Text != "" {
-					lines = append(lines, child.part.Text)
+				childText := child.part.Text
+				if child.part.Kind == ir.PartToolReference {
+					childText = resolvedTrackedToolRefText(child)
+				}
+				if childText != "" {
+					lines = append(lines, childText)
 				}
 				// Keep undeclared metadata loss visible on the merged text. Reported
 				// child losses have already cleared their corresponding source fields.
@@ -1706,8 +1715,20 @@ func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool) []pendingM
 			flushLive()
 			var texts []string
 			for _, child := range tp.nestedContent {
-				if !child.dropped && child.part.Kind == ir.PartText && child.part.Text != "" {
-					texts = append(texts, child.part.Text)
+				if child.dropped {
+					continue
+				}
+				switch child.part.Kind {
+				case ir.PartText:
+					if child.part.Text != "" {
+						texts = append(texts, child.part.Text)
+					}
+				case ir.PartToolReference:
+					if child.toolLowered {
+						if refText := resolvedTrackedToolRefText(child); refText != "" {
+							texts = append(texts, refText)
+						}
+					}
 				}
 			}
 			var userParts []trackedPart
@@ -1745,7 +1766,20 @@ func expandTrackedMessageToPending(m trackedMsg, dstHasEmptyMsg bool) []pendingM
 					sawMoved = true
 					continue
 				}
-				keptContent = append(keptContent, child.part)
+				cPart := child.part
+				if child.partIDRewritten {
+					cPart.ID = ""
+				}
+				if cPart.Kind == ir.PartToolReference && child.toolLowered {
+					cPart = ir.EssencePart{
+						Kind:     ir.PartText,
+						ID:       cPart.ID,
+						Text:     resolvedTrackedToolRefText(child),
+						CacheTTL: cPart.CacheTTL,
+						HasExtra: cPart.HasExtra,
+					}
+				}
+				keptContent = append(keptContent, cPart)
 			}
 			if sawMoved && copied.part.Result.CallID != "" {
 				relocatedCallIDs = append(relocatedCallIDs, copied.part.Result.CallID)
@@ -2054,6 +2088,9 @@ func alignPartSlice(parts []trackedPart, curMsgIdx int, allMsgs []materializedMs
 		}
 		if tp.relocateMedia && hasDst && dPart != nil && dPart.Result != nil {
 			stripRelocatedMediaMarkerOnResult(dPart.Result)
+		}
+		if hasDst && dPart != nil && tp.part.Result != nil && dPart.Result != nil {
+			reconcileLoweredToolResultContent(tp, dPart.Result)
 		}
 
 		if hasDst && dPart != nil {
@@ -2373,6 +2410,81 @@ func stripRelocatedMediaMarkerOnResult(res *ir.EssenceToolResult) {
 	} else {
 		res.Content = filtered
 	}
+}
+
+// resolvedTrackedToolRefText returns the expected text representation for a
+// PartToolReference child inside a tool_result block. When tool_lowered
+// recorded a sanitized target identifier in historyToolName, that name replaces
+// the source ToolRef string; otherwise the original ToolRef name is returned.
+func resolvedTrackedToolRefText(child trackedPart) string {
+	if child.toolLowered && child.historyToolName != "" {
+		return child.historyToolName
+	}
+	return child.part.ToolRef
+}
+
+// reconcileLoweredToolResultContent aligns lowered PartToolReference children
+// and scalar-joined text parts on srcPart.part.Result against dstRes. Anthropic
+// targets keep PartToolReference blocks intact even when tool_lowered renames an
+// oversized identifier, so matching lowered PartText slots restore
+// PartToolReference when dstRes retains that kind at the same live ordinal.
+// Targets such as Gemini and structured error envelopes join multiple
+// metadata-free text items with newline separators, so multi-part metadata-free
+// PartText slices collapse only when their newline-joined text matches dstRes's
+// single metadata-free PartText element.
+func reconcileLoweredToolResultContent(srcPart *trackedPart, dstRes *ir.EssenceToolResult) {
+	if srcPart == nil || srcPart.part.Result == nil || dstRes == nil {
+		return
+	}
+	srcRes := srcPart.part.Result
+	k := 0
+	for _, child := range srcPart.nestedContent {
+		if child.dropped || (srcPart.relocateMedia && child.part.Kind == ir.PartMedia) {
+			continue
+		}
+		if k < len(srcRes.Content) && k < len(dstRes.Content) &&
+			child.part.Kind == ir.PartToolReference && child.toolLowered &&
+			dstRes.Content[k].Kind == ir.PartToolReference {
+			cPart := &srcRes.Content[k]
+			if cPart.Kind == ir.PartText && cPart.Text == dstRes.Content[k].ToolRef {
+				*cPart = ir.EssencePart{
+					Kind:     ir.PartToolReference,
+					ID:       cPart.ID,
+					ToolRef:  cPart.Text,
+					CacheTTL: cPart.CacheTTL,
+					HasExtra: cPart.HasExtra,
+				}
+			}
+		}
+		k++
+	}
+
+	if len(srcRes.Content) > 1 && len(dstRes.Content) == 1 && isPlainMetadataFreeEssenceText(dstRes.Content[0]) {
+		texts := make([]string, 0, len(srcRes.Content))
+		for _, p := range srcRes.Content {
+			if !isPlainMetadataFreeEssenceText(p) {
+				return
+			}
+			texts = append(texts, p.Text)
+		}
+		if strings.Join(texts, "\n") == dstRes.Content[0].Text {
+			srcRes.Content = []ir.EssencePart{{
+				Kind: ir.PartText,
+				Text: dstRes.Content[0].Text,
+			}}
+		}
+	}
+}
+
+// isPlainMetadataFreeEssenceText reports whether p is a PartText carrying no
+// wire ID, annotations, replay token, cache TTL, or Extra flag.
+func isPlainMetadataFreeEssenceText(p ir.EssencePart) bool {
+	return p.Kind == ir.PartText &&
+		p.ID == "" &&
+		len(p.Annotations) == 0 &&
+		p.Token == nil &&
+		p.CacheTTL == "" &&
+		!p.HasExtra
 }
 
 // hasSurvivingCallID reports whether td still contains at least one non-dropped

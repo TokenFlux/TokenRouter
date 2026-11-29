@@ -174,3 +174,86 @@ func TestEncodeRequestNamespaceCacheAndForeignExtraLosses(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
 }
+
+// TestEncodeRequestStandaloneToolReferenceFallback encodes unlowered
+// PartToolReference blocks directly via EncodeRequest across compact single
+// results, metadata-bearing block arrays, and structured error envelopes. Each
+// case must pass strict Responses validation and reconcile via VerifyEssence.
+func TestEncodeRequestStandaloneToolReferenceFallback(t *testing.T) {
+	req := &ir.Request{
+		Model: "gpt-5",
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "ToolSearch",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "search"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{
+					{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "c_plain", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`}},
+					{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "c_meta", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`}},
+					{Kind: ir.PartToolCall, Call: &ir.ToolCall{CallID: "c_err", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`}},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID: "c_plain",
+							Content: []ir.Part{{
+								Kind:    ir.PartToolReference,
+								ToolRef: &ir.ToolReference{Name: "lookup_ticket"},
+							}},
+						},
+					},
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID: "c_meta",
+							Content: []ir.Part{
+								{Kind: ir.PartText, Text: "matched:"},
+								{
+									Kind:    ir.PartToolReference,
+									ID:      "ref_meta_1",
+									ToolRef: &ir.ToolReference{Name: "close_ticket"},
+									Cache:   &ir.CacheMark{TTL: "5m"},
+									Extra: ir.Extra{
+										Origin:  protocol.ProtocolAnthropicMessages,
+										Members: map[string]jsontext.Value{"x_ref": jsontext.Value(`true`)},
+									},
+								},
+							},
+						},
+					},
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID:  "c_err",
+							IsError: true,
+							Content: []ir.Part{
+								{Kind: ir.PartText, Text: "failed after loading:"},
+								{Kind: ir.PartToolReference, ID: "ref_err_1", ToolRef: &ir.ToolReference{Name: "audit_ticket"}},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	encoded, losses, err := EncodeRequest(req, ir.Dialect{})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"call_id":"c_plain","output":"lookup_ticket"`)
+	require.Contains(t, string(encoded), `{"type":"input_text","text":"close_ticket"}`)
+	require.Empty(t, testkit.ValidateResponsesRequest(encoded, testkit.RequestValidationOptions{}))
+
+	dst, err := DecodeRequest(encoded)
+	require.NoError(t, err)
+	diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(dst), losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}

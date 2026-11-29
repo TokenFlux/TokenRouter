@@ -1048,3 +1048,168 @@ func TestVerifyEssencePreservesUnmergedLeadingRunsWhileCoalescingSplitAssistant(
 	require.NoError(t, err)
 	require.Empty(t, diffs, FormatJSONDiff(diffs))
 }
+
+// TestVerifyEssenceToolReferenceLoweringAndJoinedResultTexts exercises
+// VerifyEssence on lowered PartToolReference items (unrenamed, renamed to
+// PartText, and renamed while retaining PartToolReference) plus newline-joined
+// multi-part tool results. Mismatched names, swapped element order, and
+// unreported metadata drops must fail verification.
+func TestVerifyEssenceToolReferenceLoweringAndJoinedResultTexts(t *testing.T) {
+	baseSrc := ir.Essence(&ir.Request{
+		Model: "claude-sonnet-4-5",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "q"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c1",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+						Content: []ir.Part{
+							{Kind: ir.PartText, Text: "matched:"},
+							{Kind: ir.PartToolReference, ToolRef: &ir.ToolReference{Name: "very_long_original_tool_name"}},
+						},
+					},
+				}},
+			},
+		},
+	})
+
+	// 1. Renamed PartToolReference lowered to discrete PartText.
+	dstDiscrete := ir.Essence(&ir.Request{
+		Model: "gpt-5",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "q"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c1",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+						Content: []ir.Part{
+							{Kind: ir.PartText, Text: "matched:"},
+							{Kind: ir.PartText, Text: "sanitized_tool_abcd1234"},
+						},
+					},
+				}},
+			},
+		},
+	})
+	renameLoss := []ir.Loss{{
+		Kind:   ir.LossToolLowered,
+		Path:   "messages[2].parts[0].result.content[1]",
+		Detail: "sanitized_tool_abcd1234",
+	}}
+	diffs, err := VerifyEssence(baseSrc, dstDiscrete, renameLoss)
+	require.NoError(t, err)
+	require.Empty(t, diffs, FormatJSONDiff(diffs))
+
+	// Wrong target tool name must fail reconciliation.
+	dstWrongName := dstDiscrete
+	dstWrongName.Messages = append([]ir.EssenceMessage(nil), dstDiscrete.Messages...)
+	wrongRes := *dstDiscrete.Messages[2].Parts[0].Result
+	wrongRes.Content = []ir.EssencePart{
+		{Kind: ir.PartText, Text: "matched:"},
+		{Kind: ir.PartText, Text: "wrong_tool_name"},
+	}
+	dstWrongName.Messages[2] = ir.EssenceMessage{
+		Role:  ir.RoleTool,
+		Parts: []ir.EssencePart{{Kind: ir.PartToolResult, Result: &wrongRes}},
+	}
+	diffsWrong, err := VerifyEssence(baseSrc, dstWrongName, renameLoss)
+	require.NoError(t, err)
+	require.NotEmpty(t, diffsWrong)
+
+	// 2. Renamed PartToolReference remaining PartToolReference on an Anthropic target.
+	dstMessages := ir.Essence(&ir.Request{
+		Model: "claude-sonnet-4-5",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "q"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c1",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+						Content: []ir.Part{
+							{Kind: ir.PartText, Text: "matched:"},
+							{Kind: ir.PartToolReference, ToolRef: &ir.ToolReference{Name: "sanitized_tool_abcd1234"}},
+						},
+					},
+				}},
+			},
+		},
+	})
+	diffsMsg, err := VerifyEssence(baseSrc, dstMessages, renameLoss)
+	require.NoError(t, err)
+	require.Empty(t, diffsMsg, FormatJSONDiff(diffsMsg))
+
+	// 3. Newline-joined scalar PartText reconciles when order matches and fails when order is swapped.
+	dstJoined := ir.Essence(&ir.Request{
+		Model: "gemini-2.5-pro",
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "q"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolCall,
+					Call: &ir.ToolCall{CallID: "c1", Tool: ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"}, Arguments: `{}`},
+				}},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{{
+					Kind: ir.PartToolResult,
+					Result: &ir.ToolResult{
+						CallID: "c1",
+						Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+						Content: []ir.Part{{
+							Kind: ir.PartText,
+							Text: "matched:\nsanitized_tool_abcd1234",
+						}},
+					},
+				}},
+			},
+		},
+	})
+	diffsJoined, err := VerifyEssence(baseSrc, dstJoined, renameLoss)
+	require.NoError(t, err)
+	require.Empty(t, diffsJoined, FormatJSONDiff(diffsJoined))
+
+	// Swapped joined text must fail.
+	swappedRes := *dstJoined.Messages[2].Parts[0].Result
+	swappedRes.Content = []ir.EssencePart{{Kind: ir.PartText, Text: "sanitized_tool_abcd1234\nmatched:"}}
+	dstSwapped := dstJoined
+	dstSwapped.Messages = append([]ir.EssenceMessage(nil), dstJoined.Messages...)
+	dstSwapped.Messages[2] = ir.EssenceMessage{
+		Role:  ir.RoleTool,
+		Parts: []ir.EssencePart{{Kind: ir.PartToolResult, Result: &swappedRes}},
+	}
+	diffsSwapped, err := VerifyEssence(baseSrc, dstSwapped, renameLoss)
+	require.NoError(t, err)
+	require.NotEmpty(t, diffsSwapped)
+}

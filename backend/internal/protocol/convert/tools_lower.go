@@ -16,9 +16,10 @@ import (
 )
 
 // tools_lower.go lowers unsupported custom, namespace, and client tool_search
-// declarations, historical tool calls, and tool_choice selectors on an
-// ir.Request into function-compatible representations while sanitizing
-// cross-protocol identifiers and constructing a reversible ToolMap.
+// declarations, historical tool calls, nested tool_reference blocks, and
+// tool_choice selectors on an ir.Request into function-compatible
+// representations while sanitizing cross-protocol identifiers and constructing
+// a reversible ToolMap.
 //
 // Tool lowering runs as a protocol-neutral IR pass before target request
 // encoding: discovered declarations inside completed tool_search_output turns
@@ -26,9 +27,10 @@ import (
 // cross-protocol names flatten and sanitize within Dialect.ToolNameMaxBytes
 // (enforcing leading [a-zA-Z_] characters on Gemini targets), historical calls
 // whose declarations disappeared receive deterministic collision-free replay
-// names, custom tool inputs wrap inside {"input":"..."}, and every lowered
-// declaration, call, or correlated result records an original-coordinate
-// ir.Loss entry.
+// names, tool_reference items inside tool_result content inline into text on
+// non-Anthropic targets without re-registering removed tools, custom tool
+// inputs wrap inside {"input":"..."}, and every lowered declaration, call,
+// reference, or correlated result records an original-coordinate ir.Loss entry.
 
 // discoveredToolCandidate pairs a comparison key and client identity dimensions
 // with a promoted ir.Tool declaration extracted from tool_search_output history.
@@ -919,18 +921,21 @@ func lowerSingleToolChoiceRef(
 }
 
 // rewriteIRToolHistory rewrites historical custom, search, namespaced, and
-// sanitized cross-protocol PartToolCall and correlated PartToolResult items
-// across req.Messages in place, appending original-coordinate ir.Loss entries
-// via coords onto losses. Disappeared namespace declarations receive
-// deterministic replay names from allocateIRHistoryNames, custom inputs wrap
-// inside {"input":...}, empty tool_search arguments normalize to "{}", and
-// alphaStart enforces leading [a-zA-Z_] characters on Gemini function names.
+// sanitized cross-protocol PartToolCall, correlated PartToolResult, and nested
+// PartToolReference items across req.Messages in place, appending
+// original-coordinate ir.Loss entries via coords onto losses. Disappeared
+// namespace declarations receive deterministic replay names from
+// allocateIRHistoryNames, custom inputs wrap inside {"input":...}, empty
+// tool_search arguments normalize to "{}", and alphaStart enforces leading
+// [a-zA-Z_] characters on Gemini function names.
 //
 // Lowered item IDs retype to fc_ or fco_ prefixes with LossIDRewritten only
 // when targeting OpenAI Responses or Responses WebSocket upstreams. Correlated
 // PartToolResult parts inherit lowering state by CallID until a later
 // non-lowered call reuses that CallID, falling back to part.Result.Tool when
-// CallID is unmatched.
+// CallID is unmatched, while nested PartToolReference items resolve through tm
+// or sanitizeTargetToolName and inline into PartText on non-Anthropic targets
+// without promoting removed historical tools into req.Tools.
 func rewriteIRToolHistory(
 	req *ir.Request,
 	coords *sourceCoords,
@@ -948,6 +953,7 @@ func rewriteIRToolHistory(
 	loweredCallIDs := make(map[string]bool)
 	retypeResponsesIDs := route.Upstream == protocol.ProtocolOpenAIResponses ||
 		route.Upstream == protocol.ProtocolResponsesWebSocket
+	inlineToolRefs := route.Upstream != protocol.ProtocolAnthropicMessages
 
 	for m := range req.Messages {
 		for p := range req.Messages[m].Parts {
@@ -1076,6 +1082,52 @@ func rewriteIRToolHistory(
 						Kind: ir.LossToolLowered,
 						Path: origPath,
 					})
+				}
+
+				for cIdx := range part.Result.Content {
+					child := &part.Result.Content[cIdx]
+					if child.Kind != ir.PartToolReference || child.ToolRef == nil {
+						continue
+					}
+					resolvedName := child.ToolRef.Name
+					nameChanged := false
+					if needSanitize && resolvedName != "" {
+						if mapped, resolveErr := tm.ResolveCallName("", resolvedName); resolveErr == nil && mapped != resolvedName {
+							resolvedName = mapped
+							nameChanged = true
+						} else if sanitized, changed := sanitizeTargetToolName(resolvedName, maxBytes, alphaStart); changed {
+							resolvedName = sanitized
+							nameChanged = true
+						}
+					}
+					// Inline non-Anthropic tool_reference items into PartText with preserved
+					// ID, Cache, and Extra fields so target encoders record standard metadata
+					// losses, without re-registering removed historical tools in req.Tools.
+					if inlineToolRefs {
+						detail := ""
+						if nameChanged {
+							detail = resolvedName
+						}
+						*child = ir.Part{
+							Kind:  ir.PartText,
+							ID:    child.ID,
+							Text:  resolvedName,
+							Cache: child.Cache,
+							Extra: child.Extra,
+						}
+						*losses = append(*losses, ir.Loss{
+							Kind:   ir.LossToolLowered,
+							Path:   fmt.Sprintf("%s.result.content[%d]", origPath, cIdx),
+							Detail: detail,
+						})
+					} else if nameChanged {
+						child.ToolRef.Name = resolvedName
+						*losses = append(*losses, ir.Loss{
+							Kind:   ir.LossToolLowered,
+							Path:   fmt.Sprintf("%s.result.content[%d]", origPath, cIdx),
+							Detail: resolvedName,
+						})
+					}
 				}
 			}
 		}

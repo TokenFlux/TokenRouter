@@ -330,3 +330,88 @@ func TestEncodeRequestResolveGeminiThinkingTableParity(t *testing.T) {
 		})
 	}
 }
+
+// TestEncodeRequestStandaloneToolReferenceFallback encodes unlowered
+// PartToolReference blocks inside Gemini functionResponse payloads across
+// single-reference and mixed-content tool results. Encoded payloads must pass
+// strict Gemini validation and reconcile cleanly under VerifyEssence.
+func TestEncodeRequestStandaloneToolReferenceFallback(t *testing.T) {
+	req := &ir.Request{
+		Model: "gemini-2.5-pro",
+		Tools: []ir.Tool{{
+			Kind:        ir.ToolFunction,
+			Name:        "ToolSearch",
+			InputSchema: jsontext.Value(`{"type":"object"}`),
+		}},
+		Messages: []ir.Message{
+			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "search"}}},
+			{
+				Role: ir.RoleAssistant,
+				Parts: []ir.Part{
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.ToolCall{
+							CallID:    "c1",
+							Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+							Arguments: `{}`,
+							Token:     &ir.ReplayToken{Scheme: ir.SchemeGemini, Data: "sig_1"},
+						},
+					},
+					{
+						Kind: ir.PartToolCall,
+						Call: &ir.ToolCall{
+							CallID:    "c2",
+							Tool:      ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+							Arguments: `{}`,
+						},
+					},
+				},
+			},
+			{
+				Role: ir.RoleTool,
+				Parts: []ir.Part{
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID: "c1",
+							Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+							Content: []ir.Part{{
+								Kind:    ir.PartToolReference,
+								ID:      "ref_gem_1",
+								ToolRef: &ir.ToolReference{Name: "lookup_ticket"},
+								Cache:   &ir.CacheMark{TTL: "5m"},
+								Extra: ir.Extra{
+									Origin:  protocol.ProtocolAnthropicMessages,
+									Members: map[string]jsontext.Value{"x_ref": jsontext.Value(`1`)},
+								},
+							}},
+						},
+					},
+					{
+						Kind: ir.PartToolResult,
+						Result: &ir.ToolResult{
+							CallID: "c2",
+							Tool:   ir.ToolRef{Kind: ir.ToolFunction, Name: "ToolSearch"},
+							Content: []ir.Part{
+								{Kind: ir.PartText, Text: "matched:"},
+								{Kind: ir.PartToolReference, ToolRef: &ir.ToolReference{Name: "close_ticket"}},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	encoded, losses, err := EncodeRequest(req, ir.Dialect{SchemaDialect: ir.SchemaGemini})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"lookup_ticket"`)
+	require.Contains(t, string(encoded), `"matched:\nclose_ticket"`)
+	require.Empty(t, testkit.ValidateGeminiRequest(encoded, testkit.RequestValidationOptions{}))
+
+	dst, err := DecodeRequest(encoded)
+	require.NoError(t, err)
+	diffs, err := testkit.VerifyEssence(ir.Essence(req), ir.Essence(dst), losses)
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+}

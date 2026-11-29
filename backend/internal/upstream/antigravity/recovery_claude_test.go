@@ -586,3 +586,52 @@ func TestRecoveryInlinesUndeclaredToolName(t *testing.T) {
 		})
 	}
 }
+
+// TestRecoveryInlinesMessagesToolReference verifies stage-two Claude signature
+// recovery on an Anthropic Messages request carrying tool_reference blocks with
+// cache_control and vendor extras alongside a >64-byte tool name. Recovery must
+// inline the sanitized tool name into the downgraded "(tool_result)" text and
+// reconcile every loss via VerifyEssence.
+func TestRecoveryInlinesMessagesToolReference(t *testing.T) {
+	longToolName := "mcp__enterprise_ticketing_gateway__lookup_customer_incident_escalation_audit_history_v2"
+	raw := []byte(`{
+		"model": "claude-sonnet-4-5-thinking",
+		"max_tokens": 2048,
+		"tools": [
+			{"name": "ToolSearch", "input_schema": {"type": "object"}},
+			{"name": "` + longToolName + `", "defer_loading": true, "input_schema": {"type": "object"}}
+		],
+		"messages": [
+			{"role": "user", "content": "Find escalation tool"},
+			{"role": "assistant", "content": [
+				{"type": "thinking", "thinking": "searching", "signature": "stale_sig"},
+				{"type": "tool_use", "id": "toolu_1", "name": "ToolSearch", "input": {"query": "escalation"}}
+			]},
+			{"role": "user", "content": [{
+				"type": "tool_result",
+				"tool_use_id": "toolu_1",
+				"content": [
+					{"type": "text", "text": "Discovered:"},
+					{"type": "tool_reference", "tool_name": "` + longToolName + `", "cache_control": {"type": "ephemeral"}, "x_ref": true}
+				]
+			}]}
+		]
+	}`)
+
+	ex := newTestAntigravityExchange(t, protocol.ProtocolAnthropicMessages, raw, "claude-sonnet-4-5-thinking", true, nil)
+	retry, losses, changed, err := ex.ReencodeUpstreamLosses(stripIRThinkingAndToolsForClaudeRecovery)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Contains(t, string(retry), "(tool_result) tool_use_id=toolu_1")
+	requireRecoveryEssence(t, protocol.ProtocolAnthropicMessages, raw, retry, losses)
+
+	// Direct formatDowngradedIRToolResult also renders unlowered PartToolReference items cleanly.
+	directText := formatDowngradedIRToolResult(&ir.ToolResult{
+		CallID: "toolu_direct",
+		Content: []ir.Part{
+			{Kind: ir.PartText, Text: "line1"},
+			{Kind: ir.PartToolReference, ToolRef: &ir.ToolReference{Name: "lookup_ticket"}},
+		},
+	})
+	require.Equal(t, "(tool_result) tool_use_id=toolu_direct\nline1\nlookup_ticket", directText)
+}

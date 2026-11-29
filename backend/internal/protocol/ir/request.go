@@ -30,14 +30,16 @@ const (
 	RoleTool      Role = "tool"      // tool execution result turn
 
 	// PartKind values select the active payload branch on a Part union value
-	// across system instructions, conversation messages, and model responses.
-	PartText       PartKind = "text"        // visible plain text content
-	PartReasoning  PartKind = "reasoning"   // model reasoning or summary block
-	PartToolCall   PartKind = "tool_call"   // assistant tool invocation
-	PartToolResult PartKind = "tool_result" // tool execution output
-	PartMedia      PartKind = "media"       // image, audio, video, or document attachment
-	PartRefusal    PartKind = "refusal"     // structured model refusal text
-	PartOpaque     PartKind = "opaque"      // origin-specific wire item
+	// across system instructions, conversation messages, nested tool-result
+	// content, and model responses.
+	PartText          PartKind = "text"           // visible plain text content
+	PartReasoning     PartKind = "reasoning"      // model reasoning or summary block
+	PartToolCall      PartKind = "tool_call"      // assistant tool invocation
+	PartToolResult    PartKind = "tool_result"    // tool execution output
+	PartToolReference PartKind = "tool_reference" // discovered tool reference inside tool_result
+	PartMedia         PartKind = "media"          // image, audio, video, or document attachment
+	PartRefusal       PartKind = "refusal"        // structured model refusal text
+	PartOpaque        PartKind = "opaque"         // origin-specific wire item
 
 	// ToolKind values distinguish callable functions, free-form custom grammars,
 	// client tool search, and provider-hosted server tools.
@@ -151,14 +153,15 @@ type Part struct {
 	// Token holds a replay continuity signature attached to a PartText inside an
 	// assistant message or response/stream output; validation rejects non-nil
 	// values on non-text parts, system instructions, tool results, and user turns.
-	Token     *ReplayToken `json:"token,omitzero"`
-	Reasoning *Reasoning   `json:"reasoning,omitzero"` // payload for reasoning parts
-	Call      *ToolCall    `json:"call,omitzero"`      // payload for tool_call parts
-	Result    *ToolResult  `json:"result,omitzero"`    // payload for tool_result parts
-	Media     *Media       `json:"media,omitzero"`     // payload for media parts
-	Opaque    *OpaqueItem  `json:"opaque,omitzero"`    // payload for opaque parts
-	Cache     *CacheMark   `json:"cache,omitzero"`     // prompt cache breakpoint directive
-	Extra     Extra        `json:"extra,omitzero"`     // unmodeled part or item members
+	Token     *ReplayToken   `json:"token,omitzero"`
+	Reasoning *Reasoning     `json:"reasoning,omitzero"` // payload for reasoning parts
+	Call      *ToolCall      `json:"call,omitzero"`      // payload for tool_call parts
+	Result    *ToolResult    `json:"result,omitzero"`    // payload for tool_result parts
+	ToolRef   *ToolReference `json:"tool_ref,omitzero"`  // payload for tool_reference parts
+	Media     *Media         `json:"media,omitzero"`     // payload for media parts
+	Opaque    *OpaqueItem    `json:"opaque,omitzero"`    // payload for opaque parts
+	Cache     *CacheMark     `json:"cache,omitzero"`     // prompt cache breakpoint directive
+	Extra     Extra          `json:"extra,omitzero"`     // unmodeled part or item members
 }
 
 // Annotation represents a citation or grounding span attached to a text Part.
@@ -228,8 +231,13 @@ type ToolRef struct {
 type ToolResult struct {
 	CallID  string  `json:"call_id"`           // correlated tool call identifier
 	Tool    ToolRef `json:"tool,omitzero"`     // resolved tool identity filled by Link
-	Content []Part  `json:"content"`           // text and media result parts
+	Content []Part  `json:"content"`           // text, media, and tool_reference result parts
 	IsError bool    `json:"is_error,omitzero"` // whether tool execution failed
+}
+
+// ToolReference identifies a discovered tool inside ToolResult.Content by name.
+type ToolReference struct {
+	Name string `json:"name"` // referenced tool identifier
 }
 
 // Media represents an image, audio, video, or document attachment.
@@ -440,6 +448,10 @@ func (p Part) Clone() Part {
 			}
 		}
 		out.Result = &res
+	}
+	if p.ToolRef != nil {
+		ref := *p.ToolRef
+		out.ToolRef = &ref
 	}
 	if p.Media != nil {
 		med := *p.Media

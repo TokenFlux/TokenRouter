@@ -81,6 +81,7 @@ type EssencePart struct {
 	Reasoning   *EssenceReasoning   `json:"reasoning,omitzero"`   // normalized reasoning content
 	Call        *EssenceToolCall    `json:"call,omitzero"`        // normalized tool invocation
 	Result      *EssenceToolResult  `json:"result,omitzero"`      // normalized tool result
+	ToolRef     string              `json:"tool_ref,omitzero"`    // referenced tool name for tool_reference parts
 	Media       *EssenceMedia       `json:"media,omitzero"`       // normalized media descriptor
 	OpaqueType  string              `json:"opaque_type,omitzero"` // origin:type tag for opaque parts
 	CacheTTL    string              `json:"cache_ttl,omitzero"`   // cache breakpoint TTL or "ephemeral"
@@ -124,7 +125,7 @@ type EssenceToolCall struct {
 type EssenceToolResult struct {
 	CallID  string        `json:"call_id"`           // correlated call identifier
 	Tool    ToolRef       `json:"tool,omitzero"`     // linked tool identity when resolved
-	Content []EssencePart `json:"content,omitzero"`  // normalized text and media parts
+	Content []EssencePart `json:"content,omitzero"`  // normalized text, media, and tool_reference parts
 	IsError bool          `json:"is_error,omitzero"` // error status flag
 }
 
@@ -334,6 +335,9 @@ func summarizePart(p Part) EssencePart {
 			Content: summarizePartSlice(p.Result.Content),
 			IsError: p.Result.IsError,
 		}
+	}
+	if p.ToolRef != nil {
+		ep.ToolRef = p.ToolRef.Name
 	}
 	if p.Media != nil {
 		var mime string

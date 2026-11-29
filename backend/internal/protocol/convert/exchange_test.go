@@ -2190,3 +2190,329 @@ func TestNewExchange_RejectsPreviousResponseIDOnCursorChatAndStatelessTargets(t 
 		})
 	}
 }
+
+// TestExchangeMessagesToolReferenceCrossProtocolAndHistory reproduces Claude
+// Code client ToolSearch flows returning Anthropic tool_reference blocks inside
+// tool_result.content when routed to GPT OpenAI Responses and all other
+// cross-protocol targets. Upstream requests must pair function_call and
+// function_call_output with the resolved tool name, strip defer_loading from
+// declared schemas without re-registering removed historical tools, and pass
+// Laws Q3, Q4, and Q5.
+func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
+	reproBody := []byte(`{
+		"model": "gpt-6.2-astra",
+		"max_tokens": 1024,
+		"tools": [
+			{
+				"name": "ToolSearch",
+				"description": "Search deferred client tools.",
+				"input_schema": {
+					"type": "object",
+					"properties": {"query": {"type": "string"}},
+					"required": ["query"]
+				}
+			},
+			{
+				"name": "lookup_ticket",
+				"description": "Look up support ticket by ID.",
+				"defer_loading": true,
+				"input_schema": {
+					"type": "object",
+					"properties": {"ticket_id": {"type": "string"}},
+					"required": ["ticket_id"]
+				}
+			}
+		],
+		"messages": [
+			{"role": "user", "content": "Look up ticket T-100."},
+			{
+				"role": "assistant",
+				"content": [
+					{"type": "tool_use", "id": "toolu_search", "name": "ToolSearch", "input": {"query": "ticket"}}
+				]
+			},
+			{
+				"role": "user",
+				"content": [
+					{
+						"type": "tool_result",
+						"tool_use_id": "toolu_search",
+						"content": [
+							{"type": "tool_reference", "tool_name": "lookup_ticket"}
+						]
+					}
+				]
+			}
+		]
+	}`)
+
+	ex, err := NewExchange(reproBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect: Dialect{
+				Name:             "openai",
+				Tools:            ToolSupportAllResponses,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     ir.SchemeOpenAI,
+			},
+		},
+		Runtime: newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	upBytes, err := ex.UpstreamRequest()
+	require.NoError(t, err)
+	require.Empty(t, testkit.ValidateResponsesRequest(upBytes, testkit.RequestValidationOptions{}))
+	upStr := string(upBytes)
+	require.Contains(t, upStr, `"type":"function_call","call_id":"toolu_search","name":"ToolSearch"`)
+	require.Contains(t, upStr, `"type":"function_call_output","call_id":"toolu_search","output":"lookup_ticket"`)
+	require.Contains(t, upStr, `"name":"lookup_ticket"`)
+	require.NotContains(t, upStr, `"defer_loading"`)
+
+	srcReq, err := DecodeRequest(protocol.ProtocolAnthropicMessages, reproBody)
+	require.NoError(t, err)
+	dstReq, err := DecodeUpstreamRequest(protocol.ProtocolOpenAIResponses, upBytes)
+	require.NoError(t, err)
+	require.NoError(t, ir.Validate(dstReq))
+	diffs, err := testkit.VerifyEssence(ir.Essence(srcReq), ir.Essence(dstReq), ex.Losses())
+	require.NoError(t, err)
+	require.Empty(t, diffs, testkit.FormatJSONDiff(diffs))
+
+	// targetSpec bundles an upstream target protocol, dialect, and wire rule options.
+	type targetSpec struct {
+		name     string                           // subtest target route label
+		upstream protocol.ProtocolID              // target upstream protocol identifier
+		dialect  Dialect                          // target endpoint capability descriptor
+		vOpts    testkit.RequestValidationOptions // wire request validation options
+	}
+	targets := []targetSpec{
+		{
+			name:     "messages_same_protocol",
+			upstream: protocol.ProtocolAnthropicMessages,
+			dialect:  Dialect{Name: "anthropic", ReplayScheme: ir.SchemeAnthropic},
+			vOpts:    testkit.RequestValidationOptions{StrictTopLevel: true},
+		},
+		{
+			name:     "responses_function_only",
+			upstream: protocol.ProtocolOpenAIResponses,
+			dialect: Dialect{
+				Name:             "openai_oauth",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ToolNameMaxBytes: 64,
+				ReplayScheme:     ir.SchemeOpenAI,
+			},
+			vOpts: testkit.RequestValidationOptions{DialectRules: []string{"function-only"}, ToolNameMaxBytes: 64},
+		},
+		{
+			name:     "chat_completions",
+			upstream: protocol.ProtocolOpenAIChatCompletions,
+			dialect: Dialect{
+				Name:             "openai_chat",
+				Tools:            ToolSupportFunction,
+				ToolNameMaxBytes: 64,
+			},
+			vOpts: testkit.RequestValidationOptions{ToolNameMaxBytes: 64},
+		},
+		{
+			name:     "gemini_generate_content",
+			upstream: protocol.ProtocolGeminiGenerateContent,
+			dialect: Dialect{
+				Name:             "gemini",
+				Tools:            ToolSupportFunction | ToolSupportHostedWebSearch,
+				ToolNameMaxBytes: 64,
+				SchemaDialect:    SchemaGemini,
+				ReplayScheme:     ir.SchemeGemini,
+				PlaceholderToken: "skip_thought_signature_validator",
+			},
+			vOpts: testkit.RequestValidationOptions{DialectRules: []string{"gemini-signature"}, ToolNameMaxBytes: 64},
+		},
+		{
+			name:     "qoder_chat",
+			upstream: protocol.ProtocolQoderChat,
+			dialect: Dialect{
+				Name:             "qoder",
+				Tools:            ToolSupportFunction,
+				ToolNameMaxBytes: 64,
+			},
+		},
+	}
+
+	// 1. Exact reproduction + mixed [text, tool_reference, image, tool_reference] across every target.
+	mixedBody := []byte(`{
+		"model": "gpt-6.2-astra",
+		"max_tokens": 1024,
+		"tools": [
+			{"name": "ToolSearch", "input_schema": {"type": "object"}},
+			{"name": "lookup_ticket", "defer_loading": true, "input_schema": {"type": "object"}},
+			{"name": "close_ticket", "defer_loading": true, "input_schema": {"type": "object"}}
+		],
+		"messages": [
+			{"role": "user", "content": "Find and inspect ticket tools."},
+			{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_mix", "name": "ToolSearch", "input": {"query": "ticket"}}]},
+			{"role": "user", "content": [{
+				"type": "tool_result",
+				"tool_use_id": "toolu_mix",
+				"content": [
+					{"type": "text", "text": "Discovered:"},
+					{"type": "tool_reference", "tool_name": "lookup_ticket", "cache_control": {"type": "ephemeral", "ttl": "5m"}, "x_ref": "a"},
+					{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "` + testkit.SyntheticPNGDataBase64 + `"}},
+					{"type": "tool_reference", "tool_name": "close_ticket"}
+				]
+			}]}
+		]
+	}`)
+	srcMixed, err := DecodeRequest(protocol.ProtocolAnthropicMessages, mixedBody)
+	require.NoError(t, err)
+
+	for _, tgt := range targets {
+		t.Run("repro_and_mixed/"+tgt.name, func(t *testing.T) {
+			for _, pair := range []struct {
+				label string
+				raw   []byte
+				src   *ir.Request
+			}{
+				{label: "single", raw: reproBody, src: srcReq},
+				{label: "mixed", raw: mixedBody, src: srcMixed},
+			} {
+				exT, exErr := NewExchange(pair.raw, Options{
+					Route:   Route{Client: protocol.ProtocolAnthropicMessages, Upstream: tgt.upstream, Dialect: tgt.dialect},
+					Runtime: newDeterministicRuntime(),
+				})
+				require.NoError(t, exErr, pair.label)
+				encT, encErr := exT.UpstreamRequest()
+				require.NoError(t, encErr, pair.label)
+
+				if tgt.upstream == protocol.ProtocolQoderChat {
+					_, qErr := qoder.DecodePayload(encT)
+					require.NoError(t, qErr, pair.label)
+				} else {
+					require.Empty(t, testkit.ValidateRequestRules(tgt.upstream, encT, tgt.vOpts), pair.label)
+				}
+
+				if tgt.upstream == protocol.ProtocolAnthropicMessages {
+					require.Contains(t, string(encT), `"type":"tool_reference"`, pair.label)
+				} else {
+					require.NotContains(t, string(encT), `"tool_reference"`, pair.label)
+				}
+
+				dstT, decErr := DecodeUpstreamRequest(tgt.upstream, encT)
+				require.NoError(t, decErr, pair.label)
+				require.NoError(t, ir.Validate(dstT), pair.label)
+				vDiffs, vErr := testkit.VerifyEssence(ir.Essence(pair.src), ir.Essence(dstT), exT.Losses())
+				require.NoError(t, vErr, pair.label)
+				require.Empty(t, vDiffs, "%s:\n%s", pair.label, testkit.FormatJSONDiff(vDiffs))
+			}
+
+			// Verify exact element order on OpenAIResponses for mixed [text, tool_reference, image, tool_reference].
+			if tgt.upstream == protocol.ProtocolOpenAIResponses {
+				exOrder, oErr := NewExchange(mixedBody, Options{
+					Route:   Route{Client: protocol.ProtocolAnthropicMessages, Upstream: tgt.upstream, Dialect: tgt.dialect},
+					Runtime: newDeterministicRuntime(),
+				})
+				require.NoError(t, oErr)
+				encOrder, oErr := exOrder.UpstreamRequest()
+				require.NoError(t, oErr)
+				dstOrder, oErr := DecodeUpstreamRequest(protocol.ProtocolOpenAIResponses, encOrder)
+				require.NoError(t, oErr)
+				content := dstOrder.Messages[2].Parts[0].Result.Content
+				require.Len(t, content, 4)
+				require.Equal(t, ir.PartText, content[0].Kind)
+				require.Equal(t, "Discovered:", content[0].Text)
+				require.Equal(t, ir.PartText, content[1].Kind)
+				require.Equal(t, "lookup_ticket", content[1].Text)
+				require.Equal(t, ir.PartMedia, content[2].Kind)
+				require.Equal(t, ir.PartText, content[3].Kind)
+				require.Equal(t, "close_ticket", content[3].Text)
+			}
+		})
+	}
+
+	// 2. Old history replay referencing removed tools (short and >64-byte) must NOT re-register removed tools in tools[].
+	removedLongTool := "mcp__legacy_ticketing_connector__removed_historical_workflow_audit_inspector_tool_v1"
+	historyBodies := []struct {
+		name string
+		body []byte
+	}{
+		{
+			name: "with_active_tools_declared",
+			body: []byte(`{
+				"model": "gpt-6.2-astra",
+				"max_tokens": 512,
+				"tools": [{"name": "ToolSearch", "input_schema": {"type": "object"}}],
+				"messages": [
+					{"role": "user", "content": "Check legacy tool"},
+					{"role": "assistant", "content": [
+						{"type": "tool_use", "id": "toolu_hist_1", "name": "ToolSearch", "input": {"query": "legacy"}},
+						{"type": "tool_use", "id": "toolu_hist_2", "name": "` + removedLongTool + `", "input": {}}
+					]},
+					{"role": "user", "content": [
+						{"type": "tool_result", "tool_use_id": "toolu_hist_1", "content": [
+							{"type": "tool_reference", "tool_name": "removed_short_tool"},
+							{"type": "tool_reference", "tool_name": "` + removedLongTool + `"}
+						]},
+						{"type": "tool_result", "tool_use_id": "toolu_hist_2", "content": "done"},
+						{"type": "text", "text": "Continue with active tools only."}
+					]}
+				]
+			}`),
+		},
+		{
+			name: "without_tools_declared_toolless_history",
+			body: []byte(`{
+				"model": "gpt-6.2-astra",
+				"max_tokens": 512,
+				"messages": [
+					{"role": "user", "content": "Check legacy tool"},
+					{"role": "assistant", "content": [
+						{"type": "tool_use", "id": "toolu_hist_1", "name": "ToolSearch", "input": {"query": "legacy"}},
+						{"type": "tool_use", "id": "toolu_hist_2", "name": "` + removedLongTool + `", "input": {}}
+					]},
+					{"role": "user", "content": [
+						{"type": "tool_result", "tool_use_id": "toolu_hist_1", "content": [
+							{"type": "tool_reference", "tool_name": "removed_short_tool"},
+							{"type": "tool_reference", "tool_name": "` + removedLongTool + `"}
+						]},
+						{"type": "tool_result", "tool_use_id": "toolu_hist_2", "content": "done"},
+						{"type": "text", "text": "Summarize without tools."}
+					]}
+				]
+			}`),
+		},
+	}
+
+	for _, hb := range historyBodies {
+		srcHist, decErr := DecodeRequest(protocol.ProtocolAnthropicMessages, hb.body)
+		require.NoError(t, decErr)
+		for _, tgt := range targets[1:] {
+			t.Run("removed_history/"+hb.name+"/"+tgt.name, func(t *testing.T) {
+				exH, exErr := NewExchange(hb.body, Options{
+					Route:   Route{Client: protocol.ProtocolAnthropicMessages, Upstream: tgt.upstream, Dialect: tgt.dialect},
+					Runtime: newDeterministicRuntime(),
+				})
+				require.NoError(t, exErr)
+				encH, encErr := exH.UpstreamRequest()
+				require.NoError(t, encErr)
+
+				if tgt.upstream == protocol.ProtocolQoderChat {
+					_, qErr := qoder.DecodePayload(encH)
+					require.NoError(t, qErr)
+				} else {
+					require.Empty(t, testkit.ValidateRequestRules(tgt.upstream, encH, tgt.vOpts))
+				}
+
+				dstH, dErr := DecodeUpstreamRequest(tgt.upstream, encH)
+				require.NoError(t, dErr)
+				for _, decl := range dstH.Tools {
+					require.Equal(t, "ToolSearch", decl.Name, "removed historical tool_reference must never re-register in tools[]")
+				}
+				if hb.name == "without_tools_declared_toolless_history" {
+					require.Empty(t, dstH.Tools)
+				}
+
+				vDiffs, vErr := testkit.VerifyEssence(ir.Essence(srcHist), ir.Essence(dstH), exH.Losses())
+				require.NoError(t, vErr)
+				require.Empty(t, vDiffs, testkit.FormatJSONDiff(vDiffs))
+			})
+		}
+	}
+}

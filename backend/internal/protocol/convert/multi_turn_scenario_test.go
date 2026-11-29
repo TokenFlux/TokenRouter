@@ -1533,3 +1533,350 @@ func TestLawM1_QoderPlainCarrierLoweredToolsAndUpstreamAliasReplay(t *testing.T)
 		}
 	})
 }
+
+// TestMultiTurnMessagesToolReferenceDiscoveryAndLongNameRestoration verifies
+// full multi-turn Claude Code ToolSearch -> tool_reference -> GPT function_call
+// -> Claude tool_use -> Turn 2 history replay across both standard and >64-byte
+// deferred tool names. Upstream declarations, lowered tool_reference outputs,
+// and replayed calls must share identical 64-byte identifiers while Stream,
+// Buffer, and Response restore the original client tool name on every reply.
+func TestMultiTurnMessagesToolReferenceDiscoveryAndLongNameRestoration(t *testing.T) {
+	gptRoute := Route{
+		Client:   protocol.ProtocolAnthropicMessages,
+		Upstream: protocol.ProtocolOpenAIResponses,
+		Dialect: Dialect{
+			Name:             "openai",
+			Tools:            ToolSupportAllResponses,
+			ToolNameMaxBytes: 64,
+			ReplayScheme:     ir.SchemeOpenAI,
+		},
+	}
+
+	t.Run("standard ToolSearch tool_reference turn 1 stream/buffer/response and turn 2 cross-target plus native replay", func(t *testing.T) {
+		turn1Client := []byte(`{
+			"model": "gpt-6.2-astra",
+			"max_tokens": 1024,
+			"stream": true,
+			"tools": [
+				{
+					"name": "ToolSearch",
+					"description": "Search deferred tools.",
+					"input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+				},
+				{
+					"name": "lookup_ticket",
+					"description": "Look up ticket details.",
+					"defer_loading": true,
+					"input_schema": {"type": "object", "properties": {"ticket_id": {"type": "string"}}, "required": ["ticket_id"]}
+				}
+			],
+			"messages": [
+				{"role": "user", "content": "Inspect ticket T-100."},
+				{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_search_1", "name": "ToolSearch", "input": {"query": "ticket"}}]},
+				{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_search_1", "content": [{"type": "tool_reference", "tool_name": "lookup_ticket"}]}]}
+			]
+		}`)
+
+		mem := newMemCallMemory()
+		ex1, err := NewExchange(turn1Client, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+			Calls:       mem,
+		})
+		require.NoError(t, err)
+		up1, err := ex1.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateResponsesRequest(up1, testkit.RequestValidationOptions{}))
+		require.Contains(t, string(up1), `"output":"lookup_ticket"`)
+		require.NotContains(t, string(up1), `"defer_loading"`)
+
+		gptSSE := buildOpenAIResponsesToolCallSSE("resp_t1", "gpt-6.2-astra", "gAAAAABnTurn1EncSig", "call_gpt_ticket_1", "lookup_ticket", `{"ticket_id":"T-100"}`)
+
+		// Stream path.
+		st := ex1.Stream()
+		var clientFrames []sse.Frame
+		for _, f := range gptSSE {
+			out, fErr := st.Write(f)
+			require.NoError(t, fErr)
+			clientFrames = append(clientFrames, out...)
+		}
+		tail, err := st.Close(nil)
+		require.NoError(t, err)
+		clientFrames = append(clientFrames, tail...)
+		sseText := string(formatSSEFrames(clientFrames))
+		require.Contains(t, sseText, `"type":"tool_use"`)
+		require.Contains(t, sseText, `"name":"lookup_ticket"`)
+		require.Contains(t, sseText, `\"ticket_id\":\"T-100\"`)
+
+		// Buffer path on fresh Exchange.
+		ex1Buf, err := NewExchange(turn1Client, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		buf := ex1Buf.Buffer()
+		for _, f := range gptSSE {
+			require.NoError(t, buf.Write(f))
+		}
+		bufJSON, err := buf.Close(nil)
+		require.NoError(t, err)
+		require.Contains(t, string(bufJSON), `"type":"tool_use"`)
+		require.Contains(t, string(bufJSON), `"name":"lookup_ticket"`)
+
+		// Buffered Response() path on fresh Exchange.
+		ex1Resp, err := NewExchange(turn1Client, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		gptRespJSON := []byte(`{
+			"id": "resp_t1_json",
+			"object": "response",
+			"status": "completed",
+			"model": "gpt-6.2-astra",
+			"output": [
+				{"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "Calling lookup_ticket."}], "encrypted_content": "gAAAAABnTurn1EncSig"},
+				{"type": "function_call", "id": "fc_1", "call_id": "call_gpt_ticket_1", "name": "lookup_ticket", "arguments": "{\"ticket_id\":\"T-100\"}"}
+			],
+			"usage": {"input_tokens": 40, "output_tokens": 12, "total_tokens": 52}
+		}`)
+		respJSON, err := ex1Resp.Response(gptRespJSON)
+		require.NoError(t, err)
+		require.Contains(t, string(respJSON), `"type":"tool_use"`)
+		require.Contains(t, string(respJSON), `"name":"lookup_ticket"`)
+
+		// Construct Turn 2 replaying Turn 1 ToolSearch(tool_reference) + lookup_ticket(tool_use/tool_result) + user follow-up.
+		turn2Client, err := testkit.SimulateNextTurn(protocol.ProtocolAnthropicMessages, testkit.TurnInput{
+			PrevRequest:              turn1Client,
+			ResponseFrames:           clientFrames,
+			SynthesizeMissingOutputs: true,
+			FollowUpUserText:         "Summarize the ticket status.",
+		})
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateMessagesRequest(turn2Client, testkit.RequestValidationOptions{StrictTopLevel: true}))
+		srcTurn2, err := DecodeRequest(protocol.ProtocolAnthropicMessages, turn2Client)
+		require.NoError(t, err)
+
+		// Verify Turn 2 across all Turn 2 targets (including PrepareNativeReplay on Anthropic targets).
+		for _, target := range turn2Targets {
+			t.Run("turn2_"+target.name, func(t *testing.T) {
+				if target.upstream == protocol.ProtocolAnthropicMessages {
+					verifyTurn2NativePath(t, protocol.ProtocolAnthropicMessages, target, "", "tool_ref_turn2", turn2Client)
+				}
+				ex2, exErr := NewExchange(turn2Client, Options{
+					Route: Route{
+						Client:   protocol.ProtocolAnthropicMessages,
+						Upstream: target.upstream,
+						Dialect:  target.dialect,
+					},
+					ClientModel: "claude-sonnet-4-5",
+					Runtime:     newDeterministicRuntime(),
+					Calls:       mem,
+				})
+				require.NoError(t, exErr)
+				up2, upErr := ex2.UpstreamRequest()
+				require.NoError(t, upErr)
+				require.Empty(t, validateUpstreamRequestInvariants(target.upstream, up2, target.validation, false))
+
+				dst2, decErr := DecodeUpstreamRequest(target.upstream, up2)
+				require.NoError(t, decErr)
+				vDiffs, vErr := testkit.VerifyEssence(ir.Essence(srcTurn2), ir.Essence(dst2), ex2.Losses())
+				require.NoError(t, vErr)
+				require.Empty(t, vDiffs, testkit.FormatJSONDiff(vDiffs))
+			})
+		}
+	})
+
+	t.Run(">64-byte deferred tool name maps consistently across declaration, tool_reference, stream/buffer/response restoration, and turn 2 replay", func(t *testing.T) {
+		longToolName := "mcp__enterprise_ticketing_gateway__lookup_customer_incident_escalation_audit_history_v2"
+		require.Greater(t, len(longToolName), 64)
+		expectedSanitized, changed := sanitizeTargetToolName(longToolName, 64, false)
+		require.True(t, changed)
+		require.Len(t, expectedSanitized, 64)
+
+		turn1Long := []byte(`{
+			"model": "gpt-6.2-astra",
+			"max_tokens": 1024,
+			"stream": true,
+			"tools": [
+				{
+					"name": "ToolSearch",
+					"input_schema": {"type": "object", "properties": {"query": {"type": "string"}}}
+				},
+				{
+					"name": "` + longToolName + `",
+					"description": "Fetch full escalation audit history.",
+					"defer_loading": true,
+					"input_schema": {"type": "object", "properties": {"incident_id": {"type": "string"}}, "required": ["incident_id"]}
+				}
+			],
+			"messages": [
+				{"role": "user", "content": "Audit incident INC-42."},
+				{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_search_long", "name": "ToolSearch", "input": {"query": "escalation"}}]},
+				{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_search_long", "content": [{"type": "tool_reference", "tool_name": "` + longToolName + `"}]}]}
+			]
+		}`)
+
+		exLong, err := NewExchange(turn1Long, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upLong, err := exLong.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateResponsesRequest(upLong, testkit.RequestValidationOptions{ToolNameMaxBytes: 64}))
+
+		// Both tools[] declaration and function_call_output.output must carry the exact same 64-byte sanitized name!
+		upLongStr := string(upLong)
+		require.NotContains(t, upLongStr, longToolName)
+		require.Contains(t, upLongStr, `"name":"`+expectedSanitized+`"`)
+		require.Contains(t, upLongStr, `"output":"`+expectedSanitized+`"`)
+
+		srcLong, err := DecodeRequest(protocol.ProtocolAnthropicMessages, turn1Long)
+		require.NoError(t, err)
+		dstLong, err := DecodeUpstreamRequest(protocol.ProtocolOpenAIResponses, upLong)
+		require.NoError(t, err)
+		diffsLong, err := testkit.VerifyEssence(ir.Essence(srcLong), ir.Essence(dstLong), exLong.Losses())
+		require.NoError(t, err)
+		require.Empty(t, diffsLong, testkit.FormatJSONDiff(diffsLong))
+
+		// Upstream GPT calls expectedSanitized -> Stream, Buffer, and Response must all restore longToolName!
+		gptLongSSE := buildOpenAIResponsesToolCallSSE("resp_long_1", "gpt-6.2-astra", "gAAAAABnLongSig", "call_gpt_long_1", expectedSanitized, `{"incident_id":"INC-42"}`)
+
+		stLong := exLong.Stream()
+		var longClientFrames []sse.Frame
+		for _, f := range gptLongSSE {
+			out, fErr := stLong.Write(f)
+			require.NoError(t, fErr)
+			longClientFrames = append(longClientFrames, out...)
+		}
+		tailLong, err := stLong.Close(nil)
+		require.NoError(t, err)
+		longClientFrames = append(longClientFrames, tailLong...)
+		longSSEText := string(formatSSEFrames(longClientFrames))
+		require.Contains(t, longSSEText, `"name":"`+longToolName+`"`)
+		require.NotContains(t, longSSEText, expectedSanitized)
+
+		exLongBuf, err := NewExchange(turn1Long, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		bufLong := exLongBuf.Buffer()
+		for _, f := range gptLongSSE {
+			require.NoError(t, bufLong.Write(f))
+		}
+		bufLongBytes, err := bufLong.Close(nil)
+		require.NoError(t, err)
+		require.Contains(t, string(bufLongBytes), `"name":"`+longToolName+`"`)
+		require.NotContains(t, string(bufLongBytes), expectedSanitized)
+
+		exLongResp, err := NewExchange(turn1Long, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		respLongBytes, err := exLongResp.Response([]byte(`{
+			"id": "resp_long_json",
+			"object": "response",
+			"status": "completed",
+			"model": "gpt-6.2-astra",
+			"output": [
+				{"type": "function_call", "id": "fc_long_1", "call_id": "call_gpt_long_1", "name": "` + expectedSanitized + `", "arguments": "{\"incident_id\":\"INC-42\"}"}
+			]
+		}`))
+		require.NoError(t, err)
+		require.Contains(t, string(respLongBytes), `"name":"`+longToolName+`"`)
+		require.NotContains(t, string(respLongBytes), expectedSanitized)
+
+		// Turn 2 replays BOTH the 89-byte tool_reference AND the 89-byte tool_use/tool_result!
+		turn2Long, err := testkit.SimulateNextTurn(protocol.ProtocolAnthropicMessages, testkit.TurnInput{
+			PrevRequest:              turn1Long,
+			ResponseFrames:           longClientFrames,
+			SynthesizeMissingOutputs: true,
+			FollowUpUserText:         "Provide final root-cause report.",
+		})
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateMessagesRequest(turn2Long, testkit.RequestValidationOptions{StrictTopLevel: true}))
+		require.Contains(t, string(turn2Long), `"tool_name":"`+longToolName+`"`)
+		require.Contains(t, string(turn2Long), `"name":"`+longToolName+`"`)
+
+		exTurn2Long, err := NewExchange(turn2Long, Options{
+			Route:       gptRoute,
+			ClientModel: "claude-sonnet-4-5",
+			Runtime:     newDeterministicRuntime(),
+		})
+		require.NoError(t, err)
+		upTurn2Long, err := exTurn2Long.UpstreamRequest()
+		require.NoError(t, err)
+		require.Empty(t, testkit.ValidateResponsesRequest(upTurn2Long, testkit.RequestValidationOptions{ToolNameMaxBytes: 64}))
+		upTurn2Str := string(upTurn2Long)
+		require.NotContains(t, upTurn2Str, longToolName)
+		require.Contains(t, upTurn2Str, `"output":"`+expectedSanitized+`"`)
+		require.Contains(t, upTurn2Str, `"type":"function_call","call_id":"call_gpt_long_1","name":"`+expectedSanitized+`"`)
+
+		srcTurn2Long, err := DecodeRequest(protocol.ProtocolAnthropicMessages, turn2Long)
+		require.NoError(t, err)
+		dstTurn2Long, err := DecodeUpstreamRequest(protocol.ProtocolOpenAIResponses, upTurn2Long)
+		require.NoError(t, err)
+		diffsTurn2Long, err := testkit.VerifyEssence(ir.Essence(srcTurn2Long), ir.Essence(dstTurn2Long), exTurn2Long.Losses())
+		require.NoError(t, err)
+		require.Empty(t, diffsTurn2Long, testkit.FormatJSONDiff(diffsTurn2Long))
+	})
+}
+
+// buildOpenAIResponsesToolCallSSE constructs a complete OpenAI Responses SSE
+// frame sequence containing a signed reasoning item followed by a function_call
+// item. Callers pass valid JSON object text in argsJSON to exercise both
+// incremental argument deltas and completed item snapshots.
+func buildOpenAIResponsesToolCallSSE(respID, model, encContent, callID, toolName, argsJSON string) []sse.Frame {
+	escapedArgs, _ := jsonv2.Marshal(argsJSON)
+	return []sse.Frame{
+		{
+			Event: "response.created",
+			Data:  []byte(`{"type":"response.created","sequence_number":1,"response":{"id":"` + respID + `","object":"response","status":"in_progress","model":"` + model + `","output":[]}}`),
+		},
+		{
+			Event: "response.output_item.added",
+			Data:  []byte(`{"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[]}}`),
+		},
+		{
+			Event: "response.reasoning_summary_part.added",
+			Data:  []byte(`{"type":"response.reasoning_summary_part.added","sequence_number":3,"output_index":0,"item_id":"rs_1","summary_index":0,"part":{"type":"summary_text","text":""}}`),
+		},
+		{
+			Event: "response.reasoning_summary_text.delta",
+			Data:  []byte(`{"type":"response.reasoning_summary_text.delta","sequence_number":4,"output_index":0,"item_id":"rs_1","summary_index":0,"delta":"Invoking discovered tool."}`),
+		},
+		{
+			Event: "response.reasoning_summary_part.done",
+			Data:  []byte(`{"type":"response.reasoning_summary_part.done","sequence_number":5,"output_index":0,"item_id":"rs_1","summary_index":0,"part":{"type":"summary_text","text":"Invoking discovered tool."}}`),
+		},
+		{
+			Event: "response.output_item.done",
+			Data:  []byte(`{"type":"response.output_item.done","sequence_number":6,"output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"Invoking discovered tool."}],"encrypted_content":"` + encContent + `"}}`),
+		},
+		{
+			Event: "response.output_item.added",
+			Data:  []byte(`{"type":"response.output_item.added","sequence_number":7,"output_index":1,"item":{"id":"fc_1","type":"function_call","call_id":"` + callID + `","name":"` + toolName + `","arguments":""}}`),
+		},
+		{
+			Event: "response.function_call_arguments.delta",
+			Data:  []byte(`{"type":"response.function_call_arguments.delta","sequence_number":8,"output_index":1,"item_id":"fc_1","delta":` + string(escapedArgs) + `}`),
+		},
+		{
+			Event: "response.output_item.done",
+			Data:  []byte(`{"type":"response.output_item.done","sequence_number":9,"output_index":1,"item":{"id":"fc_1","type":"function_call","call_id":"` + callID + `","name":"` + toolName + `","arguments":` + string(escapedArgs) + `}}`),
+		},
+		{
+			Event: "response.completed",
+			Data:  []byte(`{"type":"response.completed","sequence_number":10,"response":{"id":"` + respID + `","object":"response","status":"completed","model":"` + model + `","output":[{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"Invoking discovered tool."}],"encrypted_content":"` + encContent + `"},{"id":"fc_1","type":"function_call","call_id":"` + callID + `","name":"` + toolName + `","arguments":` + string(escapedArgs) + `}],"usage":{"input_tokens":50,"output_tokens":15,"total_tokens":65}}}`),
+		},
+	}
+}

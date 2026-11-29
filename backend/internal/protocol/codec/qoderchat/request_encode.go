@@ -857,9 +857,10 @@ func mergeUserMessageIntoLast(dst *qoder.Message, next qoder.Message) {
 	}
 }
 
-// extractToolResultPlainText concatenates non-empty text parts inside content
-// while recording metadata and unsupported media losses under partPath. Empty or
-// media-only content slices return an empty string.
+// extractToolResultPlainText concatenates non-empty text and lowered
+// tool_reference parts inside content while recording metadata, tool lowering,
+// and unsupported media losses under partPath. Empty or media-only content
+// slices return an empty string.
 func extractToolResultPlainText(content []ir.Part, partPath string, losses *[]ir.Loss) string {
 	var texts []string
 	for cIdx, child := range content {
@@ -869,6 +870,11 @@ func extractToolResultPlainText(content []ir.Part, partPath string, losses *[]ir
 		case ir.PartText:
 			if child.Text != "" {
 				texts = append(texts, child.Text)
+			}
+		case ir.PartToolReference:
+			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: cPath})
+			if child.ToolRef != nil && child.ToolRef.Name != "" {
+				texts = append(texts, child.ToolRef.Name)
 			}
 		case ir.PartMedia:
 			*losses = append(*losses, ir.Loss{Kind: ir.LossMediaUnsupported, Path: cPath})
@@ -1267,9 +1273,10 @@ func encodeAssistantTurn(st encodeStageTurn, keptCalls []trackedCallCandidate, l
 }
 
 // encodeToolReplyTurn converts one trackedResultSlot into a qoder.Message with
-// role "tool" and records LossMediaUnsupported for nested media parts. When no
-// text parts survive on the result, Text receives "(empty)" alongside
-// EmptyContent=true so wire serialization and PayloadToIR stay consistent.
+// role "tool", lowering standalone tool_reference items with LossToolLowered
+// and recording LossMediaUnsupported for nested media parts. When no text parts
+// survive on the result, Text receives "(empty)" alongside EmptyContent=true so
+// wire serialization and PayloadToIR stay consistent.
 func encodeToolReplyTurn(slot *trackedResultSlot, maxNameBytes int, losses *[]ir.Loss) qoder.Message {
 	res := slot.result
 	var blocks []qoder.TextBlock
@@ -1282,6 +1289,13 @@ func encodeToolReplyTurn(slot *trackedResultSlot, maxNameBytes int, losses *[]ir
 		case ir.PartText:
 			blocks = append(blocks, qoder.TextBlock{Type: "text", Text: child.Text})
 			texts = append(texts, child.Text)
+		case ir.PartToolReference:
+			if child.ToolRef == nil {
+				continue
+			}
+			*losses = append(*losses, ir.Loss{Kind: ir.LossToolLowered, Path: cPath})
+			blocks = append(blocks, qoder.TextBlock{Type: "text", Text: child.ToolRef.Name})
+			texts = append(texts, child.ToolRef.Name)
 		case ir.PartMedia:
 			*losses = append(*losses, ir.Loss{Kind: ir.LossMediaUnsupported, Path: cPath})
 		}

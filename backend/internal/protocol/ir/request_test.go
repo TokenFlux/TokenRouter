@@ -195,8 +195,11 @@ func TestRequestAndPartCloneDeepIsolation(t *testing.T) {
 				Parts: []Part{{
 					Kind: PartToolResult,
 					Result: &ToolResult{
-						CallID:  "c1",
-						Content: []Part{{Kind: PartText, Text: "ok"}},
+						CallID: "c1",
+						Content: []Part{
+							{Kind: PartText, Text: "ok"},
+							{Kind: PartToolReference, ToolRef: &ToolReference{Name: "lookup_ticket"}},
+						},
 					},
 				}},
 			},
@@ -255,6 +258,7 @@ func TestRequestAndPartCloneDeepIsolation(t *testing.T) {
 	cp.Messages[1].Parts[0].Reasoning.Token.Data = "changed"
 	cp.Messages[1].Parts[1].Call.Token.Data = "changed"
 	cp.Messages[2].Parts[0].Result.Content[0].Text = "changed"
+	cp.Messages[2].Parts[0].Result.Content[1].ToolRef.Name = "changed"
 	cp.Tools[0].InputSchema[0] = '['
 	*cp.Tools[0].Strict = false
 	*cp.Namespaces[0].DeferLoading = false

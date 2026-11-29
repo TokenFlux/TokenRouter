@@ -20,7 +20,7 @@ const (
 	LossCacheMarkDropped         LossKind = "cache_mark_dropped"         // prompt-cache breakpoint omitted
 	LossMediaUnsupported         LossKind = "media_unsupported"          // unsupported attachment modality or source dropped
 	LossMediaRelocated           LossKind = "media_relocated"            // tool-result attachment moved to following user turn
-	LossToolLowered              LossKind = "tool_lowered"               // custom, namespace, or search tool lowered to function
+	LossToolLowered              LossKind = "tool_lowered"               // custom, namespace, search, or tool_reference lowered to function or text
 	LossToolHistoryInlined       LossKind = "tool_history_inlined"       // structured tool call or tool result downgraded into visible text
 	LossToolChoiceApproximated   LossKind = "tool_choice_approximated"   // tool choice widened or adapted for target
 	LossHostedToolDropped        LossKind = "hosted_tool_dropped"        // unsupported hosted tool declaration omitted

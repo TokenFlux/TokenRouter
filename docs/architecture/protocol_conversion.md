@@ -27,11 +27,11 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 | --- | --- |
 | `Request` | 承载模型、带外 `System`、有序 `Messages`、工具声明、`Namespaces`、采样与推理配置、结构化输出和会话标识 |
 | `Message` | 取值 `system`、`developer`、`user`、`assistant`、`tool` 五种角色，保留消息内 `Parts` 原始顺序 |
-| `Part` | 按 `Kind` 精确激活一个载荷分支（`text`、`reasoning`、`tool_call`、`tool_result`、`media`、`refusal`、`opaque`），assistant 或响应 `text` 可带 `ReplayToken`，各分支可附 `CacheMark` 与 `Extra` |
+| `Part` | 按 `Kind` 精确激活一个载荷分支（`text`、`reasoning`、`tool_call`、`tool_result`、`tool_reference`、`media`、`refusal`、`opaque`），assistant 或响应 `text` 可带 `ReplayToken`，各分支可附 `CacheMark` 与 `Extra` |
 | `Response` | 承载响应标识、有序 `Parts`、归一化结束原因 `Finish`、客户端可见 `Usage` 和 `ServiceTier` |
 | `Usage` | 保存互不相交的输入桶（新鲜 `Input`、`CacheRead`、`CacheWrite` 及 TTL 分档）和包含 `Reasoning` 的 `Output`，换算口径见[客户端用量与缓存](../interfaces/protocol_capabilities.md#client_usage_cache) |
 
-`ir.Validate` 与 `ir.ValidateResponse` 校验联合分支唯一性：`tool` 消息只含 `tool_result`，`ToolResult.Content` 只含 `text` 与 `media`。`ir.Link` 按时间序将 `ToolResult.Tool` 绑定到同 `CallID` 的前序调用。
+`ir.Validate` 与 `ir.ValidateResponse` 校验联合分支唯一性：`tool` 消息只含 `tool_result`，`ToolResult.Content` 只含 `text`、`media` 与 `tool_reference`，且 `tool_reference` 禁止出现在 `ToolResult.Content` 之外。`ir.Link` 按时间序将 `ToolResult.Tool` 绑定到同 `CallID` 的前序调用。
 
 流式响应在解码后统一表示为顺序化的 `ir.Event` 序列，`ir.ValidateStream` 强制执行以下七条不变量：
 
@@ -186,13 +186,14 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 <a id="tool_adaptation"></a>
 ## 工具身份降级与还原
 
-Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工具与客户端发现工具 `tool_search`。面对不支持全集工具的目标方言，`convert` 通过与协议解耦的双向变换完成降级与还原：
+Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工具与客户端发现工具 `tool_search`，Messages 客户端支持在 `tool_result.content` 内用 `tool_reference` 返回延迟工具引用。面对不支持对应机制的目标方言，`convert` 通过与协议解耦的双向变换完成降级与还原：
 
 | 工具机制 | 请求侧降级（`lowerTools`） | 响应侧还原（`raiseTools`） |
 | --- | --- | --- |
 | `custom` 工具 | 降为单字符串字段 `{"input": "..."}` JSON Schema 的函数工具，历史调用输入包装为对应 JSON 字符串 | `part_start` 恢复 `ToolCustom` 身份并暂存参数增量，`part_end` 解包出原始 `input` 文本后发出 |
 | `tool_search` | 降为固定 Schema 的 `tool_search` 代理函数，并将历史 `tool_search_output` 发现的声明提升入工具列表 | 将 `tool_search` 函数调用还原为 `ToolClientSearch` 调用 |
 | `namespace` | 按确定性规则扁平化为单层函数名（默认 `functions` 作用域还原裸名，超长名带哈希后缀截断至上限并做冲突检测） | 按 `ToolMap` 将扁平函数名拆分还原为原命名空间与工具名 |
+| Messages `tool_reference` | 同协议 Messages 保留块数组结构；跨协议发往非 Messages 上游时按 `ToolMap` 或目标名称规则同步改写工具名并内联为 `text` 部件（记录 `tool_lowered`），剥离孤立 `defer_loading`，且不将历史已移除工具反向注入当前轮 `tools` 声明 | 超长延迟工具名若发生截断清洗，按 `ToolMap` 将上游返回的函数调用名还原为客户端原始工具名 |
 
 `ToolMap` 支持序列化并保存降级后的工具声明切片 `LoweredTools`，可通过 `Options.Tools` 跨轮传入，满足 Responses WebSocket 首轮预热后次轮省略 `tools` 字段的续接需求。
 
