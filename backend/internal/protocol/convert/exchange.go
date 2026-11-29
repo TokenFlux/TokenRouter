@@ -179,7 +179,10 @@ func NeedsConversion(route Route) bool {
 // NewExchange decodes and validates clientBody for one upstream conversion
 // attempt configured by opts. Cursor requests arriving on Chat Completions
 // without "messages" but with top-level "input" decode through OpenAI Responses
-// while keeping Chat Completions as the client response view.
+// while keeping Chat Completions as the client response view. Non-Qoder routes
+// reject non-empty previous_response_id on Cursor Chat Completions and on
+// cross-protocol conversions targeting stateless upstreams; Qoder routes retain
+// Dialect.StatelessResponses so qoderchat returns its typed error code.
 // @project-doc docs/architecture/protocol_conversion.md#conversion_pipeline
 func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	cCodec, err := lookupClientCodec(opts.Route.Client)
@@ -244,6 +247,15 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 			// Qoder never persists server-side Responses state, so omitted ingress store
 			// echoes back as explicit false on client response and lifecycle envelopes.
 			decoded.Store = new(false)
+		}
+	} else if strings.TrimSpace(decoded.PreviousResponseID) != "" {
+		// Fail closed instead of dropping previous_response_id when converting Cursor
+		// Chat input or translating Responses into a stateless upstream protocol.
+		if cursorChatInput {
+			return nil, errors.New("previous_response_id is not supported on /v1/chat/completions; include the full input history or use /v1/responses")
+		}
+		if effRoute.Upstream != protocol.ProtocolOpenAIResponses {
+			return nil, errors.New("previous_response_id is not supported when converting to a stateless upstream protocol; include the full input history")
 		}
 	}
 

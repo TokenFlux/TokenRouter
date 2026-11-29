@@ -390,6 +390,11 @@ type EntryPorts interface {
 	// IsolationReason selects the close reason for a rejected session-isolation
 	// check.
 	IsolationReason(error) string
+	// ValidateOwner reports whether the supplied continuation response ID belongs
+	// to the authenticated user or legacy API Key in the selected group. Storage
+	// errors are returned alongside the ownership flag so callers can log lookup
+	// failures before rejecting unauthorized continuation.
+	ValidateOwner(context.Context, string) (bool, error)
 	// Guardian adds parent-affinity hints derived from the current request payload
 	// and model.
 	Guardian(context.Context, []byte, string) context.Context

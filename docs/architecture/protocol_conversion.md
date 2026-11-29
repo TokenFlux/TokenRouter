@@ -119,7 +119,7 @@ flowchart LR
 
 单次上游尝试的请求管线由 `Exchange.UpstreamRequest` 执行一次并缓存克隆副本：
 
-1. 调用客户端协议 `DecodeRequest`（`/v1/chat/completions` 上无 `messages` 但带顶层 `input` 的 Cursor 请求先提取 Chat 控制项再交 Responses 解码器，响应视图保持 Chat），校验 `ir.Validate` 并快照剥离前的 `RequestInfo`。
+1. 调用客户端协议 `DecodeRequest`（`/v1/chat/completions` 上无 `messages` 但带顶层 `input` 的 Cursor 请求先提取 Chat 控制项再交 Responses 解码器，响应视图保持 Chat），校验 `ir.Validate` 并快照剥离前的 `RequestInfo`。Cursor `input` 形态请求或转往无状态上游（`Chat`、`Messages`、`Gemini`、`Antigravity` 与 `Qoder`）的 Responses 请求若携带非空 `previous_response_id`，直接在本地返回 HTTP `400 invalid_request_error`，防止静默丢失前序会话历史。
 2. `openCarriers` 解包历史 `trc1:` 信封，并按客户端调用 ID 从 `CallMemory` 取回上游调用 ID 与调用级令牌。
 3. `stripClientMarkers` 在跨协议且 `!Dialect.AllowBillingHeader` 时移除 `x-anthropic-billing-header:` 系统文本并上报 `client_marker_dropped`。
 4. `lowerTools` 将目标方言不支持的客户端工具声明与历史调用降级为普通函数，生成可跨轮传递的 `ToolMap`。
@@ -216,7 +216,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 
 | 上游协议族 | 请求转换入口与后处理 | 合并响应读取函数 |
 | --- | --- | --- |
-| Responses（OpenAI 兼容平台） | `openaiforward.RunConvertedResponses`（含 `/v1/chat/completions` 上带顶层 `input` 的 Cursor 请求），编码后执行无损字节级重放守卫、最新轮裁剪、`TodoGuard` 与模型参数修正 | `upstream/openai` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
+| Responses（OpenAI 兼容平台） | `openaiforward.RunConvertedResponses`（含 `/v1/chat/completions` 上带顶层 `input` 的 Cursor 请求），每轮编码完整对话历史并复用摘要链 `prompt_cache_key`，随后执行 `TodoGuard` 与模型参数修正 | `upstream/openai` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 | Chat（OpenAI 兼容平台） | `openaiforward.RunConvertedRawChat`，直接从 `trc1:plain` 信封恢复推理文本，编码后执行模型属性修正 | `upstream/openai` 的 `ReadRawChatConvertedStreaming`、`ReadRawChatConvertedBuffered` |
 | Messages（Anthropic、Vertex、Bedrock 与兼容平台端点） | `forward.AsConverted` 与 `openaiforward.ForwardConvertedAnthropic`，保持 `Mimic -> EnforceCacheControlLimit -> InjectAnthropicCacheControlTTL1h` 顺序并接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥 | `openaiforward` 的 `ReadConvertedAnthropicStreaming`、`ReadConvertedAnthropicBuffered` |
 | Grok Chat 转 Responses | `httpapi` 的 `GrokExecutor.ChatResponses`（`Dialect.OmitStoreAndInclude = true`），按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 | 同第一行 |

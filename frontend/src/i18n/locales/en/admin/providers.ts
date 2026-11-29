@@ -916,8 +916,9 @@ export default {
         'For non-streaming image results that only contain a URL, download the image and fill b64_json. Explicit URL-format requests are preserved; failed downloads keep the original URL.',
       responsesContinuationSupported: 'HTTP continuation support',
       responsesContinuationSupportedDesc:
-        'Enable only when the upstream supports HTTP previous_response_id. Disable this for nested Sub2API providers that may route to OAuth. This does not change text protocol routing.',
-      responsesContinuationSupportedEnabled: 'Allow sending and caching previous_response_id',
+        'Disabled by default. Enable only when the upstream API key supports HTTP previous_response_id on /v1/responses. Keep this off for relays that route to OAuth or stateless endpoints. This setting does not change text protocol routing.',
+      responsesContinuationSupportedEnabled:
+        'Allow HTTP /v1/responses requests to carry previous_response_id',
       planType: 'Plan tier (manual override)',
       planTypeDesc:
         "Manually correct this provider's ChatGPT plan tier (Plus / Pro / Free). Note: a token refresh near expiry or a 429 rate-limit response will auto-overwrite this with the real tier.",

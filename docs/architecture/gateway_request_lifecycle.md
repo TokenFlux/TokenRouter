@@ -201,7 +201,7 @@ client_model
 | 入口 | 执行顺序与资源边界 |
 | --- | --- |
 | Messages `count_tokens` | 先资金预检，再无槽选择，每次尝试从原报文重做分组映射；Anthropic/OpenAI 走上游，Gemini 在 OAuth scope 不足时回退，Grok/Kimi/Zhipu/DeepSeek 本地计数，Qoder/Antigravity/Bedrock 返回不支持；不计费不完成，与文本共用兼容指标采样器 |
-| OpenAI 兼容计数 / Responses `input_tokens` / Grok 估算 | OpenAI 兼容计数先路由规划、资金检查再无槽选择；Responses 预检先资金检查再规划并归还选号槽位；Grok 本地估算完全本地完成（跳过资金、选号和上游）；均无完成提交 |
+| OpenAI 兼容计数 / Responses `input_tokens` / Grok 估算 | OpenAI 兼容计数先路由规划、资金检查再无槽选择；Responses 预检在携带 `previous_response_id` 时先校验标识前缀与用户归属，再做资金检查、路由规划、来源提供商绑定选号并归还槽位；Grok 本地估算完全本地完成（跳过资金、选号和上游）；均无完成提交 |
 | AlphaSearch / Embeddings | 复用固定请求与响应处理，搜索授权元数据由 provider 模块提供 |
 | Live / sideband | 读体前执行分组协议与功能门禁，顺序为审核 -> 资金 -> 立即取用户槽；会话、observer 取消与等待计数独立管理并在关闭阶段按序释放，用量费用为零；报文外模型重定向与 WS 共用单跳映射和追踪规则 |
 
@@ -347,7 +347,7 @@ Qoder 提供商参与普通文本入口的提供商循环，在尚未写出业�
 ### 分层与会话归属
 
 - 上下游隔离：供应商交换、请求构造与原生读取在 `upstream`；`gateway/provider` 在调用点组装提供商、出站策略和错误观察，Gin 与完整配置留在上层。OpenAI 响应读取、图片和辅助查询各自维护取消与终态，WS relay 和连接池独立于入站 WS 编排；续接报文和失效密文剥离为纯函数。
-- 会话归属校验：HTTP Responses 归属由 `gateway/session` 校验（HTTP 仅存已认证 user 和 key 标识），兼容同用户跨 Key 与历史仅按 Key 记录的归属，读取失败拒绝授权。OpenAI 会话归属存储在 HTTP 与 WS 间共享且按需建连；WS 每轮价格快照由入站连接持有；缺失 usage 的低频诊断采样状态独立于 Gin 和完整提供商信息。
+- 会话归属校验：Responses 响应归属由 `gateway/session` 统一维护（仅存分组下已认证 user 和 key 标识），由 HTTP、`/v1/responses/input_tokens` 与三类 WS 路径共同读写。同分组同用户支持跨 Key 及 HTTP 与 WS 双向续接，兼容历史仅按 Key 记录的归属，跨用户、未知标识或存储读取失败均拒绝授权；WS 每轮价格快照由入站连接持有，缺失 usage 的低频诊断采样状态独立于 Gin 和完整提供商信息。
 
 ### 观测、风控与平台特性
 
@@ -355,7 +355,7 @@ Qoder 提供商参与普通文本入口的提供商循环，在尚未写出业�
 - 上游风控警告：统一经 `forward.UpstreamWarning` 传递，收到警告不代表请求可结算。
 - OpenAI `cyber_policy`：在 provider 层识别，当前 HTTP 或 WS turn 首次标记与清除由 HTTP 层调 `moderationflow.Mark`（保留标记键、截断正文和已观测用量，清除后下一 turn 才接新证据）；已透传错误经哨兵通知收尾，不影响换号、写入和扣费资格。
 - Grok 执行边界：文本、图片、视频和 Voice 共用执行器、取消策略与活动屏障；Chat 转 Responses 不适用时回到同次派发的原生 Chat 路径；档位规则在调用点读取设置和价格（WS 复用当前 turn 快照）；运行时只有一个切换循环、一个资金记录器和一套缓存。
-- OpenAI 兼容文本：Raw Chat、原生 Anthropic、Messages 与 passthrough 共用提供商切换循环；CompatResponses 按提供商、Key 和提示缓存区分隔离键，并有独立 TTL 与续接禁用规则；Codex 额度观察按固定节流间隔执行并异步写回后台任务。
+- OpenAI 兼容文本：Raw Chat、原生 Anthropic、Messages 与 passthrough 共用提供商切换循环。Messages 转 Responses 始终重放完整对话历史并搭配 `prompt_cache_key` 命中前缀缓存，`CompatResponses` 仅按提供商、Key 和提示缓存隔离键维护进程内 `TurnState` 及其 TTL，Codex 额度观察按固定节流间隔执行并异步写回后台任务。
 
 ### 图片与 Compact 流控及性能快照
 

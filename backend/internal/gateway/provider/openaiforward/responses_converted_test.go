@@ -29,27 +29,23 @@ import (
 
 // fakeConvertedPorts provides controllable in-memory stubs for RunConvertedResponses unit tests.
 type fakeConvertedPorts struct {
-	msgProfile          MessagesProfile                 // returned by PrepareMessages
-	msgRoute            Dispatch                        // returned by PrepareMessages
-	chatProfile         ChatProfile                     // returned by PrepareChat
-	dispatchedRoute     Dispatch                        // recorded DispatchChat/DispatchMessages target
-	dispatchedBody      []byte                          // recorded body passed to DispatchChat/DispatchMessages
-	cursorConverted     bool                            // true when ConvertCursorResponsesToChat ran
-	sentBodies          [][]byte                        // outbound HTTP request bodies sent via Send
-	sentConversions     []*telemetry.ProtocolConversion // conversion snapshots observed on each Send request context
-	traceHTTPAttempts   bool                            // when true, Send registers HTTP attempts via timing.BeginHTTPTrace
-	agentIdentity       bool                            // simulated IsAgentIdentity flag for task-recovery tests
-	responseRequestCtx  context.Context                 // optional stale RequestContext injected into ConvertedResponseOptions
-	responses           []*http.Response                // queued HTTP responses returned by Send
-	sinkBuf             bytes.Buffer                    // downstream bytes captured by Sink
-	sinkStatus          int                             // committed HTTP status on Sink
-	boundResponseID     string                          // last ResponseID bound after success
-	boundDigestChain    string                          // last Anthropic digest chain bound after success
-	deletedContinuation bool                            // true when DeleteResponseID ran on recovery
-	prevResponseID      string                          // simulated saved previous_response_id
-	continuationEnabled bool                            // simulated ContinuationEnabled flag
-	replayScheme        string                          // optional replay scheme override for ResolveResponsesDialect
-	reasoning           convert.ReasoningCapabilities   // optional model reasoning capabilities for ResolveResponsesDialect
+	msgProfile         MessagesProfile                 // returned by PrepareMessages
+	msgRoute           Dispatch                        // returned by PrepareMessages
+	chatProfile        ChatProfile                     // returned by PrepareChat
+	dispatchedRoute    Dispatch                        // recorded DispatchChat/DispatchMessages target
+	dispatchedBody     []byte                          // recorded body passed to DispatchChat/DispatchMessages
+	cursorConverted    bool                            // true when ConvertCursorResponsesToChat ran
+	sentBodies         [][]byte                        // outbound HTTP request bodies sent via Send
+	sentConversions    []*telemetry.ProtocolConversion // conversion snapshots observed on each Send request context
+	traceHTTPAttempts  bool                            // when true, Send registers HTTP attempts via timing.BeginHTTPTrace
+	agentIdentity      bool                            // simulated IsAgentIdentity flag for task-recovery tests
+	responseRequestCtx context.Context                 // optional stale RequestContext injected into ConvertedResponseOptions
+	responses          []*http.Response                // queued HTTP responses returned by Send
+	sinkBuf            bytes.Buffer                    // downstream bytes captured by Sink
+	sinkStatus         int                             // committed HTTP status on Sink
+	boundDigestChain   string                          // last Anthropic digest chain bound after success
+	replayScheme       string                          // optional replay scheme override for ResolveResponsesDialect
+	reasoning          convert.ReasoningCapabilities   // optional model reasoning capabilities for ResolveResponsesDialect
 }
 
 // testForwardSink implements upstream.OutputSink over fakeConvertedPorts to
@@ -140,15 +136,6 @@ func (f *fakeConvertedPorts) ClaudeSession([]byte) string { return "" }
 
 // FindDigestKey returns empty strings so tests exercise fresh digest key derivation.
 func (f *fakeConvertedPorts) FindDigestKey(int64, string) (string, string) { return "", "" }
-
-// ContinuationEnabled reports the configured continuation support flag on f.
-func (f *fakeConvertedPorts) ContinuationEnabled(string) bool { return f.continuationEnabled }
-
-// ResponseID returns the simulated saved previous_response_id configured on f.
-func (f *fakeConvertedPorts) ResponseID(context.Context, string) string { return f.prevResponseID }
-
-// ContinuationDisabled returns false so continuation stays eligible unless cleared on f.
-func (f *fakeConvertedPorts) ContinuationDisabled(context.Context, string) bool { return false }
 
 // ResolveResponsesDialect returns an OpenAI API Key dialect supporting functions, hosted web_search, and f.reasoning.
 func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (convert.Dialect, error) {
@@ -312,15 +299,6 @@ func (f *fakeConvertedPorts) RecoverAgentTask(context.Context) error { return ni
 // RedactErrorBody returns body unchanged without scrubbing bytes in unit test stubs.
 func (f *fakeConvertedPorts) RedactErrorBody(_ context.Context, body []byte) []byte { return body }
 
-// DisableContinuation clears prevResponseID on f to simulate session continuation disablement.
-func (f *fakeConvertedPorts) DisableContinuation(context.Context, string) { f.prevResponseID = "" }
-
-// DeleteResponseID clears prevResponseID and records continuation deletion on f.
-func (f *fakeConvertedPorts) DeleteResponseID(context.Context, string) {
-	f.deletedContinuation = true
-	f.prevResponseID = ""
-}
-
 // FailoverHTTP returns nil so HTTP errors proceed to SourceErrorResponse in tests.
 func (f *fakeConvertedPorts) FailoverHTTP(context.Context, *http.Response, []byte, string, string) error {
 	return nil
@@ -351,21 +329,18 @@ func (f *fakeConvertedPorts) ConvertedResponseOptions(*http.Response, protocol.P
 // CyberPolicy returns false so completions proceed unless cyber rejection is tested directly.
 func (f *fakeConvertedPorts) CyberPolicy() bool { return false }
 
-// BindResponseID records the completed response ID bound at turn completion onto f.
-func (f *fakeConvertedPorts) BindResponseID(_ context.Context, _, id string) { f.boundResponseID = id }
-
 // BindDigestKey records the Anthropic digest prefix chain bound after completion onto f.
 func (f *fakeConvertedPorts) BindDigestKey(_ int64, chain, _, _ string) { f.boundDigestChain = chain }
 
 // UpdateCodexUsage performs no operation on Codex quota headers in unit test stubs.
 func (f *fakeConvertedPorts) UpdateCodexUsage(context.Context, http.Header) {}
 
-// TestRunConvertedResponses_MessagesRecoversPreviousResponseIDAndBindsDigest
-// sends a Messages request with a stale previous_response_id that receives HTTP
-// 400 previous_response_not_found on Attempt 1 and succeeds on Attempt 2. The
-// runner deletes the stale ID, replays full history with the todo guard, and
-// binds the new ResponseID and digest chain.
-func TestRunConvertedResponses_MessagesRecoversPreviousResponseIDAndBindsDigest(t *testing.T) {
+// TestRunConvertedResponses_MessagesPreservesFullLongHistoryAndBindsDigest
+// sends a fifteen-message Anthropic Messages conversation to a Responses
+// upstream. The runner preserves every historical message including the opening
+// task prompt, injects the leading developer guard and derived prompt_cache_key,
+// omits previous_response_id, and binds the Anthropic digest chain on completion.
+func TestRunConvertedResponses_MessagesPreservesFullLongHistoryAndBindsDigest(t *testing.T) {
 	okSSE := "event: response.created\n" +
 		"data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_new_2\",\"status\":\"in_progress\",\"model\":\"gpt-5.4-snap\"}}\n\n" +
 		"event: response.output_item.done\n" +
@@ -375,50 +350,43 @@ func TestRunConvertedResponses_MessagesRecoversPreviousResponseIDAndBindsDigest(
 
 	ports := &fakeConvertedPorts{
 		msgProfile: MessagesProfile{
-			Profile:               Profile{Platform: "openai", Type: "apikey"},
-			ID:                    11,
-			ContinuationSupported: true,
+			Profile: Profile{Platform: "openai", Type: "apikey"},
+			ID:      11,
 		},
-		msgRoute:            DispatchResponses,
-		continuationEnabled: true,
-		prevResponseID:      "resp_stale_1",
-		responses: []*http.Response{
-			{
-				StatusCode: http.StatusBadRequest,
-				Header:     http.Header{},
-				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"previous_response_not_found","message":"Previous response not found"}}`)),
-			},
-			{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-				Body:       io.NopCloser(strings.NewReader(okSSE)),
-			},
-		},
+		msgRoute: DispatchResponses,
+		responses: []*http.Response{{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(okSSE)),
+		}},
 	}
 
+	var msgs []string
+	for i := range 15 {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		msgs = append(msgs, fmt.Sprintf(`{"role":%q,"content":"turn-%02d"}`, role, i))
+	}
 	reqBody := []byte(`{` +
 		`"model":"claude-sonnet-4-5",` +
 		`"max_tokens":256,` +
 		`"stream":false,` +
 		`"tools":[{"type":"web_search_20250305","name":"web_search"}],` +
-		`"messages":[` +
-		`{"role":"user","content":"turn-1"},` +
-		`{"role":"assistant","content":"reply-1"},` +
-		`{"role":"user","content":"turn-2"}` +
-		`]` +
+		`"messages":[` + strings.Join(msgs, ",") + `]` +
 		`}`)
 
 	res, err := RunConvertedResponses(t.Context(), protocol.ProtocolAnthropicMessages, reqBody, "", "", false, ports)
 	require.NoError(t, err)
 	require.NotNil(t, res)
-	require.True(t, ports.deletedContinuation)
-	require.Len(t, ports.sentBodies, 2)
-	require.Contains(t, string(ports.sentBodies[0]), `"previous_response_id":"resp_stale_1"`)
-	require.NotContains(t, string(ports.sentBodies[0]), `"turn-1"`, "Attempt 1 continuation must trim to latest turn")
-	require.NotContains(t, string(ports.sentBodies[1]), `"previous_response_id"`)
-	require.Contains(t, string(ports.sentBodies[1]), `"turn-1"`, "Attempt 2 fallback must replay full history")
-	require.Contains(t, string(ports.sentBodies[1]), `"type":"web_search"`)
-	require.Equal(t, "resp_new_2", ports.boundResponseID)
+	require.Len(t, ports.sentBodies, 1)
+	sent := string(ports.sentBodies[0])
+	require.NotContains(t, sent, `"previous_response_id"`)
+	require.Contains(t, sent, `"turn-00"`, "opening task message must remain intact beyond twelve turns")
+	require.Contains(t, sent, `"turn-14"`)
+	require.Contains(t, sent, `"prompt_cache_key"`)
+	require.Contains(t, sent, `"type":"web_search"`)
 	require.NotEmpty(t, ports.boundDigestChain)
 	require.Equal(t, "gpt-5.4-snap", res.UpstreamResponseModel)
 }
@@ -862,15 +830,15 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 	})
 }
 
-// TestRunConvertedResponses_ContinuationRecoveryIsolatesConversionScope triggers
-// a previous_response_not_found HTTP 400 followed by an HTTP 503 on a Messages
-// request carrying one cache_control breakpoint. Both dispatches and their
-// recorded RequestRecord attempts must report cache_mark_dropped=1 rather than
-// summing losses across the recursive rebuild.
-func TestRunConvertedResponses_ContinuationRecoveryIsolatesConversionScope(t *testing.T) {
+// TestRunConvertedResponses_AgentTaskRecoveryIsolatesMessagesConversionScope
+// triggers an HTTP 401 invalid_task_id Agent Identity recovery followed by an
+// HTTP 503 on a Messages request carrying one cache_control breakpoint. Both
+// dispatches and their recorded RequestRecord attempts must report
+// cache_mark_dropped=1 rather than summing losses across the recursive rebuild.
+func TestRunConvertedResponses_AgentTaskRecoveryIsolatesMessagesConversionScope(t *testing.T) {
 	var latest telemetry.RequestRecord
 	ctx := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{
-		RequestID: "req_cont_iso",
+		RequestID: "req_task_iso",
 		StartedAt: time.Now(),
 		State:     "running",
 	}, func(rec telemetry.RequestRecord) {
@@ -880,19 +848,17 @@ func TestRunConvertedResponses_ContinuationRecoveryIsolatesConversionScope(t *te
 
 	ports := &fakeConvertedPorts{
 		msgProfile: MessagesProfile{
-			Profile:               Profile{Platform: "openai", Type: "apikey"},
-			ID:                    11,
-			ContinuationSupported: true,
+			Profile: Profile{Platform: "openai", Type: "oauth", UsesCodex: true},
+			ID:      11,
 		},
-		msgRoute:            DispatchResponses,
-		continuationEnabled: true,
-		prevResponseID:      "resp_stale_iso",
-		traceHTTPAttempts:   true,
+		msgRoute:          DispatchResponses,
+		agentIdentity:     true,
+		traceHTTPAttempts: true,
 		responses: []*http.Response{
 			{
-				StatusCode: http.StatusBadRequest,
+				StatusCode: http.StatusUnauthorized,
 				Header:     http.Header{},
-				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"previous_response_not_found","message":"Previous response not found"}}`)),
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"invalid_task_id","message":"Invalid task id"}}`)),
 			},
 			{
 				StatusCode: http.StatusServiceUnavailable,

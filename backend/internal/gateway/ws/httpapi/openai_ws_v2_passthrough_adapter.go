@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	coderws "github.com/coder/websocket"
@@ -28,9 +30,12 @@ import (
 // maps relay or handshake failures to client closure.
 // Dedicated per-session Responses forwarding adapts client and provider frames
 // to the gateway controller, which owns turn admission and read deadlines.
-// Relay exits retain whether output reached the client, allowing first-output
-// timeout to choose provider failover initially and reconnect after prior
-// delivery.
+// Accepted downstream text frames carrying a response ID publish provider
+// affinity and user ownership before socket delivery so immediate HTTP or
+// reconnected WebSocket continuations cannot race post-turn callbacks, while
+// disconnect-drained terminals still publish through AfterTurn. Relay exits
+// retain whether output reached the client, allowing first-output timeout to
+// choose provider failover initially and reconnect after prior delivery.
 //
 // Typed close instructions keep their chosen status and cause, while handshake
 // mapping retains upstream headers and body for diagnostics. A canceled dial
@@ -49,6 +54,13 @@ type openAIWSCoreFrames struct {
 	openaiwsv2.FrameConn /* retained upstream frame transport */
 }
 
+// passthroughClientFrames wraps client WebSocket delivery so response identity
+// is published before the client observes any text frame carrying response.id.
+type passthroughClientFrames struct {
+	gatewayhttp.WSClientFrames              // underlying client WebSocket frame adapter
+	bindResponse               func(string) // deduplicated response identity publisher
+}
+
 // ReadFrame delegates one upstream frame read and converts its transport enum
 // to the gateway integer. Payload and error remain the supplied transport
 // result; the caller's context controls that underlying read.
@@ -64,6 +76,21 @@ func (c openAIWSCoreFrames) WriteFrame(ctx context.Context, typ int, body []byte
 	return c.FrameConn.WriteFrame(ctx, coderws.MessageType(typ), body)
 }
 
+// Write publishes response identity for accepted text events carrying a
+// response ID before writing the frame to the client WebSocket. Non-text
+// frames and nil callbacks forward directly to the embedded socket adapter.
+func (f passthroughClientFrames) Write(ctx context.Context, typ int, body []byte) error {
+	if typ == int(coderws.MessageText) && f.bindResponse != nil {
+		// Policy-rejected upstream frames exit in BeforeWrite before reaching client
+		// delivery; binding here runs only for accepted events before the client can
+		// read the response ID and issue an immediate continuation.
+		if _, respID, _ := openai.ParseWSEventEnvelope(body); respID != "" {
+			f.bindResponse(respID)
+		}
+	}
+	return f.WSClientFrames.Write(ctx, typ, body)
+}
+
 // proxyResponsesWebSocketV2Passthrough binds a selected provider and client
 // connection to dedicated session execution. Missing executor, client or
 // provider fails before relay; bearer validation accepts Agent Identity's
@@ -73,9 +100,11 @@ func (c openAIWSCoreFrames) WriteFrame(ctx context.Context, typ int, body []byte
 // The parameter callback reads Runtime for later turns, otherwise static
 // Options or DefaultParameters. Optional HTTP hooks become gateway admission
 // and completion callbacks while retaining client lifetime, initial model and
-// first-turn timing. The gateway core owns normalization, dialing, relay
-// cancellation and transport release; this adapter returns its final close or
-// failover error to entry.
+// first-turn timing. Response identity is deduplicated across pre-delivery
+// client writes and post-turn completion so disconnect-drained terminals remain
+// covered without delaying live continuations. The gateway core owns
+// normalization, dialing, relay cancellation and transport release; this
+// adapter returns its final close or failover error to entry.
 func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 	ctx context.Context,
 	c *gin.Context,
@@ -100,9 +129,13 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 		return err
 	}
 	port := &wsPassthroughAdapter{service: s, request: c, provider: provider, token: token, hooks: hooks, decision: wsDecision, router: tlsRouterMatch}
-	var coreHooks *gatewayws.PassthroughHooks
+	coreHooks := &gatewayws.PassthroughHooks{}
 	if hooks != nil {
-		coreHooks = &gatewayws.PassthroughHooks{ContextForTurn: hooks.ContextForTurn, IngressHooks: wsIngressHooks(hooks), InitialRequestModel: hooks.InitialRequestModel, InitialTurnStartedAt: hooks.InitialTurnStartedAt, OnUpstreamError: hooks.OnUpstreamError}
+		coreHooks.ContextForTurn = hooks.ContextForTurn
+		coreHooks.IngressHooks = wsIngressHooks(hooks)
+		coreHooks.InitialRequestModel = hooks.InitialRequestModel
+		coreHooks.InitialTurnStartedAt = hooks.InitialTurnStartedAt
+		coreHooks.OnUpstreamError = hooks.OnUpstreamError
 		coreHooks.BeginPerformance = func(turn int, started time.Time) *timing.Performance {
 			turnCtx := ctx
 			if hooks.ContextForTurn != nil {
@@ -118,6 +151,38 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 			timing.ObserveClientDisconnect(turnCtx, at)
 		}
 	}
+	if coreHooks.IngressHooks == nil {
+		coreHooks.IngressHooks = &gatewayws.IngressHooks{}
+	}
+	var boundResponsesMu sync.Mutex
+	boundResponses := make(map[string]struct{}, 4)
+	bindResponseOnce := func(respID string) {
+		respID = strings.TrimSpace(respID)
+		if respID == "" {
+			return
+		}
+		boundResponsesMu.Lock()
+		_, alreadyBound := boundResponses[respID]
+		if !alreadyBound {
+			boundResponses[respID] = struct{}{}
+		}
+		boundResponsesMu.Unlock()
+		if !alreadyBound {
+			s.bindOpenAIWSResponseIdentity(ctx, c, provider, respID)
+		}
+	}
+	nextAfterTurn := coreHooks.AfterTurn
+	// Accepted frames publish response identity in passthroughClientFrames.Write
+	// before client delivery; AfterTurn reuses bindResponseOnce so terminals
+	// settled during disconnect drain still record ownership when writes were dropped.
+	coreHooks.AfterTurn = func(capture gatewayws.TurnCapture) {
+		if capture.Err == nil && capture.Result != nil && capture.Result.RequestID != "" {
+			bindResponseOnce(capture.Result.RequestID)
+		}
+		if nextAfterTurn != nil {
+			nextAfterTurn(capture)
+		}
+	}
 	runtime := gatewayws.PassthroughSession{Parameters: func() gatewayws.Parameters {
 		if s.Runtime != nil {
 			return s.Runtime.Snapshot()
@@ -127,7 +192,10 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 		}
 		return gatewayws.DefaultParameters()
 	}, Port: port, Hooks: coreHooks, Options: gatewayws.PassthroughOptions{ProviderID: provider.Record.ID, OAuth: provider.View().IsOpenAIOAuth(), WriteTimeout: s.openAIWSWriteTimeout(), IdleTimeout: s.openAIWSPassthroughIdleTimeout(), InterTurnIdleTimeout: s.openAIWSIngressInterTurnIdleTimeout()}}
-	return runtime.Run(ctx, gatewayhttp.WSClientFrames{Conn: clientConn}, firstClientMessage)
+	return runtime.Run(ctx, passthroughClientFrames{
+		WSClientFrames: gatewayhttp.WSClientFrames{Conn: clientConn},
+		bindResponse:   bindResponseOnce,
+	}, firstClientMessage)
 }
 
 // openAIWSPassthroughRelayClientClose returns an optional close status and

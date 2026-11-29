@@ -26,29 +26,30 @@ import (
 )
 
 // openai_auxiliary_input_tokens.go executes native Responses input-token
-// preflight and supplies local estimates for unsupported counting paths.
+// preflight and supplies local estimates for stateless counting paths.
 // Native input_tokens preflight returns the upstream count payload for
-// supported OpenAI targets and estimates locally for selected compatibility
+// supported OpenAI targets and estimates locally for stateless compatibility
 // targets. Preparation retains the requested model alongside provider mapping,
 // allowing count results and failure policy to refer to the actual upstream
 // model.
 //
-// Local-provider selection and unsupported upstream endpoints produce a
-// successful response.input_tokens estimate, with a minimum for missing or
-// invalid estimates. A generic upstream 404 uses this path, while OAuth scope
-// failures follow the shared compatibility predicate. Other failures apply
-// provider-health and retry policy before writing terminal OpenAI output or
-// returning failover evidence.
+// Stateless local-provider selection and unsupported upstream endpoints produce
+// a successful response.input_tokens estimate, with a minimum for missing or
+// invalid estimates. Requests carrying previous_response_id instead require
+// continuation-capable upstream counting and fail closed with HTTP 400 when
+// continuation is disabled or upstream counting is unavailable, preventing a
+// delta estimate from silently omitting prior server-side conversation history.
 
 // ForwardResponsesInputTokens handles one selected provider's native
-// token-count preflight. Unsupported platforms receive a handled 404. Grok,
-// Kimi, Zhipu, and DeepSeek, and configured compatibility targets use local
-// estimation; other targets resolve credentials and send converted counting
-// input through the upstream counter, which owns response-body cleanup.
+// token-count preflight. Unsupported platforms receive a handled 404. Stateless
+// Grok, Kimi, Zhipu, DeepSeek, and configured compatibility targets use local
+// estimation; requests carrying previous_response_id require HTTP continuation
+// support and dispatch to the bound upstream endpoint, failing closed with HTTP
+// 400 when continuation is disabled or upstream counting returns 404.
 //
-// An upstream 404 or recognized OAuth incompatibility becomes a local estimate.
-// Other HTTP failures may return failover evidence without writing output. A
-// nil error can accompany a locally handled result or unsupported response, so
+// Stateless upstream 404 or recognized OAuth incompatibility becomes a local
+// estimate. Other HTTP failures may return failover evidence without writing
+// output. A nil error can accompany a locally handled result or rejection, so
 // this auxiliary call is separate from generation completion eligibility.
 func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 	ctx context.Context,
@@ -84,11 +85,20 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 		writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
 	}
+	hasPreviousResponseID := strings.TrimSpace(prepared.Payload.PreviousResponseID) != "" || strings.TrimSpace(prepared.Request.PreviousResponseID) != ""
+	if hasPreviousResponseID && !gatewayprovider.ExecutionProtocolTarget(provider).SupportsHTTPResponsesContinuation() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+			"type":    "invalid_request_error",
+			"code":    "CONTINUATION_UNSUPPORTED",
+			"message": providercore.HTTPResponsesContinuationUnsupportedMessage,
+		}})
+		return nil
+	}
 
-	// Compatibility target selection can choose local counting before
-	// credentials or network preparation, so a custom relay does not need
-	// an upstream counting endpoint.
-	if gatewayprovider.EstimateInputTokensLocally(provider) {
+	// Stateless compatibility targets use local counting without a network
+	// round trip, while continuation-enabled targets must consult their
+	// upstream counting endpoint to include server-stored prior turns.
+	if !hasPreviousResponseID && gatewayprovider.EstimateInputTokensLocally(provider) {
 		writeOpenAIResponsesInputTokensFallback(c, provider, prepared, 0, "local_provider")
 		return nil
 	}
@@ -130,11 +140,18 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 		},
 		ReadBody: s.readResponsesInputTokensBody,
 		HTTPError: func(resp *http.Response, respBody []byte) error {
-			// Native preflight treats any 404 as endpoint
-			// incompatibility. OAuth scope evidence uses the same
-			// local-estimate path before ordinary health or
-			// failover policy.
+			// Stateless preflight treats 404 or OAuth scope incompatibility as a
+			// local-estimate fallback. Continuation requests instead fail closed so
+			// missing prior turns are never reported as a delta-only token count.
 			if resp.StatusCode == http.StatusNotFound || (provider.Record.Type == capability.ProviderTypeOAuth && isOpenAIOAuthInputTokensUnsupported(resp.StatusCode, respBody)) {
+				if hasPreviousResponseID {
+					upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
+					if upstreamMsg == "" {
+						upstreamMsg = "previous_response_id cannot be counted because upstream input_tokens is unavailable; include the full input history"
+					}
+					writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", upstreamMsg)
+					return nil
+				}
 				writeOpenAIResponsesInputTokensFallback(c, provider, prepared, resp.StatusCode, "upstream_unsupported")
 				return nil
 			}
@@ -241,6 +258,13 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 		}
 	}
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
+	if resp.StatusCode == http.StatusBadRequest {
+		if upstreamMsg == "" {
+			upstreamMsg = "Invalid request"
+		}
+		writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", upstreamMsg)
+		return fmt.Errorf("responses input_tokens: upstream error 400 message=%s", upstreamMsg)
+	}
 	message := "Upstream request failed"
 	if resp.StatusCode == http.StatusTooManyRequests {
 		message = "Rate limit exceeded"

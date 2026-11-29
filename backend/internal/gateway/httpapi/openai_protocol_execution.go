@@ -36,11 +36,12 @@ type OpenAITextExecutor struct {
 	Credentials *gatewayprovider.RequestCredentials
 	// current fast-tier policy reader
 	FastPolicy *gatewayprovider.ExecutionFastPolicy
-	// Continuation and PromptCache retain session identities across attempts with
-	// independent expiry rules. Continuation needs caller coordination for
-	// same-key updates; PromptCache publishes the new prefix before separately
-	// deleting its prior chain, so complete same-namespace updates also need coordination.
-	// provider/key/prompt continuation storage
+	// Continuation and PromptCache retain session state across attempts with
+	// independent expiry rules. Continuation stores opaque Codex turn state per
+	// provider/key/prompt key; PromptCache publishes the new prefix before
+	// separately deleting its prior chain, so complete same-namespace updates
+	// need caller coordination.
+	// provider/key/prompt opaque turn-state storage
 	Continuation *session.CompatResponses
 	// Anthropic digest-prefix cache
 	PromptCache *session.AnthropicPromptCache

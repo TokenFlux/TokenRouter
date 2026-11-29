@@ -285,3 +285,102 @@ func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 	require.False(t, gjson.GetBytes(gotCross, "input.1.id").Exists())
 	require.False(t, gjson.GetBytes(gotCross, "store").Exists())
 }
+
+// TestForwardResponsesInputTokens_PreviousResponseIDRequiresUpstreamContinuation
+// checks that preflight requests carrying previous_response_id forward the
+// continuation ID to continuation-enabled official and custom relay upstreams
+// and fail closed with HTTP 400 when continuation is disabled or upstream
+// counting returns 404.
+func TestForwardResponsesInputTokens_PreviousResponseIDRequiresUpstreamContinuation(t *testing.T) {
+	body := []byte(`{"model":"gpt-5.4","previous_response_id":"resp_count_prev_1","input":"delta turn"}`)
+
+	t.Run("forwards previous_response_id to official continuation-enabled upstream", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
+		upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":128}`)),
+		}}
+		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		target := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 201, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "official-key", "base_url": "https://api.openai.com/v1"},
+				Extra:       map[string]any{"openai_responses_continuation_supported": true},
+			},
+		}
+		require.NoError(t, svc.ForwardResponsesInputTokens(context.Background(), c, target, body))
+		require.Equal(t, http.StatusOK, recorder.Code)
+		require.Equal(t, int64(128), gjson.Get(recorder.Body.String(), "input_tokens").Int())
+		require.Equal(t, "resp_count_prev_1", gjson.GetBytes(upstream.lastBody, "previous_response_id").String())
+	})
+
+	t.Run("rejects API-key provider without continuation switch", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
+		upstream := &auxiliaryHTTPRecorder{}
+		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		target := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 202, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "official-key", "base_url": "https://api.openai.com/v1"},
+			},
+		}
+		require.NoError(t, svc.ForwardResponsesInputTokens(context.Background(), c, target, body))
+		require.Equal(t, http.StatusBadRequest, recorder.Code)
+		require.Equal(t, "invalid_request_error", gjson.Get(recorder.Body.String(), "error.type").String())
+		require.Equal(t, "CONTINUATION_UNSUPPORTED", gjson.Get(recorder.Body.String(), "error.code").String())
+		require.Nil(t, upstream.lastReq)
+	})
+
+	t.Run("forwards previous_response_id to continuation-enabled custom relay instead of delta local estimate", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
+		upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":256}`)),
+		}}
+		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		target := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 203, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "relay-key", "base_url": "https://relay.example/v1"},
+				Extra:       map[string]any{"openai_responses_continuation_supported": true},
+			},
+		}
+		require.NoError(t, svc.ForwardResponsesInputTokens(context.Background(), c, target, body))
+		require.Equal(t, http.StatusOK, recorder.Code)
+		require.Equal(t, int64(256), gjson.Get(recorder.Body.String(), "input_tokens").Int())
+		require.NotNil(t, upstream.lastReq)
+		require.Equal(t, "https://relay.example/v1/responses/input_tokens", upstream.lastReq.URL.String())
+		require.Equal(t, "resp_count_prev_1", gjson.GetBytes(upstream.lastBody, "previous_response_id").String())
+	})
+
+	t.Run("rejects upstream 404 instead of falling back to local delta count", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
+		upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
+			StatusCode: http.StatusNotFound,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"Previous response with id 'resp_count_prev_1' not found."}}`)),
+		}}
+		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		target := &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 204, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "official-key", "base_url": "https://api.openai.com/v1"},
+				Extra:       map[string]any{"openai_responses_continuation_supported": true},
+			},
+		}
+		require.NoError(t, svc.ForwardResponsesInputTokens(context.Background(), c, target, body))
+		require.Equal(t, http.StatusBadRequest, recorder.Code)
+		require.Contains(t, recorder.Body.String(), "resp_count_prev_1")
+		require.NotNil(t, upstream.lastReq)
+	})
+}

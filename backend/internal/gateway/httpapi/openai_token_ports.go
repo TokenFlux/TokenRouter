@@ -13,6 +13,7 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -24,8 +25,9 @@ import (
 // counting admission services.
 // Token counting exposes controlled provider targets separately from diagnostic
 // snapshots. HTTP adapters bind an effective-key copy, route plan, funding
-// reader, and request-local body cache, then use the dedicated count loops to
-// execute auxiliary queries with their own error output.
+// reader, response-ownership reader, and request-local body cache, then use
+// the dedicated count loops to execute auxiliary queries with their own error
+// output.
 
 // OpenAICountTarget binds a selected provider snapshot to one
 // Messages-compatible count.
@@ -86,11 +88,12 @@ type OpenAITokenExecution interface {
 	// group admission. A target may accompany an error; callers
 	// forward only when selection succeeds.
 	SelectCount(context.Context, *int64, string, string, string) (OpenAICountTarget, error)
-	// SelectInputTokens selects a native count target with an
+	// SelectInputTokens selects a native count target using group, optional
+	// previous_response_id, session hash, client and routing models, and an
 	// excluded-provider set. Selection uses select-only scheduler context.
 	// Any resource returned with a usable target is owned by the forwarding
 	// adapter and released before another attempt.
-	SelectInputTokens(context.Context, *int64, string, string, string, map[int64]struct{}, string) (InputTokensSelection, error)
+	SelectInputTokens(context.Context, *int64, string, string, string, string, map[int64]struct{}, string) (InputTokensSelection, error)
 }
 
 // TokenFunding checks current funding eligibility for authenticated auxiliary
@@ -106,10 +109,11 @@ type TokenFunding interface {
 // OpenAITokenPorts binds shared readers to request-local token counting
 // adapters.
 type OpenAITokenPorts struct {
-	Diagnoser         routing.ModelAvailabilityDiagnoser // compatibility-count model availability reader
-	ResolvedDiagnoser routing.ModelAvailabilityDiagnoser // routed preflight model availability reader
-	Execution         OpenAITokenExecution               // app-bound route and counting selection
-	Funding           TokenFunding                       // auxiliary funding admission checker
+	Diagnoser         routing.ModelAvailabilityDiagnoser            // compatibility-count model availability reader
+	ResolvedDiagnoser routing.ModelAvailabilityDiagnoser            // routed preflight model availability reader
+	Execution         OpenAITokenExecution                          // app-bound route and counting selection
+	Funding           TokenFunding                                  // auxiliary funding admission checker
+	ResponseOwner     func() gatewaysession.HTTPResponseOwnerReader // grouped HTTP response ownership reader
 	// MissingDependencies stores app assembly failures. A nonempty list
 	// causes Dependencies to reject entry processing before any counting
 	// operation is called.
@@ -182,11 +186,27 @@ func (p OpenAITokenPorts) Plan(ctx context.Context, key *apikey.APIKey, model st
 }
 
 // BindPlan replaces the request context with one carrying the supplied route
-// plan. Callers provide a nonnil HTTP request. Selection and model preparation
-// subsequently read this request's plan rather than shared authentication
-// state.
+// plan and its client protocol when present. Callers provide a nonnil HTTP
+// request; selection and model preparation subsequently read this request's
+// plan and client protocol rather than shared authentication state.
 func (OpenAITokenPorts) BindPlan(c *gin.Context, plan routing.RoutePlan) {
-	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), plan))
+	ctx := c.Request.Context()
+	if source := plan.ClientProtocol(); source != "" {
+		ctx = requeststate.WithClientProtocol(ctx, source)
+	}
+	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(ctx, plan))
+}
+
+// PreviousKind classifies a supplied previous_response_id string using OpenAI
+// Responses identifier prefix rules.
+func (OpenAITokenPorts) PreviousKind(id string) string {
+	return protocolopenai.ClassifyOpenAIPreviousResponseIDKind(id)
+}
+
+// ValidateOwner checks grouped HTTP response ownership for a continuation
+// preflight request.
+func (p OpenAITokenPorts) ValidateOwner(ctx context.Context, group int64, id string, user, key int64) (bool, error) {
+	return gatewaysession.ValidateHTTPResponseOwner(ctx, p.ResponseOwner, group, id, user, key)
 }
 
 // MessageProviderModel trims the group model and registers its model-trace

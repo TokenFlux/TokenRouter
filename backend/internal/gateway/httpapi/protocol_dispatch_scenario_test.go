@@ -544,9 +544,10 @@ func (f *tokenExecutionContract) SelectCount(_ context.Context, _ *int64, hash, 
 // and mapped model identity separately. Second selection requires provider one
 // excluded; each returned release callback records invocation, so tests can
 // assert cleanup for both attempts.
-func (f *tokenExecutionContract) SelectInputTokens(_ context.Context, _ *int64, hash, model, routingModel string, excluded map[int64]struct{}, platform string) (InputTokensSelection, error) {
+func (f *tokenExecutionContract) SelectInputTokens(_ context.Context, _ *int64, previousResponseID, hash, model, routingModel string, excluded map[int64]struct{}, platform string) (InputTokensSelection, error) {
 	f.events = append(f.events, "select")
 	f.selections++
+	require.Empty(f.t, previousResponseID)
 	require.Equal(f.t, "token-session", hash)
 	require.Equal(f.t, "client-model", model)
 	require.Equal(f.t, "group-model", routingModel)

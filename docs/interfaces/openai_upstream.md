@@ -81,7 +81,7 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 
 - 提供商统一使用 `credentials.upstream_protocols` 声明原生能力，完整矩阵见[统一协议能力](protocol_capabilities.md#account_native_protocols)。API Key 可分别勾选 Responses、Chat、Embeddings、Images 生成/编辑、Responses WS、Compact 和 Alpha Search；OAuth 随 PAT/Agent Identity 收窄，不开放 Messages、Chat 和原生 Images。
 - 分组通过 `allowed_protocols` 控制客户端入口（新建分组默认开放 Messages、Responses、Chat），通过 `protocol_fallbacks` 指定单步转换目标；提供商具备原协议时直接转发。
-- `extra.openai_responses_continuation_supported` 与压缩开关独立管理，不计入文本协议集合。创建、更新、复制和批量编辑不会自动探测协议。
+- `extra.openai_responses_continuation_supported` 与压缩开关独立管理，不计入文本协议集合，创建、更新、复制和批量编辑不会自动探测协议。OpenAI API Key 默认关闭该开关，仅显式设为 `true` 时允许原生 HTTP `/v1/responses`、`/v1/responses/compact` 与 `/v1/responses/input_tokens` 携带 `previous_response_id`（OpenCode 原生 `openai_responses` 仅在显式设为 `false` 时拒绝，OpenAI OAuth HTTP 固定不支持）；未开启或不支持的绑定提供商直接返回 HTTP `400 invalid_request_error`（`CONTINUATION_UNSUPPORTED`），不切往其他凭据。
 - Chat 函数工具限制：Chat 请求携带普通 `function` 或旧式 `functions` 工具时，模型映射后跳过 `gpt-6.2-astra` 和 `gpt-6.2-sol` 的原厂 Chat 路线（同名中转支持时仍可选中；纯文本或仅含 `custom` 工具仍可走原厂 Chat）。跳过原厂不会隐式触发对该候选的协议转换；因工具不兼容耗尽候选时返回 `400 invalid_request_error`，提示改用 `/v1/responses`。
 
 ### 报文、流生命周期与 usage 兼容
@@ -186,8 +186,9 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 <a id="responses_ws_warmup"></a>
 ### WebSocket 预热与续接
 
-- 续接匹配：Codex WS v2 首轮发送 `generate=false` 预热帧，后续携带其 `previous_response_id`。严格续接比较忽略 `client_metadata` 和 `stream_options`，将 `generate=false` 与后续省略视为等价；`generate=true` 及 model、instructions、tools、reasoning、store 须一致。
-- HTTP 桥接本地预热：OpenAI 与 Grok 的 HTTP 桥接在本地完成 `generate=false`（返回同 ID 的 `response.created` + `response.completed`，空输出、零用量），把输入与工具声明/映射存入当前连接重放历史，下一轮续接时再调上游 HTTP。预热仍做身份、协议和资金准入，完成后立即释放并发槽，不触发计费、健康反馈和额度刷新。
+- 续接匹配：Codex WS v2 首轮发送 `generate=false` 预热帧，后续携带其 `previous_response_id`。严格续接比较忽略 `client_metadata` 和 `stream_options`，将 `generate=false` 与后续省略视为等价，且 `generate=true`、model、instructions、tools、reasoning 和 store 须保持一致。
+- 跨传输归属校验：HTTP 与三类 WS 路径（连接池、HTTP 桥接、专用直通）写出响应前均按分组登记已认证用户与 API Key 归属，真实上游响应同步登记提供商亲和（本地 `generate=false` 预热仅登记用户归属与连接内重放，不绑定上游提供商亲和）。HTTP 请求、WS 首帧以及携带非当前连接所产 `previous_response_id` 的 WS 后续轮次统一拒绝 `msg_*` 消息标识和跨用户或未知响应 ID（HTTP 返回 `400`，WS 以 `1008` 关闭），同分组同用户可在 HTTP 与 WS 之间双向续接。
+- HTTP 桥接本地预热：OpenAI 与 Grok 的 HTTP 桥接在本地完成 `generate=false`（返回同 ID 的 `response.created` + `response.completed`，空输出、零用量），把输入与工具声明及映射存入当前连接重放历史，下一轮续接时再调上游 HTTP。预热仍做身份、协议和资金准入，完成后立即释放并发槽，不触发计费、健康反馈和额度刷新。
 
 ### 路由提示、beta 头与回合状态
 
@@ -205,7 +206,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - TTFT 统计：HTTP/SSE、Chat/Messages 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
 - 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` / `gpt-6-astra*` 用 Astra 提示词，`gpt-6.1-sol` / `gpt-6.1-terra` 用各自提示词（识别推理档位、`-openai-compact` 与供应商前缀），其余按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
 - Responses Lite：仅由 HTTP 头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 标记识别（不看模型名）。所有带 Lite 标记的 OpenAI 请求强制 `parallel_tool_calls=false`；OAuth 额外设置 `reasoning.context=all_turns` 并将私有 namespace 工具移入 `input.additional_tools`。OAuth Lite 若已在 `input` 的 developer 消息提供非空指令，允许省略顶层 `instructions`。
-- Anthropic `count_tokens`：OAuth 提供商调用 Responses `input_tokens` 端点；遇缺少 scope、端点不存在或代理返回 HTML 403 时回退本地 token 估算并返回成功，不冷却或标错提供商。
+- 预检计数与回退：Anthropic `count_tokens` 在 OAuth 提供商调用 Responses `input_tokens` 端点，遇缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
 
 ### namespace、工具适配与跨协议 Chat 规则
 

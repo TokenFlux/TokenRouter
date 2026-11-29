@@ -2134,3 +2134,59 @@ func TestExchange_DiagnosticRouteLossCountsAndAbnormalClose(t *testing.T) {
 		require.NotEqual(t, ir.LossCacheMarkDropped, loss.Kind)
 	}
 }
+
+// TestNewExchange_RejectsPreviousResponseIDOnCursorChatAndStatelessTargets
+// submits previous_response_id on Cursor input-shaped Chat Completions and on
+// OpenAI Responses conversions targeting stateless upstreams. Every non-Qoder
+// stateless or Cursor Chat target fails closed during NewExchange while native
+// Responses-to-Responses preserves continuation state.
+func TestNewExchange_RejectsPreviousResponseIDOnCursorChatAndStatelessTargets(t *testing.T) {
+	respBody := []byte(`{"model":"gpt-5.4","previous_response_id":"resp_prev_42","input":"continue"}`)
+	for _, upstream := range []protocol.ProtocolID{
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolGeminiGenerateContent,
+	} {
+		t.Run("responses_to_"+string(upstream), func(t *testing.T) {
+			_, err := NewExchange(respBody, Options{
+				Route: Route{
+					Client:   protocol.ProtocolOpenAIResponses,
+					Upstream: upstream,
+				},
+			})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "previous_response_id is not supported when converting to a stateless upstream protocol")
+		})
+	}
+
+	// Same-protocol Responses -> Responses continues to allow previous_response_id.
+	sameEx, sameErr := NewExchange(respBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolOpenAIResponses,
+		},
+	})
+	require.NoError(t, sameErr)
+	sameUp, sameUpErr := sameEx.UpstreamRequest()
+	require.NoError(t, sameUpErr)
+	require.Contains(t, string(sameUp), `"previous_response_id":"resp_prev_42"`)
+
+	cursorBody := []byte(`{"model":"gpt-5.4","previous_response_id":"resp_cursor_1","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	for _, upstream := range []protocol.ProtocolID{
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolGeminiGenerateContent,
+	} {
+		t.Run("cursor_chat_to_"+string(upstream), func(t *testing.T) {
+			_, err := NewExchange(cursorBody, Options{
+				Route: Route{
+					Client:   protocol.ProtocolOpenAIChatCompletions,
+					Upstream: upstream,
+				},
+			})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "previous_response_id is not supported on /v1/chat/completions")
+		})
+	}
+}

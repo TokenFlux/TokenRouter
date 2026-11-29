@@ -246,30 +246,39 @@ func TestProtocolBaseURLUsesAnthropicProviderEndpoint(t *testing.T) {
 }
 
 // TestSupportsHTTPResponsesContinuation separates native response references from
-// converted or stateless routes. OpenCode keeps its platform identity while API
-// keys on its Responses route can retain an authorized upstream identifier.
+// converted or stateless routes and verifies that OpenAI API-key providers
+// require explicit extra.openai_responses_continuation_supported=true while
+// OpenCode allows native Responses unless explicitly disabled.
 func TestSupportsHTTPResponsesContinuation(t *testing.T) {
+	enabledExtra := map[string]any{ExtraKeyResponsesContinuationSupported: true}
+	disabledExtra := map[string]any{ExtraKeyResponsesContinuationSupported: false}
 	for _, tc := range []struct {
+		name     string                // test case label
 		platform string                // configured provider platform
 		kind     string                // configured credential type
 		protocol capability.ProtocolID // admitted operation protocol
+		extra    map[string]any        // provider extra settings
 		allowed  bool                  // expected continuation eligibility
 	}{
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, true},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, false},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolAnthropicMessages, false},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolGeminiGenerateContent, false},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, "", false},
-		{capability.PlatformOpenCode, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, false},
-		{capability.PlatformKimi, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, false},
-		{capability.PlatformDeepseek, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, false},
-		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, true},
-		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, false},
-		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", true},
-		{capability.PlatformOpenAI, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, false},
+		{"opencode_responses_default", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, nil, true},
+		{"opencode_responses_explicit_false", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, disabledExtra, false},
+		{"opencode_chat", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, enabledExtra, false},
+		{"opencode_messages", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolAnthropicMessages, enabledExtra, false},
+		{"opencode_gemini", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolGeminiGenerateContent, enabledExtra, false},
+		{"opencode_unset_protocol", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, "", enabledExtra, false},
+		{"opencode_oauth", capability.PlatformOpenCode, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, enabledExtra, false},
+		{"kimi_responses", capability.PlatformKimi, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, enabledExtra, false},
+		{"deepseek_responses", capability.PlatformDeepseek, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, enabledExtra, false},
+		{"openai_apikey_responses_default_off", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, nil, false},
+		{"openai_apikey_responses_explicit_false", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, disabledExtra, false},
+		{"openai_apikey_responses_explicit_true", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, enabledExtra, true},
+		{"openai_apikey_chat_explicit_true", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, enabledExtra, false},
+		{"openai_apikey_unset_protocol_default_off", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", nil, false},
+		{"openai_apikey_unset_protocol_explicit_true", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", enabledExtra, true},
+		{"openai_oauth_responses", capability.PlatformOpenAI, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, enabledExtra, false},
 	} {
-		t.Run(tc.platform+"/"+tc.kind+"/"+string(tc.protocol), func(t *testing.T) {
-			target := ProtocolTarget{Record: &Record{Platform: tc.platform, Type: tc.kind}, Protocol: tc.protocol}
+		t.Run(tc.name, func(t *testing.T) {
+			target := ProtocolTarget{Record: &Record{Platform: tc.platform, Type: tc.kind, Extra: tc.extra}, Protocol: tc.protocol}
 			require.Equal(t, tc.allowed, target.SupportsHTTPResponsesContinuation())
 			require.Equal(t, tc.platform, target.Platform)
 		})

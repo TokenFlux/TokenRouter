@@ -32,6 +32,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
@@ -75,6 +76,9 @@ type openAIResponsesWSUsageLogCase struct {
 	// groupMapping enables pricing configuration when nonempty and maps requested
 	// model names before the frame reaches the upstream fixture.
 	groupMapping map[string]string
+	// ownedPreviousResponseID seeds grouped user/Key continuation ownership when
+	// nonempty without binding provider affinity, testing sticky-miss behavior.
+	ownedPreviousResponseID string
 }
 
 // openAIResponsesWSUsageLogResult pairs recorded usage with the upstream
@@ -135,6 +139,7 @@ type openAIWSPassthroughHandlerHarness struct {
 	// gatewayCache stores session blocks in the Redis test fixture, whose
 	// registered cleanup owns the Redis client and supporting test server.
 	gatewayCache session.GatewayCache
+	gatewaySvc   *gatewayExecutionFixture // Shared execution and response state fixture.
 	// apiKey supplies the initial connection identity; keys and groups expose
 	// separately mutable repositories that later turns reread to check access.
 	apiKey *apikey.APIKey // Initial authenticated key snapshot.
@@ -844,29 +849,31 @@ func TestOpenAIResponsesWebSocket_PassthroughUsageLogInfersReasoningFromInitialR
 }
 
 // TestOpenAIResponsesWebSocket_StripsPreviousResponseIDWhenStickyPreviousMisses
-// sends ordinary input with an unmatched previous response. It checks that the
-// upstream frame drops the identifier while retaining the input.
+// sends ordinary input with an owned response that has no provider affinity hit.
+// It checks that the upstream frame drops the identifier while retaining input.
 func TestOpenAIResponsesWebSocket_StripsPreviousResponseIDWhenStickyPreviousMisses(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload: `{"type":"response.create","model":"gpt-5.4","stream":false,"previous_response_id":"resp_other_group","input":[{"type":"input_text","text":"hello"}]}`,
+		firstPayload:            `{"type":"response.create","model":"gpt-5.4","stream":false,"previous_response_id":"resp_other_group","input":[{"type":"input_text","text":"hello"}]}`,
+		ownedPreviousResponseID: "resp_other_group",
 	})
 
 	require.False(t, gjson.GetBytes(got.upstreamFirstPayload, "previous_response_id").Exists(),
-		"跨组 sticky miss 时首包应剥离 previous_response_id，避免上游会话链鉴权失败")
+		"sticky miss 时首包应剥离可移动 previous_response_id，避免上游会话链鉴权失败")
 	require.Equal(t, "hello", gjson.GetBytes(got.upstreamFirstPayload, "input.0.text").String())
 }
 
 // TestOpenAIResponsesWebSocket_KeepsFunctionCallOutputPreviousResponseIDWhenStickyPreviousMisses
-// sends a function-call output with an unmatched previous response. It checks
-// that the upstream frame retains the response identifier for the tool-result
-// turn.
+// sends a function-call output with an owned response that has no provider
+// affinity hit. It checks that the upstream frame retains the response
+// identifier for the tool-result turn.
 func TestOpenAIResponsesWebSocket_KeepsFunctionCallOutputPreviousResponseIDWhenStickyPreviousMisses(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload: `{"type":"response.create","model":"gpt-5.4","stream":false,"previous_response_id":"resp_tool_chain","input":[{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`,
+		firstPayload:            `{"type":"response.create","model":"gpt-5.4","stream":false,"previous_response_id":"resp_tool_chain","input":[{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`,
+		ownedPreviousResponseID: "resp_tool_chain",
 	})
 
 	require.Equal(t, "resp_tool_chain", gjson.GetBytes(got.upstreamFirstPayload, "previous_response_id").String(),
-		"工具续链无法用完整 input 重建，sticky miss 时也应保留 previous_response_id")
+		"工具续链无法用完整 input 重建，同用户归属通过且 sticky miss 时仍应保留 previous_response_id")
 }
 
 // TestOpenAIResponsesWebSocket_PassthroughUsageLogLeavesUserAgentNilWhenMissing
@@ -1582,6 +1589,16 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		GroupID: &groupID,
 		User:    &identity.User{ID: 1701, Status: billing.StatusActive},
 	}
+	if tc.ownedPreviousResponseID != "" {
+		require.NoError(t, gatewaySvc.WebSockets.State.BindHTTPResponseOwner(
+			context.Background(),
+			groupID,
+			tc.ownedPreviousResponseID,
+			apiKey.User.ID,
+			apiKey.ID,
+			time.Hour,
+		))
+	}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(keyhttp.ContextKeyAPIKey), apiKey)
@@ -1833,6 +1850,7 @@ func newOpenAIWSPassthroughHandlerHarness(t *testing.T, upstreamURL string) *ope
 		handlerDone:    handlerDone,
 		moderationRepo: moderationRepo,
 		gatewayCache:   gatewayCache,
+		gatewaySvc:     gatewaySvc,
 		apiKey:         apiKey,
 		keys:           keys,
 		groups:         groups,
@@ -2180,6 +2198,477 @@ func TestOpenAIWSAssemblyUpgradeAndStopBoundaries(t *testing.T) {
 			require.False(t, body.read)
 		})
 	}
+}
+
+// TestOpenAIResponsesWebSocket_RejectsUnownedAndCrossUserPreviousResponseID
+// exercises unowned first-frame, cross-user first-frame, and cross-user
+// follow-up continuation IDs on WebSocket ingress. Every case closes with
+// policy violation and never forwards the unauthorized frame upstream.
+func TestOpenAIResponsesWebSocket_RejectsUnownedAndCrossUserPreviousResponseID(t *testing.T) {
+	t.Run("unowned_first_frame", func(t *testing.T) {
+		var upstreamDialed atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstreamDialed.Add(1)
+		}))
+		t.Cleanup(upstream.Close)
+
+		harness := newOpenAIWSPassthroughHandlerHarness(t, upstream.URL)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, harness.clientConn.Write(ctx, coderws.MessageText, []byte(
+			`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_unowned","input":"hello"}`,
+		)))
+		_, _, err := harness.clientConn.Read(ctx)
+		var closeErr coderws.CloseError
+		require.ErrorAs(t, err, &closeErr)
+		require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
+		require.Equal(t, "previous_response_id is not available for this user", closeErr.Reason)
+		require.Zero(t, upstreamDialed.Load())
+	})
+
+	t.Run("cross_user_first_frame", func(t *testing.T) {
+		var upstreamDialed atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstreamDialed.Add(1)
+		}))
+		t.Cleanup(upstream.Close)
+
+		harness := newOpenAIWSPassthroughHandlerHarness(t, upstream.URL)
+		require.NoError(t, harness.gatewaySvc.WebSockets.State.BindResponseProvider(context.Background(), *harness.apiKey.GroupID, "resp_other_user", 9951, time.Hour))
+		require.NoError(t, harness.gatewaySvc.WebSockets.State.BindHTTPResponseOwner(context.Background(), *harness.apiKey.GroupID, "resp_other_user", 9999, 9998, time.Hour))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, harness.clientConn.Write(ctx, coderws.MessageText, []byte(
+			`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_other_user","input":"hello"}`,
+		)))
+		_, _, err := harness.clientConn.Read(ctx)
+		var closeErr coderws.CloseError
+		require.ErrorAs(t, err, &closeErr)
+		require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
+		require.Equal(t, "previous_response_id is not available for this user", closeErr.Reason)
+		require.Zero(t, upstreamDialed.Load())
+	})
+
+	t.Run("cross_user_later_turn", func(t *testing.T) {
+		secondReached := make(chan bool, 1)
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := coderws.Accept(w, r, nil)
+			if err != nil {
+				secondReached <- false
+				return
+			}
+			// End the upstream socket when this exchange finishes so handler reads
+			// can terminate; assertions inspect forwarded events rather than teardown errors.
+			defer func() { _ = conn.CloseNow() }()
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			if _, _, err = conn.Read(ctx); err != nil {
+				secondReached <- false
+				return
+			}
+			if err = conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.completed","response":{"id":"resp_own_turn_1","model":"gpt-5.4","usage":{"input_tokens":2,"output_tokens":1}}}`)); err != nil {
+				secondReached <- false
+				return
+			}
+			_, _, err = conn.Read(ctx)
+			secondReached <- err == nil
+		}))
+		t.Cleanup(upstream.Close)
+
+		harness := newOpenAIWSPassthroughHandlerHarness(t, upstream.URL)
+		require.NoError(t, harness.gatewaySvc.WebSockets.State.BindHTTPResponseOwner(context.Background(), *harness.apiKey.GroupID, "resp_victim_turn", 9999, 9998, time.Hour))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		require.NoError(t, harness.clientConn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","input":"turn 1"}`)))
+		_, event, err := harness.clientConn.Read(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "resp_own_turn_1", gjson.GetBytes(event, "response.id").String())
+
+		require.NoError(t, harness.clientConn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_victim_turn","input":"hijack"}`)))
+		_, _, err = harness.clientConn.Read(ctx)
+		var closeErr coderws.CloseError
+		require.ErrorAs(t, err, &closeErr)
+		require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
+		require.Equal(t, "previous_response_id is not available for this user", closeErr.Reason)
+		select {
+		case forwarded := <-secondReached:
+			require.False(t, forwarded)
+		case <-ctx.Done():
+			t.Fatal("upstream connection did not exit after policy rejection")
+		}
+	})
+}
+
+// TestOpenAIResponsesWebSocket_BidirectionalContinuationWithHTTP verifies that
+// a response created over WebSocket can continue over HTTP for the same user on
+// a continuation-enabled API-key provider, and an HTTP response can continue
+// over WebSocket while rejecting another user in the same group.
+func TestOpenAIResponsesWebSocket_BidirectionalContinuationWithHTTP(t *testing.T) {
+	httpPrevCh := make(chan string, 1)
+	wsPrevCh := make(chan string, 2)
+	var wsTurnCounter atomic.Int32
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			conn, err := coderws.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			// End the upstream socket when this exchange finishes so handler reads
+			// can terminate; assertions inspect forwarded events rather than teardown errors.
+			defer func() { _ = conn.CloseNow() }()
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			_, payload, readErr := conn.Read(ctx)
+			if readErr != nil {
+				return
+			}
+			wsPrevCh <- gjson.GetBytes(payload, "previous_response_id").String()
+			seq := wsTurnCounter.Add(1)
+			respID := fmt.Sprintf("resp_ws_seq_%d", seq)
+			_ = conn.Write(ctx, coderws.MessageText, []byte(fmt.Sprintf(
+				`{"type":"response.completed","response":{"id":%q,"model":"gpt-5.4","usage":{"input_tokens":3,"output_tokens":2}}}`,
+				respID,
+			)))
+			_ = conn.Close(coderws.StatusNormalClosure, "done")
+			return
+		}
+		var raw json.RawMessage
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&raw))
+		httpPrevCh <- gjson.GetBytes(raw, "previous_response_id").String()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_http_turn_2","object":"response","status":"completed","model":"gpt-5.4","output":[],"usage":{"input_tokens":4,"output_tokens":2}}`))
+	}))
+	defer upstream.Close()
+
+	gatewayCache := testutil.NewRedisGatewayCache(t)
+	groupID := int64(4401)
+	provider := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation, ID: 9961,
+			Name:        "openai-ws-http-shared",
+			Platform:    capability.PlatformOpenAI,
+			Type:        capability.ProviderTypeAPIKey,
+			Status:      billing.StatusActive,
+			Schedulable: true,
+			Concurrency: 2,
+			Credentials: map[string]any{
+				"api_key":            "sk-shared",
+				"base_url":           upstream.URL,
+				"upstream_protocols": []string{"openai_responses", "responses_ws"},
+			},
+			Extra: map[string]any{
+				"openai_apikey_responses_websockets_v2_enabled": true,
+				"responses_ws_connection_mode":                  "per_session",
+				"openai_responses_continuation_supported":       true,
+			},
+		},
+	}
+
+	cfg := &config.Config{}
+	cfg.Billing.FallbackRateMultiplier = 1
+	cfg.Security.URLAllowlist.Enabled = false
+	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
+	cfg.Gateway.OpenAI.ResponsesWS.DialTimeoutSeconds = 3
+	cfg.Gateway.OpenAI.ResponsesWS.ReadTimeoutSeconds = 3
+	cfg.Gateway.OpenAI.ResponsesWS.WriteTimeoutSeconds = 3
+
+	providerRepo := &openAIWSUsageHandlerProviderRepoStub{provider: provider}
+	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *usage.UsageLog, 4)}
+	billingCacheSvc := newBillingEligibilityFixture(cfg)
+	billingCacheSvc.Start()
+	calc := billingtestkit.Calculator(nil, nil)
+	deferredSvc := &providercore.DeferredService{}
+	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
+		providerRepo, gatewayCache, cfg, nil, nil, nil, &mixedHTTPTransport{}, nil, deferredSvc, newOpenAIExecutionCredentialsForTest(providerRepo, nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
+	)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, calc, billingCacheSvc, deferredSvc, nil, nil, true)
+
+	concurrencyCache := &httptestkit.ConcurrencyHooks{
+		AcquireUserSlotFn:     func(context.Context, int64, int, string) (bool, error) { return true, nil },
+		AcquireProviderSlotFn: func(context.Context, int64, int, string) (bool, error) { return true, nil },
+	}
+	group := &routing.Group{
+		ID:               groupID,
+		Status:           billing.StatusActive,
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket},
+	}
+	userAKey := &apikey.APIKey{
+		ID:      1861,
+		UserID:  1761,
+		Status:  billing.StatusActive,
+		Key:     "sk-user-a",
+		GroupID: &groupID,
+		User:    &identity.User{ID: 1761, Status: billing.StatusActive},
+		Group:   group,
+	}
+	userBKey := &apikey.APIKey{
+		ID:      2862,
+		UserID:  2762,
+		Status:  billing.StatusActive,
+		Key:     "sk-user-b",
+		GroupID: &groupID,
+		User:    &identity.User{ID: 2762, Status: billing.StatusActive},
+		Group:   group,
+	}
+	keys := &wsTurnKeys{key: apikey.CopyAPIKey(userAKey)}
+	groups := &wsTurnGroups{group: *group}
+	keyService := testkit.NewService(keys, nil, groups, nil, nil, nil, nil)
+	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
+		Source:       gatewaySvc,
+		Credentials:  gatewaySvcCredentialPort,
+		Funding:      newFundingAdmissionFixture(billingCacheSvc, cfg),
+		Keys:         keyService,
+		Concurrency:  gatewayhttp.NewConcurrencyHelper(scheduler.NewConcurrencyService(concurrencyCache, scheduler.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event}), gatewayhttp.SSEPingFormatNone, time.Second),
+		Availability: newExecutionAvailabilityForTest(providerRepo, nil, cfg),
+		Choices:      gatewaySvcChoices,
+	})
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		activeKey := userAKey
+		if c.GetHeader("X-Test-User") == "B" {
+			activeKey = userBKey
+		}
+		c.Set(string(keyhttp.ContextKeyAPIKey), activeKey)
+		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: activeKey.UserID, Concurrency: 2})
+		c.Next()
+	})
+	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
+	router.POST("/openai/v1/responses", h.Responses)
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	// Step 1: User A runs Turn 1 over WebSocket and receives resp_ws_seq_1.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	wsConn1, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/openai/v1/responses", nil)
+	require.NoError(t, err)
+	defer func() { _ = wsConn1.CloseNow() }()
+	require.NoError(t, wsConn1.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello from ws"}`)))
+	_, wsEvent1, err := wsConn1.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "resp_ws_seq_1", gjson.GetBytes(wsEvent1, "response.id").String())
+	require.Equal(t, "", <-wsPrevCh)
+
+	// Step 2: User A continues resp_ws_seq_1 over HTTP POST /openai/v1/responses.
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/openai/v1/responses", strings.NewReader(
+		`{"model":"gpt-5.4","stream":false,"previous_response_id":"resp_ws_seq_1","input":"continue on http"}`,
+	))
+	require.NoError(t, err)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpResp, err := http.DefaultClient.Do(httpReq)
+	require.NoError(t, err)
+	var httpBody json.RawMessage
+	require.NoError(t, json.NewDecoder(httpResp.Body).Decode(&httpBody))
+	_ = httpResp.Body.Close()
+	require.Equal(t, http.StatusOK, httpResp.StatusCode, string(httpBody))
+	require.Equal(t, "resp_http_turn_2", gjson.GetBytes(httpBody, "id").String())
+	require.Equal(t, "resp_ws_seq_1", <-httpPrevCh)
+
+	// Step 3: User B in the same group cannot hijack resp_http_turn_2 over WebSocket.
+	wsHeadersB := http.Header{"X-Test-User": []string{"B"}}
+	wsConnB, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/openai/v1/responses", &coderws.DialOptions{HTTPHeader: wsHeadersB})
+	require.NoError(t, err)
+	defer func() { _ = wsConnB.CloseNow() }()
+	require.NoError(t, wsConnB.Write(ctx, coderws.MessageText, []byte(
+		`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_http_turn_2","input":"hijack"}`,
+	)))
+	_, _, err = wsConnB.Read(ctx)
+	var closeErr coderws.CloseError
+	require.ErrorAs(t, err, &closeErr)
+	require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
+	require.Equal(t, "previous_response_id is not available for this user", closeErr.Reason)
+
+	// Step 4: User A continues resp_http_turn_2 over WebSocket with tool output.
+	wsConn2, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/openai/v1/responses", nil)
+	require.NoError(t, err)
+	defer func() { _ = wsConn2.CloseNow() }()
+	require.NoError(t, wsConn2.Write(ctx, coderws.MessageText, []byte(
+		`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_http_turn_2","input":[{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`,
+	)))
+	_, wsEvent2, err := wsConn2.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "resp_ws_seq_2", gjson.GetBytes(wsEvent2, "response.id").String())
+	require.Equal(t, "resp_http_turn_2", <-wsPrevCh)
+}
+
+// TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity
+// exercises an HTTP-bridged WebSocket generate=false warmup. The synthetic
+// resp_ws_warmup_* ID binds user ownership so another user is rejected with
+// 1008, while omitting upstream provider affinity so a reconnected movable turn
+// from the same user strips the synthetic ID before contacting upstream HTTP.
+func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	gatewayCache := testutil.NewRedisGatewayCache(t)
+
+	httpPrevCh := make(chan string, 4)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		httpPrevCh <- gjson.GetBytes(raw, "previous_response_id").String()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_after_warm\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n"))
+		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_after_warm\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7}}}\n\n"))
+	}))
+	defer upstream.Close()
+
+	groupID := int64(822)
+	provider := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           982,
+			Name:         "ws-bridge-warmup-provider",
+			Platform:     capability.PlatformOpenAI,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  2,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Credentials: map[string]any{
+				"api_key":            "sk-bridge",
+				"base_url":           upstream.URL + "/v1",
+				"upstream_protocols": []string{string(capability.ProtocolOpenAIResponses)},
+			},
+		},
+	}
+
+	cfg := &config.Config{}
+	cfg.Billing.FallbackRateMultiplier = 1
+	cfg.Security.URLAllowlist.Enabled = false
+	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
+	cfg.Gateway.OpenAI.ResponsesWS.DialTimeoutSeconds = 3
+	cfg.Gateway.OpenAI.ResponsesWS.ReadTimeoutSeconds = 3
+	cfg.Gateway.OpenAI.ResponsesWS.WriteTimeoutSeconds = 3
+
+	providerRepo := &openAIWSUsageHandlerProviderRepoStub{provider: provider}
+	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *usage.UsageLog, 4)}
+	billingCacheSvc := newBillingEligibilityFixture(cfg)
+	billingCacheSvc.Start()
+	calc := billingtestkit.Calculator(nil, nil)
+	deferredSvc := &providercore.DeferredService{}
+	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
+		providerRepo, gatewayCache, cfg, nil, nil, nil, &mixedHTTPTransport{}, nil, deferredSvc, newOpenAIExecutionCredentialsForTest(providerRepo, nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
+	)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, calc, billingCacheSvc, deferredSvc, nil, nil, true)
+
+	concurrencyCache := &httptestkit.ConcurrencyHooks{
+		AcquireUserSlotFn:     func(context.Context, int64, int, string) (bool, error) { return true, nil },
+		AcquireProviderSlotFn: func(context.Context, int64, int, string) (bool, error) { return true, nil },
+	}
+	group := &routing.Group{
+		ID:               groupID,
+		Hydrated:         true,
+		Status:           billing.StatusActive,
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket},
+		ProtocolFallbacks: map[capability.ProtocolID][]capability.ProtocolID{
+			capability.ProtocolResponsesWebSocket: {capability.ProtocolOpenAIResponses},
+		},
+	}
+	userAKey := &apikey.APIKey{
+		ID:      1961,
+		UserID:  1861,
+		Status:  billing.StatusActive,
+		Key:     "sk-warm-a",
+		GroupID: &groupID,
+		User:    &identity.User{ID: 1861, Status: billing.StatusActive},
+		Group:   group,
+	}
+	userBKey := &apikey.APIKey{
+		ID:      2962,
+		UserID:  2862,
+		Status:  billing.StatusActive,
+		Key:     "sk-warm-b",
+		GroupID: &groupID,
+		User:    &identity.User{ID: 2862, Status: billing.StatusActive},
+		Group:   group,
+	}
+	keys := &wsTurnKeys{key: apikey.CopyAPIKey(userAKey)}
+	groups := &wsTurnGroups{group: *group}
+	keyService := testkit.NewService(keys, nil, groups, nil, nil, nil, nil)
+	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
+		Source:       gatewaySvc,
+		Credentials:  gatewaySvcCredentialPort,
+		Funding:      newFundingAdmissionFixture(billingCacheSvc, cfg),
+		Keys:         keyService,
+		Concurrency:  gatewayhttp.NewConcurrencyHelper(scheduler.NewConcurrencyService(concurrencyCache, scheduler.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event}), gatewayhttp.SSEPingFormatNone, time.Second),
+		Availability: newExecutionAvailabilityForTest(providerRepo, nil, cfg),
+		Choices:      gatewaySvcChoices,
+	})
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		activeKey := userAKey
+		if c.GetHeader("X-Test-User") == "B" {
+			activeKey = userBKey
+		}
+		c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), capability.ProtocolResponsesWebSocket))
+		c.Set(string(keyhttp.ContextKeyAPIKey), activeKey)
+		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: activeKey.UserID, Concurrency: 2})
+		c.Next()
+	})
+	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Step 1: User A sends generate=false over WS HTTP Bridge and receives a synthetic resp_ws_warmup_* ID.
+	wsConn1, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/openai/v1/responses", nil)
+	require.NoError(t, err)
+	defer func() { _ = wsConn1.CloseNow() }()
+	require.NoError(t, wsConn1.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","generate":false,"model":"gpt-5.4","input":[{"type":"message","role":"developer","content":"init"}]}`)))
+	_, warmCreated, err := wsConn1.Read(ctx)
+	require.NoError(t, err)
+	warmID := gjson.GetBytes(warmCreated, "response.id").String()
+	require.True(t, strings.HasPrefix(warmID, "resp_ws_warmup_"), warmID)
+	_, warmCompleted, err := wsConn1.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "response.completed", gjson.GetBytes(warmCompleted, "type").String())
+	require.Empty(t, httpPrevCh)
+
+	// Provider affinity must stay unset for a purely local warmup ID.
+	boundProv, err := gatewaySvc.Responses.Lineage.Store.GetResponseProvider(ctx, groupID, warmID)
+	require.NoError(t, err)
+	require.Zero(t, boundProv)
+
+	// Step 2: User B cannot use User A's warmup ID on a new WS connection.
+	wsConnB, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/openai/v1/responses", &coderws.DialOptions{
+		HTTPHeader: http.Header{"X-Test-User": []string{"B"}},
+	})
+	require.NoError(t, err)
+	defer func() { _ = wsConnB.CloseNow() }()
+	require.NoError(t, wsConnB.Write(ctx, coderws.MessageText, []byte(
+		`{"type":"response.create","model":"gpt-5.4","previous_response_id":"`+warmID+`","input":"hijack"}`,
+	)))
+	_, _, err = wsConnB.Read(ctx)
+	var closeErr coderws.CloseError
+	require.ErrorAs(t, err, &closeErr)
+	require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
+	require.Equal(t, "previous_response_id is not available for this user", closeErr.Reason)
+
+	// Step 3: User A reconnects on a new WS connection with warmID + movable full input;
+	// entry admits ownership and strips synthetic warmID before contacting upstream HTTP.
+	wsConn2, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/openai/v1/responses", nil)
+	require.NoError(t, err)
+	defer func() { _ = wsConn2.CloseNow() }()
+	require.NoError(t, wsConn2.Write(ctx, coderws.MessageText, []byte(
+		`{"type":"response.create","model":"gpt-5.4","previous_response_id":"`+warmID+`","input":[{"type":"message","role":"user","content":"reconnected turn"}]}`,
+	)))
+	for {
+		_, frame, readErr := wsConn2.Read(ctx)
+		require.NoError(t, readErr)
+		if gjson.GetBytes(frame, "type").String() == "response.completed" {
+			require.Equal(t, "resp_after_warm", gjson.GetBytes(frame, "response.id").String())
+			break
+		}
+	}
+	require.Equal(t, "", <-httpPrevCh)
 }
 
 // closeOpenAIWSFailoverExhausted presents a provider failure through the shared

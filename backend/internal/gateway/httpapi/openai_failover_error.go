@@ -109,7 +109,7 @@ func WriteOpenAIFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, 
 	if failure.ContinuationUnsupported {
 		message := strings.TrimSpace(failure.ClientMessage)
 		if message == "" {
-			message = "previous_response_id requires an OpenAI API-key provider for HTTP requests"
+			message = "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled"
 		}
 		write(c, http.StatusBadRequest, "invalid_request_error", message, started)
 		return

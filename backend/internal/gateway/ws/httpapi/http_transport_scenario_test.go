@@ -74,7 +74,8 @@ func TestOpenAIGatewayService_Forward_HTTPIngressStaysHTTPWhenWSEnabled(t *testi
 				"base_url": wsFallbackServer.URL,
 			},
 			Extra: map[string]any{
-				"responses_websockets_v2_enabled": true,
+				"responses_websockets_v2_enabled":                   true,
+				providercore.ExtraKeyResponsesContinuationSupported: true,
 			},
 		},
 	}
@@ -147,7 +148,8 @@ func TestOpenAIGatewayService_Forward_HTTPIngressRetriesInvalidEncryptedContentO
 				"base_url": wsFallbackServer.URL,
 			},
 			Extra: map[string]any{
-				"responses_websockets_v2_enabled": true,
+				"responses_websockets_v2_enabled":                   true,
+				providercore.ExtraKeyResponsesContinuationSupported: true,
 			},
 		},
 	}
@@ -233,7 +235,8 @@ func TestOpenAIGatewayService_Forward_HTTPIngressRetriesWrappedInvalidEncryptedC
 				"base_url": wsFallbackServer.URL,
 			},
 			Extra: map[string]any{
-				"responses_websockets_v2_enabled": true,
+				"responses_websockets_v2_enabled":                   true,
+				providercore.ExtraKeyResponsesContinuationSupported: true,
 			},
 		},
 	}
@@ -301,7 +304,8 @@ func TestOpenAIGatewayService_Forward_APIKeyHTTPPreservesPreviousResponseIDWhenW
 				"base_url": wsFallbackServer.URL,
 			},
 			Extra: map[string]any{
-				"responses_websockets_v2_enabled": true,
+				"responses_websockets_v2_enabled":                   true,
+				providercore.ExtraKeyResponsesContinuationSupported: true,
 			},
 		},
 	}

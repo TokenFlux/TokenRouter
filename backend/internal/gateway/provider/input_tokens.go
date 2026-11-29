@@ -30,20 +30,20 @@ import (
 // preparation retains both names before replacing the counting request's model.
 //
 // PrepareAnthropicInputTokensWithAttributes and PrepareNativeInputTokens convert
-// and project the five official /v1/responses/input_tokens fields {model,
-// instructions, input, tools, tool_choice} through protocol/convert and jsontext
-// with trc1 continuity-carrier unpacking. Provider type and endpoint then
-// determine whether counting stays local, including malformed custom URLs that
-// cannot establish the official OpenAI counting host.
+// and project the /v1/responses/input_tokens fields {model, instructions, input,
+// tools, tool_choice, previous_response_id} through protocol/convert and
+// jsontext with trc1 continuity-carrier unpacking. Provider type and endpoint
+// then determine whether counting stays local, including malformed custom URLs
+// that cannot establish the official OpenAI counting host.
 
 // InputTokensPrepared combines counting input with the model names used during
 // preparation.
 type InputTokensPrepared struct {
 	Request tokenestimate.Request // projected upstream counting view for callers inspecting fields
 	// Payload holds the lossless projected {model, instructions, input, tools,
-	// tool_choice} fields populated by IR and jsontext preparation; callers that
-	// construct Request directly leave Payload zero so MarshalBody and EstimateLocal
-	// fall back to Request.
+	// tool_choice, previous_response_id} fields populated by IR and jsontext
+	// preparation; callers that construct Request directly leave Payload zero so
+	// MarshalBody and EstimateLocal fall back to Request.
 	Payload tokenestimate.CountingPayload
 	// OriginalModel and NormalizedModel describe ingress, while BillingModel and
 	// UpstreamModel record provider mapping and wire normalization. The counting
@@ -172,9 +172,9 @@ func PrepareAnthropicInputTokensWithAttributes(
 
 // PrepareNativeInputTokens validates a native OpenAI Responses input_tokens
 // request via jsontext and projects {model, instructions, input, tools,
-// tool_choice} onto both Payload and Request. Non-object JSON roots, duplicate
-// object keys, or blank trimmed models return an error before provider mapping
-// finishes.
+// tool_choice, previous_response_id} onto both Payload and Request. Non-object
+// JSON roots, duplicate object keys, or blank trimmed models return an error
+// before provider mapping finishes.
 //
 // Preparation invokes PrepareNativeReplay on the full request body before
 // ProjectCountingPayload removes top-level store=false and sibling generation
@@ -197,7 +197,7 @@ func PrepareNativeInputTokens(body []byte, provider *ExecutionProvider) (*InputT
 	upstreamModel := ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
 
 	// Unpack matching trc1 envelopes or strip cross-account and foreign items
-	// before projecting the five counting fields removes top-level store=false.
+	// before projecting the counting fields removes top-level store=false.
 	rewritten, _, err := PrepareNativeReplay(
 		context.Background(),
 		provider,
@@ -325,8 +325,9 @@ func extractCountingModelRaw(body []byte) (string, error) {
 // serialization and local estimation.
 func countingPayloadToLegacyRequest(p tokenestimate.CountingPayload) tokenestimate.Request {
 	req := tokenestimate.Request{
-		Model:        p.Model,
-		Instructions: p.Instructions,
+		Model:              p.Model,
+		Instructions:       p.Instructions,
+		PreviousResponseID: p.PreviousResponseID,
 	}
 	if len(p.Input) > 0 {
 		req.Input = json.RawMessage(bytes.Clone(p.Input))

@@ -968,8 +968,9 @@ export default {
         '非流式生图结果只有 URL 时，下载图片并补全 b64_json。明确请求 URL 格式时不转换；下载失败仍返回原始 URL。',
       responsesContinuationSupported: '支持 HTTP Continuation',
       responsesContinuationSupportedDesc:
-        '仅在确认上游支持 HTTP previous_response_id 时开启；嵌套 Sub2API 且内层可能使用 OAuth 时应关闭。该设置不改变文本协议路由。',
-      responsesContinuationSupportedEnabled: '允许发送和缓存 previous_response_id',
+        '默认关闭。仅在确认上游 API Key 支持 /v1/responses 的 HTTP previous_response_id 时开启。可能转发到 OAuth 或无状态端点的中转请保持关闭。该设置不改变文本协议路由。',
+      responsesContinuationSupportedEnabled:
+        '允许 HTTP /v1/responses 请求携带 previous_response_id',
       planType: '订阅档位（手动覆盖）',
       planTypeDesc:
         '手动纠正本提供商的 ChatGPT 订阅档位（Plus / Pro / Free）。注意：令牌临期刷新或命中 429 限流时，会用真实档位自动覆盖此处设置。',

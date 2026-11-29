@@ -65,6 +65,12 @@ type OpenAITokenBackend interface {
 	// context. Later provider selection and model tracing read that
 	// context; callers bind the plan belonging to the same effective key.
 	BindPlan(*gin.Context, routing.RoutePlan)
+	// PreviousKind classifies a supplied previous_response_id string using
+	// OpenAI Responses identifier prefix rules.
+	PreviousKind(string) string
+	// ValidateOwner reports whether the continuation response ID belongs to
+	// the authenticated user or legacy API key in the effective group.
+	ValidateOwner(context.Context, int64, string, int64, int64) (bool, error)
 	// MessageProviderModel supplies the provider-layer model after group
 	// mapping for Messages counting. Its result is used for selection and
 	// forwarding, while the original requested model remains available for

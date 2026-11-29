@@ -211,7 +211,7 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.R
 			Scope:            forwardcore.GatewayFailureScopeRequest,
 			Reason:           forwardcore.OpenAIHTTPContinuationUnsupportedReason,
 			ClientStatusCode: http.StatusBadRequest,
-			ClientMessage:    "previous_response_id requires a native Responses API-key provider for HTTP requests",
+			ClientMessage:    "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled",
 		}
 		b.reqLog.Debug("openai.provider_skipped_http_continuation_unsupported",
 			zap.Int64("provider_id", b.provider.Record.ID),

@@ -195,6 +195,10 @@ func (p RoutePlan) ReasoningEffort() string { return p.reasoningEffort }
 // nil because no selection was captured.
 func (p RoutePlan) AllowedProtocols() []capability.ProtocolID { return slices.Clone(p.allowed) }
 
+// ClientProtocol returns the client protocol source captured on this route plan,
+// or empty when planning began without a client protocol.
+func (p RoutePlan) ClientProtocol() capability.ProtocolID { return p.clientProtocol }
+
 // WithClientProtocol returns a plan copy with the supplied client protocol.
 // Retained group policy collections remain shared between copies as read-only
 // plan data, and candidate routing uses the replacement source.

@@ -9,6 +9,7 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -16,6 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -34,8 +37,9 @@ import (
 // Missing option values select adapter defaults rather than disabling
 // connection operations. Response-ID affinity uses a separate lifetime from
 // session affinity. Warning bodies are copied for later observation, and
-// ownership binding records the response ID under the authenticated user's
-// group so later isolated-group requests can detect its first owner.
+// ownership binding records both grouped user/key continuation ownership and
+// the response ID's first group so follow-up HTTP or WebSocket requests can
+// verify same-user ownership and group isolation.
 
 // Handshake state and diagnostic limits identify retained turn metadata and bound
 // payload summaries; idle and store mode values name session transport policies.
@@ -198,25 +202,85 @@ func (s *OpenAIWebSocketExecutor) openAIWSAcquireTimeout() time.Duration {
 	return dial + 2*time.Second
 }
 
-// bindOpenAIWSResponseSessionOwner records the response ID's first group under
-// the authenticated user. Missing executor, request, Key user, or response
-// hash skips binding; an isolation or cache error is ignored because this
-// observation follows an already completed pooled turn.
+// bindOpenAIWSResponseIdentity publishes provider affinity, user/Key ownership,
+// and group isolation for a WebSocket response ID. Missing executor, request,
+// or blank response ID skips binding; local synthetic HTTP-bridge warmup IDs
+// (resp_ws_warmup_*) record user ownership without upstream provider affinity
+// because no upstream response state exists. Provider affinity and user
+// ownership writes stay independent best-effort operations.
+func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseIdentity(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, responseID string) {
+	if s == nil || c == nil {
+		return
+	}
+	responseID = strings.TrimSpace(responseID)
+	if responseID == "" {
+		return
+	}
+	// Synthetic local warmup IDs have no server-stored upstream state; omit
+	// provider affinity so a reconnected movable turn strips the local ID cleanly.
+	if s.State != nil && provider != nil && provider.Record.ID > 0 && !strings.HasPrefix(responseID, "resp_ws_warmup_") {
+		groupID := gatewayhttp.OpenAIResponseGroupID(c)
+		gatewayprovider.LogOpenAIWSBindResponseProviderWarn(
+			groupID,
+			provider.Record.ID,
+			responseID,
+			s.State.BindResponseProvider(ctx, groupID, responseID, provider.Record.ID, s.OpenAIHTTPResponseStickyTTL()),
+		)
+	}
+	s.bindOpenAIWSResponseSessionOwner(ctx, c, responseID)
+}
+
+// bindOpenAIWSResponseSessionOwner records grouped user/Key continuation
+// ownership and the response ID's first group under the authenticated user.
+// User identity resolves from the Key owner ID, nested User record, or Gin
+// authentication subject; storage and cache errors are logged or ignored so
+// post-turn ownership publication cannot fail an already produced response.
 func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.Context, c *gin.Context, responseID string) {
 	if s == nil || c == nil {
 		return
 	}
-	apiKey := gatewayhttp.GetExecutionAPIKey(c)
-	if apiKey == nil || apiKey.UserID <= 0 {
+	responseID = strings.TrimSpace(responseID)
+	if responseID == "" {
 		return
+	}
+	apiKey := gatewayhttp.GetExecutionAPIKey(c)
+	if apiKey == nil {
+		return
+	}
+	userID := apiKey.UserID
+	if userID <= 0 && apiKey.User != nil {
+		userID = apiKey.User.ID
+	}
+	if userID <= 0 {
+		if subject, ok := authctx.GetAuthSubjectFromContext(c); ok {
+			userID = subject.UserID
+		}
+	}
+	if userID <= 0 {
+		return
+	}
+	if s.State != nil && apiKey.ID > 0 {
+		groupID := gatewayhttp.OpenAIResponseGroupID(c)
+		// Record user/Key ownership independently of group-isolation persistence so
+		// follow-up HTTP and WebSocket continuations can authorize the same user.
+		if err := s.State.BindHTTPResponseOwner(ctx, groupID, responseID, userID, apiKey.ID, s.OpenAIHTTPResponseStickyTTL()); err != nil {
+			logging.L().Warn(
+				"openai.ws_bind_response_owner_failed",
+				zap.Int64("group_id", groupID),
+				zap.Int64("user_id", userID),
+				zap.Int64("api_key_id", apiKey.ID),
+				zap.String("response_id", gatewayprovider.TruncateOpenAIWSLogValue(responseID, gatewayprovider.OpenAIWSIDValueMaxLen)),
+				zap.Error(err),
+			)
+		}
 	}
 	responseHash, _ := scheduler.DeriveSessionHashes(responseID)
 	if responseHash == "" {
 		return
 	}
-	// The relay has already returned its turn result. Ignore storage failures here
+	// The relay has already produced its response ID. Ignore storage failures here
 	// so ownership observation cannot create another provider attempt after completion.
-	_ = s.EnsureSessionIsolation(ctx, apiKey, apiKey.UserID, session.SessionIsolationSourceOpenAIPreviousResponse, responseHash)
+	_ = s.EnsureSessionIsolation(ctx, apiKey, userID, session.SessionIsolationSourceOpenAIPreviousResponse, responseHash)
 }
 
 // buildOpenAIWSUpstreamWarning returns an observation for error, failed, or

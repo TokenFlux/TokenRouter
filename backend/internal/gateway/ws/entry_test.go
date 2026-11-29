@@ -201,6 +201,10 @@ func (p *keyLimitEntry) ExplicitHash([]byte) string { return "" }
 // selection.
 func (p *keyLimitEntry) Guardian(ctx context.Context, _ []byte, _ string) context.Context { return ctx }
 
+// ValidateOwner admits continuation IDs in entry resource fixtures that do not
+// exercise response ownership storage.
+func (p *keyLimitEntry) ValidateOwner(context.Context, string) (bool, error) { return true, nil }
+
 // BindSticky accepts fixture affinity writes without invoking an external
 // session store.
 func (p *keyLimitEntry) BindSticky(context.Context, string, int64) error { return nil }

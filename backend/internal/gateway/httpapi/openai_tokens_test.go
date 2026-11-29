@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -38,6 +39,13 @@ type tokenEntryProbeForTest struct {
 	events           []string       // observed entry operation sequence
 	key              *apikey.APIKey // configured effective API key
 	eligibility      error          // configured funding admission failure
+}
+
+// inputTokensLoopProbe records native Responses input_tokens loop invocations
+// after ingress and funding validation succeed.
+type inputTokensLoopProbe struct {
+	parent *tokenEntryProbeForTest // shared ordered-observation fixture
+	call   InputTokensCall         // captured preflight call arguments
 }
 
 // CountExecution records adapter construction and retains the supplied count
@@ -175,4 +183,85 @@ func newNativeTokenEntryProbe(t *testing.T, body string) (*tokenEntryProbeForTes
 	c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7, Concurrency: 2})
 	p := &tokenEntryProbeForTest{key: &apikey.APIKey{ID: 9, UserID: 7}}
 	return p, newOpenAITokensEntryProbe(p), c, writer, c.Request.Body
+}
+
+// Context returns a background context for synchronous preflight probe checks.
+func (*inputTokensLoopProbe) Context() context.Context { return context.Background() }
+
+// Select records native preflight selection and returns one synthetic target.
+func (p *inputTokensLoopProbe) Select(map[int64]struct{}) (textflow.Selection, bool, error) {
+	p.parent.mark("input-select:" + p.call.PreviousResponseID)
+	return textflow.Selection{}, true, nil
+}
+
+// SelectionFailed records preflight selection failure in the parent sequence.
+func (p *inputTokensLoopProbe) SelectionFailed(error, *textflow.AttemptFailure, bool) {
+	p.parent.mark("input-selection-failed")
+}
+
+// Forward records preflight forwarding and completes without failure.
+func (p *inputTokensLoopProbe) Forward(textflow.Selection) *textflow.AttemptFailure {
+	p.parent.mark("input-forward")
+	return nil
+}
+
+// ForwardFailed records unclassified preflight failure in the parent sequence.
+func (p *inputTokensLoopProbe) ForwardFailed(textflow.Selection, error) {
+	p.parent.mark("input-forward-failed")
+}
+
+// Exhausted records exhausted preflight retries in the parent sequence.
+func (p *inputTokensLoopProbe) Exhausted(*textflow.AttemptFailure) {
+	p.parent.mark("input-exhausted")
+}
+
+// InputTokensExecution captures InputTokensCall and returns a loop probe.
+func (p *tokenEntryProbeForTest) InputTokensExecution(_ *gin.Context, call InputTokensCall) textflow.InputTokensPorts {
+	p.mark("input-execution")
+	return &inputTokensLoopProbe{parent: p, call: call}
+}
+
+// TestResponsesInputTokens_PreviousResponseIDValidation checks that non-string
+// values, message IDs, and unowned response IDs fail closed with HTTP 400
+// before funding or provider selection, while owned response IDs pass through
+// to InputTokensExecution.
+func TestResponsesInputTokens_PreviousResponseIDValidation(t *testing.T) {
+	t.Run("rejects non-string previous_response_id", func(t *testing.T) {
+		p, h, c, w, _ := newNativeTokenEntryProbe(t, `{"model":"gpt-5.4","previous_response_id":123,"input":"hi"}`)
+		h.ResponsesInputTokens(c)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "previous_response_id must be a string")
+		require.NotContains(t, p.events, "eligibility")
+		require.NotContains(t, p.events, "input-execution")
+	})
+
+	t.Run("rejects message_id spelling", func(t *testing.T) {
+		p, h, c, w, _ := newNativeTokenEntryProbe(t, `{"model":"gpt-5.4","previous_response_id":"msg_123","input":"hi"}`)
+		h.ResponsesInputTokens(c)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "previous_response_id must be a response.id")
+		require.NotContains(t, p.events, "eligibility")
+		require.NotContains(t, p.events, "input-execution")
+	})
+
+	t.Run("rejects unowned response_id", func(t *testing.T) {
+		p, h, c, w, _ := newNativeTokenEntryProbe(t, `{"model":"gpt-5.4","previous_response_id":"resp_unowned","input":"hi"}`)
+		h.ResponsesInputTokens(c)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "previous_response_id is not available for this user")
+		require.NotContains(t, p.events, "eligibility")
+		require.NotContains(t, p.events, "input-execution")
+	})
+
+	t.Run("admits owned response_id and forwards to selection", func(t *testing.T) {
+		store := newResponsesFixture(responsesFixtureInputs{}).Lineage.Store
+		require.NoError(t, store.BindHTTPResponseOwner(context.Background(), 0, "resp_owned_7", 7, 9, 0))
+
+		p, h, c, w, _ := newNativeTokenEntryProbe(t, `{"model":"gpt-5.4","previous_response_id":"resp_owned_7","input":"hi"}`)
+		p.ResponseOwner = func() gatewaysession.HTTPResponseOwnerReader { return store }
+		h.ResponsesInputTokens(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, p.events, "input-select:resp_owned_7")
+		require.Contains(t, p.events, "input-forward")
+	})
 }

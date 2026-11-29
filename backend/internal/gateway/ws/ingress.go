@@ -278,8 +278,9 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				bridgeProviderFailoverInputExists = true
 			}
 			// Publish successful bridge continuation metadata after its completion
-			// callback, then write session and response affinity independently; failed
-			// persistent affinity writes remain observable through BindWarning.
+			// callback, then write session, response-provider, and owner records
+			// independently; local generate=false warmups omit upstream provider
+			// affinity because no server-stored response exists.
 			if bridgeTurnState := strings.TrimSpace(result.ResponseTurnState); bridgeTurnState != "" {
 				state.TurnState = bridgeTurnState
 				if stateStore != nil && state.SessionHash != "" {
@@ -287,9 +288,12 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				}
 			}
 			responseID := strings.TrimSpace(result.RequestID)
-			if responseID != "" && stateStore != nil {
-				ttl := o.ResponseStickyTTL
-				p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(ctx, groupID, responseID, o.ProviderID, ttl))
+			if responseID != "" {
+				if stateStore != nil && !result.LocalWarmup {
+					ttl := o.ResponseStickyTTL
+					p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(ctx, groupID, responseID, o.ProviderID, ttl))
+				}
+				p.BindOwner(ctx, responseID)
 			}
 			nextClientMessage, readErr := p.ReadClient()
 			if readErr != nil {
@@ -980,12 +984,15 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 		}
 
 		// Write response-to-provider, response-to-connection, and owner observations
-		// after completion. These writes are separate, and a provider-binding error
-		// is reported while local affinity publication continues.
-		if responseID != "" && stateStore != nil {
-			ttl := o.ResponseStickyTTL
-			p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(ctx, groupID, responseID, o.ProviderID, ttl))
-			stateStore.BindResponseConn(responseID, connID, ttl)
+		// after completion. Synthetic local warmups omit provider and connection
+		// affinity because no upstream response state exists, while user ownership
+		// still records unconditionally.
+		if responseID != "" {
+			if stateStore != nil && !result.LocalWarmup {
+				ttl := o.ResponseStickyTTL
+				p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(ctx, groupID, responseID, o.ProviderID, ttl))
+				stateStore.BindResponseConn(responseID, connID, ttl)
+			}
 			p.BindOwner(ctx, responseID)
 		}
 		if stateStore != nil && state.StoreDisabled && state.SessionHash != "" {

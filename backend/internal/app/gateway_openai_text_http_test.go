@@ -1480,7 +1480,7 @@ func TestOpenAIResponses_RejectsUnownedHTTPContinuation(t *testing.T) {
 
 // TestOpenAIResponses_FunctionCallOutputHTTPGuidanceDoesNotSuggestPreviousResponseReuse
 // sends an incomplete function-call output through HTTP Responses. It checks
-// WebSocket v2 guidance and absence of advice to reuse previous_response_id.
+// HTTP 400 call_id guidance and absence of outdated WebSocket-only continuation text.
 func TestOpenAIResponses_FunctionCallOutputHTTPGuidanceDoesNotSuggestPreviousResponseReuse(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -1504,8 +1504,8 @@ func TestOpenAIResponses_FunctionCallOutputHTTPGuidanceDoesNotSuggestPreviousRes
 	h.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "Responses WebSocket v2")
-	require.NotContains(t, w.Body.String(), "reuse previous_response_id")
+	require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+	require.NotContains(t, w.Body.String(), "Responses WebSocket v2")
 }
 
 // GetSessionProviderID returns a fixed cache miss for provider lookup.

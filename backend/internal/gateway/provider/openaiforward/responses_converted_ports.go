@@ -25,13 +25,12 @@ type (
 		// BillingModel is the charge model; UpstreamModel is the vendor model.
 		ExistingInstructions, OriginalModel, NormalizedModel, BillingModel, UpstreamModel string
 	}
-	// MessagesProfile identifies provider credentials, shadow mode, and continuation capability for conversion.
+	// MessagesProfile identifies provider credentials and shadow mode for conversion.
 	MessagesProfile struct {
 		Profile       // platform and credential capabilities
 		ID      int64 // selected provider identifier
-		// GrokOAuth identifies Grok OAuth credentials; Shadow identifies a shadow
-		// provider; ContinuationSupported records saved Responses continuation support.
-		GrokOAuth, Shadow, ContinuationSupported bool
+		// GrokOAuth identifies Grok OAuth credentials; Shadow identifies a shadow provider.
+		GrokOAuth, Shadow bool
 	}
 	// ChatProfile combines selected provider capabilities with resolved Chat dispatch observations.
 	ChatProfile struct {
@@ -90,16 +89,6 @@ type ConvertedResponsesPorts interface {
 	ClaudeSession(body []byte) string
 	// FindDigestKey looks up a reusable prompt-cache key by Anthropic digest prefix.
 	FindDigestKey(key int64, chain string) (string, string)
-	// ContinuationEnabled reports whether automatic previous_response_id reuse is active.
-	ContinuationEnabled(model string) bool
-	// ResponseID reads any saved previous_response_id for key from process-local
-	// continuation state. Missing, blank, or expired session bindings return an
-	// empty string without mutating stored turn-state metadata.
-	ResponseID(ctx context.Context, key string) string
-	// ContinuationDisabled reports whether previous_response_id reuse was disabled
-	// for key in process-local session state. Missing or expired entries return
-	// false so automatic continuation remains eligible.
-	ContinuationDisabled(ctx context.Context, key string) bool
 
 	// ResolveResponsesDialect resolves model capabilities from body and builds the
 	// target convert.Dialect for the selected provider and Responses upstream.
@@ -212,14 +201,6 @@ type ConvertedResponsesPorts interface {
 	RecoverAgentTask(ctx context.Context) error
 	// RedactErrorBody scrubs sensitive provider identifiers from captured upstream error bytes.
 	RedactErrorBody(ctx context.Context, body []byte) []byte
-	// DisableContinuation marks previous_response_id continuation unsupported for
-	// key in process-local session state before full-history replay. Existing
-	// opaque turn-state metadata remains available under the renewed TTL.
-	DisableContinuation(ctx context.Context, key string)
-	// DeleteResponseID removes a stale saved previous_response_id entry for key
-	// before rebuilding full request history. Opaque turn-state metadata and
-	// disablement flags in the same session entry remain intact.
-	DeleteResponseID(ctx context.Context, key string)
 	// FailoverHTTP evaluates provider health policy on HTTP >= 400 upstream
 	// responses. Non-nil errors request provider switching in the outer loop,
 	// while nil keeps the response for terminal client error formatting.
@@ -243,8 +224,6 @@ type ConvertedResponsesPorts interface {
 	ConvertedResponseOptions(r *http.Response, source protocol.ProtocolID, original, billing, model string, requestBodyLen int) openai.ConvertedResponseOptions
 	// CyberPolicy reports whether upstream cyber-policy rejection was recorded on this attempt.
 	CyberPolicy() bool
-	// BindResponseID saves a completed response ID for subsequent continuation turns.
-	BindResponseID(ctx context.Context, key, id string)
 	// BindDigestKey binds an Anthropic digest prefix chain to promptCacheKey in cache storage.
 	BindDigestKey(id int64, chain, key, matched string)
 	// UpdateCodexUsage records Codex OAuth rate-limit headers after successful completion.

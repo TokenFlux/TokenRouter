@@ -8,6 +8,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -29,9 +30,14 @@ import (
 // response affinity, while a busy provider yields a bounded wait plan so the
 // caller can retain the chain's selected provider.
 
+// HTTPResponsesContinuationUnsupportedMessage describes the client error when an
+// HTTP request carries previous_response_id for a provider without HTTP continuation.
+const HTTPResponsesContinuationUnsupportedMessage = providercore.HTTPResponsesContinuationUnsupportedMessage
+
 // selectHTTPResponseContinuation selects the provider recorded for an immutable
-// HTTP response chain. Missing or ineligible bindings fail closed, and an
-// acquired slot is released when later request or native-protocol checks fail.
+// HTTP response chain. Active bound providers without HTTP continuation return a
+// 400 CONTINUATION_UNSUPPORTED error; missing or unavailable bindings return
+// ErrNoAvailableProviders, and an acquired slot is released when later checks fail.
 //
 // Owner authorization runs at HTTP admission before this lookup. Provider
 // affinity then keeps the reference on its recorded upstream provider,
@@ -41,6 +47,9 @@ func (s *Compatible) selectHTTPResponseContinuation(ctx context.Context, req sch
 	if s.CheckGroupModelRestriction(ctx, req.GroupID, req.RequestedModel) {
 		return nil, schedulercore.ErrNoAvailableProviders
 	}
+	if err := s.validateHTTPContinuationBoundProvider(ctx, req.GroupID, req.PreviousResponseID); err != nil {
+		return nil, err
+	}
 	selected, err := s.selectProviderByPreviousResponseIDForCapability(ctx, req.GroupID, req.PreviousResponseID, req.RoutingModel, req.ExcludedIDs, req.RequiredCapability, req.RequireCompact)
 	if err != nil {
 		return nil, err
@@ -49,12 +58,17 @@ func (s *Compatible) selectHTTPResponseContinuation(ctx context.Context, req sch
 		return nil, schedulercore.ErrNoAvailableProviders
 	}
 	target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, selected.Provider)
-	picker := &compatiblePicker{service: s}
-	compatible := false
-	if routeErr == nil && target != nil {
-		compatible, _ = picker.isProviderRequestCompatibleReason(ctx, target, req)
+	if routeErr != nil || !gatewayprovider.ExecutionProtocolTarget(target).SupportsHTTPResponsesContinuation() {
+		// Release the acquired slot before returning 400 so failed HTTP continuation
+		// admission cannot retain provider capacity or mutate WebSocket affinity.
+		if selected.ReleaseFunc != nil {
+			selected.ReleaseFunc()
+		}
+		return nil, apperror.BadRequest("CONTINUATION_UNSUPPORTED", HTTPResponsesContinuationUnsupportedMessage)
 	}
-	if routeErr != nil || !compatible || !s.isOpenAIProviderTransportCompatible(target, egress.OpenAIUpstreamTransport(req.RequiredTransport)) || !gatewayprovider.ExecutionProtocolTarget(target).SupportsHTTPResponsesContinuation() {
+	picker := &compatiblePicker{service: s}
+	compatible, _ := picker.isProviderRequestCompatibleReason(ctx, target, req)
+	if !compatible || !s.isOpenAIProviderTransportCompatible(target, egress.OpenAIUpstreamTransport(req.RequiredTransport)) {
 		// Affinity acquisition can precede request revalidation. Release its capacity
 		// before rejecting the chain so later requests can use the same provider.
 		if selected.ReleaseFunc != nil {
@@ -64,6 +78,45 @@ func (s *Compatible) selectHTTPResponseContinuation(ctx context.Context, req sch
 	}
 	selected.Provider = target
 	return selected, nil
+}
+
+// validateHTTPContinuationBoundProvider checks whether an active, schedulable
+// provider bound to previousResponseID lacks HTTP continuation support,
+// returning a 400 CONTINUATION_UNSUPPORTED error before slot acquisition or
+// affinity cleanup runs. Missing or unschedulable bindings return nil so callers
+// proceed with standard unavailable-provider classification.
+func (s *Compatible) validateHTTPContinuationBoundProvider(ctx context.Context, groupID *int64, previousResponseID string) error {
+	if s == nil {
+		return nil
+	}
+	responseID := strings.TrimSpace(previousResponseID)
+	if responseID == "" {
+		return nil
+	}
+	store := s.ResponseStateStore()
+	if store == nil {
+		return nil
+	}
+	providerID, err := store.GetResponseProvider(ctx, derefGroupID(groupID), responseID)
+	if err != nil || providerID <= 0 {
+		return nil
+	}
+	provider, err := s.getSchedulableProvider(ctx, providerID)
+	if err != nil || provider == nil || !provider.View().IsSchedulable() {
+		return nil
+	}
+	if s.schedulerSnapshot != nil && s.providerRepo != nil {
+		latest, latestErr := s.providerRepo.GetByID(ctx, provider.Record.ID)
+		if latestErr != nil || latest == nil || !latest.View().IsSchedulable() {
+			return nil
+		}
+		provider = latest
+	}
+	target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
+	if routeErr != nil || !gatewayprovider.ExecutionProtocolTarget(target).SupportsHTTPResponsesContinuation() {
+		return apperror.BadRequest("CONTINUATION_UNSUPPORTED", HTTPResponsesContinuationUnsupportedMessage)
+	}
+	return nil
 }
 
 // selectProviderByPreviousResponseIDForCapability validates a response-bound
@@ -317,19 +370,17 @@ func (s *Compatible) ResolveTransport(value *gatewayprovider.ExecutionProvider) 
 }
 
 // supportsHTTPResponseContinuation checks native HTTP continuation eligibility
-// while a provider still lacks its final attempt route. OpenCode requires a
-// Responses client entry and successful route resolution, keeping its HTTP
-// allowance separate from movable WebSocket selection.
+// while a provider still lacks its final attempt route. WebSocket callers
+// lacking a Responses HTTP client protocol retain OpenAI API-key project
+// affinity for local-replay HTTP bridging, whereas HTTP Responses requests
+// resolve the attempt route and enforce SupportsHTTPResponsesContinuation.
 func supportsHTTPResponseContinuation(ctx context.Context, value *gatewayprovider.ExecutionProvider) bool {
 	if value == nil {
 		return false
 	}
-	if value.View().IsOpenAIApiKey() {
-		return true
-	}
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
 	if source != protocol.ProtocolOpenAIResponses {
-		return false
+		return value.View().IsOpenAIApiKey()
 	}
 	target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, value)
 	return err == nil && gatewayprovider.ExecutionProtocolTarget(target).SupportsHTTPResponsesContinuation()

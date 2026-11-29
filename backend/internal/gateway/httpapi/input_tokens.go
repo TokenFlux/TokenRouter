@@ -21,39 +21,41 @@ import (
 // input_tokens.go validates Responses input-token requests and prepares mapped
 // counting input after funding admission.
 // Responses input-token preflight checks a request without generating an answer
-// or submitting usage completion. Funding eligibility precedes group route
-// planning here, and the original requested model remains separate from the
-// mapped routing name passed into the counting attempt adapter.
+// or submitting usage completion. Continuation references are validated for
+// response-ID spelling and grouped user ownership before funding eligibility
+// and group route planning, and the original requested model remains separate
+// from the mapped routing name passed into the counting attempt adapter.
 //
 // A nonempty mapped model rewrites the counting body and supplies
 // RoutingModel, while Model retains the trimmed client name for subsequent
 // error presentation. Session hashing uses those prepared bytes after mapping,
 // matching the body passed to the count adapter. The handler binds the same
-// route plan in request context before constructing that adapter, so
-// downstream selection can interpret the mapped payload with the group
-// decision that produced it.
+// route plan and client protocol in request context before constructing that
+// adapter, so downstream selection can interpret the mapped payload and any
+// continuation target with the group decision that produced it.
 
 // InputTokensCall retains requested and routed identity for Responses counting
 // execution.
 type InputTokensCall struct {
 	Key  *apikey.APIKey // authenticated effective API Key
 	Body []byte         // mapped counting request bytes
-	// Model, RoutingModel, Platform and SessionHash describe the same
-	// counting request. Model retains the client request name; RoutingModel
-	// names the mapped selection model; Platform constrains eligible
-	// provider candidates; SessionHash is the sticky selection seed for
-	// that counting request.
-	Model, RoutingModel, Platform, SessionHash string
+	// Model, RoutingModel, PreviousResponseID, Platform and SessionHash
+	// describe the same counting request. Model retains the client request
+	// name; RoutingModel names the mapped selection model; PreviousResponseID
+	// names an optional validated continuation response; Platform constrains
+	// eligible provider candidates; SessionHash is the sticky selection seed
+	// for that counting request.
+	Model, RoutingModel, PreviousResponseID, Platform, SessionHash string
 	// request counting diagnostic logger
 	Log *zap.Logger
 }
 
 // ResponsesInputTokens executes authenticated Responses input-token preflight
-// under the request activity barrier. It validates protocol permission and JSON
-// model input, checks funding eligibility, then binds the group route and
-// mapped body before opening the bounded text counting loop. This path performs
-// no generation completion submission; selected resource handling belongs to
-// its execution adapter.
+// under the request activity barrier. It validates protocol permission, JSON
+// model input, and any supplied previous_response_id ownership, checks funding
+// eligibility, then binds the group route and mapped body before opening the
+// bounded text counting loop. This path performs no generation completion
+// submission; selected resource handling belongs to its execution adapter.
 func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	done, accepted := h.BeginRequest(c, "openai")
 	if !accepted {
@@ -108,6 +110,31 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 		return
 	}
 	reqModel := strings.TrimSpace(modelResult.String())
+	prevField := wirejson.ParseView(body).Get("previous_response_id")
+	if prevField.Exists() && prevField.Type != gjson.Null && prevField.Type != gjson.String {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "previous_response_id must be a string")
+		return
+	}
+	previousResponseID := strings.Clone(strings.TrimSpace(prevField.String()))
+	if previousResponseID != "" {
+		previousResponseIDKind := h.backend.PreviousKind(previousResponseID)
+		if previousResponseIDKind == "message_id" {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "previous_response_id must be a response.id (resp_*), not a message id")
+			return
+		}
+		groupID := int64(0)
+		if apiKey.GroupID != nil {
+			groupID = *apiKey.GroupID
+		}
+		owned, ownershipErr := h.backend.ValidateOwner(c.Request.Context(), groupID, previousResponseID, subject.UserID, apiKey.ID)
+		if ownershipErr != nil {
+			reqLog.Warn("openai_responses_input_tokens.previous_response_owner_lookup_failed", zap.Error(ownershipErr))
+		}
+		if !owned {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "previous_response_id is not available for this user")
+			return
+		}
+	}
 	h.backend.ObserveRequest(c, reqModel, false)
 	h.backend.ObserveEndpoint(c, false)
 
@@ -126,7 +153,7 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	// Plan after funding eligibility and retain the client model
 	// separately, so mapped request bytes and selection use the group route
 	// without losing request attribution.
-	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel)
+	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel).WithClientProtocol(capability.ProtocolOpenAIResponses)
 	groupMapping := groupMappingRoutePlan.Mapping()
 	h.backend.BindPlan(c, groupMappingRoutePlan)
 	routingModel := reqModel
@@ -136,5 +163,5 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	}
 	requestPlatform := h.backend.Platform(apiKey)
 	sessionHash := h.backend.SessionHash(c, OpenAISelectionSession, body)
-	textflow.RunInputTokens(h.backend.InputTokensExecution(c, InputTokensCall{Key: apiKey, Body: body, Model: reqModel, RoutingModel: routingModel, Platform: requestPlatform, SessionHash: sessionHash, Log: reqLog}), h.options.MaxSwitches)
+	textflow.RunInputTokens(h.backend.InputTokensExecution(c, InputTokensCall{Key: apiKey, Body: body, Model: reqModel, RoutingModel: routingModel, PreviousResponseID: previousResponseID, Platform: requestPlatform, SessionHash: sessionHash, Log: reqLog}), h.options.MaxSwitches)
 }

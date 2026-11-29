@@ -400,3 +400,24 @@ func buildAnthropicCountingPayloadForTest(t *testing.T, body []byte) CountingPay
 	payload.Model = ex.Info().Model
 	return payload
 }
+
+// TestProjectCountingPayloadPreservesPreviousResponseID projects counting
+// requests with and without previous_response_id. Trimmed continuation IDs
+// survive projection and compact JSON serialization, while absent or blank
+// values omit the member from marshaled output.
+func TestProjectCountingPayloadPreservesPreviousResponseID(t *testing.T) {
+	withPrev, err := ProjectCountingPayload([]byte(`{"model":"gpt-5.4","previous_response_id":"  resp_prev_count_1  ","input":"delta","store":true}`))
+	require.NoError(t, err)
+	require.Equal(t, "resp_prev_count_1", withPrev.PreviousResponseID)
+	require.False(t, withPrev.IsZero())
+	marshaledWithPrev, err := MarshalCountingPayload(withPrev)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"model":"gpt-5.4","input":"delta","previous_response_id":"resp_prev_count_1"}`, string(marshaledWithPrev))
+
+	withoutPrev, err := ProjectCountingPayload([]byte(`{"model":"gpt-5.4","previous_response_id":"   ","input":"full"}`))
+	require.NoError(t, err)
+	require.Empty(t, withoutPrev.PreviousResponseID)
+	marshaledWithoutPrev, err := MarshalCountingPayload(withoutPrev)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"model":"gpt-5.4","input":"full"}`, string(marshaledWithoutPrev))
+}

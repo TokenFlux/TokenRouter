@@ -22,6 +22,11 @@ import (
 // provider record so concurrent attempts cannot overwrite shared
 // configuration.
 
+// HTTPResponsesContinuationUnsupportedMessage is the client-facing error message
+// returned when an HTTP Responses request supplies previous_response_id for a
+// provider without HTTP continuation enabled.
+const HTTPResponsesContinuationUnsupportedMessage = "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled"
+
 // ProtocolTarget combines borrowed provider configuration with one operation's
 // selected text protocol for endpoint and variant resolution.
 type ProtocolTarget struct {
@@ -306,16 +311,25 @@ func (a ProtocolTarget) GetOpenAIFormatBaseURL() string {
 }
 
 // SupportsHTTPResponsesContinuation reports whether the selected route may carry
-// stored Responses identifiers over HTTP. OpenCode requires an admitted native
-// Responses route and API-key credentials; route admission and response-owner
-// validation remain obligations of the caller before dispatch. An unset OpenAI
-// route keeps the legacy API-key default for callers without an admitted plan.
+// stored Responses identifiers over HTTP. OpenAI API-key providers require both
+// a native Responses route (or an unset pre-plan route) and explicit
+// extra.openai_responses_continuation_supported=true. OpenCode requires an
+// admitted native Responses route and API-key credentials unless explicitly
+// disabled via extra.openai_responses_continuation_supported=false; route
+// admission and response-owner validation remain caller obligations.
 func (a ProtocolTarget) SupportsHTTPResponsesContinuation() bool {
 	if a.Record == nil || a.Type != capability.ProviderTypeAPIKey {
 		return false
 	}
 	if a.IsOpenAIApiKey() {
-		return a.Protocol == "" || a.Protocol == protocolcore.ProtocolOpenAIResponses
+		return (a.Protocol == "" || a.Protocol == protocolcore.ProtocolOpenAIResponses) &&
+			ResolveResponsesContinuationSupported(a.Extra)
 	}
-	return a.IsOpenCode() && a.Protocol == protocolcore.ProtocolOpenAIResponses
+	if a.IsOpenCode() && a.Protocol == protocolcore.ProtocolOpenAIResponses {
+		if supported, explicit := a.Extra[ExtraKeyResponsesContinuationSupported].(bool); explicit {
+			return supported
+		}
+		return true
+	}
+	return false
 }

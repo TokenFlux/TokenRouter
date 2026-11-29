@@ -23,7 +23,7 @@ import (
 // model-selected text encodings. Responses messages add fixed item and part
 // overheads, while tools and unfamiliar JSON shapes contribute their compact
 // serialized representation. Anthropic converts Messages JSON through
-// protocol/convert and projects the five Responses counting fields through
+// protocol/convert and projects the Responses counting fields through
 // jsontext without subset wire types.
 //
 // These totals are estimates of request content, including metadata such as
@@ -45,35 +45,40 @@ const (
 )
 
 // Request contains the Responses input portions counted by the local
-// estimator.
+// estimator or serialized for upstream preflight.
 type Request struct {
-	Model        string                         `json:"model"`                  // model name selecting tokenizer encoding
-	Instructions string                         `json:"instructions,omitempty"` // instructions counted after trimming whitespace
-	Input        json.RawMessage                `json:"input,omitempty"`        // JSON input string or items
-	Tools        []protocolopenai.ResponsesTool `json:"tools,omitempty"`        // serialized tool definition inputs
-	ToolChoice   json.RawMessage                `json:"tool_choice,omitempty"`  // JSON tool selection input
+	Model              string                         `json:"model"`                          // model name selecting tokenizer encoding
+	Instructions       string                         `json:"instructions,omitempty"`         // instructions counted after trimming whitespace
+	Input              json.RawMessage                `json:"input,omitempty"`                // JSON input string or items
+	Tools              []protocolopenai.ResponsesTool `json:"tools,omitempty"`                // serialized tool definition inputs
+	ToolChoice         json.RawMessage                `json:"tool_choice,omitempty"`          // JSON tool selection input
+	PreviousResponseID string                         `json:"previous_response_id,omitempty"` // optional upstream continuation response ID
 }
 
-// CountingPayload holds the five Responses counting fields as raw JSON values
-// so preflight projection and local estimation retain 64-bit integer literals,
-// custom tool grammars, and hosted tool declarations without subset decoding.
+// CountingPayload holds the Responses counting fields as raw JSON values so
+// preflight projection and local estimation retain 64-bit integer literals,
+// custom tool grammars, hosted tool declarations, and optional continuation
+// references without subset decoding.
 type CountingPayload struct {
-	Model        string           `json:"model"`                 // model name selecting upstream route or tokenizer encoding
-	Instructions string           `json:"instructions,omitzero"` // instructions counted after trimming whitespace
-	Input        jsontext.Value   `json:"input,omitzero"`        // raw JSON input string or item array
-	Tools        []jsontext.Value `json:"tools,omitzero"`        // raw JSON tool declarations
-	ToolChoice   jsontext.Value   `json:"tool_choice,omitzero"`  // raw JSON tool selection value
+	Model              string           `json:"model"`                         // model name selecting upstream route or tokenizer encoding
+	Instructions       string           `json:"instructions,omitzero"`         // instructions counted after trimming whitespace
+	Input              jsontext.Value   `json:"input,omitzero"`                // raw JSON input string or item array
+	Tools              []jsontext.Value `json:"tools,omitzero"`                // raw JSON tool declarations
+	ToolChoice         jsontext.Value   `json:"tool_choice,omitzero"`          // raw JSON tool selection value
+	PreviousResponseID string           `json:"previous_response_id,omitzero"` // trimmed upstream continuation response ID
 }
 
-// wireCountingProjection captures the five counting fields from a JSON request
-// object while validating sibling fields and duplicate keys through json/v2.
+// wireCountingProjection captures the Responses counting fields from a JSON
+// request object while validating sibling fields and duplicate keys through
+// json/v2.
 type wireCountingProjection struct {
-	Model        string                    `json:"model"`        // top-level request model string
-	Instructions string                    `json:"instructions"` // optional top-level instructions text
-	Input        jsontext.Value            `json:"input"`        // raw input member value
-	Tools        jsontext.Value            `json:"tools"`        // raw tools array or null member
-	ToolChoice   jsontext.Value            `json:"tool_choice"`  // raw tool_choice member value
-	Unknown      map[string]jsontext.Value `json:",embed"`       // unprojected sibling members validated during decode
+	Model              string                    `json:"model"`                // top-level request model string
+	Instructions       string                    `json:"instructions"`         // optional top-level instructions text
+	Input              jsontext.Value            `json:"input"`                // raw input member value
+	Tools              jsontext.Value            `json:"tools"`                // raw tools array or null member
+	ToolChoice         jsontext.Value            `json:"tool_choice"`          // raw tool_choice member value
+	PreviousResponseID string                    `json:"previous_response_id"` // optional continuation response ID
+	Unknown            map[string]jsontext.Value `json:",embed"`               // unprojected sibling members validated during decode
 }
 
 // wireCountingInputItem captures the recognized metadata and content members
@@ -99,21 +104,22 @@ type wireCountingContentPart struct {
 	Unknown  map[string]jsontext.Value `json:",embed"`    // unmodeled part fields ignored by local counting
 }
 
-// IsZero reports whether p carries no model, instructions, input, tools, or
-// tool_choice bytes.
+// IsZero reports whether p carries no model, instructions, input, tools,
+// tool_choice, or previous_response_id bytes.
 func (p CountingPayload) IsZero() bool {
 	return p.Model == "" &&
 		p.Instructions == "" &&
 		len(p.Input) == 0 &&
 		len(p.Tools) == 0 &&
-		len(p.ToolChoice) == 0
+		len(p.ToolChoice) == 0 &&
+		p.PreviousResponseID == ""
 }
 
 // ProjectCountingPayload decodes one JSON request object with invalid-UTF-8
-// tolerance and duplicate-key rejection, projecting only the five Responses
-// counting fields {model, instructions, input, tools, tool_choice}. Non-object
-// roots, duplicate member names, trailing tokens, or malformed tools arrays
-// return an error.
+// tolerance and duplicate-key rejection, projecting the Responses counting
+// fields {model, instructions, input, tools, tool_choice, previous_response_id}.
+// Non-object roots, duplicate member names, trailing tokens, or malformed tools
+// arrays return an error.
 func ProjectCountingPayload(body []byte) (CountingPayload, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -125,8 +131,9 @@ func ProjectCountingPayload(body []byte) (CountingPayload, error) {
 	}
 
 	out := CountingPayload{
-		Model:        raw.Model,
-		Instructions: raw.Instructions,
+		Model:              raw.Model,
+		Instructions:       raw.Instructions,
+		PreviousResponseID: strings.TrimSpace(raw.PreviousResponseID),
 	}
 	if len(raw.Input) > 0 {
 		compacted, err := compactCountingRawValue(raw.Input)
@@ -163,9 +170,9 @@ func ProjectCountingPayload(body []byte) (CountingPayload, error) {
 
 // MarshalCountingPayload serializes p as compact UTF-8 JSON with literal HTML
 // characters and field declaration order {model, instructions, input, tools,
-// tool_choice}. Invalid UTF-8 byte sequences retained inside raw string values
-// are replaced with U+FFFD, while structural encoding errors return without a
-// trailing newline.
+// tool_choice, previous_response_id}. Invalid UTF-8 byte sequences retained
+// inside raw string values are replaced with U+FFFD, while structural encoding
+// errors return without a trailing newline.
 func MarshalCountingPayload(p CountingPayload) ([]byte, error) {
 	return jsonv2.Marshal(p, jsontext.AllowInvalidUTF8(true))
 }
@@ -217,7 +224,7 @@ func Anthropic(body []byte) (int, error) {
 	return estimated, nil
 }
 
-// ResponsesBytes projects the five counting fields from a raw Responses JSON
+// ResponsesBytes projects the Responses counting fields from a raw JSON
 // request body via jsontext and returns their local token estimate. Malformed
 // JSON, duplicate object keys, or tokenizer failures return an error.
 func ResponsesBytes(body []byte) (int, error) {

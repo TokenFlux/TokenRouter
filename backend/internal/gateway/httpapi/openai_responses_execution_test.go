@@ -3178,48 +3178,56 @@ func TestOpenAIGatewayService_Forward_CodexBridgeInjectionSetsImageBilling(t *te
 }
 
 // TestOpenAIGatewayService_Forward_HTTPPreservesPreviousResponseIDForAPIKey
-// sends empty-string and null continuation IDs through API-key HTTP
-// forwarding. It checks both captured upstream bodies retain the
-// previous_response_id field after successful exchange.
+// sends empty-string and null continuation IDs through API-key HTTP forwarding
+// with and without explicit HTTP continuation enabled. Only providers with
+// ExtraKeyResponsesContinuationSupported=true retain previous_response_id.
 func TestOpenAIGatewayService_Forward_HTTPPreservesPreviousResponseIDForAPIKey(t *testing.T) {
 	cfg := &responsesFixtureOptions{}
 	cfg.Request.URLPolicy.Enabled = false
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			LoadLocation: time.LoadLocation, ID: 8,
-			Name:        "openai-apikey",
-			Platform:    capability.PlatformOpenAI,
-			Type:        capability.ProviderTypeAPIKey,
-			Concurrency: 1,
-			Credentials: map[string]any{
-				"api_key":  "sk-test",
-				"base_url": "https://example.com",
+	newProvider := func(continuationSupported bool) *gatewayprovider.ExecutionProvider {
+		extra := map[string]any{"use_responses_api": true}
+		if continuationSupported {
+			extra[providercore.ExtraKeyResponsesContinuationSupported] = true
+		}
+		return &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation, ID: 8,
+				Name:        "openai-apikey",
+				Platform:    capability.PlatformOpenAI,
+				Type:        capability.ProviderTypeAPIKey,
+				Concurrency: 1,
+				Credentials: map[string]any{
+					"api_key":  "sk-test",
+					"base_url": "https://example.com",
+				},
+				Extra: extra,
 			},
-			Extra: map[string]any{"use_responses_api": true},
-		},
+		}
 	}
 
 	for _, body := range [][]byte{
 		[]byte(`{"model":"gpt-5","stream":false,"previous_response_id":"","input":"hi"}`),
 		[]byte(`{"model":"gpt-5","stream":false,"previous_response_id":null,"input":"hi"}`),
 	} {
-		upstream := &auxiliaryHTTPRecorder{
-			resp: &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1,"output_tokens":2}}`)),
-			},
-		}
-		svc := newResponsesFixture(responsesFixtureInputs{options: cfg, transport: upstream})
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
-		SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
+		for _, enabled := range []bool{true, false} {
+			upstream := &auxiliaryHTTPRecorder{
+				resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1,"output_tokens":2}}`)),
+				},
+			}
+			svc := newResponsesFixture(responsesFixtureInputs{options: cfg, transport: upstream})
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
+			SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
 
-		result, err := svc.Forward(context.Background(), c, provider, body)
-		require.NoError(t, err)
-		require.NotNil(t, result)
-		require.True(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+			result, err := svc.Forward(context.Background(), c, newProvider(enabled), body)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, enabled, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+		}
 	}
 }
 

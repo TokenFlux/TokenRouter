@@ -101,6 +101,9 @@ func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *ga
 			return planner.PlanKey(ctx, key, model)
 		}
 		b.Isolate = source.EnsureSessionIsolation
+		b.ResponseOwner = func() session.HTTPResponseOwnerReader {
+			return source.State
+		}
 		b.BindSticky = func(ctx context.Context, groupID *int64, hash string, id int64) error {
 			ttl := choices.SessionStickyTTL()
 			// Runtime settings can change after handler assembly. Read the current
