@@ -1,6 +1,7 @@
 package messageforward
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"time"
@@ -56,6 +57,23 @@ func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, targ
 	options.BudgetEnabled = func(ctx context.Context) bool { return r.dependencies.Settings.IsBudgetRectifierEnabled(ctx) }
 	options.ShouldRetry = func(status int) bool { return forward.ShouldRetry(target.View().IsOAuth(), status) }
 	options.FilterThinking = func(body []byte) []byte { return gatewayadapter.FilterThinkingBlocksForRetry(body, model) }
+	options.RectifyThinking = func(body, errBody []byte) ([]byte, bool, func()) {
+		repaired, removed := gatewayadapter.FilterThinkingBlocksForRetryFromError(body, errBody, model)
+		if bytes.Equal(repaired, body) {
+			return body, false, nil
+		}
+		var apiKeyID int64
+		if state != nil {
+			apiKeyID = state.APIKeyID
+		}
+		var commit func()
+		if r.rejectedSignatures != nil && len(removed) > 0 {
+			commit = func() {
+				r.rejectedSignatures.Record(target.Record.ID, apiKeyID, model, removed...)
+			}
+		}
+		return repaired, true, commit
+	}
 	options.FilterTools = func(body []byte) []byte { return gatewayadapter.FilterSignatureSensitiveBlocksForRetry(body, model) }
 	options.Observe = func(notice anthropic.ExchangeNotice) {
 		output.Observe(forward.Notice{

@@ -32,6 +32,14 @@ func FilterThinkingBlocksForRetry(body []byte, mappedModel ...string) []byte {
 	return requeststate.FilterThinkingBlocksForRetry(body, thinkingRequestOptions(mappedModel...))
 }
 
+// FilterThinkingBlocksForRetryFromError delegates error-offset-aware retry
+// cleanup under the mapped model's retry gate and returns removed nonempty
+// signature digests. Passback-required and unknown families keep their supplied
+// bytes and return nil digests.
+func FilterThinkingBlocksForRetryFromError(body, errBody []byte, mappedModel ...string) ([]byte, [][32]byte) {
+	return requeststate.FilterThinkingBlocksForRetryFromError(body, errBody, thinkingRequestOptions(mappedModel...))
+}
+
 // FilterSignatureSensitiveBlocksForRetry delegates signature-sensitive history
 // cleanup under the mapped model's retry gate. Omitted models enable the
 // default filter, while passback families retain their historical

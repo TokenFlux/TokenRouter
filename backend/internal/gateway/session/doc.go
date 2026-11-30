@@ -20,8 +20,9 @@
 // File groups:
 //   - hash.go, qoder_hash.go, openai_content_seed.go, client_id.go select content
 //     or declared identity and validate persisted client IDs.
-//   - gemini_digest.go, anthropic_prompt_cache.go, digest_session_store.go build
-//     protocol digests and retain continuation bindings.
+//   - gemini_digest.go, anthropic_prompt_cache.go, anthropic_rejected_signatures.go,
+//     digest_session_store.go build protocol digests, remember rejected Anthropic
+//     signatures, and retain continuation bindings.
 //   - gemini_tool_calls.go retains original Gemini and Antigravity tool IDs
 //     and replay tokens within the Key and upstream that produced them.
 //   - openai_ws_state_store.go, compat_responses.go hold response continuity,

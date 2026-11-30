@@ -42,7 +42,7 @@ Anthropic 管理端正式支持五类提供商：
 - 协议门禁：三个入口的开放状态由分组 `allowed_protocols` 控制（见[统一协议能力](protocol_capabilities.md)）。协议关闭时，在读取正文和调度之前返回对应客户端格式的 `403`，不产生上游 attempt 或结算。
 - 模型日期规则：OAuth 和 `setup-token` 不自动补全 Claude 日期，提供商测试与正式转发均使用映射后的型号；Vertex 仅把调用方指定的日期转为 `@日期` 格式；Bedrock 保留同一型号的区域资源编码。
 - 传输差异：API Key、OAuth 与 `setup-token` 走 Anthropic HTTP；Bedrock 走独立签名与二进制 EventStream 转 SSE 桥；Service Account 走 Vertex Claude（Bedrock 与 Vertex 出站前剥离顶层 `speed`）。传输层在 beta、模型名、错误结构和 usage 上的差异在转换后保留。
-- 流式换号窗口与签名重试：转换流在首个语义帧（`Semantic == true`）或不可重试终态前暂存非语义前导帧以保留切号窗口；每次 attempt 从原请求重建转换状态，跨 Claude 模型遇签名 `400` 时无损剥离历史签名同号重试一次。
+- 流式换号窗口与签名重试：转换流在首个语义帧（`Semantic == true`）或不可重试终态前暂存非语义前导帧以保留切号窗口；每次 attempt 从原请求重建转换状态。非直通原生 `/v1/messages` 与 `/v1/messages/count_tokens`（非 Bedrock）遇签名 `400` 时，按报错指明的首个失效 `messages.<M>` 索引保留前序消息与缓存前缀（该范围无思考块时回退至首条消息），通过 `jsontext` 无损剥离历史思考块，并在末尾预填、未闭合工具循环失去前导思考块或无历史思考块可删时移除顶层 `thinking`，重试成功后按 `(provider_id, api_key_id, model)` 在进程内 2 小时 TTL 缓存中记录被拒签名摘要供后续轮次首跳前预剥离；OpenAI 转 Messages 路径遇签名 `400` 时通过 `jsontext` 无损剥离历史签名并原提供商重试一次。
 
 ### SSE 帧解析与用量归一化
 
@@ -141,7 +141,7 @@ Bedrock 先执行提供商模型映射，再解析区域。已登记的 Claude �
 - 直通与标准恢复分离：API Key 直通路径与标准路径的恢复策略独立，API Key 直通不做 400 请求体降级，也不触发上游接受回调。
 - 指纹存储兼容：Redis 的 `fingerprint:` 与 `masked_session:` 键格式、TTL、UA 升级与遮罩规则保持向后兼容。
 - 流缓冲与关停排空：流处理按事件位置读取缓存分类并池化复用 64 KiB Scanner 缓冲；输出层分别记录 HTTP 提交与正文交付，仅发心跳时保留重试窗口（见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)）。进程停止时等待在途同步尝试释放响应体，超时时不报告已排空。
-- Thinking 协议族隔离：`gateway/provider/modelidentity` 将模型归为官方严格校验、第三方原样回传与未知模型保守处理三条独立分支，平台间不互相引用实现。
+- Thinking 协议族与工具名还原：`gateway/provider/modelidentity` 将模型归为官方严格校验、第三方原样回传与未知模型保守处理三条独立分支（严格校验预过滤时 `thinking` 校验非空 `signature`、`redacted_thinking` 校验非空 `data`）；OAuth 工具名混淆在响应与 SSE 侧仅针对非空映射的 `tool_use.name` 还原，保持 `thinking` 与 `signature` 字节原样不变。
 - Vertex 与执行回报：Vertex 交换使用 `upstream/vertex` 与 `upstream/internal/googleauth`，缓存协调见[Vertex 服务账号与对象流](gemini_upstream.md#vertex_service_account_execution)。
 - 执行结果语义：单次执行独立上报已观测用量（含明确零值）、语义输出、终态与旧版 TTFT，结算资格由完成器按入口规则判断。
 

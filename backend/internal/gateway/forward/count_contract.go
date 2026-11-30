@@ -77,11 +77,15 @@ type CountPorts interface {
 	// after reading the body and permits a single rebuilt request on that
 	// provider.
 	RectifyCount(context.Context, []byte, string) bool
+	// FilterThinking applies model-specific initial thinking cleanup and strips
+	// historical blocks previously rejected for this provider, API Key, and
+	// model. Unmatched or ineligible requests return the supplied slice unchanged.
+	FilterThinking([]byte, string) []byte
 	// FilterCountRetry removes incompatible thinking evidence from the logical
-	// count body for the selected model. Callers rebuild and sign that returned
-	// representation, rather than filtering the already serialized first wire
-	// body.
-	FilterCountRetry([]byte, string) []byte
+	// count body starting at any message index named in the upstream 400 body. It
+	// returns the repaired payload and an optional commit callback invoked after
+	// the retry response succeeds; unchanged payloads return a nil callback.
+	FilterCountRetry([]byte, []byte, string) ([]byte, func())
 	// CountError writes a structured count-protocol error using the chosen
 	// status and message.
 	CountError(int, string, string)

@@ -148,7 +148,7 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 		}
 	}
 
-	body = RestoreToolNamesInBytes(body, options.ToolNames)
+	body = RestoreToolNamesInMessagesPayload(body, options.ToolNames)
 
 	observation := wire.ObserveMessage(string(body))
 	c.NextEvent(observation.Semantic, true)
@@ -211,7 +211,7 @@ func NonStreamResponsePassthrough(
 	if contentType == "" {
 		contentType = "application/json"
 	}
-	body = RestoreToolNamesInBytes(body, options.ToolNames)
+	body = RestoreToolNamesInMessagesPayload(body, options.ToolNames)
 	observation := wire.ObserveMessage(string(body))
 	c.NextEvent(observation.Semantic, true)
 	c.Data(resp.StatusCode, contentType, body)

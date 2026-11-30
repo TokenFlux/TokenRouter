@@ -53,6 +53,9 @@ type Options struct {
 
 // AttemptState keeps beta policy and response restoration data for one attempt.
 type AttemptState struct {
+	// APIKeyID identifies the authenticated caller API Key from parsed session
+	// context so rejected-signature caching scopes entries per provider and key.
+	APIKeyID int64 // authenticated caller API Key identifier
 	// BetaEvaluated records successful evaluation even when BetaFilters is
 	// empty. Builders reuse BetaFilters after that flag is set, retaining
 	// one attempt policy decision during request construction.

@@ -19,14 +19,16 @@ import (
 // responses as opportunities for selected request-body repairs, while other
 // retryable statuses use the configured attempt count and elapsed budget.
 //
-// Signature recovery first filters thinking blocks and can then downgrade tool
+// Signature recovery first strips rejected thinking blocks (reporting a commit
+// hook when error-aware rectification is installed) and can then downgrade tool
 // blocks when the later signature error names a tool form. Budget recovery uses
-// a separate body rectifier. Successful repaired wire bytes are published
-// through ReplaceBody before the live response is returned; failed recovery
-// retains diagnostic response bytes for downstream handling. Responses consumed
-// for a retry are closed before waiting, and the final response body belongs to
-// the caller. The elapsed budget gates retries and delay, so transport timeouts
-// remain the responsibility of the injected request context and sender.
+// a separate body rectifier. First-time HTTP 400 signature and budget repairs
+// proceed whenever the request context remains live so slow large-payload
+// uploads that outlast downstream SSE keepalive intervals still receive one
+// recovery attempt, whereas subsequent tool-downgrade and status retries remain
+// bounded by MaxElapsed. Successful repaired wire bytes are published through
+// ReplaceBody before the live response is returned; failed recovery retains
+// diagnostic response bytes for downstream handling.
 
 // ExchangeNotice contains provider-local recovery or retry details passed to
 // the synchronous observation callback for diagnostics.
@@ -62,9 +64,9 @@ type ExchangeOptions struct {
 	// dispatches. MaxAttempts: status retry bound; BudgetTokens: logged
 	// thinking budget; BudgetMaxTokens: logged output cap
 	MaxAttempts, BudgetTokens, BudgetMaxTokens int
-	// MaxElapsed gates extra recovery dispatches and limits status-retry
-	// delays. Transport duration can extend beyond that budget, so sender and
-	// context policy govern request deadlines.
+	// MaxElapsed bounds follow-up tool-downgrade recovery dispatches and clips
+	// status-retry delays, while initial HTTP 400 signature and budget repairs
+	// proceed whenever the request context remains live.
 	MaxElapsed time.Duration
 	// Context supplies each built request's context and a release function.
 	// Release runs immediately after Build and before Do, so it must leave that
@@ -91,14 +93,20 @@ type ExchangeOptions struct {
 	// retry loop. Transport errors pass through TransportError and return
 	// before this status decision.
 	ShouldRetry func(int) bool
-	// FilterThinking prepares the first signature-recovery body, and
-	// FilterTools prepares the later tool downgrade from the supplied attempt
-	// body. Build applies normal provider preparation to each selected result.
+	// FilterThinking prepares the first signature-recovery body when
+	// RectifyThinking is unset, and FilterTools prepares the later tool
+	// downgrade from the supplied attempt body. Build applies normal provider
+	// preparation to each selected result.
 	// FilterThinking: thinking repair transform; FilterTools: tool downgrade
 	// transform
 	FilterThinking, FilterTools func([]byte) []byte
-	IsBudgetError               func(string) bool           // budget constraint message matcher
-	RectifyBudget               func([]byte) ([]byte, bool) // thinking budget repair callback
+	// RectifyThinking optionally prepares an error-aware signature-recovery
+	// body from the attempt body and upstream 400 payload, returning whether
+	// the payload changed and an optional commit callback invoked after a
+	// successful retry response is accepted.
+	RectifyThinking func(body, errBody []byte) (repaired []byte, changed bool, commit func())
+	IsBudgetError   func(string) bool           // budget constraint message matcher
+	RectifyBudget   func([]byte) ([]byte, bool) // thinking budget repair callback
 	// ReplaceBody publishes selected successful recovery wire bytes to the
 	// caller's request state. Passthrough can also invoke it before dispatch
 	// when SynchronizeBody is enabled; its error aborts that path.
@@ -196,11 +204,12 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 							strings.Contains(m, "function_response")
 					}
 
-					// Signature recovery consumes the same elapsed budget as
-					// status retries. At exhaustion, return the captured
-					// rejection through a fresh reader instead of starting
-					// another dispatch.
-					if time.Since(retryStart) >= options.MaxElapsed {
+					// Allow the initial signature recovery whenever the request
+					// context remains active, even if uploading a multi-megabyte
+					// payload already exceeded the 10s keepalive and status-retry
+					// budget. Bound any subsequent tool-downgrade retry from
+					// recoveryStart instead.
+					if ctx.Err() != nil {
 						resp.Body = io.NopCloser(bytes.NewReader(respBody))
 						break
 					}
@@ -210,7 +219,8 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 					// history for an extra request. Normal Build preparation
 					// runs again so its wire identity and headers match the
 					// repaired payload.
-					filteredBody := options.FilterThinking(body)
+					recoveryStart := time.Now()
+					filteredBody, commitRectified := selectThinkingRecoveryBody(body, respBody, options)
 					retryCtx, releaseRetryCtx := options.Context(ctx, options.Stream)
 					retryReq, retryWireBody, buildErr := options.Build(retryCtx, filteredBody)
 					releaseRetryCtx()
@@ -227,6 +237,9 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 								if err := options.ReplaceBody(retryWireBody); err != nil {
 									_ = retryResp.Body.Close()
 									return nil, lastWireBody, err
+								}
+								if commitRectified != nil {
+									commitRectified()
 								}
 								logger.LegacyPrintf("service.gateway", "Provider %d: thinking block retry succeeded (blocks downgraded)", options.ProviderID)
 								resp = retryResp
@@ -257,7 +270,7 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 								// Rebuild from the supplied attempt body so
 								// this second repair has its own input
 								// transform.
-								if looksLikeToolSignatureError(msg2) && time.Since(retryStart) < options.MaxElapsed {
+								if looksLikeToolSignatureError(msg2) && ctx.Err() == nil && time.Since(recoveryStart) < options.MaxElapsed {
 									logger.LegacyPrintf("service.gateway", "Provider %d: signature retry still failing and looks tool-related, retrying with tool blocks downgraded", options.ProviderID)
 									filteredBody2 := options.FilterTools(body)
 									retryCtx2, releaseRetryCtx2 := options.Context(ctx, options.Stream)
@@ -354,10 +367,9 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 
 					rectifiedBody, applied := options.RectifyBudget(body)
 					// A rectifier reports whether it prepared a changed body.
-					// Dispatch that result only while elapsed budget remains,
-					// letting an unchanged or expired case keep the captured
-					// rejection.
-					if applied && time.Since(retryStart) < options.MaxElapsed {
+					// Dispatch that initial budget repair whenever the request
+					// context remains active so slow initial uploads still recover.
+					if applied && ctx.Err() == nil {
 						logger.LegacyPrintf("service.gateway", "Provider %d: detected budget_tokens constraint error, retrying with rectified budget (budget_tokens=%d, max_tokens=%d)", options.ProviderID, options.BudgetTokens, options.BudgetMaxTokens)
 						budgetRetryCtx, releaseBudgetRetryCtx := options.Context(ctx, options.Stream)
 						budgetRetryReq, budgetWireBody, buildErr := options.Build(budgetRetryCtx, rectifiedBody)
@@ -464,4 +476,22 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 	}
 
 	return resp, lastWireBody, nil
+}
+
+// selectThinkingRecoveryBody prefers options.RectifyThinking when configured
+// and falls back to options.FilterThinking for callers without error-aware
+// signature recovery. Unchanged error-aware results return the original body
+// and a nil commit callback so unsuccessful no-op repairs do not record state.
+func selectThinkingRecoveryBody(body, errBody []byte, options ExchangeOptions) ([]byte, func()) {
+	if options.RectifyThinking != nil {
+		repaired, changed, commit := options.RectifyThinking(body, errBody)
+		if !changed {
+			return body, nil
+		}
+		return repaired, commit
+	}
+	if options.FilterThinking != nil {
+		return options.FilterThinking(body), nil
+	}
+	return body, nil
 }

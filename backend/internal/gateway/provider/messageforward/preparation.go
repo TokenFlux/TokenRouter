@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -84,6 +85,9 @@ type Dependencies struct {
 	// GroupPolicies is optional; PrepareBedrockCompatibility uses it when a
 	// group ID accompanies the selected provider.
 	GroupPolicies BedrockGroupPolicies // Bedrock group policy reader
+	// RejectedSignatures is optional; NewRuntime allocates a default bounded
+	// process-local cache when callers omit a shared instance.
+	RejectedSignatures *session.AnthropicRejectedSignatures // session rejected-signature store
 }
 
 // BedrockGroupPolicies reads group policy for optional Bedrock compatibility
@@ -127,14 +131,25 @@ type Runtime struct {
 	// options stores startup choices; NewRuntime clones its allowlist slice
 	// before any request builder can read that configuration.
 	options Options // startup forwarding option values
+	// rejectedSignatures remembers provider/key thinking digests stripped by
+	// successful HTTP 400 signature retries so subsequent turns pre-filter them.
+	rejectedSignatures *session.AnthropicRejectedSignatures // active rejected-signature cache
 }
 
 // NewRuntime retains the supplied dependencies and startup options for Messages
-// forwarding. It clones URLValidation.AllowedHosts; other referenced services,
-// callbacks, and option values retain their supplied ownership.
+// forwarding. It clones URLValidation.AllowedHosts and initializes a default
+// bounded rejected-signature cache when Dependencies.RejectedSignatures is nil.
 func NewRuntime(dependencies Dependencies, options Options) *Runtime {
 	options.URLValidation.AllowedHosts = slices.Clone(options.URLValidation.AllowedHosts)
-	return &Runtime{dependencies: dependencies, options: options}
+	rejected := dependencies.RejectedSignatures
+	if rejected == nil {
+		rejected = session.NewAnthropicRejectedSignatures(0, 0, nil)
+	}
+	return &Runtime{
+		dependencies:       dependencies,
+		options:            options,
+		rejectedSignatures: rejected,
+	}
 }
 
 // checkBeta stores a successful beta evaluation for this attempt and returns a

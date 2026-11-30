@@ -59,15 +59,27 @@ func FilterThinkingBlocks(body []byte, options ThinkingRequestOptions) []byte {
 	return FilterThinkingBlocksInternal(body, options.DummySignature)
 }
 
-// FilterThinkingBlocksForRetry delegates the protocol's retry downgrade when
+// FilterThinkingBlocksForRetry delegates the protocol's retry stripping when
 // RetryFilters is enabled. Otherwise it retains the supplied slice; caller
-// model policy selects this gate before potentially converting thinking history
-// or empty content.
+// model policy selects this gate before stripping rejected thinking blocks or
+// repairing empty content.
 func FilterThinkingBlocksForRetry(body []byte, options ThinkingRequestOptions) []byte {
 	if !options.RetryFilters {
 		return body
 	}
-	return protocolanthropic.FilterThinkingBlocksForRetry(body)
+	out, _ := protocolanthropic.FilterThinkingBlocksForRetryFromError(body, nil, options.PassbackRequired)
+	return out
+}
+
+// FilterThinkingBlocksForRetryFromError delegates index-aware retry stripping
+// when RetryFilters is enabled and returns the rewritten payload with removed
+// nonempty signature digests. Disabled gates return the supplied body slice and
+// nil digests without inspecting or modifying the payload.
+func FilterThinkingBlocksForRetryFromError(body, errBody []byte, options ThinkingRequestOptions) ([]byte, [][32]byte) {
+	if !options.RetryFilters {
+		return body, nil
+	}
+	return protocolanthropic.FilterThinkingBlocksForRetryFromError(body, errBody, options.PassbackRequired)
 }
 
 // FilterSignatureSensitiveBlocksForRetry delegates removal/conversion of

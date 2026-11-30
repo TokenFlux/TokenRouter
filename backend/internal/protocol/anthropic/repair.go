@@ -16,34 +16,25 @@ import (
 // Historical Claude content can contain empty text or reasoning blocks that
 // conflict with the next request's thinking configuration. Request preparation
 // and signature recovery use different repairs: empty-text cleanup leaves
-// reasoning intact, retry downgrades turn readable reasoning into text, and
-// replay filtering retains eligible signed assistant reasoning.
+// reasoning intact, thinking-signature retries strip unaccepted reasoning via
+// ordered jsontext members while tool-signature retries downgrade structured
+// tool blocks into text, and replay filtering retains eligible signed or
+// redacted assistant reasoning.
 //
-// Repairs inspect common byte patterns before decoding, then either replace a
-// message subtree or reserialize a decoded request. Subtree repairs leave
-// unrelated top-level JSON outside their replacement, while decoded maps use
-// encoding/json's float64 representation. Thinking removal also attempts to
-// remove its dependent context edit; that cleanup can retain edits on failure.
-// Changed content can require placeholder text for retry validity. Replay
+// Repairs inspect common byte patterns before decoding, then either stream raw
+// JSON members or replace a decoded message subtree. Empty-text cleanup and
+// thinking-signature stripping preserve key ordering and 64-bit integer
+// precision via jsontext outside tool-downgrade and unsigned-replay map paths.
+// Thinking removal also clears its dependent context edit, while replay
 // filtering leaves empty arrays for its caller's later preparation rules.
 
-// These byte patterns gate common thinking and empty-content repairs before
-// JSON decoding; accepted spacing is limited to the literal forms listed here.
+// These byte patterns gate common empty-text block cleanup before JSON decoding;
+// accepted spacing is limited to the literal forms listed here.
 var (
-	patternTypeThinking         = []byte(`"type":"thinking"`)
-	patternTypeThinkingSpaced   = []byte(`"type": "thinking"`)
-	patternTypeRedactedThinking = []byte(`"type":"redacted_thinking"`)
-	patternTypeRedactedSpaced   = []byte(`"type": "redacted_thinking"`)
-	patternThinkingField        = []byte(`"thinking":`)
-	patternThinkingFieldSpaced  = []byte(`"thinking" :`)
-	patternEmptyContent         = []byte(`"content":[]`)
-	patternEmptyContentSpaced   = []byte(`"content": []`)
-	patternEmptyContentSp1      = []byte(`"content" : []`)
-	patternEmptyContentSp2      = []byte(`"content" :[]`)
-	patternEmptyText            = []byte(`"text":""`)
-	patternEmptyTextSpaced      = []byte(`"text": ""`)
-	patternEmptyTextSp1         = []byte(`"text" : ""`)
-	patternEmptyTextSp2         = []byte(`"text" :""`)
+	patternEmptyText       = []byte(`"text":""`)
+	patternEmptyTextSpaced = []byte(`"text": ""`)
+	patternEmptyTextSp1    = []byte(`"text" : ""`)
+	patternEmptyTextSp2    = []byte(`"text" :""`)
 )
 
 // SliceRawFromBody returns the bytes corresponding to Result.Raw.
@@ -132,332 +123,104 @@ func StripEmptyTextBlocksFromSlice(blocks []any) ([]any, bool) {
 // StripEmptyTextBlocks removes empty text blocks from message content and
 // nested tool_result arrays when a recognized empty-text byte pattern triggers
 // inspection. Requests outside that heuristic, missing message arrays, failed
-// decoding, and failed patching return the supplied body.
+// decoding, and failed encoding return the supplied body.
 //
-// Changed messages are decoded and reserialized as one subtree, leaving other
-// top-level fields outside the replacement. The helper adds no placeholder when
-// cleanup empties an array; callers apply further request-validity rules when
-// needed. Numbers inside rewritten messages follow encoding/json's map decoding.
+// Changed messages stream through ordered jsontext members so untouched
+// messages, surviving blocks, key order, and 64-bit integer literals stay
+// byte-for-byte intact. The helper adds no placeholder when cleanup empties an
+// array; callers apply further request-validity rules when needed.
 func StripEmptyTextBlocks(body []byte) []byte {
 	// These common spellings avoid decoding most ordinary requests. Other
 	// spacing can bypass the heuristic, so this prefilter is not complete request validation.
-	hasEmptyTextBlock := bytes.Contains(body, patternEmptyText) ||
-		bytes.Contains(body, patternEmptyTextSpaced) ||
-		bytes.Contains(body, patternEmptyTextSp1) ||
-		bytes.Contains(body, patternEmptyTextSp2)
-	if !hasEmptyTextBlock {
+	if !containsEmptyTextPattern(body) {
 		return body
 	}
-
-	jsonStr := *(*string)(unsafe.Pointer(&body))
-	msgsRes := gjson.Get(jsonStr, "messages")
-	if !msgsRes.Exists() || !msgsRes.IsArray() {
-		return body
-	}
-
-	var messages []any
-	if err := json.Unmarshal(SliceRawFromBody(body, msgsRes), &messages); err != nil {
-		// A failed message-subtree decode leaves the supplied request intact.
-		// The caller retains its original history for subsequent validation or recovery decisions.
-		return body
-	}
-
-	modified := false
-	for _, msg := range messages {
-		msgMap, ok := msg.(map[string]any)
-		if !ok {
-			continue
-		}
-		content, ok := msgMap["content"].([]any)
-		if !ok {
-			continue
-		}
-		if cleaned, changed := StripEmptyTextBlocksFromSlice(content); changed {
-			modified = true
-			msgMap["content"] = cleaned
-		}
-	}
-
-	if !modified {
-		return body
-	}
-
-	msgsBytes, err := json.Marshal(messages)
-	if err != nil {
-		// Failed message encoding cannot supply a replacement subtree. Return
-		// the input so empty-text cleanup does not expose an incomplete request representation.
-		return body
-	}
-	out, err := sjson.SetRawBytes(body, "messages", msgsBytes)
-	if err != nil {
-		// A failed subtree patch leaves the newly encoded messages uncommitted.
-		// Keep the complete supplied body available to the caller's later request preparation.
+	out, changed := stripEmptyTextBlocksInMessagesBytes(body)
+	if !changed {
 		return body
 	}
 	return out
 }
 
-// FilterThinkingBlocksForRetry disables thinking and downgrades historical
-// reasoning for a signature-recovery attempt. Readable reasoning becomes text,
-// redacted reasoning disappears, and empty repaired content receives a
-// role-specific placeholder. Structured tool calls remain available.
-//
-// Byte heuristics and array-shaped messages gate the repair. Message decoding,
-// mode deletion, and message encoding or patch failures return the supplied
-// body. After successful mode deletion, dependent-context cleanup can retain
-// edits on its own failure, so that failure does not restore thinking.
-// Rewritten message arrays use float64 decoding, which can round large numeric
-// values; unrelated top-level JSON remains outside that message decode.
-//
-// A precheck finding only the unspaced "thinking": spelling enters a mode-only
-// path that skips untyped historical reasoning. Recognized typed blocks or
-// empty text/content patterns enter history conversion. Callers check model
-// replay rules before using this downgrade, retaining exact history when those
-// rules are unknown or require unchanged signed blocks.
+// FilterThinkingBlocksForRetry strips historical reasoning blocks and fills
+// emptied turns for a signature-recovery attempt without converting internal
+// reasoning into visible assistant text. It delegates to
+// FilterThinkingBlocksForRetryFromError across the full message array under
+// standard Claude rules.
 func FilterThinkingBlocksForRetry(body []byte) []byte {
-	// Empty text and empty content arrays need retry preparation even when no
-	// reasoning block is present. Screen all three cases before decoding history
-	// so those arrays can reach the role-specific placeholder handling below.
-	hasThinkingContent := bytes.Contains(body, patternTypeThinking) ||
-		bytes.Contains(body, patternTypeThinkingSpaced) ||
-		bytes.Contains(body, patternTypeRedactedThinking) ||
-		bytes.Contains(body, patternTypeRedactedSpaced) ||
-		bytes.Contains(body, patternThinkingField) ||
-		bytes.Contains(body, patternThinkingFieldSpaced)
-
-	hasEmptyContent := bytes.Contains(body, patternEmptyContent) ||
-		bytes.Contains(body, patternEmptyContentSpaced) ||
-		bytes.Contains(body, patternEmptyContentSp1) ||
-		bytes.Contains(body, patternEmptyContentSp2)
-
-	hasEmptyTextBlock := bytes.Contains(body, patternEmptyText) ||
-		bytes.Contains(body, patternEmptyTextSpaced) ||
-		bytes.Contains(body, patternEmptyTextSp1) ||
-		bytes.Contains(body, patternEmptyTextSp2)
-
-	if !hasThinkingContent && !hasEmptyContent && !hasEmptyTextBlock {
-		return body
-	}
-
-	// Rewriting the message subtree leaves unrelated top-level fields outside
-	// map decoding, while the thinking option and dependent context edits are patched separately.
-	jsonStr := *(*string)(unsafe.Pointer(&body))
-	msgsRes := gjson.Get(jsonStr, "messages")
-	if !msgsRes.Exists() || !msgsRes.IsArray() {
-		return body
-	}
-
-	// Delete top-level thinking directly when message blocks need no repair.
-	// The byte pattern also matches nested input.thinking; check the top-level field before deletion.
-	containsThinkingBlocks := bytes.Contains(body, patternTypeThinking) ||
-		bytes.Contains(body, patternTypeThinkingSpaced) ||
-		bytes.Contains(body, patternTypeRedactedThinking) ||
-		bytes.Contains(body, patternTypeRedactedSpaced) ||
-		bytes.Contains(body, patternThinkingFieldSpaced)
-	if !hasEmptyContent && !hasEmptyTextBlock && !containsThinkingBlocks {
-		if topThinking := gjson.Get(jsonStr, "thinking"); topThinking.Exists() {
-			if out, err := sjson.DeleteBytes(body, "thinking"); err == nil {
-				out = RemoveThinkingDependentContextStrategies(out)
-				return out
-			}
-			// Failure to remove the mode leaves its dependent context strategy
-			// in place too, returning the supplied request for another recovery decision.
-			return body
-		}
-		return body
-	}
-
-	var messages []any
-	if err := json.Unmarshal(SliceRawFromBody(body, msgsRes), &messages); err != nil {
-		// Without decoded message history, this downgrade cannot coordinate
-		// reasoning conversion with mode removal. Keep both parts of the supplied request together.
-		return body
-	}
-
-	modified := false
-
-	// Mode removal is tracked independently of message edits. Record its presence
-	// before walking history so a retry can disable thinking even when every
-	// understood message block passes through unchanged.
-	deleteTopLevelThinking := gjson.Get(jsonStr, "thinking").Exists()
-
-	for i := range messages {
-		msgMap, ok := messages[i].(map[string]any)
-		if !ok {
-			continue
-		}
-
-		role, _ := msgMap["role"].(string)
-		content, ok := msgMap["content"].([]any)
-		if !ok {
-			// String-valued history has no block signature to rewrite. Retain
-			// nonarray content so this repair stays limited to the understood block representation.
-			continue
-		}
-
-		// Allocate a replacement slice only after finding a block that needs repair.
-		var newContent []any
-		modifiedThisMsg := false
-
-		ensureNewContent := func(prefixLen int) {
-			if newContent != nil {
-				return
-			}
-			newContent = make([]any, 0, len(content))
-			if prefixLen > 0 {
-				newContent = append(newContent, content[:prefixLen]...)
-			}
-		}
-
-		for bi := range content {
-			block := content[bi]
-			blockMap, ok := block.(map[string]any)
-			if !ok {
-				if newContent != nil {
-					newContent = append(newContent, block)
-				}
-				continue
-			}
-
-			blockType, _ := blockMap["type"].(string)
-
-			// Empty or nonstring text contributes no readable history to this
-			// downgrade. Remove it before counting retained blocks so an emptied
-			// message reaches the placeholder path instead of retaining an unusable block.
-			if blockType == "text" {
-				if txt, _ := blockMap["text"].(string); txt == "" {
-					modifiedThisMsg = true
-					ensureNewContent(bi)
-					continue
-				}
-			}
-
-			// Readable reasoning can remain as text after its replay signature
-			// is rejected. Redacted reasoning has no readable history for this downgrade to retain.
-			switch blockType {
-			case "thinking":
-				modifiedThisMsg = true
-				ensureNewContent(bi)
-				thinkingText, _ := blockMap["thinking"].(string)
-				if thinkingText != "" {
-					newContent = append(newContent, map[string]any{"type": "text", "text": thinkingText})
-				}
-				continue
-			case "redacted_thinking":
-				modifiedThisMsg = true
-				ensureNewContent(bi)
-				continue
-			}
-
-			// Compatibility blocks can carry reasoning without a type discriminator.
-			// Convert that history too so the retry does not leave unsigned thinking behind.
-			if blockType == "" {
-				if rawThinking, hasThinking := blockMap["thinking"]; hasThinking {
-					modifiedThisMsg = true
-					ensureNewContent(bi)
-					switch v := rawThinking.(type) {
-					case string:
-						if v != "" {
-							newContent = append(newContent, map[string]any{"type": "text", "text": v})
-						}
-					default:
-						// Nonstring reasoning is rendered as JSON text when encodable.
-						// A failed encoding drops that unusable detail while the remaining message repair continues.
-						if b, err := json.Marshal(v); err == nil && len(b) > 0 {
-							newContent = append(newContent, map[string]any{"type": "text", "text": string(b)})
-						}
-					}
-					continue
-				}
-			}
-
-			// Tool result arrays can contain empty text at deeper levels. Copy
-			// the changed result map so recursive cleanup replaces its content without rewriting other fields.
-			if blockType == "tool_result" {
-				if nestedContent, ok := blockMap["content"].([]any); ok {
-					if cleaned, changed := StripEmptyTextBlocksFromSlice(nestedContent); changed {
-						modifiedThisMsg = true
-						ensureNewContent(bi)
-						blockCopy := make(map[string]any, len(blockMap))
-						maps.Copy(blockCopy, blockMap)
-						blockCopy["content"] = cleaned
-						newContent = append(newContent, blockCopy)
-						continue
-					}
-				}
-			}
-
-			if newContent != nil {
-				newContent = append(newContent, block)
-			}
-		}
-
-		// Both initially empty arrays and arrays emptied by repair need text
-		// content for the retry. The assistant label distinguishes the removed prefill from user history.
-		if newContent == nil {
-			if len(content) == 0 {
-				modified = true
-				placeholder := "(content removed)"
-				if role == "assistant" {
-					placeholder = "(assistant content removed)"
-				}
-				msgMap["content"] = []any{map[string]any{"type": "text", "text": placeholder}}
-			}
-			continue
-		}
-
-		if len(newContent) == 0 {
-			// All original blocks were removed by this repair. Replace the empty
-			// array with role-specific text so the next Messages attempt has content to send.
-			modified = true
-			placeholder := "(content removed)"
-			if role == "assistant" {
-				placeholder = "(assistant content removed)"
-			}
-			msgMap["content"] = []any{map[string]any{"type": "text", "text": placeholder}}
-			continue
-		}
-
-		if modifiedThisMsg {
-			modified = true
-			msgMap["content"] = newContent
-		}
-	}
-
-	if !modified && !deleteTopLevelThinking {
-		// Avoid rewriting JSON when no changes are needed.
-		return body
-	}
-
-	out := body
-	if deleteTopLevelThinking {
-		if b, err := sjson.DeleteBytes(out, "thinking"); err == nil {
-			out = b
-		} else {
-			// Mode deletion failed before repaired messages are published. Return
-			// the supplied body so the caller does not receive conflicting mode and history.
-			return body
-		}
-		// Remove the clear-thinking edit after deleting its mode, retaining other
-		// strategies and context fields. This helper returns its supplied body on
-		// cleanup failure, so that failure can leave edits beside the removed mode.
-		out = RemoveThinkingDependentContextStrategies(out)
-	}
-	if modified {
-		msgsBytes, err := json.Marshal(messages)
-		if err != nil {
-			// Message encoding failed after options were tentatively repaired.
-			// Return the supplied body, discarding those temporary option changes with the unusable history.
-			return body
-		}
-		out, err = sjson.SetRawBytes(out, "messages", msgsBytes)
-		if err != nil {
-			// Publishing repaired history failed after tentative mode cleanup.
-			// Return the supplied body so those earlier changes are not exposed on their own.
-			return body
-		}
-	}
+	out, _ := FilterThinkingBlocksForRetryFromError(body, nil, false)
 	return out
+}
+
+// FilterThinkingBlocksForRetryFromError repairs empty text blocks and strips
+// assistant thinking signatures or blocks starting from the message offset
+// named in errBody. Non-empty validated messages before that offset retain
+// their signed reasoning and prompt-cache prefix, and removed nonempty token
+// digests are returned when errBody indicates a thinking or signature rejection.
+//
+// Top-level thinking remains intact when the conversation ends with an ordinary
+// user turn, and is removed together with clear_thinking_20251015 only when a
+// trailing assistant prefill or active tool loop lacks a leading reasoning
+// block, or when no historical reasoning block changed during fallback recovery.
+func FilterThinkingBlocksForRetryFromError(body, errBody []byte, passback bool) ([]byte, [][32]byte) {
+	cleaned := StripEmptyTextBlocks(body)
+	emptyCleaned := !bytes.Equal(cleaned, body)
+
+	startIdx := 0
+	if parsedIdx, ok := ParseSignatureErrorMessageIndex(errBody); ok {
+		startIdx = parsedIdx
+	}
+	recordable := isRecordableSignatureRejection(errBody)
+
+	rewritten, changed, removed, _ := StripMessagesSignatureBlocksFromIndex(cleaned, startIdx, passback)
+	if changed {
+		if !recordable {
+			return rewritten, nil
+		}
+		return rewritten, removed
+	}
+	if startIdx > 0 {
+		// Fall back to full-history stripping when errBody pointed to a non-thinking
+		// or shifted offset and no removable reasoning blocks existed from startIdx onward.
+		rewritten, changed, removed, _ = StripMessagesSignatureBlocksFromIndex(cleaned, 0, passback)
+		if changed {
+			if !recordable {
+				return rewritten, nil
+			}
+			return rewritten, removed
+		}
+	}
+	if emptyCleaned {
+		return cleaned, nil
+	}
+	// Fallback recovery disables top-level thinking when upstream rejected a
+	// thinking configuration on a payload carrying no removable thinking blocks.
+	if !passback {
+		if disabled, ok := DisableMessagesTopThinkingBytes(cleaned); ok {
+			return disabled, nil
+		}
+	}
+	return body, nil
+}
+
+// isRecordableSignatureRejection reports whether errBody describes a signature
+// or thinking-block rejection rather than an empty-content-only HTTP 400 error.
+// Unattributed nil error bodies and pure empty-content repairs return false so
+// valid signatures removed during fallback are never cached as rejected.
+func isRecordableSignatureRejection(errBody []byte) bool {
+	if len(errBody) == 0 {
+		return false
+	}
+	msg := strings.ToLower(gjson.GetBytes(errBody, "error.message").String())
+	if msg == "" {
+		msg = strings.ToLower(string(errBody))
+	}
+	if (strings.Contains(msg, "non-empty content") || strings.Contains(msg, "empty content")) &&
+		!strings.Contains(msg, "signature") &&
+		!strings.Contains(msg, "thinking") {
+		return false
+	}
+	return true
 }
 
 // RemoveThinkingDependentContextStrategies removes clear_thinking_20251015
@@ -741,9 +504,10 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte) []byte {
 }
 
 // FilterThinkingBlocksInternal removes historical reasoning that fails the
-// request's replay eligibility checks. A typed reasoning block survives when
+// request's replay eligibility checks. A typed thinking block survives when
 // thinking is enabled or adaptive, the message belongs to the assistant, and
-// its nonempty signature differs from rejectedSignature.
+// its nonempty signature differs from rejectedSignature; a redacted_thinking
+// block survives under the same mode and role when its data field is nonempty.
 //
 // These checks establish mode, role, and signature presence rather than
 // cryptographic validity. Untyped reasoning is removed, while other content
@@ -813,12 +577,26 @@ func FilterThinkingBlocksInternal(body []byte, rejectedSignature string) []byte 
 
 			blockType, _ := blockMap["type"].(string)
 
-			if blockType == "thinking" || blockType == "redacted_thinking" {
+			switch blockType {
+			case "thinking":
 				// Retain signed assistant thinking when enabled or adaptive.
 				// This checks presence and the rejected value, not cryptographic validity.
 				if thinkingEnabled && role == "assistant" {
 					signature, _ := blockMap["signature"].(string)
 					if signature != "" && signature != rejectedSignature {
+						newContent = append(newContent, block)
+						continue
+					}
+				}
+				filtered = true
+				filteredThisMessage = true
+				continue
+			case "redacted_thinking":
+				// Anthropic redacted_thinking blocks carry encrypted payloads in data
+				// without a separate signature field; retain nonempty assistant payloads.
+				if thinkingEnabled && role == "assistant" {
+					data, _ := blockMap["data"].(string)
+					if data != "" {
 						newContent = append(newContent, block)
 						continue
 					}
@@ -959,6 +737,7 @@ func needsThinkingBlockFiltering(body []byte, rejectedSignature string) bool {
 			}
 			blockType := ""
 			signature := ""
+			redactedData := ""
 			hasThinkingField := false
 			block.ForEach(func(key, val gjson.Result) bool {
 				if strings.Contains(key.Raw, `\u`) {
@@ -978,6 +757,12 @@ func needsThinkingBlockFiltering(body []byte, rejectedSignature string) bool {
 					} else {
 						signature = ""
 					}
+				case "data":
+					if val.Type == gjson.String {
+						redactedData = val.String()
+					} else {
+						redactedData = ""
+					}
 				case "thinking":
 					hasThinkingField = true
 				}
@@ -987,8 +772,15 @@ func needsThinkingBlockFiltering(body []byte, rejectedSignature string) bool {
 				needsFilter = true
 				return false
 			}
-			if blockType == "thinking" || blockType == "redacted_thinking" {
+			switch blockType {
+			case "thinking":
 				if thinkingEnabled && role == "assistant" && signature != "" && signature != rejectedSignature {
+					return true
+				}
+				needsFilter = true
+				return false
+			case "redacted_thinking":
+				if thinkingEnabled && role == "assistant" && redactedData != "" {
 					return true
 				}
 				needsFilter = true

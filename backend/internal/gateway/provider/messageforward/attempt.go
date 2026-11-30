@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -341,9 +342,28 @@ func (a *attempt) FilterSearchHistory(body []byte, model string) []byte {
 }
 
 // FilterThinking delegates model-specific thinking block filtering for prepared
-// request bytes.
+// request bytes, then strips historical blocks whose signatures were rejected
+// on earlier turns for this provider, API Key, and upstream model. Models
+// outside standard Claude retry filtering (passback-required or unknown
+// families) and unrecorded namespaces skip the second pass untouched.
 func (a *attempt) FilterThinking(body []byte, model string) []byte {
-	return gatewayprovider.FilterThinkingBlocks(body, model)
+	filtered := gatewayprovider.FilterThinkingBlocks(body, model)
+	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || !modelidentity.ShouldApplyRetryFilters(model) {
+		return filtered
+	}
+	var apiKeyID int64
+	if a.state != nil {
+		apiKeyID = a.state.APIKeyID
+	}
+	matcher := a.s.rejectedSignatures.Matcher(a.provider.Record.ID, apiKeyID, model)
+	if matcher == nil {
+		return filtered
+	}
+	rewritten, changed := protocolanthropic.StripMessagesRejectedSignatures(filtered, false, matcher)
+	if !changed {
+		return filtered
+	}
+	return rewritten
 }
 
 // PassbackThinking reports whether the selected model requires thinking block

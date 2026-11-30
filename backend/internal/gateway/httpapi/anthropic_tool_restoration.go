@@ -4,23 +4,21 @@ import (
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// anthropic_tool_restoration.go restores client tool names using request-local
-// and static mappings. Anthropic request preparation can substitute tool names
+// anthropic_tool_restoration.go restores client tool names when a request
+// stored an outbound alias mapping in Gin context.
+// Anthropic OAuth mimicry can substitute tool names during request preparation
 // that response output must restore for the client. Output adapters read the
-// request's context mapping and apply the Anthropic byte rewriter, including
-// its shared static substitutions.
+// request's saved mapping and apply scoped Messages restoration only when a
+// mapping exists so unaliased responses and thinking signatures pass through
+// untouched.
 
 // toolNameRewriteKey identifies the request mapping that response adapters read
 // from Gin context to restore client tool names after upstream preparation.
 const toolNameRewriteKey = "claude_tool_name_rewrite"
 
-// staticToolNameRewrites shares Anthropic's static substitutions and determines
-// whether restoration is needed when a request has no context-specific mapping.
-var staticToolNameRewrites = claude.StaticToolNameRewrites
-
-// toolNameRewriteFromContext reads the tool-name mapping saved during request preparation.
-// A nil interface, missing key, or value with another dynamic type yields nil,
-// allowing response adapters to use the static substitutions alone.
+// toolNameRewriteFromContext reads the tool-name mapping saved during request
+// preparation from the supplied context store. Nil contexts, missing keys, or
+// values of another dynamic type return nil without modifying request state.
 func toolNameRewriteFromContext(c interface {
 	// Get reads a context value and reports whether its key exists.
 	Get(string) (any, bool)
@@ -37,20 +35,17 @@ func toolNameRewriteFromContext(c interface {
 	return rw
 }
 
-// ReverseToolNamesIfPresent restores tool names in chunk using the request mapping.
-// Static name rewrites also apply when the context has no mapping. The delegated
-// rewriter replaces matching byte substrings and can return the supplied slice
-// when no replacement is needed; callers should use the returned bytes.
+// ReverseToolNamesIfPresent restores tool_use names in chunk when the request
+// context holds a non-nil ToolNameRewrite mapping. Requests without a saved
+// mapping return chunk unchanged without running global static substitutions.
 func ReverseToolNamesIfPresent(c interface {
 	// Get reads a context value and reports whether its key exists.
 	Get(string) (any, bool)
 }, chunk []byte,
 ) []byte {
 	rw := toolNameRewriteFromContext(c)
-	if rw == nil && len(staticToolNameRewrites) == 0 {
+	if rw == nil {
 		return chunk
 	}
-	// Static substitutions participate even when this request has no mapping;
-	// the Anthropic output adapter therefore uses the same restoration as prepared requests.
-	return claude.RestoreToolNamesInBytes(chunk, rw)
+	return claude.RestoreToolNamesInMessagesPayload(chunk, rw)
 }

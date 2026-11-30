@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"fmt"
 	"hash/fnv"
 	"math/rand"
@@ -23,9 +24,10 @@ import (
 // replacements are ordered by alias length so overlapping names are restored in
 // a usable sequence. Body edits also remove cache markers from literally
 // deferred tools and select the last eligible tool for a cache breakpoint.
-// Response restoration replaces matching bytes throughout the payload,
-// including text and identifiers, so its mapping scope is broader than the JSON
-// name paths used on requests.
+// Messages response and SSE restoration updates only structured tool_use.name
+// and tool_reference.tool_name fields when a request-local mapping exists so
+// signed thinking and signature blocks stay byte-identical, while raw byte
+// restoration remains available for non-Messages payloads.
 
 // DynamicToolMapThreshold is the greatest eligible tool count that skips
 // dynamic alias selection, while matching static session prefixes can still be
@@ -204,17 +206,18 @@ func BuildToolNameRewriteFromBody(body []byte) *ToolNameRewrite {
 }
 
 // ApplyToolNameRewriteToBody applies request-local aliases to eligible
-// declarations, named tool_choice, and historical tool_use names. A nil or
-// empty mapping still applies the last eligible tool cache breakpoint. JSON
-// update failures retain the most recently prepared body and later edits
-// continue.
+// declarations, named tool_choice, historical tool_use names, and nested
+// tool_reference.tool_name entries. A nil or empty mapping still applies the
+// last eligible tool cache breakpoint. JSON update failures retain the most
+// recently prepared body and later edits continue.
 //
-// Declaration and history names need the same mapping so a prior call remains
-// recognizable after outbound aliases are selected. Tool-result IDs and other
-// content paths retain their own fields. The final cache pass removes deferred
-// markers and fills the selected eligible breakpoint. Callers retain rw for
-// response-byte restoration, whose matching scope includes all occurrences of
-// its aliases.
+// Declaration and history names need the same mapping so prior calls and
+// discovered deferred-tool references remain recognizable after outbound
+// aliases are selected. Tool-result IDs and non-tool content paths retain their
+// own fields. The final cache pass removes deferred markers and fills the
+// selected eligible breakpoint. Messages callers pass rw to
+// RestoreToolNamesInMessagesPayload for structured field restoration, while
+// non-Messages callers may use RestoreToolNamesInBytes.
 func ApplyToolNameRewriteToBody(body []byte, rw *ToolNameRewrite) []byte {
 	// Cache-breakpoint eligibility is independent of tool aliasing. Even a
 	// request with no changed names runs cache preparation so literal deferred
@@ -278,21 +281,20 @@ func ApplyToolNameRewriteToBody(body []byte, rw *ToolNameRewrite) []byte {
 			}
 			content.ForEach(func(blkKey, blk gjson.Result) bool {
 				blkIdx := int(blkKey.Num)
-				if blk.Get("type").String() != "tool_use" {
-					return true
-				}
-				name := blk.Get("name").String()
-				if name == "" {
-					return true
-				}
-				if fake, ok := rw.Forward[name]; ok {
-					path := fmt.Sprintf("messages.%d.content.%d.name", msgIdx, blkIdx)
-					// A failed historical name edit retains the body selected
-					// by earlier edits. Continue other history paths and cache
-					// preparation using those available bytes.
-					if next, err := sjson.SetBytes(body, path, fake); err == nil {
-						body = next
+				switch blk.Get("type").String() {
+				case "tool_use":
+					name := blk.Get("name").String()
+					if fake, ok := rw.Forward[name]; name != "" && ok {
+						path := fmt.Sprintf("messages.%d.content.%d.name", msgIdx, blkIdx)
+						// A failed historical name edit retains the body selected
+						// by earlier edits. Continue other history paths and cache
+						// preparation using those available bytes.
+						if next, err := sjson.SetBytes(body, path, fake); err == nil {
+							body = next
+						}
 					}
+				case "tool_result", "tool_search_tool_result":
+					body = rewriteNestedToolReferences(body, fmt.Sprintf("messages.%d.content.%d", msgIdx, blkIdx), blk, rw.Forward)
 				}
 				return true
 			})
@@ -390,6 +392,180 @@ func StripDeferredToolCacheControl(body []byte) []byte {
 		}
 	}
 	return body
+}
+
+// RestoreToolNamesInMessagesPayload restores obfuscated tool_use.name and
+// tool_reference.tool_name fields inside an Anthropic Messages JSON body, SSE
+// event frame, or SSE data line without touching thinking, signature, or
+// ordinary text fields. Nil or empty mappings and payloads lacking tool blocks
+// return payload unchanged.
+func RestoreToolNamesInMessagesPayload(payload []byte, rw *ToolNameRewrite) []byte {
+	if rw == nil || len(rw.Reverse) == 0 || len(payload) == 0 || !containsMessagesToolRewriteTarget(payload) {
+		return payload
+	}
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return restoreToolNamesInMessagesJSON(payload, rw)
+	}
+	return restoreToolNamesInMessagesSSE(payload, rw)
+}
+
+// containsMessagesToolRewriteTarget reports whether raw carries a tool_use or
+// tool_reference block marker eligible for structured Messages name restoration.
+func containsMessagesToolRewriteTarget(raw []byte) bool {
+	return bytes.Contains(raw, []byte("tool_use")) || bytes.Contains(raw, []byte("tool_reference"))
+}
+
+// rewriteNestedToolReferences maps tool_reference.tool_name entries inside a
+// tool_result or tool_search_tool_result block at basePath using mapping.
+// Non-array reference containers and unmapped names leave data unchanged.
+func rewriteNestedToolReferences(data []byte, basePath string, blk gjson.Result, mapping map[string]string) []byte {
+	inner := blk.Get("content")
+	if inner.IsArray() {
+		subIdx := -1
+		inner.ForEach(func(_, sub gjson.Result) bool {
+			subIdx++
+			if sub.Get("type").String() != "tool_reference" {
+				return true
+			}
+			if mapped, ok := mapping[sub.Get("tool_name").String()]; ok {
+				// Keep the latest prepared slice when a nested path update fails so
+				// remaining tool references still proceed cleanly.
+				if next, err := sjson.SetBytes(data, fmt.Sprintf("%s.content.%d.tool_name", basePath, subIdx), mapped); err == nil {
+					data = next
+				}
+			}
+			return true
+		})
+	}
+	refs := blk.Get("content.tool_references")
+	if refs.IsArray() {
+		refIdx := -1
+		refs.ForEach(func(_, ref gjson.Result) bool {
+			refIdx++
+			if ref.Get("type").String() != "tool_reference" {
+				return true
+			}
+			if mapped, ok := mapping[ref.Get("tool_name").String()]; ok {
+				// Retain current payload bytes if rewriting one tool_references entry
+				// fails while continuing through subsequent entries.
+				if next, err := sjson.SetBytes(data, fmt.Sprintf("%s.content.tool_references.%d.tool_name", basePath, refIdx), mapped); err == nil {
+					data = next
+				}
+			}
+			return true
+		})
+	}
+	return data
+}
+
+// restoreToolNamesInMessagesJSON rewrites tool_use.name and nested
+// tool_reference.tool_name fields inside a single Anthropic Messages JSON
+// response or content_block_start event object. Unrecognized event types and
+// unmapped tool names return data unchanged.
+func restoreToolNamesInMessagesJSON(data []byte, rw *ToolNameRewrite) []byte {
+	switch gjson.GetBytes(data, "type").String() {
+	case "content_block_start":
+		cb := gjson.GetBytes(data, "content_block")
+		switch cb.Get("type").String() {
+		case "tool_use":
+			realName, ok := rw.Reverse[cb.Get("name").String()]
+			if !ok {
+				return data
+			}
+			// Return the original event payload when sjson fails to update the
+			// streamed content_block name field.
+			if next, err := sjson.SetBytes(data, "content_block.name", realName); err == nil {
+				return next
+			}
+			return data
+		case "tool_search_tool_result", "tool_result":
+			return rewriteNestedToolReferences(data, "content_block", cb, rw.Reverse)
+		default:
+			return data
+		}
+	case "message":
+		content := gjson.GetBytes(data, "content")
+		if !content.IsArray() {
+			return data
+		}
+		idx := -1
+		content.ForEach(func(_, blk gjson.Result) bool {
+			idx++
+			switch blk.Get("type").String() {
+			case "tool_use":
+				realName, ok := rw.Reverse[blk.Get("name").String()]
+				if !ok {
+					return true
+				}
+				// Preserve earlier restored content blocks if updating this
+				// buffered tool_use name fails.
+				if next, err := sjson.SetBytes(data, fmt.Sprintf("content.%d.name", idx), realName); err == nil {
+					data = next
+				}
+			case "tool_search_tool_result", "tool_result":
+				data = rewriteNestedToolReferences(data, fmt.Sprintf("content.%d", idx), blk, rw.Reverse)
+			}
+			return true
+		})
+		return data
+	default:
+		return data
+	}
+}
+
+// restoreToolNamesInMessagesSSE scans SSE lines and restores tool_use and
+// tool_reference names inside data payloads while preserving surrounding event
+// headers and CR/LF delimiters. Frames with no mapped tool names return frame
+// without allocating a replacement buffer.
+func restoreToolNamesInMessagesSSE(frame []byte, rw *ToolNameRewrite) []byte {
+	var out bytes.Buffer
+	changed := false
+	rest := frame
+	for len(rest) > 0 {
+		var line, suffix []byte
+		if nl := bytes.IndexByte(rest, '\n'); nl >= 0 {
+			if nl > 0 && rest[nl-1] == '\r' {
+				line = rest[:nl-1]
+				suffix = rest[nl-1 : nl+1]
+			} else {
+				line = rest[:nl]
+				suffix = rest[nl : nl+1]
+			}
+			rest = rest[nl+1:]
+		} else {
+			line = rest
+			rest = nil
+		}
+
+		rewrittenLine := line
+		if bytes.HasPrefix(line, []byte("data:")) && containsMessagesToolRewriteTarget(line) {
+			prefixLen := len("data:")
+			if len(line) > prefixLen && line[prefixLen] == ' ' {
+				prefixLen++
+			}
+			jsonPart := line[prefixLen:]
+			restoredJSON := restoreToolNamesInMessagesJSON(jsonPart, rw)
+			if !bytes.Equal(restoredJSON, jsonPart) {
+				if !changed {
+					out.Grow(len(frame) + 16)
+					_, _ = out.Write(frame[:len(frame)-len(rest)-len(line)-len(suffix)])
+					changed = true
+				}
+				rewrittenLine = make([]byte, 0, prefixLen+len(restoredJSON))
+				rewrittenLine = append(rewrittenLine, line[:prefixLen]...)
+				rewrittenLine = append(rewrittenLine, restoredJSON...)
+			}
+		}
+		if changed {
+			_, _ = out.Write(rewrittenLine)
+			_, _ = out.Write(suffix)
+		}
+	}
+	if !changed {
+		return frame
+	}
+	return out.Bytes()
 }
 
 // RestoreToolNamesInBytes restores dynamic aliases in their supplied reverse

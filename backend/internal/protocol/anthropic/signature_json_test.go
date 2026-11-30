@@ -58,3 +58,73 @@ func TestStripMessagesSignatureBlocksForRetryBytes_PassbackAndNoop(t *testing.T)
 	require.False(t, didChange)
 	require.Equal(t, cleanBody, unchanged)
 }
+
+// TestStripMessagesSignatureBlocksFromIndex_PreservesPrefixAnd64BitIntegers
+// parses an upstream HTTP 400 naming messages.3.content.0 and strips reasoning
+// from message 3 onward. Earlier signed messages, top-level adaptive thinking,
+// and 64-bit integer literals must remain intact while removed digests match.
+func TestStripMessagesSignatureBlocksFromIndex_PreservesPrefixAnd64BitIntegers(t *testing.T) {
+	errPayload := []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`)
+	idx, ok := ParseSignatureErrorMessageIndex(errPayload)
+	require.True(t, ok)
+	require.Equal(t, 3, idx)
+
+	_, hasIdx := ParseSignatureErrorMessageIndex([]byte(`{"type":"error","error":{"message":"Invalid signature"}}`))
+	require.False(t, hasIdx)
+
+	body := []byte(`{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"messages":[` +
+		`{"role":"user","content":"q1"},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"valid cached thought","signature":"sig_cached_ok"},{"type":"text","text":"a1"}]},` +
+		`{"role":"user","content":"q2"},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"stale thought","signature":"sig_stale_3"},{"type":"tool_use","id":"t1","name":"lookup","input":{"id":9007199254740993}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},` +
+		`{"role":"assistant","content":[{"type":"redacted_thinking","data":"red_stale_5"},{"type":"text","text":"a2"}]},` +
+		`{"role":"user","content":"q3"}` +
+		`]}`)
+
+	rewritten, removed := FilterThinkingBlocksForRetryFromError(body, errPayload, false)
+	require.Len(t, removed, 2)
+	require.Equal(t, SignatureTokenDigest("thinking", "sig_stale_3"), removed[0])
+	require.Equal(t, SignatureTokenDigest("redacted_thinking", "red_stale_5"), removed[1])
+
+	require.Equal(t, "adaptive", gjson.GetBytes(rewritten, "thinking.type").String())
+	require.Equal(t, "thinking", gjson.GetBytes(rewritten, "messages.1.content.0.type").String())
+	require.Equal(t, "sig_cached_ok", gjson.GetBytes(rewritten, "messages.1.content.0.signature").String())
+	require.Equal(t, "tool_use", gjson.GetBytes(rewritten, "messages.3.content.0.type").String())
+	require.Equal(t, "9007199254740993", gjson.GetBytes(rewritten, "messages.3.content.0.input.id").Raw)
+	require.Equal(t, "text", gjson.GetBytes(rewritten, "messages.5.content.0.type").String())
+
+	// Next turn: client replays sig_stale_3 alongside newly generated sig_fresh_7;
+	// selective pre-filtering drops only rejected digests and keeps sig_cached_ok and sig_fresh_7.
+	rejectedSet := map[[32]byte]struct{}{removed[0]: {}, removed[1]: {}}
+	isRejected := func(d [32]byte) bool {
+		_, found := rejectedSet[d]
+		return found
+	}
+	nextTurn := []byte(`{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"messages":[` +
+		`{"role":"user","content":"q1"},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"valid cached thought","signature":"sig_cached_ok"},{"type":"text","text":"a1"}]},` +
+		`{"role":"user","content":"q2"},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"stale thought","signature":"sig_stale_3"},{"type":"tool_use","id":"t1","name":"lookup","input":{"id":9007199254740993}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"fresh valid thought","signature":"sig_fresh_7"},{"type":"tool_use","id":"t2","name":"lookup","input":{"id":9007199254740995}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"ok2"}]}` +
+		`]}`)
+
+	preFiltered, didStrip := StripMessagesRejectedSignatures(nextTurn, false, isRejected)
+	require.True(t, didStrip)
+	require.Equal(t, "adaptive", gjson.GetBytes(preFiltered, "thinking.type").String(), "fresh trailing tool loop keeps leading thinking so top-level thinking stays enabled")
+	require.Equal(t, "sig_cached_ok", gjson.GetBytes(preFiltered, "messages.1.content.0.signature").String())
+	require.Equal(t, "tool_use", gjson.GetBytes(preFiltered, "messages.3.content.0.type").String())
+	require.Equal(t, "sig_fresh_7", gjson.GetBytes(preFiltered, "messages.5.content.0.signature").String())
+
+	// Unmatched history returns with zero heap allocations.
+	neverRejected := func([32]byte) bool { return false }
+	allocs := testing.AllocsPerRun(20, func() {
+		out, changed := StripMessagesRejectedSignatures(nextTurn, false, neverRejected)
+		if changed || len(out) != len(nextTurn) {
+			t.Fatal("unexpected allocation or mutation on unmatched signature set")
+		}
+	})
+	require.Zero(t, allocs)
+}

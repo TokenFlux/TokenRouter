@@ -27,6 +27,7 @@ func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gate
 		preStripEffort = protocol.NormalizeClaudeOutputEffort(parsed.OutputEffort)
 	}
 	adapter := newAttemptWithContext(ctx, r, output, target)
+	adapter.state.APIKeyID = parsedAPIKeyID(parsed)
 	result, err := forward.Messages(ctx, adapter, adapter.input(), parsed)
 	out := messagesResult(result)
 	// Preserve pre-strip Claude effort for usage recording when wire effort
@@ -44,6 +45,7 @@ func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gate
 // failures and failed sends keep their already observed outcomes.
 func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (failure error) {
 	adapter := &countAttempt{attempt: newAttempt(r, output, target)}
+	adapter.state.APIKeyID = parsedAPIKeyID(parsed)
 	defer func() {
 		telemetry.ObserveRequestResult(ctx, telemetry.RequestAttemptFromResponse(adapter.response), failure)
 	}()
@@ -89,4 +91,13 @@ func messagesResult(result *forward.Result) *forward.MessagesResult {
 	}
 	copy := forward.MessagesResult(*result)
 	return &copy
+}
+
+// parsedAPIKeyID extracts the authenticated API Key identifier from parsed
+// session context, returning zero when session metadata is absent.
+func parsedAPIKeyID(parsed *requeststate.ParsedRequest) int64 {
+	if parsed == nil || parsed.SessionContext == nil {
+		return 0
+	}
+	return parsed.SessionContext.APIKeyID
 }

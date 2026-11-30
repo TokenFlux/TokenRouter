@@ -120,6 +120,11 @@ func TestFilterThinkingBlocks(t *testing.T) {
 			shouldFilter: false,
 		},
 		{
+			name:         "does not filter redacted_thinking blocks with data when thinking adaptive",
+			input:        `{"thinking":{"type":"adaptive"},"messages":[{"role":"assistant","content":[{"type":"redacted_thinking","data":"ErUBCkYICBgCIkD=="},{"type":"text","text":"B"}]}]}`,
+			shouldFilter: false,
+		},
+		{
 			name:         "filters unsigned thinking blocks when thinking adaptive",
 			input:        `{"thinking":{"type":"adaptive"},"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"internal","signature":""},{"type":"text","text":"B"}]}]}`,
 			shouldFilter: true,
@@ -187,10 +192,11 @@ func TestFilterThinkingBlocks(t *testing.T) {
 	}
 }
 
-// TestFilterThinkingBlocksForRetry_DisablesThinkingAndPreservesAsText supplies
-// signed thinking plus visible text under enabled mode. Retry cleanup removes
-// the control and converts thinking text into a retained text block.
-func TestFilterThinkingBlocksForRetry_DisablesThinkingAndPreservesAsText(t *testing.T) {
+// TestFilterThinkingBlocksForRetry_DropsThinkingBlocksAndRetainsVisibleText
+// supplies signed thinking plus visible text on a trailing assistant prefill.
+// Retry cleanup removes top-level thinking and drops the rejected thinking
+// block without injecting internal reasoning into visible assistant text.
+func TestFilterThinkingBlocksForRetry_DropsThinkingBlocksAndRetainsVisibleText(t *testing.T) {
 	input := []byte(`{
 		"model":"claude-3-5-sonnet-20241022",
 		"thinking":{"type":"enabled","budget_tokens":1024},
@@ -218,12 +224,12 @@ func TestFilterThinkingBlocksForRetry_DisablesThinkingAndPreservesAsText(t *test
 	require.True(t, ok)
 	content, ok := assistant["content"].([]any)
 	require.True(t, ok)
-	require.Len(t, content, 2)
+	require.Len(t, content, 1)
 
 	first, ok := content[0].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "text", first["type"])
-	require.Equal(t, "Let me think...", first["text"])
+	require.Equal(t, "Answer", first["text"])
 }
 
 // TestFilterThinkingBlocksForRetry_DisablesThinkingEvenWithoutThinkingBlocks
@@ -497,7 +503,8 @@ func TestFilterSignatureSensitiveBlocksForRetry_DowngradesTools(t *testing.T) {
 
 // TestFilterThinkingBlocksForRetry_RemovesClearThinkingStrategy_FastPath
 // supplies enabled thinking and clear_thinking context edits with ordinary
-// messages. Retry cleanup removes thinking and the now-empty edits field.
+// messages. Retry cleanup removes thinking and deletes context_management when
+// no sibling context edits remain.
 func TestFilterThinkingBlocksForRetry_RemovesClearThinkingStrategy_FastPath(t *testing.T) {
 	// The fast path has top-level thinking but no thinking blocks in messages.
 	// It must still remove thinking-dependent context strategies before returning.
@@ -514,12 +521,10 @@ func TestFilterThinkingBlocksForRetry_RemovesClearThinkingStrategy_FastPath(t *t
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(out, &req))
 	_, hasThinking := req["thinking"]
-	require.False(t, hasThinking, "顶层 thinking 应被移除")
+	require.False(t, hasThinking)
 
-	cm, ok := req["context_management"].(map[string]any)
-	require.True(t, ok)
-	_, hasEdits := cm["edits"]
-	require.False(t, hasEdits, "fast path 下 clear_thinking_20251015 应被移除，edits 键应被删除")
+	_, hasCM := req["context_management"]
+	require.False(t, hasCM)
 }
 
 // TestFilterThinkingBlocksForRetry_RemovesClearThinkingStrategy_WithThinkingBlocks

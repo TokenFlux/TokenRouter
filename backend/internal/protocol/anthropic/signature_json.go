@@ -2,28 +2,40 @@ package anthropic
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
+	"unsafe"
+
+	"github.com/tidwall/gjson"
 )
 
 // signature_json.go strips rejected historical thinking signatures and blocks
 // from Anthropic Messages request payloads without rounding large integers.
-// Cross-model Claude failover attempts can reject replayed reasoning signatures
+// Cross-model Claude switches and heterogeneous upstream pools can reject
+// replayed reasoning signatures at a specific messages.<M>.content.<B> offset
 // with HTTP 400 before output starts. Standard Claude endpoints reject unsigned
-// historical thinking blocks outright and require active tool loops to omit
-// top-level thinking when their final assistant turn no longer begins with
-// reasoning, whereas passback-compatible endpoints accept unsigned thinking text.
+// historical thinking blocks outright and require trailing assistant prefills
+// or active tool loops to omit top-level thinking when their assistant turn no
+// longer begins with reasoning, whereas passback-compatible endpoints accept
+// unsigned thinking text.
 //
-// StripMessagesSignatureBlocksForRetryBytes streams ordered jsontext members
-// with invalid UTF-8 tolerated so untouched Extra fields, key ordering, and
-// 64-bit integer literals survive verbatim across standard and passback retries.
+// Index-scoped and digest-scoped entry points stream ordered jsontext members
+// with invalid UTF-8 tolerated so validated prefixes before the failing message,
+// untouched Extra fields, key ordering, and 64-bit integer literals survive
+// verbatim across retry and next-turn pre-filtering.
 
 const (
-	// signatureRetryAssistantPlaceholder fills an assistant content array emptied
-	// after rejected thinking and redacted_thinking blocks are removed on retry.
-	signatureRetryAssistantPlaceholder = `{"type":"text","text":"(assistant content removed)"}`
+	// signatureRetryAssistantPlaceholder and signatureRetryUserPlaceholder fill
+	// content arrays emptied during retry cleanup so Anthropic does not reject
+	// empty message content arrays with HTTP 400.
+	signatureRetryAssistantPlaceholder = `{"type":"text","text":"(assistant content removed)"}` // placeholder for emptied assistant turns
+	signatureRetryUserPlaceholder      = `{"type":"text","text":"(content removed)"}`           // placeholder for emptied non-assistant turns
+
 	// clearThinkingStrategyType names the context_management edit strategy that
 	// Anthropic rejects when top-level thinking is disabled or removed on retry.
 	clearThinkingStrategyType = "clear_thinking_20251015"
@@ -43,53 +55,216 @@ type SignatureRetryLosses struct {
 	Reasoning int // removed blocks with nonempty reasoning text
 }
 
+// SignatureTokenDigest hashes a block kind and opaque signature or redacted
+// payload into a fixed 32-byte domain-separated digest with zero heap
+// allocations for session-scoped rejection tracking.
+func SignatureTokenDigest(kind, token string) [32]byte {
+	kSum := sha256.Sum256(unsafe.Slice(unsafe.StringData(kind), len(kind)))
+	tSum := sha256.Sum256(unsafe.Slice(unsafe.StringData(token), len(token)))
+	var combined [64]byte
+	copy(combined[:32], kSum[:])
+	copy(combined[32:], tSum[:])
+	return sha256.Sum256(combined[:])
+}
+
+// ParseSignatureErrorMessageIndex extracts the zero-based message index from an
+// Anthropic HTTP 400 body naming messages.<index>.content.<block> or
+// messages.<index>: error paths. Payloads without a parseable non-negative
+// message path return zero and false.
+func ParseSignatureErrorMessageIndex(errBody []byte) (int, bool) {
+	if len(errBody) == 0 {
+		return 0, false
+	}
+	msg := gjson.GetBytes(errBody, "error.message").String()
+	if msg == "" {
+		msg = string(errBody)
+	}
+	const prefix = "messages."
+	const middle = ".content."
+	search := msg
+	for {
+		pos := strings.Index(search, prefix)
+		if pos < 0 {
+			return 0, false
+		}
+		rest := search[pos+len(prefix):]
+		digits := 0
+		for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+			digits++
+		}
+		if digits > 0 && (strings.HasPrefix(rest[digits:], middle) || strings.HasPrefix(rest[digits:], ":")) {
+			idx, err := strconv.Atoi(rest[:digits])
+			if err == nil && idx >= 0 {
+				return idx, true
+			}
+		}
+		search = rest
+	}
+}
+
 // StripMessagesSignatureBlocksForRetryBytes removes rejected historical
 // thinking signatures or reasoning blocks from an Anthropic Messages request
 // body via ordered jsontext members and reports whether body changed. Empty,
 // malformed, or already signature-free payloads return body unchanged and false.
 //
 // Standard Claude routes (passback false) drop assistant thinking and
-// redacted_thinking blocks, insert an assistant text placeholder when removal
-// empties a turn, and delete top-level thinking plus dependent clear-thinking
-// context edits when an active tool loop loses its leading reasoning block.
-// Passback routes (passback true) strip signature fields from non-empty
+// redacted_thinking blocks, insert a text placeholder when removal empties a
+// turn, and delete top-level thinking plus dependent clear-thinking context
+// edits when a trailing prefill or active tool loop loses its leading reasoning
+// block. Passback routes (passback true) strip signature fields from non-empty
 // thinking blocks while dropping empty thinking and redacted_thinking blocks.
 func StripMessagesSignatureBlocksForRetryBytes(body []byte, passback bool) ([]byte, bool) {
 	rewritten, changed, _ := StripMessagesSignatureBlocksWithLosses(body, passback)
 	return rewritten, changed
 }
 
-// StripMessagesSignatureBlocksWithLosses applies the Messages signature retry
-// and counts what it removed from the outgoing payload. Partial rewrites return
-// the original body and zero losses, so diagnostics never describe an unsent draft.
+// StripMessagesSignatureBlocksWithLosses applies full-history Messages
+// signature retry stripping and counts what it removed from the outgoing
+// payload. Partial rewrites return the original body and zero losses.
 func StripMessagesSignatureBlocksWithLosses(body []byte, passback bool) ([]byte, bool, SignatureRetryLosses) {
+	rewritten, changed, _, losses := StripMessagesSignatureBlocksFromIndex(body, 0, passback)
+	return rewritten, changed, losses
+}
+
+// StripMessagesSignatureBlocksFromIndex strips assistant thinking signatures or
+// reasoning blocks starting at startMsgIndex while preserving non-empty
+// messages before startMsgIndex with their signed reasoning intact. It returns
+// the rewritten payload, whether any bytes changed, the digests of removed
+// nonempty tokens, and loss counters.
+//
+// Preserving non-empty messages[0..startMsgIndex-1] retains validated
+// prompt-cache prefixes when an upstream HTTP 400 identifies the first failing
+// message offset, while emptied prefix turns still receive retry placeholders.
+// Negative start indices clamp to zero, and indices beyond the message slice
+// still evaluate trailing tool-loop or prefill thinking invariants.
+func StripMessagesSignatureBlocksFromIndex(
+	body []byte,
+	startMsgIndex int,
+	passback bool,
+) ([]byte, bool, [][32]byte, SignatureRetryLosses) {
+	if len(body) == 0 {
+		return body, false, nil, SignatureRetryLosses{}
+	}
+	if startMsgIndex < 0 {
+		startMsgIndex = 0
+	}
+	return rewriteMessagesSignaturePayload(body, startMsgIndex, passback, nil)
+}
+
+// StripMessagesRejectedSignatures removes only assistant thinking and
+// redacted_thinking blocks whose SignatureTokenDigest matches isRejected.
+// Requests with nil matchers or zero matching blocks return body and false
+// without heap allocations or JSON re-encoding.
+//
+// Selective pre-filtering lets subsequent turns in a session drop previously
+// rejected historical blocks on Attempt 1 while keeping both earlier valid
+// blocks and newly generated assistant reasoning blocks intact. Trailing
+// active tool loops and assistant prefills still drop top-level thinking when
+// a rejected leading block leaves them without reasoning.
+func StripMessagesRejectedSignatures(
+	body []byte,
+	passback bool,
+	isRejected func([32]byte) bool,
+) ([]byte, bool) {
+	if len(body) == 0 || isRejected == nil {
+		return body, false
+	}
+	if !bytes.Contains(body, []byte("thinking")) && !bytes.Contains(body, []byte(`\u`)) {
+		return body, false
+	}
+	if !hasRejectedSignatureBlock(body, isRejected) {
+		return body, false
+	}
+	rewritten, changed, _, _ := rewriteMessagesSignaturePayload(body, 0, passback, isRejected)
+	return rewritten, changed
+}
+
+// DisableMessagesTopThinkingBytes removes top-level thinking and dependent
+// clear_thinking_20251015 context edits via ordered jsontext members while
+// preserving all other request fields verbatim. Payloads without a top-level
+// thinking member or malformed JSON return body and false.
+func DisableMessagesTopThinkingBytes(body []byte) ([]byte, bool) {
 	if len(body) == 0 || (!bytes.Contains(body, []byte("thinking")) && !bytes.Contains(body, []byte(`\u`))) {
-		return body, false, SignatureRetryLosses{}
+		return body, false
+	}
+	rootMembers, err := parseOrderedSignatureObject(body)
+	if err != nil {
+		return body, false
+	}
+	if _, hasThinking := findSignatureMember(rootMembers, "thinking"); !hasThinking {
+		return body, false
+	}
+	rootMembers = deleteSignatureMember(rootMembers, "thinking")
+	rootMembers = stripClearThinkingContextStrategyMembers(rootMembers)
+	out, err := encodeOrderedSignatureObject(rootMembers)
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}
+
+// rewriteMessagesSignaturePayload executes ordered jsontext message rewriting
+// for either index-scoped retry stripping (matchRejected nil) or selective
+// rejected-digest pre-filtering (matchRejected non-nil).
+//
+// Non-empty messages strictly before startMsgIndex keep their raw JSON slices
+// and reasoning blocks intact, while truncated or non-object payloads return
+// body with false so partial rewrites never reach an upstream request. Trailing
+// prefill and active tool-loop invariants run against the rebuilt message array
+// before encoding.
+func rewriteMessagesSignaturePayload(
+	body []byte,
+	startMsgIndex int,
+	passback bool,
+	matchRejected func([32]byte) bool,
+) ([]byte, bool, [][32]byte, SignatureRetryLosses) {
+	if !bytes.Contains(body, []byte("thinking")) &&
+		!containsEmptyContentCandidate(body) &&
+		!bytes.Contains(body, []byte(`\u`)) {
+		return body, false, nil, SignatureRetryLosses{}
 	}
 	rootMembers, err := parseOrderedSignatureObject(body)
 	if err != nil {
 		// Malformed or non-object request payloads cannot be repaired safely; keep
 		// the caller's original byte slice intact for standard HTTP 400 presentation.
-		return body, false, SignatureRetryLosses{}
+		return body, false, nil, SignatureRetryLosses{}
 	}
 	rawMsgs, ok := findSignatureMember(rootMembers, "messages")
 	if !ok || len(rawMsgs) == 0 || rawMsgs.Kind() != '[' {
-		return body, false, SignatureRetryLosses{}
+		return body, false, nil, SignatureRetryLosses{}
 	}
 	msgElems, err := parseSignatureArray(rawMsgs)
 	if err != nil || len(msgElems) == 0 {
-		return body, false, SignatureRetryLosses{}
+		return body, false, nil, SignatureRetryLosses{}
 	}
 
 	var losses SignatureRetryLosses
+	var removed [][32]byte
 	rebuiltMsgs := make([]jsontext.Value, len(msgElems))
 	anyMsgChanged := false
 	for i, elem := range msgElems {
-		rebuilt, changed, msgErr := stripAssistantSignatureBlocksInMessage(elem, passback, &losses)
+		if i < startMsgIndex {
+			if matchRejected == nil && containsEmptyContentCandidate(elem) {
+				// Repair emptied prefix turns left by empty-text cleanup without
+				// stripping validated thinking blocks before startMsgIndex.
+				filled, filledOK, fillErr := fillEmptySignatureMessagePlaceholder(elem)
+				if fillErr != nil {
+					return body, false, nil, SignatureRetryLosses{}
+				}
+				if filledOK {
+					rebuiltMsgs[i] = filled
+					anyMsgChanged = true
+					continue
+				}
+			}
+			rebuiltMsgs[i] = elem
+			continue
+		}
+		rebuilt, changed, msgErr := stripSignatureBlocksInMessage(elem, passback, matchRejected, &removed, &losses)
 		if msgErr != nil {
 			// Abort the rewrite if any message element contains truncated JSON so
 			// callers never send a partially rewritten conversation upstream.
-			return body, false, SignatureRetryLosses{}
+			return body, false, nil, SignatureRetryLosses{}
 		}
 		rebuiltMsgs[i] = rebuilt
 		if changed {
@@ -99,13 +274,14 @@ func StripMessagesSignatureBlocksWithLosses(body []byte, passback bool) ([]byte,
 
 	topChanged := false
 	if !passback && isSignatureTopThinkingEnabled(rootMembers) {
-		lacksLeading, loopErr := signatureToolLoopLacksLeadingThinking(rebuiltMsgs)
+		lacksLeading, loopErr := signatureTrailingTurnLacksLeadingThinking(rebuiltMsgs)
 		if loopErr != nil {
-			return body, false, SignatureRetryLosses{}
+			return body, false, nil, SignatureRetryLosses{}
 		}
 		if lacksLeading {
-			// Active [assistant(tool_use), user(tool_result)] loops fail Anthropic
-			// validation when thinking remains enabled without a leading thinking block.
+			// Trailing assistant prefills and active [assistant(tool_use), user(tool_result)]
+			// loops fail Anthropic validation when thinking remains enabled without a
+			// leading thinking block.
 			rootMembers = deleteSignatureMember(rootMembers, "thinking")
 			rootMembers = stripClearThinkingContextStrategyMembers(rootMembers)
 			topChanged = true
@@ -113,28 +289,247 @@ func StripMessagesSignatureBlocksWithLosses(body []byte, passback bool) ([]byte,
 	}
 
 	if !anyMsgChanged && !topChanged {
-		return body, false, SignatureRetryLosses{}
+		return body, false, nil, SignatureRetryLosses{}
 	}
 	if anyMsgChanged {
 		encodedMsgs, encErr := encodeSignatureArray(rebuiltMsgs)
 		if encErr != nil {
-			return body, false, SignatureRetryLosses{}
+			return body, false, nil, SignatureRetryLosses{}
 		}
 		rootMembers = setSignatureMember(rootMembers, "messages", encodedMsgs)
 	}
 	out, err := encodeOrderedSignatureObject(rootMembers)
 	if err != nil {
-		return body, false, SignatureRetryLosses{}
+		return body, false, nil, SignatureRetryLosses{}
 	}
-	return out, true, losses
+	return out, true, removed, losses
 }
 
-// stripAssistantSignatureBlocksInMessage rewrites one assistant message element
-// to remove rejected thinking signatures or reasoning blocks while leaving user
-// messages, string content, and unrelated members byte-for-byte untouched.
-// Emptied assistant content arrays receive signatureRetryAssistantPlaceholder
-// so Anthropic does not reject empty content on retry.
-func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool, losses *SignatureRetryLosses) (jsontext.Value, bool, error) {
+// fillEmptySignatureMessagePlaceholder supplies a role-specific non-empty text
+// placeholder when an earlier message before startMsgIndex has an empty content
+// array after empty-text cleanup. Non-object messages, non-array content, and
+// non-empty content slices return elem with false and a nil error.
+func fillEmptySignatureMessagePlaceholder(elem jsontext.Value) (jsontext.Value, bool, error) {
+	if len(elem) == 0 || elem.Kind() != '{' {
+		return elem, false, nil
+	}
+	mMembers, err := parseOrderedSignatureObject(elem)
+	if err != nil {
+		return elem, false, err
+	}
+	rawContent, hasContent := findSignatureMember(mMembers, "content")
+	if !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
+		return elem, false, nil
+	}
+	blocks, err := parseSignatureArray(rawContent)
+	if err != nil || len(blocks) > 0 {
+		return elem, false, err
+	}
+	role, _ := readSignatureMemberString(mMembers, "role")
+	placeholder := signatureRetryUserPlaceholder
+	if role == "assistant" {
+		placeholder = signatureRetryAssistantPlaceholder
+	}
+	encodedPlaceholder, err := encodeSignatureArray([]jsontext.Value{jsontext.Value(placeholder)})
+	if err != nil {
+		return elem, false, err
+	}
+	mMembers = setSignatureMember(mMembers, "content", encodedPlaceholder)
+	rebuilt, err := encodeOrderedSignatureObject(mMembers)
+	if err != nil {
+		return elem, false, err
+	}
+	return rebuilt, true, nil
+}
+
+// stripEmptyTextBlocksInMessagesBytes removes empty text blocks from message
+// content and nested tool_result arrays via ordered jsontext members. Untouched
+// messages, key order, and 64-bit integer literals stay intact, while malformed
+// payloads or unchanged histories return body and false.
+func stripEmptyTextBlocksInMessagesBytes(body []byte) ([]byte, bool) {
+	rootMembers, err := parseOrderedSignatureObject(body)
+	if err != nil {
+		// Retain the original slice when top-level JSON fails decoding so later
+		// validation reports the caller's unmodified request payload.
+		return body, false
+	}
+	rawMsgs, ok := findSignatureMember(rootMembers, "messages")
+	if !ok || len(rawMsgs) == 0 || rawMsgs.Kind() != '[' {
+		return body, false
+	}
+	msgElems, err := parseSignatureArray(rawMsgs)
+	if err != nil || len(msgElems) == 0 {
+		return body, false
+	}
+
+	rebuiltMsgs := make([]jsontext.Value, len(msgElems))
+	anyChanged := false
+	for i, elem := range msgElems {
+		if len(elem) == 0 || elem.Kind() != '{' || !containsEmptyTextPattern(elem) {
+			rebuiltMsgs[i] = elem
+			continue
+		}
+		mMembers, mErr := parseOrderedSignatureObject(elem)
+		if mErr != nil {
+			// Abort the subtree edit if any matched message object is malformed so
+			// partial empty-text edits cannot escape to the caller.
+			return body, false
+		}
+		rawContent, hasContent := findSignatureMember(mMembers, "content")
+		if !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
+			rebuiltMsgs[i] = elem
+			continue
+		}
+		cleanedContent, contentChanged, cErr := stripEmptyTextInSignatureBlockArray(rawContent)
+		if cErr != nil {
+			// Preserve the complete original request when a content block fails
+			// parsing rather than publishing a partially cleaned message list.
+			return body, false
+		}
+		if !contentChanged {
+			rebuiltMsgs[i] = elem
+			continue
+		}
+		mMembers = setSignatureMember(mMembers, "content", cleanedContent)
+		rebuiltMsg, encErr := encodeOrderedSignatureObject(mMembers)
+		if encErr != nil {
+			return body, false
+		}
+		rebuiltMsgs[i] = rebuiltMsg
+		anyChanged = true
+	}
+	if !anyChanged {
+		return body, false
+	}
+	encodedMsgs, err := encodeSignatureArray(rebuiltMsgs)
+	if err != nil {
+		return body, false
+	}
+	rootMembers = setSignatureMember(rootMembers, "messages", encodedMsgs)
+	out, err := encodeOrderedSignatureObject(rootMembers)
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}
+
+// stripEmptyTextInSignatureBlockArray recursively removes text blocks with
+// empty or missing string text from rawArr and nested tool_result block arrays.
+// Surviving sibling blocks remain byte-for-byte intact, and malformed elements
+// return an error before mutating caller slices.
+func stripEmptyTextInSignatureBlockArray(rawArr jsontext.Value) (jsontext.Value, bool, error) {
+	blocks, err := parseSignatureArray(rawArr)
+	if err != nil {
+		return rawArr, false, err
+	}
+	var kept []jsontext.Value
+	changed := false
+	for idx, blk := range blocks {
+		if len(blk) == 0 || blk.Kind() != '{' {
+			if kept != nil {
+				kept = append(kept, blk)
+			}
+			continue
+		}
+		bMembers, bErr := parseOrderedSignatureObject(blk)
+		if bErr != nil {
+			return rawArr, false, bErr
+		}
+		bType, _ := readSignatureMemberString(bMembers, "type")
+		if bType == "text" {
+			if txt, hasTxt := readSignatureMemberString(bMembers, "text"); !hasTxt || txt == "" {
+				if kept == nil {
+					kept = make([]jsontext.Value, 0, len(blocks))
+					kept = append(kept, blocks[:idx]...)
+				}
+				changed = true
+				continue
+			}
+		}
+		if bType == "tool_result" {
+			if nestedRaw, hasNested := findSignatureMember(bMembers, "content"); hasNested && len(nestedRaw) > 0 && nestedRaw.Kind() == '[' {
+				cleanedNested, nestedChanged, nErr := stripEmptyTextInSignatureBlockArray(nestedRaw)
+				if nErr != nil {
+					return rawArr, false, nErr
+				}
+				if nestedChanged {
+					if kept == nil {
+						kept = make([]jsontext.Value, 0, len(blocks))
+						kept = append(kept, blocks[:idx]...)
+					}
+					bMembers = setSignatureMember(bMembers, "content", cleanedNested)
+					rebuiltBlk, encErr := encodeOrderedSignatureObject(bMembers)
+					if encErr != nil {
+						return rawArr, false, encErr
+					}
+					kept = append(kept, rebuiltBlk)
+					changed = true
+					continue
+				}
+			}
+		}
+		if kept != nil {
+			kept = append(kept, blk)
+		}
+	}
+	if !changed {
+		return rawArr, false, nil
+	}
+	encoded, err := encodeSignatureArray(kept)
+	if err != nil {
+		return rawArr, false, err
+	}
+	return encoded, true, nil
+}
+
+// containsEmptyTextPattern reports whether raw matches any common empty-text
+// JSON field spelling screened by StripEmptyTextBlocks.
+func containsEmptyTextPattern(raw []byte) bool {
+	return bytes.Contains(raw, patternEmptyText) ||
+		bytes.Contains(raw, patternEmptyTextSpaced) ||
+		bytes.Contains(raw, patternEmptyTextSp1) ||
+		bytes.Contains(raw, patternEmptyTextSp2)
+}
+
+// containsEmptyContentCandidate screens raw JSON bytes for a content field
+// paired with an empty array under arbitrary JSON whitespace.
+func containsEmptyContentCandidate(raw []byte) bool {
+	if !bytes.Contains(raw, []byte(`"content"`)) {
+		return false
+	}
+	rest := raw
+	for {
+		open := bytes.IndexByte(rest, '[')
+		if open < 0 {
+			return false
+		}
+		j := open + 1
+		for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t' || rest[j] == '\r' || rest[j] == '\n') {
+			j++
+		}
+		if j < len(rest) && rest[j] == ']' {
+			return true
+		}
+		rest = rest[open+1:]
+	}
+}
+
+// stripSignatureBlocksInMessage rewrites one message element to remove targeted
+// assistant thinking signatures or reasoning blocks while leaving surviving
+// blocks and unrelated message fields byte-for-byte untouched.
+//
+// Passback mode strips signature members from non-empty thinking blocks and
+// drops empty or redacted reasoning, whereas standard Claude mode removes
+// matched reasoning blocks outright. Retry callers pass a nil matchRejected
+// predicate so emptied assistant and non-assistant content arrays receive
+// role-specific text placeholders instead of failing upstream content checks.
+func stripSignatureBlocksInMessage(
+	elem jsontext.Value,
+	passback bool,
+	matchRejected func([32]byte) bool,
+	removed *[][32]byte,
+	losses *SignatureRetryLosses,
+) (jsontext.Value, bool, error) {
 	if len(elem) == 0 || elem.Kind() != '{' {
 		return elem, false, nil
 	}
@@ -144,7 +539,7 @@ func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool, 
 	}
 	role, _ := readSignatureMemberString(mMembers, "role")
 	rawContent, hasContent := findSignatureMember(mMembers, "content")
-	if role != "assistant" || !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
+	if !hasContent || len(rawContent) == 0 || rawContent.Kind() != '[' {
 		return elem, false, nil
 	}
 
@@ -152,6 +547,24 @@ func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool, 
 	if err != nil {
 		return elem, false, err
 	}
+	if role != "assistant" {
+		if matchRejected == nil && len(blocks) == 0 {
+			// Supply non-empty placeholder text when empty-text cleanup emptied a
+			// user message so Anthropic does not reject content:[] on retry.
+			encodedPlaceholder, encErr := encodeSignatureArray([]jsontext.Value{jsontext.Value(signatureRetryUserPlaceholder)})
+			if encErr != nil {
+				return elem, false, encErr
+			}
+			mMembers = setSignatureMember(mMembers, "content", encodedPlaceholder)
+			rebuiltUser, encErr := encodeOrderedSignatureObject(mMembers)
+			if encErr != nil {
+				return elem, false, encErr
+			}
+			return rebuiltUser, true, nil
+		}
+		return elem, false, nil
+	}
+
 	kept := make([]jsontext.Value, 0, len(blocks))
 	changed := false
 	for _, blk := range blocks {
@@ -166,8 +579,18 @@ func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool, 
 		bType, _ := readSignatureMemberString(bMembers, "type")
 		switch bType {
 		case "thinking":
-			if signature, _ := readSignatureMemberString(bMembers, "signature"); signature != "" {
+			signature, _ := readSignatureMemberString(bMembers, "signature")
+			if matchRejected != nil {
+				if signature == "" || !matchRejected(SignatureTokenDigest("thinking", signature)) {
+					kept = append(kept, blk)
+					continue
+				}
+			}
+			if signature != "" {
 				losses.Tokens++
+				if removed != nil {
+					*removed = append(*removed, SignatureTokenDigest("thinking", signature))
+				}
 			}
 			thinkText, _ := readSignatureMemberString(bMembers, "thinking")
 			if passback {
@@ -191,22 +614,40 @@ func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool, 
 				continue
 			}
 			changed = true
-
 			if thinkText != "" {
 				losses.Reasoning++
 			}
 		case "redacted_thinking":
-			if data, _ := readSignatureMemberString(bMembers, "data"); data != "" {
+			data, _ := readSignatureMemberString(bMembers, "data")
+			if matchRejected != nil {
+				if data == "" || !matchRejected(SignatureTokenDigest("redacted_thinking", data)) {
+					kept = append(kept, blk)
+					continue
+				}
+			}
+			if data != "" {
 				losses.Tokens++
+				if removed != nil {
+					*removed = append(*removed, SignatureTokenDigest("redacted_thinking", data))
+				}
 			}
 			changed = true
-
+		case "":
+			if matchRejected == nil {
+				if _, hasThinking := findSignatureMember(bMembers, "thinking"); hasThinking {
+					// Untyped compatibility blocks carrying a thinking field fail strict
+					// Anthropic block validation on retry; drop them alongside typed blocks.
+					changed = true
+					continue
+				}
+			}
+			kept = append(kept, blk)
 		default:
 			kept = append(kept, blk)
 		}
 	}
 
-	if !changed {
+	if !changed && (matchRejected != nil || len(kept) > 0) {
 		return elem, false, nil
 	}
 	if len(kept) == 0 {
@@ -226,6 +667,116 @@ func stripAssistantSignatureBlocksInMessage(elem jsontext.Value, passback bool, 
 	return rebuiltMsg, true, nil
 }
 
+// hasRejectedSignatureBlock scans a borrowed gjson view to check whether any
+// assistant thinking signature or redacted_thinking payload matches isRejected.
+// Escaped member names conservatively return true so full jsontext parsing runs.
+func hasRejectedSignatureBlock(body []byte, isRejected func([32]byte) bool) bool {
+	if !gjson.ValidBytes(body) {
+		return false
+	}
+	root := gjson.Parse(unsafe.String(unsafe.SliceData(body), len(body)))
+	if !root.IsObject() {
+		return false
+	}
+	var messagesVal gjson.Result
+	var hasMessages, escapedKey bool
+	root.ForEach(func(key, val gjson.Result) bool {
+		if strings.Contains(key.Raw, `\u`) {
+			escapedKey = true
+			return false
+		}
+		if key.Str == "messages" {
+			messagesVal = val
+			hasMessages = true
+		}
+		return true
+	})
+	if escapedKey {
+		return true
+	}
+	if !hasMessages || !messagesVal.IsArray() {
+		return false
+	}
+
+	matched := false
+	messagesVal.ForEach(func(_, msg gjson.Result) bool {
+		if !msg.IsObject() {
+			return true
+		}
+		role := ""
+		var content gjson.Result
+		hasContent := false
+		msg.ForEach(func(key, val gjson.Result) bool {
+			if strings.Contains(key.Raw, `\u`) {
+				escapedKey = true
+				return false
+			}
+			switch key.Str {
+			case "role":
+				if val.Type == gjson.String {
+					role = val.String()
+				}
+			case "content":
+				content = val
+				hasContent = true
+			}
+			return true
+		})
+		if escapedKey {
+			matched = true
+			return false
+		}
+		if role != "assistant" || !hasContent || !content.IsArray() {
+			return true
+		}
+		content.ForEach(func(_, block gjson.Result) bool {
+			if !block.IsObject() {
+				return true
+			}
+			bType := ""
+			sig := ""
+			data := ""
+			block.ForEach(func(key, val gjson.Result) bool {
+				if strings.Contains(key.Raw, `\u`) {
+					escapedKey = true
+					return false
+				}
+				if val.Type != gjson.String {
+					return true
+				}
+				switch key.Str {
+				case "type":
+					bType = val.String()
+				case "signature":
+					sig = val.String()
+				case "data":
+					data = val.String()
+				}
+				return true
+			})
+			if escapedKey {
+				matched = true
+				return false
+			}
+			switch bType {
+			case "thinking":
+				if sig != "" && isRejected(SignatureTokenDigest("thinking", sig)) {
+					matched = true
+					return false
+				}
+			case "redacted_thinking":
+				if data != "" && isRejected(SignatureTokenDigest("redacted_thinking", data)) {
+					matched = true
+					return false
+				}
+			}
+			return true
+		})
+		return !matched
+	})
+	return matched
+}
+
 // isSignatureTopThinkingEnabled reports whether rootMembers configures top-level
 // thinking.type as "enabled" or "adaptive".
 func isSignatureTopThinkingEnabled(rootMembers []rawSignatureMember) bool {
@@ -241,32 +792,43 @@ func isSignatureTopThinkingEnabled(rootMembers []rawSignatureMember) bool {
 	return thType == "enabled" || thType == "adaptive"
 }
 
-// signatureToolLoopLacksLeadingThinking reports whether the trailing pair of
-// messages forms an active [assistant(tool_use), user(tool_result)] loop whose
-// assistant turn does not start with a thinking or redacted_thinking block.
-// Shorter histories or non-tool turns return false with a nil error.
-func signatureToolLoopLacksLeadingThinking(msgs []jsontext.Value) (bool, error) {
-	if len(msgs) < 2 {
+// signatureTrailingTurnLacksLeadingThinking reports whether msgs ends with an
+// assistant prefill or an active [assistant(tool_use), user(tool_result)] loop
+// whose assistant turn does not start with a thinking or redacted_thinking block.
+// Empty histories and ordinary trailing user turns return false with a nil error.
+func signatureTrailingTurnLacksLeadingThinking(msgs []jsontext.Value) (bool, error) {
+	if len(msgs) == 0 {
 		return false, nil
 	}
-	lastUser := msgs[len(msgs)-1]
-	lastAsst := msgs[len(msgs)-2]
-	if len(lastUser) == 0 || lastUser.Kind() != '{' || len(lastAsst) == 0 || lastAsst.Kind() != '{' {
+	lastElem := msgs[len(msgs)-1]
+	if len(lastElem) == 0 || lastElem.Kind() != '{' {
 		return false, nil
 	}
-	uMembers, err := parseOrderedSignatureObject(lastUser)
+	lastMembers, err := parseOrderedSignatureObject(lastElem)
 	if err != nil {
 		return false, err
 	}
-	if role, _ := readSignatureMemberString(uMembers, "role"); role != "user" {
+	lastRole, _ := readSignatureMemberString(lastMembers, "role")
+	if lastRole == "assistant" {
+		_, _, startsWithThinking, inspectErr := inspectSignatureMessageBlocks(lastMembers)
+		if inspectErr != nil {
+			return false, inspectErr
+		}
+		return !startsWithThinking, nil
+	}
+	if lastRole != "user" || len(msgs) < 2 {
 		return false, nil
 	}
-	hasToolResult, _, _, err := inspectSignatureMessageBlocks(uMembers)
+	hasToolResult, _, _, err := inspectSignatureMessageBlocks(lastMembers)
 	if err != nil || !hasToolResult {
 		return false, err
 	}
 
-	aMembers, err := parseOrderedSignatureObject(lastAsst)
+	prevAsst := msgs[len(msgs)-2]
+	if len(prevAsst) == 0 || prevAsst.Kind() != '{' {
+		return false, nil
+	}
+	aMembers, err := parseOrderedSignatureObject(prevAsst)
 	if err != nil {
 		return false, err
 	}
@@ -320,8 +882,8 @@ func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool,
 
 // stripClearThinkingContextStrategyMembers removes clear_thinking_20251015 edit
 // entries from context_management.edits when top-level thinking is deleted on
-// retry. When no edits or sibling keys remain, context_management is removed
-// completely so Anthropic does not reject an empty edits array.
+// retry. When every edit is removed, edits is deleted (or context_management is
+// deleted when no sibling keys remain) so Anthropic never sees an empty edits list.
 func stripClearThinkingContextStrategyMembers(rootMembers []rawSignatureMember) []rawSignatureMember {
 	rawCM, ok := findSignatureMember(rootMembers, "context_management")
 	if !ok || len(rawCM) == 0 || rawCM.Kind() != '{' {
@@ -361,8 +923,16 @@ func stripClearThinkingContextStrategyMembers(rootMembers []rawSignatureMember) 
 	if !removed {
 		return rootMembers
 	}
-	if len(kept) == 0 && len(cmMembers) == 1 {
-		return deleteSignatureMember(rootMembers, "context_management")
+	if len(kept) == 0 {
+		if len(cmMembers) == 1 {
+			return deleteSignatureMember(rootMembers, "context_management")
+		}
+		cmMembers = deleteSignatureMember(cmMembers, "edits")
+		rebuiltCM, encErr := encodeOrderedSignatureObject(cmMembers)
+		if encErr != nil {
+			return rootMembers
+		}
+		return setSignatureMember(rootMembers, "context_management", rebuiltCM)
 	}
 	encEdits, err := encodeSignatureArray(kept)
 	if err != nil {

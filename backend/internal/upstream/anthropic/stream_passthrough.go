@@ -175,7 +175,7 @@ func StreamResponsePassthrough(
 			if clientDisconnected {
 				return
 			}
-			if _, err := w.Write(RestoreToolNamesInBytes(raw, options.ToolNames)); err != nil {
+			if _, err := w.Write(RestoreToolNamesInMessagesPayload(raw, options.ToolNames)); err != nil {
 				clientDisconnected = true
 				logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] Client disconnected during streaming, continue draining upstream for usage: provider=%d", options.ProviderID)
 				return

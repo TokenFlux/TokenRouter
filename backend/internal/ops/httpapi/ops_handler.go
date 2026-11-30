@@ -174,11 +174,6 @@ func (h *OpsHandler) GetErrorLogs(c *gin.Context) {
 	filter.Source = strings.TrimSpace(c.Query("error_source"))
 	filter.RequestID = strings.TrimSpace(c.Query("request_id"))
 	filter.Query = strings.TrimSpace(c.Query("q"))
-	filter.UserQuery = strings.TrimSpace(c.Query("user_query"))
-	// ModelFuzzy remains false for these administrator lists. SQL compares
-	// requested_model before model even when requested_model is a nonnull empty
-	// string, unlike display fallback handling.
-	filter.Model = strings.TrimSpace(c.Query("model"))
 
 	// Categories use the same phase/type alternatives as /usage/errors.
 	// Unknown categories add no constraint; category and phase filters combine with AND.
@@ -187,42 +182,8 @@ func (h *OpsHandler) GetErrorLogs(c *gin.Context) {
 		filter.ErrorPhasesAny = phases
 		filter.ErrorTypesAny = types
 	}
-
-	if platform := strings.TrimSpace(c.Query("platform")); platform != "" {
-		filter.Platform = platform
-	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
-	}
-	if v := strings.TrimSpace(c.Query("provider_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid provider_id")
-			return
-		}
-		filter.ProviderID = &id
-	}
-
-	if v := strings.TrimSpace(c.Query("user_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid user_id")
-			return
-		}
-		filter.UserID = &id
-	}
-	if v := strings.TrimSpace(c.Query("api_key_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid api_key_id")
-			return
-		}
-		filter.APIKeyID = &id
+	if !applyOpsErrorEntityParams(c, filter) {
+		return
 	}
 	if v := strings.TrimSpace(c.Query("resolved")); v != "" {
 		switch strings.ToLower(v) {
@@ -508,9 +469,10 @@ func (h *OpsHandler) ResolveRequestError(c *gin.Context) {
 
 // ListUpstreamErrors queries provider-owned upstream/provider_auth observations
 // and opts into recovered attempts after service/monitoring checks. It parses a
-// one-hour default range, caps five hundred rows, and validates group/provider,
-// resolved, and status selectors. Its selected SLA view remains an additional
-// condition despite recovered-row inclusion.
+// one-hour default range, caps five hundred rows, trims user_query/model/platform
+// inputs, and validates positive group/provider/user/API-Key, resolved, and
+// status selectors. Its selected SLA view remains an additional condition
+// despite recovered-row inclusion.
 // GET /api/v1/admin/ops/upstream-errors
 func (h *OpsHandler) ListUpstreamErrors(c *gin.Context) {
 	if h.opsService == nil {
@@ -551,25 +513,8 @@ func (h *OpsHandler) ListUpstreamErrors(c *gin.Context) {
 	filter.Source = strings.TrimSpace(c.Query("error_source"))
 	filter.RequestID = strings.TrimSpace(c.Query("request_id"))
 	filter.Query = strings.TrimSpace(c.Query("q"))
-
-	if platform := strings.TrimSpace(c.Query("platform")); platform != "" {
-		filter.Platform = platform
-	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
-	}
-	if v := strings.TrimSpace(c.Query("provider_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid provider_id")
-			return
-		}
-		filter.ProviderID = &id
+	if !applyOpsErrorEntityParams(c, filter) {
+		return
 	}
 
 	if v := strings.TrimSpace(c.Query("resolved")); v != "" {
@@ -959,4 +904,53 @@ func parseOpsDuration(v string) (time.Duration, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// applyOpsErrorEntityParams populates trimmed user_query, model, and platform
+// filters alongside validated positive group, provider, user, and API Key IDs
+// on filter. Malformed or nonpositive numeric identifiers write an HTTP 400
+// response and return false so callers abort before querying storage.
+func applyOpsErrorEntityParams(c *gin.Context, filter *ops.OpsErrorLogFilter) bool {
+	filter.UserQuery = strings.TrimSpace(c.Query("user_query"))
+	// ModelFuzzy remains false for these administrator lists. SQL compares
+	// requested_model before model even when requested_model is a nonnull empty
+	// string, unlike display fallback handling.
+	filter.Model = strings.TrimSpace(c.Query("model"))
+
+	if platform := strings.TrimSpace(c.Query("platform")); platform != "" {
+		filter.Platform = platform
+	}
+	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid group_id")
+			return false
+		}
+		filter.GroupID = &id
+	}
+	if v := strings.TrimSpace(c.Query("provider_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid provider_id")
+			return false
+		}
+		filter.ProviderID = &id
+	}
+	if v := strings.TrimSpace(c.Query("user_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid user_id")
+			return false
+		}
+		filter.UserID = &id
+	}
+	if v := strings.TrimSpace(c.Query("api_key_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid api_key_id")
+			return false
+		}
+		filter.APIKeyID = &id
+	}
+	return true
 }

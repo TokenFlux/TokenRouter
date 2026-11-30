@@ -367,9 +367,13 @@ func (s *Antigravity) toolCallStore() *session.GeminiToolCalls {
 	return &s.toolCalls
 }
 
-// reverseTools delegates response tool-name restoration using this attempt
-// mapping.
+// reverseTools delegates response tool-name restoration when this attempt
+// recorded a request-local tool mapping. Attempts with nil ToolNames return
+// body unchanged so static CLI prefixes inside response text stay intact.
 func (a *attempt) reverseTools(body []byte) []byte {
+	if a.ToolNames == nil {
+		return body
+	}
 	return anthropic.RestoreToolNamesInBytes(body, a.ToolNames)
 }
 

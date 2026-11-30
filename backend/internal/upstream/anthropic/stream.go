@@ -510,7 +510,7 @@ func StreamResponse(ctx context.Context, resp *http.Response, c *upstream.Output
 					if !clientDisconnected {
 						observation := wire.ObserveEvent(data)
 						c.NextEvent(observation.Semantic, observation.Terminal)
-						restored := RestoreToolNamesInBytes([]byte(block), options.ToolNames)
+						restored := RestoreToolNamesInMessagesPayload([]byte(block), options.ToolNames)
 						if _, werr := fmt.Fprint(w, string(restored)); werr != nil {
 							clientDisconnected = true
 							logger.LegacyPrintf("service.gateway", "Client disconnected during streaming, continuing to drain upstream for billing")

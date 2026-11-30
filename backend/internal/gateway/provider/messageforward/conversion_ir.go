@@ -622,7 +622,7 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 			if a.state != nil {
 				rw = a.state.ToolNames
 			}
-			return anthropic.RestoreToolNamesInBytes(body, rw)
+			return anthropic.RestoreToolNamesInMessagesPayload(body, rw)
 		},
 		OverrideCache: func(ctx context.Context) (string, bool) {
 			return a.s.cacheUsageOverride(ctx, a.provider)

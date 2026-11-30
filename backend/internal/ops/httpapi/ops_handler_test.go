@@ -107,3 +107,38 @@ func TestApplyOpsErrorStatusParams(t *testing.T) {
 	require.False(t, applyOpsErrorStatusParams(cOverflowUpstream, &ops.OpsErrorLogFilter{}))
 	require.Equal(t, http.StatusBadRequest, wOverflowUpstream.Code)
 }
+
+// TestApplyOpsErrorEntityParams supplies valid model, user_query, platform, and
+// numeric ID query parameters followed by malformed or nonpositive IDs. Valid
+// inputs must populate every corresponding OpsErrorLogFilter field, and invalid
+// numeric selectors must return HTTP 400.
+func TestApplyOpsErrorEntityParams(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(
+		http.MethodGet,
+		"/?platform=anthropic&group_id=43&provider_id=3740&user_id=9903&api_key_id=17148&model=claude-opus-5-5&user_query=Nora1018",
+		nil,
+	)
+	filter := &ops.OpsErrorLogFilter{}
+	require.True(t, applyOpsErrorEntityParams(c, filter))
+	require.Equal(t, "anthropic", filter.Platform)
+	require.NotNil(t, filter.GroupID)
+	require.EqualValues(t, 43, *filter.GroupID)
+	require.NotNil(t, filter.ProviderID)
+	require.EqualValues(t, 3740, *filter.ProviderID)
+	require.NotNil(t, filter.UserID)
+	require.EqualValues(t, 9903, *filter.UserID)
+	require.NotNil(t, filter.APIKeyID)
+	require.EqualValues(t, 17148, *filter.APIKeyID)
+	require.Equal(t, "claude-opus-5-5", filter.Model)
+	require.Equal(t, "Nora1018", filter.UserQuery)
+
+	for _, badParam := range []string{"group_id=0", "provider_id=-2", "user_id=abc", "api_key_id=0"} {
+		wBad := httptest.NewRecorder()
+		cBad, _ := gin.CreateTestContext(wBad)
+		cBad.Request = httptest.NewRequest(http.MethodGet, "/?"+badParam, nil)
+		require.False(t, applyOpsErrorEntityParams(cBad, &ops.OpsErrorLogFilter{}), badParam)
+		require.Equal(t, http.StatusBadRequest, wBad.Code, badParam)
+	}
+}

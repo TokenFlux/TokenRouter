@@ -234,3 +234,69 @@ func TestBuildDynamicToolMap_FakeNameShape(t *testing.T) {
 		require.True(t, strings.Contains(fake, head), "fake %q should contain head3 %q of %q", fake, head, name)
 	}
 }
+
+// TestRestoreToolNamesInMessagesPayload_PreservesThinkingAndSignatures supplies
+// Messages SSE frames and buffered JSON responses containing obfuscated tool
+// aliases inside both thinking and tool_use blocks. Restoration must update
+// only tool_use.name fields while leaving thinking text, signatures, and
+// nil-mapping static tokens untouched.
+func TestRestoreToolNamesInMessagesPayload_PreservesThinkingAndSignatures(t *testing.T) {
+	reqBody := []byte(`{"tools":[` +
+		`{"name":"Bash","input_schema":{}},` +
+		`{"name":"Read","input_schema":{}},` +
+		`{"name":"Edit","input_schema":{}},` +
+		`{"name":"Write","input_schema":{}},` +
+		`{"name":"Grep","input_schema":{}},` +
+		`{"name":"session_exec","input_schema":{}}` +
+		`]}`)
+	rw := BuildToolNameRewriteFromBody(reqBody)
+	require.NotNil(t, rw)
+	bashFake := rw.Forward["Bash"]
+	sessFake := rw.Forward["session_exec"]
+
+	// Nil mapping leaves static prefix substrings inside thinking_delta untouched.
+	nilMapSSE := []byte(`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"inspecting cc_ses_exec tool_use plan"}}` + "\n")
+	require.Equal(t, string(nilMapSSE), string(RestoreToolNamesInMessagesPayload(nilMapSSE, nil)))
+
+	// Active mapping leaves thinking_delta untouched even when mentioning obfuscated names and "tool_use".
+	thinkingFrame := []byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"calling " + bashFake + " via tool_use next\"}}\n\n")
+	require.Equal(t, string(thinkingFrame), string(RestoreToolNamesInMessagesPayload(thinkingFrame, rw)))
+
+	// Active mapping restores content_block_start tool_use.name in SSE frames.
+	toolStartFrame := []byte("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"" + bashFake + "\",\"input\":{}}}\n\n")
+	restoredFrame := RestoreToolNamesInMessagesPayload(toolStartFrame, rw)
+	require.Contains(t, string(restoredFrame), `"name":"Bash"`)
+
+	// Buffered Messages response restores tool_use.name and tool_reference.tool_name while keeping thinking text intact.
+	bufferedResp := []byte(`{"id":"msg_1","type":"message","content":[` +
+		`{"type":"thinking","thinking":"chose ` + sessFake + ` and ` + bashFake + `","signature":"sig_` + bashFake + `"},` +
+		`{"type":"tool_search_tool_result","tool_use_id":"srvtoolu_1","content":{"type":"tool_search_tool_search_result","tool_references":[{"type":"tool_reference","tool_name":"` + sessFake + `"}]}},` +
+		`{"type":"tool_use","id":"toolu_2","name":"` + sessFake + `","input":{}}` +
+		`]}`)
+	restoredResp := RestoreToolNamesInMessagesPayload(bufferedResp, rw)
+	require.Equal(t, "chose "+sessFake+" and "+bashFake, gjson.GetBytes(restoredResp, "content.0.thinking").String())
+	require.Equal(t, "sig_"+bashFake, gjson.GetBytes(restoredResp, "content.0.signature").String())
+	require.Equal(t, "session_exec", gjson.GetBytes(restoredResp, "content.1.content.tool_references.0.tool_name").String())
+	require.Equal(t, "session_exec", gjson.GetBytes(restoredResp, "content.2.name").String())
+
+	// SSE content_block_start for tool_search_tool_result restores tool_reference.tool_name,
+	// and outbound ApplyToolNameRewriteToBody aliases historical tool_reference.tool_name.
+	searchSSE := []byte("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"" + bashFake + "\"}]}}}\n\n")
+	restoredSearchSSE := RestoreToolNamesInMessagesPayload(searchSSE, rw)
+	require.Contains(t, string(restoredSearchSSE), `"tool_name":"Bash"`)
+
+	reqWithRefs := []byte(`{"tools":[` +
+		`{"name":"Bash","defer_loading":true,"input_schema":{}},` +
+		`{"name":"Read","input_schema":{}},` +
+		`{"name":"Edit","input_schema":{}},` +
+		`{"name":"Write","input_schema":{}},` +
+		`{"name":"Grep","input_schema":{}},` +
+		`{"name":"session_exec","defer_loading":true,"input_schema":{}}` +
+		`],"messages":[` +
+		`{"role":"assistant","content":[{"type":"tool_search_tool_result","tool_use_id":"srvtoolu_1","content":{"tool_references":[{"type":"tool_reference","tool_name":"Bash"}]}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_search","content":[{"type":"tool_reference","tool_name":"session_exec"}]}]}` +
+		`]}`)
+	rewrittenReq := ApplyToolNameRewriteToBody(reqWithRefs, rw)
+	require.Equal(t, bashFake, gjson.GetBytes(rewrittenReq, "messages.0.content.0.content.tool_references.0.tool_name").String())
+	require.Equal(t, sessFake, gjson.GetBytes(rewrittenReq, "messages.1.content.0.content.0.tool_name").String())
+}
