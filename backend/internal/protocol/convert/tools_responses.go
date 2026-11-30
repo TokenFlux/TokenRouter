@@ -835,189 +835,622 @@ func NeedsResponsesToolAdaptation(dialect Dialect, clientBody []byte, inherited 
 		return false
 	}
 
-	root, err := parseOrderedObject(clientBody)
+	dec := newZeroCopyDecoder(clientBody)
+	needs, err := scanResponsesRootAdaptation(dec, clientBody, needCustom, needNamespace, needSearch, !inherited.IsEmpty())
 	if err != nil {
 		return false
 	}
-	scope, _, skip, err := selectResponsesAdaptationScope(root)
-	if err != nil || skip {
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
 		return false
 	}
-
-	if !inherited.IsEmpty() {
-		return true
-	}
-
-	if rawTools, ok := findRawMember(scope, "tools"); ok && rawTools.Kind() == '[' {
-		if elems, err := parseRawArray(rawTools); err == nil {
-			for _, el := range elems {
-				if rawToolDeclNeedsAdaptation(el, needCustom, needNamespace, needSearch) {
-					return true
-				}
-			}
-		}
-	}
-
-	if rawInput, ok := findRawMember(scope, "input"); ok {
-		switch rawInput.Kind() {
-		case '[':
-			if items, err := parseRawArray(rawInput); err == nil {
-				for _, item := range items {
-					if rawInputItemNeedsAdaptation(item, needCustom, needNamespace, needSearch) {
-						return true
-					}
-				}
-			}
-		case '{':
-			if rawInputItemNeedsAdaptation(rawInput, needCustom, needNamespace, needSearch) {
-				return true
-			}
-		}
-	}
-
-	if rawTC, ok := findRawMember(scope, "tool_choice"); ok && rawTC.Kind() == '{' {
-		if rawToolChoiceNeedsAdaptation(rawTC, needCustom, needNamespace, needSearch) {
-			return true
-		}
-	}
-	return false
+	return needs
 }
 
-// rawToolDeclNeedsAdaptation reports whether one tools[] JSON element or any
-// child inside a namespace container requires lowering under needCustom,
-// needNamespace, or needSearch. Non-object or malformed JSON elements return false.
-func rawToolDeclNeedsAdaptation(el jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
-	if el.Kind() != '{' {
-		return false
-	}
-	m, err := parseOrderedObject(el)
+// readBorrowedDecoderValue reads the next JSON value from dec and immediately
+// resolves its byte span against raw via dec.InputOffset(). Slicing the caller's
+// immutable raw buffer preserves zero-copy reads without retaining dec's
+// scratch slice across subsequent Peek, Read, or Skip calls.
+func readBorrowedDecoderValue(dec *jsontext.Decoder, raw []byte) (jsontext.Value, error) {
+	val, err := dec.ReadValue()
 	if err != nil {
-		return false
+		return nil, err
 	}
-	typ, _ := readMemberString(m, "type")
-	typ = strings.TrimSpace(typ)
+	end := dec.InputOffset()
+	start := end - int64(len(val))
+	if start < 0 || end > int64(len(raw)) || start > end {
+		return jsontext.Value(bytes.Clone(val)), nil
+	}
+	return jsontext.Value(raw[start:end:end]), nil
+}
+
+// scanResponsesRootAdaptation streams one top-level Responses JSON object on dec
+// backed by raw without cloning untouched fields, reporting whether client-tool
+// lowering is required after validating root syntax, duplicate keys, and frame
+// eligibility. Non-create WebSocket frames return false, while nested
+// response.create envelopes inspect their inner response subslice of raw when
+// top-level tool and input fields are absent.
+func scanResponsesRootAdaptation(
+	dec *jsontext.Decoder,
+	raw []byte,
+	needCustom, needNamespace, needSearch, hasInherited bool,
+) (bool, error) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return false, err
+	}
+	if tok.Kind() != '{' {
+		return false, errors.New("expected JSON object")
+	}
+
+	skipFrame := false
+	hasTools, hasInput, hasToolChoice := false, false, false
+	var rawResp jsontext.Value
+	scopeNeeds := hasInherited
+
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		switch kTok.String() {
+		case "type":
+			if dec.PeekKind() == '"' {
+				vTok, err := dec.ReadToken()
+				if err != nil {
+					return false, err
+				}
+				trimmed := strings.TrimSpace(vTok.String())
+				if trimmed != "" && trimmed != "response.create" {
+					skipFrame = true
+				}
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "tools":
+			hasTools = true
+			if scopeNeeds || skipFrame || dec.PeekKind() != '[' {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			matched, err := scanToolsArrayAdaptation(dec, raw, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				scopeNeeds = true
+			}
+		case "input":
+			hasInput = true
+			if scopeNeeds || skipFrame {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			matched, err := scanInputMemberAdaptation(dec, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				scopeNeeds = true
+			}
+		case "tool_choice":
+			hasToolChoice = true
+			if scopeNeeds || skipFrame || dec.PeekKind() != '{' {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			matched, err := scanToolChoiceObjectAdaptation(dec, raw, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				scopeNeeds = true
+			}
+		case "response":
+			if !skipFrame && !hasTools && !hasInput && !hasToolChoice && dec.PeekKind() == '{' {
+				// Slice the nested response object directly out of raw via
+				// dec.InputOffset() while validating nested syntax and duplicate keys.
+				val, err := readBorrowedDecoderValue(dec, raw)
+				if err != nil {
+					return false, err
+				}
+				rawResp = val
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		default:
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	if skipFrame {
+		return false, nil
+	}
+	if !hasTools && !hasInput && !hasToolChoice && len(rawResp) > 0 {
+		if hasInherited {
+			return true, nil
+		}
+		return scanNestedResponseScopeAdaptation(rawResp, needCustom, needNamespace, needSearch)
+	}
+	return scopeNeeds, nil
+}
+
+// scanNestedResponseScopeAdaptation inspects a borrowed nested WebSocket
+// response.create object for tools, input, or tool_choice entries requiring
+// client-tool lowering.
+func scanNestedResponseScopeAdaptation(
+	rawResp jsontext.Value,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	dec := newZeroCopyDecoder(rawResp)
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return false, err
+	}
+	if tok.Kind() != '{' {
+		return false, errors.New("expected JSON object")
+	}
+	matched := false
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		switch kTok.String() {
+		case "tools":
+			if matched || dec.PeekKind() != '[' {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			hit, err := scanToolsArrayAdaptation(dec, rawResp, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			matched = matched || hit
+		case "input":
+			if matched {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			hit, err := scanInputMemberAdaptation(dec, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			matched = matched || hit
+		case "tool_choice":
+			if matched || dec.PeekKind() != '{' {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+				continue
+			}
+			hit, err := scanToolChoiceObjectAdaptation(dec, rawResp, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			matched = matched || hit
+		default:
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	return matched, nil
+}
+
+// scanToolsArrayAdaptation streams a tools[] or namespace children[] JSON array
+// on dec backed by raw and reports whether any tool declaration requires
+// lowering. Remaining array elements are skipped after a match so full JSON
+// validation still runs.
+func scanToolsArrayAdaptation(
+	dec *jsontext.Decoder,
+	raw []byte,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return false, err
+	}
+	if tok.Kind() != '[' {
+		return false, errors.New("expected JSON array")
+	}
+	matched := false
+	for dec.PeekKind() != ']' {
+		if matched || dec.PeekKind() != '{' {
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+			continue
+		}
+		hit, err := scanToolDeclObjectAdaptation(dec, raw, needCustom, needNamespace, needSearch)
+		if err != nil {
+			return false, err
+		}
+		if hit {
+			matched = true
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	return matched, nil
+}
+
+// scanToolDeclObjectAdaptation inspects one tool declaration JSON object on dec
+// backed by raw without cloning parameter schemas. When custom or client_search
+// lowering is active, it recurses into borrowed namespace child subslices of raw.
+func scanToolDeclObjectAdaptation(
+	dec *jsontext.Decoder,
+	raw []byte,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	var typ string
+	hasBoolDeferLoading := false
+	var rawToolsField, rawChildrenField jsontext.Value
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		switch kTok.String() {
+		case "type":
+			if dec.PeekKind() == '"' {
+				vTok, err := dec.ReadToken()
+				if err != nil {
+					return false, err
+				}
+				typ = strings.TrimSpace(vTok.String())
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "defer_loading":
+			if kind := dec.PeekKind(); kind == 't' || kind == 'f' {
+				hasBoolDeferLoading = true
+			}
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "tools":
+			if (needCustom || needSearch) && dec.PeekKind() == '[' {
+				val, err := readBorrowedDecoderValue(dec, raw)
+				if err != nil {
+					return false, err
+				}
+				rawToolsField = val
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "children":
+			if (needCustom || needSearch) && dec.PeekKind() == '[' {
+				val, err := readBorrowedDecoderValue(dec, raw)
+				if err != nil {
+					return false, err
+				}
+				rawChildrenField = val
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		default:
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
 	if (needCustom && typ == "custom") ||
-		(needSearch && (typ == "tool_search" || readMemberBoolPtr(m, "defer_loading") != nil)) ||
+		(needSearch && (typ == "tool_search" || hasBoolDeferLoading)) ||
 		(needNamespace && typ == "namespace") {
-		return true
+		return true, nil
 	}
 	if typ == "namespace" && (needCustom || needSearch) {
-		childrenRaw, hasTools := findRawMember(m, "tools")
-		if !hasTools || childrenRaw.Kind() != '[' {
-			childrenRaw, _ = findRawMember(m, "children")
+		childrenRaw := rawToolsField
+		if len(childrenRaw) == 0 {
+			childrenRaw = rawChildrenField
 		}
-		if len(childrenRaw) > 0 && childrenRaw.Kind() == '[' {
-			if chElems, err := parseRawArray(childrenRaw); err == nil {
-				for _, ch := range chElems {
-					if rawToolDeclNeedsAdaptation(ch, needCustom, false, needSearch) {
-						return true
-					}
+		if len(childrenRaw) > 0 {
+			return scanToolsArrayAdaptation(newZeroCopyDecoder(childrenRaw), childrenRaw, needCustom, false, needSearch)
+		}
+	}
+	return false, nil
+}
+
+// scanInputMemberAdaptation streams a top-level or nested input value on dec,
+// inspecting array elements or a single input item object while skipping scalar
+// message bodies and nested content payloads in place.
+func scanInputMemberAdaptation(
+	dec *jsontext.Decoder,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	switch dec.PeekKind() {
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		matched := false
+		for dec.PeekKind() != ']' {
+			if matched || dec.PeekKind() != '{' {
+				if err := dec.SkipValue(); err != nil {
+					return false, err
 				}
+				continue
+			}
+			hit, err := scanInputItemObjectAdaptation(dec, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			if hit {
+				matched = true
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		return matched, nil
+	case '{':
+		return scanInputItemObjectAdaptation(dec, needCustom, needNamespace, needSearch)
+	default:
+		return false, dec.SkipValue()
+	}
+}
+
+// scanInputItemObjectAdaptation inspects only type and namespace presence on one
+// input item object while skipping content, arguments, outputs, and reasoning
+// payloads in place without allocating per-item slices or maps.
+func scanInputItemObjectAdaptation(
+	dec *jsontext.Decoder,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	var typ string
+	hasNS := false
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		switch kTok.String() {
+		case "type":
+			if dec.PeekKind() == '"' {
+				vTok, err := dec.ReadToken()
+				if err != nil {
+					return false, err
+				}
+				typ = vTok.String()
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "namespace":
+			hasNS = true
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		default:
+			if err := dec.SkipValue(); err != nil {
+				return false, err
 			}
 		}
 	}
-	return false
-}
-
-// rawInputItemNeedsAdaptation reports whether one input item object requires
-// lowering under needCustom, needNamespace, or needSearch. Non-object items,
-// malformed JSON, and ordinary messages or bare function calls return false.
-func rawInputItemNeedsAdaptation(item jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
-	if item.Kind() != '{' {
-		return false
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
 	}
-	m, err := parseOrderedObject(item)
-	if err != nil {
-		return false
-	}
-	typ, _ := readMemberString(m, "type")
 	switch strings.TrimSpace(typ) {
 	case "custom_tool_call":
-		if needCustom {
-			return true
-		}
-		if needNamespace {
-			if _, hasNS := findRawMember(m, "namespace"); hasNS {
-				return true
-			}
-		}
+		return needCustom || (needNamespace && hasNS), nil
 	case "custom_tool_call_output":
-		return needCustom
+		return needCustom, nil
 	case "tool_search_call", "tool_search_output":
-		return needSearch
+		return needSearch, nil
 	case "additional_tools":
-		return needNamespace || needCustom || needSearch
+		return needNamespace || needCustom || needSearch, nil
 	case "function_call":
-		if needNamespace {
-			if _, hasNS := findRawMember(m, "namespace"); hasNS {
-				return true
-			}
-		}
+		return needNamespace && hasNS, nil
+	default:
+		return false, nil
 	}
-	return false
 }
 
-// rawToolChoiceNeedsAdaptation reports whether an object-shaped tool_choice
-// value or any entry inside its flat or nested allowed_tools list requires
-// lowering. Malformed JSON or unmapped function selectors return false.
-func rawToolChoiceNeedsAdaptation(rawTC jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
-	m, err := parseOrderedObject(rawTC)
-	if err != nil {
-		return false
+// scanToolChoiceObjectAdaptation inspects an object-shaped tool_choice value on
+// dec backed by raw for custom, tool_search, or namespaced selectors requiring
+// lowering. Flat and nested allowed_tools subslices of raw are checked after the
+// outer object finishes decoding.
+func scanToolChoiceObjectAdaptation(
+	dec *jsontext.Decoder,
+	raw []byte,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
 	}
-	typ, _ := readMemberString(m, "type")
-	typ = strings.TrimSpace(typ)
-	_, hasNS := findRawMember(m, "namespace")
+	var typ string
+	hasNS := false
+	var rawToolsList, rawAllowedWrap jsontext.Value
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		switch kTok.String() {
+		case "type":
+			if dec.PeekKind() == '"' {
+				vTok, err := dec.ReadToken()
+				if err != nil {
+					return false, err
+				}
+				typ = strings.TrimSpace(vTok.String())
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "namespace":
+			hasNS = true
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "tools":
+			if dec.PeekKind() == '[' {
+				val, err := readBorrowedDecoderValue(dec, raw)
+				if err != nil {
+					return false, err
+				}
+				rawToolsList = val
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		case "allowed_tools":
+			if dec.PeekKind() == '{' {
+				val, err := readBorrowedDecoderValue(dec, raw)
+				if err != nil {
+					return false, err
+				}
+				rawAllowedWrap = val
+			} else if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		default:
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
 	if (needCustom && typ == "custom") ||
 		(needSearch && typ == "tool_search") ||
 		(needNamespace && (typ == "namespace" || hasNS)) {
-		return true
+		return true, nil
 	}
 	if typ == "allowed_tools" {
-		if rawList, ok := findRawMember(m, "tools"); ok && rawList.Kind() == '[' {
-			if allowedListNeedsAdaptation(rawList, needCustom, needNamespace, needSearch) {
-				return true
+		if len(rawToolsList) > 0 {
+			matched, err := scanAllowedToolsArrayAdaptation(newZeroCopyDecoder(rawToolsList), needCustom, needNamespace, needSearch)
+			if err != nil || matched {
+				return matched, err
 			}
 		}
-		if rawWrap, ok := findRawMember(m, "allowed_tools"); ok && rawWrap.Kind() == '{' {
-			if wm, err := parseOrderedObject(rawWrap); err == nil {
-				if rawList, ok := findRawMember(wm, "tools"); ok && rawList.Kind() == '[' {
-					if allowedListNeedsAdaptation(rawList, needCustom, needNamespace, needSearch) {
-						return true
+		if len(rawAllowedWrap) > 0 {
+			return scanAllowedToolsWrapperAdaptation(newZeroCopyDecoder(rawAllowedWrap), needCustom, needNamespace, needSearch)
+		}
+	}
+	return false, nil
+}
+
+// scanAllowedToolsWrapperAdaptation inspects a nested allowed_tools wrapper
+// object for a tools[] selector array requiring lowering.
+func scanAllowedToolsWrapperAdaptation(
+	dec *jsontext.Decoder,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	matched := false
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		if kTok.String() == "tools" && !matched && dec.PeekKind() == '[' {
+			hit, err := scanAllowedToolsArrayAdaptation(dec, needCustom, needNamespace, needSearch)
+			if err != nil {
+				return false, err
+			}
+			matched = matched || hit
+			continue
+		}
+		if err := dec.SkipValue(); err != nil {
+			return false, err
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	return matched, nil
+}
+
+// scanAllowedToolsArrayAdaptation streams an allowed_tools JSON array on dec and
+// reports whether any entry targets a custom, tool_search, or namespaced tool.
+func scanAllowedToolsArrayAdaptation(
+	dec *jsontext.Decoder,
+	needCustom, needNamespace, needSearch bool,
+) (bool, error) {
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	matched := false
+	for dec.PeekKind() != ']' {
+		if matched || dec.PeekKind() != '{' {
+			if err := dec.SkipValue(); err != nil {
+				return false, err
+			}
+			continue
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
+		}
+		var eType string
+		hasNS := false
+		for dec.PeekKind() != '}' {
+			kTok, err := dec.ReadToken()
+			if err != nil {
+				return false, err
+			}
+			switch kTok.String() {
+			case "type":
+				if dec.PeekKind() == '"' {
+					vTok, err := dec.ReadToken()
+					if err != nil {
+						return false, err
 					}
+					eType = strings.TrimSpace(vTok.String())
+				} else if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+			case "namespace":
+				hasNS = true
+				if err := dec.SkipValue(); err != nil {
+					return false, err
+				}
+			default:
+				if err := dec.SkipValue(); err != nil {
+					return false, err
 				}
 			}
 		}
-	}
-	return false
-}
-
-// allowedListNeedsAdaptation reports whether any entry inside a raw
-// allowed_tools JSON array references a custom, search, or namespaced tool
-// requiring lowering. Malformed arrays or non-object entries return false.
-func allowedListNeedsAdaptation(rawList jsontext.Value, needCustom, needNamespace, needSearch bool) bool {
-	elems, err := parseRawArray(rawList)
-	if err != nil {
-		return false
-	}
-	for _, el := range elems {
-		if el.Kind() != '{' {
-			continue
+		if _, err := dec.ReadToken(); err != nil {
+			return false, err
 		}
-		em, err := parseOrderedObject(el)
-		if err != nil {
-			continue
-		}
-		eType, _ := readMemberString(em, "type")
-		eType = strings.TrimSpace(eType)
-		_, hasNS := findRawMember(em, "namespace")
 		if (needCustom && eType == "custom") ||
 			(needSearch && eType == "tool_search") ||
 			(needNamespace && (eType == "namespace" || hasNS)) {
-			return true
+			matched = true
 		}
 	}
-	return false
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	return matched, nil
 }
 
 // AdaptResponsesTools lowers unsupported custom, namespace, and tool_search

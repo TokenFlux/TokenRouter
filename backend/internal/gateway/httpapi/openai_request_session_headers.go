@@ -1,12 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"strings"
+	"unsafe"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 	"golang.org/x/net/http/httpguts"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -34,6 +36,19 @@ import (
 // OpenAICodexRoutingHintHeader names the final OAuth model/tier hint inspected
 // by request construction and routing diagnostics.
 const OpenAICodexRoutingHintHeader = "x-codex-routing-hint"
+
+// openAIHTTPRoutingMemo caches one final-body model and service_tier extraction
+// across the paired RoutingHint and Diagnostics callbacks of a single HTTP build.
+type openAIHTTPRoutingMemo struct {
+	ctx        context.Context                    // request logging context for routing diagnostics
+	provider   *gatewayprovider.ExecutionProvider // selected execution provider for this attempt
+	transport  string                             // diagnostic transport label ("http" or "http_passthrough")
+	hasCached  bool                               // whether cachedData and cachedLen hold a valid scan
+	cachedData *byte                              // backing slice pointer of the last scanned body
+	cachedLen  int                                // byte length of the last scanned body
+	model      string                             // cloned top-level model string from the cached body
+	tier       string                             // cloned top-level service_tier string from the cached body
+}
 
 // clientHeaderReader returns the inbound header reader used to finalize
 // provider identity, or nil when the context carries no HTTP request.
@@ -134,14 +149,99 @@ func DeleteOpenAIHeaderEqualFold(headers http.Header, name string) {
 	}
 }
 
-// SetOpenAICodexRoutingHintFromBody extracts final model and tier values for
-// hint construction. It passes gjson's string rendering of model and
-// service_tier, with missing or null fields rendered empty.
-// SetOpenAICodexRoutingHint applies provider eligibility, normalization, and
-// header validation to those values.
+// SetOpenAICodexRoutingHintFromBody clears stale routing hints and, for OAuth-like
+// providers, extracts final model and service_tier values from body without
+// unescaping unrelated payload fields. Non-OAuth providers delete inherited hints
+// without scanning body, while missing or null fields render empty before
+// SetOpenAICodexRoutingHint validates them.
 func SetOpenAICodexRoutingHintFromBody(headers http.Header, provider *gatewayprovider.ExecutionProvider, body []byte) {
-	fields := gjson.GetManyBytes(body, "model", "service_tier")
-	SetOpenAICodexRoutingHint(headers, provider, fields[0].String(), fields[1].String())
+	if headers == nil {
+		return
+	}
+	DeleteOpenAIHeaderEqualFold(headers, OpenAICodexRoutingHintHeader)
+	if provider == nil || !provider.View().IsOpenAIOAuthLike() {
+		return
+	}
+	model, serviceTier := readOpenAIRoutingBodyFields(body)
+	SetOpenAICodexRoutingHint(headers, provider, model, serviceTier)
+}
+
+// BindOpenAIHTTPRoutingCallbacks returns paired RoutingHint and Diagnostics
+// callbacks for one HTTP request build. Callers must keep each body slice
+// immutable across the paired invocations and pass a distinct slice when rewriting
+// payload bytes; model and service_tier are extracted at most once per slice while
+// non-OAuth providers still clear stale routing hints before skipping hint encoding.
+func BindOpenAIHTTPRoutingCallbacks(
+	ctx context.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	transport string,
+) (func(http.Header, []byte), func(http.Header, []byte)) {
+	memo := &openAIHTTPRoutingMemo{
+		ctx:       ctx,
+		provider:  provider,
+		transport: transport,
+	}
+	return memo.routingHint, memo.diagnostics
+}
+
+// fields returns the cached (model, service_tier) pair when body points to the
+// same immutable backing slice and length, or extracts and caches a fresh pair
+// when a distinct slice is supplied. Callers must not mutate a previously passed
+// body slice in place between paired RoutingHint and Diagnostics calls.
+func (m *openAIHTTPRoutingMemo) fields(body []byte) (string, string) {
+	if m.hasCached && m.cachedLen == len(body) && (len(body) == 0 || unsafe.SliceData(body) == m.cachedData) {
+		return m.model, m.tier
+	}
+	m.model, m.tier = readOpenAIRoutingBodyFields(body)
+	m.cachedLen = len(body)
+	if len(body) > 0 {
+		m.cachedData = unsafe.SliceData(body)
+	} else {
+		m.cachedData = nil
+	}
+	m.hasCached = true
+	return m.model, m.tier
+}
+
+// routingHint deletes inherited routing hint headers and encodes a fresh hint
+// only when m.provider uses OpenAI OAuth-like routing.
+func (m *openAIHTTPRoutingMemo) routingHint(headers http.Header, body []byte) {
+	if headers == nil {
+		return
+	}
+	DeleteOpenAIHeaderEqualFold(headers, OpenAICodexRoutingHintHeader)
+	if m.provider == nil || !m.provider.View().IsOpenAIOAuthLike() {
+		return
+	}
+	model, serviceTier := m.fields(body)
+	SetOpenAICodexRoutingHint(headers, m.provider, model, serviceTier)
+}
+
+// diagnostics emits the final routing decision log using cached or freshly
+// extracted body fields alongside the current outgoing routing hint state.
+func (m *openAIHTTPRoutingMemo) diagnostics(headers http.Header, body []byte) {
+	model, serviceTier := m.fields(body)
+	LogOpenAIRoutingDiagnostics(
+		m.ctx,
+		m.provider,
+		m.transport,
+		model,
+		serviceTier,
+		strings.TrimSpace(headers.Get(OpenAICodexRoutingHintHeader)) != "",
+		"not_applicable",
+	)
+}
+
+// readOpenAIRoutingBodyFields extracts top-level model and service_tier string
+// renderings from a borrowed ParseView of body. Direct path lookups skip
+// non-matching root fields by raw bytes without unescaping large escaped scalar
+// strings, and matched values are cloned so neither headers nor logs retain body.
+func readOpenAIRoutingBodyFields(body []byte) (string, string) {
+	root := wirejson.ParseView(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
+	if !root.IsObject() {
+		return "", ""
+	}
+	return strings.Clone(root.Get("model").String()), strings.Clone(root.Get("service_tier").String())
 }
 
 // LogOpenAIRoutingDiagnostics logs final routing metadata for one transport
@@ -187,13 +287,13 @@ func LogOpenAIRoutingDiagnosticsFromBody(
 	body []byte,
 	wsAffinityDecision string,
 ) {
-	fields := gjson.GetManyBytes(body, "model", "service_tier")
+	model, serviceTier := readOpenAIRoutingBodyFields(body)
 	LogOpenAIRoutingDiagnostics(
 		ctx,
 		provider,
 		transport,
-		fields[0].String(),
-		fields[1].String(),
+		model,
+		serviceTier,
 		strings.TrimSpace(headers.Get(OpenAICodexRoutingHintHeader)) != "",
 		wsAffinityDecision,
 	)

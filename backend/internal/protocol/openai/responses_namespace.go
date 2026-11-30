@@ -11,6 +11,8 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // responses_namespace.go flattens namespaced Responses tool declarations,
@@ -249,7 +251,10 @@ func RestoreResponsesNamespaceCalls(payload []byte, names map[string]ResponsesNa
 // their exact numeric precision and key spelling. Unchanged bodies and patch
 // failures return body, with patch failures also returning a descriptive error.
 func StripOpenAIResponsesInputNamespaces(body []byte, keepToolCallNamespaces bool) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
+	// Inspect top-level input through a borrowed ParseView slice so untouched
+	// multi-megabyte conversation histories return body without allocating a
+	// whole-array string copy.
+	input := wirejson.ParseView(body).Get("input")
 	if !input.IsArray() {
 		return body, nil
 	}
@@ -276,18 +281,20 @@ func StripOpenAIResponsesInputNamespaces(body []byte, keepToolCallNamespaces boo
 			_ = rebuilt.WriteByte(',')
 		}
 		first = false
-		itemBody := []byte(item.Raw)
 		if item.IsObject() && item.Get("namespace").Exists() &&
 			(!keepToolCallNamespaces || !IsOpenAIResponsesToolCallItemType(item.Get("type").String())) {
-			// Delete only the item's direct namespace member so nested content or
-			// retained tool-call namespaces remain intact.
-			itemBody, stripErr = sjson.DeleteBytes(itemBody, "namespace")
+			// Delete only the item's direct namespace member on a fresh byte copy so
+			// body remains immutable while nested content namespaces stay intact.
+			var itemBody []byte
+			itemBody, stripErr = sjson.DeleteBytes([]byte(item.Raw), "namespace")
 			if stripErr != nil {
 				return false
 			}
 			changed = true
+			_, _ = rebuilt.Write(itemBody)
+			return true
 		}
-		_, _ = rebuilt.Write(itemBody)
+		_, _ = rebuilt.WriteString(item.Raw)
 		return true
 	})
 	_ = rebuilt.WriteByte(']')

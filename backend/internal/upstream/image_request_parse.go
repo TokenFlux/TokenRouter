@@ -46,6 +46,24 @@ const (
 	OpenAIImageMaxUploadPartSize    = 20 << 20                 // 20 MiB per named multipart part
 )
 
+// gifControlNames lists the JSON member names whose duplication can alter
+// animated GIF eligibility or hosted image tool parsing.
+var gifControlNames = [...]string{
+	"output_format",
+	"frame_count",
+	"frame_duration_ms",
+	"stream",
+	"partial_images",
+	"output_compression",
+	"mask",
+	"input_image_mask",
+	"tools",
+	"type",
+	"model",
+	"action",
+	"n",
+}
+
 // ImageRequest retains parsed image options and shared input storage for
 // gateway consumers.
 type ImageRequest struct {
@@ -732,11 +750,12 @@ func (r *ImageRequest) NormalizeGIF() error {
 }
 
 // ValidateGIFJSONControls rejects duplicate controls on animated image requests.
-// Native image fields and each Responses image tool are examined independently.
+// Native image fields and each Responses image tool are examined independently
+// over a borrowed ParseView of body without copying the full request payload.
 // A duplicated tools list is rejected when any occurrence requests GIF output,
 // preventing provider eligibility and upstream parsing from choosing different values.
 func ValidateGIFJSONControls(body []byte) error {
-	_, err := validateGIFJSONObject(gjson.ParseBytes(body))
+	_, err := validateGIFJSONObject(wirejson.ParseView(body))
 	return err
 }
 
@@ -746,16 +765,19 @@ func ValidateGIFJSONControls(body []byte) error {
 // rejection to whole-object validation.
 func validateGIFJSONObject(value gjson.Result) (bool, error) {
 	animated := false
-	counts := map[string]int{}
+	var counts [len(gifControlNames)]int
 	var failure error
 	value.ForEach(func(key, field gjson.Result) bool {
-		if imageGIFControl(key.String()) {
-			counts[key.String()]++
+		keyName := key.String()
+		if idx := imageGIFControlIndex(keyName); idx >= 0 {
+			counts[idx]++
 		}
-		if key.String() == "output_format" && strings.EqualFold(field.String(), "gif") || key.String() == "frame_count" || key.String() == "frame_duration_ms" {
+		if keyName == "output_format" && strings.EqualFold(field.String(), "gif") ||
+			keyName == "frame_count" ||
+			keyName == "frame_duration_ms" {
 			animated = true
 		}
-		if key.String() == "tools" {
+		if keyName == "tools" {
 			for _, tool := range field.Array() {
 				child, err := validateGIFJSONObject(tool)
 				animated = animated || child
@@ -771,21 +793,51 @@ func validateGIFJSONObject(value gjson.Result) (bool, error) {
 		return animated, failure
 	}
 	if animated {
-		for field, count := range counts {
+		for idx, count := range counts {
 			if count > 1 {
-				return true, fmt.Errorf("duplicate GIF control: %s", field)
+				return true, fmt.Errorf("duplicate GIF control: %s", gifControlNames[idx])
 			}
 		}
 	}
 	return animated, nil
 }
 
-// imageGIFControl identifies fields whose ambiguity can alter animation eligibility.
+// imageGIFControl reports whether name is a field whose ambiguity can alter animation eligibility.
 func imageGIFControl(name string) bool {
+	return imageGIFControlIndex(name) >= 0
+}
+
+// imageGIFControlIndex returns the gifControlNames slot for name, or -1 when
+// name cannot affect animated GIF eligibility.
+func imageGIFControlIndex(name string) int {
 	switch name {
-	case "output_format", "frame_count", "frame_duration_ms", "stream", "partial_images", "output_compression", "mask", "input_image_mask", "tools", "type", "model", "action", "n":
-		return true
+	case "output_format":
+		return 0
+	case "frame_count":
+		return 1
+	case "frame_duration_ms":
+		return 2
+	case "stream":
+		return 3
+	case "partial_images":
+		return 4
+	case "output_compression":
+		return 5
+	case "mask":
+		return 6
+	case "input_image_mask":
+		return 7
+	case "tools":
+		return 8
+	case "type":
+		return 9
+	case "model":
+		return 10
+	case "action":
+		return 11
+	case "n":
+		return 12
 	default:
-		return false
+		return -1
 	}
 }

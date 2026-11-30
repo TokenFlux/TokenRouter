@@ -116,3 +116,107 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+// TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated exercises
+// escaped animation control keys, nested hosted image_generation tools in
+// array, object, and missing-comma array forms, and non-animated duplicate
+// fields. Large non-animated Responses payloads must keep body inspection
+// zero-copy over borrowed ParseView slices.
+func TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated(t *testing.T) {
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls([]byte(`{"output\u005fformat":"GIF","model":"gpt-image-2","model":"gpt-image-1"}`)),
+		"duplicate GIF control: model",
+	)
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","tools":[{"type":"image_generation","frame\u005fcount":4,"action":"generate","action":"edit"}]}`)),
+		"duplicate GIF control: action",
+	)
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","tools":{"type":"image_generation","output_format":"gif","n":1,"n":2}}`)),
+		"duplicate GIF control: n",
+	)
+	malformedTools := []byte(`{"tools":[{}{"output_format":"gif","n":1,"n":2}]}`)
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls(malformedTools),
+		"duplicate GIF control: n",
+	)
+	require.ErrorContains(
+		t,
+		ParseOpenAIImagesJSONRequest(malformedTools, &ImageRequest{}),
+		"duplicate GIF control: n",
+	)
+	require.NoError(
+		t,
+		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","model":"gpt-5","tools":[{"type":"image_generation","output_format":"png"}],"input":"static"}`)),
+	)
+
+	var noToolsBuf bytes.Buffer
+	_, _ = noToolsBuf.WriteString(`{"model":"gpt-5","input":[`)
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + string(bytes.Repeat([]byte("z"), 8192)) + `"}]}`
+	for i := range 256 {
+		if i > 0 {
+			_ = noToolsBuf.WriteByte(',')
+		}
+		_, _ = noToolsBuf.WriteString(msg)
+	}
+	_, _ = noToolsBuf.WriteString(`]}`)
+	noToolsBody := noToolsBuf.Bytes()
+	noToolsAllocs := testing.AllocsPerRun(10, func() {
+		if err := ValidateGIFJSONControls(noToolsBody); err != nil {
+			t.Fatal(err)
+		}
+	})
+	require.Equal(t, 0.0, noToolsAllocs)
+
+	var buf bytes.Buffer
+	_, _ = buf.WriteString(`{"model":"gpt-5","tools":[{"type":"function","name":"ping"}],"input":[`)
+	for i := range 256 {
+		if i > 0 {
+			_ = buf.WriteByte(',')
+		}
+		_, _ = buf.WriteString(msg)
+	}
+	_, _ = buf.WriteString(`]}`)
+	largeBody := buf.Bytes()
+	snapshot := bytes.Clone(largeBody)
+
+	res := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := ValidateGIFJSONControls(largeBody); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	require.LessOrEqual(t, res.AllocedBytesPerOp(), int64(256))
+	require.Equal(t, snapshot, largeBody)
+}
+
+// BenchmarkValidateGIFJSONControls8MB measures borrowed ParseView GIF control
+// validation on an 8 MiB, 1,024-message Responses payload carrying an ordinary
+// function tool. It reports throughput and heap allocations on non-animated bodies.
+func BenchmarkValidateGIFJSONControls8MB(b *testing.B) {
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + string(bytes.Repeat([]byte("a"), 8192)) + `"}]}`
+	var buf bytes.Buffer
+	_, _ = buf.WriteString(`{"model":"gpt-5","stream":false,"tools":[{"type":"function","name":"ping"}],"input":[`)
+	for i := range 1024 {
+		if i > 0 {
+			_ = buf.WriteByte(',')
+		}
+		_, _ = buf.WriteString(msg)
+	}
+	_, _ = buf.WriteString(`]}`)
+	body := buf.Bytes()
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := ValidateGIFJSONControls(body); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

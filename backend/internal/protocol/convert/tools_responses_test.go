@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -1568,4 +1569,251 @@ func TestHasResponsesToolAdaptation_ExcludesPlainFunctionWSInheritance(t *testin
 	_, tmNS, lossesNS, err := AdaptResponsesTools(withDefaultNS, fnOnlyDialect, nil)
 	require.NoError(t, err)
 	require.True(t, HasResponsesToolAdaptation(tmNS, lossesNS))
+}
+
+// TestNeedsResponsesToolAdaptation_StreamingEscapedNestedAndMalformedCases
+// exercises escaped JSON member names, reordered object fields, nested
+// response.create envelopes, additional_tools items, allowed_tools selectors,
+// inherited ToolMap state, and malformed or duplicate-key inputs. Valid
+// non-adapted payloads must remain byte-for-byte identical under
+// AdaptResponsesTools, while malformed inputs must return false.
+func TestNeedsResponsesToolAdaptation_StreamingEscapedNestedAndMalformedCases(t *testing.T) {
+	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	keepNS := Dialect{Tools: ToolSupportFunction | ToolSupportNamespace | ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepCustom := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportClientSearch, ToolNameMaxBytes: 64}
+	keepSearch := Dialect{Tools: ToolSupportFunction | ToolSupportCustom | ToolSupportNamespace, ToolNameMaxBytes: 64}
+	inheritedCustom := &ToolMap{CustomTools: map[string]bool{"exec": true}}
+
+	validCases := []struct {
+		name      string   // subtest scenario description
+		dialect   Dialect  // upstream Responses tool capability dialect
+		body      string   // raw client JSON payload
+		inh       *ToolMap // optional inherited session tool map
+		want      bool     // expected NeedsResponsesToolAdaptation result
+		skipAdapt bool     // skip AdaptResponsesTools byte-identity check when probe intentionally ignores null defer_loading
+	}{
+		{
+			name:    "escaped tools key and custom type value",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","\u0074ools":[{"\u0074ype":"cus\u0074om","name":"exec"}],"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:    "escaped input key and additional_tools item",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","\u0069nput":[{"type":"additional\u005ftools","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}]}]}`,
+			want:    true,
+		},
+		{
+			name:    "single-object input additional_tools item",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","input":{"type":"additional_tools","tools":[]}}`,
+			want:    true,
+		},
+		{
+			name:    "reordered namespace children before type under keepNS",
+			dialect: keepNS,
+			body:    `{"model":"gpt-5","tools":[{"name":"patch","children":[{"name":"apply","type":"custom"}],"tools":null,"type":"namespace"}],"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:    "reordered defer_loading boolean vs string under lacking search",
+			dialect: keepSearch,
+			body:    `{"model":"gpt-5","tools":[{"defer\u005floading":false,"parameters":{"type":"object"},"name":"ping","type":"function"}],"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:      "non-boolean defer_loading null ignored under lacking search",
+			dialect:   keepSearch,
+			body:      `{"model":"gpt-5","tools":[{"defer_loading":null,"parameters":{"type":"object"},"name":"ping","type":"function"}],"input":"hi"}`,
+			want:      false,
+			skipAdapt: true,
+		},
+		{
+			name:    "reordered input item namespace before function_call type",
+			dialect: fnOnly,
+			body:    `{"model":"gpt-5","input":[{"\u006eamespace":"functions","call_id":"c1","name":"ping","arguments":"{}","type":"function_call"}]}`,
+			want:    true,
+		},
+		{
+			name:    "reordered tool_choice allowed_tools wrapper before type",
+			dialect: keepCustom,
+			body:    `{"model":"gpt-5","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"\u0074ool_choice":{"allowed_tools":{"tools":[{"\u006eamespace":"functions","type":"function","name":"ping"}]},"type":"allowed\u005ftools"},"input":"hi"}`,
+			want:    true,
+		},
+		{
+			name:    "nested response.create with escaped response key and plain function returns false",
+			dialect: fnOnly,
+			body:    `{"\u0074ype":"response.create","\u0072esponse":{"model":"gpt-5","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"input":[{"type":"message","role":"user","content":"hi"}]}}`,
+			want:    false,
+		},
+		{
+			name:    "nested response.create with inherited ToolMap returns true",
+			dialect: fnOnly,
+			body:    `{"type":"response.create","response":{"model":"gpt-5","input":"continue"}}`,
+			inh:     inheritedCustom,
+			want:    true,
+		},
+		{
+			name:    "root response object before top-level input does not shadow top-level scope",
+			dialect: fnOnly,
+			body:    `{"response":{"tools":[{"type":"custom","name":"shadow"}]},"model":"gpt-5","input":"top-level-wins"}`,
+			want:    false,
+		},
+		{
+			name:    "session.update after custom tools still skipped",
+			dialect: fnOnly,
+			body:    `{"tools":[{"type":"custom","name":"exec"}],"type":"session.update"}`,
+			inh:     inheritedCustom,
+			want:    false,
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			require.Equal(t, tc.want, NeedsResponsesToolAdaptation(tc.dialect, raw, tc.inh))
+			if tc.skipAdapt {
+				return
+			}
+			adapted, _, _, err := AdaptResponsesTools(raw, tc.dialect, tc.inh)
+			require.NoError(t, err)
+			if !tc.want {
+				require.True(t, bytes.Equal(raw, adapted))
+			}
+		})
+	}
+
+	malformedBodies := map[string][]byte{
+		"empty":                          nil,
+		"whitespace":                     []byte("   \n\t "),
+		"array root":                     []byte(`[{"type":"custom","name":"exec"}]`),
+		"truncated root":                 []byte(`{"tools":[{"type":"custom","name":"exec"}`),
+		"trailing token":                 []byte(`{"tools":[{"type":"custom","name":"exec"}]} extra`),
+		"second object":                  []byte(`{"tools":[{"type":"custom","name":"exec"}]}{}`),
+		"duplicate root key":             []byte(`{"model":"a","model":"b","tools":[{"type":"custom","name":"exec"}]}`),
+		"escaped duplicate root key":     []byte(`{"\u006dodel":"a","model":"b","tools":[{"type":"custom","name":"exec"}]}`),
+		"duplicate key inside tools":     []byte(`{"tools":[{"type":"custom","name":"a","name":"b"}]}`),
+		"duplicate key in input posthit": []byte(`{"tools":[{"type":"custom","name":"exec"}],"input":[{"type":"message","role":"user","role":"assistant"}]}`),
+		"duplicate key in input only":    []byte(`{"input":[{"type":"custom_tool_call","id":"1","id":"2"}]}`),
+		"duplicate key in tool_choice":   []byte(`{"tool_choice":{"type":"allowed_tools","mode":"auto","mode":"required","tools":[{"type":"custom"}]}}`),
+		"duplicate key in nested create": []byte(`{"type":"response.create","response":{"a":1,"a":2,"tools":[{"type":"custom","name":"exec"}]}}`),
+	}
+	for name, raw := range malformedBodies {
+		t.Run("malformed_"+name, func(t *testing.T) {
+			require.False(t, NeedsResponsesToolAdaptation(fnOnly, raw, inheritedCustom))
+			require.False(t, NeedsResponsesToolAdaptation(fnOnly, raw, nil))
+		})
+	}
+}
+
+// TestScanResponsesRootAdaptation_BytesReaderDeferredReadValueLifetime feeds a
+// bytes.Reader-backed jsontext.Decoder into scanResponsesRootAdaptation with
+// deferred subvalues appearing before sibling keys. Recording dec.InputOffset()
+// on ReadValue must slice the caller's immutable raw buffer so subsequent Peek
+// and ReadToken calls on the streaming reader cannot clobber deferred subvalues.
+func TestScanResponsesRootAdaptation_BytesReaderDeferredReadValueLifetime(t *testing.T) {
+	cases := []struct {
+		name          string // test case label
+		body          string // JSON request payload
+		needCustom    bool   // whether custom tool lowering is active
+		needNamespace bool   // whether namespace lowering is active
+		needSearch    bool   // whether client_search lowering is active
+		want          bool   // expected adaptation decision
+	}{
+		{
+			name:       "nested response before type on response.create",
+			body:       `{"response":{"tools":[{"type":"custom"}]},"type":"response.create","extra":"padding"}`,
+			needCustom: true,
+			want:       true,
+		},
+		{
+			name:       "namespace tools array before type when namespace natively supported",
+			body:       `{"tools":[{"tools":[{"type":"custom"}],"name":"ns","type":"namespace"}],"input":"ok"}`,
+			needCustom: true,
+			want:       true,
+		},
+		{
+			name:       "namespace children array before type when namespace natively supported",
+			body:       `{"tools":[{"children":[{"type":"tool_search"}],"name":"ns","type":"namespace"}],"input":"ok"}`,
+			needSearch: true,
+			want:       true,
+		},
+		{
+			name:       "tool_choice flat tools list before type",
+			body:       `{"tool_choice":{"tools":[{"type":"custom"}],"mode":"auto","type":"allowed_tools"}}`,
+			needCustom: true,
+			want:       true,
+		},
+		{
+			name:          "tool_choice nested allowed_tools wrapper before type",
+			body:          `{"tool_choice":{"allowed_tools":{"tools":[{"type":"function","namespace":"ns"}]},"type":"allowed_tools"}}`,
+			needNamespace: true,
+			want:          true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+			got, err := scanResponsesRootAdaptation(dec, raw, tc.needCustom, tc.needNamespace, tc.needSearch, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			_, tailErr := dec.ReadToken()
+			require.ErrorIs(t, tailErr, io.EOF)
+		})
+	}
+}
+
+// TestNeedsResponsesToolAdaptation_LargeInputAllocationBound constructs 2 MiB
+// scalar-string and multi-message array Responses payloads that require no
+// client-tool lowering. Streaming inspection must avoid cloning message bodies
+// and keep heap allocations bounded on passthrough probes.
+func TestNeedsResponsesToolAdaptation_LargeInputAllocationBound(t *testing.T) {
+	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	scalarBody := []byte(`{"model":"gpt-5","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"input":"` + strings.Repeat("x", 2<<20) + `"}`)
+	scalarAllocs := testing.AllocsPerRun(10, func() {
+		if NeedsResponsesToolAdaptation(fnOnly, scalarBody, nil) {
+			t.Fatal("unexpected adaptation on scalar input")
+		}
+	})
+	require.LessOrEqual(t, scalarAllocs, 32.0)
+
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + strings.Repeat("y", 8192) + `"}]}`
+	items := make([]string, 256)
+	for i := range items {
+		items[i] = msg
+	}
+	arrayBody := []byte(`{"model":"gpt-5","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"input":[` + strings.Join(items, ",") + `]}`)
+	arrayAllocs := testing.AllocsPerRun(10, func() {
+		if NeedsResponsesToolAdaptation(fnOnly, arrayBody, nil) {
+			t.Fatal("unexpected adaptation on message array input")
+		}
+	})
+	// One unescaped type token string per message item plus decoder setup stays
+	// well under 300 small allocations without cloning the 2 MiB message contents.
+	require.LessOrEqual(t, arrayAllocs, 300.0)
+}
+
+// BenchmarkNeedsResponsesToolAdaptation8MB measures streaming passthrough tool
+// adaptation detection on an 8 MiB, 1,024-message Responses request carrying an
+// ordinary function tool. It reports throughput and heap allocations when no
+// client-tool lowering is needed.
+func BenchmarkNeedsResponsesToolAdaptation8MB(b *testing.B) {
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + strings.Repeat("a", 8192) + `"}]}`
+	items := make([]string, 1024)
+	for i := range items {
+		items[i] = msg
+	}
+	body := []byte(`{"model":"gpt-5","stream":false,"instructions":"helpful","tools":[{"type":"function","name":"ping","parameters":{"type":"object"}}],"input":[` + strings.Join(items, ",") + `]}`)
+	fnOnly := Dialect{Tools: ToolSupportFunction, ToolNameMaxBytes: 64}
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if NeedsResponsesToolAdaptation(fnOnly, body, nil) {
+			b.Fatal("unexpected adaptation needed")
+		}
+	}
 }

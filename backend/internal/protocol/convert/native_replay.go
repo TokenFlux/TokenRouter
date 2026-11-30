@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -860,9 +861,18 @@ func marshalTextPlaceholderBlock(placeholder string) (jsontext.Value, error) {
 	})
 }
 
+// newZeroCopyDecoder constructs a jsontext.Decoder backed directly by a
+// capacity-clipped view of raw so streaming scans avoid intermediate io.Reader
+// buffer copies while tolerating invalid UTF-8 bytes. Capacity clipping prevents
+// internal buffer growth from appending into raw's spare capacity while callers
+// keep raw unchanged for the decoder's lifetime.
+func newZeroCopyDecoder(raw []byte) *jsontext.Decoder {
+	return jsontext.NewDecoder(bytes.NewBuffer(slices.Clip(raw)), jsontext.AllowInvalidUTF8(true))
+}
+
 // parseOrderedObject parses raw as a single JSON object with unique keys in encounter order.
 func parseOrderedObject(raw []byte) ([]rawMember, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+	dec := newZeroCopyDecoder(raw)
 	tok, err := dec.ReadToken()
 	if err != nil {
 		return nil, err
@@ -905,7 +915,7 @@ func parseOrderedObject(raw []byte) ([]rawMember, error) {
 
 // parseRawArray parses raw as a JSON array of raw jsontext.Value elements.
 func parseRawArray(raw []byte) ([]jsontext.Value, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+	dec := newZeroCopyDecoder(raw)
 	tok, err := dec.ReadToken()
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -274,4 +275,58 @@ func TestStripOpenAIResponsesInputNamespaces_SelectiveAndFullCleanup(t *testing.
 	require.False(t, gjson.GetBytes(strippedAll, "input.0.namespace").Exists())
 	require.False(t, gjson.GetBytes(strippedAll, "input.1.namespace").Exists())
 	require.False(t, gjson.GetBytes(strippedAll, "input.2.namespace").Exists())
+}
+
+// TestStripOpenAIResponsesInputNamespaces_EscapedKeysImmutabilityAndAllocs
+// supplies escaped input and namespace keys alongside a 2 MiB namespace-free
+// message history. Rewritten payloads must leave the caller's backing slice
+// untouched, and untouched payloads must complete with zero heap allocations.
+func TestStripOpenAIResponsesInputNamespaces_EscapedKeysImmutabilityAndAllocs(t *testing.T) {
+	escapedUnchanged := []byte(`{"\u0069nput":[{"\u0074ype":"function_call","\u006eamespace":"team","name":"ping"}]}`)
+	gotUnchanged, err := StripOpenAIResponsesInputNamespaces(escapedUnchanged, true)
+	require.NoError(t, err)
+	require.Equal(t, escapedUnchanged, gotUnchanged)
+
+	withRemovable := []byte(`{"model":"gpt-5","input":[{"type":"message","role":"user","na\u006despace":"drop_me","content":"keep"},{"type":"function_call","namespace":"keep_call","name":"ping"}]}`)
+	snapshot := bytes.Clone(withRemovable)
+	rewritten, err := StripOpenAIResponsesInputNamespaces(withRemovable, true)
+	require.NoError(t, err)
+	require.Equal(t, snapshot, withRemovable, "caller slice must remain untouched after rewrite")
+	require.False(t, gjson.GetBytes(rewritten, "input.0.namespace").Exists())
+	require.Equal(t, "keep_call", gjson.GetBytes(rewritten, "input.1.namespace").String())
+
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + strings.Repeat("m", 8192) + `"}]}`
+	items := make([]string, 256)
+	for i := range items {
+		items[i] = msg
+	}
+	largeClean := []byte(`{"model":"gpt-5","input":[` + strings.Join(items, ",") + `]}`)
+	allocs := testing.AllocsPerRun(10, func() {
+		out, stripErr := StripOpenAIResponsesInputNamespaces(largeClean, true)
+		if stripErr != nil || len(out) != len(largeClean) {
+			t.Fatalf("unexpected strip result: err=%v len=%d", stripErr, len(out))
+		}
+	})
+	require.Equal(t, 0.0, allocs)
+}
+
+// BenchmarkStripOpenAIResponsesInputNamespaces8MB measures read-only namespace
+// inspection on an 8 MiB, 1,024-message Responses payload with no removable
+// input namespaces. It verifies borrowed ParseView scanning avoids full-input copies.
+func BenchmarkStripOpenAIResponsesInputNamespaces8MB(b *testing.B) {
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + strings.Repeat("a", 8192) + `"}]}`
+	items := make([]string, 1024)
+	for i := range items {
+		items[i] = msg
+	}
+	body := []byte(`{"model":"gpt-5","stream":false,"instructions":"helpful","input":[` + strings.Join(items, ",") + `]}`)
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		out, err := StripOpenAIResponsesInputNamespaces(body, true)
+		if err != nil || len(out) != len(body) {
+			b.Fatalf("unexpected result: err=%v len=%d", err, len(out))
+		}
+	}
 }
