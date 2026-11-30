@@ -167,6 +167,12 @@ type ConnLease interface {
 	// ConnID returns the identifier used by response and session connection
 	// affinity.
 	ConnID() string
+	// Reused reports whether pool acquisition delivered an existing idle
+	// connection rather than dialing a fresh socket for this lease.
+	Reused() bool
+	// IsHealthy reports whether this lease remains unreleased and has not
+	// asynchronously observed local or peer closure while idle.
+	IsHealthy() bool
 	// MarkBroken makes the acquired transport unavailable for reuse after a
 	// failed turn. The OpenAI binding evicts and closes it during this call;
 	// ingress still releases its lease ownership afterward.
@@ -346,10 +352,11 @@ type IngressPort interface {
 	// connection configuration.
 	OpenPool(ClientPayload) error
 	// Acquire obtains a provider connection for this turn and optional preferred
-	// ID. Force requires continuation affinity, while allowRecovery permits
+	// ID. Force requires continuation affinity, forceNew skips idle socket reuse
+	// after a pre-execution transport failure, and allowRecovery permits
 	// returning AcquireRecoveryError for the session's single credential recovery
 	// path.
-	Acquire(int, string, bool, bool) (ConnLease, error)
+	Acquire(int, string, bool, bool, bool) (ConnLease, error)
 	// RecoverAcquire repairs provider identity after a marked dial failure under
 	// the control context. Ingress sets its one-recovery flag before invoking this
 	// method and retries acquisition only when recovery succeeds.

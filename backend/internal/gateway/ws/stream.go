@@ -124,6 +124,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	firstEventType := ""
 	lastEventType := ""
 	clientDisconnected := false
+	hadIdleGap := turn > 1 || lease.Reused()
 	// Build both successful and invalid-result observations from the same turn
 	// state so stopping GIF delivery cannot discard already reported token usage.
 	resultWithUsage := func(terminalEvent string) *ForwardResult {
@@ -164,14 +165,18 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	for {
 		upstreamMessage, readErr := lease.ReadEvent(ctx, o.ReadTimeout)
 		// A failed upstream reader leaves connection health uncertain, so mark the
-		// lease broken before returning its output-aware retry stage for session
-		// cleanup.
+		// lease broken and allow retry only when no upstream event or client close was
+		// observed and the close cause confirms upstream never began executing the turn.
 		if readErr != nil {
 			lease.MarkBroken()
-			return nil, WrapIngressTurnError(
-				"read_upstream",
+			preExecutionRead := !wroteDownstream &&
+				!clientDisconnected &&
+				eventCount == 0 &&
+				p.IsPreExecutionReadClose(readErr, hadIdleGap)
+			return nil, WrapIngressUpstreamReadError(
 				fmt.Errorf("read upstream websocket event: %w", readErr),
 				wroteDownstream,
+				preExecutionRead,
 			)
 		}
 		// Repair compatible terminal envelopes before event observation and

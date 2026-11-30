@@ -185,7 +185,133 @@ func TestStreamDecoderNonObjectToolSearchArguments(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.False(t, dec.seq.Started())
-	require.Empty(t, dec.items)
+	require.Empty(t, dec.slots)
+}
+
+// TestStreamDecoderPrematureIndexOccupationAndReusedIndex verifies minimal SSE
+// sequences for (1) legal or out-of-order streams where the decoder occupied
+// output_index 0 before output_item.added, (2) upstreams reusing output_index 0
+// across message and multi-summary reasoning items, (3) terminal response.output
+// snapshot supplementation, and (4) explicit errors on unrecoverable conflicts.
+func TestStreamDecoderPrematureIndexOccupationAndReusedIndex(t *testing.T) {
+	t.Run("premature_index_occupation_preserves_reasoning_and_message", func(t *testing.T) {
+		// Early reasoning delta + empty omitted-index content_part prelude arrive before output_item.added.
+		prematureSSE := []byte(
+			"event: response.created\n" +
+				"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_premature\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5\",\"output\":[]}}\n\n" +
+				"event: response.content_part.added\n" +
+				"data: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_pre_1\",\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[]}}\n\n" +
+				"event: response.reasoning_summary_part.added\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.added\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n" +
+				"event: response.reasoning_summary_text.delta\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"First thought.\"}\n\n" +
+				"event: response.output_item.added\n" +
+				"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_pre_1\",\"type\":\"reasoning\",\"summary\":[]}}\n\n" +
+				"event: response.output_item.done\n" +
+				"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_pre_1\",\"type\":\"reasoning\",\"encrypted_content\":\"enc_pre_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"First thought.\"}]}}\n\n" +
+				"event: response.output_item.added\n" +
+				"data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"msg_pre_1\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+				"event: response.output_text.delta\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_pre_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"Final reply.\"}\n\n" +
+				"event: response.output_item.done\n" +
+				"data: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"msg_pre_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Final reply.\",\"annotations\":[]}]}}\n\n" +
+				"event: response.completed\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_premature\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[{\"id\":\"rs_pre_1\",\"type\":\"reasoning\",\"encrypted_content\":\"enc_pre_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"First thought.\"}]},{\"id\":\"msg_pre_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Final reply.\",\"annotations\":[]}]}]}}\n\n",
+		)
+		completedJSON := []byte(`{"id":"resp_premature","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[{"id":"rs_pre_1","type":"reasoning","encrypted_content":"enc_pre_1","summary":[{"type":"summary_text","text":"First thought."}]},{"id":"msg_pre_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Final reply.","annotations":[]}]}]}`)
+
+		events := decodeFullSSEStream(t, prematureSSE)
+		require.NoError(t, ir.ValidateStream(events))
+		require.Equal(t, ir.EventResponseEnd, events[len(events)-1].Kind)
+
+		folded, err := ir.Accumulate(events)
+		require.NoError(t, err)
+		snapshotResp, err := DecodeResponse(completedJSON)
+		require.NoError(t, err)
+		require.Equal(t, ir.ResponseEssence(snapshotResp), ir.ResponseEssence(folded))
+		require.Len(t, folded.Parts, 2)
+		require.Equal(t, ir.PartReasoning, folded.Parts[0].Kind)
+		require.Equal(t, "rs_pre_1", folded.Parts[0].ID)
+		require.Equal(t, []string{"First thought."}, folded.Parts[0].Reasoning.Segments)
+		require.Equal(t, ir.PartText, folded.Parts[1].Kind)
+		require.Equal(t, "msg_pre_1", folded.Parts[1].ID)
+		require.Equal(t, "Final reply.", folded.Parts[1].Text)
+	})
+
+	t.Run("reused_output_index_zero_binds_reasoning_and_message_to_correct_items", func(t *testing.T) {
+		// Upstream opens message at output_index 0, then reuses output_index 0 for a 3-part
+		// reasoning item before streaming message text at output_index 0 (production 36ee9267 shape).
+		reusedSSE := []byte(
+			"event: response.created\n" +
+				"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_reused\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5\",\"output\":[]}}\n\n" +
+				"event: response.output_item.added\n" +
+				"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_r0\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+				"event: response.output_item.added\n" +
+				"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_r0\",\"type\":\"reasoning\",\"summary\":[]}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Step A. \"}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":0,\"text\":\"Step A. \"}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"Step A. \"}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":1,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":1,\"delta\":\"Step B. \"}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":1,\"text\":\"Step B. \"}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":1,\"part\":{\"type\":\"summary_text\",\"text\":\"Step B. \"}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":2,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":2,\"delta\":\"Step C.\"}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":2,\"text\":\"Step C.\"}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_r0\",\"output_index\":0,\"summary_index\":2,\"part\":{\"type\":\"summary_text\",\"text\":\"Step C.\"}}\n\n" +
+				"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_r0\",\"type\":\"reasoning\",\"encrypted_content\":\"enc_r0\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Step A. \"},{\"type\":\"summary_text\",\"text\":\"Step B. \"},{\"type\":\"summary_text\",\"text\":\"Step C.\"}]}}\n\n" +
+				"data: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_r0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[]}}\n\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_r0\",\"output_index\":0,\"content_index\":0,\"delta\":\"Visible answer.\"}\n\n" +
+				"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_r0\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Visible answer.\",\"annotations\":[]}]}}\n\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_reused\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[{\"id\":\"rs_r0\",\"type\":\"reasoning\",\"encrypted_content\":\"enc_r0\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Step A. \"},{\"type\":\"summary_text\",\"text\":\"Step B. \"},{\"type\":\"summary_text\",\"text\":\"Step C.\"}]},{\"id\":\"msg_r0\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Visible answer.\",\"annotations\":[]}]}]}}\n\n",
+		)
+		completedJSON := []byte(`{"id":"resp_reused","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[{"id":"rs_r0","type":"reasoning","encrypted_content":"enc_r0","summary":[{"type":"summary_text","text":"Step A. "},{"type":"summary_text","text":"Step B. "},{"type":"summary_text","text":"Step C."}]},{"id":"msg_r0","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Visible answer.","annotations":[]}]}]}`)
+
+		events := decodeFullSSEStream(t, reusedSSE)
+		require.NoError(t, ir.ValidateStream(events))
+		require.Equal(t, ir.EventResponseEnd, events[len(events)-1].Kind)
+
+		folded, err := ir.Accumulate(events)
+		require.NoError(t, err)
+		snapshotResp, err := DecodeResponse(completedJSON)
+		require.NoError(t, err)
+		require.Equal(t, ir.ResponseEssence(snapshotResp), ir.ResponseEssence(folded))
+		require.Len(t, folded.Parts, 2)
+		require.Equal(t, "rs_r0", folded.Parts[0].ID)
+		require.Equal(t, []string{"Step A. ", "Step B. ", "Step C."}, folded.Parts[0].Reasoning.Segments)
+		require.Equal(t, "msg_r0", folded.Parts[1].ID)
+		require.Equal(t, "Visible answer.", folded.Parts[1].Text)
+	})
+
+	t.Run("completed_snapshot_supplements_missing_unstreamed_item", func(t *testing.T) {
+		// Upstream streams reasoning item 0 via SSE deltas, skips SSE frames for message item 1,
+		// and includes both items in response.completed.response.output.
+		partialStreamSSE := []byte(
+			"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_sup\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"in_progress\",\"model\":\"gpt-5\",\"output\":[]}}\n\n" +
+				"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_sup\",\"type\":\"reasoning\",\"summary\":[]}}\n\n" +
+				"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_sup\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Checked invariants.\"}\n\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_sup\",\"object\":\"response\",\"created_at\":1760000000,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[{\"id\":\"rs_sup\",\"type\":\"reasoning\",\"encrypted_content\":\"enc_sup\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Checked invariants.\"}]},{\"id\":\"msg_sup\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Recovered from completed snapshot.\",\"annotations\":[]}]}]}}\n\n",
+		)
+		completedJSON := []byte(`{"id":"resp_sup","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[{"id":"rs_sup","type":"reasoning","encrypted_content":"enc_sup","summary":[{"type":"summary_text","text":"Checked invariants."}]},{"id":"msg_sup","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Recovered from completed snapshot.","annotations":[]}]}]}`)
+
+		events := decodeFullSSEStream(t, partialStreamSSE)
+		require.NoError(t, ir.ValidateStream(events))
+		folded, err := ir.Accumulate(events)
+		require.NoError(t, err)
+		snapshotResp, err := DecodeResponse(completedJSON)
+		require.NoError(t, err)
+		require.Equal(t, ir.ResponseEssence(snapshotResp), ir.ResponseEssence(folded))
+	})
+
+	t.Run("unrecoverable_open_slot_conflict_returns_explicit_error", func(t *testing.T) {
+		dec := NewStreamDecoder()
+		_, err := dec.Decode(sse.Frame{Data: []byte(`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"partial message"}`)})
+		require.NoError(t, err)
+		_, err = dec.Decode(sse.Frame{Data: []byte(`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}`)})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "conflicting item at output_index 0")
+	})
 }
 
 // FuzzStreamDecode feeds arbitrary and fixture-seeded SSE byte streams through
@@ -203,6 +329,7 @@ func FuzzStreamDecode(f *testing.F) {
 	f.Add([]byte("data:{\"type\":\"response.content_part.done\",\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\ndata:{\"type\":\"response.content_part.added\",\"part\":{\"type\":\"output_text\",\"text\":\"x\"}}\n\n"))
 	f.Add([]byte("data:{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"tool_search_call\",\"arguments\":\"\\\"\\\"\"}}\n\ndata:{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n"))
 	f.Add([]byte("data:{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"tool_search_call\",\"arguments\":\"\\\"\\\"\"}}\n\ndata:{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n"))
+	f.Add([]byte("data:{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_0\",\"type\":\"message\",\"content\":[]}}\n\ndata:{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_0\",\"type\":\"reasoning\",\"summary\":[]}}\n\ndata:{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_0\",\"output_index\":0,\"delta\":\"think\"}\n\ndata:{\"type\":\"response.output_text.delta\",\"item_id\":\"msg_0\",\"output_index\":0,\"delta\":\"say\"}\n\ndata:{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[]}}\n\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		events := decodeFullSSEStream(t, data)

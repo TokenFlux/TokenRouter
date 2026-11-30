@@ -13,9 +13,10 @@ import (
 //
 // Prewarm batches reserve creation slots before spawning under pool shutdown
 // coordination and recheck provider generation, hard compatibility keys, and
-// remaining idle demand both before and after each dial. Recent dial failures
-// and cooldown windows suppress redundant background dials without blocking
-// foreground acquisitions.
+// remaining idle demand both before and after each dial. Newly prewarmed
+// sockets enter the pool marked awaitingFirstTurn so idle cleanup retires
+// unused handshakes before upstream first-frame timeouts expire, while recent
+// dial failures and cooldown windows suppress redundant background dials.
 
 // recordLastSuccessfulAcquire stores a cloned successful request under provider
 // locking when its generation still matches. Missing pools or invalid IDs are
@@ -306,6 +307,9 @@ func (p *WSConnPool) prewarmConns(providerID int64, req WSAcquireRequest, total 
 			conn.close()
 			return
 		}
+		// Mark prewarm sockets before map publication so foreground selectors enforce
+		// the shorter first-message idle budget until the first turn write completes.
+		conn.markAwaitingFirstTurn()
 		ap.conns[conn.id] = conn
 		ap.prewarmFails = 0
 		ap.prewarmFailAt = time.Time{}

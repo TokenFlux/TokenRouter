@@ -22,8 +22,8 @@ import (
 	openaiwsv2 "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws/relay"
 )
 
-// ws_client.go dials OpenAI WebSockets and caches HTTP/1.1 handshake
-// transports by proxy and effective TLS profile.
+// ws_client.go dials OpenAI WebSockets, caches HTTP/1.1 handshake transports by
+// proxy and effective TLS profile, and runs a continuous reader on live sockets.
 // WebSocket Upgrade uses HTTP/1.1 even when a configured TLS fingerprint
 // advertises HTTP/2. Proxy/TLS client selection removes HTTP/2 from the
 // effective profile before forming the cache key, keeping the cached transport
@@ -33,16 +33,19 @@ import (
 // retires idle entries on cache misses, and evicts least recently used entries
 // above capacity. Eviction closes idle HTTP connections while upgraded
 // WebSocket ownership stays with the returned adapter. Failed handshakes retain
-// a bounded response body and headers for recovery classification. The adapter
-// raises the message limit for Codex events and exposes raw frames to relay;
-// its idle-ping capability is false because coder/websocket needs an active
-// reader to consume the pong.
+// a bounded response body and headers for recovery classification. Live
+// adapters run a background reader pump that processes control frames during
+// idle pooling, enables idle pings, and buffers pre-close application frames so
+// peer closure is observed immediately while queued frames drain in wire order.
 
-// WebSocket constants bound complete message reads, handshake-client cache size
-// and age, and idle HTTP transport resources reused by proxy/fingerprint Upgrade requests.
+// WebSocket constants bound complete message reads, pre-close frame buffering,
+// close-handshake cleanup, handshake-client cache size and age, and idle HTTP
+// transport resources reused by proxy/fingerprint Upgrade requests.
 const (
 	WSMessageReadLimitBytes int64 = 16 * 1024 * 1024
 
+	openAIWSFrameBufferSize                   = 8
+	openAIWSCloseHandshakeTimeout             = time.Second
 	openAIWSProxyTransportMaxIdleConns        = 128
 	openAIWSProxyTransportMaxIdleConnsPerHost = 64
 	openAIWSProxyTransportIdleConnTimeout     = 90 * time.Second
@@ -50,10 +53,11 @@ const (
 	openAIWSProxyClientCacheIdleTTL           = 15 * time.Minute
 )
 
-// The frame assertion checks relay compatibility, and the closed sentinel gives
-// pool and adapter callers one typed result for missing or closed connection operations.
+// Interface assertions check relay and peer-close compatibility, and the closed
+// sentinel gives pool and adapter callers one typed result for closed operations.
 var (
 	_ openaiwsv2.FrameConn = (*coderOpenAIWSClientConn)(nil)
+	_ WSPeerCloseObserver  = (*coderOpenAIWSClientConn)(nil)
 
 	// ErrWSConnClosed is the closed-connection sentinel shared with the pool.
 	ErrWSConnClosed = errors.New("openai ws connection closed")
@@ -106,6 +110,17 @@ type WSIdlePingCapable interface {
 	SupportsIdlePingWithoutReader() bool
 }
 
+// WSPeerCloseObserver exposes asynchronous peer-closure state observed while a
+// pooled WebSocket connection sits idle or leased.
+type WSPeerCloseObserver interface {
+	// PeerClosed returns a channel closed once the transport reader observes a
+	// peer close frame, EOF, or local abort, or nil when background observation is unavailable.
+	PeerClosed() <-chan struct{}
+	// PeerCloseErr returns the terminal read error recorded before PeerClosed
+	// closed, or nil while the transport remains open.
+	PeerCloseErr() error
+}
+
 // WSClientDialer creates upstream connections with prepared handshake headers
 // and transport identity.
 type WSClientDialer interface {
@@ -150,10 +165,30 @@ type openAIWSProxyClientEntry struct {
 	lastUsedUnixNano int64        // Unix nanoseconds
 }
 
+// wsReadFrame carries one application frame from the background reader pump to
+// the next synchronous ReadMessage or ReadFrame caller.
+type wsReadFrame struct {
+	msgType coderws.MessageType // observed WebSocket message type
+	payload []byte              // complete decoded message payload
+}
+
 // coderOpenAIWSClientConn adapts the coder connection for pool and raw relay
-// operations.
+// operations while keeping a single reader active across idle intervals.
+// frameCh, peerClosedCh, closingCh, and doneCh coordinate the background reader
+// started by newCoderOpenAIWSClientConn. Zero-value instances leave frameCh nil
+// for unit tests and fall back to direct coder reads without idle-ping support.
+// peerCloseErr is written by readLoop before closing peerClosedCh so readers
+// observing peerClosedCh see the terminal error without additional locking.
 type coderOpenAIWSClientConn struct {
-	conn *coderws.Conn // owned coder WebSocket connection
+	conn         *coderws.Conn      // owned coder WebSocket connection
+	connCtx      context.Context    // background reader lifetime context
+	connCancel   context.CancelFunc // cancels connCtx on abort or close
+	frameCh      chan wsReadFrame   // bounded ordered frame handoff channel
+	peerClosedCh chan struct{}      // closed after readLoop records peerCloseErr
+	closingCh    chan struct{}      // closed when local Close begins draining
+	doneCh       chan struct{}      // closed when readLoop exits
+	closingOnce  sync.Once          // publishes closingCh once
+	peerCloseErr error              // terminal read error published before peerClosedCh
 }
 
 // NewDefaultWSClientDialer creates the coder dialer with an initialized client
@@ -239,7 +274,26 @@ func (d *CoderWSClientDialer) Dial(
 	if resp != nil {
 		respHeaders = upstream.CloneHeader(resp.Header)
 	}
-	return &coderOpenAIWSClientConn{conn: conn}, 0, respHeaders, nil
+	return newCoderOpenAIWSClientConn(conn), 0, respHeaders, nil
+}
+
+// newCoderOpenAIWSClientConn wraps a live coder WebSocket connection and starts
+// its continuous reader loop. The bounded frame channel absorbs unsolicited
+// pre-close frames while the socket sits idle in WSConnPool so Ping, Pong, and
+// Close control frames are processed without waiting for an active turn reader.
+func newCoderOpenAIWSClientConn(conn *coderws.Conn) *coderOpenAIWSClientConn {
+	connCtx, connCancel := context.WithCancel(context.Background())
+	adapter := &coderOpenAIWSClientConn{
+		conn:         conn,
+		connCtx:      connCtx,
+		connCancel:   connCancel,
+		frameCh:      make(chan wsReadFrame, openAIWSFrameBufferSize),
+		peerClosedCh: make(chan struct{}),
+		closingCh:    make(chan struct{}),
+		doneCh:       make(chan struct{}),
+	}
+	go adapter.readLoop()
+	return adapter
 }
 
 // ProxyHTTPClient returns the shared handshake client for normalized proxy and
@@ -438,12 +492,145 @@ func (d *CoderWSClientDialer) SnapshotTransportMetrics() WSTransportMetricsSnaps
 	}
 }
 
+// readLoop continuously reads frames from conn so incoming Ping, Pong, and
+// Close control frames are processed even while no turn holds the socket.
+//
+// Buffering up to openAIWSFrameBufferSize frames in frameCh lets idle sockets
+// absorb unsolicited pre-close error frames and still reach the peer's Close or
+// Pong control frame immediately. Once local Close closes closingCh, unread
+// application frames are discarded so the loop can finish the close handshake.
+func (c *coderOpenAIWSClientConn) readLoop() {
+	defer close(c.doneCh)
+	for {
+		msgType, payload, err := c.conn.Read(c.connCtx)
+		if err != nil {
+			c.peerCloseErr = err
+			close(c.peerClosedCh)
+			return
+		}
+		frame := wsReadFrame{msgType: msgType, payload: payload}
+		select {
+		case c.frameCh <- frame:
+		case <-c.closingCh:
+			// Discard unread frames once local Close starts so Read keeps advancing
+			// through the peer's close reply instead of blocking on an absent consumer.
+		case <-c.connCtx.Done():
+			c.peerCloseErr = c.connCtx.Err()
+			close(c.peerClosedCh)
+			return
+		}
+	}
+}
+
+// abortRead cancels the background reader context and immediately closes the
+// underlying transport. Canceling an in-flight caller read or finishing local
+// Close uses this helper so partial or unread frames cannot desynchronize reuse.
+func (c *coderOpenAIWSClientConn) abortRead() {
+	if c == nil {
+		return
+	}
+	if c.connCancel != nil {
+		c.connCancel()
+	}
+	if c.conn != nil {
+		_ = c.conn.CloseNow()
+	}
+}
+
+// closedReadErr returns the terminal error published before peerClosedCh
+// closed, falling back to ErrWSConnClosed when no nonnil error was recorded.
+func (c *coderOpenAIWSClientConn) closedReadErr() error {
+	if c == nil || c.peerCloseErr == nil {
+		return ErrWSConnClosed
+	}
+	return c.peerCloseErr
+}
+
+// readNextFrame delivers the next application frame under ctx or returns the
+// terminal error once queued frames are drained and peer closure or caller
+// cancellation wins.
+//
+// Zero-value adapters without a started reader fall back to conn.Read directly.
+// Live adapters drain buffered frameCh entries before reporting peerClosedCh so
+// frames received ahead of a Close frame arrive in wire order, and abort the
+// socket on ctx expiry so timed-out turns never leave unread frames queued.
+func (c *coderOpenAIWSClientConn) readNextFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
+	if c == nil || c.conn == nil {
+		return coderws.MessageText, nil, ErrWSConnClosed
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c.frameCh == nil {
+		return c.conn.Read(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		// Terminate the socket when a caller read budget has already expired so the
+		// background pump exits cleanly rather than holding an unconsumed message.
+		c.abortRead()
+		return coderws.MessageText, nil, err
+	}
+	// Prioritize buffered frames before blocking on peerClosedCh so messages sent
+	// immediately ahead of a peer Close frame are delivered in wire order.
+	select {
+	case frame := <-c.frameCh:
+		return frame.msgType, frame.payload, nil
+	default:
+	}
+	select {
+	case frame := <-c.frameCh:
+		return frame.msgType, frame.payload, nil
+	case <-c.peerClosedCh:
+		select {
+		case frame := <-c.frameCh:
+			return frame.msgType, frame.payload, nil
+		default:
+			return coderws.MessageText, nil, c.closedReadErr()
+		}
+	case <-ctx.Done():
+		// Match coder/websocket Read(ctx) semantics by closing the transport when
+		// caller cancellation interrupts a pending frame read.
+		c.abortRead()
+		return coderws.MessageText, nil, ctx.Err()
+	}
+}
+
+// PeerClosed returns peerClosedCh when the background reader is active, or nil
+// on zero-value adapters without asynchronous close observation.
+func (c *coderOpenAIWSClientConn) PeerClosed() <-chan struct{} {
+	if c == nil {
+		return nil
+	}
+	return c.peerClosedCh
+}
+
+// PeerCloseErr returns the terminal read error recorded before PeerClosed
+// closed, or nil while peerClosedCh remains open or uninitialized.
+func (c *coderOpenAIWSClientConn) PeerCloseErr() error {
+	if c == nil || c.peerClosedCh == nil {
+		return nil
+	}
+	select {
+	case <-c.peerClosedCh:
+		return c.closedReadErr()
+	default:
+		return nil
+	}
+}
+
 // WriteJSON encodes one JSON message through the coder connection under ctx.
-// Nil ctx selects Background, unavailable adapters return ErrWSConnClosed, and
-// the pool serializes application writes through its connection write lock.
+// Nil ctx selects Background, unavailable or peer-closed adapters fail before
+// writing, and the pool serializes application writes through its write lock.
 func (c *coderOpenAIWSClientConn) WriteJSON(ctx context.Context, value any) error {
 	if c == nil || c.conn == nil {
 		return ErrWSConnClosed
+	}
+	if c.peerClosedCh != nil {
+		select {
+		case <-c.peerClosedCh:
+			return c.closedReadErr()
+		default:
+		}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -456,14 +643,7 @@ func (c *coderOpenAIWSClientConn) WriteJSON(ctx context.Context, value any) erro
 // ErrWSConnClosed, and callers serialize reads through the owning pooled
 // connection.
 func (c *coderOpenAIWSClientConn) ReadMessage(ctx context.Context) ([]byte, error) {
-	if c == nil || c.conn == nil {
-		return nil, ErrWSConnClosed
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	msgType, payload, err := c.conn.Read(ctx)
+	msgType, payload, err := c.readNextFrame(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -479,25 +659,22 @@ func (c *coderOpenAIWSClientConn) ReadMessage(ctx context.Context) ([]byte, erro
 // ctx selects Background; unavailable adapters return the closed sentinel, and
 // read errors retain their cause while using a text type placeholder.
 func (c *coderOpenAIWSClientConn) ReadFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
-	if c == nil || c.conn == nil {
-		return coderws.MessageText, nil, ErrWSConnClosed
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	msgType, payload, err := c.conn.Read(ctx)
-	if err != nil {
-		return coderws.MessageText, nil, err
-	}
-	return msgType, payload, nil
+	return c.readNextFrame(ctx)
 }
 
 // WriteFrame sends one raw payload and message type through the coder
-// connection under ctx. Nil ctx selects Background and unavailable adapters
-// return ErrWSConnClosed; relay owns the timing and order of those writes.
+// connection under ctx. Nil ctx selects Background, unavailable or peer-closed
+// adapters fail before writing, and relay owns write timing and order.
 func (c *coderOpenAIWSClientConn) WriteFrame(ctx context.Context, msgType coderws.MessageType, payload []byte) error {
 	if c == nil || c.conn == nil {
 		return ErrWSConnClosed
+	}
+	if c.peerClosedCh != nil {
+		select {
+		case <-c.peerClosedCh:
+			return c.closedReadErr()
+		default:
+		}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -505,13 +682,19 @@ func (c *coderOpenAIWSClientConn) WriteFrame(ctx context.Context, msgType coderw
 	return c.conn.Write(ctx, msgType, payload)
 }
 
-// Ping delegates liveness checking to coder/websocket under ctx and needs an
-// active reader for pong processing. Nil ctx selects Background and unavailable
-// adapters return ErrWSConnClosed; the pool consults idle capability before
-// using it.
+// Ping delegates liveness checking to coder/websocket under ctx while readLoop
+// consumes the pong frame. Nil ctx selects Background and unavailable or
+// peer-closed adapters fail immediately without sending a probe.
 func (c *coderOpenAIWSClientConn) Ping(ctx context.Context) error {
 	if c == nil || c.conn == nil {
 		return ErrWSConnClosed
+	}
+	if c.peerClosedCh != nil {
+		select {
+		case <-c.peerClosedCh:
+			return c.closedReadErr()
+		default:
+		}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -519,24 +702,43 @@ func (c *coderOpenAIWSClientConn) Ping(ctx context.Context) error {
 	return c.conn.Ping(ctx)
 }
 
-// SupportsIdlePingWithoutReader returns false because coder Ping waits for a
-// pong processed by Read. The pool has no idle reader, so it retires stale idle
-// connections rather than using a ping that cannot complete.
-func (*coderOpenAIWSClientConn) SupportsIdlePingWithoutReader() bool {
-	return false
+// SupportsIdlePingWithoutReader reports whether this adapter runs an internal
+// reader pump that processes pong frames while idle. Live dialed adapters
+// return true, whereas zero-value adapters without readLoop return false.
+func (c *coderOpenAIWSClientConn) SupportsIdlePingWithoutReader() bool {
+	return c != nil && c.conn != nil && c.frameCh != nil
 }
 
-// Close attempts normal coder closure and then immediate transport cleanup,
-// returning nil even when either operation fails. Nil adapters are ignored, and
-// repeated cleanup remains successful for connection owners ending their
-// session.
+// Close drains a bounded normal close handshake when the peer has not already
+// closed, aborts remaining transport I/O, and waits for readLoop to exit. Nil
+// adapters are ignored and repeated cleanup calls remain idempotent.
 func (c *coderOpenAIWSClientConn) Close() error {
 	if c == nil || c.conn == nil {
 		return nil
 	}
-	// Pool cleanup can revisit closure after another session path ended the
-	// socket. Suppress close errors while forcing transport cleanup so ownership still ends successfully.
-	_ = c.conn.Close(coderws.StatusNormalClosure, "")
-	_ = c.conn.CloseNow()
+	if c.closingCh != nil {
+		c.closingOnce.Do(func() {
+			close(c.closingCh)
+		})
+	}
+	peerAlreadyClosed := false
+	if c.peerClosedCh != nil {
+		select {
+		case <-c.peerClosedCh:
+			peerAlreadyClosed = true
+		default:
+		}
+	}
+	if !peerAlreadyClosed {
+		// Bound normal close handshakes so unresponsive peers cannot stall pool
+		// eviction for coder/websocket's five-second default close wait.
+		stopTimer := time.AfterFunc(openAIWSCloseHandshakeTimeout, c.abortRead)
+		_ = c.conn.Close(coderws.StatusNormalClosure, "")
+		stopTimer.Stop()
+	}
+	c.abortRead()
+	if c.doneCh != nil {
+		<-c.doneCh
+	}
 	return nil
 }

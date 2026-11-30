@@ -306,11 +306,11 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		return nil
 	}
 
-	acquireTurnLease := func(turn int, preferred string, forcePreferredConn bool, allowRecovery bool) (*openaiws.WSConnLease, error) {
+	acquireTurnLease := func(turn int, preferred string, forcePreferredConn bool, forceNewConn bool, allowRecovery bool) (*openaiws.WSConnLease, error) {
 		req := openaiws.CloneWSAcquireRequest(baseAcquireReq)
 		req.PreferredConnID = strings.TrimSpace(preferred)
 		req.ForcePreferredConn = forcePreferredConn
-		req.ForceNewConn = false
+		req.ForceNewConn = forceNewConn && !forcePreferredConn
 		// Freeze one deadline across reuse, queue wakeups and dialing for this lease;
 		// later turns can take a newer Options snapshot before starting another acquire.
 		acquireTimeout := s.openAIWSAcquireTimeout()
@@ -449,8 +449,8 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		RecoverAcquireFn: func(ctx context.Context) error {
 			return s.Requests.Identity.Recover(ctx, provider, provider.View().GetCredential("task_id"))
 		},
-		AcquireFn: func(turn int, preferred string, force bool, allowRecovery bool) (gatewayws.ConnLease, error) {
-			lease, err := acquireTurnLease(turn, preferred, force, allowRecovery)
+		AcquireFn: func(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error) {
+			lease, err := acquireTurnLease(turn, preferred, force, forceNew, allowRecovery)
 			if err != nil || lease == nil {
 				return nil, err
 			}

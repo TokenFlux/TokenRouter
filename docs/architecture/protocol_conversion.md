@@ -43,7 +43,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 6. 全流恰好以一个 `response_end` 或 `error` 收尾，终态前所有已打开 `Part` 均已闭合，终态后无后续事件。
 7. 上游异常中断时，`StreamDecoder.Close(cause)` 先闭合未完结 `Part`（工具调用标 `Incomplete: true`），再发出 `error`。
 
-上游并行工具调用发生参数交错时，流解码器通过 `ir.Sequencer` 缓冲非活动槽位事件，在当前 `Part` 闭合后按槽位升序释放。缓冲响应与「上游强制流式、客户端请求非流式」统一经 `ir.Accumulator` 将规范事件流折叠为 `ir.Response` 后编码。
+上游并行工具调用发生参数交错时，流解码器通过 `ir.Sequencer` 缓冲非活动槽位事件，在当前 `Part` 闭合后按槽位升序释放。Responses 流解码优先按非空 `item_id` 关联条目槽位（兼容上游跨条目复用同一 `output_index` 或未声明 `output_item.added` 的前置空占位），并在 `response.completed` 终态快照中补齐未流式输出的条目。缓冲响应与「上游强制流式、客户端请求非流式」统一经 `ir.Accumulator` 将规范事件流折叠为 `ir.Response` 后编码。
 
 <a id="extension_mechanisms"></a>
 ## 扩展机制与防滥用规则
@@ -228,7 +228,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 网关流控与原生重放遵循七条跨模块约束：
 
 1. 合并流式读取器在观测到首个 `Semantic == true` 输出帧或不可重试终态之前将非语义前导帧暂存于本地缓冲，使上游在首帧后紧跟可重试错误、空完成或静默拒答时仍可触发外层切号。
-2. 流式读取统一经 `NewDeferredOutputContext` 在首个实际输出帧写出时提交响应头。若保活心跳已提前提交 `200 text/event-stream`（`CommittedSSE` 为真），后续超时或上游失败改发无计时的客户端协议终态 SSE 错误帧。
+2. 流式读取统一经 `NewDeferredOutputContext` 在首个实际输出帧写出时提交响应头。若保活心跳已提前提交 `200 text/event-stream`（`CommittedSSE` 为真），后续超时、上游失败或无法恢复的流解码冲突统一改发无计时的客户端协议终态 SSE 错误帧并终止当前尝试（缓冲读取遇解码冲突同样显式返回 `502`），禁止静默跳过坏帧。
 3. Gemini 与 Antigravity 流在观测到 `finishReason` 后立即调用 `c.Complete()` 停止下游保活心跳，继续等待最多 5 秒收集稀疏 `usageMetadata` 尾帧，待上游读取结束后再调用 `Stream.Close(nil)` 发出最终 `usage` 与 `response_end`。
 4. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
 5. Gemini 上游返回签名相关 HTTP 400 时，`ExchangeConverted` 以清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的选项重建兼容请求同号重试一次，原 `Exchange` 保持用于封装新响应令牌与 `CallMemory`。

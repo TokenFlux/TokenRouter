@@ -39,7 +39,8 @@ import (
 // still recover on a subsequent response.completed event and empty completions
 // remain eligible for retry. Response headers stay deferred via OutputContext
 // until actual client frames flush, while early-committed HTTP 200 SSE streams
-// receive untimed client-protocol terminal error events on failure or timeout.
+// and unrecoverable stream or buffer conversion conflicts emit explicit terminal
+// failures instead of skipping frames.
 
 // CompatResponseResult carries reader-specific usage and upstream/request
 // metadata for inbound result adaptation.
@@ -201,6 +202,16 @@ func ReadConvertedBuffered(
 	reqCtx := convertedRequestContext(options.RequestContext, resp)
 	requestID := firstNonEmptyConvertedHeader(resp.Header, "x-request-id", "xai-request-id")
 	buf := exchange.Buffer()
+	bufClosed := false
+	closeBufferOnce := func(cause error) ([]byte, error) {
+		if bufClosed {
+			return nil, cause
+		}
+		bufClosed = true
+		out, closeErr := buf.Close(cause)
+		logExchangeLossesDebug(exchange, requestID)
+		return out, closeErr
+	}
 	defer func() {
 		snap := upstream.FinalizeExchangeConversion(reqCtx, exchange)
 		if result != nil {
@@ -209,9 +220,9 @@ func ReadConvertedBuffered(
 	}()
 	defer func() {
 		if err != nil {
-			// Ensure buffered sealer losses commit onto exchange before
-			// FinalizeExchangeConversion snapshots cumulative LossCounts.
-			_, _ = buf.Close(err)
+			// Ensure buffered sealer losses commit onto exchange and emit debug logs
+			// once before FinalizeExchangeConversion snapshots cumulative LossCounts.
+			_, _ = closeBufferOnce(err)
 		}
 	}()
 	lifecycle := newResponseStreamLifecycleTracker(options.CodexFailureTerminal)
@@ -371,6 +382,11 @@ func ReadConvertedBuffered(
 				zap.Error(err),
 				zap.String("request_id", requestID),
 			)
+			_, _ = closeBufferOnce(err)
+			errType := defaultConvertedErrorType(options.DefaultErrorType, exchange.Info())
+			writeConvertedUnstartedError(c, options, http.StatusBadGateway, errType, "stream_conversion_error", "Failed to convert upstream response")
+			failedImmediateErr = fmt.Errorf("openai converted buffered stream failed: %w", err)
+			return true
 		}
 
 		if IsCompatResponsesTerminalEvent(eventType) {
@@ -502,13 +518,12 @@ scanLoop:
 		}
 	}
 
-	clientJSON, err := buf.Close(nil)
+	clientJSON, err := closeBufferOnce(nil)
 	if err != nil {
 		errType := defaultConvertedErrorType(options.DefaultErrorType, exchange.Info())
 		writeConvertedUnstartedError(c, options, http.StatusBadGateway, errType, "", "Failed to convert upstream response")
 		return nil, err
 	}
-	logExchangeLossesDebug(exchange, requestID)
 
 	if options.CountSearch && searchCount == 0 && options.JSONSearch != nil && finalResponse != nil {
 		if rawFinal, marshalErr := json.Marshal(finalResponse); marshalErr == nil {
@@ -704,30 +719,30 @@ func ReadConvertedStreaming(
 	}
 
 	deliverFailure := func(status int, errType, errCode, errMsg string) {
-		if clientDisconnected {
-			return
-		}
 		if errType == "" {
 			errType = defaultConvertedErrorType(options.DefaultErrorType, exchange.Info())
 		}
 		if status <= 0 {
 			status = http.StatusBadGateway
 		}
-		if clientOutputStarted {
-			emitStartedAbortFrames(&ir.StreamError{
-				Type:    errType,
-				Code:    errCode,
-				Message: errMsg,
-				Status:  status,
-			})
-			return
-		}
-		_, _ = stream.Close(&ir.StreamError{
+		streamErr := &ir.StreamError{
 			Type:    errType,
 			Code:    errCode,
 			Message: errMsg,
 			Status:  status,
-		})
+		}
+		if clientDisconnected {
+			// Finalize stream state without writing to the disconnected client so
+			// summary metadata and accumulated losses commit before resultWithUsage.
+			_, _ = stream.Close(streamErr)
+			logExchangeLossesDebug(exchange, requestID)
+			return
+		}
+		if clientOutputStarted {
+			emitStartedAbortFrames(streamErr)
+			return
+		}
+		_, _ = stream.Close(streamErr)
 		logExchangeLossesDebug(exchange, requestID)
 		if isSSECommitted() && options.WriteLocalTerminalError != nil {
 			options.WriteLocalTerminalError(status, errType, errCode, errMsg)
@@ -973,9 +988,50 @@ func ReadConvertedStreaming(
 				zap.Error(convErr),
 				zap.String("request_id", requestID),
 			)
-			return isTerminal
+			// Fail explicitly on unrecoverable stream-conversion conflicts rather than
+			// dropping frames and returning a silently truncated completion.
+			lifecycle.RecordFailureSideEffects(eventType, isContentWritten(), false, func() {
+				if options.TerminalSideEffects != nil {
+					options.TerminalSideEffects(normalizedData, convErr.Error(), resp.Header, upstreamModel)
+				}
+			})
+			failure := ConvertedFailure{
+				Status:  http.StatusBadGateway,
+				Type:    defaultConvertedErrorType(options.DefaultErrorType, exchange.Info()),
+				Code:    "stream_conversion_error",
+				Message: "Failed to convert upstream stream event",
+			}
+			if options.StreamFailure != nil {
+				classified := options.StreamFailure(normalizedData, convErr.Error(), isContentWritten(), false)
+				if !isContentWritten() && classified.Failover != nil {
+					lifecycle.MarkEarlyFailure()
+					streamFailoverErr = classified.Failover
+					return true
+				}
+				if classified.Status > 0 {
+					failure.Status = classified.Status
+				}
+				if classified.Type != "" {
+					failure.Type = classified.Type
+				}
+				if classified.Code != "" {
+					failure.Code = classified.Code
+				}
+			}
+			deliverFailure(failure.Status, failure.Type, failure.Code, failure.Message)
+			streamNonFailoverErr = fmt.Errorf("openai converted stream failed: %w", convErr)
+			return true
 		}
 		stageOrWriteClientFrames(clientFrames)
+		if sumErr := stream.Summary().Err; sumErr != nil {
+			if !clientDisconnected && len(stagedFrames) > 0 {
+				if flushStagedFrames() {
+					c.Writer.Flush()
+				}
+			}
+			streamNonFailoverErr = fmt.Errorf("upstream response failed: %s", sumErr.Message)
+			return true
+		}
 		return isTerminal
 	}
 

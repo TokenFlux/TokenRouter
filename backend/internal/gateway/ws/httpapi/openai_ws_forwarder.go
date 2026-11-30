@@ -202,12 +202,23 @@ func (s *OpenAIWebSocketExecutor) openAIWSAcquireTimeout() time.Duration {
 	return dial + 2*time.Second
 }
 
+// detachedOpenAIWSBindContext detaches session cancellation so response
+// affinity and owner persistence still succeed when a WebSocket client closes
+// immediately after receiving response.id or during post-disconnect turn drain.
+func detachedOpenAIWSBindContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return context.WithoutCancel(ctx)
+}
+
 // bindOpenAIWSResponseIdentity publishes provider affinity, user/Key ownership,
 // and group isolation for a WebSocket response ID. Missing executor, request,
 // or blank response ID skips binding; local synthetic HTTP-bridge warmup IDs
 // (resp_ws_warmup_*) record user ownership without upstream provider affinity
 // because no upstream response state exists. Provider affinity and user
-// ownership writes stay independent best-effort operations.
+// ownership writes stay independent best-effort operations under a
+// cancellation-detached context.
 func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseIdentity(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, responseID string) {
 	if s == nil || c == nil {
 		return
@@ -216,6 +227,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseIdentity(ctx context.Conte
 	if responseID == "" {
 		return
 	}
+	persistCtx := detachedOpenAIWSBindContext(ctx)
 	// Synthetic local warmup IDs have no server-stored upstream state; omit
 	// provider affinity so a reconnected movable turn strips the local ID cleanly.
 	if s.State != nil && provider != nil && provider.Record.ID > 0 && !strings.HasPrefix(responseID, "resp_ws_warmup_") {
@@ -224,17 +236,18 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseIdentity(ctx context.Conte
 			groupID,
 			provider.Record.ID,
 			responseID,
-			s.State.BindResponseProvider(ctx, groupID, responseID, provider.Record.ID, s.OpenAIHTTPResponseStickyTTL()),
+			s.State.BindResponseProvider(persistCtx, groupID, responseID, provider.Record.ID, s.OpenAIHTTPResponseStickyTTL()),
 		)
 	}
-	s.bindOpenAIWSResponseSessionOwner(ctx, c, responseID)
+	s.bindOpenAIWSResponseSessionOwner(persistCtx, c, responseID)
 }
 
 // bindOpenAIWSResponseSessionOwner records grouped user/Key continuation
 // ownership and the response ID's first group under the authenticated user.
 // User identity resolves from the Key owner ID, nested User record, or Gin
-// authentication subject; storage and cache errors are logged or ignored so
-// post-turn ownership publication cannot fail an already produced response.
+// authentication subject; storage and cache errors are logged or ignored under
+// a cancellation-detached context so post-turn ownership publication cannot
+// fail an already produced response or lose shared state on client disconnect.
 func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.Context, c *gin.Context, responseID string) {
 	if s == nil || c == nil {
 		return
@@ -243,6 +256,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 	if responseID == "" {
 		return
 	}
+	persistCtx := detachedOpenAIWSBindContext(ctx)
 	apiKey := gatewayhttp.GetExecutionAPIKey(c)
 	if apiKey == nil {
 		return
@@ -263,7 +277,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 		groupID := gatewayhttp.OpenAIResponseGroupID(c)
 		// Record user/Key ownership independently of group-isolation persistence so
 		// follow-up HTTP and WebSocket continuations can authorize the same user.
-		if err := s.State.BindHTTPResponseOwner(ctx, groupID, responseID, userID, apiKey.ID, s.OpenAIHTTPResponseStickyTTL()); err != nil {
+		if err := s.State.BindHTTPResponseOwner(persistCtx, groupID, responseID, userID, apiKey.ID, s.OpenAIHTTPResponseStickyTTL()); err != nil {
 			logging.L().Warn(
 				"openai.ws_bind_response_owner_failed",
 				zap.Int64("group_id", groupID),
@@ -280,7 +294,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 	}
 	// The relay has already produced its response ID. Ignore storage failures here
 	// so ownership observation cannot create another provider attempt after completion.
-	_ = s.EnsureSessionIsolation(ctx, apiKey, userID, session.SessionIsolationSourceOpenAIPreviousResponse, responseHash)
+	_ = s.EnsureSessionIsolation(persistCtx, apiKey, userID, session.SessionIsolationSourceOpenAIPreviousResponse, responseHash)
 }
 
 // buildOpenAIWSUpstreamWarning returns an observation for error, failed, or

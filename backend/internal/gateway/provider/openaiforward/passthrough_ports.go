@@ -177,8 +177,8 @@ type PassthroughPorts interface {
 	// CompactErrorResponse constructs HTTP-like failure evidence from a captured
 	// Compact reader signal.
 	CompactErrorResponse(r *http.Response, v CompactFailure) (*http.Response, []byte)
-	// BindOwner records completed response ownership for this selected provider
-	// and authenticated request.
+	// BindOwner records accepted response ownership and provider affinity for
+	// this selected provider and authenticated request.
 	BindOwner(ctx context.Context, id string)
 	// ObservedServiceTier reads the vendor-declared service tier recorded during
 	// response processing.

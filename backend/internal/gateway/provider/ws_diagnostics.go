@@ -470,6 +470,43 @@ func SummarizeOpenAIWSReadCloseError(err error) (status string, reason string) {
 	return NormalizeOpenAIWSLogValue(closeStatus), closeReason
 }
 
+// IsOpenAIWSPreExecutionReadError reports whether a first-frame upstream read
+// failure occurred before the upstream server accepted and started executing the
+// turn.
+//
+// Explicit drain or restart close codes (1000, 1001, 1012, 1013) and 1008 close
+// reasons reporting a missing first response.create or idle timeout prove that
+// upstream closed without running the turn. Other WebSocket close statuses
+// (including 1011 internal errors and payload rejections) return false because
+// upstream received the frame. Raw transport EOF or reset without a close frame
+// returns true only when hadIdleGap indicates a reused or multi-turn idle window
+// where local WriteJSON could buffer bytes before observing an idle peer close.
+func IsOpenAIWSPreExecutionReadError(err error, hadIdleGap bool) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	statusCode := coderws.CloseStatus(err)
+	if statusCode != -1 {
+		switch statusCode {
+		case coderws.StatusNormalClosure,
+			coderws.StatusGoingAway,
+			coderws.StatusServiceRestart,
+			coderws.StatusTryAgainLater:
+			return true
+		case coderws.StatusPolicyViolation:
+			if closeErr, ok := errors.AsType[coderws.CloseError](err); ok {
+				reason := strings.ToLower(strings.TrimSpace(closeErr.Reason))
+				return strings.Contains(reason, "missing first response.create") ||
+					strings.Contains(reason, "idle timeout")
+			}
+			return false
+		default:
+			return false
+		}
+	}
+	return hadIdleGap
+}
+
 // unwrapOpenAIWSDialBaseError exposes a nonnil WSDialError cause when
 // available, otherwise the supplied error. Nil input remains nil, letting
 // callers share classification across wrapped and ordinary dial failures.

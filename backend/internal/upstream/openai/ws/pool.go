@@ -34,7 +34,10 @@ const (
 	openAIWSConnHealthCheckIdle = 90 * time.Second
 	// Reader-dependent transports cannot complete an idle ping on their own;
 	// retirement uses this idle threshold to reclaim them before the next attempted reuse.
-	openAIWSConnIdleRecycleAfter   = 90 * time.Second
+	openAIWSConnIdleRecycleAfter = 90 * time.Second
+	// Background-prewarmed sockets have sent no initial response.create yet, so
+	// retire them well before upstream's thirty-second first-message policy deadline.
+	openAIWSPrewarmUnusedMaxIdle   = 20 * time.Second
 	openAIWSConnHealthCheckTO      = 2 * time.Second
 	openAIWSConnPrewarmExtraDelay  = 2 * time.Second
 	openAIWSAcquireCleanupInterval = 3 * time.Second
@@ -390,6 +393,16 @@ func (l *WSConnLease) SupportsIdlePingWithoutReader() bool {
 	return conn.supportsIdlePingWithoutReader()
 }
 
+// IsHealthy reports whether this lease remains unreleased and its underlying
+// connection has not observed local or asynchronous peer closure.
+func (l *WSConnLease) IsHealthy() bool {
+	conn, err := l.activeConn()
+	if err != nil {
+		return false
+	}
+	return !conn.isClosed() && !conn.isPeerClosed()
+}
+
 // MarkBroken removes and closes the retained connection through its pool when
 // the lease is still active. Nil/missing/released associations are ignored.
 // Closing can interrupt ongoing transport work, so callers select this outcome
@@ -433,8 +446,9 @@ func (l *WSConnLease) Release() {
 }
 
 // tryAcquire nonblockingly takes the connection's one available token unless
-// closure is observed. Nil connections return false. Closure is checked before
-// and after token receipt, and a token received during closure is returned.
+// local or asynchronous peer closure is observed. Nil connections return false.
+// Closure is checked before and after token receipt, and a token received
+// during closure is returned.
 //
 // A true result gives the caller exclusive pool lease ownership until release.
 // Concurrent Close can still occur after that final check, so transport work
@@ -442,23 +456,16 @@ func (l *WSConnLease) Release() {
 // coordinates lease selection; it is separate from the read/write mutexes used
 // to serialize direction operations.
 func (c *WSConn) tryAcquire() bool {
-	if c == nil {
+	if c == nil || c.isClosed() || c.isPeerClosed() {
 		return false
-	}
-	select {
-	case <-c.closedCh:
-		return false
-	default:
 	}
 	select {
 	case <-c.leaseCh:
-		select {
-		case <-c.closedCh:
+		if c.isClosed() || c.isPeerClosed() {
 			// Closure won after token receipt; return availability before declining
-			// this lease, leaving the closed-channel check to reject subsequent acquisition attempts.
+			// this lease, leaving the closure checks to reject subsequent acquisition attempts.
 			c.release()
 			return false
-		default:
 		}
 		return true
 	default:
@@ -537,14 +544,17 @@ func (c *WSConn) writeJSONWithTimeout(parent context.Context, value any, timeout
 }
 
 // writeJSON requires a nonnil connection, serializes transport writes, and
-// substitutes background for nil context. A missing transport returns the
-// closed-connection error. Success updates last-used time; transport errors
-// propagate and closure observation otherwise belongs to the caller/transport.
+// substitutes background for nil context. Missing or peer-closed transports
+// fail before writing. Success clears any unused-prewarm marker and updates
+// last-used time; transport errors propagate to the caller.
 func (c *WSConn) writeJSON(value any, writeCtx context.Context) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.ws == nil {
 		return errOpenAIWSConnClosed
+	}
+	if err := c.peerCloseError(); err != nil {
+		return err
 	}
 	if writeCtx == nil {
 		writeCtx = context.Background()
@@ -552,6 +562,7 @@ func (c *WSConn) writeJSON(value any, writeCtx context.Context) error {
 	if err := c.ws.WriteJSON(writeCtx, value); err != nil {
 		return err
 	}
+	c.awaitingFirstTurn.Store(false)
 	c.touch()
 	return nil
 }
@@ -763,6 +774,85 @@ func (c *WSConn) markPrewarmed() {
 		return
 	}
 	c.prewarmed.Store(true)
+}
+
+// isClosed reports whether local disposal has already closed closedCh or the
+// connection pointer is nil.
+func (c *WSConn) isClosed() bool {
+	if c == nil {
+		return true
+	}
+	select {
+	case <-c.closedCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// isPeerClosed reports whether the underlying transport's background reader has
+// already observed a peer close frame or read failure.
+func (c *WSConn) isPeerClosed() bool {
+	if c == nil || c.ws == nil {
+		return false
+	}
+	observer, ok := c.ws.(openai.WSPeerCloseObserver)
+	if !ok {
+		return false
+	}
+	peerClosed := observer.PeerClosed()
+	if peerClosed == nil {
+		return false
+	}
+	select {
+	case <-peerClosed:
+		return true
+	default:
+		return false
+	}
+}
+
+// peerCloseError returns the terminal peer close error observed by the
+// underlying transport's background reader, or nil while open.
+func (c *WSConn) peerCloseError() error {
+	if c == nil || c.ws == nil {
+		return nil
+	}
+	observer, ok := c.ws.(openai.WSPeerCloseObserver)
+	if !ok {
+		return nil
+	}
+	peerClosed := observer.PeerClosed()
+	if peerClosed == nil {
+		return nil
+	}
+	select {
+	case <-peerClosed:
+		if err := observer.PeerCloseErr(); err != nil {
+			return err
+		}
+		return errOpenAIWSConnClosed
+	default:
+		return nil
+	}
+}
+
+// markAwaitingFirstTurn marks a background-prewarmed connection as not yet
+// having written an initial turn request.
+func (c *WSConn) markAwaitingFirstTurn() {
+	if c == nil {
+		return
+	}
+	c.awaitingFirstTurn.Store(true)
+}
+
+// isAwaitingFirstTurn reports whether this connection was dialed by background
+// prewarming and has not yet completed its first outbound JSON write.
+func (c *WSConn) isAwaitingFirstTurn() bool {
+	if c == nil {
+		return false
+	}
+	return c.awaitingFirstTurn.Load()
 }
 
 // changeChannelLocked returns the provider change channel, lazily creating it
@@ -1202,7 +1292,7 @@ func (p *WSConnPool) acquire(ctx context.Context, req WSAcquireRequest) (lease *
 		var preferred, selected *WSConn
 		if forcePreferred {
 			preferred = ap.conns[req.PreferredConnID]
-			if !preferred.matchesCompatibility(compatibility) || p.connMaxAgeReached(preferred, now) {
+			if !preferred.matchesCompatibility(compatibility) || p.connMaxAgeReached(preferred, now) || preferred.isPeerClosed() {
 				ap.mu.Unlock()
 				closeOpenAIWSConns(evicted)
 				return nil, openai.ErrOpenAIWSPreferredConnUnavailable
@@ -1560,7 +1650,8 @@ func (p *WSConnPool) pickAvailableConnLocked(ap *openAIWSProviderPool, preferred
 	now := time.Now()
 	available := func(conn *WSConn) bool {
 		return conn.matchesCompatibility(compatibility) && !conn.isLeased() &&
-			conn.waiters.Load() == 0 && !p.connMaxAgeReached(conn, now)
+			conn.waiters.Load() == 0 && !p.connMaxAgeReached(conn, now) &&
+			!conn.isPeerClosed() && !p.connPrewarmIdleExpired(conn, now)
 	}
 	if preferred := ap.conns[preferredID]; available(preferred) && preferred.tryAcquire() {
 		return preferred

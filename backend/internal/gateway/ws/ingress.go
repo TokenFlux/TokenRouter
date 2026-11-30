@@ -289,11 +289,14 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 			}
 			responseID := strings.TrimSpace(result.RequestID)
 			if responseID != "" {
+				// Detach session cancellation so post-bridge affinity and owner writes
+				// survive a client disconnect that races completion of the bridged turn.
+				persistCtx := detachedIngressBindContext(ctx)
 				if stateStore != nil && !result.LocalWarmup {
 					ttl := o.ResponseStickyTTL
-					p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(ctx, groupID, responseID, o.ProviderID, ttl))
+					p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(persistCtx, groupID, responseID, o.ProviderID, ttl))
 				}
-				p.BindOwner(ctx, responseID)
+				p.BindOwner(persistCtx, responseID)
 			}
 			nextClientMessage, readErr := p.ReadClient()
 			if readErr != nil {
@@ -323,9 +326,9 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 	// mark it consumed before recovery so a failed repair cannot reopen the same
 	// dial loop.
 	credentialRecovered := false
-	acquireTurnLease := func(turn int, preferred string, force bool) (ConnLease, error) {
+	acquireTurnLease := func(turn int, preferred string, force bool, forceNew bool) (ConnLease, error) {
 		for {
-			lease, err := p.Acquire(turn, preferred, force, !credentialRecovered)
+			lease, err := p.Acquire(turn, preferred, force, forceNew, !credentialRecovered)
 			var recovery *AcquireRecoveryError
 			if errors.As(err, &recovery) && !credentialRecovered {
 				credentialRecovered = true
@@ -752,7 +755,10 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 		}
 		forcePreferredConn := isStrictAffinityTurn(currentPayload)
 		if sessionLease == nil {
-			acquiredLease, acquireErr := acquireTurnLease(turn, state.PreferredConnID, forcePreferredConn)
+			// Bypass idle pool reuse when retrying a pre-execution transport failure so a
+			// batch of expired prewarmed sockets cannot consume the single retry budget.
+			forceNewConn := turnRetry > 0 && !forcePreferredConn
+			acquiredLease, acquireErr := acquireTurnLease(turn, state.PreferredConnID, forcePreferredConn, forceNewConn)
 			if acquireErr != nil {
 				return fmt.Errorf("acquire upstream websocket: %w", acquireErr)
 			}
@@ -764,17 +770,21 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				unpinSessionConn(sessionConnID)
 			}
 		}
-		// Health-check a reused lease only between turns when idle ping is supported
-		// and no transport retry is active; the idle threshold suppresses checks soon
-		// after completion.
-		shouldPreflightPing := turn > 1 && sessionLease != nil && sessionLease.SupportsIdlePingWithoutReader() && turnRetry == 0
-		if shouldPreflightPing && o.PreflightPingIdle > 0 && !lastTurnFinishedAt.IsZero() {
+		// Health-check a reused lease between turns immediately when asynchronous peer
+		// closure was already observed, or after PreflightPingIdle when idle ping is supported.
+		leaseUnhealthy := turn > 1 && sessionLease != nil && !sessionLease.IsHealthy() && turnRetry == 0
+		shouldPreflightPing := leaseUnhealthy || (turn > 1 && sessionLease != nil && sessionLease.SupportsIdlePingWithoutReader() && turnRetry == 0)
+		if !leaseUnhealthy && shouldPreflightPing && o.PreflightPingIdle > 0 && !lastTurnFinishedAt.IsZero() {
 			if time.Since(lastTurnFinishedAt) < o.PreflightPingIdle {
 				shouldPreflightPing = false
 			}
 		}
 		if shouldPreflightPing {
-			if pingErr := sessionLease.PingWithTimeout(o.HealthCheckTimeout); pingErr != nil {
+			pingErr := sessionLease.PingWithTimeout(o.HealthCheckTimeout)
+			if pingErr == nil && leaseUnhealthy {
+				pingErr = errors.New("upstream websocket closed while idle")
+			}
+			if pingErr != nil {
 				p.Log(fmt.Sprintf(
 					"ingress_ws_upstream_preflight_ping_fail provider_id=%d turn=%d conn_id=%s cause=%s",
 					o.ProviderID,
@@ -869,7 +879,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				// still-admitted turn.
 				resetSessionLease(true)
 
-				acquiredLease, acquireErr := acquireTurnLease(turn, state.PreferredConnID, forcePreferredConn)
+				acquiredLease, acquireErr := acquireTurnLease(turn, state.PreferredConnID, forcePreferredConn, false)
 				if acquireErr != nil {
 					return fmt.Errorf("acquire upstream websocket after preflight ping fail: %w", acquireErr)
 				}
@@ -988,12 +998,15 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 		// affinity because no upstream response state exists, while user ownership
 		// still records unconditionally.
 		if responseID != "" {
+			// Detach session cancellation so turns drained after a mid-stream client
+			// disconnect still persist shared provider affinity and user ownership.
+			persistCtx := detachedIngressBindContext(ctx)
 			if stateStore != nil && !result.LocalWarmup {
 				ttl := o.ResponseStickyTTL
-				p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(ctx, groupID, responseID, o.ProviderID, ttl))
+				p.BindWarning(groupID, o.ProviderID, responseID, stateStore.BindResponseProvider(persistCtx, groupID, responseID, o.ProviderID, ttl))
 				stateStore.BindResponseConn(responseID, connID, ttl)
 			}
-			p.BindOwner(ctx, responseID)
+			p.BindOwner(persistCtx, responseID)
 		}
 		if stateStore != nil && state.StoreDisabled && state.SessionHash != "" {
 			stateStore.BindSessionConn(groupID, state.SessionHash, connID, o.SessionStickyTTL)
@@ -1075,4 +1088,13 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 		}
 		turn++
 	}
+}
+
+// detachedIngressBindContext preserves context values while detaching session
+// cancellation so response affinity and owner writes succeed after disconnect.
+func detachedIngressBindContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return context.WithoutCancel(ctx)
 }

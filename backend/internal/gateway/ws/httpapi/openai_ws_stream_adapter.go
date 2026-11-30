@@ -300,6 +300,12 @@ func (p *wsStreamAdapter) SummarizeClose(err error) (string, string) {
 	return gatewayprovider.SummarizeOpenAIWSReadCloseError(err)
 }
 
+// IsPreExecutionReadClose delegates initial upstream read-failure retryability
+// classification to the shared OpenAI WebSocket close diagnostic helper.
+func (p *wsStreamAdapter) IsPreExecutionReadClose(err error, hadIdleGap bool) bool {
+	return gatewayprovider.IsOpenAIWSPreExecutionReadError(err, hadIdleGap)
+}
+
 // NormalizeLog trims diagnostic text and applies the provider helper's fixed
 // substring substitutions. Blank input returns "-"; nonblank input rewrites
 // lowercase error, fallback, warning and failed to their diagnostic labels.

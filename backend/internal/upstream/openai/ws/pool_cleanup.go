@@ -60,17 +60,24 @@ func (p *WSConnPool) connMaxAgeReached(conn *WSConn, now time.Time) bool {
 	return conn != nil && maxAge > 0 && conn.age(now) >= maxAge
 }
 
+// connPrewarmIdleExpired reports whether a background-prewarmed connection has
+// remained unused long enough to approach upstream's first-message deadline.
+func (p *WSConnPool) connPrewarmIdleExpired(conn *WSConn, now time.Time) bool {
+	return conn != nil && conn.isAwaitingFirstTurn() && conn.idleDuration(now) >= openAIWSPrewarmUnusedMaxIdle
+}
+
 // retireExpiredConnsLocked removes unusable provider entries and returns
 // connections requiring later closure. Callers hold ap.mu and close the
 // returned sockets after releasing that mutex. Nil entries lose both connection
 // and pin bookkeeping.
 //
-// Closed connections retire even when their prior lease or pin state remains.
-// Live connections retain protection while leased or pinned; unprotected
-// entries retire at maximum age or the reader-dependent idle recycle threshold.
-// Waiters do not extend age eligibility. Evictions clear matching pins and
-// publish one provider-change signal under the lock, keeping acquisition
-// observations consistent before the caller performs transport cleanup.
+// Locally closed connections retire immediately, and unleased sockets whose
+// background reader already observed peer closure retire even when pinned. Live
+// connections retain protection while leased or pinned; unprotected entries
+// retire at maximum age, unused-prewarm first-message budget, or the
+// reader-dependent idle recycle threshold. Waiters do not extend age
+// eligibility. Evictions clear matching pins and publish one provider-change
+// signal under the lock before transport cleanup runs outside it.
 func (p *WSConnPool) retireExpiredConnsLocked(ap *openAIWSProviderPool, now time.Time) []*WSConn {
 	var evicted []*WSConn
 	for id, conn := range ap.conns {
@@ -84,13 +91,24 @@ func (p *WSConnPool) retireExpiredConnsLocked(ap *openAIWSProviderPool, now time
 		case <-conn.closedCh:
 			expired = true
 		default:
-			if conn.isLeased() || p.isConnPinnedLocked(ap, id) {
+			if conn.isLeased() {
+				continue
+			}
+			if conn.isPeerClosed() {
+				expired = true
+				p.metrics.scaleDownTotal.Add(1)
+				break
+			}
+			if p.isConnPinnedLocked(ap, id) {
 				continue
 			}
 			// Waiters can receive still-valid idle capacity, but maximum age takes
 			// precedence over queue retention so expired sockets cannot serve a fresh lease.
 			expired = p.connMaxAgeReached(conn, now)
-			if !conn.supportsIdlePingWithoutReader() && conn.idleDuration(now) >= openAIWSConnIdleRecycleAfter {
+			if p.connPrewarmIdleExpired(conn, now) {
+				expired = true
+				p.metrics.scaleDownTotal.Add(1)
+			} else if !conn.supportsIdlePingWithoutReader() && conn.idleDuration(now) >= openAIWSConnIdleRecycleAfter {
 				expired = true
 				p.metrics.scaleDownTotal.Add(1)
 			}

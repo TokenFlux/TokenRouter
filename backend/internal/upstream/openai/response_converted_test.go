@@ -483,3 +483,122 @@ func TestReadConvertedStreaming_CyberPolicyBeforeOutputCommitsHTTP200SSE(t *test
 	require.Equal(t, "text/event-stream", msgSink.header.Get("Content-Type"))
 	require.Contains(t, msgSink.buf.String(), "event: error")
 }
+
+// TestReadConvertedStreaming_ReusedOutputIndexPreservesReasoningAndUnrecoverableConflictFails
+// verifies that reused output_index 0 across message and reasoning items
+// delivers both reasoning and text without loss, while unrecoverable index
+// conflicts terminate with explicit client and caller errors instead of silent drops.
+func TestReadConvertedStreaming_ReusedOutputIndexPreservesReasoningAndUnrecoverableConflictFails(t *testing.T) {
+	reusedIndexSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_36ee\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\"}}\n\n" +
+		"event: response.output_item.added\n" +
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}\n\n" +
+		"event: response.output_item.added\n" +
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_0\",\"type\":\"reasoning\",\"summary\":[]}}\n\n" +
+		"event: response.reasoning_summary_part.added\n" +
+		"data: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n" +
+		"event: response.reasoning_summary_text.delta\n" +
+		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Reasoning preserved.\"}\n\n" +
+		"event: response.reasoning_summary_text.done\n" +
+		"data: {\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":0,\"text\":\"Reasoning preserved.\"}\n\n" +
+		"event: response.reasoning_summary_part.done\n" +
+		"data: {\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"Reasoning preserved.\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_0\",\"type\":\"reasoning\",\"encrypted_content\":\"gAAAAAB_36ee\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Reasoning preserved.\"}]}}\n\n" +
+		"event: response.content_part.added\n" +
+		"data: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\n" +
+		"event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_0\",\"output_index\":0,\"content_index\":0,\"delta\":\"Body preserved.\"}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Body preserved.\"}]}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_36ee\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[{\"id\":\"rs_0\",\"type\":\"reasoning\",\"encrypted_content\":\"gAAAAAB_36ee\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Reasoning preserved.\"}]},{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Body preserved.\"}]}],\"usage\":{\"input_tokens\":20,\"output_tokens\":12}}}\n\n"
+
+	msgSink := &convertedTestSink{}
+	resMsg, errMsg := ReadConvertedStreaming(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Request-Id": []string{"36ee9267"}}, Body: io.NopCloser(strings.NewReader(reusedIndexSSE))},
+		upstream.NewDeferredOutputContext(msgSink),
+		newTestMessagesToResponsesExchange(t),
+		ConvertedResponseOptions{},
+		"claude-sonnet-4-5", "gpt-5.4", time.Now(),
+	)
+	require.NoError(t, errMsg)
+	require.NotNil(t, resMsg)
+	require.Contains(t, msgSink.buf.String(), "Reasoning preserved.")
+	require.Contains(t, msgSink.buf.String(), "Body preserved.")
+	require.Contains(t, msgSink.buf.String(), "event: message_stop")
+
+	chatBufSink := &convertedTestSink{}
+	resBuf, errBuf := ReadConvertedBuffered(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(reusedIndexSSE))},
+		upstream.NewDeferredOutputContext(chatBufSink),
+		newTestChatToResponsesExchange(t, false),
+		ConvertedResponseOptions{},
+		"gpt-5.4", "gpt-5.4", time.Now(),
+	)
+	require.NoError(t, errBuf)
+	require.NotNil(t, resBuf)
+	require.Contains(t, chatBufSink.buf.String(), "Reasoning preserved.")
+	require.Contains(t, chatBufSink.buf.String(), "Body preserved.")
+
+	// Unrecoverable conflict after partial text output must abort explicitly with an error event.
+	unrecoverableSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_conflict\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\"}}\n\n" +
+		"event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"Partial body\"}\n\n" +
+		"event: response.output_item.added\n" +
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_conflict\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n"
+
+	conflictSink := &convertedTestSink{}
+	_, errConflict := ReadConvertedStreaming(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Request-Id": []string{"req_conflict"}}, Body: io.NopCloser(strings.NewReader(unrecoverableSSE))},
+		upstream.NewDeferredOutputContext(conflictSink),
+		newTestMessagesToResponsesExchange(t),
+		ConvertedResponseOptions{DefaultErrorType: "api_error"},
+		"claude-sonnet-4-5", "gpt-5.4", time.Now(),
+	)
+	require.Error(t, errConflict)
+	require.Contains(t, errConflict.Error(), "conflicting item at output_index 0")
+	require.Contains(t, conflictSink.buf.String(), "event: error")
+	require.NotContains(t, conflictSink.buf.String(), "event: message_stop")
+
+	// Buffered mode must also fail explicitly with 502 and commit observed losses.
+	lossAndConflictSSE := "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_conflict\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\"}}\n\n" +
+		"event: response.output_item.done\n" +
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_loss\",\"type\":\"reasoning\",\"encrypted_content\":\"gAAAAAB_drop\",\"summary\":[]}}\n\n" +
+		"event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"Partial body\"}\n\n" +
+		"event: response.output_item.added\n" +
+		"data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n\n"
+
+	conflictBufSink := &convertedTestSink{}
+	bufEx := newTestChatToResponsesExchange(t, false)
+	_, errConflictBuf := ReadConvertedBuffered(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(lossAndConflictSSE))},
+		upstream.NewDeferredOutputContext(conflictBufSink),
+		bufEx,
+		ConvertedResponseOptions{DefaultErrorType: "api_error"},
+		"gpt-5.4", "gpt-5.4", time.Now(),
+	)
+	require.Error(t, errConflictBuf)
+	require.Equal(t, http.StatusBadGateway, conflictBufSink.status)
+	require.NotEmpty(t, bufEx.Losses(), "buffered conversion error must commit observed losses onto exchange")
+
+	// Disconnected streaming client must still finalize stream losses without writing further SSE frames.
+	discSink := &convertedTestSink{failAfterWrites: 1}
+	discEx := newTestChatToResponsesExchange(t, false)
+	resDisc, errDisc := ReadConvertedStreaming(
+		&http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Request-Id": []string{"req_disc"}}, Body: io.NopCloser(strings.NewReader(lossAndConflictSSE))},
+		upstream.NewDeferredOutputContext(discSink),
+		discEx,
+		ConvertedResponseOptions{DefaultErrorType: "api_error"},
+		"gpt-5.4", "gpt-5.4", time.Now(),
+	)
+	require.Error(t, errDisc)
+	require.NotNil(t, resDisc)
+	require.True(t, resDisc.ClientDisconnect)
+	require.NotEmpty(t, discEx.Losses(), "disconnected stream failure must still commit observed losses")
+}

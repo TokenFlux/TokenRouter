@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -22,12 +23,13 @@ import (
 //
 // StreamDecoder normalizes lifecycle envelopes through
 // openai.ResponseLifecycleNormalizer while validating raw usage envelopes via
-// wirejson before sjson repairs run. Output item slots serialize through
-// ir.Sequencer so concurrent or out-of-order item updates still emit strictly
-// sequential single-open-part events, empty output_text/refusal blocks defer
-// EventPartStart until non-empty content or metadata arrives for Law S2 parity,
-// and non-custom tool arguments failing single-JSON validation mark the call
-// Incomplete and finish with EventError.
+// wirejson before sjson repairs run. Output item slots resolve by non-empty
+// item_id before output_index so reused indices and unstarted preludes preserve
+// distinct items, and serialize through ir.Sequencer so out-of-order updates
+// emit strictly sequential single-open-part events. Empty output_text/refusal
+// blocks defer EventPartStart until content or metadata arrives for Law S2
+// parity, terminal snapshots supplement unstreamed items, and invalid tool JSON
+// marks the call Incomplete before finishing with EventError.
 
 // wireStreamEvent decodes one incoming OpenAI Responses SSE JSON payload.
 type wireStreamEvent struct {
@@ -61,22 +63,23 @@ type streamContentSlot struct {
 
 // streamOutputItemSlot tracks one output_index entry across its SSE lifecycle.
 type streamOutputItemSlot struct {
-	outputIndex  int                        // upstream zero-based output_index
-	itemType     string                     // message, reasoning, function_call, custom_tool_call, tool_search_call, or opaque
-	itemID       string                     // upstream item.id identifier string
-	msgExtra     ir.Extra                   // message-level Extra to attach to first surviving content part
-	usedMsgExtra bool                       // whether msgExtra was attached to a content part
-	seqKey       int                        // Sequencer slot key for non-message items
-	started      bool                       // whether EventPartStart has been pushed to Sequencer
-	closed       bool                       // whether EventPartEnd has been pushed to Sequencer
-	isSummary    bool                       // whether reasoning item observed summary_text events
-	callID       string                     // call_id locked at EventPartStart
-	namespace    string                     // tool namespace on call items
-	toolName     string                     // tool name on call items
-	itemExtra    ir.Extra                   // item-level Extra captured on added/done
-	emittedBuf   strings.Builder            // streamed reasoning text or tool arguments
-	contentSlots map[int]*streamContentSlot // message content slots keyed by content_index
-	contentOrder []int                      // observed content_index keys in arrival order
+	outputIndex   int                        // upstream zero-based output_index
+	itemType      string                     // message, reasoning, function_call, custom_tool_call, tool_search_call, or opaque
+	itemID        string                     // upstream item.id identifier string
+	msgExtra      ir.Extra                   // message-level Extra to attach to first surviving content part
+	usedMsgExtra  bool                       // whether msgExtra was attached to a content part
+	seqKey        int                        // Sequencer slot key for non-message items
+	declaredAdded bool                       // whether output_item.added explicitly declared this slot
+	started       bool                       // whether EventPartStart has been pushed to Sequencer
+	closed        bool                       // whether EventPartEnd has been pushed to Sequencer
+	isSummary     bool                       // whether reasoning item observed summary_text events
+	callID        string                     // call_id locked at EventPartStart
+	namespace     string                     // tool namespace on call items
+	toolName      string                     // tool name on call items
+	itemExtra     ir.Extra                   // item-level Extra captured on added/done
+	emittedBuf    strings.Builder            // streamed reasoning text or tool arguments
+	contentSlots  map[int]*streamContentSlot // message content slots keyed by content_index
+	contentOrder  []int                      // observed content_index keys in arrival order
 }
 
 // StreamDecoder decodes OpenAI Responses SSE frames into canonical sequential ir.Event values.
@@ -95,8 +98,9 @@ type StreamDecoder struct {
 	sawOutputItem      bool                               // true once any output item slot produced IR parts
 	invalidToolArgsErr *ir.StreamError                    // non-nil when a completed call had invalid JSON args
 	pendingBareError   *ir.StreamError                    // buffered standalone error frame awaiting recovery or EOF
-	items              map[int]*streamOutputItemSlot      // tracked output items keyed by output_index
-	itemOrder          []int                              // observed output_index keys in arrival order
+	slots              []*streamOutputItemSlot            // allocated output item slots in arrival order
+	slotsByIndex       map[int]*streamOutputItemSlot      // current active or latest output item slot per output_index
+	slotsByID          map[string]*streamOutputItemSlot   // output item slots keyed by non-empty item_id
 }
 
 // parsedResponseBlock holds a validated response message content block decoded
@@ -109,9 +113,11 @@ type parsedResponseBlock struct {
 	extra       ir.Extra        // collision-safe block Extra members
 }
 
-// supplementItem pairs raw JSON bytes with a pre-validated output item from a
-// terminal response envelope when no item events arrived earlier on the stream.
+// supplementItem pairs raw JSON bytes with a pre-validated output item and any
+// matched in-progress slot from a terminal response envelope.
 type supplementItem struct {
+	idx  int                    // zero-based index inside terminal response.output
+	slot *streamOutputItemSlot  // matched open slot or nil when unstreamed
 	raw  []byte                 // trimmed JSON object bytes of the output item
 	item wireResponseOutputItem // unmarshaled output item metadata
 }
@@ -121,7 +127,8 @@ type supplementItem struct {
 // accumulation state and must not be shared concurrently across streams.
 func NewStreamDecoder() *StreamDecoder {
 	return &StreamDecoder{
-		items: make(map[int]*streamOutputItemSlot),
+		slotsByIndex: make(map[int]*streamOutputItemSlot),
+		slotsByID:    make(map[string]*streamOutputItemSlot),
 	}
 }
 
@@ -259,7 +266,7 @@ func (d *StreamDecoder) Decode(frame sse.Frame) ([]ir.Event, error) {
 
 	case "response.reasoning_summary_part.added":
 		outIdx := derefIndex(ev.OutputIndex)
-		slot := d.getOrCreateItemSlot(outIdx, "reasoning")
+		slot := d.resolveStreamSlot(ev, "reasoning")
 		if slot.itemType != "reasoning" {
 			return nil, fmt.Errorf("reasoning_summary_part.added targets non-reasoning output_index %d (%s)", outIdx, slot.itemType)
 		}
@@ -373,14 +380,50 @@ func (d *StreamDecoder) pushSlot(slotKey int, ev ir.Event) []ir.Event {
 	return d.seq.Push(ev)
 }
 
-// getOrCreateItemSlot looks up or allocates the streamOutputItemSlot at outIdx.
-func (d *StreamDecoder) getOrCreateItemSlot(outIdx int, defaultType string) *streamOutputItemSlot {
-	if slot, ok := d.items[outIdx]; ok {
-		if slot.itemType == "" && defaultType != "" {
-			slot.itemType = defaultType
-		}
-		return slot
+// hasStartedIR reports whether s or any nested message content slot has pushed
+// EventPartStart into Sequencer.
+func (s *streamOutputItemSlot) hasStartedIR() bool {
+	if s.started {
+		return true
 	}
+	for _, cs := range s.contentSlots {
+		if cs.started {
+			return true
+		}
+	}
+	return false
+}
+
+// slotMatchesStreamCategory reports whether itemType can accept delta or done
+// frames whose default inferred item category is wantType.
+func slotMatchesStreamCategory(itemType, wantType string) bool {
+	if itemType == "" || wantType == "" {
+		return true
+	}
+	if wantType == "function_call" || wantType == "custom_tool_call" {
+		return itemType == "function_call" || itemType == "custom_tool_call"
+	}
+	return itemType == wantType
+}
+
+// bindSlotID associates trimmed itemID with slot in d.slotsByID when non-empty
+// and consistent with any existing slot identifier.
+func (d *StreamDecoder) bindSlotID(slot *streamOutputItemSlot, itemID string) {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return
+	}
+	if slot.itemID == "" {
+		slot.itemID = itemID
+	}
+	if slot.itemID == itemID {
+		d.slotsByID[itemID] = slot
+	}
+}
+
+// newItemSlot allocates a streamOutputItemSlot in arrival order, optionally
+// updates d.slotsByIndex[outIdx], and registers any non-empty itemID.
+func (d *StreamDecoder) newItemSlot(outIdx int, itemID string, defaultType string, bindIndex bool) *streamOutputItemSlot {
 	slot := &streamOutputItemSlot{
 		outputIndex:  outIdx,
 		itemType:     defaultType,
@@ -390,9 +433,189 @@ func (d *StreamDecoder) getOrCreateItemSlot(outIdx int, defaultType string) *str
 	if defaultType != "" && defaultType != "message" {
 		slot.seqKey = d.allocSeqKey()
 	}
-	d.items[outIdx] = slot
-	d.itemOrder = append(d.itemOrder, outIdx)
+	d.slots = append(d.slots, slot)
+	if bindIndex {
+		d.slotsByIndex[outIdx] = slot
+	}
+	d.bindSlotID(slot, itemID)
 	return slot
+}
+
+// resolveStreamSlot locates or creates the target item slot for a content,
+// reasoning, or tool-argument frame using item_id first and output_index second.
+//
+// Explicit item_id lookups keep reasoning and message deltas bound to their
+// owning items even when an upstream proxy reuses output_index 0 across items.
+// When an item at output_index already closed and a subsequent event targets a
+// different category without item_id, resolveStreamSlot resumes any earlier
+// unclosed matching slot at that index or allocates a fresh slot.
+func (d *StreamDecoder) resolveStreamSlot(ev wireStreamEvent, defaultType string) *streamOutputItemSlot {
+	outIdx := derefIndex(ev.OutputIndex)
+	id := strings.TrimSpace(ev.ItemID)
+	if id != "" {
+		if byID, ok := d.slotsByID[id]; ok {
+			if byID.itemType == "" && defaultType != "" {
+				byID.itemType = defaultType
+				if defaultType != "message" && byID.seqKey < 0 {
+					byID.seqKey = d.allocSeqKey()
+				}
+			}
+			return byID
+		}
+	}
+	slot, ok := d.slotsByIndex[outIdx]
+	if !ok {
+		return d.newItemSlot(outIdx, id, defaultType, true)
+	}
+	if id != "" && slot.itemID != "" && slot.itemID != id {
+		return d.newItemSlot(outIdx, id, defaultType, ev.OutputIndex != nil || slot.closed)
+	}
+	if !slot.closed && !slot.hasStartedIR() && defaultType != "" && !slotMatchesStreamCategory(slot.itemType, defaultType) {
+		if !slot.declaredAdded && slot.itemID == "" {
+			slot.closed = true
+			return d.newItemSlot(outIdx, id, defaultType, true)
+		}
+		if slot.itemID != "" || id != "" {
+			return d.newItemSlot(outIdx, id, defaultType, true)
+		}
+	}
+	if slot.closed && defaultType != "" && !slotMatchesStreamCategory(slot.itemType, defaultType) {
+		for _, candidate := range slices.Backward(d.slots) {
+			if !candidate.closed &&
+				candidate.outputIndex == outIdx &&
+				slotMatchesStreamCategory(candidate.itemType, defaultType) &&
+				(id == "" || candidate.itemID == "" || candidate.itemID == id) {
+				d.bindSlotID(candidate, id)
+				d.slotsByIndex[outIdx] = candidate
+				return candidate
+			}
+		}
+		return d.newItemSlot(outIdx, id, defaultType, true)
+	}
+	if slot.itemType == "" && defaultType != "" {
+		slot.itemType = defaultType
+		if defaultType != "message" && slot.seqKey < 0 {
+			slot.seqKey = d.allocSeqKey()
+		}
+	}
+	d.bindSlotID(slot, id)
+	return slot
+}
+
+// resolveAddedItemSlot selects or allocates the slot for response.output_item.added,
+// distinguishing compatible early-delta pre-creation and distinct-ID index reuse
+// from unrecoverable open-slot conflicts.
+//
+// Matching item.id entries reuse pre-created slots unless an incompatible item
+// type or tool name has already emitted IR output, and already closed IDs report
+// duplicateAdded true so duplicate terminal replays stay suppressed. When an
+// upstream proxy reuses outIdx across distinct item IDs or ahead of IR output,
+// a fresh slot is allocated while keeping the earlier slot addressable by ID.
+func (d *StreamDecoder) resolveAddedItemSlot(outIdx int, item wireResponseOutputItem) (*streamOutputItemSlot, bool, error) {
+	id := strings.TrimSpace(item.ID)
+	if id != "" {
+		if byID, ok := d.slotsByID[id]; ok {
+			if byID.itemType != "" && byID.itemType != item.Type {
+				if !byID.closed && !byID.hasStartedIR() {
+					byID.itemType = item.Type
+					byID.outputIndex = outIdx
+					d.slotsByIndex[outIdx] = byID
+					return byID, false, nil
+				}
+				return nil, false, fmt.Errorf("decode output_item.added: conflicting item at output_index %d", outIdx)
+			}
+			if byID.closed {
+				return byID, true, nil
+			}
+			if byID.started && (item.Type == "function_call" || item.Type == "custom_tool_call") && byID.toolName != item.Name {
+				return nil, false, fmt.Errorf("decode output_item.added: conflicting item at output_index %d", outIdx)
+			}
+			byID.itemType = item.Type
+			byID.outputIndex = outIdx
+			d.slotsByIndex[outIdx] = byID
+			return byID, false, nil
+		}
+	}
+
+	existing, ok := d.slotsByIndex[outIdx]
+	if !ok || existing.closed {
+		return d.newItemSlot(outIdx, id, item.Type, true), false, nil
+	}
+	if (existing.itemID == "" || id == "" || existing.itemID == id) &&
+		(existing.itemType == "" || existing.itemType == item.Type) {
+		if existing.started && (item.Type == "function_call" || item.Type == "custom_tool_call") && existing.toolName != item.Name {
+			return nil, false, fmt.Errorf("decode output_item.added: conflicting item at output_index %d", outIdx)
+		}
+		existing.itemType = item.Type
+		d.bindSlotID(existing, id)
+		return existing, false, nil
+	}
+	if !existing.hasStartedIR() && existing.itemID == "" {
+		// Retire an unstarted ID-less placeholder created by an empty prelude frame
+		// before allocating the declared output item at outIdx.
+		existing.closed = true
+		return d.newItemSlot(outIdx, id, item.Type, true), false, nil
+	}
+	if (existing.itemID != "" && id != "" && existing.itemID != id) ||
+		(!existing.hasStartedIR() && (existing.itemID != "" || id != "")) {
+		// Upstream reused outIdx for a distinct item while existing has its own ID or
+		// has not emitted IR events yet; keep existing addressable and bind the new slot.
+		return d.newItemSlot(outIdx, id, item.Type, true), false, nil
+	}
+	return nil, false, fmt.Errorf("decode output_item.added: conflicting item at output_index %d", outIdx)
+}
+
+// resolveDoneItemSlot selects or allocates the target slot for response.output_item.done,
+// matching by item.id first and falling back to compatible slots at outIdx.
+//
+// Explicit item.id matches return their owning slot unless an incompatible type
+// already emitted IR output. Without an ID hit, resolveDoneItemSlot scans open
+// slots at outIdx before allocating a fresh slot for distinct IDs or closed
+// items, and returns an error when an active ID-less slot conflicts in type.
+func (d *StreamDecoder) resolveDoneItemSlot(outIdx int, item wireResponseOutputItem) (*streamOutputItemSlot, error) {
+	id := strings.TrimSpace(item.ID)
+	if id != "" {
+		if byID, ok := d.slotsByID[id]; ok {
+			if byID.hasStartedIR() && byID.itemType != "" && byID.itemType != item.Type {
+				return nil, fmt.Errorf("decode output_item.done: conflicting item at output_index %d", outIdx)
+			}
+			return byID, nil
+		}
+	}
+	existing, ok := d.slotsByIndex[outIdx]
+	if !ok {
+		return d.newItemSlot(outIdx, id, item.Type, true), nil
+	}
+	if !existing.closed &&
+		(existing.itemType == "" || existing.itemType == item.Type) &&
+		(existing.itemID == "" || id == "" || existing.itemID == id) {
+		d.bindSlotID(existing, id)
+		return existing, nil
+	}
+	for _, candidate := range slices.Backward(d.slots) {
+		if !candidate.closed &&
+			candidate.outputIndex == outIdx &&
+			candidate.itemType == item.Type &&
+			(candidate.itemID == "" || id == "" || candidate.itemID == id) {
+			d.bindSlotID(candidate, id)
+			return candidate, nil
+		}
+	}
+	if existing.closed {
+		if (id != "" && existing.itemID != id) || existing.itemType != item.Type {
+			return d.newItemSlot(outIdx, id, item.Type, true), nil
+		}
+		return existing, nil
+	}
+	if (existing.itemID != "" && id != "" && existing.itemID != id) ||
+		(!existing.hasStartedIR() && (existing.itemID != "" || id != "")) {
+		return d.newItemSlot(outIdx, id, item.Type, true), nil
+	}
+	if !existing.hasStartedIR() && existing.itemID == "" && id == "" {
+		existing.itemType = item.Type
+		return existing, nil
+	}
+	return nil, fmt.Errorf("decode output_item.done: conflicting item at output_index %d", outIdx)
 }
 
 // handleOutputItemAdded processes response.output_item.added for reasoning,
@@ -446,14 +669,16 @@ func (d *StreamDecoder) handleOutputItemAdded(ev wireStreamEvent) ([]ir.Event, e
 		}
 	}
 
-	if existing, ok := d.items[outIdx]; ok && (existing.started || existing.closed || (existing.itemType != "" && existing.itemType != item.Type)) {
-		return nil, fmt.Errorf("decode output_item.added: conflicting item at output_index %d", outIdx)
+	slot, ignoreDuplicate, err := d.resolveAddedItemSlot(outIdx, item)
+	if err != nil {
+		return nil, err
 	}
-	slot := d.getOrCreateItemSlot(outIdx, item.Type)
+	if ignoreDuplicate {
+		return d.ensureStarted(), nil
+	}
+	slot.declaredAdded = true
 	slot.itemType = item.Type
-	if item.ID != "" {
-		slot.itemID = item.ID
-	}
+	d.bindSlotID(slot, item.ID)
 
 	out := d.ensureStarted()
 
@@ -630,12 +855,9 @@ func (d *StreamDecoder) handleContentPartAdded(ev wireStreamEvent) ([]ir.Event, 
 	}
 	outIdx := derefIndex(ev.OutputIndex)
 	cIdx := derefIndex(ev.ContentIndex)
-	slot := d.getOrCreateItemSlot(outIdx, "message")
+	slot := d.resolveStreamSlot(ev, "message")
 	if slot.itemType != "message" {
 		return nil, fmt.Errorf("content_part.added targets non-message output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	out := d.ensureStarted()
 	out = append(out, d.openOrSeedMessageBlock(slot, cIdx, pb)...)
@@ -742,12 +964,9 @@ func (d *StreamDecoder) handleContentDelta(ev wireStreamEvent, kind ir.PartKind)
 	}
 	outIdx := derefIndex(ev.OutputIndex)
 	cIdx := derefIndex(ev.ContentIndex)
-	slot := d.getOrCreateItemSlot(outIdx, "message")
+	slot := d.resolveStreamSlot(ev, "message")
 	if slot.itemType != "message" {
 		return nil, fmt.Errorf("content delta targets non-message output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	wireType := "output_text"
 	if kind == ir.PartRefusal {
@@ -781,12 +1000,9 @@ func (d *StreamDecoder) handleContentTextDone(ev wireStreamEvent, kind ir.PartKi
 	}
 	outIdx := derefIndex(ev.OutputIndex)
 	cIdx := derefIndex(ev.ContentIndex)
-	slot := d.getOrCreateItemSlot(outIdx, "message")
+	slot := d.resolveStreamSlot(ev, "message")
 	if slot.itemType != "message" {
 		return nil, fmt.Errorf("content text done targets non-message output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	cs := d.getOrCreateContentSlot(slot, cIdx, wireType)
 	if cs.closed {
@@ -832,12 +1048,9 @@ func (d *StreamDecoder) handleContentPartDone(ev wireStreamEvent) ([]ir.Event, e
 
 	outIdx := derefIndex(ev.OutputIndex)
 	cIdx := derefIndex(ev.ContentIndex)
-	slot := d.getOrCreateItemSlot(outIdx, "message")
+	slot := d.resolveStreamSlot(ev, "message")
 	if slot.itemType != "message" {
 		return nil, fmt.Errorf("content_part.done targets non-message output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	cs := d.getOrCreateContentSlot(slot, cIdx, wireType)
 	if cs.closed {
@@ -915,12 +1128,9 @@ func (d *StreamDecoder) closeContentSlotWithBlock(slot *streamOutputItemSlot, cs
 // Targeting an output_index bound to a non-reasoning item type returns an error.
 func (d *StreamDecoder) handleReasoningDelta(ev wireStreamEvent, summary bool) ([]ir.Event, error) {
 	outIdx := derefIndex(ev.OutputIndex)
-	slot := d.getOrCreateItemSlot(outIdx, "reasoning")
+	slot := d.resolveStreamSlot(ev, "reasoning")
 	if slot.itemType != "reasoning" {
 		return nil, fmt.Errorf("reasoning delta targets non-reasoning output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	if summary {
 		slot.isSummary = true
@@ -941,12 +1151,9 @@ func (d *StreamDecoder) handleReasoningDelta(ev wireStreamEvent, summary bool) (
 // Non-reasoning output_index collisions return an error without mutating Sequencer.
 func (d *StreamDecoder) handleReasoningSegmentDone(ev wireStreamEvent, summary bool) ([]ir.Event, error) {
 	outIdx := derefIndex(ev.OutputIndex)
-	slot := d.getOrCreateItemSlot(outIdx, "reasoning")
+	slot := d.resolveStreamSlot(ev, "reasoning")
 	if slot.itemType != "reasoning" {
 		return nil, fmt.Errorf("reasoning done targets non-reasoning output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	if summary {
 		slot.isSummary = true
@@ -971,12 +1178,9 @@ func (d *StreamDecoder) handleReasoningSegmentDone(ev wireStreamEvent, summary b
 // Sequencer. Incompatible item types on the targeted output_index return an error.
 func (d *StreamDecoder) handleToolArgumentsDelta(ev wireStreamEvent, defaultItemType string) ([]ir.Event, error) {
 	outIdx := derefIndex(ev.OutputIndex)
-	slot := d.getOrCreateItemSlot(outIdx, defaultItemType)
+	slot := d.resolveStreamSlot(ev, defaultItemType)
 	if slot.itemType != "function_call" && slot.itemType != "custom_tool_call" {
 		return nil, fmt.Errorf("tool arguments delta targets incompatible output_index %d (%s)", outIdx, slot.itemType)
-	}
-	if ev.ItemID != "" && slot.itemID == "" {
-		slot.itemID = ev.ItemID
 	}
 	out := d.ensureItemSlotStarted(slot)
 	if ev.Delta != nil && *ev.Delta != "" && !slot.closed {
@@ -998,7 +1202,7 @@ func (d *StreamDecoder) handleToolArgumentsDone(ev wireStreamEvent, evType strin
 		defaultType = "custom_tool_call"
 	}
 	outIdx := derefIndex(ev.OutputIndex)
-	slot := d.getOrCreateItemSlot(outIdx, defaultType)
+	slot := d.resolveStreamSlot(ev, defaultType)
 	if slot.itemType != "function_call" && slot.itemType != "custom_tool_call" {
 		return nil, fmt.Errorf("tool arguments done targets incompatible output_index %d (%s)", outIdx, slot.itemType)
 	}
@@ -1043,26 +1247,64 @@ func (d *StreamDecoder) handleOutputItemDone(ev wireStreamEvent) ([]ir.Event, er
 	}
 
 	outIdx := derefIndex(ev.OutputIndex)
-	return d.completeItemFromSnapshot(outIdx, item, rawItem)
+	slot, err := d.resolveDoneItemSlot(outIdx, item)
+	if err != nil {
+		return nil, err
+	}
+	return d.completeSlotFromSnapshot(slot, outIdx, item, rawItem)
 }
 
-// completeItemFromSnapshot closes or one-shot emits the slot at outIdx from item
-// after validating item fields so failed decodes never mutate Sequencer state.
+// matchSnapshotSlot matches one item from a terminal response.output snapshot
+// against an already-allocated stream slot, marking matched slots in used so
+// repeated same-type items in response.output stay distinct.
+func (d *StreamDecoder) matchSnapshotSlot(idx int, item wireResponseOutputItem, used map[*streamOutputItemSlot]bool) *streamOutputItemSlot {
+	id := strings.TrimSpace(item.ID)
+	if id != "" {
+		if byID, ok := d.slotsByID[id]; ok && !used[byID] && (byID.itemType == "" || byID.itemType == item.Type) {
+			used[byID] = true
+			return byID
+		}
+	}
+	for _, s := range d.slots {
+		if !used[s] &&
+			s.outputIndex == idx &&
+			s.itemType == item.Type &&
+			(s.itemID == "" || id == "" || s.itemID == id) {
+			used[s] = true
+			return s
+		}
+	}
+	for _, s := range d.slots {
+		if !used[s] &&
+			s.itemType == item.Type &&
+			(s.itemID == "" || id == "") {
+			used[s] = true
+			return s
+		}
+	}
+	return nil
+}
+
+// completeSlotFromSnapshot closes or one-shot emits slot from item after
+// validating item fields so failed decodes never mutate Sequencer state.
 //
-// When an upstream server sends output_item.done without preceding added or
-// delta events, completeItemFromSnapshot synthesizes the missing opening and
-// suffix delta steps before closing the slot. Malformed non-custom JSON tool
-// arguments mark the closed call Incomplete and arm invalidToolArgsErr so the
-// terminal lifecycle frame emits EventError instead of EventResponseEnd.
-func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOutputItem, rawItem []byte) ([]ir.Event, error) {
+// When an upstream server sends output_item.done or response.completed without
+// preceding added or delta events, completeSlotFromSnapshot synthesizes the
+// missing opening and suffix delta steps before closing slot. Malformed
+// non-custom JSON tool arguments mark the closed call Incomplete and arm
+// invalidToolArgsErr so the terminal lifecycle frame emits EventError.
+func (d *StreamDecoder) completeSlotFromSnapshot(slot *streamOutputItemSlot, outIdx int, item wireResponseOutputItem, rawItem []byte) ([]ir.Event, error) {
 	item.Type = strings.TrimSpace(item.Type)
 	effType := item.Type
-	if existing, ok := d.items[outIdx]; ok && existing.started {
-		effType = existing.itemType
+	if slot.started && slot.itemType != "" {
+		effType = slot.itemType
 	}
 
 	switch effType {
 	case "message":
+		if slot.closed {
+			return d.ensureStarted(), nil
+		}
 		parsedBlocks := make([]parsedResponseBlock, len(item.Content))
 		for cIdx, rawBlock := range item.Content {
 			txt, kind, anns, extra, err := decodeResponseContentBlock(rawBlock, fmt.Sprintf("output[%d].content[%d]", outIdx, cIdx))
@@ -1077,13 +1319,10 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 				extra:       extra,
 			}
 		}
-		slot := d.getOrCreateItemSlot(outIdx, item.Type)
-		if !slot.started {
+		if !slot.hasStartedIR() {
 			slot.itemType = item.Type
 		}
-		if item.ID != "" {
-			slot.itemID = item.ID
-		}
+		d.bindSlotID(slot, item.ID)
 		out := d.ensureStarted()
 		if slot.msgExtra.IsZero() {
 			slot.msgExtra = extractResponseMessageExtra(item.Unknown)
@@ -1106,20 +1345,17 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 		return out, nil
 
 	case "reasoning":
-		if existing, ok := d.items[outIdx]; ok && existing.closed {
+		if slot.closed {
 			return d.ensureStarted(), nil
 		}
 		endPart, err := decodeResponseReasoningOutput(item, fmt.Sprintf("output[%d]", outIdx))
 		if err != nil {
 			return nil, err
 		}
-		slot := d.getOrCreateItemSlot(outIdx, item.Type)
 		if !slot.started {
 			slot.itemType = item.Type
 		}
-		if item.ID != "" {
-			slot.itemID = item.ID
-		}
+		d.bindSlotID(slot, item.ID)
 		if endPart.ID == "" {
 			endPart.ID = slot.itemID
 		}
@@ -1156,19 +1392,16 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 		return out, nil
 
 	case "function_call", "custom_tool_call", "tool_search_call":
-		if existing, ok := d.items[outIdx]; ok && existing.closed {
+		if slot.closed {
 			return d.ensureStarted(), nil
 		}
-		return d.completeCallSlot(outIdx, effType, item)
+		return d.completeCallSlot(slot, outIdx, effType, item)
 
 	default:
-		slot := d.getOrCreateItemSlot(outIdx, item.Type)
 		if !slot.started {
 			slot.itemType = item.Type
 		}
-		if item.ID != "" {
-			slot.itemID = item.ID
-		}
+		d.bindSlotID(slot, item.ID)
 		out := d.ensureStarted()
 		if slot.closed {
 			return out, nil
@@ -1208,19 +1441,19 @@ func (d *StreamDecoder) completeItemFromSnapshot(outIdx int, item wireResponseOu
 // Call.Incomplete and record d.invalidToolArgsErr for terminal EventError
 // reporting instead of returning an immediate decode error.
 func (d *StreamDecoder) completeCallSlot(
+	slot *streamOutputItemSlot,
 	outIdx int,
 	effType string,
 	item wireResponseOutputItem,
 ) ([]ir.Event, error) {
 	path := fmt.Sprintf("output[%d]", outIdx)
-	existing := d.items[outIdx]
 	var endPart ir.Part
 	var err error
 
 	switch effType {
 	case "custom_tool_call":
-		if item.Name == "" && existing != nil {
-			item.Name = existing.toolName
+		if item.Name == "" && slot != nil {
+			item.Name = slot.toolName
 		}
 		endPart, err = decodeResponseCustomCallOutput(item, path)
 		if err != nil {
@@ -1232,8 +1465,8 @@ func (d *StreamDecoder) completeCallSlot(
 			return nil, err
 		}
 	default:
-		if item.Name == "" && existing != nil {
-			item.Name = existing.toolName
+		if item.Name == "" && slot != nil {
+			item.Name = slot.toolName
 		}
 		endPart, err = decodeResponseFunctionCallOutput(item, false, path)
 		if err != nil {
@@ -1241,13 +1474,10 @@ func (d *StreamDecoder) completeCallSlot(
 		}
 	}
 
-	slot := d.getOrCreateItemSlot(outIdx, effType)
 	if !slot.started {
 		slot.itemType = effType
 	}
-	if item.ID != "" {
-		slot.itemID = item.ID
-	}
+	d.bindSlotID(slot, item.ID)
 	if endPart.ID == "" {
 		endPart.ID = slot.itemID
 	}
@@ -1333,8 +1563,8 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 		return nil, fmt.Errorf("decode %s.response: %w", evType, err)
 	}
 	var parsedSupplements []supplementItem
-	if !d.sawOutputItem && len(resp.Output) > 0 {
-		parsedSupplements = make([]supplementItem, len(resp.Output))
+	if len(resp.Output) > 0 {
+		matchedSlots := make(map[*streamOutputItemSlot]bool, len(d.slots))
 		for idx, rawElem := range resp.Output {
 			elemTrim := bytes.TrimSpace(rawElem)
 			var item wireResponseOutputItem
@@ -1344,6 +1574,10 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 			item.Type = strings.TrimSpace(item.Type)
 			if item.Type == "" {
 				return nil, fmt.Errorf("decode %s.response.output[%d]: missing item.type", evType, idx)
+			}
+			matched := d.matchSnapshotSlot(idx, item, matchedSlots)
+			if matched != nil && matched.closed {
+				continue
 			}
 			if _, _, err := decodeResponseOutputItem(elemTrim, fmt.Sprintf("output[%d]", idx)); err != nil &&
 				item.Type != "function_call" && item.Type != "tool_search_call" {
@@ -1357,7 +1591,12 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 					return nil, err
 				}
 			}
-			parsedSupplements[idx] = supplementItem{raw: elemTrim, item: item}
+			parsedSupplements = append(parsedSupplements, supplementItem{
+				idx:  idx,
+				slot: matched,
+				raw:  elemTrim,
+				item: item,
+			})
 		}
 	}
 
@@ -1366,8 +1605,12 @@ func (d *StreamDecoder) handleTerminalLifecycle(
 
 	out := d.ensureStarted()
 
-	for idx, sup := range parsedSupplements {
-		events, err := d.completeItemFromSnapshot(idx, sup.item, sup.raw)
+	for _, sup := range parsedSupplements {
+		targetSlot := sup.slot
+		if targetSlot == nil {
+			targetSlot = d.newItemSlot(sup.idx, sup.item.ID, sup.item.Type, false)
+		}
+		events, err := d.completeSlotFromSnapshot(targetSlot, sup.idx, sup.item, sup.raw)
 		if err != nil {
 			return nil, err
 		}
@@ -1435,8 +1678,7 @@ func (d *StreamDecoder) finishWithError(se *ir.StreamError) []ir.Event {
 // tool_search_call arguments, recording d.invalidToolArgsErr on violations.
 func (d *StreamDecoder) closeDanglingSlots(abnormal bool) []ir.Event {
 	var out []ir.Event
-	for _, outIdx := range d.itemOrder {
-		slot := d.items[outIdx]
+	for _, slot := range d.slots {
 		if slot.closed {
 			continue
 		}

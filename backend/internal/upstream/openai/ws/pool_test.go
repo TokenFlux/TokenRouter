@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -2153,4 +2155,102 @@ func TestOpenAIWSConnPool_SnapshotTransportMetrics(t *testing.T) {
 	// Float tolerance applies to the derived reuse ratio; integer hit/miss
 	// counters above establish the three-request fixture independently of rounding in that ratio.
 	require.InDelta(t, 1.0/3.0, snapshot.TransportReuseRatio, 0.0001)
+}
+
+// TestOpenAIWSConnPool_EvictsPeerClosedAndAgedUnusedPrewarmSockets verifies
+// that WSConnPool skips and retires both unused background-prewarmed sockets
+// past openAIWSPrewarmUnusedMaxIdle and idle sockets whose peer closed with 1008.
+// Previously used sockets remain reusable past the prewarm first-message window.
+func TestOpenAIWSConnPool_EvictsPeerClosedAndAgedUnusedPrewarmSockets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverConn, err := coderws.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = serverConn.CloseNow() }()
+		if r.URL.Query().Get("close_idle") == "1" {
+			_ = serverConn.Close(coderws.StatusPolicyViolation, "missing first response.create message")
+			return
+		}
+		for {
+			_, _, readErr := serverConn.Read(r.Context())
+			if readErr != nil {
+				return
+			}
+			writeCtx, cancel := context.WithTimeout(r.Context(), time.Second)
+			_ = serverConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.completed"}`))
+			cancel()
+		}
+	}))
+	defer srv.Close()
+
+	cfg := &WSPoolOptions{
+		MaxConnsPerProvider: 4,
+		MinIdlePerProvider:  0,
+		MaxIdlePerProvider:  4,
+		DialTimeoutSeconds:  2,
+	}
+	pool := newStartedWSConnPoolForTest(cfg)
+	defer pool.Close()
+
+	provider := &WSPoolProvider{ID: 771, Concurrency: 4, Type: "apikey"}
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	// Dial one socket that upstream immediately closes with 1008 while idle.
+	closedLease, err := pool.Acquire(context.Background(), WSAcquireRequest{
+		Provider: provider,
+		WSURL:    wsURL + "?close_idle=1",
+	})
+	require.NoError(t, err)
+	closedID := closedLease.ConnID()
+	closedConn := closedLease.Conn
+	closedLease.Release()
+	require.Eventually(t, closedConn.isPeerClosed, 2*time.Second, 10*time.Millisecond)
+
+	// Re-acquiring that target must retire the peer-closed socket and dial a fresh ID.
+	replacementLease, err := pool.Acquire(context.Background(), WSAcquireRequest{
+		Provider: provider,
+		WSURL:    wsURL + "?close_idle=1",
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, closedID, replacementLease.ConnID())
+	require.False(t, replacementLease.Reused())
+	replacementLease.MarkBroken()
+	replacementLease.Release()
+
+	// Verify unused prewarm sockets expire at openAIWSPrewarmUnusedMaxIdle while used sockets survive.
+	healthyLease, err := pool.Acquire(context.Background(), WSAcquireRequest{
+		Provider: provider,
+		WSURL:    wsURL,
+	})
+	require.NoError(t, err)
+	healthyConn := healthyLease.Conn
+	healthyConn.markAwaitingFirstTurn()
+	healthyConn.lastUsedNano.Store(time.Now().Add(-openAIWSPrewarmUnusedMaxIdle - time.Second).UnixNano())
+	healthyLease.Conn.leaseCh <- struct{}{}
+	healthyLease.released.Store(true)
+
+	freshAfterPrewarmExpiry, err := pool.Acquire(context.Background(), WSAcquireRequest{
+		Provider: provider,
+		WSURL:    wsURL,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, healthyConn.id, freshAfterPrewarmExpiry.ConnID())
+	require.False(t, freshAfterPrewarmExpiry.Reused())
+	require.NoError(t, freshAfterPrewarmExpiry.WriteJSON(map[string]any{"type": "response.create"}, time.Second))
+	_, err = freshAfterPrewarmExpiry.ReadMessage(time.Second)
+	require.NoError(t, err)
+	usedConn := freshAfterPrewarmExpiry.Conn
+	freshAfterPrewarmExpiry.Release()
+
+	// Once writeJSON has succeeded, aging past openAIWSPrewarmUnusedMaxIdle keeps the socket reusable.
+	usedConn.lastUsedNano.Store(time.Now().Add(-openAIWSPrewarmUnusedMaxIdle - time.Second).UnixNano())
+	reusedLease, err := pool.Acquire(context.Background(), WSAcquireRequest{
+		Provider: provider,
+		WSURL:    wsURL,
+	})
+	require.NoError(t, err)
+	require.Equal(t, usedConn.id, reusedLease.ConnID())
+	require.True(t, reusedLease.Reused())
+	reusedLease.Release()
 }

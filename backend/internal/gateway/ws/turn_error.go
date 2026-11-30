@@ -35,12 +35,14 @@ type FallbackError struct {
 
 // IngressTurnError retains the failed I/O stage and turn output state.
 type IngressTurnError struct {
-	// stage and wroteDownstream jointly govern replay eligibility. Only
-	// write_upstream or read_upstream failures before output can use the generic
-	// turn retry path.
-	stage           string // failed turn operation label
-	cause           error  // underlying turn failure cause
-	wroteDownstream bool   // successful downstream output observed
+	// stage, wroteDownstream, and preExecutionRead jointly govern replay
+	// eligibility. write_upstream before output can always replay, whereas
+	// read_upstream before output replays only when preExecutionRead confirms
+	// upstream closed before starting turn execution.
+	stage            string // failed turn operation label
+	cause            error  // underlying turn failure cause
+	wroteDownstream  bool   // successful downstream output observed
+	preExecutionRead bool   // upstream closed before executing the turn
 }
 
 // CurrentTurnFailoverError carries a replacement-provider payload for the
@@ -161,10 +163,26 @@ func WrapIngressTurnError(stage string, cause error, wroteDownstream bool) error
 	}
 }
 
+// WrapIngressUpstreamReadError records an upstream frame-read failure together
+// with downstream output state and whether upstream closed before executing the
+// turn. A nil cause returns nil, and downstream output clears preExecutionRead.
+func WrapIngressUpstreamReadError(cause error, wroteDownstream bool, preExecutionRead bool) error {
+	if cause == nil {
+		return nil
+	}
+	return &IngressTurnError{
+		stage:            "read_upstream",
+		cause:            cause,
+		wroteDownstream:  wroteDownstream,
+		preExecutionRead: !wroteDownstream && preExecutionRead,
+	}
+}
+
 // IsIngressTurnRetryable reports whether a wrapped upstream read or write
-// failed before output. Cancellation and deadline causes return false; the
-// caller enforces the separate one-retry budget and strict-affinity
-// restriction.
+// failed before turn execution or downstream output. Cancellation and deadline
+// causes return false; write_upstream is retryable before output, while
+// read_upstream additionally requires preExecutionRead so freshly dialed turns
+// that already reached upstream are never executed twice.
 func IsIngressTurnRetryable(err error) bool {
 	var turnErr *IngressTurnError
 	if !errors.As(err, &turnErr) || turnErr == nil {
@@ -177,8 +195,10 @@ func IsIngressTurnRetryable(err error) bool {
 		return false
 	}
 	switch turnErr.stage {
-	case "write_upstream", "read_upstream":
+	case "write_upstream":
 		return true
+	case "read_upstream":
+		return turnErr.preExecutionRead
 	default:
 		return false
 	}

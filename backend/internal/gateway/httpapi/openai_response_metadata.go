@@ -20,9 +20,10 @@ import (
 // providers and presents protocol errors.
 // HTTP Responses continuation needs both provider affinity and downstream
 // ownership for a response identifier. Binding records those two observations
-// independently, and a storage failure is logged while response delivery
-// continues. The current effective API-key group scopes both bindings after
-// any group switch.
+// independently using a cancellation-detached context so downstream client
+// disconnects do not abort shared storage writes, and a storage failure is
+// logged while response delivery continues. The current effective API-key
+// group scopes both bindings after any group switch.
 //
 // An invalid nonstreaming upstream result normally becomes JSON with filtered
 // headers. A Compact heartbeat can already have committed HTTP 200, so
@@ -31,15 +32,28 @@ import (
 // format already established for the caller while recording the intended
 // upstream failure in Ops.
 
+// detachedResponseMetadataContext preserves request values while detaching
+// caller cancellation and deadlines so post-commitment metadata writes still
+// complete under the state store's bounded storage timeout after client disconnect.
+// Nil contexts return context.Background so standalone test callers remain safe.
+func detachedResponseMetadataContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return context.WithoutCancel(ctx)
+}
+
 // BindResponseProvider records provider affinity and, when present, the
 // authenticated HTTP owner for a trimmed response ID. Missing output,
 // provider, positive provider ID, response ID or store skips binding. The
 // effective request group and ResponseTTL supply the namespace and expiry.
 //
-// Provider and owner writes are separate best-effort operations. A failed
-// provider bind is logged before the owner bind is attempted, and an
-// owner-bind error is also logged; callers continue response handling after
-// either failure. Supply ResponseTTL when a state store is configured.
+// Provider and owner writes are separate best-effort operations executed with a
+// cancellation-detached context so an immediate client disconnect after reading
+// response.id cannot cancel shared cache persistence. A failed provider bind is
+// logged before the owner bind is attempted, and an owner-bind error is also
+// logged; callers continue response handling after either failure. Supply
+// ResponseTTL when a state store is configured.
 func (p *OpenAIResponseOutput) BindResponseProvider(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, responseID string) {
 	if p == nil || provider == nil || provider.Record.ID <= 0 {
 		return
@@ -52,13 +66,17 @@ func (p *OpenAIResponseOutput) BindResponseProvider(ctx context.Context, c *gin.
 	if store == nil {
 		return
 	}
+	// Detach client request cancellation before shared cache writes because the
+	// downstream caller may disconnect immediately upon receiving response.id and
+	// submit a follow-up continuation on another connection.
+	persistCtx := detachedResponseMetadataContext(ctx)
 	groupID := OpenAIResponseGroupID(c)
 	ttl := p.ResponseTTL()
 	// Provider affinity and user ownership have separate storage operations. Keep
 	// attempting owner publication after an affinity error so each available binding survives.
-	gatewayprovider.LogOpenAIWSBindResponseProviderWarn(groupID, provider.Record.ID, responseID, store.BindResponseProvider(ctx, groupID, responseID, provider.Record.ID, ttl))
+	gatewayprovider.LogOpenAIWSBindResponseProviderWarn(groupID, provider.Record.ID, responseID, store.BindResponseProvider(persistCtx, groupID, responseID, provider.Record.ID, ttl))
 	if owner, ok := ResponseOwnerFromContext(c); ok {
-		if err := store.BindHTTPResponseOwner(ctx, groupID, responseID, owner.UserID, owner.APIKeyID, p.ResponseTTL()); err != nil {
+		if err := store.BindHTTPResponseOwner(persistCtx, groupID, responseID, owner.UserID, owner.APIKeyID, ttl); err != nil {
 			logging.L().Warn(
 				"openai.http_bind_response_owner_failed",
 				zap.Int64("group_id", groupID),

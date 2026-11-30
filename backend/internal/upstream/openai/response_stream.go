@@ -89,7 +89,11 @@ type StreamOptions struct {
 	// normalization, model rewriting, client-tool restoration, or delivery trimming
 	// occurs.
 	Observe func([]byte, string)
-	Logf    func(string, ...any) // attempt diagnostic log callback
+	// OnResponseID receives the first nonblank response identifier once right
+	// before client output commits or flushes that response to the sink, skipping
+	// staged preambles discarded by pre-output failover.
+	OnResponseID func(string)
+	Logf         func(string, ...any) // attempt diagnostic log callback
 	// MarkTime receives data, visible, or flush observations from the reader; the
 	// gateway recorder decides whether repeated observations replace an existing
 	// timestamp.
@@ -306,9 +310,27 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			}
 		}()
 	}
+	responseID := ""
+	publishedResponseID := ""
+	publishResponseID := func() {
+		if options.OnResponseID == nil {
+			return
+		}
+		trimmedID := strings.TrimSpace(responseID)
+		if trimmedID == "" || trimmedID == publishedResponseID {
+			return
+		}
+		publishedResponseID = trimmedID
+		options.OnResponseID(trimmedID)
+	}
 	writePendingString := func(value string) (int, error) {
 		if firstOutputStage != nil && !firstOutputStage.Closed() {
 			return firstOutputStage.WriteString(value)
+		}
+		// Publish response identity before bufferedWriter can write through to w
+		// after stage commitment or when an unstaged chunk fills the 4 KiB buffer.
+		if firstOutputStage != nil || bufferedWriter.Buffered()+len(value) >= bufferedWriter.Size() {
+			publishResponseID()
 		}
 		return bufferedWriter.WriteString(value)
 	}
@@ -319,6 +341,9 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 		return int64(bufferedWriter.Buffered())
 	}
 	flushBuffered := func() error {
+		// Record response ownership and affinity before committing bytes to w so an
+		// immediate client disconnect and continuation cannot race post-stream binding.
+		publishResponseID()
 		if firstOutputStage != nil && !firstOutputStage.Closed() {
 			if err := firstOutputStage.CommitTo(w); err != nil {
 				return err
@@ -336,7 +361,6 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 	hasObservedUsage := false
 	semanticOutputSeen := false
 	imageCounter := wire.NewOpenAIImageOutputCounter()
-	responseID := ""
 	var firstOutputScanGuard atomic.Bool
 	firstOutputScanGuard.Store(stageFirstOutput)
 	scanner := bufio.NewScanner(resp.Body)

@@ -39,7 +39,7 @@ type wsIngressAdapter struct {
 	BridgeFn         func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayws.ForwardResult, error) // one HTTP bridge turn executor
 	SetStateFn       func(state, hash string)                                                                                                           // request turn-state publication operation
 	OpenPoolFn       func(payload gatewayws.ClientPayload) error                                                                                        // initial handshake and pool preparation
-	AcquireFn        func(turn int, preferred string, force bool, allowRecovery bool) (gatewayws.ConnLease, error)                                      // provider pool lease acquisition
+	AcquireFn        func(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error)                       // provider pool lease acquisition
 	RelayFn          func(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*gatewayws.ForwardResult, error)                       // one pooled turn frame relay
 	PinFn            func(id int64, conn string) bool                                                                                                   // disabled-store connection reservation operation
 	UnpinFn          func(id int64, conn string)                                                                                                        // connection reservation cleanup operation
@@ -129,11 +129,12 @@ func (p *wsIngressAdapter) OpenPool(payload gatewayws.ClientPayload) error {
 }
 
 // Acquire obtains a provider lease using optional preferred connection
-// identity for this turn. Force requires that continuation connection;
-// allowRecovery permits the bound acquire operation to return a
-// credential-recovery marker. The core owns eventual lease release.
-func (p *wsIngressAdapter) Acquire(turn int, preferred string, force bool, allowRecovery bool) (gatewayws.ConnLease, error) {
-	return p.AcquireFn(turn, preferred, force, allowRecovery)
+// identity for this turn. Force requires that continuation connection,
+// forceNew bypasses idle reuse after a pre-execution transport failure, and
+// allowRecovery permits returning a credential-recovery marker. The core owns
+// eventual lease release.
+func (p *wsIngressAdapter) Acquire(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error) {
+	return p.AcquireFn(turn, preferred, force, forceNew, allowRecovery)
 }
 
 // Relay executes this turn's payload over its held lease and returns
@@ -228,6 +229,14 @@ func (*wsIngressAdapter) BindWarning(group, provider int64, response string, err
 // ingress uses a live identifier when pinning or requesting forced
 // continuation.
 func (l *wsIngressLease) ConnID() string { return l.lease.ConnID() }
+
+// Reused reports whether the wrapped pool lease borrowed an existing idle
+// socket rather than dialing a fresh connection.
+func (l *wsIngressLease) Reused() bool { return l.lease.Reused() }
+
+// IsHealthy reports whether the wrapped pool lease remains unreleased and has
+// not observed local or asynchronous peer closure.
+func (l *wsIngressLease) IsHealthy() bool { return l.lease.IsHealthy() }
 
 // MarkBroken evicts the wrapped connection immediately while retaining lease
 // ownership until Release. The pool ignores absent or already released leases;

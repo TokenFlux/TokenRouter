@@ -38,9 +38,9 @@ import (
 // agent-task, or Compact recovery selects another exchange. Reader Compact
 // signals delegate adopted-body cleanup to their recovery callback; other read
 // failures close the response before final presentation. The HTTP output sink
-// owns turn-state header provenance; response ownership and usage snapshots
-// follow completed reading. Image observations
-// attach image billing identity to the final result.
+// owns turn-state header provenance, response ownership publishes once before
+// client output exposes response.id, and usage snapshots follow completed
+// reading. Image observations attach image billing identity to the final result.
 
 // PassthroughInput carries prepared bytes, retained image intent, and response observations for one attempt.
 type PassthroughInput struct {
@@ -349,6 +349,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	imageFrameCount := 0
 	var deliveryErr error
 	var imageOutputSizes []string
+	var bindAcceptedResponseOnce func(string)
 	for {
 		// Every Compact recovery reenters this loop. Apply the replacement model's
 		// instruction rules once, even if the first model left the field absent.
@@ -440,8 +441,34 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 
 		p.WrapResponseBody(resp)
 
+		boundResponseID := ""
+		bindResponseOnce := func(id string) {
+			trimmed := strings.TrimSpace(id)
+			if trimmed == "" || trimmed == boundResponseID {
+				return
+			}
+			boundResponseID = trimmed
+			p.BindOwner(ctx, trimmed)
+		}
+		bindAcceptedResponseOnce = bindResponseOnce
+		responseOpts := p.ResponseOptions(ctx)
+		priorStreamOnResponseID := responseOpts.OnResponseID
+		responseOpts.OnResponseID = func(id string) {
+			if priorStreamOnResponseID != nil {
+				priorStreamOnResponseID(id)
+			}
+			bindResponseOnce(id)
+		}
+		priorNonStreamOnResponseID := responseOpts.NonStream.OnResponseID
+		responseOpts.NonStream.OnResponseID = func(id string) {
+			if priorNonStreamOnResponseID != nil {
+				priorNonStreamOnResponseID(id)
+			}
+			bindResponseOnce(id)
+		}
+
 		if reqStream {
-			result, handleErr := openai.ReadPassthroughStreaming(ctx, resp, upstream.NewOutputContext(p.Sink()), p.ResponseOptions(ctx), startTime, reqModel, upstreamPassthroughModel)
+			result, handleErr := openai.ReadPassthroughStreaming(ctx, resp, upstream.NewOutputContext(p.Sink()), responseOpts, startTime, reqModel, upstreamPassthroughModel)
 			if handleErr != nil && !errors.Is(handleErr, wire.ErrGIFResultInvalid) {
 				// The installed Compact signal helper closes a rejected response when it
 				// adopts recovery, releasing its body before this loop constructs the
@@ -463,6 +490,11 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 					}
 					return nil, p.ErrorResponsePass(ctx, compactResp, body, compactBody)
 				}
+				// Preserve continuation metadata if client output already exposed a
+				// response ID before the passthrough stream terminated early.
+				if result != nil && responseOpts.ClientOutputStarted != nil && responseOpts.ClientOutputStarted(false) {
+					bindResponseOnce(result.ResponseID)
+				}
 				_ = resp.Body.Close()
 				return nil, handleErr
 			}
@@ -474,7 +506,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			imageFrameCount = result.ImageFrameCount
 			imageOutputSizes = result.ImageOutputSizes
 		} else {
-			result, handleErr := openai.ReadPassthroughNonStreaming(ctx, resp, p.Sink(), p.ResponseOptions(ctx), reqModel, upstreamPassthroughModel)
+			result, handleErr := openai.ReadPassthroughNonStreaming(ctx, resp, p.Sink(), responseOpts, reqModel, upstreamPassthroughModel)
 			if handleErr != nil && !errors.Is(handleErr, wire.ErrGIFResultInvalid) {
 				// The installed Compact signal helper closes a rejected response when it
 				// adopts recovery, releasing its body before this loop constructs the
@@ -510,7 +542,11 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	}
 	defer func() { _ = resp.Body.Close() }()
 	serviceTier := requeststate.ExtractOpenAIServiceTierFromBody(body)
-	p.BindOwner(ctx, responseID)
+	if bindAcceptedResponseOnce != nil {
+		bindAcceptedResponseOnce(responseID)
+	} else {
+		p.BindOwner(ctx, responseID)
+	}
 
 	if !profile.Shadow {
 		p.UpdateCodexUsage(ctx, resp.Header)

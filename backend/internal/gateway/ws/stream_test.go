@@ -24,7 +24,9 @@ import (
 type streamReplayTestLease struct {
 	written [][]byte // outbound request payloads passed to WriteRequest
 	events  [][]byte // scripted upstream event frames returned by ReadEvent
+	readErr error    // custom terminal error returned once events are exhausted
 	idx     int      // next unread event index in events
+	reused  bool     // whether acquisition reused an idle pooled socket
 	broken  bool     // whether MarkBroken was invoked on this lease
 }
 
@@ -46,8 +48,11 @@ type streamReplayTestPort struct {
 // ConnID returns a stable pooled connection identifier for diagnostic formatting.
 func (*streamReplayTestLease) ConnID() string { return "pool_conn_1" }
 
-// Reused reports false so RelayTurn treats each test lease as newly established.
-func (*streamReplayTestLease) Reused() bool { return false }
+// Reused reports whether the test lease represents an idle pooled connection.
+func (l *streamReplayTestLease) Reused() bool { return l.reused }
+
+// IsHealthy reports whether the test lease has not been marked broken.
+func (l *streamReplayTestLease) IsHealthy() bool { return !l.broken }
 
 // IdleDuration returns zero idle age for freshly acquired unit-test leases.
 func (*streamReplayTestLease) IdleDuration() time.Duration { return 0 }
@@ -82,6 +87,9 @@ func (l *streamReplayTestLease) WriteRequest(_ context.Context, body []byte, _ t
 // return io.EOF so unexpected missing-terminal loops surface immediately.
 func (l *streamReplayTestLease) ReadEvent(context.Context, time.Duration) ([]byte, error) {
 	if l.idx >= len(l.events) {
+		if l.readErr != nil {
+			return nil, l.readErr
+		}
 		return nil, io.EOF
 	}
 	ev := l.events[l.idx]
@@ -327,6 +335,15 @@ func (*streamReplayTestPort) IsDisconnect(error) bool { return false }
 // SummarizeClose returns empty status and reason strings for client disconnects.
 func (*streamReplayTestPort) SummarizeClose(error) (string, string) { return "", "" }
 
+// IsPreExecutionReadClose mirrors idle-gap EOF classification for in-memory
+// RelayTurn unit tests where scripted leases return raw io.EOF without WS close codes.
+func (*streamReplayTestPort) IsPreExecutionReadClose(err error, hadIdleGap bool) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return hadIdleGap
+}
+
 // Truncate returns s unchanged without applying diagnostic length truncation.
 func (*streamReplayTestPort) Truncate(s string, _ int) string { return s }
 
@@ -471,8 +488,8 @@ func TestRelayTurn_LocalRetryClosesFailedFirstAttemptWithReplaySnapshot(t *testi
 		RoutingModel:  "gpt-5.4",
 	}
 
-	// Attempt 1 fails with EOF before downstream output (retryable pre-output disconnect).
-	failedLease := &streamReplayTestLease{events: nil}
+	// Attempt 1 fails with EOF on a reused pooled socket before downstream output.
+	failedLease := &streamReplayTestLease{events: nil, reused: true}
 	_, firstErr := RelayTurn(turnCtx, port, failedLease, payload, 1, StreamOptions{
 		ProviderID:   99,
 		WriteTimeout: time.Second,
@@ -513,4 +530,37 @@ func TestRelayTurn_LocalRetryClosesFailedFirstAttemptWithReplaySnapshot(t *testi
 	require.NotNil(t, finalRecord.Attempts[1].ProtocolConversion)
 	require.Equal(t, telemetry.ConversionModeNativeReplay, finalRecord.Attempts[1].ProtocolConversion.Mode)
 	require.Equal(t, map[string]int{string(ir.LossReplayTokenDropped): 2}, finalRecord.Attempts[1].ProtocolConversion.LossCounts)
+}
+
+// TestRelayTurn_FreshConnectionReadFailureNotRetried verifies that an abrupt
+// upstream EOF after WriteRequest on a freshly dialed Turn 1 lease is marked
+// non-retryable, preventing duplicate turn execution when upstream already got
+// response.create. Later turns with an idle gap remain retryable on pre-event EOF.
+func TestRelayTurn_FreshConnectionReadFailureNotRetried(t *testing.T) {
+	port := &streamReplayTestPort{dialect: convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
+	payload := ClientPayload{
+		PayloadRaw:    []byte(`{"type":"response.create","model":"gpt-5.4"}`),
+		PayloadBytes:  len(`{"type":"response.create","model":"gpt-5.4"}`),
+		OriginalModel: "gpt-5.4",
+		RoutingModel:  "gpt-5.4",
+	}
+
+	freshLease := &streamReplayTestLease{events: nil, reused: false}
+	_, freshErr := RelayTurn(t.Context(), port, freshLease, payload, 1, StreamOptions{
+		ProviderID:   99,
+		WriteTimeout: time.Second,
+		ReadTimeout:  time.Second,
+	}, nil)
+	require.Error(t, freshErr)
+	require.False(t, IsIngressTurnRetryable(freshErr))
+	require.Len(t, freshLease.written, 1)
+
+	turnTwoLease := &streamReplayTestLease{events: nil, reused: false}
+	_, turnTwoErr := RelayTurn(t.Context(), port, turnTwoLease, payload, 2, StreamOptions{
+		ProviderID:   99,
+		WriteTimeout: time.Second,
+		ReadTimeout:  time.Second,
+	}, nil)
+	require.Error(t, turnTwoErr)
+	require.True(t, IsIngressTurnRetryable(turnTwoErr))
 }

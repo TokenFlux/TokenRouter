@@ -261,6 +261,10 @@ type StreamPort interface {
 	// SummarizeClose returns diagnostic close status and reason labels for client
 	// disconnection.
 	SummarizeClose(error) (string, string)
+	// IsPreExecutionReadClose reports whether an initial upstream read error
+	// closed before upstream started executing the turn, given whether the socket
+	// had an idle gap before this turn.
+	IsPreExecutionReadClose(error, bool) bool
 	// Truncate bounds a diagnostic value to the supplied display limit.
 	Truncate(string, int) string
 	// NormalizeLog produces an adapter-safe label for ingress diagnostic values.

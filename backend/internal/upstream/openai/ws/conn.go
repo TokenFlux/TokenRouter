@@ -138,9 +138,10 @@ type WSConn struct {
 	// Unix nanoseconds. Construction initializes both together; successful read/write
 	// and release update activity alone, so sampled age and idle duration have
 	// distinct endpoints and retain no monotonic clock metadata.
-	createdAtNano atomic.Int64 // Unix nanoseconds
-	lastUsedNano  atomic.Int64 // Unix nanoseconds
-	prewarmed     atomic.Bool  // protocol warmup completion marker
+	createdAtNano     atomic.Int64 // Unix nanoseconds
+	lastUsedNano      atomic.Int64 // Unix nanoseconds
+	prewarmed         atomic.Bool  // protocol warmup completion marker
+	awaitingFirstTurn atomic.Bool  // background prewarm awaiting first turn write
 }
 
 // codexFingerprintMode aliases the provider's supplied fingerprint mode
