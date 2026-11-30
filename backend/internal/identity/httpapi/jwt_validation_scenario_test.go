@@ -164,7 +164,7 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 				{
 					name:      "legacy_empty_binding_hash",
 					configure: func(p *jwtValidationProbe) { p.claims.BindingHash = "" },
-					events:    []string{"validate", "user", "binding"},
+					events:    []string{"validate", "user"},
 				},
 				{
 					name: "disabled_binding",

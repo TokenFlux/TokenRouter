@@ -47,13 +47,13 @@ import (
 // Alias probes load a bounded candidate set and recheck it in Go, preferring
 // another owner over the caller. List filtering counts the same selected
 // account query before ordering and paging, then separately loads grants and
-// optional subscriptions. Raw SQL and Ent client selection differ by method;
-// callers supply matching storage dependencies and keep their pools available
-// through those operations.
+// optional subscriptions. Non-transactional PostgreSQL single-user reads
+// combine account, restriction, and optional avatar lookups into one SQL
+// round-trip, while transactions, SkipSoftDelete, and non-PostgreSQL drivers
+// use Ent queries.
 
-// Normalized email expressions match registration policy and the published
-// index, while lock namespace and alias candidate bounds govern guarded
-// account email operations.
+// Normalized email expressions, advisory lock namespaces, and single-query
+// account projections define SQL shapes shared across UserStore operations.
 const (
 	// Keep these expressions consistent with identitycore.NormalizeRegistrationEmailAddress
 	// and the index in 220_users_registration_email_normalized_index_notx.sql.
@@ -72,6 +72,60 @@ const (
 	// IdentityEmailAliasCandidateLimit bounds alias candidates loaded into memory.
 	// Candidates are rechecked using the Go email normalization rules.
 	IdentityEmailAliasCandidateLimit = 50
+
+	// currentUserColumnsSQL lists all persisted users columns in fixed scan order
+	// paired with independent sorted grant and public-denial subqueries.
+	currentUserColumnsSQL = `
+	u.id,
+	u.created_at,
+	u.updated_at,
+	u.deleted_at,
+	u.email,
+	u.password_hash,
+	u.role,
+	u.balance,
+	u.frozen_balance,
+	u.balance_recharge_multiplier,
+	u.concurrency,
+	u.status,
+	u.preferred_locale,
+	u.username,
+	u.notes,
+	u.totp_secret_encrypted,
+	u.totp_enabled,
+	u.totp_enabled_at,
+	u.signup_source,
+	u.last_login_at,
+	u.last_active_at,
+	u.balance_notify_enabled,
+	u.balance_notify_threshold_type,
+	u.balance_notify_threshold,
+	u.balance_notify_extra_emails,
+	u.total_recharged,
+	u.rpm_limit,
+	u.api_key_limit,
+	(SELECT array_agg(uag.group_id ORDER BY uag.group_id) FROM user_allowed_groups uag WHERE uag.user_id = u.id) AS allowed_groups,
+	(SELECT array_agg(udpg.group_id ORDER BY udpg.group_id) FROM user_disabled_public_groups udpg WHERE udpg.user_id = u.id) AS disabled_public_groups`
+
+	// selectCurrentUserByIDSQL reads an undeleted account and its group
+	// restrictions in one round-trip without filtering by group status or deletion.
+	selectCurrentUserByIDSQL = `SELECT` + currentUserColumnsSQL + `
+FROM users u
+WHERE u.id = $1 AND u.deleted_at IS NULL`
+
+	// selectCurrentUserByIDWithAvatarSQL adds a unique user_id left join onto
+	// user_avatars so authentication and profile reads avoid separate queries.
+	selectCurrentUserByIDWithAvatarSQL = `SELECT` + currentUserColumnsSQL + `,
+	a.user_id,
+	a.storage_provider,
+	a.storage_key,
+	a.url,
+	a.content_type,
+	a.byte_size,
+	a.sha256
+FROM users u
+LEFT JOIN user_avatars a ON a.user_id = u.id
+WHERE u.id = $1 AND u.deleted_at IS NULL`
 )
 
 // LIKE escaping values quote literal mailbox and domain text before wildcard
@@ -83,6 +137,14 @@ var (
 
 	likePatternReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 )
+
+// trackedQueryer records whether QueryContext itself failed before returning
+// a cursor so single-query account reads can distinguish relation/schema SQL
+// errors from row-scan or rows.Close failures.
+type trackedQueryer struct {
+	inner       postgresinfra.Queryer // underlying pool SQL query executor
+	queryFailed bool                  // true when QueryContext returned an error before rows
+}
 
 // UserStore persists accounts, email identity, and group permissions with Ent
 // and raw SQL.
@@ -96,17 +158,33 @@ type UserStore struct {
 }
 
 // NewUserStore retains the supplied Ent client and SQL pool through the
-// account store constructor. Callers provide matching database dependencies
-// and retain ownership of their lifetime while account operations run.
+// account store constructor. A nil SQL pool stays an untyped nil executor so
+// transaction-bound clients fall back to their Ent driver instead of calling a
+// nil *sql.DB; callers retain ownership of dependency lifetimes.
 func NewUserStore(client *dbent.Client, sqlDB *sql.DB) *UserStore {
+	if sqlDB == nil {
+		return NewUserStoreWithSQL(client, nil)
+	}
 	return NewUserStoreWithSQL(client, sqlDB)
 }
 
 // NewUserStoreWithSQL retains the Ent client and caller-supplied raw SQL
-// executor. Query paths requiring raw SQL need a usable executor, while
-// context-aware operations may select their injected transaction client.
+// executor, normalizing typed-nil executors to nil. Query paths requiring raw
+// SQL need a usable executor, while context-aware or transaction-bound stores
+// select their active transaction or Ent driver.
 func NewUserStoreWithSQL(client *dbent.Client, sqlq SQLExecutor) *UserStore {
-	return &UserStore{client: client, sql: sqlq}
+	return &UserStore{client: client, sql: normalizeSQLExecutor(sqlq)}
+}
+
+// QueryContext delegates query execution to inner and marks queryFailed when
+// statement preparation, permission checks, or execution fail before rows exist.
+func (q *trackedQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	rows, err := q.inner.QueryContext(ctx, query, args...)
+	if err != nil {
+		q.queryFailed = true
+		return nil, err
+	}
+	return rows, nil
 }
 
 // Create delegates guarded account creation with exact normalized-email
@@ -254,11 +332,46 @@ func (r *UserStore) IdentityCreateWithNormalizationGuard(ctx context.Context, us
 	return nil
 }
 
-// GetByID loads the account and separately reads sorted grant and denial lists
-// through the configured client. Missing accounts map to ErrUserNotFound;
-// successful restriction reads mark GroupRestrictionsLoaded even when their
-// maps contain no entries.
+// GetByID loads the current undeleted account with its sorted grant and denial
+// lists. Non-transactional PostgreSQL pool reads combine those three lookups
+// into one SQL round-trip, falling back to Ent's sequential queries only when
+// the combined statement fails before returning rows with a PostgreSQL schema
+// or privilege SQLSTATE so missing-user precedence survives relation errors.
 func (r *UserStore) GetByID(ctx context.Context, id int64) (*identitycore.User, error) {
+	if exec := r.currentUserFastPathSQL(ctx); exec != nil {
+		out, _, fallbackToEnt, err := queryCurrentUserByIDSQL(ctx, exec, id, false)
+		if err == nil || !fallbackToEnt {
+			return out, err
+		}
+	}
+	return r.getByIDMultiQuery(ctx, id)
+}
+
+// GetByIDWithAvatar loads the current undeleted account, sorted group
+// restrictions, and optional avatar metadata together when backed by a
+// non-transactional PostgreSQL pool. If transaction state, SkipSoftDelete, or a
+// pre-row PostgreSQL schema/privilege failure requires sequential reads, it
+// loads the account through Ent and returns avatarLoaded=false so the service
+// hydrates avatar metadata with its original GetUserAvatar error contract.
+func (r *UserStore) GetByIDWithAvatar(ctx context.Context, id int64) (*identitycore.User, *identitycore.UserAvatar, bool, error) {
+	if exec := r.currentUserFastPathSQL(ctx); exec != nil {
+		out, avatar, fallbackToEnt, err := queryCurrentUserByIDSQL(ctx, exec, id, true)
+		if err == nil {
+			return out, avatar, true, nil
+		}
+		if !fallbackToEnt {
+			return nil, nil, false, err
+		}
+	}
+	out, err := r.getByIDMultiQuery(ctx, id)
+	return out, nil, false, err
+}
+
+// getByIDMultiQuery loads the account and separately reads sorted grant and
+// denial lists through the configured Ent client. Missing accounts map to
+// ErrUserNotFound; successful restriction reads mark GroupRestrictionsLoaded
+// even when their maps contain no entries.
+func (r *UserStore) getByIDMultiQuery(ctx context.Context, id int64) (*identitycore.User, error) {
 	m, err := r.client.User.Query().Where(dbuser.IDEQ(id)).Only(ctx)
 	if err != nil {
 		return nil, translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
@@ -281,6 +394,288 @@ func (r *UserStore) GetByID(ctx context.Context, id int64) (*identitycore.User, 
 	}
 	out.GroupRestrictionsLoaded = true
 	return out, nil
+}
+
+// currentUserFastPathSQL returns the underlying PostgreSQL connection pool only
+// when ctx has no active Ent transaction or SkipSoftDelete flag and both the
+// Ent client driver's ExecQuerier and optional raw executor point at the same
+// non-transactional *sql.DB pool. Drivers wrapping *sql.Tx or *sql.Conn return
+// nil without invoking drv.DB()'s unchecked type assertion.
+func (r *UserStore) currentUserFastPathSQL(ctx context.Context) *sql.DB {
+	if r == nil || r.client == nil || ctx == nil {
+		return nil
+	}
+	if dbent.TxFromContext(ctx) != nil || mixins.IsSkipSoftDelete(ctx) {
+		return nil
+	}
+	drv, ok := r.client.Driver().(*entsql.Driver)
+	if !ok || drv == nil || drv.Dialect() != dialect.Postgres {
+		return nil
+	}
+	// Check ExecQuerier with a comma-ok assertion because Ent v0.14.5 drv.DB()
+	// executes an unchecked cast to *sql.DB that panics on *sql.Tx or *sql.Conn.
+	pool, ok := drv.ExecQuerier.(*sql.DB)
+	if !ok || pool == nil {
+		return nil
+	}
+	if r.sql == nil {
+		return pool
+	}
+	sqlDB, ok := r.sql.(*sql.DB)
+	if !ok || sqlDB != pool {
+		return nil
+	}
+	return sqlDB
+}
+
+// queryCurrentUserByIDSQL executes the single-query PostgreSQL read for an
+// undeleted user, sorted group restrictions, and optional avatar metadata via
+// ScanSingleRow so row-close errors are never discarded. Only pre-row schema or
+// privilege SQLSTATEs report fallbackToEnt=true while ctx remains active;
+// statement cancellations and other errors propagate directly without retrying.
+func queryCurrentUserByIDSQL(
+	ctx context.Context,
+	exec postgresinfra.Queryer,
+	id int64,
+	includeAvatar bool,
+) (*identitycore.User, *identitycore.UserAvatar, bool, error) {
+	query := selectCurrentUserByIDSQL
+	if includeAvatar {
+		query = selectCurrentUserByIDWithAvatarSQL
+	}
+
+	var (
+		userID                     sql.NullInt64
+		createdAt                  sql.NullTime
+		updatedAt                  sql.NullTime
+		deletedAt                  sql.NullTime
+		email                      sql.NullString
+		passwordHash               sql.NullString
+		role                       sql.NullString
+		balance                    sql.NullFloat64
+		frozenBalance              sql.NullFloat64
+		rechargeMultiplier         sql.NullFloat64
+		concurrency                sql.NullInt64
+		status                     sql.NullString
+		preferredLocale            sql.NullString
+		username                   sql.NullString
+		notes                      sql.NullString
+		totpSecret                 sql.NullString
+		totpEnabled                sql.NullBool
+		totpEnabledAt              sql.NullTime
+		signupSource               sql.NullString
+		lastLoginAt                sql.NullTime
+		lastActiveAt               sql.NullTime
+		balanceNotifyEnabled       sql.NullBool
+		balanceNotifyThresholdType sql.NullString
+		balanceNotifyThreshold     sql.NullFloat64
+		balanceNotifyExtraEmails   sql.NullString
+		totalRecharged             sql.NullFloat64
+		rpmLimit                   sql.NullInt64
+		apiKeyLimit                sql.NullInt64
+		allowedGroups              pq.Int64Array
+		disabledPublicGroups       pq.Int64Array
+		avatarUserID               sql.NullInt64
+		avatarStorageProvider      sql.NullString
+		avatarStorageKey           sql.NullString
+		avatarURL                  sql.NullString
+		avatarContentType          sql.NullString
+		avatarByteSize             sql.NullInt64
+		avatarSHA256               sql.NullString
+	)
+
+	dest := make([]any, 0, 37)
+	dest = append(
+		dest,
+		&userID,
+		&createdAt,
+		&updatedAt,
+		&deletedAt,
+		&email,
+		&passwordHash,
+		&role,
+		&balance,
+		&frozenBalance,
+		&rechargeMultiplier,
+		&concurrency,
+		&status,
+		&preferredLocale,
+		&username,
+		&notes,
+		&totpSecret,
+		&totpEnabled,
+		&totpEnabledAt,
+		&signupSource,
+		&lastLoginAt,
+		&lastActiveAt,
+		&balanceNotifyEnabled,
+		&balanceNotifyThresholdType,
+		&balanceNotifyThreshold,
+		&balanceNotifyExtraEmails,
+		&totalRecharged,
+		&rpmLimit,
+		&apiKeyLimit,
+		&allowedGroups,
+		&disabledPublicGroups,
+	)
+	if includeAvatar {
+		dest = append(
+			dest,
+			&avatarUserID,
+			&avatarStorageProvider,
+			&avatarStorageKey,
+			&avatarURL,
+			&avatarContentType,
+			&avatarByteSize,
+			&avatarSHA256,
+		)
+	}
+
+	tracker := trackedQueryer{inner: exec}
+	if err := postgresinfra.ScanSingleRow(ctx, &tracker, query, []any{id}, dest...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, false, translatePersistenceError(sql.ErrNoRows, identitycore.ErrUserNotFound, nil)
+		}
+		// Fall back to Ent's sequential queries only when QueryContext failed
+		// before returning rows with a PostgreSQL privilege or missing-schema
+		// SQLSTATE; query_canceled (57014) and other errors propagate directly.
+		fallback := tracker.queryFailed && ctx.Err() == nil && isCurrentUserSchemaOrPrivilegeError(err)
+		return nil, nil, fallback, err
+	}
+
+	entUser := dbent.User{ID: userID.Int64}
+	if createdAt.Valid {
+		entUser.CreatedAt = createdAt.Time
+	}
+	if updatedAt.Valid {
+		entUser.UpdatedAt = updatedAt.Time
+	}
+	if deletedAt.Valid {
+		ts := deletedAt.Time
+		entUser.DeletedAt = &ts
+	}
+	if email.Valid {
+		entUser.Email = email.String
+	}
+	if passwordHash.Valid {
+		entUser.PasswordHash = passwordHash.String
+	}
+	if role.Valid {
+		entUser.Role = role.String
+	}
+	if balance.Valid {
+		entUser.Balance = balance.Float64
+	}
+	if frozenBalance.Valid {
+		entUser.FrozenBalance = frozenBalance.Float64
+	}
+	if rechargeMultiplier.Valid {
+		mult := rechargeMultiplier.Float64
+		entUser.BalanceRechargeMultiplier = &mult
+	}
+	if concurrency.Valid {
+		entUser.Concurrency = int(concurrency.Int64)
+	}
+	if status.Valid {
+		entUser.Status = status.String
+	}
+	if preferredLocale.Valid {
+		loc := preferredLocale.String
+		entUser.PreferredLocale = &loc
+	}
+	if username.Valid {
+		entUser.Username = username.String
+	}
+	if notes.Valid {
+		entUser.Notes = notes.String
+	}
+	if totpSecret.Valid {
+		secret := totpSecret.String
+		entUser.TotpSecretEncrypted = &secret
+	}
+	if totpEnabled.Valid {
+		entUser.TotpEnabled = totpEnabled.Bool
+	}
+	if totpEnabledAt.Valid {
+		ts := totpEnabledAt.Time
+		entUser.TotpEnabledAt = &ts
+	}
+	if signupSource.Valid {
+		entUser.SignupSource = signupSource.String
+	}
+	if lastLoginAt.Valid {
+		ts := lastLoginAt.Time
+		entUser.LastLoginAt = &ts
+	}
+	if lastActiveAt.Valid {
+		ts := lastActiveAt.Time
+		entUser.LastActiveAt = &ts
+	}
+	if balanceNotifyEnabled.Valid {
+		entUser.BalanceNotifyEnabled = balanceNotifyEnabled.Bool
+	}
+	if balanceNotifyThresholdType.Valid {
+		entUser.BalanceNotifyThresholdType = balanceNotifyThresholdType.String
+	}
+	if balanceNotifyThreshold.Valid {
+		threshold := balanceNotifyThreshold.Float64
+		entUser.BalanceNotifyThreshold = &threshold
+	}
+	if balanceNotifyExtraEmails.Valid {
+		entUser.BalanceNotifyExtraEmails = balanceNotifyExtraEmails.String
+	}
+	if totalRecharged.Valid {
+		entUser.TotalRecharged = totalRecharged.Float64
+	}
+	if rpmLimit.Valid {
+		entUser.RpmLimit = int(rpmLimit.Int64)
+	}
+	if apiKeyLimit.Valid {
+		entUser.APIKeyLimit = int(apiKeyLimit.Int64)
+	}
+
+	out := UserFromEntity(&entUser)
+	// Keep empty group subqueries as nil slices rather than allocated empty
+	// slices so /api/v1/auth/me and user DTOs continue marshaling null.
+	if len(allowedGroups) > 0 {
+		out.AllowedGroups = []int64(allowedGroups)
+	}
+	if len(disabledPublicGroups) > 0 {
+		out.DisabledPublicGroups = []int64(disabledPublicGroups)
+	}
+	out.GroupRestrictionsLoaded = true
+
+	var avatar *identitycore.UserAvatar
+	// Distinguish an absent user_avatars row strictly by a.user_id IS NULL so an
+	// existing avatar record with a blank URL still hydrates its stored metadata.
+	if includeAvatar && avatarUserID.Valid {
+		avatar = &identitycore.UserAvatar{
+			StorageProvider: avatarStorageProvider.String,
+			StorageKey:      avatarStorageKey.String,
+			URL:             avatarURL.String,
+			ContentType:     avatarContentType.String,
+			ByteSize:        int(avatarByteSize.Int64),
+			SHA256:          avatarSHA256.String,
+		}
+	}
+	return out, avatar, false, nil
+}
+
+// isCurrentUserSchemaOrPrivilegeError reports whether err is a PostgreSQL
+// insufficient-privilege (42501), undefined-table (42P01), or undefined-column
+// (42703) SQLSTATE where sequential Ent queries are needed to preserve
+// missing-user precedence over joined relation failures.
+func isCurrentUserSchemaOrPrivilegeError(err error) bool {
+	pgErr, ok := errors.AsType[*pq.Error](err)
+	if !ok || pgErr == nil {
+		return false
+	}
+	switch string(pgErr.Code) {
+	case "42501", "42P01", "42703":
+		return true
+	default:
+		return false
+	}
 }
 
 // GetByIDIncludeDeleted skips account soft-delete filtering before loading the
@@ -1871,13 +2266,16 @@ func IdentityApplyUserEntityToService(dst *identitycore.User, src *dbent.User) {
 }
 
 // IdentitySqlExecutorFromContext returns the injected Ent transaction client
-// or retained raw executor. A missing retained executor can return nil, which
-// raw-query callers check before executing their operation.
+// or retained raw executor, normalizing typed-nil executors to nil. A missing
+// retained executor returns nil, which raw-query callers check before
+// executing their operation.
 func (r *UserStore) IdentitySqlExecutorFromContext(ctx context.Context) SQLExecutor {
 	if tx := dbent.TxFromContext(ctx); tx != nil {
-		return tx.Client()
+		if client := tx.Client(); client != nil {
+			return client
+		}
 	}
-	return r.sql
+	return normalizeSQLExecutor(r.sql)
 }
 
 // IdentityDeductUserBalance delegates available-funds deduction and

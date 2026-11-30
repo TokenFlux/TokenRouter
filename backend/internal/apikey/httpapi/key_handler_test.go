@@ -401,7 +401,9 @@ func TestAvailableGroupsOptionalModels(t *testing.T) {
 				Models []string `json:"models,omitempty"` // presented optional model identifiers
 			}
 			service := apikey.NewAPIKeyService(nil, availableGroupsUsers{}, availableGroupsRepository{}, nil, nil, nil, nil)
+			baseCalls := 0
 			handler := NewAPIKeyHandler(service, func(group *routing.Group, _ *accessview.GroupCapacitySummary) *groupResponse {
+				baseCalls++
 				return &groupResponse{ID: group.ID}
 			})
 			calls := 0
@@ -420,9 +422,11 @@ func TestAvailableGroupsOptionalModels(t *testing.T) {
 			if query == "?include_models=invalid" {
 				require.Equal(t, http.StatusBadRequest, recorder.Code)
 				require.Zero(t, calls)
+				require.Zero(t, baseCalls)
 				return
 			}
 			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Zero(t, baseCalls)
 			var result struct {
 				Data []groupResponse `json:"data"` // decoded HTTP response payload
 			}

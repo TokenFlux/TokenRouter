@@ -192,3 +192,49 @@ func TestAttributeReferencesReplaceSourceCatalogData(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, view.Resolve(target, modelcatalog.Attributes{}).Attributes, disabled.Attributes)
 }
+
+// TestModelAttributeSessionPrimeGroupsAndBatchFallback primes two groups in one
+// batch read and then simulates a batch failure. Primed sessions must resolve
+// both groups with zero ForGroup calls, while a failed batch prime must leave
+// per-group ForGroup fallback intact.
+func TestModelAttributeSessionPrimeGroupsAndBatchFallback(t *testing.T) {
+	limitA, limitB := 120, 240
+	profileA := &ModelAttributeConfig{Status: StatusActive, Rules: []ModelAttributeRule{{Models: []string{"gpt-5.4"}, Attributes: modelcatalog.Attributes{OutputLimit: &limitA}}}}
+	profileB := &ModelAttributeConfig{Status: StatusActive, Rules: []ModelAttributeRule{{Models: []string{"gpt-5.4"}, Attributes: modelcatalog.Attributes{OutputLimit: &limitB}}}}
+	repo := &attributeRepoFixture{
+		config: profileA,
+		groups: map[int64]*ModelAttributeConfig{10: profileA, 20: profileB},
+	}
+	service := &ModelAttributeService{Repo: repo, Catalog: ModelAttributeCatalog{View: testkit.OfflineView}}
+
+	session := service.NewSession()
+	session.PrimeGroups(t.Context(), []int64{0, 20, 10, 20, 30})
+	require.Equal(t, 1, repo.batchCalls)
+	require.Equal(t, []int64{20, 10, 30}, repo.requested)
+
+	// Mutating source rules after PrimeGroups must not alter the session's
+	// detached JSON copy.
+	*profileA.Rules[0].Attributes.OutputLimit = 999
+	target := modelrules.Target{Model: "gpt-5.4", Platform: "openai", ProviderType: "apikey"}
+	res10, err := session.Resolve(t.Context(), 10, target)
+	require.NoError(t, err)
+	require.Equal(t, 120, *res10.Attributes.OutputLimit)
+	res20, err := session.Resolve(t.Context(), 20, target)
+	require.NoError(t, err)
+	require.Equal(t, 240, *res20.Attributes.OutputLimit)
+	_, err = session.Resolve(t.Context(), 30, target)
+	require.NoError(t, err)
+	require.Equal(t, 0, repo.singleCalls)
+
+	// When ForGroups fails, PrimeGroups leaves groups unpopulated so Resolve
+	// falls back per-group to ForGroup.
+	*profileA.Rules[0].Attributes.OutputLimit = 360
+	repo.err = errors.New("corrupt batch profile")
+	fallbackSession := service.NewSession()
+	fallbackSession.PrimeGroups(t.Context(), []int64{10, 20})
+	require.Equal(t, 2, repo.batchCalls)
+	fallbackRes, err := fallbackSession.Resolve(t.Context(), 10, target)
+	require.NoError(t, err)
+	require.Equal(t, 360, *fallbackRes.Attributes.OutputLimit)
+	require.Equal(t, 1, repo.singleCalls)
+}

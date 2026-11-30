@@ -349,6 +349,13 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 	if len(eligibleGroups) == 0 {
 		return []ModelMarketplaceGroup{}, nil
 	}
+	if session := ModelAttributesFromContext(ctx); session != nil {
+		eligibleIDs := make([]int64, 0, len(eligibleGroups))
+		for i := range eligibleGroups {
+			eligibleIDs = append(eligibleIDs, eligibleGroups[i].ID)
+		}
+		session.PrimeGroups(ctx, eligibleIDs)
+	}
 
 	providersByGroup, providersPrefetched := s.PrefetchProviders(ctx)
 	visibleGroups := make([]Group, 0, len(eligibleGroups))
@@ -796,10 +803,22 @@ func (s *Marketplace) readAttributes(ctx context.Context, definitions map[int64]
 // retain their source allocations. The returned presentation remains read-only.
 func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, modelDefs []MarketplaceModelDef, attributes map[string]MarketplaceModelAttributes, tierPolicy MarketplaceTierPolicy) []ModelMarketplaceModel {
 	models := make([]ModelMarketplaceModel, 0, len(modelDefs))
+	var openAIPolicy string
+	var quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing
+	if s.prices != nil && group != nil && len(modelDefs) > 0 {
+		openAIPolicy = group.EffectiveOpenAIFastPolicy()
+		quoteFn = s.prices.Quote
+		if groupQuoter, ok := s.prices.(interface {
+			// GroupQuoter captures one group's billing settings for repeated model quotes.
+			GroupQuoter(context.Context, int64) func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing
+		}); ok {
+			quoteFn = groupQuoter.GroupQuoter(ctx, group.ID)
+		}
+	}
 	for _, modelDef := range modelDefs {
 		pricing := pricing.UnknownDisplayPricing()
-		if s.prices != nil && !modelDef.PricingAmbiguous {
-			pricing = s.requestableModelPricing(ctx, group, modelDef, tierPolicy)
+		if quoteFn != nil && !modelDef.PricingAmbiguous {
+			pricing = s.requestableModelPricingWithGroupState(ctx, group, openAIPolicy, modelDef, tierPolicy, quoteFn)
 		}
 		var inputModalities, outputModalities []string
 		var presentation *EffectiveModelAttributes
@@ -884,16 +903,29 @@ func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group,
 	if s.prices == nil {
 		return pricing.UnknownDisplayPricing()
 	}
+	return s.requestableModelPricingWithGroupState(ctx, group, group.EffectiveOpenAIFastPolicy(), model, policy, s.prices.Quote)
+}
+
+// requestableModelPricingWithGroupState quotes one definition using the group's
+// precomputed OpenAI fast-mode policy and per-group billing quote function.
+func (s *Marketplace) requestableModelPricingWithGroupState(
+	ctx context.Context,
+	group *Group,
+	openAIPolicy string,
+	model MarketplaceModelDef,
+	policy MarketplaceTierPolicy,
+	quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
+) pricing.ModelDisplayPricing {
 	pricingModel := strings.TrimSpace(model.PricingModel)
 	if pricingModel == "" {
 		pricingModel = model.ID
 	}
 	var serviceTiers *pricing.ServiceTierSupport
 	if len(model.AttributeTargets) > 0 {
-		supported := marketplaceRouteServiceTiers(group, model.AttributeTargets, policy)
+		supported := marketplaceRouteServiceTiers(openAIPolicy, model.AttributeTargets, policy)
 		serviceTiers = &supported
 	}
-	return s.prices.Quote(ctx, MarketplaceQuoteRequest{
+	return quoteFn(ctx, MarketplaceQuoteRequest{
 		Model:          pricingModel,
 		GroupID:        group.ID,
 		RateMultiplier: group.RateMultiplier,
@@ -902,12 +934,12 @@ func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group,
 }
 
 // marketplaceRouteServiceTiers computes the union of non-standard token service
-// tiers that at least one resolved group route can execute and settle. The
-// caller supplies the same non-nil policy snapshot for every target, so a
-// settings change cannot split the advertised prices within one listing.
-func marketplaceRouteServiceTiers(group *Group, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
+// tiers that at least one resolved group route can execute and settle using the
+// group's precomputed OpenAI fast-mode policy. The caller supplies the same
+// non-nil policy snapshot for every target so settings changes cannot split
+// advertised prices within one listing.
+func marketplaceRouteServiceTiers(openAIPolicy string, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
 	var out pricing.ServiceTierSupport
-	openAIPolicy := group.EffectiveOpenAIFastPolicy()
 	for _, target := range targets {
 		tier := policy(target, openAIPolicy)
 		out.Fast = out.Fast || tier.Fast
@@ -966,7 +998,15 @@ func (s *Marketplace) resolveGroupModelsWithProviders(ctx context.Context, group
 		return nil, nil
 	}
 	groupID := group.ID
-	resolution := s.requestable.ResolveWithProviders(ctx, &groupID, "", nil, providers)
+	var resolution RequestableModelsResult
+	// Reuse the already-loaded Group's routing and protocol view when backed by
+	// a PricingConfigService configured with a group reader, preserving nil-policy
+	// semantics when ReadGroup is unconfigured while skipping N redundant SQL reads.
+	if svc, ok := s.requestable.GroupPolicies.(*PricingConfigService); ok && svc.HasGroupReader() {
+		resolution = s.requestable.ResolveWithGroupPolicy(ctx, &groupID, BuildGroupPolicyView(group), "", nil, providers)
+	} else {
+		resolution = s.requestable.ResolveWithProviders(ctx, &groupID, "", nil, providers)
+	}
 	if resolution.Err != nil {
 		return nil, resolution.Err
 	}

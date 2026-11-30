@@ -128,18 +128,30 @@ type RequestableResolver struct {
 	Warn          func(string, ...any)   // optional policy read warning
 }
 
+// preparedProviderProtocols retains model-independent protocol routes for one
+// provider within a prepared catalogue query.
+type preparedProviderProtocols struct {
+	// excluded marks providers rejected before candidate-model inspection by
+	// group OAuth-only admission or an empty protocol intersection.
+	excluded        bool                                            // rejected across all candidate models
+	sharedProtocols []capability.ProtocolID                         // precomputed eligible client protocols
+	sharedNative    []capability.ProtocolID                         // precomputed direct-execution protocols
+	sharedTargets   map[capability.ProtocolID]capability.ProtocolID // precomputed client-to-upstream targets
+}
+
 // requestableQuery retains the inputs and initial result shared by one group
 // catalogue resolution.
 type requestableQuery struct {
-	attributes    *ModelAttributeSession  // query-local catalog and profile snapshot
-	groupID       int64                   // selected attribute configuration group
-	preview       bool                    // defer capability filtering to preview draft
-	err           error                   // first attribute resolution failure
-	providers     []CatalogueProvider     // platform-filtered stable query providers
-	policy        *GroupPolicyView        // captured group request policy
-	billingSource string                  // chosen public billing stage
-	candidates    []string                // finite ordered concrete identities
-	result        RequestableModelsResult // initial query restriction evidence
+	attributes     *ModelAttributeSession      // query-local catalog and profile snapshot
+	groupID        int64                       // selected attribute configuration group
+	preview        bool                        // defer capability filtering to preview draft
+	err            error                       // first attribute resolution failure
+	providers      []CatalogueProvider         // platform-filtered stable query providers
+	providerRoutes []preparedProviderProtocols // precomputed model-independent provider routes
+	policy         *GroupPolicyView            // captured group request policy
+	billingSource  string                      // chosen public billing stage
+	candidates     []string                    // finite ordered concrete identities
+	result         RequestableModelsResult     // initial query restriction evidence
 }
 
 // ResolveWithProviders returns the eligible catalogue from finite configured
@@ -154,7 +166,19 @@ type requestableQuery struct {
 // cancellation after the final check can leave the accumulated result
 // available.
 func (s *RequestableResolver) ResolveWithProviders(ctx context.Context, groupID *int64, platform string, baseModels []string, providers []CatalogueProvider) RequestableModelsResult {
-	query := s.prepare(ctx, groupID, platform, baseModels, providers)
+	return s.resolvePrepared(ctx, s.prepare(ctx, groupID, platform, baseModels, providers))
+}
+
+// ResolveWithGroupPolicy resolves the supplied provider pool using an already
+// constructed group policy view so callers holding loaded Group records avoid a
+// redundant repository read. Nil policy falls back to GetGroupPolicy lookup.
+func (s *RequestableResolver) ResolveWithGroupPolicy(ctx context.Context, groupID *int64, policy *GroupPolicyView, platform string, baseModels []string, providers []CatalogueProvider) RequestableModelsResult {
+	return s.resolvePrepared(ctx, s.prepareWithPolicy(ctx, groupID, policy, policy != nil, platform, baseModels, providers))
+}
+
+// resolvePrepared evaluates every prepared candidate model in order against q
+// and aborts partial output on context cancellation or attribute errors.
+func (s *RequestableResolver) resolvePrepared(ctx context.Context, query requestableQuery) RequestableModelsResult {
 	result := query.result
 	for _, requestedModel := range query.candidates {
 		if ctx.Err() != nil {
@@ -222,6 +246,21 @@ func (s *RequestableResolver) ResolveSelectedWithProviders(ctx context.Context, 
 // reused, while model rule adapters and provider records remain borrowed for
 // the query.
 func (s *RequestableResolver) prepare(ctx context.Context, groupID *int64, platform string, baseModels []string, providers []CatalogueProvider) requestableQuery {
+	return s.prepareWithPolicy(ctx, groupID, nil, false, platform, baseModels, providers)
+}
+
+// prepareWithPolicy prepares one catalogue query using either a caller-supplied
+// policy view or GetGroupPolicy, then precomputes model-independent provider
+// protocol routes once before candidate checks run.
+func (s *RequestableResolver) prepareWithPolicy(
+	ctx context.Context,
+	groupID *int64,
+	suppliedPolicy *GroupPolicyView,
+	hasSuppliedPolicy bool,
+	platform string,
+	baseModels []string,
+	providers []CatalogueProvider,
+) requestableQuery {
 	providers = filterRequestableModelProviders(providers, platform)
 	query := requestableQuery{providers: providers, billingSource: BillingModelSourceRequested}
 	query.attributes = ModelAttributesFromContext(ctx)
@@ -236,34 +275,89 @@ func (s *RequestableResolver) prepare(ctx context.Context, groupID *int64, platf
 	}
 	currentModels := ConfiguredRequestModelsFromProviders(providers, platform)
 	query.result.HadExplicitProviderModels = len(baseModels) > 0 || len(currentModels) > 0
-	if groupID != nil && s.GroupPolicies != nil {
-		policy, err := s.GroupPolicies.GetGroupPolicy(ctx, *groupID)
-		if err != nil {
-			// A missing policy read can hide a model restriction. Stop candidate
-			// preparation and mark it restricted so listing cannot widen permissions on
-			// failure.
-			if s.Warn != nil {
-				s.Warn("failed to load group policy for requestable model resolution", "group_id", *groupID, "platform", platform, "error", err)
+	if groupID != nil && (s.GroupPolicies != nil || hasSuppliedPolicy) {
+		policy := suppliedPolicy
+		if !hasSuppliedPolicy && s.GroupPolicies != nil {
+			var err error
+			policy, err = s.GroupPolicies.GetGroupPolicy(ctx, *groupID)
+			if err != nil {
+				// A missing policy read can hide a model restriction. Stop candidate
+				// preparation and mark it restricted so listing cannot widen permissions on
+				// failure.
+				if s.Warn != nil {
+					s.Warn("failed to load group policy for requestable model resolution", "group_id", *groupID, "platform", platform, "error", err)
+				}
+				query.result.Restricted = true
+				query.err = err
+				return query
 			}
-			query.result.Restricted = true
-			query.err = err
-			return query
 		}
 		query.policy = policy
 		query.billingSource = BillingModelSourceGroupMapped
-		// Price configuration controls display identity independently of permission.
-		// If its read fails, retain group-mapped billing while the loaded request
-		// policy still applies.
-		if config, err := s.GroupPolicies.GetPricingConfigForGroup(ctx, *groupID); err == nil && config != nil && config.BillingModelSource != "" {
-			query.billingSource = config.BillingModelSource
+		if s.GroupPolicies != nil {
+			// Read scalar billing source directly when backed by PricingConfigService
+			// to avoid cloning model cards; retain group-mapped billing on read failure.
+			if pricingSvc, ok := s.GroupPolicies.(*PricingConfigService); ok {
+				if source, err := pricingSvc.GetBillingModelSourceForGroup(ctx, *groupID); err == nil && source != "" {
+					query.billingSource = source
+				}
+			} else if config, err := s.GroupPolicies.GetPricingConfigForGroup(ctx, *groupID); err == nil && config != nil && config.BillingModelSource != "" {
+				query.billingSource = config.BillingModelSource
+			}
 		}
 	}
 	query.result.Restricted = query.policy != nil && query.policy.RestrictModels
+	query.providerRoutes = prepareProviderProtocols(providers, query.policy)
 	configured := make([]string, 0, len(baseModels)+len(currentModels))
 	configured = append(configured, baseModels...)
 	configured = append(configured, currentModels...)
 	query.candidates = mergeRequestableModelCandidates(configured, providers, query.policy)
 	return query
+}
+
+// prepareProviderProtocols precomputes OAuth-only admission and protocol route
+// mappings once per provider when ModelProtocols is nil so candidate-model
+// iteration avoids repeated protocol resolution and map allocations.
+func prepareProviderProtocols(providers []CatalogueProvider, policy *GroupPolicyView) []preparedProviderProtocols {
+	routes := make([]preparedProviderProtocols, len(providers))
+	if policy == nil || policy.AllowedProtocols == nil {
+		return routes
+	}
+	for i := range providers {
+		provider := &providers[i]
+		if policy.RequireOAuthOnly && provider.Type == capability.ProviderTypeAPIKey {
+			routes[i].excluded = true
+			continue
+		}
+		if provider.ModelProtocols != nil {
+			continue
+		}
+		var sharedProtocols []capability.ProtocolID
+		var sharedNative []capability.ProtocolID
+		var sharedTargets map[capability.ProtocolID]capability.ProtocolID
+		for _, source := range policy.AllowedProtocols {
+			target, ok := capability.ResolveRoute(provider.Protocols(), source, policy.ProtocolFallbacks)
+			if !ok {
+				continue
+			}
+			if sharedTargets == nil {
+				sharedTargets = make(map[capability.ProtocolID]capability.ProtocolID, len(policy.AllowedProtocols))
+			}
+			sharedProtocols = append(sharedProtocols, source)
+			sharedTargets[source] = target
+			if target == source {
+				sharedNative = append(sharedNative, source)
+			}
+		}
+		if len(sharedProtocols) == 0 {
+			routes[i].excluded = true
+			continue
+		}
+		routes[i].sharedProtocols = sharedProtocols
+		routes[i].sharedNative = sharedNative
+		routes[i].sharedTargets = sharedTargets
+	}
+	return routes
 }
 
 // ConfiguredRequestModelsFromProviders returns sorted distinct names supplied
@@ -428,27 +522,9 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 	nativeByProtocol := map[capability.ProtocolID]bool{}
 	for i := range providers {
 		provider := &providers[i]
-		if policy != nil && policy.AllowedProtocols != nil && policy.RequireOAuthOnly && provider.Type == capability.ProviderTypeAPIKey {
+		prepared := q.providerRoutes[i]
+		if prepared.excluded {
 			continue
-		}
-		var sharedProtocols []capability.ProtocolID
-		var sharedNative []capability.ProtocolID
-		sharedTargets := map[capability.ProtocolID]capability.ProtocolID{}
-		if policy != nil && policy.AllowedProtocols != nil && provider.ModelProtocols == nil {
-			for _, source := range policy.AllowedProtocols {
-				target, ok := capability.ResolveRoute(provider.Protocols(), source, policy.ProtocolFallbacks)
-				if !ok {
-					continue
-				}
-				sharedProtocols = append(sharedProtocols, source)
-				sharedTargets[source] = target
-				if target == source {
-					sharedNative = append(sharedNative, source)
-				}
-			}
-			if len(sharedProtocols) == 0 {
-				continue
-			}
 		}
 		if !provider.Rules.Supports(ctx, groupMappedModel) {
 			continue
@@ -457,9 +533,9 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 			if policy != nil && policy.RestrictModels && policy.RestrictionSource() == BillingModelSourceUpstream && policy.IsModelRestricted(upstreamModel) {
 				continue
 			}
-			candidateProtocols := sharedProtocols
-			nativeCandidates := sharedNative
-			targetProtocols := sharedTargets
+			candidateProtocols := prepared.sharedProtocols
+			nativeCandidates := prepared.sharedNative
+			targetProtocols := prepared.sharedTargets
 			// Providers declaring per-model protocols (such as OpenCode) must check
 			// protocol eligibility against each resolved upstream model so effort
 			// overrides select their own declared protocol route.

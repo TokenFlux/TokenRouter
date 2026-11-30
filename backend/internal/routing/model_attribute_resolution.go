@@ -198,6 +198,61 @@ func CopyModelAttributes(target, source context.Context) context.Context {
 	return target
 }
 
+// PrimeGroups batch-loads unprimed positive group profiles into the session so
+// multi-group catalogue queries avoid one repository round-trip per group.
+// Batch-read failures leave unprimed entries absent so subsequent Resolve calls
+// fall back to per-group loading and isolate a single corrupt profile.
+func (s *ModelAttributeSession) PrimeGroups(ctx context.Context, groupIDs []int64) {
+	if s == nil || s.service == nil || s.service.Repo == nil || len(groupIDs) == 0 {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	missing := make([]int64, 0, len(groupIDs))
+	seen := make(map[int64]struct{}, len(groupIDs))
+	for _, id := range groupIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if _, found := s.groups[id]; !found {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+
+	configs, err := s.service.Repo.ForGroups(ctx, missing)
+	if err != nil {
+		// Leave missing groups unpopulated when the batch query fails so Resolve
+		// retries each group individually and preserves per-group error isolation.
+		return
+	}
+
+	for _, id := range missing {
+		group := attributeGroupResult{
+			resolutions: make(map[modelrules.TargetKey]modelrules.Resolution),
+		}
+		if raw := configs[id]; raw != nil {
+			// Detach each batch-loaded profile via JSON encoding so shared repository
+			// pointers cannot mutate cached rules or localization mid-request.
+			var body []byte
+			body, group.err = json.Marshal(raw)
+			if group.err == nil {
+				group.config = &ModelAttributeConfig{}
+				group.err = json.Unmarshal(body, group.config)
+			}
+		}
+		s.groups[id] = group
+	}
+}
+
 // Resolve returns attributes for a group and complete route using this
 // session's pinned catalogue. A missing session or service resolves through a
 // zero view, while a positive group ID can load its profile from the

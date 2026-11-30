@@ -327,6 +327,11 @@ func (s *SubscriptionService) EnrichSubscriptionPlanGroups(ctx context.Context, 
 	if s == nil {
 		return
 	}
+	type groupLookupResult struct {
+		resolved *SubscriptionPlanGroup // loaded lightweight group record
+		notFound bool                   // whether GetByIDLite confirmed absence
+	}
+	var cache map[int64]groupLookupResult
 	for i := range subscriptions {
 		plan := subscriptions[i].Plan
 		if plan == nil {
@@ -342,12 +347,28 @@ func (s *SubscriptionService) EnrichSubscriptionPlanGroups(ctx context.Context, 
 		for _, groupID := range plan.GroupIDs {
 			group := SubscriptionPlanGroup{ID: groupID}
 			if s.groupRepo != nil {
-				resolved, err := s.groupRepo.GetByIDLite(ctx, groupID)
-				if apperror.IsNotFound(err) {
+				if cache == nil {
+					cache = make(map[int64]groupLookupResult, len(plan.GroupIDs))
+				}
+				entry, seen := cache[groupID]
+				if !seen {
+					// Memoize only successful reads and confirmed NotFound outcomes so a
+					// transient database error retries on subsequent plans in the request.
+					resolved, err := s.groupRepo.GetByIDLite(ctx, groupID)
+					if apperror.IsNotFound(err) {
+						cache[groupID] = groupLookupResult{notFound: true}
+						continue
+					}
+					if err == nil {
+						entry = groupLookupResult{resolved: resolved}
+						cache[groupID] = entry
+					}
+				}
+				if entry.notFound {
 					continue
 				}
-				if err == nil && resolved != nil {
-					group.Name = resolved.Name
+				if entry.resolved != nil {
+					group.Name = entry.resolved.Name
 				}
 			}
 			plan.ApplicableGroups = append(plan.ApplicableGroups, group)

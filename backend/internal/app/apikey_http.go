@@ -21,8 +21,9 @@ import (
 // response stays available.
 
 // provideKeyHTTP constructs key handlers with group presentation and capacity
-// readers. The presentation callback resolves models when requested and returns
-// the group response even when model attribute lookup fails.
+// readers. The presentation callbacks resolve models when requested, batch-load
+// model attributes across available groups, and fall back to per-group lookup
+// when a batch attribute read fails.
 func provideKeyHTTP(keys *apikey.APIKeyService, capacity *routing.CapacityService, catalogue *routing.RequestableCatalogue, attributes *routing.ModelAttributeService) *keyhttp.APIKeyHandler[dto.Group] {
 	handler := keyhttp.NewAPIKeyHandler(keys, func(group *routing.Group, summary *accessview.GroupCapacitySummary) *dto.Group {
 		result := dto.GroupFromRouting(apikey.RoutingGroup(group))
@@ -32,11 +33,15 @@ func provideKeyHTTP(keys *apikey.APIKeyService, capacity *routing.CapacityServic
 		return result
 	})
 	handler.SetGroupCapacityService(capacity)
-	handler.SetGroupPresentation(func(ctx context.Context, group *routing.Group, summary *accessview.GroupCapacitySummary, includeModels bool) *dto.Group {
+	presentBase := func(ctx context.Context, group *routing.Group, summary *accessview.GroupCapacitySummary) *dto.Group {
 		result := dto.GroupFromRouting(apikey.RoutingGroup(group), locale.FromContext(ctx))
 		if summary != nil {
 			result.Capacity = dto.GroupCapacityFromSummary(summary)
 		}
+		return result
+	}
+	handler.SetGroupPresentation(func(ctx context.Context, group *routing.Group, summary *accessview.GroupCapacitySummary, includeModels bool) *dto.Group {
+		result := presentBase(ctx, group, summary)
 		if !includeModels {
 			return result
 		}
@@ -47,22 +52,105 @@ func provideKeyHTTP(keys *apikey.APIKeyService, capacity *routing.CapacityServic
 		if resolved.Err != nil {
 			return result
 		}
-		result.Models = make([]string, 0, len(resolved.Models))
-		result.ModelProtocols = make(map[string][]protocol.ProtocolID)
-		for _, model := range resolved.Models {
-			result.Models = append(result.Models, model.ID)
-			result.ModelProtocols[model.ID] = model.Protocols
-		}
-		var err error
-		result.ModelAttributes, err = attributes.ResolveModels(ctx, group.ID, resolved.Models)
-		if err != nil {
-			// Attribute enrichment can fail after the model list is resolved. Keep
-			// the group and models available and log the failed optional lookup.
-			slog.Warn("failed to read group model attributes", "group_id", group.ID, "error", err)
+		applyResolvedGroupModels(result, resolved.Models)
+		if attributes != nil {
+			var err error
+			result.ModelAttributes, err = attributes.ResolveModels(ctx, group.ID, resolved.Models)
+			if err != nil {
+				// Attribute enrichment can fail after the model list is resolved. Keep
+				// the group and models available and log the failed optional lookup.
+				slog.Warn("failed to read group model attributes", "group_id", group.ID, "error", err)
+			}
 		}
 		return result
 	})
+	handler.SetGroupsPresentation(func(ctx context.Context, groups []routing.Group, capacityMap map[int64]accessview.GroupCapacitySummary, includeModels bool) []dto.Group {
+		out := make([]dto.Group, 0, len(groups))
+		for i := range groups {
+			var summary *accessview.GroupCapacitySummary
+			if value, ok := capacityMap[groups[i].ID]; ok {
+				summary = &value
+			}
+			out = append(out, *presentBase(ctx, &groups[i], summary))
+		}
+		if !includeModels || len(groups) == 0 {
+			return out
+		}
+		if attributes != nil {
+			session := routing.ModelAttributesFromContext(ctx)
+			if session == nil {
+				session = attributes.NewSession()
+				ctx = session.WithContext(ctx)
+			}
+			groupIDs := make([]int64, 0, len(groups))
+			for i := range groups {
+				groupIDs = append(groupIDs, groups[i].ID)
+			}
+			session.PrimeGroups(ctx, groupIDs)
+		}
+
+		type resolvedGroupModels struct {
+			index   int                        // position in out preserving groups slice order
+			groupID int64                      // owning routing group identifier
+			models  []routing.RequestableModel // resolved requestable models in resolver order
+		}
+		nonEmpty := make([]resolvedGroupModels, 0, len(groups))
+		batchInput := make(map[int64][]routing.RequestableModel, len(groups))
+		for i := range groups {
+			resolved := catalogue.ResolveRequestableModels(ctx, &groups[i].ID, "")
+			if resolved.Err != nil {
+				continue
+			}
+			applyResolvedGroupModels(&out[i], resolved.Models)
+			if len(resolved.Models) == 0 {
+				if attributes != nil {
+					out[i].ModelAttributes = map[string]routing.EffectiveModelAttributes{}
+				}
+				continue
+			}
+			nonEmpty = append(nonEmpty, resolvedGroupModels{
+				index:   i,
+				groupID: groups[i].ID,
+				models:  resolved.Models,
+			})
+			batchInput[groups[i].ID] = resolved.Models
+		}
+		if attributes == nil || len(nonEmpty) == 0 {
+			return out
+		}
+
+		batchAttrs, err := attributes.ResolveGroups(ctx, batchInput)
+		if err == nil {
+			for _, item := range nonEmpty {
+				out[item.index].ModelAttributes = batchAttrs[item.groupID]
+			}
+			return out
+		}
+
+		// Fall back to per-group attribute reads when batch loading fails so a
+		// single corrupt group profile only degrades that group's enrichment.
+		for _, item := range nonEmpty {
+			groupAttrs, groupErr := attributes.ResolveModels(ctx, item.groupID, item.models)
+			if groupErr != nil {
+				slog.Warn("failed to read group model attributes", "group_id", item.groupID, "error", groupErr)
+				continue
+			}
+			out[item.index].ModelAttributes = groupAttrs
+		}
+		return out
+	})
 	return handler
+}
+
+// applyResolvedGroupModels copies resolved model IDs and protocol capabilities
+// onto result while preserving resolver output order.
+func applyResolvedGroupModels(result *dto.Group, models []routing.RequestableModel) {
+	result.Models = make([]string, 0, len(models))
+	result.ModelProtocols = make(map[string][]protocol.ProtocolID, len(models))
+	for _, model := range models {
+		result.Models = append(result.Models, model.ID)
+		result.ModelProtocols[model.ID] = model.Protocols
+	}
 }
 
 // provideKeyAdminHTTP binds API key administration and group response conversion.

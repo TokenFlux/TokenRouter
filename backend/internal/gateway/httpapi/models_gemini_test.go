@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -13,6 +14,19 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
+
+// geminiCompositeAttrRepoStub records ForGroups batch calls during Gemini
+// composite-key model listing tests.
+type geminiCompositeAttrRepoStub struct {
+	routing.ModelAttributeRepository
+	batchedGroupIDs [][]int64 // recorded groupIDs slices passed to ForGroups
+}
+
+// ForGroups records the requested group ID slice and returns an empty map.
+func (r *geminiCompositeAttrRepoStub) ForGroups(_ context.Context, groupIDs []int64) (map[int64]*routing.ModelAttributeConfig, error) {
+	r.batchedGroupIDs = append(r.batchedGroupIDs, append([]int64(nil), groupIDs...))
+	return map[int64]*routing.ModelAttributeConfig{}, nil
+}
 
 // TestAppendAPIKeyAliasesToGeminiModelsJSON augments a resource with
 // eligible, missing-target and wildcard mappings. The exact eligible alias
@@ -65,4 +79,56 @@ func TestGeminiSingleModelSelectsOnlyBoundTarget(t *testing.T) {
 			require.Empty(t, p.selectedModels)
 		}
 	}
+}
+
+// TestGeminiListModelsSkipsAttributePrimingForNonGeminiCompositeBindings
+// verifies /v1beta/models skips ForGroups completely when composite bindings
+// only allow OpenAI, and primes only Gemini-eligible bindings when mixed.
+func TestGeminiListModelsSkipsAttributePrimingForNonGeminiCompositeBindings(t *testing.T) {
+	openAIGroup := &routing.Group{
+		ID:               10,
+		Status:           "active",
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+	}
+	geminiGroup := &routing.Group{
+		ID:               20,
+		Status:           "active",
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
+	}
+
+	attrRepo := &geminiCompositeAttrRepoStub{}
+	attrSvc := &routing.ModelAttributeService{Repo: attrRepo}
+
+	openAIOnlyBackend := &modelsBackendStub{
+		key: &apikey.APIKey{
+			IsComposite: true,
+			User:        &identity.User{ID: 1},
+			CompositeGroups: []apikey.APIKeyCompositeGroup{
+				{GroupID: 10, Prefix: "oa", Group: openAIGroup},
+			},
+		},
+	}
+	c, recorder := modelsContext()
+	NewModelsHandler(openAIOnlyBackend, &modelsCatalogStub{}, attrSvc).GeminiV1BetaListModels(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Empty(t, attrRepo.batchedGroupIDs, "OpenAI-only composite bindings must not trigger ForGroups on /v1beta/models")
+
+	mixedBackend := &modelsBackendStub{
+		key: &apikey.APIKey{
+			IsComposite: true,
+			User:        &identity.User{ID: 1},
+			CompositeGroups: []apikey.APIKeyCompositeGroup{
+				{GroupID: 10, Prefix: "oa", Group: openAIGroup},
+				{GroupID: 20, Prefix: "gm", Group: geminiGroup},
+			},
+		},
+		byGroup: map[int64]routing.RequestableModelsResult{
+			20: {Models: []routing.RequestableModel{{ID: "gemini-2.5-pro", Protocols: geminiGroup.AllowedProtocols}}},
+		},
+	}
+	cMixed, recorderMixed := modelsContext()
+	NewModelsHandler(mixedBackend, &modelsCatalogStub{}, attrSvc).GeminiV1BetaListModels(cMixed)
+	require.Equal(t, http.StatusOK, recorderMixed.Code)
+	require.Equal(t, [][]int64{{20}}, attrRepo.batchedGroupIDs)
+	require.Contains(t, recorderMixed.Body.String(), "models/gm/gemini-2.5-pro")
 }

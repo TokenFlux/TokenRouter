@@ -178,12 +178,13 @@ func (h *ModelsHandler) requestableGeminiModels(c *gin.Context, key *apikey.APIK
 	forced, _ := h.backend.ForcedPlatform(c)
 	forced = strings.TrimSpace(forced)
 	seen := make(map[string]bool)
+	resolveCtx := c.Request.Context()
 	appendGroup := func(group *routing.Group, prefix string) error {
 		if group == nil || !group.AllowsClientProtocol(protocol.ProtocolGeminiGenerateContent) {
 			return nil
 		}
 		id := group.ID
-		resolved := h.backend.Resolve(c.Request.Context(), &id, forced)
+		resolved := h.backend.Resolve(resolveCtx, &id, forced)
 		if resolved.Err != nil {
 			return resolved.Err
 		}
@@ -226,6 +227,9 @@ func (h *ModelsHandler) requestableGeminiModels(c *gin.Context, key *apikey.APIK
 		if !ready {
 			return models, true
 		}
+		resolveCtx = h.primeCompositeGroupAttributes(resolveCtx, key, subscription, func(group *routing.Group) bool {
+			return group != nil && group.AllowsClientProtocol(protocol.ProtocolGeminiGenerateContent)
+		})
 		for _, binding := range key.CompositeGroups {
 			if CompositeGroupAvailableToUser(key, subscription, binding.Group) {
 				if err := appendGroup(binding.Group, binding.Prefix); err != nil {

@@ -201,6 +201,14 @@ type NotifyVerificationSender interface {
 	SendNotifyVerification(context.Context, NotifyVerificationNotice) error
 }
 
+// userByIDWithAvatarReader optionally combines account, group-restriction, and
+// avatar reads into one storage round-trip when the active context allows it.
+type userByIDWithAvatarReader interface {
+	// GetByIDWithAvatar returns the account and, when avatarLoaded is true, its
+	// joined avatar metadata; false leaves avatar hydration to GetUserAvatar.
+	GetByIDWithAvatar(ctx context.Context, id int64) (*User, *UserAvatar, bool, error)
+}
+
 // IsValidUserAPIKeyLimit reports whether the count fits the supported database
 // integer range.
 func IsValidUserAPIKeyLimit(limit int) bool {
@@ -235,15 +243,7 @@ func (s *UserService) GetFirstAdmin(ctx context.Context) (*User, error) {
 // the separate avatar view. User or avatar read errors abort the result, and
 // the returned object carries the mutable fields supplied by those loaders.
 func (s *UserService) GetProfile(ctx context.Context, userID int64) (*User, error) {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("get user: %w", err)
-	}
-	ProfileNormalizeLoadedUserTokenVersion(user)
-	if err := s.ProfileHydrateUserAvatar(ctx, user); err != nil {
-		return nil, fmt.Errorf("get user avatar: %w", err)
-	}
-	return user, nil
+	return s.loadUserWithAvatar(ctx, userID)
 }
 
 // GetProfileIdentitySummaries assembles email and supported provider views for
@@ -1199,6 +1199,30 @@ func (s *UserService) ChangePassword(ctx context.Context, userID int64, req Chan
 // result, and the returned value uses the loaded object rather than a deep
 // copy.
 func (s *UserService) GetByID(ctx context.Context, id int64) (*User, error) {
+	return s.loadUserWithAvatar(ctx, id)
+}
+
+// loadUserWithAvatar loads an account, resolves its token version, and applies
+// avatar metadata. Repositories supporting combined non-transactional reads
+// supply both in one query; otherwise GetByID and ProfileHydrateUserAvatar run
+// sequentially with their original error wrappers.
+func (s *UserService) loadUserWithAvatar(ctx context.Context, id int64) (*User, error) {
+	if combined, ok := s.userRepo.(userByIDWithAvatarReader); ok {
+		user, avatar, avatarLoaded, err := combined.GetByIDWithAvatar(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("get user: %w", err)
+		}
+		ProfileNormalizeLoadedUserTokenVersion(user)
+		if avatarLoaded {
+			ProfileApplyUserAvatar(user, avatar)
+			return user, nil
+		}
+		if err := s.ProfileHydrateUserAvatar(ctx, user); err != nil {
+			return nil, fmt.Errorf("get user avatar: %w", err)
+		}
+		return user, nil
+	}
+
 	user, err := s.userRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get user: %w", err)

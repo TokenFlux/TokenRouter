@@ -1107,9 +1107,9 @@ func IdentityValidateAuthIdentityChannelProviderMatch(canonical AuthIdentityKey,
 }
 
 // IdentityTxAwareSQLExecutor prefers an injected transaction driver supporting
-// the raw query interface. Failed driver extraction selects a configured
-// fallback, then attempts the default client driver; no available
-// implementation returns nil.
+// the raw query interface. Failed driver extraction selects a non-nil
+// configured fallback, then attempts the default client driver; typed-nil
+// fallbacks normalize to nil, and no available implementation returns nil.
 func IdentityTxAwareSQLExecutor(ctx context.Context, fallback SQLExecutor, client *dbent.Client) IdentitySqlQueryExecutor {
 	if tx := dbent.TxFromContext(ctx); tx != nil {
 		if exec := IdentitySqlExecutorFromEntClient(tx.Client()); exec != nil {
@@ -1119,10 +1119,28 @@ func IdentityTxAwareSQLExecutor(ctx context.Context, fallback SQLExecutor, clien
 	// Unsupported transaction-driver extraction leaves raw work with the supplied
 	// fallback, which can have a separate persistence scope. Callers relying on
 	// rollback need that executor to participate in their transaction.
-	if fallback != nil {
-		return fallback
+	if normalized := normalizeSQLExecutor(fallback); normalized != nil {
+		return normalized
 	}
 	return IdentitySqlExecutorFromEntClient(client)
+}
+
+// normalizeSQLExecutor converts nil pointer or reference values boxed inside
+// SQLExecutor into an untyped nil interface. Nil checks in fallback and guard
+// paths then detect absent SQL pools instead of invoking methods on nil *sql.DB
+// or *sql.Tx pointers.
+func normalizeSQLExecutor(sqlq SQLExecutor) SQLExecutor {
+	if sqlq == nil {
+		return nil
+	}
+	rv := reflect.ValueOf(sqlq)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		if rv.IsNil() {
+			return nil
+		}
+	}
+	return sqlq
 }
 
 // IdentityUserProfileIdentitySQL returns the selected transaction-aware raw
@@ -1166,5 +1184,5 @@ func IdentitySqlExecutorFromEntClient(client *dbent.Client) IdentitySqlQueryExec
 	if !ok {
 		return nil
 	}
-	return exec
+	return normalizeSQLExecutor(exec)
 }

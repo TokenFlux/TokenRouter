@@ -2,6 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -9,20 +12,66 @@ import (
 	"time"
 	"unicode"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/ent/enttest"
+	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
-// SQLite account tests compare normalized email lookup, mailbox alias probes,
-// registration-domain guards, and two-caller creation results. SQL mocks inspect
-// redeem adjustment expressions and missing-row results, while a
-// migration-text assertion compares the normalized email expression after
-// whitespace removal.
+// user_repo_test.go compares normalized email lookup, mailbox alias probes,
+// registration-domain guards, and two-caller creation results on SQLite, while
+// PostgreSQL SQL mocks verify single-query user and avatar reads, null slice
+// preservation, and redeem balance adjustments.
+
+// currentUserWithAvatarMockColumns lists the 37 columns returned by the
+// single-query PostgreSQL user and avatar read.
+var currentUserWithAvatarMockColumns = []string{
+	"id",
+	"created_at",
+	"updated_at",
+	"deleted_at",
+	"email",
+	"password_hash",
+	"role",
+	"balance",
+	"frozen_balance",
+	"balance_recharge_multiplier",
+	"concurrency",
+	"status",
+	"preferred_locale",
+	"username",
+	"notes",
+	"totp_secret_encrypted",
+	"totp_enabled",
+	"totp_enabled_at",
+	"signup_source",
+	"last_login_at",
+	"last_active_at",
+	"balance_notify_enabled",
+	"balance_notify_threshold_type",
+	"balance_notify_threshold",
+	"balance_notify_extra_emails",
+	"total_recharged",
+	"rpm_limit",
+	"api_key_limit",
+	"allowed_groups",
+	"disabled_public_groups",
+	"user_id",
+	"storage_provider",
+	"storage_key",
+	"url",
+	"content_type",
+	"byte_size",
+	"sha256",
+}
 
 // TestUserRepositoryExistsByEmailAlias compares stored and probed addresses
 // across Gmail, plus suffixes, root dots, literal wildcards, and distinct
@@ -410,6 +459,378 @@ func TestApplyRedeemAdjustment_MissingUser(t *testing.T) {
 	err := repo.ApplyRedeemBalanceAdjustment(context.Background(), 404, -1)
 	require.ErrorIs(t, err, identity.ErrUserNotFound)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices exercises
+// UserService.GetByID over PostgreSQL sqlmock rows with absent avatar and empty
+// group sets, blank-URL avatar rows, populated groups, missing accounts, and DB
+// errors. It verifies one SQL query per read and JSON null group slices.
+func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+	t.Run("nil group slices and absent avatar serialize null", func(t *testing.T) {
+		repo, mock := newRedeemAdjustmentRepoMock(t)
+		svc := identity.NewUserService(repo, nil, nil, nil, nil)
+
+		rows := sqlmock.NewRows(currentUserWithAvatarMockColumns).AddRow(
+			int64(42), now, now, nil,
+			"panel@example.com", "pw-hash", identity.RoleUser,
+			12.5, 1.25, 1.5,
+			5, identity.StatusActive, "zh-CN", "panel-user", "note",
+			nil, false, nil, "email", nil, now,
+			true, "fixed", 3.0, `["extra@example.com"]`,
+			20.0, 60, 10,
+			nil, nil,
+			nil, nil, nil, nil, nil, nil, nil,
+		)
+		mock.ExpectQuery(`SELECT[\s\S]*FROM users u\s+LEFT JOIN user_avatars a ON a\.user_id = u\.id\s+WHERE u\.id = \$1 AND u\.deleted_at IS NULL`).
+			WithArgs(int64(42)).
+			WillReturnRows(rows)
+
+		got, err := svc.GetByID(context.Background(), 42)
+		require.NoError(t, err)
+		require.Nil(t, got.AllowedGroups)
+		require.Nil(t, got.DisabledPublicGroups)
+		require.True(t, got.GroupRestrictionsLoaded)
+		require.True(t, got.TokenVersionResolved)
+		require.Empty(t, got.AvatarURL)
+		require.Empty(t, got.AvatarSource)
+		require.NotNil(t, got.BalanceRechargeMultiplier)
+		require.Equal(t, 1.5, *got.BalanceRechargeMultiplier)
+		require.Len(t, got.BalanceNotifyExtraEmails, 1)
+
+		encoded, err := json.Marshal(struct {
+			AllowedGroups        []int64 `json:"allowed_groups"`
+			DisabledPublicGroups []int64 `json:"disabled_public_groups"`
+		}{
+			AllowedGroups:        got.AllowedGroups,
+			DisabledPublicGroups: got.DisabledPublicGroups,
+		})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"allowed_groups":null,"disabled_public_groups":null}`, string(encoded))
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("avatar row with empty URL is distinguished from NULL user_id", func(t *testing.T) {
+		repo, mock := newRedeemAdjustmentRepoMock(t)
+		svc := identity.NewUserService(repo, nil, nil, nil, nil)
+
+		rows := sqlmock.NewRows(currentUserWithAvatarMockColumns).AddRow(
+			int64(7), now, now, nil,
+			"avatar@example.com", "pw-hash", identity.RoleUser,
+			0.0, 0.0, nil,
+			5, identity.StatusActive, nil, "avatar-user", "",
+			nil, false, nil, "email", nil, nil,
+			false, "fixed", nil, "[]",
+			0.0, 0, 0,
+			pq.Array([]int64{3, 9}), pq.Array([]int64{5}),
+			int64(7), "database", "key-7", "", "image/png", int64(128), "abc123",
+		)
+		mock.ExpectQuery(`LEFT JOIN user_avatars a ON a\.user_id = u\.id`).
+			WithArgs(int64(7)).
+			WillReturnRows(rows)
+
+		got, err := svc.GetByID(context.Background(), 7)
+		require.NoError(t, err)
+		require.Equal(t, []int64{3, 9}, got.AllowedGroups)
+		require.Equal(t, []int64{5}, got.DisabledPublicGroups)
+		require.Equal(t, "database", got.AvatarSource)
+		require.Equal(t, "", got.AvatarURL)
+		require.Equal(t, "image/png", got.AvatarMIME)
+		require.Equal(t, 128, got.AvatarByteSize)
+		require.Equal(t, "abc123", got.AvatarSHA256)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("close error on valid row is propagated via ScanSingleRow", func(t *testing.T) {
+		repo, mock := newRedeemAdjustmentRepoMock(t)
+		svc := identity.NewUserService(repo, nil, nil, nil, nil)
+
+		closeBoom := errors.New("trailing stream close failure")
+		rows := sqlmock.NewRows(currentUserWithAvatarMockColumns).AddRow(
+			int64(42), now, now, nil,
+			"panel@example.com", "pw-hash", identity.RoleUser,
+			12.5, 1.25, 1.5,
+			5, identity.StatusActive, "zh-CN", "panel-user", "note",
+			nil, false, nil, "email", nil, now,
+			true, "fixed", 3.0, `["extra@example.com"]`,
+			20.0, 60, 10,
+			nil, nil,
+			nil, nil, nil, nil, nil, nil, nil,
+		).CloseError(closeBoom)
+		mock.ExpectQuery(`LEFT JOIN user_avatars a ON a\.user_id = u\.id`).
+			WithArgs(int64(42)).
+			WillReturnRows(rows)
+
+		got, err := svc.GetByID(context.Background(), 42)
+		require.Nil(t, got)
+		require.ErrorIs(t, err, closeBoom)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("missing user and joined-table errors preserve sequential error precedence", func(t *testing.T) {
+		repo, mock := newRedeemAdjustmentRepoMock(t)
+		svc := identity.NewUserService(repo, nil, nil, nil, nil)
+
+		mock.ExpectQuery(`LEFT JOIN user_avatars a ON a\.user_id = u\.id`).
+			WithArgs(int64(404)).
+			WillReturnRows(sqlmock.NewRows(currentUserWithAvatarMockColumns))
+
+		_, err := svc.GetByID(context.Background(), 404)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		// Missing user + user_avatars permission failure on combined SQL falls back
+		// to Ent users lookup so ErrUserNotFound still wins over relation error.
+		permBoom := &pq.Error{Code: "42501", Message: "permission denied for table user_avatars"}
+		mock.ExpectQuery(`LEFT JOIN user_avatars a ON a\.user_id = u\.id`).
+			WithArgs(int64(405)).
+			WillReturnError(permBoom)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(405)).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+		_, err = svc.GetByID(context.Background(), 405)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		// Existing user + user_avatars permission failure on combined SQL falls back
+		// to Ent user read followed by GetUserAvatar so "get user avatar:" is preserved.
+		mock.ExpectQuery(`LEFT JOIN user_avatars a ON a\.user_id = u\.id`).
+			WithArgs(int64(500)).
+			WillReturnError(permBoom)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(500)).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "email", "role", "status"}).AddRow(int64(500), "u500@example.com", identity.RoleUser, identity.StatusActive))
+		mock.ExpectQuery(`SELECT .* FROM "user_allowed_groups"`).
+			WithArgs(int64(500)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "group_id"}))
+		mock.ExpectQuery(`SELECT .* FROM "user_disabled_public_groups"`).
+			WithArgs(int64(500)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "group_id"}))
+		mock.ExpectQuery(`SELECT storage_provider, storage_key, url, content_type, byte_size, sha256\s+FROM user_avatars\s+WHERE user_id = \$1`).
+			WithArgs(int64(500)).
+			WillReturnError(permBoom)
+
+		_, err = svc.GetByID(context.Background(), 500)
+		require.ErrorIs(t, err, permBoom)
+		require.Contains(t, err.Error(), "get user avatar:")
+
+		// PostgreSQL statement cancellation (57014) while caller ctx is still active
+		// must propagate directly without issuing any follow-up Ent queries.
+		queryCanceledErr := &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
+		mock.ExpectQuery(`LEFT JOIN user_avatars a ON a\.user_id = u\.id`).
+			WithArgs(int64(501)).
+			WillReturnError(queryCanceledErr)
+
+		_, err = svc.GetByID(context.Background(), 501)
+		require.ErrorIs(t, err, queryCanceledErr)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("SkipSoftDelete and context, client-bound, or entsql.NewDriver transactions use multi-query path", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		drv := entsql.OpenDB(dialect.Postgres, db)
+		repo := NewUserStoreWithSQL(dbent.NewClient(dbent.Driver(drv)), db)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1`).
+			WithArgs(int64(99)).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+		_, err = repo.GetByID(mixins.SkipSoftDelete(context.Background()), 99)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		mock.ExpectBegin()
+		tx, err := repo.client.Tx(context.Background())
+		require.NoError(t, err)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(99)).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		_, err = repo.GetByID(dbent.NewTxContext(context.Background(), tx), 99)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		txBoundRepo := NewUserStoreWithSQL(tx.Client(), tx)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(99)).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		_, err = txBoundRepo.GetByID(context.Background(), 99)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		// NewUserStore(tx.Client(), nil) and typed-nil SQLExecutor inputs must keep
+		// r.sql nil so UserService.GetByID hydrates an existing user's avatar via the
+		// transaction driver rather than calling QueryContext on (*sql.DB)(nil).
+		txNilPoolRepo := NewUserStore(tx.Client(), nil)
+		require.Nil(t, txNilPoolRepo.sql)
+		typedNilRepo := NewUserStoreWithSQL(tx.Client(), (*sql.DB)(nil))
+		require.Nil(t, typedNilRepo.sql)
+		require.NotNil(t, IdentityTxAwareSQLExecutor(context.Background(), (*sql.DB)(nil), tx.Client()))
+
+		txNilPoolSvc := identity.NewUserService(txNilPoolRepo, nil, nil, nil, nil)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(101)).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "email", "role", "status"}).AddRow(int64(101), "u101@example.com", identity.RoleUser, identity.StatusActive))
+		mock.ExpectQuery(`SELECT .* FROM "user_allowed_groups"`).
+			WithArgs(int64(101)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "group_id"}).AddRow(int64(101), int64(7)))
+		mock.ExpectQuery(`SELECT .* FROM "user_disabled_public_groups"`).
+			WithArgs(int64(101)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "group_id"}))
+		mock.ExpectQuery(`SELECT storage_provider, storage_key, url, content_type, byte_size, sha256\s+FROM user_avatars\s+WHERE user_id = \$1`).
+			WithArgs(int64(101)).
+			WillReturnRows(sqlmock.NewRows([]string{"storage_provider", "storage_key", "url", "content_type", "byte_size", "sha256"}).
+				AddRow("s3", "avatars/101.png", "https://cdn.example.com/u101.png", "image/png", int64(512), "deadbeef"))
+		var gotTxUser *identity.User
+		require.NotPanics(t, func() {
+			gotTxUser, err = txNilPoolSvc.GetByID(context.Background(), 101)
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(101), gotTxUser.ID)
+		require.Equal(t, []int64{7}, gotTxUser.AllowedGroups)
+		require.Equal(t, "https://cdn.example.com/u101.png", gotTxUser.AvatarURL)
+		require.Equal(t, "s3", gotTxUser.AvatarSource)
+		require.Equal(t, "image/png", gotTxUser.AvatarMIME)
+
+		mock.ExpectRollback()
+		require.NoError(t, tx.Rollback())
+
+		// Wrapping a raw *sql.Tx via entsql.NewDriver must not panic in drv.DB()
+		// and must fall back cleanly to Ent's sequential read path and avatar driver.
+		mock.ExpectBegin()
+		sqlTx, err := db.BeginTx(context.Background(), nil)
+		require.NoError(t, err)
+		rawTxDriver := entsql.NewDriver(dialect.Postgres, entsql.Conn{ExecQuerier: sqlTx})
+		rawTxRepo := NewUserStore(dbent.NewClient(dbent.Driver(rawTxDriver)), nil)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(100)).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		require.NotPanics(t, func() {
+			_, err = rawTxRepo.GetByID(context.Background(), 100)
+		})
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		rawTxSvc := identity.NewUserService(rawTxRepo, nil, nil, nil, nil)
+		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
+			WithArgs(int64(102)).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "email", "role", "status"}).AddRow(int64(102), "u102@example.com", identity.RoleUser, identity.StatusActive))
+		mock.ExpectQuery(`SELECT .* FROM "user_allowed_groups"`).
+			WithArgs(int64(102)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "group_id"}))
+		mock.ExpectQuery(`SELECT .* FROM "user_disabled_public_groups"`).
+			WithArgs(int64(102)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "group_id"}))
+		mock.ExpectQuery(`SELECT storage_provider, storage_key, url, content_type, byte_size, sha256\s+FROM user_avatars\s+WHERE user_id = \$1`).
+			WithArgs(int64(102)).
+			WillReturnRows(sqlmock.NewRows([]string{"storage_provider", "storage_key", "url", "content_type", "byte_size", "sha256"}).
+				AddRow("local", "avatars/102.webp", "https://cdn.example.com/u102.webp", "image/webp", int64(256), "cafebabe"))
+		var gotRawTxUser *identity.User
+		require.NotPanics(t, func() {
+			gotRawTxUser, err = rawTxSvc.GetByID(context.Background(), 102)
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(102), gotRawTxUser.ID)
+		require.Equal(t, "https://cdn.example.com/u102.webp", gotRawTxUser.AvatarURL)
+
+		mock.ExpectRollback()
+		require.NoError(t, sqlTx.Rollback())
+
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("NewUserStore with tx.Client and nil pool reads uncommitted user and avatar", func(t *testing.T) {
+		ctx := context.Background()
+		db, err := sql.Open("sqlite", t.TempDir()+"/tx_visibility.db")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		db.SetMaxOpenConns(4)
+
+		_, err = db.Exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`)
+		require.NoError(t, err)
+
+		drv := entsql.OpenDB(dialect.SQLite, db)
+		client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(drv)))
+		t.Cleanup(func() { _ = client.Close() })
+
+		_, err = db.Exec(`CREATE TABLE user_avatars (
+			user_id INTEGER PRIMARY KEY,
+			storage_provider TEXT NOT NULL,
+			storage_key TEXT NOT NULL,
+			url TEXT NOT NULL,
+			content_type TEXT NOT NULL,
+			byte_size INTEGER NOT NULL,
+			sha256 TEXT NOT NULL,
+			updated_at TIMESTAMP NOT NULL
+		)`)
+		require.NoError(t, err)
+
+		poolRepo := NewUserStore(client, db)
+		poolSvc := identity.NewUserService(poolRepo, nil, nil, nil, nil)
+		committed := seedAliasUser(t, poolRepo, "committed@example.com")
+		_, err = db.ExecContext(ctx, `INSERT INTO user_avatars (
+			user_id, storage_provider, storage_key, url, content_type, byte_size, sha256, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)`,
+			committed.ID, "s3", "avatars/v1.png", "https://cdn.example.com/v1.png", "image/png", 128, "hash-v1",
+		)
+		require.NoError(t, err)
+
+		tx, err := client.Tx(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+
+		txRepo := NewUserStore(tx.Client(), nil)
+		txSvc := identity.NewUserService(txRepo, nil, nil, nil, nil)
+
+		_, err = tx.User.UpdateOneID(committed.ID).SetUsername("uncommitted-rename").Save(ctx)
+		require.NoError(t, err)
+		_, err = tx.Client().ExecContext(ctx, `UPDATE user_avatars
+			SET storage_key = $1, url = $2, byte_size = $3, sha256 = $4
+			WHERE user_id = $5`,
+			"avatars/v2-tx.png", "https://cdn.example.com/v2-tx.png", 256, "hash-v2", committed.ID,
+		)
+		require.NoError(t, err)
+
+		uncommittedEntity, err := tx.User.Create().
+			SetEmail("uncommitted@example.com").
+			SetUsername("tx-only-user").
+			SetPasswordHash("hash").
+			SetRole(identity.RoleUser).
+			SetStatus(identity.StatusActive).
+			Save(ctx)
+		require.NoError(t, err)
+		_, err = tx.Client().ExecContext(ctx, `INSERT INTO user_avatars (
+			user_id, storage_provider, storage_key, url, content_type, byte_size, sha256, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)`,
+			uncommittedEntity.ID, "s3", "avatars/new-tx.png", "https://cdn.example.com/new-tx.png", "image/png", 64, "hash-new",
+		)
+		require.NoError(t, err)
+
+		// Outside pool service sees committed state only while tx remains open.
+		outsideCommitted, err := poolSvc.GetByID(ctx, committed.ID)
+		require.NoError(t, err)
+		require.Equal(t, "committed@example.com", outsideCommitted.Username)
+		require.Equal(t, "https://cdn.example.com/v1.png", outsideCommitted.AvatarURL)
+		_, err = poolSvc.GetByID(ctx, uncommittedEntity.ID)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+
+		// Transaction-bound service created via NewUserStore(tx.Client(), nil) reads
+		// both uncommitted user mutations and uncommitted avatar rows without panicking.
+		insideCommitted, err := txSvc.GetByID(ctx, committed.ID)
+		require.NoError(t, err)
+		require.Equal(t, "uncommitted-rename", insideCommitted.Username)
+		require.Equal(t, "https://cdn.example.com/v2-tx.png", insideCommitted.AvatarURL)
+
+		insideNew, err := txSvc.GetByID(ctx, uncommittedEntity.ID)
+		require.NoError(t, err)
+		require.Equal(t, "tx-only-user", insideNew.Username)
+		require.Equal(t, "https://cdn.example.com/new-tx.png", insideNew.AvatarURL)
+
+		require.NoError(t, tx.Rollback())
+		afterRollback, err := poolSvc.GetByID(ctx, committed.ID)
+		require.NoError(t, err)
+		require.Equal(t, "committed@example.com", afterRollback.Username)
+		require.Equal(t, "https://cdn.example.com/v1.png", afterRollback.AvatarURL)
+		_, err = poolSvc.GetByID(ctx, uncommittedEntity.ID)
+		require.ErrorIs(t, err, identity.ErrUserNotFound)
+	})
 }
 
 // seedAliasUser creates an active account with the supplied email for alias

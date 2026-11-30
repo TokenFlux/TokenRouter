@@ -115,6 +115,23 @@ func (p marketplacePrices) Quote(ctx context.Context, request routing.Marketplac
 	}, RateMultiplier: request.RateMultiplier, ServiceTiers: request.ServiceTiers})
 }
 
+// GroupQuoter captures one group's effective billing settings and returns a
+// model-quoting closure that reuses settings on unchanged pricing snapshots and
+// atomically refreshes settings alongside card views if a new snapshot publishes.
+func (p marketplacePrices) GroupQuoter(ctx context.Context, groupID int64) func(context.Context, routing.MarketplaceQuoteRequest) pricing.ModelDisplayPricing {
+	groupQuote := p.resolver.GroupPublicQuoter(ctx, groupID)
+	return func(callCtx context.Context, request routing.MarketplaceQuoteRequest) pricing.ModelDisplayPricing {
+		return groupQuote(callCtx, billing.PublicQuoteInput{
+			PricingInput: billing.PricingInput{
+				Model:   request.Model,
+				GroupID: &request.GroupID,
+			},
+			RateMultiplier: request.RateMultiplier,
+			ServiceTiers:   request.ServiceTiers,
+		})
+	}
+}
+
 // GetModelModalities delegates input and output modality reads to the shared
 // calculator.
 func (p marketplacePrices) GetModelModalities(model string) ([]string, []string) {

@@ -54,6 +54,11 @@ var (
 		"GROUP_ALREADY_IN_PRICING_CONFIG",
 		"one or more groups already belong to another price configuration",
 	)
+
+	// nextPricingSnapshotID assigns a unique nonzero identifier to every
+	// published pricingConfigCache so multi-model group quoters detect snapshot
+	// replacement without re-cloning BillingSettings on unchanged snapshots.
+	nextPricingSnapshotID atomic.Uint64
 )
 
 type (
@@ -232,6 +237,9 @@ type pricingConfigCache struct {
 	pricingConfigByGroupID map[int64]*PricingConfig // group configuration association index
 
 	byID map[int64]*PricingConfig // configuration persistent-ID lookup index
+	// snapshotID uniquely identifies this published snapshot instance so group
+	// quoters bind card lookups and BillingSettings to one immutable graph.
+	snapshotID uint64 // monotonic published snapshot identifier
 	// loadedAt controls the whole snapshot's lifetime. Error snapshots backdate
 	// this origin so the normal expiration comparison gives their empty result a
 	// shorter reuse window.
@@ -474,6 +482,7 @@ func newEmptyPricingConfigCache() *pricingConfigCache {
 
 		pricingConfigByGroupID: make(map[int64]*PricingConfig),
 		byID:                   make(map[int64]*PricingConfig),
+		snapshotID:             nextPricingSnapshotID.Add(1),
 	}
 }
 
@@ -676,6 +685,21 @@ func (s *PricingConfigService) GetPricingConfigForGroup(ctx context.Context, gro
 	}
 
 	return ch.Clone(), nil
+}
+
+// GetBillingModelSourceForGroup reads the active configuration's scalar
+// billing-model stage without cloning its model-card slices. Missing or
+// inactive configurations yield an empty string and nil error, while cache
+// rebuild failures propagate.
+func (s *PricingConfigService) GetBillingModelSourceForGroup(ctx context.Context, groupID int64) (string, error) {
+	if s == nil {
+		return "", nil
+	}
+	lk, err := s.lookupGroupPricingConfig(ctx, groupID)
+	if err != nil || lk == nil {
+		return "", err
+	}
+	return lk.pricingConfig.BillingModelSource, nil
 }
 
 // lookupGroupPricingConfig returns one snapshot with its group's active
@@ -1104,6 +1128,32 @@ func (s *PricingConfigService) ResolveRoutingModel(ctx context.Context, groupID 
 	// requested name so downstream model eligibility can still inspect this
 	// request's identity.
 	return requestedModel
+}
+
+// HasGroupReader reports whether GetGroupPolicy is backed by a configured group
+// reader so callers holding an already-loaded Group from that source can reuse
+// its policy view without altering ReadGroup == nil nil-policy behavior.
+func (s *PricingConfigService) HasGroupReader() bool {
+	return s != nil && s.options.ReadGroup != nil
+}
+
+// GroupBillingSettingsSnapshot returns a cloned effective BillingSettings value
+// for groupID together with the snapshot identifier from which it was read.
+// Load errors return DefaultBillingSettings with snapshotID zero so callers
+// refresh settings on the next successful snapshot read.
+func (s *PricingConfigService) GroupBillingSettingsSnapshot(ctx context.Context, groupID int64) (pricing.BillingSettings, uint64) {
+	if s == nil {
+		return pricing.DefaultBillingSettings(), 0
+	}
+	cache, err := s.loadCache(ctx)
+	if err != nil {
+		return pricing.DefaultBillingSettings(), 0
+	}
+	ch, ok := cache.pricingConfigByGroupID[groupID]
+	if !ok || !ch.IsActive() {
+		return pricing.DefaultBillingSettings(), cache.snapshotID
+	}
+	return ch.BillingSettings.Clone(), cache.snapshotID
 }
 
 // GetEffectiveBillingSettings clones shared billing settings from the group's

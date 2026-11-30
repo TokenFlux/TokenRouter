@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
+
+// countedBindingSettings counts runtime session-binding switch queries and
+// returns its configured flag.
+type countedBindingSettings struct {
+	enabled bool // configured runtime binding switch
+	calls   int  // observed IsSessionBindingEnabled call count
+}
 
 // Request binding captures both forwarding policy and normalized User-Agent
 // before authentication consumers run. The fixtures vary Gin trusted proxies
@@ -177,4 +185,38 @@ func TestRequestSessionBindingPrefersInjectedBinding(t *testing.T) {
 	r.ServeHTTP(w, req)
 
 	require.Equal(t, 200, w.Code)
+}
+
+// IsSessionBindingEnabled increments calls and returns the configured switch.
+func (s *countedBindingSettings) IsSessionBindingEnabled(context.Context) bool {
+	s.calls++
+	return s.enabled
+}
+
+// TestEnforceSessionBindingSkipsSettingsLookupWithoutStoredDigest supplies nil
+// claims and unbound access-token claims alongside bound claims. Unbound tokens
+// must return true without querying runtime settings, while bound tokens still
+// consult settings and enforce fingerprint mismatches.
+func TestEnforceSessionBindingSkipsSettingsLookupWithoutStoredDigest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	settings := &countedBindingSettings{enabled: true}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	c.Request.RemoteAddr = "127.0.0.1:12345"
+	c.Request.Header.Set("User-Agent", "agent-a")
+
+	require.True(t, identityhttp.EnforceSessionBinding(c, nil, settings, nil, nil))
+	require.True(t, identityhttp.EnforceSessionBinding(c, nil, settings, nil, &identity.JWTClaims{UserID: 7}))
+	require.Equal(t, 0, settings.calls)
+
+	matching := (&identity.SessionBinding{IP: "127.0.0.1", UserAgent: "agent-a"}).Hash()
+	require.True(t, identityhttp.EnforceSessionBinding(c, nil, settings, nil, &identity.JWTClaims{UserID: 7, BindingHash: matching}))
+	require.Equal(t, 1, settings.calls)
+
+	mismatched := (&identity.SessionBinding{IP: "9.9.9.9", UserAgent: "agent-b"}).Hash()
+	require.False(t, identityhttp.EnforceSessionBinding(c, nil, settings, nil, &identity.JWTClaims{UserID: 7, BindingHash: mismatched}))
+	require.Equal(t, 2, settings.calls)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
 }

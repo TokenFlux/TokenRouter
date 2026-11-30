@@ -306,7 +306,7 @@ func (h *ModelsHandler) CompositeRequestableModels(c *gin.Context, apiKey *apike
 	if !ready {
 		return nil
 	}
-	ctx := c.Request.Context()
+	ctx := h.primeCompositeGroupAttributes(c.Request.Context(), apiKey, preferredSubscription, nil)
 	models := make([]string, 0)
 	seen := make(map[string]struct{})
 	for _, binding := range apiKey.CompositeGroups {
@@ -353,6 +353,38 @@ func (h *ModelsHandler) CompositePreferredSubscription(c *gin.Context, apiKey *a
 		return nil, false
 	}
 	return subscription, true
+}
+
+// primeCompositeGroupAttributes attaches or reuses a request-local attribute
+// session and batch-loads profiles across visible composite bindings matching
+// the optional groupFilter via ForGroups, skipping the batch query when no
+// binding qualifies and keeping per-group fallback intact on error.
+func (h *ModelsHandler) primeCompositeGroupAttributes(
+	ctx context.Context,
+	apiKey *apikey.APIKey,
+	preferredSubscription *billing.UserSubscription,
+	groupFilter func(*routing.Group) bool,
+) context.Context {
+	if h == nil || h.attributes == nil || apiKey == nil || len(apiKey.CompositeGroups) == 0 {
+		return ctx
+	}
+	groupIDs := make([]int64, 0, len(apiKey.CompositeGroups))
+	for _, binding := range apiKey.CompositeGroups {
+		if CompositeGroupAvailableToUser(apiKey, preferredSubscription, binding.Group) &&
+			(groupFilter == nil || groupFilter(binding.Group)) {
+			groupIDs = append(groupIDs, binding.Group.ID)
+		}
+	}
+	if len(groupIDs) == 0 {
+		return ctx
+	}
+	session := routing.ModelAttributesFromContext(ctx)
+	if session == nil {
+		session = h.attributes.NewSession()
+		ctx = session.WithContext(ctx)
+	}
+	session.PrimeGroups(ctx, groupIDs)
+	return ctx
 }
 
 // WriteCompositeModelsList writes already-prefixed IDs in the OpenAI list

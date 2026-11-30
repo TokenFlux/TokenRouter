@@ -25,12 +25,12 @@ import (
 // Database rollback protects the persisted tree after a child failure, while
 // those caller-visible ID and timestamp assignments remain in memory.
 
-// batchLoadProviderStatsPricingRules reads provider-cost rules and attaches
-// their prices for each requested configuration. Rule slices follow sort_order
-// and ID, configurations without rules have no map entry, and any read failure
-// discards the map.
-func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Context, pricingConfigIDs []int64) (map[int64][]routing.ProviderStatsPricingRule, error) {
-	rows, err := r.db.QueryContext(ctx,
+// batchLoadProviderStatsPricingRules reads provider-cost rules on exec and
+// attaches their prices for each requested configuration. Rule slices follow
+// sort_order and ID, configurations without rules have no map entry, and any
+// read failure discards the map.
+func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Context, exec dbExec, pricingConfigIDs []int64) (map[int64][]routing.ProviderStatsPricingRule, error) {
+	rows, err := exec.QueryContext(ctx,
 		`SELECT id, pricing_config_id, name, group_ids, provider_ids, sort_order, created_at, updated_at
 		 FROM pricing_config_provider_stats_pricing_rules WHERE pricing_config_id = ANY($1) ORDER BY pricing_config_id, sort_order, id`,
 		pq.Array(pricingConfigIDs),
@@ -38,7 +38,6 @@ func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Cont
 	if err != nil {
 		return nil, fmt.Errorf("batch load provider stats pricing rules: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	var allRules []routing.ProviderStatsPricingRule
 	var ruleIDs []int64
@@ -49,16 +48,22 @@ func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Cont
 			pq.Array(&rule.GroupIDs), pq.Array(&rule.ProviderIDs),
 			&rule.SortOrder, &rule.CreatedAt, &rule.UpdatedAt,
 		); err != nil {
+			_ = rows.Close()
 			return nil, fmt.Errorf("scan provider stats pricing rule: %w", err)
 		}
 		ruleIDs = append(ruleIDs, rule.ID)
 		allRules = append(allRules, rule)
 	}
+	// Close rule rows before querying nested model prices on the same transaction
+	// connection so single-connection reads never overlap open result streams.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close provider stats pricing rules: %w", err)
+	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate provider stats pricing rules: %w", err)
 	}
 
-	pricingMap, err := r.batchLoadProviderStatsModelPricing(ctx, ruleIDs)
+	pricingMap, err := r.batchLoadProviderStatsModelPricing(ctx, exec, ruleIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -72,15 +77,15 @@ func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Cont
 	return result, nil
 }
 
-// batchLoadProviderStatsModelPricing reads model prices and their intervals
-// grouped by rule ID. Empty rule IDs return an empty map; malformed model names
-// become an empty match list, and other read failures return no map.
-func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Context, ruleIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
+// batchLoadProviderStatsModelPricing reads model prices and their intervals on
+// exec grouped by rule ID. Empty rule IDs return an empty map; malformed model
+// names become an empty match list, and other read failures return no map.
+func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Context, exec dbExec, ruleIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
 	if len(ruleIDs) == 0 {
 		return make(map[int64][]routing.ModelPricingEntry), nil
 	}
 
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := exec.QueryContext(ctx,
 		`SELECT id, rule_id, models, billing_mode, price_multiplier, input_price, output_price,
 		        cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, created_at, updated_at
 		 FROM pricing_config_provider_stats_model_pricing WHERE rule_id = ANY($1) ORDER BY rule_id, id`,
@@ -89,7 +94,6 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 	if err != nil {
 		return nil, fmt.Errorf("batch load provider stats model pricing: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	pricingMap := make(map[int64][]routing.ModelPricingEntry, len(ruleIDs))
 	for rows.Next() {
@@ -101,6 +105,7 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 			&p.InputPrice, &p.OutputPrice, &p.CacheWritePrice, &p.CacheWrite5mPrice, &p.CacheWrite1hPrice, &p.CacheWrite30mPrice, &p.CacheWrite12hPrice, &p.CacheReadPrice,
 			&p.ImageOutputPrice, &p.PerRequestPrice, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
+			_ = rows.Close()
 			return nil, fmt.Errorf("scan provider stats model pricing: %w", err)
 		}
 		// Keep corrupt model names out of provider-cost matching by returning an
@@ -109,6 +114,11 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 			p.Models = []string{}
 		}
 		pricingMap[ruleID] = append(pricingMap[ruleID], p)
+	}
+	// Close model-price rows before loading child intervals on the same
+	// transaction connection so lib/pq can execute the interval query cleanly.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close provider stats model pricing: %w", err)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate provider stats model pricing: %w", err)
@@ -123,7 +133,7 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 		}
 	}
 	if len(allPricingIDs) > 0 {
-		intervalsMap, err := r.batchLoadProviderStatsIntervals(ctx, allPricingIDs)
+		intervalsMap, err := r.batchLoadProviderStatsIntervals(ctx, exec, allPricingIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +153,7 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 // database failures return to GetByID so it can discard the incomplete
 // configuration.
 func (r *PricingConfigStore) loadProviderStatsPricingRules(ctx context.Context, pricingConfigID int64) ([]routing.ProviderStatsPricingRule, error) {
-	result, err := r.batchLoadProviderStatsPricingRules(ctx, []int64{pricingConfigID})
+	result, err := r.batchLoadProviderStatsPricingRules(ctx, r.db, []int64{pricingConfigID})
 	if err != nil {
 		return nil, err
 	}
@@ -267,14 +277,14 @@ func createProviderStatsIntervalTx(ctx context.Context, tx *sql.Tx, iv *routing.
 	).Scan(&iv.ID, &iv.CreatedAt, &iv.UpdatedAt)
 }
 
-// batchLoadProviderStatsIntervals reads provider-cost intervals in sort_order
-// and ID order, grouped by price ID. Empty IDs return nil, and prices with no
-// intervals have no entry in the result map.
-func (r *PricingConfigStore) batchLoadProviderStatsIntervals(ctx context.Context, pricingIDs []int64) (map[int64][]routing.PricingInterval, error) {
+// batchLoadProviderStatsIntervals reads provider-cost intervals on exec in
+// sort_order and ID order, grouped by price ID. Empty IDs return nil, and
+// prices with no intervals have no entry in the result map.
+func (r *PricingConfigStore) batchLoadProviderStatsIntervals(ctx context.Context, exec dbExec, pricingIDs []int64) (map[int64][]routing.PricingInterval, error) {
 	if len(pricingIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := exec.QueryContext(ctx,
 		`SELECT id, pricing_id, min_tokens, max_tokens, tier_label,
 		        input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price,
 		        per_request_price, sort_order, created_at, updated_at

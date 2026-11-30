@@ -9,6 +9,23 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
+// mutableUnversionedPriceSource implements ConfigPrices and GetEffectiveBillingSettings
+// without implementing groupPricingSnapshotSource so tests verify per-call delegation.
+type mutableUnversionedPriceSource struct {
+	card     *ModelPricingEntry      // current configured price card
+	settings pricing.BillingSettings // current group billing settings
+}
+
+// GetEffectiveConfigModelPricing returns the currently configured card pointer.
+func (s *mutableUnversionedPriceSource) GetEffectiveConfigModelPricing(context.Context, int64, string) *ModelPricingEntry {
+	return s.card
+}
+
+// GetEffectiveBillingSettings returns the currently configured group billing settings.
+func (s *mutableUnversionedPriceSource) GetEffectiveBillingSettings(context.Context, int64) pricing.BillingSettings {
+	return s.settings
+}
+
 // TestPublicQuotePreservesExactImagePrices quotes explicit catalog image
 // prices, including zero, with a user multiplier. It checks quote, unit
 // price, and calculated charge agreement, and keeps an unknown image
@@ -238,4 +255,50 @@ func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 	require.Nil(t, restrictedCard.Flex)
 	require.NotNil(t, card.FastMultiplier)
 	require.NotNil(t, card.FlexMultiplier)
+}
+
+// TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall mutates an
+// unversioned price source between two GroupPublicQuoter calls, disabling
+// built-in long-context pricing while raising the base input rate. It verifies
+// the second quote observes updated BillingSettings rather than frozen settings.
+func TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall(t *testing.T) {
+	groupID := int64(9)
+	catalog := defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
+		"claude-sonnet-test": {
+			InputCostPerToken:               3e-6,
+			OutputCostPerToken:              15e-6,
+			LongContextInputTokenThreshold:  200000,
+			LongContextInputCostMultiplier:  2,
+			LongContextOutputCostMultiplier: 2,
+		},
+	}}
+	source := &mutableUnversionedPriceSource{
+		settings: pricing.BillingSettings{LongContextPricingEnabled: true},
+	}
+	resolver := NewPriceResolver(source, NewCalculator(catalog, CalculatorOptions{}), nil, nil)
+	quoter := resolver.GroupPublicQuoter(context.Background(), groupID)
+
+	first := quoter(context.Background(), PublicQuoteInput{
+		PricingInput:   PricingInput{Model: "claude-sonnet-test", GroupID: &groupID},
+		RateMultiplier: 1,
+	})
+	require.Len(t, first.ContextIntervals, 2)
+	require.InDelta(t, 3e-6, first.ContextIntervals[0].InputPricePerToken, 1e-12)
+	require.InDelta(t, 6e-6, first.ContextIntervals[1].InputPricePerToken, 1e-12)
+
+	v2In := 5e-6
+	v2Out := 15e-6
+	source.settings = pricing.BillingSettings{LongContextPricingEnabled: false}
+	source.card = &ModelPricingEntry{
+		BillingMode: pricing.BillingModeToken,
+		InputPrice:  &v2In,
+		OutputPrice: &v2Out,
+	}
+
+	second := quoter(context.Background(), PublicQuoteInput{
+		PricingInput:   PricingInput{Model: "claude-sonnet-test", GroupID: &groupID},
+		RateMultiplier: 1,
+	})
+	require.Empty(t, second.ContextIntervals)
+	require.InDelta(t, v2In, second.InputPricePerToken, 1e-12)
 }

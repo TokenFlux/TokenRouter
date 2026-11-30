@@ -64,7 +64,7 @@ func (r *PricingConfigStore) ListModelPricing(ctx context.Context, pricingConfig
 	}
 
 	if len(pricingIDs) > 0 {
-		intervalMap, err := r.batchLoadIntervals(ctx, pricingIDs)
+		intervalMap, err := r.batchLoadIntervals(ctx, r.db, pricingIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -142,12 +142,12 @@ func (r *PricingConfigStore) ReplaceModelPricing(ctx context.Context, pricingCon
 	})
 }
 
-// batchLoadModelPricing reads prices for the requested configurations and
-// attaches their intervals. Entries retain configuration and ID order,
+// batchLoadModelPricing reads prices on exec for the requested configurations
+// and attaches their intervals. Entries retain configuration and ID order,
 // configurations without prices have no map entry, and any read failure
 // discards the map.
-func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, pricingConfigIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
-	rows, err := r.db.QueryContext(ctx,
+func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, exec dbExec, pricingConfigIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
+	rows, err := exec.QueryContext(ctx,
 		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, flex_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
 		 FROM pricing_config_model_pricing WHERE pricing_config_id = ANY($1) ORDER BY pricing_config_id, id`,
 		pq.Array(pricingConfigIDs),
@@ -155,11 +155,16 @@ func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, pricingC
 	if err != nil {
 		return nil, fmt.Errorf("batch load model pricing: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	allPricing, allPricingIDs, err := scanModelPricingRows(rows)
+	// Release parent rows before querying child intervals on the same transaction
+	// connection so single-connection transactions remain idle for the next read.
+	closeErr := rows.Close()
 	if err != nil {
 		return nil, err
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close model pricing rows: %w", closeErr)
 	}
 
 	pricingMap := make(map[int64][]routing.ModelPricingEntry, len(pricingConfigIDs))
@@ -168,7 +173,7 @@ func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, pricingC
 	}
 
 	if len(allPricingIDs) > 0 {
-		intervalMap, err := r.batchLoadIntervals(ctx, allPricingIDs)
+		intervalMap, err := r.batchLoadIntervals(ctx, exec, allPricingIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -182,11 +187,11 @@ func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, pricingC
 	return pricingMap, nil
 }
 
-// batchLoadIntervals groups context intervals by price ID in sort-order and ID
-// order. Prices without intervals have no map entry, and query, scan, or
+// batchLoadIntervals groups context intervals on exec by price ID in sort-order
+// and ID order. Prices without intervals have no map entry, and query, scan, or
 // iteration errors return no usable interval map.
-func (r *PricingConfigStore) batchLoadIntervals(ctx context.Context, pricingIDs []int64) (map[int64][]routing.PricingInterval, error) {
-	rows, err := r.db.QueryContext(ctx,
+func (r *PricingConfigStore) batchLoadIntervals(ctx context.Context, exec dbExec, pricingIDs []int64) (map[int64][]routing.PricingInterval, error) {
+	rows, err := exec.QueryContext(ctx,
 		`SELECT id, pricing_id, min_tokens, max_tokens, tier_label,
 		        input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price,
 		        input_multiplier, output_multiplier, cache_write_multiplier, cache_read_multiplier,

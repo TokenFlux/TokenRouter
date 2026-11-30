@@ -116,9 +116,52 @@ func (s *PricingConfigService) ResolveModelPricing(ctx context.Context, groupID 
 	if lk == nil {
 		return model, nil
 	}
+	return resolveModelPricingFromCache(lk.cache, groupID, model)
+}
+
+// ResolveGroupModelPricingSnapshot resolves a group model card and effective
+// billing settings from the same published pricing snapshot. When the active
+// snapshot matches a nonzero knownSnapshotID, settings cloning is skipped and
+// settingsChanged returns false because the caller already holds that exact
+// snapshot's BillingSettings; when the snapshot advanced or failed to load,
+// settingsChanged returns true with fresh settings from the same snapshot.
+func (s *PricingConfigService) ResolveGroupModelPricingSnapshot(
+	ctx context.Context,
+	groupID int64,
+	model string,
+	knownSnapshotID uint64,
+) (string, *ModelPricingEntry, pricing.BillingSettings, uint64, bool) {
+	if s == nil {
+		return model, nil, pricing.DefaultBillingSettings(), 0, knownSnapshotID != 0
+	}
+	cache, err := s.loadCache(ctx)
+	if err != nil {
+		s.warn("failed to load pricing configuration cache", "group_id", groupID, "error", err)
+		return model, nil, pricing.DefaultBillingSettings(), 0, true
+	}
+	changed := cache.snapshotID == 0 || cache.snapshotID != knownSnapshotID
+	ch, ok := cache.pricingConfigByGroupID[groupID]
+	if !ok || !ch.IsActive() {
+		var settings pricing.BillingSettings
+		if changed {
+			settings = pricing.DefaultBillingSettings()
+		}
+		return model, nil, settings, cache.snapshotID, changed
+	}
+	lookupModel, entry := resolveModelPricingFromCache(cache, groupID, model)
+	var settings pricing.BillingSettings
+	if changed {
+		settings = ch.BillingSettings.Clone()
+	}
+	return lookupModel, entry, settings, cache.snapshotID, changed
+}
+
+// resolveModelPricingFromCache selects the effective model identity and cloned
+// price card for groupID and model within a single immutable pricing snapshot.
+func resolveModelPricingFromCache(cache *pricingConfigCache, groupID int64, model string) (string, *ModelPricingEntry) {
 	lookup := func(name string) *ModelPricingEntry {
 		for _, candidate := range pricing.BuildModelIdentityCandidates(name) {
-			if entry := lookupPricing(lk.cache, groupID, candidate, true); entry != nil {
+			if entry := lookupPricing(cache, groupID, candidate, true); entry != nil {
 				return entry
 			}
 		}
@@ -137,6 +180,6 @@ func (s *PricingConfigService) ResolveModelPricing(ctx context.Context, groupID 
 	if entry == nil {
 		return model, nil
 	}
-	copy := entry.Clone()
-	return model, &copy
+	cloned := entry.Clone()
+	return model, &cloned
 }

@@ -147,6 +147,31 @@ func ValidateGroupRoutingPolicy(p GroupRoutingPolicy) error {
 	return nil
 }
 
+// BuildGroupPolicyView copies routing, custom-list, and protocol admission
+// fields from an already loaded group. Nil input yields nil; disabled routing
+// policies clear model mapping and allowlist rules while preserving custom
+// model lists and protocol admission settings.
+func BuildGroupPolicyView(group *Group) *GroupPolicyView {
+	if group == nil {
+		return nil
+	}
+	policy := group.RoutingPolicy.Clone()
+	if !policy.Enabled {
+		policy = GroupRoutingPolicy{}
+	}
+	var models []string
+	if group.CustomModelsListEnabled() {
+		models = append([]string(nil), group.ModelsListConfig.Models...)
+	}
+	return &GroupPolicyView{
+		ModelsList:         models,
+		GroupRoutingPolicy: policy,
+		AllowedProtocols:   append([]protocol.ProtocolID{}, group.AllowedProtocols...),
+		ProtocolFallbacks:  protocol.CloneFallbacks(group.ProtocolFallbacks),
+		RequireOAuthOnly:   group.RequireOAuthOnly,
+	}
+}
+
 // GetGroupPolicy loads the requested group and returns its routing and
 // protocol settings in separate collections. Missing service, reader, or group
 // yields nil, and read errors propagate.
@@ -163,18 +188,7 @@ func (s *PricingConfigService) GetGroupPolicy(ctx context.Context, groupID int64
 	if err != nil {
 		return nil, err
 	}
-	if group == nil {
-		return nil, nil
-	}
-	policy := group.RoutingPolicy.Clone()
-	if !policy.Enabled {
-		policy = GroupRoutingPolicy{}
-	}
-	var models []string
-	if group.CustomModelsListEnabled() {
-		models = append([]string(nil), group.ModelsListConfig.Models...)
-	}
-	return &GroupPolicyView{ModelsList: models, GroupRoutingPolicy: policy, AllowedProtocols: append([]protocol.ProtocolID{}, group.AllowedProtocols...), ProtocolFallbacks: protocol.CloneFallbacks(group.ProtocolFallbacks), RequireOAuthOnly: group.RequireOAuthOnly}, nil
+	return BuildGroupPolicyView(group), nil
 }
 
 // RestrictionSource returns the configured model stage used for allowlist

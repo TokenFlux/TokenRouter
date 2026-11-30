@@ -75,13 +75,23 @@ func SkipSoftDelete(parent context.Context) context.Context {
 	return context.WithValue(parent, softDeleteKey{}, true)
 }
 
+// IsSkipSoftDelete reports whether ctx carries the soft-delete bypass marker.
+// Nil contexts return false so active-row callers default to undeleted filters.
+func IsSkipSoftDelete(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	skip, _ := ctx.Value(softDeleteKey{}).(bool)
+	return skip
+}
+
 // Interceptors adds a filter for active rows to Ent query traversals.
 // The filter requires deleted_at IS NULL unless the context
 // was created with SkipSoftDelete.
 func (d SoftDeleteMixin) Interceptors() []ent.Interceptor {
 	return []ent.Interceptor{
 		intercept.TraverseFunc(func(ctx context.Context, q intercept.Query) error {
-			if skip, _ := ctx.Value(softDeleteKey{}).(bool); skip {
+			if IsSkipSoftDelete(ctx) {
 				return nil
 			}
 			// Traversal applies the active-row condition to each participating entity
@@ -108,7 +118,7 @@ func (d SoftDeleteMixin) Hooks() []ent.Hook {
 				if m.Op() != ent.OpDelete && m.Op() != ent.OpDeleteOne {
 					return next.Mutate(ctx, m)
 				}
-				if skip, _ := ctx.Value(softDeleteKey{}).(bool); skip {
+				if IsSkipSoftDelete(ctx) {
 					return next.Mutate(ctx, m)
 				}
 				// Schemas using this mixin generate the timestamp setter and SQL

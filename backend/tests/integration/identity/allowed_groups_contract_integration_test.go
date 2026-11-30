@@ -4,6 +4,7 @@ package identity_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
@@ -22,6 +23,20 @@ import (
 // transaction cases inspect removed user grants, remaining unrelated grants,
 // hidden deleted groups, and a nil loaded group on the still-bound key.
 
+// countingTxSQLExecutor wraps a transactional SQLExecutor and counts raw
+// QueryContext invocations so transactional UserStore tests can verify GetByID
+// uses the Ent transactional query path rather than the raw SQL fast path.
+type countingTxSQLExecutor struct {
+	postgres.SQLExecutor     // underlying transactional SQL executor
+	queryCalls           int // observed raw QueryContext invocations
+}
+
+// QueryContext increments queryCalls and delegates to the wrapped executor.
+func (c *countingTxSQLExecutor) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	c.queryCalls++
+	return c.SQLExecutor.QueryContext(ctx, query, args...)
+}
+
 // uniqueTestValue returns prefix plus the test name with slashes and spaces
 // replaced by underscores.
 func uniqueTestValue(t *testing.T, prefix string) string {
@@ -35,7 +50,7 @@ func uniqueTestValue(t *testing.T, prefix string) string {
 // affected users and retains the first user's other grant.
 func TestUserRepository_RemoveGroupFromAllowedGroups_RemovesAllOccurrences(t *testing.T) {
 	ctx := context.Background()
-	_, client := identityDatabase(t)
+	db, client := identityDatabase(t)
 	tx, err := client.Tx(ctx)
 	require.NoError(t, err)
 	// Keep all seeded grants and deletion observations inside this transaction;
@@ -55,7 +70,8 @@ func TestUserRepository_RemoveGroupFromAllowedGroups_RemovesAllOccurrences(t *te
 		Save(ctx)
 	require.NoError(t, err)
 
-	repo := postgres.NewUserStoreWithSQL(entClient, tx)
+	txSQL := &countingTxSQLExecutor{SQLExecutor: tx}
+	repo := postgres.NewUserStoreWithSQL(entClient, txSQL)
 
 	u1 := &identity.User{
 		Email:         uniqueTestValue(t, "u1") + "@example.com",
@@ -91,6 +107,7 @@ func TestUserRepository_RemoveGroupFromAllowedGroups_RemovesAllOccurrences(t *te
 	require.NoError(t, err)
 	require.Equal(t, int64(2), affected)
 
+	txSQL.queryCalls = 0
 	u1After, err := repo.GetByID(ctx, u1.ID)
 	require.NoError(t, err)
 	require.NotContains(t, u1After.AllowedGroups, targetGroup.ID)
@@ -99,6 +116,14 @@ func TestUserRepository_RemoveGroupFromAllowedGroups_RemovesAllOccurrences(t *te
 	u2After, err := repo.GetByID(ctx, u2.ID)
 	require.NoError(t, err)
 	require.NotContains(t, u2After.AllowedGroups, targetGroup.ID)
+	require.Zero(t, txSQL.queryCalls, "tx-bound UserStore must use Ent transactional GetByID rather than raw SQL fast path")
+
+	// Even when paired with a pool *sql.DB, a tx.Client()-bound UserStore must
+	// stay on the transactional Ent path so uncommitted users remain visible.
+	mismatchedTxRepo := postgres.NewUserStoreWithSQL(entClient, db)
+	u1InTx, err := mismatchedTxRepo.GetByID(ctx, u1.ID)
+	require.NoError(t, err)
+	require.Equal(t, u1.Email, u1InTx.Email)
 }
 
 // TestGroupRepository_DeleteCascade_PreservesApiKeyGroupID deletes a group used

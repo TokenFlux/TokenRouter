@@ -50,6 +50,19 @@ type ConfigPrices interface {
 	GetEffectiveConfigModelPricing(context.Context, int64, string) *ModelPricingEntry
 }
 
+// groupPricingSnapshotSource optionally binds effective billing settings and
+// model-card resolution to one immutable pricing configuration snapshot so
+// concurrent updates cannot mix old settings with new unit prices.
+type groupPricingSnapshotSource interface {
+	// GroupBillingSettingsSnapshot returns cloned effective settings for a group
+	// together with the snapshot identifier from which they were read.
+	GroupBillingSettingsSnapshot(context.Context, int64) (purepricing.BillingSettings, uint64)
+	// ResolveGroupModelPricingSnapshot resolves the lookup identity, cloned price
+	// card, and updated BillingSettings (when snapshotID differs from knownID)
+	// from a single published configuration snapshot.
+	ResolveGroupModelPricingSnapshot(context.Context, int64, string, uint64) (string, *ModelPricingEntry, purepricing.BillingSettings, uint64, bool)
+}
+
 // ModelIdentity carries ordered lookup candidates representing the same full
 // model identity.
 type ModelIdentity struct {
@@ -112,6 +125,23 @@ func NewPriceResolver(pricingConfigs ConfigPrices, calculator *Calculator, looku
 // data.
 // @project-doc docs/domains/routing_and_billing.md#group_model_pricing
 func (r *PriceResolver) Resolve(ctx context.Context, input PricingInput) *ResolvedPricing {
+	if r != nil && input.GroupID != nil {
+		if source, ok := r.pricingConfigs.(groupPricingSnapshotSource); ok {
+			lookupModel, configPricing, settings, _, _ := source.ResolveGroupModelPricingSnapshot(ctx, *input.GroupID, input.Model, 0)
+			return r.resolveFromSelectedCard(input.Model, lookupModel, configPricing, settings)
+		}
+	}
+	return r.ResolveWithBillingSettings(ctx, input, r.BillingSettings(ctx, input.GroupID))
+}
+
+// ResolveWithBillingSettings resolves configured cards and catalog bases using
+// caller-supplied effective billing settings so multi-model group listings can
+// reuse one settings lookup across all models in a group.
+func (r *PriceResolver) ResolveWithBillingSettings(
+	ctx context.Context,
+	input PricingInput,
+	settings purepricing.BillingSettings,
+) *ResolvedPricing {
 	var configPricing *ModelPricingEntry
 	lookupModel := input.Model
 	if input.GroupID != nil && r.pricingConfigs != nil {
@@ -126,17 +156,26 @@ func (r *PriceResolver) Resolve(ctx context.Context, input PricingInput) *Resolv
 			configPricing = r.LookupConfigPricingNormalized(ctx, *input.GroupID, input.Model)
 		}
 	}
+	return r.resolveFromSelectedCard(input.Model, lookupModel, configPricing, settings)
+}
+
+// resolveFromSelectedCard combines an already-selected configured card and
+// effective billing settings with any required catalog base pricing.
+func (r *PriceResolver) resolveFromSelectedCard(
+	requestedModel, lookupModel string,
+	configPricing *ModelPricingEntry,
+	settings purepricing.BillingSettings,
+) *ResolvedPricing {
 	var base *ModelPricing
 	source := PricingSourceUnpriced
 	if purepricing.PriceCardNeedsBase(configPricing) {
 		base, source = r.ResolveBasePricing(lookupModel)
 	}
-	settings := r.BillingSettings(ctx, input.GroupID)
 	resolved := purepricing.ResolvePriceCards(configPricing, base, source, settings.LongContextPricingEnabled)
 	resolved.LookupModel = &lookupModel
 	// The profile reader retains the supplied identity unless it selects a reference.
 	// Empty identities denote invalid chains and cannot establish an explicit price choice.
-	resolved.ConfiguredReference = lookupModel != "" && lookupModel != input.Model
+	resolved.ConfiguredReference = lookupModel != "" && lookupModel != requestedModel
 	return resolved
 }
 

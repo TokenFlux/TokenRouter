@@ -78,9 +78,9 @@ func SecurityClientIP(c *gin.Context) string {
 }
 
 // EnforceSessionBinding reports whether an access token passes the enabled
-// request-binding check. Disabled settings, missing claims or stored hashes,
-// and an empty current hash pass; a mismatch writes a 401 response and returns
-// false.
+// request-binding check. Missing claims or stored hashes pass before consulting
+// runtime settings, and disabled settings or an empty current hash also pass; a
+// mismatch writes a 401 response and returns false.
 //
 // On mismatch it attempts family revocation and optionally records the user
 // and request details for audit. The caller stops processing when false is
@@ -93,10 +93,12 @@ func EnforceSessionBinding(
 	auditService AuthObserver,
 	claims *identity.JWTClaims,
 ) bool {
-	if settingService == nil || !settingService.IsSessionBindingEnabled(c.Request.Context()) {
+	// Tokens issued without a binding digest always pass regardless of the
+	// runtime switch, so return before querying persistent runtime settings.
+	if claims == nil || claims.BindingHash == "" {
 		return true
 	}
-	if claims == nil || claims.BindingHash == "" {
+	if settingService == nil || !settingService.IsSessionBindingEnabled(c.Request.Context()) {
 		return true
 	}
 	binding := RequestSessionBinding(c)
