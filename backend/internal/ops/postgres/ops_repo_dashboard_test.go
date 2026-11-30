@@ -166,3 +166,31 @@ func TestOpsHourlyMetricsCoverageRequiresEveryBucket(t *testing.T) {
 	require.True(t, covered)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestQueryPeakRatesUsesBareStatusAndRankingCoverPredicate executes the raw
+// peak-rate query against sqlmock. It protects the covering-index predicate on
+// usage_logs without non-indexed request_source references, bare status_code
+// comparison on ops_error_logs, and 60-second rate rounding.
+func TestQueryPeakRatesUsesBareStatusAndRankingCoverPredicate(t *testing.T) {
+	var capturedSQL string
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expectedSQL, actualSQL string) error {
+		capturedSQL = actualSQL
+		return sqlmock.QueryMatcherRegexp.Match(expectedSQL, actualSQL)
+	})))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	repo := &Store{db: db}
+	start := time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)
+	end := start.Add(7 * 24 * time.Hour)
+
+	mock.ExpectQuery(`FROM usage_logs ul[\s\S]+WHERE ul\.created_at >= \$1 AND ul\.created_at < \$2\s+AND ul\.user_id IS NOT NULL[\s\S]+FROM ops_error_logs[\s\S]+AND status_code >= 400`).
+		WithArgs(start, end, start, end).
+		WillReturnRows(sqlmock.NewRows([]string{"max_req_per_min", "max_tokens_per_min"}).AddRow(int64(150), int64(3600)))
+
+	qpsPeak, tpsPeak, err := repo.queryPeakRates(context.Background(), &ops.OpsDashboardFilter{}, start, end)
+	require.NoError(t, err)
+	require.NotContains(t, capturedSQL, "request_source")
+	require.InDelta(t, 2.5, qpsPeak, 0.0001)
+	require.InDelta(t, 60.0, tpsPeak, 0.0001)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

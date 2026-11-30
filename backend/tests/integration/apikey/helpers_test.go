@@ -81,7 +81,11 @@ func newLimitedAPIKey(userID int64, key, status string) *apikey.APIKey {
 // usage-total reads. The caller owns both dependencies and supplies matching
 // transaction scope when reads must observe uncommitted fixture writes.
 func newKeyStoreFixture(client *dbent.Client, exec postgresinfra.Executor) *postgres.KeyStore {
-	return postgres.NewKeyStoreWithSQL(client, exec, func(ctx context.Context, ids []int64) (map[int64]float64, error) {
+	store := postgres.NewKeyStoreWithSQL(client, exec, func(ctx context.Context, ids []int64) (map[int64]float64, error) {
 		return usagepostgres.ReadAPIKeyUsageTotals(ctx, exec, nil, ids)
 	})
+	store.SetUsagePageReader(func(ctx context.Context, candidateIDs []int64, ascending bool, limit, offset int) ([]int64, error) {
+		return usagepostgres.PageAPIKeyIDsByUsage(ctx, exec, nil, candidateIDs, ascending, limit, offset)
+	})
+	return store
 }

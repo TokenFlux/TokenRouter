@@ -36,9 +36,10 @@ import (
 // totals. Correlation filters resolve request lookup candidates while an exact
 // local request record suppresses matches through external client IDs.
 
-// insertOpsErrorLogSQL fixes error-column and placeholder order for the shared
-// single-row and prepared transactional batch writes.
-const insertOpsErrorLogSQL = `
+// Error-log insert constants define persisted column order, bound parameter
+// arity, and multi-row chunk size for single-row and batch writes.
+const (
+	opsErrorLogInsertColumns = `
 INSERT INTO ops_error_logs (
   request_id,
   client_request_id,
@@ -79,9 +80,15 @@ INSERT INTO ops_error_logs (
   api_key_prefix,
   client_status_code,
   legacy_client_status
-) VALUES (
+) VALUES `
+
+	insertOpsErrorLogSQL = opsErrorLogInsertColumns + `(
   $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,FALSE
 )`
+
+	opsErrorLogBatchChunkSize    = 500
+	opsErrorLogBoundParamsPerRow = 38
+)
 
 // likePatternReplacer escapes literal model wildcards inside LIKE patterns, and
 // the status slices define each filter menu's listed codes excluded by Other.
@@ -131,22 +138,27 @@ func (r *Store) InsertErrorLog(ctx context.Context, input *ops.OpsInsertErrorLog
 	return id, nil
 }
 
-// BatchInsertErrorLogs prepares one insert and executes each nonnil observation
-// in a transaction. Empty input returns zero without opening a transaction; nil
-// members are skipped. Inputs are expected to have passed OpsService
-// preparation, as the repository applies nullable encoding but supplies no
-// error timestamp or classification defaults.
+// BatchInsertErrorLogs inserts nonnil prepared observations in a transaction,
+// using single-row execution for one surviving entry and chunked multi-row
+// VALUES statements for larger batches. Empty or all-nil input returns zero
+// without opening a transaction. Inputs are expected to have passed OpsService
+// preparation, as the repository applies nullable encoding without defaults.
 //
-// A failed execution rolls back the transaction even when the returned count
-// includes previously executed rows. That count represents attempts within the
-// transaction and is usable as a committed count only on success.
-// Prepared-statement close and rollback errors are suppressed; a commit error
-// is returned and leaves final persistence outcome dependent on the database.
+// A failed chunk rolls back the transaction even when the returned count
+// includes earlier chunks in the same transaction. Rollback errors are
+// suppressed; a commit error is returned and leaves final persistence outcome
+// dependent on the database.
 func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInsertErrorLogInput) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, fmt.Errorf("nil ops repository")
 	}
-	if len(inputs) == 0 {
+	valid := make([]*ops.OpsInsertErrorLogInput, 0, len(inputs))
+	for _, input := range inputs {
+		if input != nil {
+			valid = append(valid, input)
+		}
+	}
+	if len(valid) == 0 {
 		return 0, nil
 	}
 
@@ -163,26 +175,22 @@ func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInser
 		}
 	}()
 
-	stmt, err := tx.PrepareContext(ctx, insertOpsErrorLogSQL)
-	if err != nil {
-		return 0, err
-	}
-	// Close the prepared statement after execution or an early return. Close
-	// errors are suppressed because transaction execution and commit determine the
-	// reported write result.
-	defer func() {
-		_ = stmt.Close()
-	}()
-
 	var inserted int64
-	for _, input := range inputs {
-		if input == nil {
-			continue
+	if len(valid) == 1 {
+		if _, err = tx.ExecContext(ctx, insertOpsErrorLogSQL, opsInsertErrorLogArgs(valid[0])...); err != nil {
+			return 0, err
 		}
-		if _, err = stmt.ExecContext(ctx, opsInsertErrorLogArgs(input)...); err != nil {
-			return inserted, err
+		inserted = 1
+	} else {
+		for start := 0; start < len(valid); start += opsErrorLogBatchChunkSize {
+			end := min(start+opsErrorLogBatchChunkSize, len(valid))
+			chunk := valid[start:end]
+			query, args := buildBatchInsertOpsErrorLogsSQL(chunk)
+			if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+				return inserted, err
+			}
+			inserted += int64(len(chunk))
 		}
-		inserted++
 	}
 
 	// Commit after every nonnil observation has executed. On error, inserted
@@ -192,6 +200,35 @@ func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInser
 		return inserted, err
 	}
 	return inserted, nil
+}
+
+// buildBatchInsertOpsErrorLogsSQL builds one parameterized multi-row INSERT
+// statement and bound argument slice for a non-empty chunk of nonnil inputs.
+// Each row binds 38 numbered placeholders and writes literal FALSE into
+// legacy_client_status, matching insertOpsErrorLogSQL column for column.
+func buildBatchInsertOpsErrorLogsSQL(chunk []*ops.OpsInsertErrorLogInput) (string, []any) {
+	buf := make([]byte, 0, len(opsErrorLogInsertColumns)+len(chunk)*180)
+	buf = append(buf, opsErrorLogInsertColumns...)
+
+	args := make([]any, 0, len(chunk)*opsErrorLogBoundParamsPerRow)
+	param := int64(1)
+	for rowIdx, input := range chunk {
+		if rowIdx > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, '(')
+		for col := range opsErrorLogBoundParamsPerRow {
+			if col > 0 {
+				buf = append(buf, ',')
+			}
+			buf = append(buf, '$')
+			buf = strconv.AppendInt(buf, param, 10)
+			param++
+		}
+		buf = append(buf, ",FALSE)"...)
+		args = append(args, opsInsertErrorLogArgs(input)...)
+	}
+	return string(buf), args
 }
 
 // opsInsertErrorLogArgs encodes a nonnil prepared observation in the shared
@@ -1413,7 +1450,7 @@ func buildOpsSystemLogsWhere(filter *ops.OpsSystemLogFilter) (string, []any, boo
 		}
 		if v := strings.TrimSpace(filter.Component); v != "" {
 			args = append(args, v)
-			clauses = append(clauses, "COALESCE(l.component,'') = $"+itoa(len(args)))
+			clauses = append(clauses, "l.component = $"+itoa(len(args)))
 			hasConstraint = true
 		}
 		if v := strings.TrimSpace(filter.RequestID); v != "" {
@@ -1443,12 +1480,12 @@ func buildOpsSystemLogsWhere(filter *ops.OpsSystemLogFilter) (string, []any, boo
 		}
 		if v := strings.TrimSpace(filter.Platform); v != "" {
 			args = append(args, v)
-			clauses = append(clauses, "COALESCE(l.platform,'') = $"+itoa(len(args)))
+			clauses = append(clauses, "l.platform = $"+itoa(len(args)))
 			hasConstraint = true
 		}
 		if v := strings.TrimSpace(filter.Model); v != "" {
 			args = append(args, v)
-			clauses = append(clauses, "COALESCE(l.model,'') = $"+itoa(len(args)))
+			clauses = append(clauses, "l.model = $"+itoa(len(args)))
 			hasConstraint = true
 		}
 		if v := strings.TrimSpace(filter.Query); v != "" {

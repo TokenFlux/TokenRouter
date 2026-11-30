@@ -115,4 +115,25 @@ func TestSystemModelUsageMigration(t *testing.T) {
 		require.NoError(t, conn.QueryRowContext(ctx, "EXPLAIN (FORMAT JSON) EXECUTE "+statement).Scan(&plan))
 		require.Contains(t, plan, index)
 	}
+
+	// Verify zero rows violate source attribution before applying migration 322,
+	// then confirm VALIDATE CONSTRAINT flips convalidated without rewriting the heap
+	// and remains idempotent across repeated migration runs.
+	var mismatches int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM usage_logs WHERE (request_source = 'user') IS DISTINCT FROM (user_id IS NOT NULL)`).Scan(&mismatches))
+	require.Zero(t, mismatches)
+
+	validateContent, err := migrations.FS.ReadFile("322_validate_usage_source_attribution.sql")
+	require.NoError(t, err)
+	validateFS := fstest.MapFS{
+		"304_system_model_usage.sql":                &fstest.MapFile{Data: content},
+		"322_validate_usage_source_attribution.sql": &fstest.MapFile{Data: validateContent},
+	}
+	require.NoError(t, postgres.ApplyMigrations(ctx, db, validateFS))
+	require.NoError(t, postgres.ApplyMigrations(ctx, db, validateFS))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT convalidated FROM pg_constraint WHERE conname='usage_logs_source_attribution_check'`).Scan(&validated))
+	require.True(t, validated)
+	var afterValidate int64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT pg_relation_filenode('usage_logs')`).Scan(&afterValidate))
+	require.Equal(t, before, afterValidate)
 }

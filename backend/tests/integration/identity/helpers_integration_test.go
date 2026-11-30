@@ -94,9 +94,13 @@ func newGroupStoreFixture(client *dbent.Client, db postgresinfra.Executor) *rout
 // transaction scope when the usage reader must observe uncommitted key
 // fixtures.
 func newKeyStoreFixture(client *dbent.Client, exec postgresinfra.Executor) *keypostgres.KeyStore {
-	return keypostgres.NewKeyStoreWithSQL(client, exec, func(ctx context.Context, ids []int64) (map[int64]float64, error) {
+	store := keypostgres.NewKeyStoreWithSQL(client, exec, func(ctx context.Context, ids []int64) (map[int64]float64, error) {
 		return usagepostgres.ReadAPIKeyUsageTotals(ctx, exec, nil, ids)
 	})
+	store.SetUsagePageReader(func(ctx context.Context, candidateIDs []int64, ascending bool, limit, offset int) ([]int64, error) {
+		return usagepostgres.PageAPIKeyIDsByUsage(ctx, exec, nil, candidateIDs, ascending, limit, offset)
+	})
+	return store
 }
 
 // mustCreateUser saves selected user fields and fills generated identity and

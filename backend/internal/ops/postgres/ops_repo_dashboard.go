@@ -1196,40 +1196,7 @@ func (r *Store) queryCurrentRates(ctx context.Context, filter *ops.OpsDashboardF
 // rates. The caller supplies any child budget and decides whether a recognized
 // deadline permits a degraded summary.
 func (r *Store) queryPeakRates(ctx context.Context, filter *ops.OpsDashboardFilter, start, end time.Time) (qpsPeak float64, tpsPeak float64, err error) {
-	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
-	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
-
-	q := `
-WITH usage_buckets AS (
-  SELECT
-    date_trunc('minute', ul.created_at) AS bucket,
-    COUNT(*) AS req_cnt,
-    COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS token_cnt
-  FROM (SELECT * FROM usage_logs WHERE request_source = 'user') ul
-  ` + usageJoin + `
-  ` + usageWhere + `
-  GROUP BY 1
-),
-error_buckets AS (
-  SELECT date_trunc('minute', created_at) AS bucket, COUNT(*) AS err_cnt
-  FROM ops_error_logs
-  ` + errorWhere + `
-    AND COALESCE(status_code, 0) >= 400
-  GROUP BY 1
-),
-combined AS (
-  SELECT COALESCE(u.bucket, e.bucket) AS bucket,
-         COALESCE(u.req_cnt, 0) + COALESCE(e.err_cnt, 0) AS total_req,
-         COALESCE(u.token_cnt, 0) AS total_tokens
-  FROM usage_buckets u
-  FULL OUTER JOIN error_buckets e ON u.bucket = e.bucket
-)
-SELECT
-  COALESCE(MAX(total_req), 0) AS max_req_per_min,
-  COALESCE(MAX(total_tokens), 0) AS max_tokens_per_min
-FROM combined`
-
-	args := append(usageArgs, errorArgs...)
+	q, args := buildPeakRatesSQL(filter, start, end)
 
 	var maxReqPerMinute, maxTokensPerMinute sql.NullInt64
 	if err := r.db.QueryRowContext(ctx, q, args...).Scan(&maxReqPerMinute, &maxTokensPerMinute); err != nil {
@@ -1245,6 +1212,48 @@ FROM combined`
 		tpsPeak = roundTo1DP(float64(maxTokensPerMinute.Int64) / 60.0)
 	}
 	return qpsPeak, tpsPeak, nil
+}
+
+// buildPeakRatesSQL constructs the minute-bucketed usage and error peak-rate
+// query and its bound arguments. Filtering usage_logs by user_id IS NOT NULL
+// leverages the validated source-attribution constraint so global windows can
+// satisfy every usage column from idx_usage_logs_ranking_cover.
+func buildPeakRatesSQL(filter *ops.OpsDashboardFilter, start, end time.Time) (string, []any) {
+	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
+	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
+
+	q := `
+WITH usage_buckets AS (
+  SELECT
+    date_trunc('minute', ul.created_at) AS bucket,
+    COUNT(*) AS req_cnt,
+    COALESCE(SUM(ul.input_tokens + ul.output_tokens + ul.cache_creation_tokens + ul.cache_read_tokens), 0) AS token_cnt
+  FROM usage_logs ul
+  ` + usageJoin + `
+  ` + usageWhere + `
+    AND ul.user_id IS NOT NULL
+  GROUP BY 1
+),
+error_buckets AS (
+  SELECT date_trunc('minute', created_at) AS bucket, COUNT(*) AS err_cnt
+  FROM ops_error_logs
+  ` + errorWhere + `
+    AND status_code >= 400
+  GROUP BY 1
+),
+combined AS (
+  SELECT COALESCE(u.bucket, e.bucket) AS bucket,
+         COALESCE(u.req_cnt, 0) + COALESCE(e.err_cnt, 0) AS total_req,
+         COALESCE(u.token_cnt, 0) AS total_tokens
+  FROM usage_buckets u
+  FULL OUTER JOIN error_buckets e ON u.bucket = e.bucket
+)
+SELECT
+  COALESCE(MAX(total_req), 0) AS max_req_per_min,
+  COALESCE(MAX(total_tokens), 0) AS max_tokens_per_min
+FROM combined`
+
+	return q, append(usageArgs, errorArgs...)
 }
 
 // isQueryTimeoutErr recognizes an error in the context.DeadlineExceeded chain.

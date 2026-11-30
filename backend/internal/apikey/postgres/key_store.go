@@ -41,11 +41,12 @@ import (
 // inserting, keeping concurrent same-user creation under its configured limit.
 // Existing transaction clients leave completion to the caller. Deletion
 // tombstones the unique credential while retaining its row ID, and usage
-// sorting loads all filtered candidates before choosing the page. The store
-// shares its SQL and Ent dependencies and delegates billing counter operations
-// to the separate KeyUsageStore. Console ungrouped filters include ordinary
-// Keys whose referenced group is soft-deleted, matching their missing group
-// view while retaining the stored binding used by authentication.
+// sorting selects the ordered page IDs first before hydrating relationships and
+// recent IPs. The store shares its SQL and Ent dependencies and delegates
+// billing counter operations to the separate KeyUsageStore. Console ungrouped
+// filters include ordinary Keys whose referenced group is soft-deleted,
+// matching their missing group view while retaining the stored binding used by
+// authentication.
 
 // KeyStore persists credential configuration, bindings and selected console or
 // authentication views.
@@ -55,18 +56,24 @@ type KeyStore struct {
 	// leave completion to that owner, while newly opened transactions are closed here.
 	client *dbent.Client // shared Ent credential client
 	sql    SQLExecutor   // shared SQL operation executor
-	// usageTotals is retained for complete-candidate usage ordering. A nil
-	// callback reports an error on that sort path before a page can be selected.
-	usageTotals UsageTotalsReader // configured total-spending observation reader
+	// usageTotals and usagePage supply thirty-day spending observations for usage
+	// sorting. PostgreSQL queries prefer usagePage to select page IDs in SQL,
+	// falling back to usageTotals when unconfigured or on non-PostgreSQL dialects.
+	usageTotals UsageTotalsReader // configured total-spending map reader
+	usagePage   UsagePageReader   // optional SQL-paged spending sort reader
 }
 
 // UsageTotalsReader loads total spending observations used to sort filtered
 // Keys before pagination.
 type UsageTotalsReader func(context.Context, []int64) (map[int64]float64, error)
 
+// UsagePageReader returns one LIMIT/OFFSET slice of candidate Key IDs ordered
+// in SQL by thirty-day spending and matching-direction ID tie-breaking.
+type UsagePageReader func(ctx context.Context, candidateIDs []int64, ascending bool, limit, offset int) ([]int64, error)
+
 // NewKeyStore constructs the Key adapter from shared Ent, SQL and usage-total
-// dependencies. The caller owns their lifetimes; the supplied usage reader is
-// required when listing sorts by usage instead of a stored column.
+// dependencies. The caller owns their lifetimes; a usage reader is required
+// when listing sorts by usage instead of a stored column.
 func NewKeyStore(client *dbent.Client, sqlDB *sql.DB, usage UsageTotalsReader) *KeyStore {
 	return NewKeyStoreWithSQL(client, sqlDB, usage)
 }
@@ -77,6 +84,15 @@ func NewKeyStore(client *dbent.Client, sqlDB *sql.DB, usage UsageTotalsReader) *
 // dependencies.
 func NewKeyStoreWithSQL(client *dbent.Client, sqlq SQLExecutor, usage UsageTotalsReader) *KeyStore {
 	return &KeyStore{client: client, sql: sqlq, usageTotals: usage}
+}
+
+// SetUsagePageReader configures the SQL-paged usage-sort callback used on
+// PostgreSQL clients to select page IDs before loading Key associations.
+func (r *KeyStore) SetUsagePageReader(reader UsagePageReader) {
+	if r == nil {
+		return
+	}
+	r.usagePage = reader
 }
 
 // KeyActiveQuery returns a new query excluding soft-deleted credential records.
@@ -913,55 +929,86 @@ func (r *KeyStore) KeyLatestUsageLogIPs(ctx context.Context, apiKeyIDs []int64) 
 	return usagequery.KeyLatestUsageLogIPs(ctx, r.sql, r.client.Driver().Dialect(), apiKeyIDs)
 }
 
-// KeyListByUserIDWithUsageSort loads all filtered credentials before sorting
-// and selecting a page. It requires the bound usage-total reader and returns
-// lookup failure rather than presenting an arbitrary page.
+// KeyListByUserIDWithUsageSort selects the requested page of filtered Key IDs
+// by thirty-day spending before hydrating group associations and recent IPs.
+// It requires a configured usage reader and returns lookup failure rather than
+// presenting an arbitrary page.
 //
-// Missing totals use zero map values. The normalized direction applies to total
-// spending and to Key ID ties, giving deterministic selection before
-// pagination. Only the selected page receives latest-IP lookup; that failure
-// rejects the result. The supplied total comes from the preceding query count
-// and can differ from later reads under concurrent database mutation.
+// PostgreSQL uses the bound SQL page reader to order COALESCE(usage, 0) and ID
+// ties in SQL with LIMIT and OFFSET; other dialects and custom totals-only
+// stores sort candidate IDs in memory before slicing. Only the selected page
+// loads full Key rows, composite bindings, and latest usage IPs.
 func (r *KeyStore) KeyListByUserIDWithUsageSort(ctx context.Context, q *dbent.APIKeyQuery, params pagination.PaginationParams, total int) ([]keycore.APIKey, *pagination.PaginationResult, error) {
-	keys, err := KeyWithAPIKeyCompositeGroups(q.WithGroup()).
-		Order(dbent.Desc(apikey.FieldID)).
-		All(ctx)
+	if r.usagePage == nil && r.usageTotals == nil {
+		return nil, nil, fmt.Errorf("API key usage totals reader is not configured")
+	}
+
+	candidateIDs, err := q.Clone().IDs(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	keyIDs := make([]int64, 0, len(keys))
-	outKeys := make([]keycore.APIKey, 0, len(keys))
-	for i := range keys {
-		key := KeyApiKeyEntityToService(keys[i])
-		outKeys = append(outKeys, *key)
-		keyIDs = append(keyIDs, key.ID)
+	limit := params.Limit()
+	page := max(params.Page, 1)
+	// Bound page existence by division before multiplying (page - 1) * limit so
+	// huge positive page numbers return an empty page instead of overflowing int.
+	if len(candidateIDs) == 0 || page-1 > (len(candidateIDs)-1)/limit {
+		return []keycore.APIKey{}, pagination.ResultFromTotal(int64(total), params), nil
 	}
-
-	usageTotals, err := r.KeyLoadAPIKeyUsageTotals(ctx, keyIDs)
-	if err != nil {
-		return nil, nil, err
-	}
+	offset := (page - 1) * limit
 
 	sortOrder := params.NormalizedSortOrder(pagination.SortOrderDesc)
-	// Spending is read before page selection, with Key IDs breaking equal
-	// totals in the same direction so missing or tied observations still select a stable page.
-	sort.SliceStable(outKeys, func(i, j int) bool {
-		left := usageTotals[outKeys[i].ID]
-		right := usageTotals[outKeys[j].ID]
-		if left == right {
-			if sortOrder == pagination.SortOrderAsc {
-				return outKeys[i].ID < outKeys[j].ID
-			}
-			return outKeys[i].ID > outKeys[j].ID
-		}
-		if sortOrder == pagination.SortOrderAsc {
-			return left < right
-		}
-		return left > right
-	})
+	ascending := sortOrder == pagination.SortOrderAsc
 
-	pageKeys := pagination.Slice(outKeys, params)
+	var pageIDs []int64
+	if r.usagePage != nil && r.client.Driver().Dialect() == dialect.Postgres {
+		pageIDs, err = r.usagePage(ctx, candidateIDs, ascending, limit, offset)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		usageTotals, totalsErr := r.KeyLoadAPIKeyUsageTotals(ctx, candidateIDs)
+		if totalsErr != nil {
+			return nil, nil, totalsErr
+		}
+		// Break equal spending totals by Key ID in the same direction so zero-usage
+		// and tied credentials match the PostgreSQL ORDER BY clause.
+		sort.Slice(candidateIDs, func(i, j int) bool {
+			left := usageTotals[candidateIDs[i]]
+			right := usageTotals[candidateIDs[j]]
+			if left == right {
+				if ascending {
+					return candidateIDs[i] < candidateIDs[j]
+				}
+				return candidateIDs[i] > candidateIDs[j]
+			}
+			if ascending {
+				return left < right
+			}
+			return left > right
+		})
+		pageIDs = pagination.Slice(candidateIDs, params)
+	}
+	if len(pageIDs) == 0 {
+		return []keycore.APIKey{}, pagination.ResultFromTotal(int64(total), params), nil
+	}
+
+	entities, err := KeyWithAPIKeyCompositeGroups(
+		q.Clone().Where(apikey.IDIn(pageIDs...)).WithGroup(),
+	).All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[int64]*dbent.APIKey, len(entities))
+	for _, entity := range entities {
+		byID[entity.ID] = entity
+	}
+	pageKeys := make([]keycore.APIKey, 0, len(pageIDs))
+	for _, id := range pageIDs {
+		if entity := byID[id]; entity != nil {
+			pageKeys = append(pageKeys, *KeyApiKeyEntityToService(entity))
+		}
+	}
+
 	if err := r.KeyAttachLastUsedIPs(ctx, pageKeys); err != nil {
 		return nil, nil, err
 	}

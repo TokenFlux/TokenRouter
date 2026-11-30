@@ -46,6 +46,15 @@ type testRepository struct {
 	findErr error
 }
 
+// batchCleanupRepository wraps testRepository with CleanupBatch so worker tests
+// can observe flush interleaving between deletion batches.
+type batchCleanupRepository struct {
+	*testRepository                                         // embedded base snapshot repository
+	mu              sync.Mutex                              // protects events slice
+	events          []string                                // ordered Save/CleanupBatch trace
+	batch           func(ctx context.Context) (bool, error) // injected CleanupBatch step
+}
+
 // Save runs the configured outcome callback before retaining successful record
 // values. Callback failure returns immediately with no append; the fixture
 // stores shallow record copies and does not itself honor ctx cancellation.
@@ -449,4 +458,278 @@ func TestFindPendingChecksOwnership(t *testing.T) {
 	require.NotNil(t, items[0].Attempts[0].ProtocolConversion)
 	require.Equal(t, "tool_adapted", items[0].Attempts[0].ProtocolConversion.Mode)
 	require.Empty(t, items[0].ProviderNames)
+}
+
+// Save records a save trace event before delegating to testRepository.Save.
+func (r *batchCleanupRepository) Save(ctx context.Context, records []telemetry.RequestRecord) error {
+	r.mu.Lock()
+	r.events = append(r.events, fmt.Sprintf("save:%d", len(records)))
+	r.mu.Unlock()
+	return r.testRepository.Save(ctx, records)
+}
+
+// CleanupBatch records a cleanup trace event and invokes the injected callback.
+func (r *batchCleanupRepository) CleanupBatch(ctx context.Context, _ time.Time) (bool, error) {
+	r.mu.Lock()
+	r.events = append(r.events, "cleanup")
+	r.mu.Unlock()
+	return r.batch(ctx)
+}
+
+// TestRunCleanupYieldsBetweenDeleteBatchesToFlushPending enqueues a live
+// snapshot during the first retention delete batch and verifies that run
+// flushes the pending snapshot before executing the second delete batch.
+func TestRunCleanupYieldsBetweenDeleteBatchesToFlushPending(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var service *Service
+		calls := 0
+		repo := &batchCleanupRepository{
+			testRepository: &testRepository{},
+		}
+		repo.batch = func(context.Context) (bool, error) {
+			calls++
+			if calls == 1 {
+				// Simulate a live request arriving while the first 10,000-row delete
+				// batch is running; return more=true so cleanup must yield to Flush.
+				service.Observe(telemetry.RequestRecord{RequestID: "during-cleanup", UpdatedAt: time.Now()})
+				return true, nil
+			}
+			return false, nil
+		}
+		service = NewService(repo, 30, nil)
+		require.NoError(t, service.Start(t.Context()))
+
+		time.Sleep(time.Hour + time.Millisecond)
+		synctest.Wait()
+		require.NoError(t, service.Stop(t.Context()))
+
+		repo.mu.Lock()
+		events := append([]string(nil), repo.events...)
+		repo.mu.Unlock()
+		require.Equal(t, []string{"cleanup", "save:1", "cleanup"}, events)
+		require.Len(t, repo.records(), 1)
+		require.Equal(t, "during-cleanup", repo.records()[0].RequestID)
+	})
+}
+
+// TestRunCleanupCapsFlushYieldToOneBatchAndDeadline enqueues a new snapshot
+// inside every Save callback across rapid and twenty-millisecond-spaced delete
+// slices, then runs a slow delete slice followed by a blocked Save. It verifies
+// that rapid sub-20ms slices honor normal flush spacing without back-to-back
+// writes while due slices yield at most one batch and inherit the 30s deadline.
+func TestRunCleanupCapsFlushYieldToOneBatchAndDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var service *Service
+		saveSeq := 0
+		repo := &batchCleanupRepository{
+			testRepository: &testRepository{
+				save: func(context.Context, []telemetry.RequestRecord) error {
+					saveSeq++
+					// Enqueue another snapshot during every Save so hasPending remains
+					// true after each yielded flush batch completes.
+					service.Observe(telemetry.RequestRecord{
+						RequestID: fmt.Sprintf("continuous-%d", saveSeq),
+						UpdatedAt: time.Now(),
+					})
+					return nil
+				},
+			},
+		}
+		deleteCalls := 0
+		repo.batch = func(context.Context) (bool, error) {
+			deleteCalls++
+			switch deleteCalls {
+			case 1:
+				service.Observe(telemetry.RequestRecord{RequestID: "seed", UpdatedAt: time.Now()})
+			case 3:
+				// Advance virtual time by the 20ms normal batching interval so the
+				// third slice yields a second due flush after slice 2 skipped an
+				// immediate back-to-back write.
+				time.Sleep(requestFlushInterval)
+			}
+			return deleteCalls < 4, nil
+		}
+		service = NewService(repo, 30, nil)
+		require.NoError(t, service.Start(t.Context()))
+
+		time.Sleep(time.Hour + requestFlushInterval + time.Millisecond)
+		synctest.Wait()
+
+		repo.mu.Lock()
+		events := append([]string(nil), repo.events...)
+		repo.mu.Unlock()
+		require.Equal(t, []string{"cleanup", "save:1", "cleanup", "cleanup", "save:1", "cleanup"}, events)
+
+		// Clear the trailing continuous snapshot before stopping the first worker.
+		repo.save = nil
+		require.NoError(t, service.Stop(t.Context()))
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		var service *Service
+		var yieldedFlushDuration time.Duration
+		repo := &batchCleanupRepository{
+			testRepository: &testRepository{
+				save: func(ctx context.Context, _ []telemetry.RequestRecord) error {
+					started := time.Now()
+					<-ctx.Done()
+					yieldedFlushDuration = time.Since(started)
+					return ctx.Err()
+				},
+			},
+		}
+		deleteCalls := 0
+		repo.batch = func(context.Context) (bool, error) {
+			deleteCalls++
+			// Consume 28s of the 30s cleanup budget so the yielded flush inherits
+			// only the remaining 2s rather than a full 5s write timeout.
+			time.Sleep(28 * time.Second)
+			service.Observe(telemetry.RequestRecord{RequestID: "deadline-bound", UpdatedAt: time.Now()})
+			return true, nil
+		}
+		service = NewService(repo, 30, nil)
+		require.NoError(t, service.Start(t.Context()))
+
+		// Advance past the 1h cleanup trigger plus the 30s cleanup budget, staying
+		// well below the next 1s retry tick after failure.
+		time.Sleep(time.Hour + requestCleanupTimeout + 100*time.Millisecond)
+		synctest.Wait()
+
+		require.Equal(t, 1, deleteCalls)
+		require.Equal(t, 2*time.Second, yieldedFlushDuration)
+
+		repo.save = nil
+		require.NoError(t, service.Stop(t.Context()))
+	})
+}
+
+// TestRunCleanupHonorsOneSecondRetryBackoffOnFailedSave fails the first yielded
+// Save during multi-slice retention cleanup while fast delete slices continue.
+// Subsequent slices skip Save until the one-second retry backoff elapses, then
+// flush the retained snapshot once backoff expires.
+func TestRunCleanupHonorsOneSecondRetryBackoffOnFailedSave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var service *Service
+		saveAttempts := 0
+		repo := &batchCleanupRepository{
+			testRepository: &testRepository{
+				save: func(context.Context, []telemetry.RequestRecord) error {
+					saveAttempts++
+					if saveAttempts == 1 {
+						return errors.New("database unavailable")
+					}
+					return nil
+				},
+			},
+		}
+		deleteCalls := 0
+		repo.batch = func(context.Context) (bool, error) {
+			deleteCalls++
+			switch deleteCalls {
+			case 1:
+				service.Observe(telemetry.RequestRecord{RequestID: "retry-during-cleanup", UpdatedAt: time.Now()})
+				return true, nil
+			case 2:
+				// Only 200ms elapsed since the failed Save; backoff must skip Save here.
+				time.Sleep(200 * time.Millisecond)
+				return true, nil
+			case 3:
+				// Reaching 1s total elapsed unlocks the retry flush after slice 3.
+				time.Sleep(800 * time.Millisecond)
+				return true, nil
+			default:
+				return false, nil
+			}
+		}
+		service = NewService(repo, 30, nil)
+		require.NoError(t, service.Start(t.Context()))
+
+		time.Sleep(time.Hour + 1100*time.Millisecond)
+		synctest.Wait()
+		require.NoError(t, service.Stop(t.Context()))
+
+		repo.mu.Lock()
+		events := append([]string(nil), repo.events...)
+		repo.mu.Unlock()
+		require.Equal(t, []string{"cleanup", "save:1", "cleanup", "cleanup", "save:1", "cleanup"}, events)
+		require.Len(t, repo.records(), 1)
+		require.Equal(t, "retry-during-cleanup", repo.records()[0].RequestID)
+	})
+}
+
+// TestRunWorkerFlushSpacesCleanupYieldWhenObserveRacesAfterTickEntry holds
+// flushMu while runWorkerFlush starts with an empty buffer, then enqueues
+// record A before unlocking flushMu so flushBatch drains A after tick entry.
+// It verifies nextFlushAllowedAt advances by twenty milliseconds from actual
+// batch drainage rather than pre-flush emptiness, and that virtual-clock
+// retention slices honor that twenty-millisecond spacing.
+func TestRunWorkerFlushSpacesCleanupYieldWhenObserveRacesAfterTickEntry(t *testing.T) {
+	repo := &testRepository{}
+	service := NewService(repo, 30, nil)
+	ticker := time.NewTicker(requestFlushInterval)
+	defer ticker.Stop()
+
+	// Hold flushMu so runWorkerFlush enters while pending is empty and parks
+	// before flushBatch acquires mu to drain pending.
+	service.flushMu.Lock()
+	enteredWorkerFlush := make(chan struct{})
+	flushDone := make(chan bool, 1)
+	go func() {
+		close(enteredWorkerFlush)
+		flushDone <- service.runWorkerFlush(ticker)
+	}()
+	<-enteredWorkerFlush
+	time.Sleep(2 * time.Millisecond)
+
+	service.Observe(telemetry.RequestRecord{RequestID: "late-arrival-A", UpdatedAt: time.Now()})
+	beforeUnlock := time.Now()
+	service.flushMu.Unlock()
+
+	require.True(t, <-flushDone)
+	require.Len(t, repo.records(), 1)
+	require.Equal(t, "late-arrival-A", repo.records()[0].RequestID)
+	require.False(t, service.nextFlushAllowedAt.IsZero())
+	require.False(t, service.nextFlushAllowedAt.Before(beforeUnlock.Add(requestFlushInterval)))
+
+	// Verify under virtual time that empty flushes clear nextFlushAllowedAt while
+	// non-empty flushes enforce the 20ms spacing across subsequent cleanup slices.
+	synctest.Test(t, func(t *testing.T) {
+		var spacedService *Service
+		cleanupRepo := &batchCleanupRepository{testRepository: &testRepository{}}
+		deleteCalls := 0
+		cleanupRepo.batch = func(context.Context) (bool, error) {
+			deleteCalls++
+			switch deleteCalls {
+			case 1:
+				spacedService.Observe(telemetry.RequestRecord{RequestID: "during-cleanup-B", UpdatedAt: time.Now()})
+				return true, nil
+			case 2:
+				time.Sleep(15 * time.Millisecond)
+				return true, nil
+			default:
+				return false, nil
+			}
+		}
+		spacedService = NewService(cleanupRepo, 30, nil)
+		spacedTicker := time.NewTicker(requestFlushInterval)
+		defer spacedTicker.Stop()
+
+		// Empty flush leaves nextFlushAllowedAt zero.
+		require.True(t, spacedService.runWorkerFlush(spacedTicker))
+		require.True(t, spacedService.nextFlushAllowedAt.IsZero())
+
+		// Non-empty flush arms 20ms spacing, preventing slice 1 (+5ms) from writing B.
+		spacedService.Observe(telemetry.RequestRecord{RequestID: "batch-A", UpdatedAt: time.Now()})
+		require.True(t, spacedService.runWorkerFlush(spacedTicker))
+		require.Equal(t, time.Now().Add(requestFlushInterval), spacedService.nextFlushAllowedAt)
+
+		time.Sleep(5 * time.Millisecond)
+		spacedService.runWorkerCleanup(spacedTicker)
+
+		cleanupRepo.mu.Lock()
+		events := append([]string(nil), cleanupRepo.events...)
+		cleanupRepo.mu.Unlock()
+		require.Equal(t, []string{"save:1", "cleanup", "cleanup", "save:1", "cleanup"}, events)
+		require.Len(t, cleanupRepo.records(), 2)
+	})
 }

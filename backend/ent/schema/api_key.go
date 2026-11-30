@@ -267,8 +267,8 @@ func (APIKey) Edges() []ent.Edge {
 }
 
 // Indexes supports user/team/group lists, activation and retained-row filtering,
-// usage chronology, and quota or expiry lookup. The key field declares
-// credential uniqueness separately from these additional indexes.
+// and quota or expiry lookup. The key field declares credential uniqueness
+// separately from these additional indexes.
 func (APIKey) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("user_id"),
@@ -276,7 +276,6 @@ func (APIKey) Indexes() []ent.Index {
 		index.Fields("group_id"),
 		index.Fields("status"),
 		index.Fields("deleted_at"),
-		index.Fields("last_used_at"),
 		index.Fields("quota", "quota_used"),
 		index.Fields("expires_at"),
 	}

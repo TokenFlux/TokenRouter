@@ -158,3 +158,37 @@ func TestOpsRepositoryGetTokenStats_EmptyResult(t *testing.T) {
 
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestOpsRepositoryGetTokenStats_ComputesLatencyExpressionsOncePerRow checks
+// the generated SQL shape for GetTokenStats. It protects explicit CTE
+// materialization of narrow per-row TPS and TTFT values in scoped so AVG and
+// COUNT reuse ttft_ms without planner flattening.
+func TestOpsRepositoryGetTokenStats_ComputesLatencyExpressionsOncePerRow(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &Store{db: db}
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+
+	mock.ExpectQuery(`WITH scoped AS MATERIALIZED \([\s\S]+AND ul\.request_source = 'user'\s+AND ul\.user_id IS NOT NULL\s+\),\s+stats AS \([\s\S]+ROUND\(AVG\(scoped\.ttft_ms\)::numeric, 2\)::float8 AS avg_ttft_ms,[\s\S]+COUNT\(scoped\.ttft_ms\)::bigint AS requests_with_first_token[\s\S]+FROM scoped\s+GROUP BY scoped\.model`).
+		WithArgs(start, end, 5).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"model",
+			"request_count",
+			"avg_tokens_per_sec",
+			"avg_ttft_ms",
+			"total_output_tokens",
+			"avg_duration_ms",
+			"requests_with_first_token",
+			"has_item",
+			"total",
+		}).AddRow(nil, nil, nil, nil, nil, nil, nil, false, int64(0)))
+
+	resp, err := repo.GetTokenStats(context.Background(), &ops.OpsTokenStatsFilter{
+		StartTime: start,
+		EndTime:   end,
+		TopN:      5,
+	})
+	require.NoError(t, err)
+	require.Empty(t, resp.Items)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

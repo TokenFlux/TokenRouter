@@ -145,7 +145,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | --- | --- | --- |
 | 调度快照与状态 | `sched:v6:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
-| API Key 认证缓存 | 版本 `48`（`KeyApiKeyAuthSnapshotVersion`） | 含准入集合、转换映射、Responses 图片策略、分组价卡和 Fast 策略，见[认证快照](#认证快照) |
+| API Key 认证缓存 | 版本 `48`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由与 Fast 策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 
 ### 轻量快照与字段约束
 
@@ -239,20 +239,20 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 ## 认证快照
 
-### 分组定价快照
+### 快照字段与分组定价边界
 
-API Key 认证缓存版本为 `48`（`KeyApiKeyAuthSnapshotVersion`），快照完整性由版本号判断，与旧媒体字段是否为空无关。
+API Key 认证缓存版本为 `48`（`KeyApiKeyAuthSnapshotVersion`），快照完整性由版本号判断，旧版本快照自动回源重建。
 
-- 策略字段：`RoutingPolicy` 保存独立模型策略与功能策略（准入集合、转换映射、Responses 图片策略、分组手动 Fast 策略、Key 的 `force_claude_1h_cache` 等）。
-- 价卡字段：`ModelPricing` 保存完整分组价卡（上下文区间、Fast/Flex、Max 推理和分时规则），价格继承与展示规则见[分组模型价卡与倍率继承](../domains/routing_and_billing.md#group_model_pricing)。
+- 认证与策略字段：`APIKeyAuthSnapshot` 保存 Key 限额与速率、IP 规则、模型映射、`force_claude_1h_cache`、用户/团队归属，以及普通分组的路由元数据与归一化后的生效 `OpenAIFastPolicy`；复合分组绑定保存路由元数据并直接复制存储的 `OpenAIFastPolicy`。
+- 分组价卡归属：认证快照不保存 `ModelPricing`。分组价卡（上下文区间、Fast/Flex、Max 推理和分时规则）由 `PricingConfigService` 进程内缓存独立维护，详见[分组模型价卡与倍率继承](../domains/routing_and_billing.md#group_model_pricing)。
 - 分组失效：分组更新事务提交后触发按分组失效，与认证模块的 TTL、jitter、负缓存、发布订阅及 outbox 延迟二次失效协同。
 
 ### Key 认证快照的归属
 
 认证缓存与回源并发控制归 `apikey` 模块（Redis 实现在 `apikey/rediscache`，失效 outbox 在 `apikey/postgres`）。
 
-- 副本深拷贝隔离：普通 Key 和复合 Key 每次读取均获得独立请求副本；复合 Key 选组、模型映射、分组回退及单请求修改金额指针、模型列表、区间或分时段均修改副本，不污染共享缓存。
-- 连接与关闭安全：Redis 重连时重新订阅并清理缓存；停机时等待在途操作结束后再关闭订阅和 L1 缓存。
+- 副本深拷贝隔离：普通 Key 和复合 Key 每次读取均获得独立请求副本。复合 Key 选组、模型映射、分组回退及单请求策略修改均作用于副本，不污染共享缓存。
+- 连接与关闭安全：Redis 断连后订阅协程按上限退避重连，保留本地现有 L1 缓存。重连期间漏收的广播由数据库 outbox 投递和缓存 TTL 兜底收敛，停机时等待在途操作结束后再关闭订阅和 L1 缓存。
 
 ## 排查要点
 

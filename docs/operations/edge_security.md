@@ -67,7 +67,12 @@ limit_req_zone  $binary_remote_addr zone=tokenrouter_auth:20m rate=5r/s;
 limit_req_zone  $binary_remote_addr zone=tokenrouter_api:40m rate=30r/s;
 map $http_upgrade $connection_upgrade {
     default upgrade;
-    ''      close;
+    ''      '';
+}
+
+upstream tokenrouter_backend {
+    server 127.0.0.1:8080;
+    keepalive 64;
 }
 
 server {
@@ -81,13 +86,25 @@ server {
 
     location ~ ^/(auth|api/auth|api/v1/auth)/ {
         limit_req zone=tokenrouter_auth burst=10 nodelay;
-        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_pass http://tokenrouter_backend;
     }
 
     location ~ ^/(v1/)?(embeddings|alpha/search)$ {
         client_max_body_size 32m;
         limit_req zone=tokenrouter_api burst=60 nodelay;
-        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_pass http://tokenrouter_backend;
     }
 
     location / {
@@ -103,7 +120,7 @@ server {
         proxy_request_buffering off;
         proxy_read_timeout 1800s;
         proxy_send_timeout 1800s;
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://tokenrouter_backend;
     }
 }
 ```

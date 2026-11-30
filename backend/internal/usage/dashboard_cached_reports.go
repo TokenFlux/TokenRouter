@@ -15,9 +15,10 @@ import (
 // Batch-user keys also contain the service calendar's current date,
 // separating their today totals across midnight. Batch-key keys contain the
 // requested IDs alone, so their today totals remain reusable until
-// expiration. These methods perform ordinary lookup, query and insertion;
-// overlapping misses can execute separately. querycache copies the supported
-// result collections when storing and reading them.
+// expiration. Spending rankings coalesce concurrent misses per key through
+// context-aware singleflight loading, while batch summary methods perform
+// direct lookup, query, and insertion. querycache copies supported result
+// collections when storing and reading them.
 
 // RankingReport carries spending rows together with their query range for
 // HTTP display.
@@ -31,14 +32,14 @@ type RankingReport struct {
 
 // GetUserSpendingRankingCached returns ranking data and its stored range,
 // with a boolean indicating a cache lookup hit. The caller supplies a
-// constructed service and a valid query range; repository errors and
-// unexpected payload types are returned.
+// constructed service, a nonnil context, and a valid query range; repository
+// errors, caller cancellation, and unexpected payload types are returned.
 //
 // The key serializes UTC bounds at second precision, while the payload
-// retains the supplied time values. A cache hit therefore returns the first
-// stored range's locations and fractional components. Lookup and insertion do
-// not combine concurrent misses, and querycache copies supported ranking
-// collections for cache storage and reads.
+// retains the first flight's supplied time values. Concurrent misses with
+// matching keys share one repository query through GetOrLoadContext while
+// observing each waiter's cancellation independently, and querycache clones
+// RankingReport collections for storage and reads.
 func (s *DashboardService) GetUserSpendingRankingCached(ctx context.Context, start, end time.Time, limit int) (RankingReport, bool, error) {
 	key := mustMarshalDashboardCacheKey(struct {
 		// Start and End serialize UTC bounds at second precision. Their text can
@@ -47,17 +48,18 @@ func (s *DashboardService) GetUserSpendingRankingCached(ctx context.Context, sta
 		End   string `json:"end"`   // UTC query end text
 		Limit int    `json:"limit"` // requested ranking row limit
 	}{start.UTC().Format(time.RFC3339), end.UTC().Format(time.RFC3339), limit})
-	if e, ok := s.queryCaches.ranking.Get(key); ok {
-		v, err := snapshotPayloadAs[RankingReport](e.Payload)
-		return v, true, err
-	}
-	data, err := s.GetUserSpendingRanking(ctx, start, end, limit)
+	entry, hit, err := s.queryCaches.ranking.GetOrLoadContext(ctx, key, func(shared context.Context) (any, error) {
+		data, loadErr := s.GetUserSpendingRanking(shared, start, end, limit)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		return RankingReport{Data: data, Start: start, End: end}, nil
+	})
 	if err != nil {
-		return RankingReport{}, false, err
+		return RankingReport{}, hit, err
 	}
-	v := RankingReport{Data: data, Start: start, End: end}
-	s.queryCaches.ranking.Set(key, v)
-	return v, false, nil
+	v, err := snapshotPayloadAs[RankingReport](entry.Payload)
+	return v, hit, err
 }
 
 // GetBatchUsersUsageCached returns batch user charges and cache-hit status
@@ -78,7 +80,7 @@ func (s *DashboardService) GetBatchUsersUsageCached(ctx context.Context, ids []i
 	if err != nil {
 		return nil, false, err
 	}
-	s.queryCaches.batchUsers.Set(key, v)
+	s.queryCaches.batchUsers.SetNoReturn(key, v)
 	return v, false, nil
 }
 
@@ -97,6 +99,6 @@ func (s *DashboardService) GetBatchKeysUsageCached(ctx context.Context, ids []in
 	if err != nil {
 		return nil, false, err
 	}
-	s.queryCaches.batchKeys.Set(key, v)
+	s.queryCaches.batchKeys.SetNoReturn(key, v)
 	return v, false, nil
 }

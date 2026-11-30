@@ -16,7 +16,7 @@
 | 模式 | 行为 |
 | --- | --- |
 | `off` | 跳过内容审核 |
-| `observe` | 不阻断主请求，异步执行审核并写入观测与风险记录 |
+| `observe` | 开启预审核阻断 hash 检查且命中时直接返回 `hash_block`；其余请求放行主链路，异步执行审核并写入观测与风险记录 |
 | `pre_block` | 在调用上游与结算前同步审核，命中阻断直接返回安全错误 |
 
 范围与主体：
@@ -28,12 +28,13 @@
 <a id="content_moderation_decision_pipeline"></a>
 ## 决策流水线
 
-1. 按全局模式、分组、模型、协议和抽样率判定是否进入审核。
-2. 提取带长度上限的文本、工具输出与媒体单元，计算预审核 hash。
-3. 依次匹配阻断 hash、关键词和缓存，再按 `keyword_only`、`keyword_and_api` 或 `api_only` 决定是否调用外部审核。
-4. 从健康 API Key 池按优先级选择凭据，在并发、超时和重试上限内调用外部审核。
-5. 按类别阈值生成 `allow`、`block`、`hash_block`、`keyword_block` 或 `error` 结论并落库。
-6. `pre_block` 模式在调用上游前拦截；`observe` 模式放行主请求并异步记账。
+1. 校验全局风控总开关、审核启用状态、模式（`off` 直接放行）以及分组和模型过滤范围。
+2. 提取当前轮用户文本、工具输出与允许的图片引用（复用已提取快照时克隆副本，空内容直接放行），规范化后计算输入 hash。
+3. `pre_block` 模式且规则非 `api_only` 时优先匹配阻断关键词。命中直接返回 `keyword_block`，`keyword_only` 未命中时直接放行，跳过 hash 检查和外部审核。
+4. 开启预审核 hash 检查时匹配 Redis 阻断 hash 集合，命中在 `pre_block` 与 `observe` 模式下均直接返回 `hash_block`。
+5. 按输入 hash 执行确定性 `sample_rate` 抽样，未命中抽样时直接放行。
+6. 从健康 API Key 池按优先级选凭据，在并发、超时和重试上限内调用外部审核（`pre_block` 在调用上游前同步执行，`observe` 放行主请求并入队异步执行）。
+7. 按类别阈值生成 `allow`、`block`、`hash_block`、`keyword_block`、`incomplete` 或 `error` 结论并写入风控记录。
 
 多单元合并原则：任一单元确认命中阻断即拒绝请求（即使其他单元审核出错）；若无明确阻断但链路不完整，记为 `incomplete` 或 `error`，不视为「已审核且安全」。
 

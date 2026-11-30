@@ -1,6 +1,9 @@
 package pagination
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // TestNormalizeSortOrder supplies accepted, mixed-case, padded, and invalid
 // sort text with varying defaults. Each result must select the expected
@@ -96,6 +99,7 @@ func TestPaginationParamsOffsetUsesNormalizedLimit(t *testing.T) {
 		{name: "negative page size uses default", page: 2, pageSize: -1, want: 20},
 		{name: "normal values", page: 3, pageSize: 50, want: 100},
 		{name: "page size beyond max is clamped", page: 2, pageSize: 1500, want: 1000},
+		{name: "overflowing page saturates at max int", page: math.MaxInt/2 + 2, pageSize: 2, want: math.MaxInt},
 	}
 
 	for _, tt := range tests {

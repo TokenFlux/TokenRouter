@@ -589,14 +589,18 @@ func (r *Store) loadAPIKeys(ctx context.Context, ids []int64) (map[int64]*usage.
 }
 
 // loadProviders returns provider ID/name views for supplied IDs using the Ent
-// client's query rules. Empty input yields an allocated empty map, while missing
-// or filtered provider entities are omitted.
+// client's soft-delete query rules while selecting only id and name columns.
+// Empty input yields an allocated empty map, while missing or filtered provider
+// entities are omitted.
 func (r *Store) loadProviders(ctx context.Context, ids []int64) (map[int64]*usage.ProviderView, error) {
 	out := make(map[int64]*usage.ProviderView)
 	if len(ids) == 0 {
 		return out, nil
 	}
-	models, err := r.client.Provider.Query().Where(dbprovider.IDIn(ids...)).All(ctx)
+	models, err := r.client.Provider.Query().
+		Where(dbprovider.IDIn(ids...)).
+		Select(dbprovider.FieldID, dbprovider.FieldName).
+		All(ctx)
 	if err != nil {
 		return nil, err
 	}

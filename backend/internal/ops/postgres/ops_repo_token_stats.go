@@ -53,82 +53,7 @@ func (r *Store) GetTokenStats(ctx context.Context, filter *ops.OpsTokenStatsFilt
 		return nil, fmt.Errorf("start_time must be <= end_time")
 	}
 
-	dashboardFilter := &ops.OpsDashboardFilter{
-		StartTime: filter.StartTime.UTC(),
-		EndTime:   filter.EndTime.UTC(),
-		Platform:  strings.TrimSpace(strings.ToLower(filter.Platform)),
-		GroupID:   filter.GroupID,
-	}
-
-	join, where, baseArgs, next := buildUsageWhere(dashboardFilter, dashboardFilter.StartTime, dashboardFilter.EndTime, 1)
-
-	// Shared expressions apply the same average-speed and captured-mode rules as
-	// usage DTOs. SQL averages their eligible samples independently, rounding rate
-	// and TTFT means to two decimals and duration means to whole milliseconds.
-	baseCTE := `
-WITH stats AS (
-  SELECT
-    ul.model AS model,
-    COUNT(*)::bigint AS request_count,
-    ROUND(
-      AVG(
-        ` + usageTPSSQL("ul") + `
-      )::numeric,
-      2
-    )::float8 AS avg_tokens_per_sec,
-    ROUND(AVG(` + usageTTFTSQL("ul") + `)::numeric, 2)::float8 AS avg_ttft_ms,
-    COALESCE(SUM(ul.output_tokens), 0)::bigint AS total_output_tokens,
-    COALESCE(ROUND(AVG(ul.duration_ms)::numeric, 0), 0)::bigint AS avg_duration_ms,
-    COUNT(CASE WHEN ` + usageTTFTSQL("ul") + ` IS NOT NULL THEN 1 END)::bigint AS requests_with_first_token
-  FROM (SELECT * FROM usage_logs WHERE request_source = 'user') ul
-  ` + join + `
-  ` + where + `
-  GROUP BY ul.model
-)
-`
-
-	querySQL := baseCTE + `
-, paged AS (
-SELECT
-  model,
-  request_count,
-  avg_tokens_per_sec,
-  avg_ttft_ms,
-  total_output_tokens,
-  avg_duration_ms,
-  requests_with_first_token
-FROM stats
-ORDER BY request_count DESC, model ASC`
-
-	args := make([]any, 0, len(baseArgs)+2)
-	args = append(args, baseArgs...)
-
-	if filter.IsTopNMode() {
-		querySQL += fmt.Sprintf("\nLIMIT $%d", next)
-		args = append(args, filter.TopN)
-	} else {
-		offset := (filter.Page - 1) * filter.PageSize
-		querySQL += fmt.Sprintf("\nLIMIT $%d OFFSET $%d", next, next+1)
-		args = append(args, filter.PageSize, offset)
-	}
-
-	// Read the complete model count from the same statistics as the page. LEFT
-	// JOIN supplies one sentinel row when the page contains no model.
-	querySQL += `
-)
-SELECT
-  p.model,
-  p.request_count,
-  p.avg_tokens_per_sec,
-  p.avg_ttft_ms,
-  p.total_output_tokens,
-  p.avg_duration_ms,
-  p.requests_with_first_token,
-  (p.request_count IS NOT NULL) AS has_item,
-  totals.total
-FROM (SELECT COUNT(*)::bigint AS total FROM stats) totals
-LEFT JOIN paged p ON TRUE
-ORDER BY p.request_count DESC NULLS LAST, p.model ASC`
+	dashboardFilter, querySQL, args := buildTokenStatsSQL(filter)
 
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
@@ -208,4 +133,95 @@ ORDER BY p.request_count DESC NULLS LAST, p.model ASC`
 		resp.PageSize = filter.PageSize
 	}
 	return resp, nil
+}
+
+// buildTokenStatsSQL normalizes filter dimensions and constructs the
+// materialized per-row latency CTE and paged model aggregation SQL with its
+// bound arguments.
+func buildTokenStatsSQL(filter *ops.OpsTokenStatsFilter) (*ops.OpsDashboardFilter, string, []any) {
+	dashboardFilter := &ops.OpsDashboardFilter{
+		StartTime: filter.StartTime.UTC(),
+		EndTime:   filter.EndTime.UTC(),
+		Platform:  strings.TrimSpace(strings.ToLower(filter.Platform)),
+		GroupID:   filter.GroupID,
+	}
+
+	join, where, baseArgs, next := buildUsageWhere(dashboardFilter, dashboardFilter.StartTime, dashboardFilter.EndTime, 1)
+
+	// Shared expressions apply the same average-speed and captured-mode rules as
+	// usage DTOs. Materialize narrow per-row TPS and TTFT values in scoped so the
+	// planner cannot flatten scoped into stats and duplicate JSONB extraction across
+	// AVG(ttft_ms) and COUNT(ttft_ms).
+	baseCTE := `
+WITH scoped AS MATERIALIZED (
+  SELECT
+    ul.model,
+    ul.output_tokens,
+    ul.duration_ms,
+    ` + usageTPSSQL("ul") + ` AS tps,
+    ` + usageTTFTSQL("ul") + ` AS ttft_ms
+  FROM usage_logs ul
+  ` + join + `
+  ` + where + `
+    AND ul.request_source = 'user'
+    AND ul.user_id IS NOT NULL
+),
+stats AS (
+  SELECT
+    scoped.model AS model,
+    COUNT(*)::bigint AS request_count,
+    ROUND(AVG(scoped.tps)::numeric, 2)::float8 AS avg_tokens_per_sec,
+    ROUND(AVG(scoped.ttft_ms)::numeric, 2)::float8 AS avg_ttft_ms,
+    COALESCE(SUM(scoped.output_tokens), 0)::bigint AS total_output_tokens,
+    COALESCE(ROUND(AVG(scoped.duration_ms)::numeric, 0), 0)::bigint AS avg_duration_ms,
+    COUNT(scoped.ttft_ms)::bigint AS requests_with_first_token
+  FROM scoped
+  GROUP BY scoped.model
+)
+`
+
+	querySQL := baseCTE + `
+, paged AS (
+SELECT
+  model,
+  request_count,
+  avg_tokens_per_sec,
+  avg_ttft_ms,
+  total_output_tokens,
+  avg_duration_ms,
+  requests_with_first_token
+FROM stats
+ORDER BY request_count DESC, model ASC`
+
+	args := make([]any, 0, len(baseArgs)+2)
+	args = append(args, baseArgs...)
+
+	if filter.IsTopNMode() {
+		querySQL += fmt.Sprintf("\nLIMIT $%d", next)
+		args = append(args, filter.TopN)
+	} else {
+		offset := (filter.Page - 1) * filter.PageSize
+		querySQL += fmt.Sprintf("\nLIMIT $%d OFFSET $%d", next, next+1)
+		args = append(args, filter.PageSize, offset)
+	}
+
+	// Read the complete model count from the same statistics as the page. LEFT
+	// JOIN supplies one sentinel row when the page contains no model.
+	querySQL += `
+)
+SELECT
+  p.model,
+  p.request_count,
+  p.avg_tokens_per_sec,
+  p.avg_ttft_ms,
+  p.total_output_tokens,
+  p.avg_duration_ms,
+  p.requests_with_first_token,
+  (p.request_count IS NOT NULL) AS has_item,
+  totals.total
+FROM (SELECT COUNT(*)::bigint AS total FROM stats) totals
+LEFT JOIN paged p ON TRUE
+ORDER BY p.request_count DESC NULLS LAST, p.model ASC`
+
+	return dashboardFilter, querySQL, args
 }

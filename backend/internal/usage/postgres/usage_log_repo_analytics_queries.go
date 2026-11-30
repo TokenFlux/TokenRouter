@@ -64,7 +64,20 @@ func (r *Store) buildUsageAnalyticsQuery(ctx context.Context, filters UsageLogFi
 	if err != nil || !ok {
 		return usageAnalyticsQuery{}, false, err
 	}
+	var ownedTeamID int64
+	if filters.UserID > 0 && filters.IncludeOwnedTeam {
+		ownedTeamID, err = r.getOwnedTeamID(ctx, filters.UserID)
+		if err != nil {
+			return usageAnalyticsQuery{}, false, err
+		}
+	}
+	return buildUsageAnalyticsQueryFromWindowWithOwnedTeam(filters, window, useDaily, ownedTeamID), true, nil
+}
 
+// buildUsageAnalyticsQueryFromWindowWithOwnedTeam constructs the combined CTE,
+// post-combination WHERE clause, and bound parameter list from a pre-validated
+// analytics window and optional pre-resolved ownedTeamID.
+func buildUsageAnalyticsQueryFromWindowWithOwnedTeam(filters UsageLogFilters, window usageAnalyticsWindow, useDaily bool, ownedTeamID int64) usageAnalyticsQuery {
 	args := []any{
 		window.start, window.end, window.aggregateStart, window.aggregateEnd,
 		window.rawTailStart,
@@ -83,14 +96,10 @@ func (r *Store) buildUsageAnalyticsQuery(ctx context.Context, filters UsageLogFi
 
 	if filters.UserID > 0 {
 		if filters.IncludeOwnedTeam {
-			teamID, teamErr := r.getOwnedTeamID(ctx, filters.UserID)
-			if teamErr != nil {
-				return usageAnalyticsQuery{}, false, teamErr
-			}
 			args = append(args, filters.UserID)
 			userPosition := len(args)
-			if teamID > 0 {
-				args = append(args, teamID)
+			if ownedTeamID > 0 {
+				args = append(args, ownedTeamID)
 				teamPosition := len(args)
 				rawUsageSource = fmt.Sprintf(`(
 						SELECT * FROM usage_logs WHERE user_id = $%d
@@ -177,7 +186,7 @@ func (r *Store) buildUsageAnalyticsQuery(ctx context.Context, filters UsageLogFi
 		cte:   "WITH combined AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ")",
 		where: buildWhere(conditions),
 		args:  args,
-	}, true, nil
+	}
 }
 
 // getUsageStatsFromAnalytics returns combined totals when filters provide a
@@ -198,10 +207,21 @@ func (r *Store) getUsageStatsFromAnalytics(ctx context.Context, filters UsageLog
 	if err != nil || !ok {
 		return nil, false, err
 	}
+	stats, err := r.scanUsageStatsFromAnalyticsQuery(ctx, query)
+	if err != nil {
+		return nil, false, err
+	}
+	return stats, true, nil
+}
+
+// scanUsageStatsFromAnalyticsQuery executes query and aggregates the combined
+// totals into UsageStats. SQL scan errors return nil so callers can discard the
+// partial attempt.
+func (r *Store) scanUsageStatsFromAnalyticsQuery(ctx context.Context, query usageAnalyticsQuery) (*UsageStats, error) {
 	stats := &UsageStats{}
 	var totalDuration, durationCount int64
 	var totalProviderCost float64
-	err = scanSingleRow(ctx, r.sql, query.cte+`
+	err := scanSingleRow(ctx, r.sql, query.cte+`
 		SELECT
 			COALESCE(SUM(total_requests), 0), COALESCE(SUM(input_tokens), 0),
 			COALESCE(SUM(output_tokens), 0),
@@ -217,14 +237,14 @@ func (r *Store) getUsageStatsFromAnalytics(ctx context.Context, filters UsageLog
 		&totalDuration, &durationCount, &stats.IncompleteCostRequests,
 	)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	stats.TotalTokens = stats.TotalInputTokens + stats.TotalOutputTokens + stats.TotalCacheTokens
 	stats.TotalProviderCost = &totalProviderCost
 	if durationCount > 0 {
 		stats.AverageDurationMs = float64(totalDuration) / float64(durationCount)
 	}
-	return stats, true, nil
+	return stats, nil
 }
 
 // getUsageTrendFromAnalytics returns combined usage buckets in the resolved
@@ -739,9 +759,9 @@ func (r *Store) getUserBreakdownStatsFromAnalytics(ctx context.Context, start, e
 //
 // Three combined queries preserve their own argument positions. The total query
 // first creates entries for existing groups, including soft-deleted rows and
-// zero-cost groups; bounded
-// today and calendar-subtracted yesterday sums then update matching entries.
-// Unmatched historical group IDs are omitted from this current-group list. A
+// zero-cost groups; resolveTodayUsageAnalyticsWindow keeps early-morning today
+// reads bounded to [todayStart, now) before live_watermark seals today's first
+// complete UTC bucket so retained and yesterday rollups stay eligible. A
 // failure at any stage discards partial results so the public caller can read
 // one complete raw summary.
 func (r *Store) getAllGroupUsageSummaryFromAnalytics(ctx context.Context, todayStart time.Time) ([]usage.GroupUsageSummary, bool, error) {
@@ -756,15 +776,20 @@ func (r *Store) getAllGroupUsageSummaryFromAnalytics(ctx context.Context, todayS
 	if !sourceOldest.Valid {
 		return nil, false, nil
 	}
-	now := time.Now().UTC()
+	now := r.calendar.Now().UTC()
 	totalQuery, ok, err := r.buildUsageAnalyticsQuery(ctx, UsageLogFilters{}, sourceOldest.Time, now, true)
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	todayQuery, ok, err := r.buildUsageAnalyticsQuery(ctx, UsageLogFilters{}, todayStart, now, false)
+	// Resolve today through resolveTodayUsageAnalyticsWindow so early-morning
+	// spans before live_watermark seals today's first complete UTC bucket read
+	// bounded [todayStart, now) raw rows instead of forcing an unbounded
+	// full-history raw group join.
+	todayWindow, ok, err := r.resolveTodayUsageAnalyticsWindow(ctx, todayStart, now)
 	if err != nil || !ok {
 		return nil, false, err
 	}
+	todayQuery := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(UsageLogFilters{}, todayWindow, false, 0)
 	yesterdayStart := todayStart.AddDate(0, 0, -1)
 	yesterdayQuery, ok, err := r.buildUsageAnalyticsQuery(ctx, UsageLogFilters{}, yesterdayStart, todayStart, false)
 	if err != nil || !ok {

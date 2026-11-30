@@ -77,11 +77,12 @@
 1. `coverage_start` 之前的头部：读 `usage_logs`。
 2. 连续覆盖内的完整 UTC 日：读 `usage_analytics_daily`。
 3. 聚合区间两端不足一整天的部分：读 `usage_analytics_hourly`。
-4. `live_watermark` 之后或尾部不足 1 小时的部分：读 `usage_logs`。
+4. 从 `floorUTC(min(end, live_watermark))`（即 `min(end, live_watermark).UTC().Truncate(time.Hour)`）到 `end` 的尾部：读 `usage_logs`。`end` 晚于水位时覆盖当前活跃小时或水位落后的未聚合窗口，`end` 不晚于水位时补齐历史查询末尾不足 1 小时的片段。
 
 具体场景与边界：
 
-- 时区与实时指标：趋势查询先组合 UTC 桶再按配置时区重分桶；半小时或四十五分钟偏移时区会切开 UTC 小时桶，直接读原始表。最近 5 分钟 RPM/TPM 始终读原始表。
+- 时区与趋势重分桶：普通 Usage 趋势（含总览趋势、Top API Key 与 Top 用户趋势）合并 `usage_analytics_hourly` 与原始首尾后，按 `occurred_at` 转换到目标时区分组。团队报表（团队总览与成员按日序列）在区间内遇到半小时或 45 分钟等非整点 UTC 偏移时，因本地午夜会切开 UTC 小时桶，直接读 `usage_logs`。
+- 当日首桶与实时指标：当日首个完整 UTC 小时桶尚未被水位闭合时（含刚跨过该桶整点，但 `live_watermark` 已进入今日且落后 `end` 不超过 15 分钟的正常延迟窗口），用户仪表盘、批量 Key/用户今日费用与管理端分组今日费用按 `[todayStart, end)` 读 `usage_logs`，累计、昨日与 30 天总额继续走聚合表。水位尚未进入今日或落后超过 15 分钟时，这些入口整单回退原始查询。最近 5 分钟 RPM/TPM 始终读 `usage_logs`。
 - 复用入口：团队总览/成员趋势、公开 `/usage` 累计与今日摘要、管理端分组费用汇总、管理员用户消费排行与 Top 趋势均复用组合源。用户排行按 `billing_user_id` 汇总（团队 Key 归付款主体 Team Owner，缺失回退 `user_id`）再关联 `users` 取最新用户名/邮箱，不把身份字段固化进聚合表。
 - 直接走 raw（非故障）：聚合关闭、覆盖不足 1 完整小时、按提供商/request ID/非请求模型筛选、目标统计无聚合实现。聚合 SQL 报错时透明重试完整 raw 查询（同操作告警限每分钟 1 次），不混加部分聚合与 raw 结果。
 

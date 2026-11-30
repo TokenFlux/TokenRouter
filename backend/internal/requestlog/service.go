@@ -35,13 +35,14 @@ import (
 // records at lookup time, so request snapshots stay independent of renames.
 
 // These limits bound pending request count, batch size, worker cadence, retry
-// spacing, and the write context supplied to persistence.
+// spacing, and the write and retention contexts supplied to persistence.
 const (
 	requestBufferCapacity = 4096                  // maximum distinct buffered request IDs
 	requestBatchSize      = 256                   // maximum snapshots per flush
 	requestFlushInterval  = 20 * time.Millisecond // normal background flush interval
 	requestRetryInterval  = time.Second           // background interval after flush error
 	requestWriteTimeout   = 5 * time.Second       // persistence context timeout limit
+	requestCleanupTimeout = 30 * time.Second      // retention sweep context timeout limit
 )
 
 // ErrInvalidRecord marks content that cannot be stored by retrying its same
@@ -126,6 +127,14 @@ type Detail struct {
 	Pending bool `json:"pending,omitempty"`
 }
 
+// batchCleaner deletes one bounded retention batch and reports whether more
+// expired rows may remain so run can yield to pending snapshot flushes.
+type batchCleaner interface {
+	// CleanupBatch removes at most one retention batch before cutoff and reports
+	// whether another batch may remain.
+	CleanupBatch(ctx context.Context, cutoff time.Time) (bool, error)
+}
+
 // Health reports local buffered request count and cumulative
 // persistence-reporting failures.
 type Health struct {
@@ -168,6 +177,11 @@ type Service struct {
 	// reporting. Lock acquisition itself is not context-aware, and callbacks must
 	// avoid synchronously calling Flush again.
 	flushMu sync.Mutex
+	// nextFlushAllowedAt records the earliest instant a retention-yield Flush may
+	// run: twenty milliseconds after a non-empty successful worker Flush to retain
+	// normal batching cadence across rapid delete slices, or one second after a
+	// failed worker Flush to enforce retry backoff.
+	nextFlushAllowedAt time.Time
 
 	// ctx and cancel govern the one worker selected by startOnce. stopOnce closes
 	// admission and starts one drain; done publishes worker exit, while stopDone
@@ -275,8 +289,8 @@ func (s *Service) Start(context.Context) error {
 // Flush restores twenty milliseconds, including success after an invalid
 // version is discarded. Errors observed during shutdown cancellation are
 // suppressed by this worker, while Stop's drain reports its own failures.
-// Retention runs in the same goroutine, so its work can delay later flush
-// ticks.
+// Repositories implementing CleanupBatch yield between delete batches so
+// pending snapshots flush promptly during multi-batch retention sweeps.
 func (s *Service) run() {
 	defer close(s.done)
 	ticker := time.NewTicker(requestFlushInterval)
@@ -288,31 +302,100 @@ func (s *Service) run() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(s.ctx, requestWriteTimeout)
-			if err := s.Flush(ctx); err != nil {
-				// Suppress worker reports after service cancellation while retaining failed
-				// snapshots for Stop's separate drain attempt and its own error reporting.
-				if s.ctx.Err() == nil {
-					s.report("flush request records", err)
-				}
-				// Retain failed snapshots while spacing later writes by one second; any
-				// successful flush returns the worker to its normal batching cadence.
-				ticker.Reset(requestRetryInterval)
-			} else {
-				ticker.Reset(requestFlushInterval)
-			}
-			cancel()
+			s.runWorkerFlush(ticker)
 		case <-cleanup.C:
-			// Give hourly retention its own thirty-second context while inheriting
-			// worker cancellation; its synchronous work still finishes before the worker
-			// can exit.
-			ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-			if err := s.repo.Cleanup(ctx, time.Now().Add(-s.retention)); err != nil && s.ctx.Err() == nil {
-				s.report("clean request records", err)
-			}
-			cancel()
+			s.runWorkerCleanup(ticker)
 		}
 	}
+}
+
+// runWorkerFlush executes one bounded Flush under the service worker context,
+// reports non-shutdown errors, and updates ticker cadence and retry backoff.
+func (s *Service) runWorkerFlush(ticker *time.Ticker) bool {
+	return s.runWorkerFlushWithParent(s.ctx, ticker)
+}
+
+// runWorkerFlushWithParent executes one bounded flushBatch call inheriting
+// parentCtx's cancellation and deadline. It updates nextFlushAllowedAt from the
+// actual drained batch size so ticker ticks and retention-yield flushes share
+// both twenty-millisecond spacing after non-empty writes and one-second retry
+// backoff.
+func (s *Service) runWorkerFlushWithParent(parentCtx context.Context, ticker *time.Ticker) bool {
+	ctx, cancel := context.WithTimeout(parentCtx, requestWriteTimeout)
+	defer cancel()
+	drained, err := s.flushBatch(ctx)
+	if err != nil {
+		// Suppress worker reports after service cancellation while retaining failed
+		// snapshots for Stop's separate drain attempt and its own error reporting.
+		if s.ctx.Err() == nil {
+			s.report("flush request records", err)
+		}
+		// Retain failed snapshots while spacing later worker or cleanup-yield writes
+		// by one second; any successful flush restores normal batching cadence.
+		s.nextFlushAllowedAt = time.Now().Add(requestRetryInterval)
+		ticker.Reset(requestRetryInterval)
+		return false
+	}
+	// Space subsequent cleanup-yield flushes by twenty milliseconds whenever the
+	// batch-drain critical section captured at least one record, including arrivals
+	// between tick wakeup and mu acquisition, while keeping empty ticks unthrottled.
+	if drained > 0 {
+		s.nextFlushAllowedAt = time.Now().Add(requestFlushInterval)
+	} else {
+		s.nextFlushAllowedAt = time.Time{}
+	}
+	ticker.Reset(requestFlushInterval)
+	return true
+}
+
+// runWorkerCleanup deletes expired summaries within a thirty-second budget,
+// yielding at most one due flush batch between deletion slices while honoring
+// both the shared thirty-second cleanup deadline and one-second retry backoff.
+func (s *Service) runWorkerCleanup(ticker *time.Ticker) {
+	cutoff := time.Now().Add(-s.retention)
+	// Give hourly retention its own thirty-second context while inheriting
+	// worker cancellation; its synchronous work still finishes before the worker
+	// can exit.
+	ctx, cancel := context.WithTimeout(s.ctx, requestCleanupTimeout)
+	defer cancel()
+
+	cleaner, ok := s.repo.(batchCleaner)
+	if !ok {
+		if err := s.repo.Cleanup(ctx, cutoff); err != nil && s.ctx.Err() == nil {
+			s.report("clean request records", err)
+		}
+		return
+	}
+
+	for {
+		more, err := cleaner.CleanupBatch(ctx, cutoff)
+		if err != nil {
+			if s.ctx.Err() == nil {
+				s.report("clean request records", err)
+			}
+			return
+		}
+		if !more || ctx.Err() != nil {
+			return
+		}
+		// Yield at most one due flush batch per 10,000-row delete slice under ctx's
+		// 30-second budget so continuous writes cannot starve retention and failed
+		// saves honor the one-second backoff window across subsequent batches.
+		if s.hasPending() && !time.Now().Before(s.nextFlushAllowedAt) {
+			s.runWorkerFlushWithParent(ctx, ticker)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// hasPending reports whether at least one buffered request snapshot awaits
+// persistence under mu.
+func (s *Service) hasPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending) > 0
 }
 
 // Stop closes buffered admission, cancels the worker, and launches one shared
@@ -384,10 +467,25 @@ func (s *Service) drain(ctx context.Context) error {
 // confirmation, while transient failures stay buffered. Report counts can
 // include both batch failure and later per-record discard.
 func (s *Service) Flush(ctx context.Context) error {
+	_, err := s.flushBatch(ctx)
+	return err
+}
+
+// flushBatch serializes one persistence pass under flushMu, copies up to two
+// hundred fifty-six buffered snapshots under mu, and returns the captured batch
+// count alongside any persistence error. Returning the count captured inside mu
+// ensures worker cadence observes snapshots that arrive after tick wakeup and
+// before batch drainage.
+//
+// Successful writes acknowledge only matching UpdatedAt versions so newer
+// arrivals stay buffered. Multi-record Save failures retry each snapshot
+// individually within the same five-second write deadline, discarding confirmed
+// invalid versions and retaining transient failures.
+func (s *Service) flushBatch(ctx context.Context) (int, error) {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	s.mu.Lock()
 	batch := make([]telemetry.RequestRecord, 0, min(len(s.pending), requestBatchSize))
@@ -398,20 +496,21 @@ func (s *Service) Flush(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
-	if len(batch) == 0 {
-		return nil
+	drained := len(batch)
+	if drained == 0 {
+		return 0, nil
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, requestWriteTimeout)
 	defer cancel()
 	if err := s.repo.Save(writeCtx, batch); err != nil {
-		if len(batch) == 1 {
+		if drained == 1 {
 			if s.discardInvalid(batch[0], err) {
-				return nil
+				return drained, nil
 			}
-			return err
+			return drained, err
 		}
 		if writeCtx.Err() != nil {
-			return err
+			return drained, err
 		}
 		// Isolate each snapshot after batch failure within the same write deadline,
 		// acknowledging successful versions while leaving transient failures
@@ -420,7 +519,7 @@ func (s *Service) Flush(ctx context.Context) error {
 		var failures []error
 		for _, record := range batch {
 			if err := writeCtx.Err(); err != nil {
-				return errors.Join(append(failures, err)...)
+				return drained, errors.Join(append(failures, err)...)
 			}
 			if err := s.repo.Save(writeCtx, []telemetry.RequestRecord{record}); err != nil {
 				if !s.discardInvalid(record, err) {
@@ -430,12 +529,12 @@ func (s *Service) Flush(ctx context.Context) error {
 				s.ack(record)
 			}
 		}
-		return errors.Join(failures...)
+		return drained, errors.Join(failures...)
 	}
 	for _, record := range batch {
 		s.ack(record)
 	}
-	return nil
+	return drained, nil
 }
 
 // discardInvalid acknowledges a timestamp version when err contains

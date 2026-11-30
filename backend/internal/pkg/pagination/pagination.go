@@ -1,6 +1,7 @@
 package pagination
 
 import (
+	"math"
 	"strings"
 )
 
@@ -40,13 +41,17 @@ type PaginationResult struct {
 }
 
 // Offset returns the row offset using the effective limit and a minimum page of
-// one. Normalization occurs on the receiver copy, so the caller's Page field
-// retains its supplied value.
+// one, saturating at math.MaxInt when (page - 1) * limit would overflow int so
+// huge out-of-range page numbers never wrap negative onto page one.
 func (p PaginationParams) Offset() int {
 	if p.Page < 1 {
 		p.Page = 1
 	}
-	return (p.Page - 1) * p.Limit()
+	limit := p.Limit()
+	if p.Page-1 > math.MaxInt/limit {
+		return math.MaxInt
+	}
+	return (p.Page - 1) * limit
 }
 
 // Limit returns a positive effective size, defaulting to twenty and capping at

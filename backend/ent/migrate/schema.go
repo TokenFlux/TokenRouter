@@ -100,11 +100,6 @@ var (
 				Columns: []*schema.Column{APIKeysColumns[3]},
 			},
 			{
-				Name:    "apikey_last_used_at",
-				Unique:  false,
-				Columns: []*schema.Column{APIKeysColumns[14]},
-			},
-			{
 				Name:    "apikey_quota_quota_used",
 				Unique:  false,
 				Columns: []*schema.Column{APIKeysColumns[17], APIKeysColumns[18]},

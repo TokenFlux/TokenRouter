@@ -26,11 +26,16 @@ import (
 // readers and cache settings before lifecycle startup creates authentication
 // caches and subscriptions used by gateway requests.
 
-// provideKeyStore binds bulk usage queries to the API key transaction store.
+// provideKeyStore binds bulk and SQL-paged usage queries to the API key
+// transaction store.
 func provideKeyStore(client *dbent.Client, db *sql.DB, settings *preaggregation.PreAggregationSettingsService) *keypostgres.KeyStore {
-	return keypostgres.NewKeyStore(client, db, func(ctx context.Context, ids []int64) (map[int64]float64, error) {
+	store := keypostgres.NewKeyStore(client, db, func(ctx context.Context, ids []int64) (map[int64]float64, error) {
 		return usagepostgres.ReadAPIKeyUsageTotals(ctx, db, settings, ids)
 	})
+	store.SetUsagePageReader(func(ctx context.Context, candidateIDs []int64, ascending bool, limit, offset int) ([]int64, error) {
+		return usagepostgres.PageAPIKeyIDsByUsage(ctx, db, settings, candidateIDs, ascending, limit, offset)
+	})
+	return store
 }
 
 // provideKeys constructs the key service with process cache settings and the

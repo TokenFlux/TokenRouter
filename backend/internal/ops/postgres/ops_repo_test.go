@@ -1,12 +1,16 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -420,6 +424,82 @@ func TestBuildOpsSystemLogsWhere_WithClientRequestIDAndUserID(t *testing.T) {
 	if !contains(where, "l.api_key_id = $") {
 		t.Fatalf("where should include api_key_id condition: %s", where)
 	}
+	require.Contains(t, where, "l.component = $")
+	require.Contains(t, where, "l.platform = $")
+	require.Contains(t, where, "l.model = $")
+	require.NotContains(t, where, "COALESCE(l.component")
+	require.NotContains(t, where, "COALESCE(l.platform")
+	require.NotContains(t, where, "COALESCE(l.model")
+}
+
+// TestBatchInsertErrorLogs_MultiRowAndSingleRow exercises empty, single-row,
+// and multi-row error batches against SQL expectations. It protects zero-query
+// skips for nil inputs, single-row SQL preservation, and multi-row VALUES
+// parameter numbering with literal FALSE legacy_client_status.
+func TestBatchInsertErrorLogs_MultiRowAndSingleRow(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := NewOpsRepository(db)
+
+	inserted, err := repo.BatchInsertErrorLogs(context.Background(), []*ops.OpsInsertErrorLogInput{nil, nil})
+	require.NoError(t, err)
+	require.Zero(t, inserted)
+
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	first := &ops.OpsInsertErrorLogInput{
+		RequestID: "req-1",
+		Platform:  "openai",
+		Model:     "gpt-5",
+		CreatedAt: now,
+	}
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(insertOpsErrorLogSQL)).
+		WithArgs(toDriverValues(t, opsInsertErrorLogArgs(first))...).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	inserted, err = repo.BatchInsertErrorLogs(context.Background(), []*ops.OpsInsertErrorLogInput{nil, first})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), inserted)
+
+	second := &ops.OpsInsertErrorLogInput{
+		RequestID: "req-2",
+		Platform:  "anthropic",
+		Model:     "claude-sonnet-4-5",
+		CreatedAt: now.Add(time.Second),
+	}
+	wantQuery, wantArgs := buildBatchInsertOpsErrorLogsSQL([]*ops.OpsInsertErrorLogInput{first, second})
+	require.Contains(t, wantQuery, "$1,")
+	require.Contains(t, wantQuery, "$38,FALSE),($39,")
+	require.Contains(t, wantQuery, "$76,FALSE)")
+	require.Len(t, wantArgs, 76)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(wantQuery)).
+		WithArgs(toDriverValues(t, wantArgs)...).
+		WillReturnResult(sqlmock.NewResult(2, 2))
+	mock.ExpectCommit()
+
+	inserted, err = repo.BatchInsertErrorLogs(context.Background(), []*ops.OpsInsertErrorLogInput{first, nil, second})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), inserted)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// toDriverValues evaluates sql.Null* Valuer arguments into driver.Value slices
+// for sqlmock expectation matching.
+func toDriverValues(t *testing.T, args []any) []driver.Value {
+	t.Helper()
+	out := make([]driver.Value, len(args))
+	for i, arg := range args {
+		if valuer, ok := arg.(driver.Valuer); ok {
+			val, err := valuer.Value()
+			require.NoError(t, err)
+			out[i] = val
+			continue
+		}
+		out[i] = arg
+	}
+	return out
 }
 
 // TestBuildOpsSystemLogsCleanupWhere_RequireConstraint supplies an empty

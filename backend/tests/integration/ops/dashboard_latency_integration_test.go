@@ -147,7 +147,8 @@ func TestDashboardLatencyPreservesOtherCancellations(t *testing.T) {
 
 // openDashboardLatencyFixture returns a migrated database clone with a usage
 // view that can delay or cancel specific observations. Each test owns its clone,
-// so the view can replace the normal table name across all pooled connections.
+// so the view can replace the normal table name across all pooled connections
+// while projecting a non-null user_id for user-attributed peak-rate queries.
 func openDashboardLatencyFixture(t *testing.T) *sql.DB {
 	t.Helper()
 	db := dashboardLatencySuite.New(t)
@@ -167,7 +168,7 @@ BEGIN
 END;
 $$;
 CREATE VIEW usage_logs AS
-SELECT created_at, group_id, platform, 'user'::text AS request_source,
+SELECT created_at, 1::bigint AS user_id, group_id, platform, 'user'::text AS request_source,
        20 AS input_tokens, 10 AS output_tokens, 0 AS cache_creation_tokens, 0 AS cache_read_tokens,
        duration_ms, observed_timings(recorded_timings, behavior) AS timings
 FROM (VALUES

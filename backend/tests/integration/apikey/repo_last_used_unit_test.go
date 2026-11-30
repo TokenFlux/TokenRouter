@@ -2,6 +2,7 @@ package apikey_test
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -260,4 +262,101 @@ func TestAPIKeyRepository_CreateDuplicateKey(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, first))
 	err := repo.Create(ctx, second)
 	require.ErrorIs(t, err, apikey.ErrAPIKeyExists)
+}
+
+// TestAPIKeyRepositoryListByUserIDUsageSortPaginatesAndBreaksTies creates
+// zero-usage and equal-usage keys on SQLite with a deterministic totals stub.
+// It checks descending/ascending tie-breaking, total count preservation, and
+// empty out-of-range slices.
+func TestAPIKeyRepositoryListByUserIDUsageSortPaginatesAndBreaksTies(t *testing.T) {
+	_, client := newAPIKeyRepoSQLite(t)
+	ctx := context.Background()
+	user := mustCreateAPIKeyRepoUser(t, ctx, client, "usage-sort@test.com")
+
+	totals := make(map[int64]float64)
+	repo := postgres.NewKeyStoreWithSQL(client, nil, func(_ context.Context, ids []int64) (map[int64]float64, error) {
+		out := make(map[int64]float64, len(ids))
+		for _, id := range ids {
+			out[id] = totals[id]
+		}
+		return out, nil
+	})
+
+	k1 := &apikey.APIKey{UserID: user.ID, Key: "sk-usage-1", Name: "k1", Status: billing.StatusActive}
+	k2 := &apikey.APIKey{UserID: user.ID, Key: "sk-usage-2", Name: "k2", Status: billing.StatusActive}
+	k3 := &apikey.APIKey{UserID: user.ID, Key: "sk-usage-3", Name: "k3", Status: billing.StatusActive}
+	k4 := &apikey.APIKey{UserID: user.ID, Key: "sk-usage-4", Name: "k4", Status: billing.StatusActive}
+	for _, k := range []*apikey.APIKey{k1, k2, k3, k4} {
+		require.NoError(t, repo.Create(ctx, k))
+	}
+	// k1 and k2 tie at zero usage; k3 and k4 tie at 5.0 usage.
+	totals[k3.ID] = 5.0
+	totals[k4.ID] = 5.0
+
+	descPage1, pageMeta, err := repo.ListByUserID(ctx, user.ID, pagination.PaginationParams{
+		Page:      1,
+		PageSize:  2,
+		SortBy:    "usage",
+		SortOrder: "desc",
+	}, apikey.APIKeyListFilters{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), pageMeta.Total)
+	require.Equal(t, []int64{k4.ID, k3.ID}, []int64{descPage1[0].ID, descPage1[1].ID})
+
+	descPage2, _, err := repo.ListByUserID(ctx, user.ID, pagination.PaginationParams{
+		Page:      2,
+		PageSize:  2,
+		SortBy:    "usage",
+		SortOrder: "desc",
+	}, apikey.APIKeyListFilters{})
+	require.NoError(t, err)
+	require.Equal(t, []int64{k2.ID, k1.ID}, []int64{descPage2[0].ID, descPage2[1].ID})
+
+	ascPage1, _, err := repo.ListByUserID(ctx, user.ID, pagination.PaginationParams{
+		Page:      1,
+		PageSize:  2,
+		SortBy:    "usage",
+		SortOrder: "asc",
+	}, apikey.APIKeyListFilters{})
+	require.NoError(t, err)
+	require.Equal(t, []int64{k1.ID, k2.ID}, []int64{ascPage1[0].ID, ascPage1[1].ID})
+
+	emptyPage, emptyMeta, err := repo.ListByUserID(ctx, user.ID, pagination.PaginationParams{
+		Page:      3,
+		PageSize:  2,
+		SortBy:    "usage",
+		SortOrder: "desc",
+	}, apikey.APIKeyListFilters{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), emptyMeta.Total)
+	require.NotNil(t, emptyPage)
+	require.Empty(t, emptyPage)
+
+	overflowPage, overflowMeta, err := repo.ListByUserID(ctx, user.ID, pagination.PaginationParams{
+		Page:      math.MaxInt/2 + 2,
+		PageSize:  2,
+		SortBy:    "usage",
+		SortOrder: "desc",
+	}, apikey.APIKeyListFilters{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), overflowMeta.Total)
+	require.NotNil(t, overflowPage)
+	require.Empty(t, overflowPage)
+
+	pageReaderCalled := false
+	repo.SetUsagePageReader(func(context.Context, []int64, bool, int, int) ([]int64, error) {
+		pageReaderCalled = true
+		return []int64{k4.ID}, nil
+	})
+	sqlOverflowPage, sqlOverflowMeta, err := repo.ListByUserID(ctx, user.ID, pagination.PaginationParams{
+		Page:      math.MaxInt/2 + 2,
+		PageSize:  2,
+		SortBy:    "usage",
+		SortOrder: "desc",
+	}, apikey.APIKeyListFilters{})
+	require.NoError(t, err)
+	require.False(t, pageReaderCalled)
+	require.Equal(t, int64(4), sqlOverflowMeta.Total)
+	require.NotNil(t, sqlOverflowPage)
+	require.Empty(t, sqlOverflowPage)
 }

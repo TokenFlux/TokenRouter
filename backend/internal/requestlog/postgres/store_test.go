@@ -35,6 +35,7 @@ func TestSaveClassifiesInvalidRecords(t *testing.T) {
 	}{
 		{"22P05", true},
 		{"22001", true},
+		{"21000", false},
 		{"08006", false},
 		{"23514", false},
 		{"40001", false},
@@ -63,8 +64,8 @@ func TestSaveClassifiesInvalidRecords(t *testing.T) {
 }
 
 // TestSaveRejectsUnencodableRecord passes a timestamp beyond JSON's supported
-// year range into a mocked transaction. Save reports ErrInvalidRecord and rolls
-// back before an upsert execution is expected.
+// year range into Save. Pre-encoding rejects the record with ErrInvalidRecord
+// before BeginTx opens any database transaction.
 func TestSaveRejectsUnencodableRecord(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -72,12 +73,71 @@ func TestSaveRejectsUnencodableRecord(t *testing.T) {
 	// error while explicit SQL expectations and returned error assertions
 	// determine the result.
 	defer func() { _ = db.Close() }()
-	mock.ExpectBegin()
-	mock.ExpectPrepare("INSERT INTO request_records")
-	mock.ExpectRollback()
 	err = NewStore(db).Save(t.Context(), []telemetry.RequestRecord{{RequestID: "id", StartedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}})
 	require.ErrorIs(t, err, requestlog.ErrInvalidRecord)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestSaveMultiRowUpsertAndFallback verifies that distinct bounded batches of
+// two or more records execute one multi-row INSERT ... ON CONFLICT statement,
+// while duplicate or trailing-space IDs fall back to the prepared per-row loop.
+func TestSaveMultiRowUpsertAndFallback(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+	t.Run("multi-row batch", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+
+		records := []telemetry.RequestRecord{
+			{
+				RequestID: "req-a",
+				StartedAt: now,
+				UpdatedAt: now.Add(time.Millisecond),
+				Aliases: []telemetry.RequestAlias{
+					{Kind: "client", Value: "cli-a"},
+					{Kind: "related", Value: "rel-a"},
+				},
+			},
+			{
+				RequestID: "req-b",
+				StartedAt: now,
+				UpdatedAt: now.Add(2 * time.Millisecond),
+			},
+		}
+
+		mock.ExpectBegin()
+		mock.ExpectExec(`INSERT INTO request_records[\s\S]+VALUES\(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9\),\(\$10,\$11,\$12,\$13,\$14,\$15,\$16,\$17,\$18\)[\s\S]+ON CONFLICT\(request_id\) DO UPDATE`).
+			WithArgs(
+				"req-a", "", int64(0), int64(0), now, now.Add(time.Millisecond), pq.Array([]string{"cli-a"}), sqlmock.AnyArg(), now.Add(time.Millisecond).UnixNano(),
+				"req-b", "", int64(0), int64(0), now, now.Add(2*time.Millisecond), pq.Array([]string{}), sqlmock.AnyArg(), now.Add(2*time.Millisecond).UnixNano(),
+			).
+			WillReturnResult(sqlmock.NewResult(0, 2))
+		mock.ExpectCommit()
+
+		require.NoError(t, NewStore(db).Save(t.Context(), records))
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("trailing-space ID falls back to per-row prepared loop", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+
+		records := []telemetry.RequestRecord{
+			{RequestID: "req-a ", StartedAt: now, UpdatedAt: now},
+			{RequestID: "req-a", StartedAt: now, UpdatedAt: now},
+		}
+
+		mock.ExpectBegin()
+		prep := mock.ExpectPrepare("INSERT INTO request_records")
+		prep.ExpectExec().WillReturnResult(sqlmock.NewResult(0, 1))
+		prep.ExpectExec().WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		require.NoError(t, NewStore(db).Save(t.Context(), records))
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
 }
 
 // TestFindResolvesIDsOnce returns a fixed candidate array for
