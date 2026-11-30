@@ -12,6 +12,7 @@
           "name": "Lab OpenAI Chat",
           "api": "openai-completions",
           "baseUrl": "{{BASE_URL}}/v1",
+          "input": ["text", "image"],
           "reasoning": {{REASONING_ENABLED}},
           "cost": {
             "input": 0,
@@ -25,6 +26,7 @@
           "name": "Lab OpenAI Responses",
           "api": "openai-responses",
           "baseUrl": "{{BASE_URL}}/v1",
+          "input": ["text", "image"],
           "reasoning": {{REASONING_ENABLED}},
           "cost": {
             "input": 0,
@@ -38,6 +40,7 @@
           "name": "Lab Anthropic Messages",
           "api": "anthropic-messages",
           "baseUrl": "{{BASE_URL}}",
+          "input": ["text", "image"],
           "reasoning": {{REASONING_ENABLED}},
           "cost": {
             "input": 0,
@@ -51,6 +54,7 @@
           "name": "Lab Google Gemini",
           "api": "google-generative-ai",
           "baseUrl": "{{BASE_URL}}/v1beta",
+          "input": ["text", "image"],
           "reasoning": {{REASONING_ENABLED}},
           "cost": {
             "input": 0,

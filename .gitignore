@@ -132,6 +132,8 @@ scripts
 !backend/scripts/
 !backend/scripts/resolve-version.sh
 !frontend/scripts/
+!tools/clientlab/scripts/
+!tools/clientlab/scripts/**
 # SDK consumer fixtures and release-tool regressions are maintained source.
 !plugin-sdk/web/tests/
 !plugin-sdk/web/tests/**

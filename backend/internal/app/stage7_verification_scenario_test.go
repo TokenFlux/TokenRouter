@@ -209,8 +209,8 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 
 	require.Equal(t, 64, routeLineCount)
 	require.Equal(t, 13, offLineCount)
-	require.Equal(t, 63, t6CoveredCount, "58 non-Antigravity/non-Qoder [route_table] rows + 5 Stage 5 [off_table] rows must have T6 coverage")
-	require.Equal(t, 14, t6ExemptCount, "3 Antigravity + 3 Qoder + 8 non-standalone-CLI [off_table] rows are exempt")
+	require.Equal(t, 69, t6CoveredCount, "all 64 [route_table] rows + 5 Stage 5 [off_table] rows must have T6 coverage")
+	require.Equal(t, 8, t6ExemptCount, "only 8 non-standalone-CLI [off_table] rows remain exempt")
 
 	report := stage7RoutesCoverageReport{
 		TotalLines:      len(entries),
@@ -1122,29 +1122,6 @@ func buildStage7CoverageForLine(
 
 		t5 := t5RouteIndex[routeKey]
 		require.NotEmpty(tb, t5, "routes.txt line %d (%s) missing from T5 route index", pl.LineNumber, routeKey)
-
-		switch platform {
-		case capability.PlatformAntigravity:
-			return stage7RouteCoverageEntry{
-				LineNumber:     pl.LineNumber,
-				Section:        pl.Section,
-				RouteSpec:      pl.RawLine,
-				T3Tests:        t3,
-				T5Tests:        t5,
-				T6Status:       stage7T6Exempt,
-				T6ExemptReason: "Section 6.5 Step 4 and Section 6.8 Step 2 exempt Antigravity OAuth v1internal from CLI T6; verified via T3, T4, and T5.",
-			}
-		case capability.PlatformQoder:
-			return stage7RouteCoverageEntry{
-				LineNumber:     pl.LineNumber,
-				Section:        pl.Section,
-				RouteSpec:      pl.RawLine,
-				T3Tests:        t3,
-				T5Tests:        t5,
-				T6Status:       stage7T6Exempt,
-				T6ExemptReason: "Section 6.7 Step 4 and Section 6.8 Step 2 exempt Qoder COSY desktop sessions from CLI T6; verified via T3, T4, and T5.",
-			}
-		}
 
 		t6 := t6RouteIndex[routeKey]
 		require.NotEmpty(tb, t6, "routes.txt line %d (%s) missing from scripted T6 route index", pl.LineNumber, routeKey)

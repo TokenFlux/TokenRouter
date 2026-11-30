@@ -1,6 +1,6 @@
 # Client laboratory (T6)
 
-These pinned CLI coding agents connect to the in-process TokenRouter gateway in `backend/internal/app/client_lab_scenario_test.go`. The suite exercises real client request builders, SSE decoders, and tool execution loops against scripted fake upstreams or live provider proxies without external databases.
+These pinned CLI coding agents connect to the in-process TokenRouter gateway across the T6 scenario suites in `backend/internal/app/client_lab*_scenario_test.go`. The suite exercises real client request builders, SSE decoders, WebSocket transports, MCP stdio integration, and tool execution loops against scripted fake upstreams or live provider proxies without external databases.
 
 Pinned packages in `package.json`:
 
@@ -8,7 +8,7 @@ Pinned packages in `package.json`:
 - `@anthropic-ai/claude-code` `2.1.330` (Anthropic Messages client, tested in `--bare` and default modes)
 - `@earendil-works/pi-coding-agent` `1.6.0` (`openai-completions`, `openai-responses`, `anthropic-messages`, and `google-generative-ai` modes)
 
-Configuration templates live under `templates/codex/`, `templates/claude-code/`, and `templates/pi/`. Each test renders them into `t.TempDir()` with isolated home, config, and working directories.
+Configuration templates live under `templates/codex/`, `templates/claude-code/`, and `templates/pi/`. Local test helpers live under `scripts/` (including `scripts/mock_mcp_server.mjs`, a zero-dependency Node.js stdio MCP server used for >64-byte tool-name truncation and deferred `ToolSearch` / `tool_reference` round-trips). Each test renders its config into `t.TempDir()` with isolated home, config, and working directories.
 
 ## Scripted mode
 
@@ -18,6 +18,15 @@ Install the locked client binaries once, then run the T6 scenarios from the repo
 cd tools/clientlab && npm ci
 TOKENROUTER_CLIENTLAB=1 go -C backend test ./internal/app -run '^TestClientLab' -count=1 -timeout 30m -v
 ```
+
+Scripted T6 subtests run in parallel behind a bounded subprocess semaphore. Set `TOKENROUTER_CLIENTLAB_CONCURRENCY` (1 to 8; defaults to `min(max(GOMAXPROCS, 2), 4)`) to tune parallel CLI subprocesses. `record` and `live` modes remain serialized.
+
+The scripted suites cover all 64 `[route_table]` rows plus the 5 Stage 5 `[off_table]` rows across four scenario groups:
+
+- Core route and protocol matrix (`client_lab_scenario_test.go`): native and IR conversion routes, Stage 2/3/5/7 matrices, and config/template guards.
+- Agent workflows (`client_lab_agent_workflows_scenario_test.go`): multi-turn tool chains, session resume, tool error recovery, split commentary-plus-tool turns, interleaved parallel deltas, Responses and Gemini stream quirks, >64-byte MCP tool names, Claude `ToolSearch` / `tool_reference`, multimodal images, structured output schemas, and UTF-8 edge payloads.
+- Reasoning, cache, and recovery (`client_lab_reasoning_cache_scenario_test.go`): `redacted_thinking`, empty-summary encrypted reasoning, text-attached Gemini `thoughtSignature`, multi-effort and model-capability matrices, same-protocol cross-account `ProviderID` switching, HTTP 400 signature/ciphertext recovery retries, and cache TTL `UsageLog` plus `ProtocolConversion` diagnostics.
+- Transport, faults, and platforms (`client_lab_transport_faults_scenario_test.go`, `client_lab_platforms_scenario_test.go`): upstream 4xx/5xx error envelopes, `max_tokens`/`refusal` finish reasons, pre-semantic and keepalive-committed SSE errors, client disconnect/cancel health isolation, Claude `--output-format json`, extended Codex WebSocket bridge scenarios, Antigravity OAuth (Claude and Gemini), Qoder COSY (including XML/JSON/DSML text-tool decoding), and extended cloud/OAuth platform checks (Bedrock EventStream, Vertex Claude, Anthropic/OpenAI/Gemini OAuth, Kimi, Zhipu).
 
 Ordinary `go test ./...` runs skip subprocess execution when `TOKENROUTER_CLIENTLAB` is unset, while still running template, output-parser, route-matrix, and safety-gate unit tests.
 
