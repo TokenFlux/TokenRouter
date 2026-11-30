@@ -8,8 +8,9 @@ import { renderSocialMetadata } from './socialMetadata.ts'
 
 // vite.config.ts configures development proxying and the browser assets embedded
 // in release builds. Development documents receive public settings and branding
-// before application startup. Vendor groups keep payment SDK initialization in
-// the payment flow, while Vue and localization use their configured runtime builds.
+// before application startup. Vendor groups isolate payment SDKs and lazy creative
+// or authentication media libraries from the shared startup bundle, while Vue and
+// localization use their configured runtime builds.
 
 // escapeHtml encodes HTML-sensitive characters in injected branding text and attributes.
 function escapeHtml(value: string): string {
@@ -121,11 +122,40 @@ function injectPublicSettings(backendUrl: string, devOrigin: string): Plugin {
   }
 }
 
+// resolveVendorPackageName extracts the npm package name from the last complete
+// node_modules segment in id after stripping virtual NUL prefixes and query or
+// hash suffixes. Checkout parent folders and application modules return null.
+function resolveVendorPackageName(id: string, repoRootPrefix: string): string | null {
+  const clean = id
+    .replace(/^\0+/, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\\/g, '/')
+  const relative = clean.startsWith(repoRootPrefix) ? clean.slice(repoRootPrefix.length) : clean
+  const marker = '/node_modules/'
+  const markerIndex = relative.lastIndexOf(marker)
+  let tail: string
+  if (markerIndex >= 0) {
+    tail = relative.slice(markerIndex + marker.length)
+  } else if (relative.startsWith('node_modules/')) {
+    tail = relative.slice('node_modules/'.length)
+  } else {
+    return null
+  }
+  const segments = tail.split('/')
+  if (tail.startsWith('@')) {
+    return segments.length >= 3 && segments[0] && segments[1]
+      ? `${segments[0]}/${segments[1]}`
+      : null
+  }
+  return segments.length >= 2 && segments[0] && !segments[0].startsWith('.') ? segments[0] : null
+}
+
 export default defineConfig(({ mode }) => {
   // Development addresses come from the selected mode environment, with local server defaults for an unconfigured checkout.
   const env = loadEnv(mode, process.cwd(), '')
   const backendUrl = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8080'
   const devPort = Number(env.VITE_DEV_PORT || 3000)
+  const repoRootPrefix = `${resolve(import.meta.dirname, '..').replace(/\\/g, '/')}/`
 
   return {
     plugins: [
@@ -160,52 +190,69 @@ export default defineConfig(({ mode }) => {
               {
                 test: /node_modules/,
                 includeDependenciesRecursively: false,
-                // name assigns vendor modules to bundles according to their runtime role.
-                // Payment namespaces receive separate chunks so loading a shared
-                // application dependency does not initialize a payment SDK early.
+                // name assigns third-party modules to vendor chunks by exact npm package identity
+                // and returns null for application modules. Isolating payment SDKs and
+                // route-scoped canvas, cropper, and animation packages keeps shared vendor-misc
+                // imports from pulling lazy page dependencies into initial modulepreload tags.
                 name(id: string) {
-                  if (id.includes('node_modules')) {
-                    // Vue runtime, routing, state, and compiler packages share this vendor group.
-                    if (
-                      id.includes('/vue/') ||
-                      id.includes('/vue-router/') ||
-                      id.includes('/pinia/') ||
-                      id.includes('/@vue/')
-                    ) {
-                      return 'vendor-vue'
-                    }
-
-                    // Reused browser composition utilities share the UI vendor group.
-                    if (id.includes('/@vueuse/')) {
-                      return 'vendor-ui'
-                    }
-
-                    // Chart rendering libraries share a group used by analytics pages.
-                    if (id.includes('/chart.js/') || id.includes('/vue-chartjs/')) {
-                      return 'vendor-chart'
-                    }
-
-                    // Localization packages remain together with their message compiler dependencies.
-                    if (id.includes('/vue-i18n/') || id.includes('/@intlify/')) {
-                      return 'vendor-i18n'
-                    }
-
-                    // Stripe initialization follows its dynamically imported payment entry point.
-                    if (id.includes('/@stripe/stripe-js/')) {
-                      return 'vendor-stripe'
-                    }
-
-                    // Airwallex prefetches payment scripts during initialization; keeping its
-                    // namespace separate preserves the payment page as that load trigger.
-                    if (id.includes('/@airwallex/')) {
-                      return 'vendor-airwallex'
-                    }
-
-                    // Remaining vendor modules use the shared miscellaneous dependency group.
-                    return 'vendor-misc'
+                  const pkg = resolveVendorPackageName(id, repoRootPrefix)
+                  if (!pkg) {
+                    return null
                   }
 
-                  return null
+                  // Vue runtime, routing, state, and compiler packages share this vendor group.
+                  if (
+                    pkg === 'vue' ||
+                    pkg === 'vue-router' ||
+                    pkg === 'pinia' ||
+                    pkg.startsWith('@vue/')
+                  ) {
+                    return 'vendor-vue'
+                  }
+
+                  // Reused browser composition utilities share the UI vendor group.
+                  if (pkg.startsWith('@vueuse/')) {
+                    return 'vendor-ui'
+                  }
+
+                  // Chart rendering libraries share a group used by analytics pages.
+                  if (pkg === 'chart.js' || pkg === 'vue-chartjs') {
+                    return 'vendor-chart'
+                  }
+
+                  // Localization packages remain together with their message compiler dependencies.
+                  if (pkg === 'vue-i18n' || pkg.startsWith('@intlify/')) {
+                    return 'vendor-i18n'
+                  }
+
+                  // Stripe initialization follows its dynamically imported payment entry point.
+                  if (pkg === '@stripe/stripe-js') {
+                    return 'vendor-stripe'
+                  }
+
+                  // Airwallex prefetches payment scripts during initialization; keeping its
+                  // namespace separate preserves the payment page as that load trigger.
+                  if (pkg.startsWith('@airwallex/')) {
+                    return 'vendor-airwallex'
+                  }
+
+                  // Creative Studio loads Fabric on demand with its route chunk rather than at startup.
+                  if (pkg === 'fabric') {
+                    return 'vendor-fabric'
+                  }
+
+                  // Cropper.js and its @cropper custom-element packages stay with Creative Studio uploads.
+                  if (pkg === 'cropperjs' || pkg.startsWith('@cropper/')) {
+                    return 'vendor-cropper'
+                  }
+
+                  // Authentication pages dynamically import Lottie only when rendering AuthBackground.
+                  if (pkg === 'lottie-web') {
+                    return 'vendor-lottie'
+                  }
+
+                  // Remaining vendor modules use the shared miscellaneous dependency group.
+                  return 'vendor-misc'
                 },
               },
             ],
