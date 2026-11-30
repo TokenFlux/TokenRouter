@@ -107,7 +107,9 @@ type MediaFailurePorts interface {
 // branch; image selection with no prior exclusions can classify an
 // unavailable model separately from limited capacity.
 //
-// Unexpected image errors first record Cyber evidence and scheduling failure,
+// Unexpected image errors short-circuit on client disconnection via
+// FailoverClientGone before Cyber warnings, provider feedback, or fallback
+// synthesis. Otherwise they first record Cyber evidence and scheduling failure,
 // then check whether forwarding already communicated the error. A generic
 // response is attempted only when communication is absent and warning
 // handling has not changed the writer in the relevant case. Logs distinguish
@@ -144,6 +146,12 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 	case "exhausted":
 		p.MediaFailover(f.Outcome.Err, f.Outcome.OutputChanged || state.StreamStarted)
 	case "unexpected":
+		// Stop before Cyber warnings, provider penalties, or fallback synthesis when
+		// the client disconnected, preserving committed output or selecting 499.
+		if FailoverClientGone(state.Context) {
+			state.Log.Info("openai.images.client_disconnected", zap.Int64("provider_id", state.ProviderID), zap.Error(f.Err))
+			return
+		}
 		recorded := p.MediaForwardCyber(f.Err)
 		if !recorded {
 			p.MediaCyber(f.Err)
@@ -172,7 +180,9 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 // unavailable-eligibility error before ordinary no-provider classification.
 //
 // A saved video provider that cannot be selected produces not found.
-// Forwarding errors append a generic response only when communication and
+// Unexpected forwarding errors short-circuit on client disconnection via
+// FailoverClientGone, retaining committed output or selecting 499. Otherwise
+// forwarding errors append a generic response only when communication and
 // changed output are both absent. Exhaustion carries output change into
 // failover presentation, which determines whether a response can still be
 // written.
@@ -208,6 +218,12 @@ func writeGrokGenerationFailure(f media.GenerationFailure, state MediaFailureCon
 	case "exhausted":
 		p.MediaFailover(f.Outcome.Err, f.Outcome.OutputChanged)
 	case "unexpected":
+		// Stop before synthesizing a 502 error when the client disconnected,
+		// retaining committed media output or selecting 499 for access logs.
+		if FailoverClientGone(state.Context) {
+			state.Log.Info("grok_media.client_disconnected", zap.Int64("provider_id", state.ProviderID), zap.Error(f.Err))
+			return
+		}
 		// Grok output may have already reached the client before the error. Preserve
 		// that document or content stream and present a generic error before output only.
 		if !p.MediaCommunicated(f.Err) && !f.Outcome.OutputChanged {

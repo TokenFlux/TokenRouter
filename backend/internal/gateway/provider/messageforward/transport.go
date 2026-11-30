@@ -20,11 +20,12 @@ import (
 
 // transport.go classifies Messages transport failures and applies provider
 // scheduling feedback.
-// An upstream transport error is recorded before forwarding decides whether the
-// caller should retry. Client cancellation returns its source error, while an
-// upstream deadline with a live request context remains eligible for provider
-// switching. Persistent transport failures can also temporarily remove the
-// selected provider from scheduling.
+// Client cancellation returns its source error before Ops recording or health
+// updates; remaining upstream transport errors are recorded before forwarding
+// decides whether the caller should retry. An upstream deadline with a live
+// request context remains eligible for provider switching, and persistent
+// transport failures can also temporarily remove the selected provider from
+// scheduling.
 //
 // Last-used updates apply to eligible Ollama Cloud targets after cancellation
 // has been ruled out. The scheduling update uses a bounded context detached
@@ -55,14 +56,21 @@ func (r *Runtime) scheduleActivity(target *gatewayadapter.ExecutionProvider) {
 
 // transportError records sanitized request failure evidence and selects
 // cancellation or provider failover for this attempt. A cancellation error, or
-// a deadline matching an expired request context, returns the supplied error.
+// a deadline matching an expired request context, returns immediately before
+// Ops error recording, activity updates, or provider exclusion so disconnected
+// clients never become upstream faults.
 //
-// Other failures queue eligible provider activity before classification.
-// Persistent failures attempt a temporary scheduling update, while transient
-// failures leave scheduling to later attempts. The returned failover body
-// contains a generic client message, and synchronous HTTP output remains with
-// the outer handler.
+// Other failures record sanitized diagnostic evidence and queue eligible
+// provider activity before classification. Persistent failures attempt a
+// temporary scheduling update, while transient failures leave scheduling to
+// later attempts. The returned failover body contains a generic client message,
+// and synchronous HTTP output remains with the outer handler.
 func (r *Runtime) transportError(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, err error, notice forward.Notice) error {
+	// Return client cancellation or caller-owned deadline expiration before Ops
+	// error recording so disconnected requests never emit request_error events.
+	if errors.Is(err, context.Canceled) || (errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return err
+	}
 	safe := logredact.SanitizeUpstreamQueries(err.Error())
 	output.SetError(0, safe, "")
 	notice.Platform = target.Record.Platform
@@ -72,9 +80,6 @@ func (r *Runtime) transportError(ctx context.Context, output HTTPBoundary, targe
 	notice.Kind = "request_error"
 	notice.Message = safe
 	output.Observe(notice)
-	if errors.Is(err, context.Canceled) || (errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return err
-	}
 	r.scheduleActivity(target)
 	if httpclient.ClassifyTransportFailure(err).Persistent {
 		r.tempUnscheduleTransport(ctx, target, safe)

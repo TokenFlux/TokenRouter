@@ -274,6 +274,11 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 		},
 
 		TransportError: func(err error) error {
+			// Return client cancellation unwrapped so outer image handling recognizes
+			// disconnection instead of recording an upstream request error or 502.
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
 			safeErr := logredact.SanitizeUpstreamQueries(err.Error())
 			SetOpsUpstreamError(c, 0, safeErr, "")
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{

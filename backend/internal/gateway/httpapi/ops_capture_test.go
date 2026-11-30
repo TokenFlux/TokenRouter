@@ -2358,3 +2358,106 @@ func TestOpsErrorLoggerMiddleware_HeartbeatCommittedSSEFailureNotRecovered(t *te
 	require.NotContains(t, persisted.ErrorMessage, "Recovered upstream error")
 	require.Equal(t, "Upstream service temporarily unavailable", persisted.ErrorMessage)
 }
+
+// TestOpsErrorLoggerMiddleware_Empty499HonorsIgnoreContextCanceled exercises an
+// unwritten handler canceled by the client via FailoverClientGone, which sets
+// HTTP 499 with an empty body. Ops must suppress queueing when
+// IgnoreContextCanceled is enabled and persist the 499 row when disabled.
+func TestOpsErrorLoggerMiddleware_Empty499HonorsIgnoreContextCanceled(t *testing.T) {
+	for _, ignore := range []bool{true, false} {
+		name := "ignore_disabled"
+		if ignore {
+			name = "ignore_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			setupOpsErrorLogTestQueue(t, 2)
+
+			repo := &ingressRejectOpsRepo{}
+			ops := newOpsServiceFixture(repo, &ingressRejectSettingRepo{})
+			cfg, err := ops.GetOpsAdvancedSettings(context.Background())
+			require.NoError(t, err)
+			cfg.IgnoreContextCanceled = ignore
+			_, err = ops.UpdateOpsAdvancedSettings(context.Background(), cfg)
+			require.NoError(t, err)
+			router := gin.New()
+			router.Use(opsLoggerFixture(ops))
+			router.POST("/v1/chat/completions", func(c *gin.Context) {
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				cancel()
+				c.Request = c.Request.WithContext(ctx)
+				require.True(t, FailoverClientGone(c))
+			})
+
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+
+			require.Equal(t, StatusClientClosedRequest, recorder.Code)
+			if ignore {
+				require.Zero(t, OpsErrorLogQueueLength())
+				return
+			}
+			require.Equal(t, int64(1), OpsErrorLogQueueLength())
+			job := <-opsErrorLogQueue
+			flushOpsErrorLogBatch([]opsErrorLogJob{job})
+			require.Equal(t, 1, repo.insertCalls)
+			require.Equal(t, StatusClientClosedRequest, repo.entries[0].StatusCode)
+		})
+	}
+}
+
+// TestOpsErrorLoggerMiddleware_KeepaliveOnlyCanceledAfterRetrySkipsRecoveredLog
+// commits HTTP 200 through SSE keepalive after an earlier 429 retry error, then
+// cancels the request. Heartbeat-only output must skip Recovered upstream error
+// logging, while delivered payload bytes before close retain recovery telemetry.
+func TestOpsErrorLoggerMiddleware_KeepaliveOnlyCanceledAfterRetrySkipsRecoveredLog(t *testing.T) {
+	for _, wrotePayload := range []bool{false, true} {
+		name := "heartbeat_only_canceled"
+		if wrotePayload {
+			name = "payload_delivered_then_canceled"
+		}
+		t.Run(name, func(t *testing.T) {
+			setupOpsErrorLogTestQueue(t, 2)
+
+			repo := &ingressRejectOpsRepo{}
+			ops := newOpsServiceFixture(repo, nil)
+			router := gin.New()
+			router.Use(opsLoggerFixture(ops))
+			router.Use(TextRequestTiming(), DownstreamSSEKeepalive(5*time.Millisecond, time.Second))
+			router.POST(EndpointChatCompletions, func(c *gin.Context) {
+				c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolOpenAIChatCompletions))
+				timing.StagesFromContext(c.Request.Context()).SetStream(true)
+				w, ok := c.Writer.(*sseKeepaliveWriter)
+				require.True(t, ok)
+				w.openHeaderWait(c.Request.Context())
+				require.Eventually(t, func() bool { return CommittedSSE(c) }, time.Second, time.Millisecond)
+
+				AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{
+					UpstreamStatusCode: http.StatusTooManyRequests,
+					Kind:               "failover",
+					Message:            "earlier attempt rate limited",
+				})
+				if wrotePayload {
+					_, err := c.Writer.Write([]byte("data: {\"ok\":true}\n\n"))
+					require.NoError(t, err)
+				}
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				cancel()
+				c.Request = c.Request.WithContext(ctx)
+			})
+
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, EndpointChatCompletions, nil))
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			if !wrotePayload {
+				require.Zero(t, OpsErrorLogQueueLength())
+				return
+			}
+			require.Equal(t, int64(1), OpsErrorLogQueueLength())
+			job := <-opsErrorLogQueue
+			flushOpsErrorLogBatch([]opsErrorLogJob{job})
+			require.Equal(t, 1, repo.insertCalls)
+			require.Contains(t, repo.entries[0].ErrorMessage, "Recovered upstream error 429")
+		})
+	}
+}

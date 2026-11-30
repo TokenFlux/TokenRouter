@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -417,5 +418,49 @@ func TestGenerationCompletionKeepsDispatchThroughConversions(t *testing.T) {
 				require.Contains(t, saved.Aliases, telemetry.RequestAlias{Kind: "response", Value: "resp_generation", Source: "response.id", ProviderID: 7, AttemptNumber: 2})
 			}
 		}
+	}
+}
+
+// TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel exercises
+// failed media reports on both Grok and OpenAI providers. Client cancellation
+// via context.Canceled or a canceled context must skip scheduler feedback,
+// while a live-client upstream timeout still records negative feedback.
+func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T) {
+	for _, platform := range []string{provider.PlatformGrok, provider.PlatformOpenAI} {
+		t.Run(platform, func(t *testing.T) {
+			reports := 0
+			runtime := New(Bindings{
+				Common: openaiattempt.Bindings{
+					Selection: openaiattempt.SelectionPorts{
+						ReportOpenAIProviderScheduleResult: func(*gatewayadapter.ExecutionProvider, string, bool, *int, ...error) bool {
+							reports++
+							return true
+						},
+					},
+				},
+			})
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			adapter := &generationRequestAdapter{
+				h:            runtime,
+				c:            c,
+				requestModel: "gpt-image-1",
+				routingModel: "gpt-image-1",
+				selection: &gatewayadapter.SelectionResult{
+					Provider: gatewayadapter.NewExecutionProvider(&provider.Record{ID: 7, Platform: platform}),
+				},
+			}
+
+			adapter.ReportGeneration(context.Background(), media.GenerationSelection{}, nil, false, context.Canceled)
+			require.Zero(t, reports)
+
+			canceledCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			adapter.ReportGeneration(canceledCtx, media.GenerationSelection{}, nil, false, context.DeadlineExceeded)
+			require.Zero(t, reports)
+
+			adapter.ReportGeneration(context.Background(), media.GenerationSelection{}, nil, false, context.DeadlineExceeded)
+			require.Equal(t, 1, reports)
+		})
 	}
 }

@@ -263,7 +263,13 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 	} else {
 		b.result, err = b.binding().forwardGeminiNative(requestCtx, b.c, b.provider, b.modelName, b.action, b.stream, b.body)
 	}
-	b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
+	// Skip scheduler failure feedback when the client disconnected so short
+	// client timeouts do not penalize healthy Gemini providers while completed
+	// forwards still report success.
+	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) || (err != nil && b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
+	if !clientDisconnected {
+		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
+	}
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = out.OutputChanged
@@ -274,10 +280,16 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 }
 
 // OtherFailure logs the native platform error after forwarding has supplied
-// client presentation. It uses the current provider identity and retained
-// request logger; the shared loop selects this path for an ordinary forwarding
-// failure.
+// client presentation. Client disconnections retain committed headers or select
+// 499 via FailoverClientGone and log at info level instead of emitting an error
+// log.
 func (b *nativeGeminiAttemptBridge) OtherFailure(err error) {
+	// Record client disconnects at info level and select 499 when unwritten so
+	// access logs do not emit status 0 or error-level forward failures.
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
+		b.reqLog.Info("gemini.client_disconnected", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		return
+	}
 	// The platform forwarder owns the client error response.
 	b.reqLog.Error("gemini.forward_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 }

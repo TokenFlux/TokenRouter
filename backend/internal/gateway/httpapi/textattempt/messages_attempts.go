@@ -446,9 +446,10 @@ func (b *messageAttemptBridge) Forward(state textflow.AttemptState) textflow.Out
 	if b.providerReleaseFunc != nil {
 		b.providerReleaseFunc()
 	}
-	// Local capability checks may finish the request before transport, leaving
-	// no success or failure from this provider for the scheduler to sample.
-	if !routing.IsModelAttributeError(err) {
+	// Local capability checks and client cancellations do not represent provider
+	// health outcomes, so skip scheduler feedback when either ended a failed attempt.
+	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) || (err != nil && b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
+	if !routing.IsModelAttributeError(err) && !clientDisconnected {
 		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
 	}
 
@@ -553,17 +554,30 @@ func (b *messageAttemptBridge) Complete(state textflow.AttemptState) {
 }
 
 // OtherFailure presents any missing client failure and logs provider/proxy
-// diagnostics. New non-SSE bytes can count as an already communicated failure
-// without parsing the body; otherwise semantic-commit-aware fallback output
-// decides whether another response is attempted.
+// diagnostics. Client disconnections short-circuit before fallback synthesis,
+// preserving committed status or selecting 499 and logging at info level so
+// outer partial-usage completion can still run.
 //
-// The forwarding byte baseline comes from this attempt, separating its
-// response from earlier admission writes. SSE progress remains eligible for
-// terminal handling, while an existing committed response stays unchanged
-// through the bound fallback writer. The logged fallback flag reports the
-// presentation decision, not a guarantee that all error bytes reached the
-// client.
+// New non-SSE bytes can count as an already communicated failure without
+// parsing the body; otherwise semantic-commit-aware fallback output decides
+// whether another response is attempted. The forwarding byte baseline comes
+// from this attempt, separating its response from earlier admission writes. SSE
+// progress remains eligible for terminal handling, while an existing committed
+// response stays unchanged through the bound fallback writer. The logged
+// fallback flag reports the presentation decision, not a guarantee that all
+// error bytes reached the client.
 func (b *messageAttemptBridge) OtherFailure(err error) {
+	// Stop before synthesizing a 502 fallback or error log when the client
+	// disconnected, retaining committed headers or selecting 499.
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
+		b.reqLog.Info("gateway.client_disconnected",
+			zap.Int64("provider_id", b.provider.Record.ID),
+			zap.String("provider_name", b.provider.Record.Name),
+			zap.String("provider_platform", b.provider.Record.Platform),
+			zap.Error(err),
+		)
+		return
+	}
 	upstreamErrorAlreadyCommunicated := gatewayhttp.ForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 	wroteFallback := false
 	if !upstreamErrorAlreadyCommunicated {

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -133,6 +134,11 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 			return s.Requests.Transport.Do(req, proxyURL, provider.Record.ID, provider.Record.Concurrency)
 		},
 		TransportError: func(err error) error {
+			// Return client cancellation unwrapped before writing a 502 or Ops error
+			// so outer input-token handling marks client disconnect instead.
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
 			safeErr := logredact.SanitizeUpstreamQueries(err.Error())
 			SetOpsUpstreamError(c, 0, safeErr, "")
 			writeOpenAIResponsesInputTokensError(c, http.StatusBadGateway, "upstream_error", "Upstream request failed")

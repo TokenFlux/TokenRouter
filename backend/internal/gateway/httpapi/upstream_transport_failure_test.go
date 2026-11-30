@@ -184,6 +184,9 @@ func TestHandleOpenAIUpstreamTransportError_ContextCanceledNoFailover(t *testing
 	require.False(t, errors.As(err, &failoverErr), "context.Canceled must not return *UpstreamFailoverError")
 	require.Empty(t, repo.tempUnschedCalls)
 	require.False(t, svc.Failure.Health.Runtime.Blocked(provider.Record.ID, nil))
+	require.Empty(t, GetOpsUpstreamErrors(c), "context.Canceled must not append spurious OpsUpstreamError events")
+	_, hasUpstreamMsg := c.Get(OpsUpstreamErrorMessageKey)
+	require.False(t, hasUpstreamMsg, "context.Canceled must not stamp OpsUpstreamErrorMessageKey")
 	require.Equal(t, 0, rec.Body.Len())
 }
 

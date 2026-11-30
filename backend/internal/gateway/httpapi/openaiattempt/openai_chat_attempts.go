@@ -312,18 +312,31 @@ func (b *openAIChatAttemptBridge) Switching(failure *textflow.AttemptFailure, sw
 }
 
 // OtherFailure records Chat warnings and scheduling failure before supplying
-// missing output. It prefers warning evidence carried by the error chain, then
-// passes error text to the recorder when that evidence is absent.
+// missing output. Local capability rejections and client disconnections stop
+// before provider health feedback or fallback synthesis so disconnected clients
+// never generate synthetic 502 errors or degrade scheduler health scores.
 //
-// Communicated-error state and the heartbeat-adjusted writer size are checked after warning
-// handling. A recorded warning allows fallback while size remains unchanged;
-// communicated errors suppress that path. Once eligible, classified stream-read
-// output takes precedence over the general OpenAI fallback, and the chosen
-// output result is logged.
+// Remaining failures prefer warning evidence carried by the error chain, then
+// pass error text to the recorder when that evidence is absent.
+// Communicated-error state and the heartbeat-adjusted writer size are checked
+// after warning handling. A recorded warning allows fallback while size remains
+// unchanged; communicated errors suppress that path. Once eligible, classified
+// stream-read output takes precedence over the general OpenAI fallback, and the
+// chosen output result is logged.
 func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	// A mixed-platform native executor can already have delivered a local
 	// capability error. No provider failure or upstream warning follows that refusal.
 	if gatewayhttp.IsResponseCommitted(b.c) && routing.IsModelAttributeError(err) {
+		return
+	}
+	// Stop before provider penalties or fallback synthesis when the client
+	// disconnected, preserving committed headers or selecting 499 while allowing
+	// outer completion to settle any observed partial usage.
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
+		b.reqLog.Info("openai_chat_completions.client_disconnected",
+			zap.Int64("provider_id", b.provider.Record.ID),
+			zap.Error(err),
+		)
 		return
 	}
 

@@ -459,7 +459,7 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		retryableOnSameProvider = provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
 	} else {
 		message := strings.ToLower(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
-		outcome.googleConfigError = isGoogleAccount(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
+		outcome.googleConfigError = !usesExternalGeminiRetry(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
 		defaultFailover := outcome.googleConfigError || s.shouldFailoverGeminiUpstreamError(resp.StatusCode)
 		if !decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
 			return outcome
@@ -646,20 +646,33 @@ func (s *Gemini) observeHealth(ctx context.Context, target *gatewayprovider.Exec
 	}
 }
 
-// isGoogleAccount reports whether the target is a Google Gemini account, whose
-// project-configuration failover, count fallback, quota observation, and local
-// retry rules apply. A compatible relay that routes a model through Gemini
-// encoding borrows only the wire format and uses shared provider policy.
+// isGoogleAccount reports whether the target belongs to the Gemini platform,
+// whose GeminiErrorObserver owns quota and third-party API-key cooldown state.
+// A non-Gemini platform borrowing Gemini encoding uses shared provider health
+// instead.
 func isGoogleAccount(value *gatewayprovider.ExecutionProvider) bool {
 	return value.Record.Platform == capability.PlatformGemini
 }
 
+// usesExternalGeminiRetry reports whether ordinary upstream retries and
+// transport failovers belong to the outer gateway loop instead of Gemini's
+// local retry backoff. Non-Gemini relays and third-party Gemini API Keys both
+// delegate retries to the outer gateway so slow relays do not enter local
+// multi-attempt backoff and transport faults can fail over across providers.
+func usesExternalGeminiRetry(value *gatewayprovider.ExecutionProvider) bool {
+	if value == nil {
+		return false
+	}
+	return !isGoogleAccount(value) || value.View().IsGeminiThirdPartyProvider()
+}
+
 // relayRetryDelay returns the same-provider wait a relay requests through
 // Retry-After, capped at maxRelayRetryDelay so one response cannot hold a
-// pooled request open for the provider's whole cooldown. Google accounts and
-// responses without a future deadline return zero, keeping shared retry timing.
+// pooled request open for the provider's whole cooldown. Official Google
+// accounts and responses without a future deadline return zero, keeping shared
+// retry timing.
 func relayRetryDelay(value *gatewayprovider.ExecutionProvider, headers http.Header) time.Duration {
-	if value == nil || isGoogleAccount(value) {
+	if value == nil || !usesExternalGeminiRetry(value) {
 		return 0
 	}
 	now := time.Now()

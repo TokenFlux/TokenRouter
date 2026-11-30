@@ -773,6 +773,11 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 		if shouldSkipOpsErrorLog(c.Request.Context(), ops, parsed.Message, string(body), requestPath) {
 			return
 		}
+		// Empty-body 499 responses carry no cancellation text in message or body, so
+		// honor IgnoreContextCanceled directly on StatusClientClosedRequest.
+		if status == StatusClientClosedRequest && ops.OpsAdvancedSettingsSnapshot().IgnoreContextCanceled {
+			return
+		}
 
 		normalizedType := opscore.NormalizeErrorType(parsed.ErrorType, parsed.Code, parsed.Message)
 		phase, isBusinessLimited, errorOwner, errorSource := classifyOpsErrorLog(c, normalizedType, parsed.Message, parsed.Code, status)
@@ -907,9 +912,16 @@ func buildBaseOpsErrorLogInput(c *gin.Context, access OpsObservationAccess, forc
 }
 
 // logOpsRecoveredUpstream queues visible upstream attempt diagnostics when the
-// final HTTP status succeeded (<400) after failover or retry recovery.
+// final HTTP status succeeded (<400) after failover or retry recovery. A
+// keepalive-committed 200 stream canceled before any real response bytes were
+// delivered returns early without logging a false recovery.
 func logOpsRecoveredUpstream(c *gin.Context, ops *opscore.OpsService, finalStatus int, queue OpsErrorLogQueue, access OpsObservationAccess) {
 	if c == nil || ops == nil || finalStatus >= 400 {
+		return
+	}
+	// A keepalive-committed HTTP 200 stream canceled before any real response
+	// bytes were delivered did not recover from earlier upstream attempts.
+	if c.Request != nil && c.Request.Context().Err() != nil && HeartbeatAdjustedWrittenSize(c) <= 0 {
 		return
 	}
 

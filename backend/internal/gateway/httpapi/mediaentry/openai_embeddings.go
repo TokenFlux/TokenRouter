@@ -114,10 +114,15 @@ func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ provid
 }
 
 // ReportEmbedding records scheduling health for the retained current target
-// using model observations from its converted result. Success passes no
-// error; failure retains the supplied error for the scheduler after provider
-// capacity has been released.
-func (p *embeddingRequestAdapter) ReportEmbedding(_ context.Context, _ providercore.ProviderSnapshot, result *gatewaymedia.EmbeddingResult, success bool, err error) {
+// using model observations from its converted result. Client cancellations skip
+// failed feedback; remaining successes pass no error and failures retain the
+// supplied error for the scheduler after provider capacity has been released.
+func (p *embeddingRequestAdapter) ReportEmbedding(ctx context.Context, _ providercore.ProviderSnapshot, result *gatewaymedia.EmbeddingResult, success bool, err error) {
+	// Skip negative scheduler feedback when request cancellation ended the attempt
+	// so disconnected clients never degrade healthy Embeddings providers.
+	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+		return
+	}
 	provider := p.selection.Provider
 	if success {
 		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), true, nil)
@@ -183,9 +188,11 @@ func (p *embeddingRequestAdapter) ObserveEmbedding(event gatewaymedia.EmbeddingE
 //
 // Capacity marking remains separate from an unavailable-model result.
 // Exhausted classified failures pass their output-change state to terminal
-// handling. An ordinary forwarding failure appends a generic error only
-// before writer output changes, then logs the selected provider and error.
-// The factory supplies usable logger and stream-state pointers for those
+// handling. Client disconnections stop in the forward stage before generic
+// error synthesis, preserving committed output or selecting 499 via
+// FailoverClientGone. Remaining ordinary forwarding failures append a generic
+// error only before writer output changes, then log the selected provider and
+// error. The factory supplies usable logger and stream-state pointers for those
 // failure paths.
 func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure) {
 	if f == nil {
@@ -220,6 +227,12 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, failure, f.Outcome.OutputChanged)
 		}
 	case "forward":
+		// Stop before writing a 502 error when the client disconnected, retaining
+		// committed bytes or selecting 499 for access observation.
+		if gatewayhttp.FailoverClientGone(p.c) {
+			p.reqLog.Info("openai_embeddings.client_disconnected", zap.Int64("provider_id", p.selection.Provider.Record.ID), zap.Error(f.Err))
+			return
+		}
 		// Existing Embeddings bytes already define the response document. A generic
 		// error is attempted only before forwarding changed that writer observation.
 		if !f.Outcome.OutputChanged {

@@ -128,6 +128,28 @@ func FailoverClientGone(c *gin.Context) bool {
 	return true
 }
 
+// MarkClientDisconnect reports whether client disconnection ended the attempt,
+// either because the request context failed or the forwarder flagged a
+// downstream disconnect. It runs FailoverClientGone first so active SSE
+// keepalive stops cleanly and unwritten responses receive 499 even when the
+// forwarder reported ClientDisconnect before request-context cancellation
+// propagated.
+func MarkClientDisconnect(c *gin.Context, resultDisconnected bool) bool {
+	if FailoverClientGone(c) {
+		return true
+	}
+	if !resultDisconnected {
+		return false
+	}
+	// A downstream write error can set ClientDisconnect before the HTTP server
+	// cancels Request.Context. Stop any keepalive controller and mark unwritten
+	// responses 499 before returning so access logs record client departure.
+	if c != nil && !StopOpenAICompactSSEKeepaliveCommitted(c) && !c.Writer.Written() {
+		c.Status(StatusClientClosedRequest)
+	}
+	return true
+}
+
 // Access prefers the effective key and otherwise copies the configured reader's view.
 // The returned flag is the source's lookup flag, including true with a nil
 // pointer when a source stores one; request preparation requires a usable key on success.
@@ -302,8 +324,17 @@ func (b *countAttempt) Forward(_ textflow.Selection) *textflow.AttemptFailure {
 	return &textflow.AttemptFailure{Cause: err}
 }
 
-// ForwardFailed logs a terminal count error with the selected provider identifier.
+// ForwardFailed logs a terminal count error with the selected provider
+// identifier. When the client disconnected mid-request, it marks unwritten
+// responses with 499 via FailoverClientGone and downgrades logging to info
+// instead of emitting an error-level forward failure.
 func (b *countAttempt) ForwardFailed(selected textflow.Selection, err error) {
+	// Mark canceled unwritten count requests with 499 and avoid error-level logs
+	// when the client disconnected mid-request.
+	if FailoverClientGone(b.c) {
+		b.log.Info("gateway.count_tokens_client_disconnected", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
+		return
+	}
 	b.log.Error("gateway.count_tokens_forward_failed", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
 }
 

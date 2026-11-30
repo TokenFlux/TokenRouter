@@ -880,14 +880,15 @@ func (s *Compatible) isOpenAIProviderTransportCompatible(provider *gatewayprovid
 // IDs return false; callers supply a constructed selector for feedback and
 // recovery state.
 //
-// Local model-attribute errors return before health or performance feedback.
+// Local model-attribute errors and client cancellations return before health or
+// performance feedback so non-provider failures never degrade scheduler scores.
 // A successful observation resets credential retry tracking and clears this
 // model's transient state. A target can also update the bound API Key health
 // observer from the first supplied error, then report picker feedback when a
 // health observer exists. Integer-only reporting uses the basic feedback path,
 // which clears successful model state but does not publish advanced statistics.
 func (s *Compatible) ReportOpenAIProviderScheduleResult(providerOrID any, model string, success bool, ttftMs *int, observedErr ...error) bool {
-	if !success && len(observedErr) > 0 && routing.IsModelAttributeError(observedErr[0]) {
+	if !success && len(observedErr) > 0 && (routing.IsModelAttributeError(observedErr[0]) || errors.Is(observedErr[0], context.Canceled)) {
 		return false
 	}
 	var provider *gatewayprovider.ExecutionProvider

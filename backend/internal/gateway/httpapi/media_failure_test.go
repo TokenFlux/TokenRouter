@@ -1,9 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -66,4 +70,51 @@ func TestMediaFailureHTTPPreservesImageCapacityAndGrokEligibility(t *testing.T) 
 	require.Equal(t, "grok_media_no_eligible_provider", p.typ)
 	require.Zero(t, p.classified)
 	require.True(t, p.conditional)
+}
+
+// TestWriteGenerationFailure_ClientDisconnectSkipsFallback sends an unexpected
+// context cancellation on both OpenAI Images and Grok Media paths. Both must
+// short-circuit before Cyber warnings, provider feedback, or 502 fallback
+// synthesis, marking unwritten responses with 499 and preserving committed
+// status codes.
+func TestWriteGenerationFailure_ClientDisconnectSkipsFallback(t *testing.T) {
+	for _, grokMode := range []bool{false, true} {
+		for _, committed := range []bool{false, true} {
+			name := "openai_images"
+			if grokMode {
+				name = "grok_media"
+			}
+			if committed {
+				name += "_committed"
+			} else {
+				name += "_unwritten"
+			}
+			t.Run(name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil).WithContext(ctx)
+				if committed {
+					c.String(http.StatusOK, "partial")
+				}
+				// mediaFailureProbe leaves MediaForwardCyber, MediaReportUnexpected,
+				// MediaEnsureFallback, and MediaCommunicated nil so calling any of
+				// them fails immediately.
+				p := &mediaFailureProbe{}
+				WriteGenerationFailure(
+					media.GenerationFailure{Stage: "unexpected", Err: context.Canceled},
+					MediaFailureContext{Grok: grokMode, ProviderID: 9, Context: c, Log: zap.NewNop()},
+					p,
+				)
+				require.Zero(t, p.status)
+				if committed {
+					require.Equal(t, http.StatusOK, c.Writer.Status())
+				} else {
+					require.Equal(t, StatusClientClosedRequest, c.Writer.Status())
+					require.Empty(t, rec.Body.String())
+				}
+			})
+		}
+	}
 }

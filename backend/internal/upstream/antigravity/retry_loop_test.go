@@ -667,3 +667,46 @@ func TestCapacityTrackerIsolatesModelCooldownsAcrossInstances(t *testing.T) {
 	_, clearedActive := trackerA.CooldownUntil("claude-sonnet-4-5", later)
 	require.False(t, clearedActive)
 }
+
+// TestAntigravityRetryLoop_ClientCanceledSkipsObserveAndSetError cancels the
+// caller context while Do is executing. The retry loop must exit immediately
+// with context.Canceled without dispatching retries or recording Observe or
+// SetError diagnostics.
+func TestAntigravityRetryLoop_ClientCanceledSkipsObserveAndSetError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	doCalls := 0
+	observeCalls := 0
+	setErrorCalls := 0
+	adapter := &RetryAdapter{
+		Options: RetryOptions{
+			BaseURL:      func() string { return "https://antigravity.example.com" },
+			ApplyHeaders: func(*http.Request) {},
+			Do: func(*http.Request) (*http.Response, error) {
+				doCalls++
+				cancel()
+				return nil, context.Canceled
+			},
+			Observe: func(RetryObservation) {
+				observeCalls++
+			},
+			SetError: func(int, string, string) {
+				setErrorCalls++
+			},
+		},
+	}
+
+	result, err := adapter.AntigravityRetryLoop(RetryInput{
+		Ctx:         ctx,
+		Prefix:      "[test]",
+		ProviderID:  42,
+		Action:      "streamGenerateContent",
+		AccessToken: "token",
+		Body:        []byte(`{}`),
+	})
+
+	require.Nil(t, result)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, doCalls)
+	require.Zero(t, observeCalls)
+	require.Zero(t, setErrorCalls)
+}

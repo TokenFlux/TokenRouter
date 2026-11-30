@@ -140,3 +140,18 @@ func TestSystemOneConsumesOneRPM(t *testing.T) {
 	require.Equal(t, 1, cache.calls)
 	require.Equal(t, 2, called)
 }
+
+// TestSystemOneEndClientDisconnectMarks499 cancels a SystemOne request before
+// any response bytes are committed and calls End. It checks that End sets 499
+// and writes no synthetic JSON error body.
+func TestSystemOneEndClientDisconnectMarks499(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Request = httptest.NewRequest(http.MethodPost, gatewayhttp.EndpointSystemOne, nil).WithContext(ctx)
+	run := &systemOneRun{h: New(Bindings{}), c: c, log: zap.NewNop()}
+	run.End(context.Canceled)
+	require.Equal(t, gatewayhttp.StatusClientClosedRequest, c.Writer.Status())
+	require.Empty(t, recorder.Body.String())
+}

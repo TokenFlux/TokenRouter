@@ -150,3 +150,139 @@ func TestOpenCodeGeminiTransportFailureUsesProviderPolicy(t *testing.T) {
 		require.Zero(t, writer.Body.Len())
 	}
 }
+
+// TestThirdPartyGeminiAPIKeyUsesExternalRetry exercises a Gemini API Key marked
+// provider_type=third_party across quota 429 and transport errors with pool
+// mode disabled and enabled. Both native and converted paths must dispatch once
+// via ExternalRetry, return UpstreamFailoverError with a capped Retry-After
+// delay, and retain GeminiErrorObserver's third-party cooldown when pool mode
+// is off.
+func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
+	for _, pool := range []bool{false, true} {
+		poolLabel := map[bool]string{false: "off", true: "on"}[pool]
+		t.Run("converted_429_pool_"+poolLabel, func(t *testing.T) {
+			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+				ID: 3752, Platform: providercore.PlatformGemini, Type: providercore.ProviderTypeAPIKey,
+				Credentials: map[string]any{
+					"api_key":  "key",
+					"base_url": "https://relay.example.com",
+					providercore.GeminiProviderTypeCredentialKey: providercore.GeminiProviderTypeThirdParty,
+					"pool_mode": pool,
+				},
+			}}
+			stub := &geminiCompatHTTPUpstreamStub{
+				response: &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Retry-After": {"30"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"busy"}}`)),
+				},
+			}
+			repo := &rateLimit429ProviderRepoStub{}
+			svc := newGeminiFixture(geminiDependencies{httpUpstream: stub, cfg: &googleforward.Options{}, providerRepo: repo})
+			writer := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(writer)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+			_, err := svc.ForwardConverted(
+				context.Background(),
+				gatewayhttp.NewGoogleBoundary(c, svc.Options, false),
+				value,
+				protocol.ProtocolOpenAIChatCompletions,
+				[]byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`),
+			)
+
+			var failure *forward.UpstreamFailoverError
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, 1, stub.calls)
+			require.Equal(t, providercore.PlatformGemini, failure.Platform)
+			require.Equal(t, 8*time.Second, failure.SameProviderRetryDelay)
+			require.Equal(t, pool, failure.RetryableOnSameProvider)
+			require.Zero(t, writer.Body.Len())
+			if pool {
+				require.Zero(t, repo.rateLimitCalls)
+			} else {
+				require.Equal(t, 1, repo.rateLimitCalls)
+			}
+		})
+
+		t.Run("native_429_pool_"+poolLabel, func(t *testing.T) {
+			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+				ID: 3754, Platform: providercore.PlatformGemini, Type: providercore.ProviderTypeAPIKey,
+				Credentials: map[string]any{
+					"api_key":  "key",
+					"base_url": "https://relay.example.com",
+					providercore.GeminiProviderTypeCredentialKey: providercore.GeminiProviderTypeThirdParty,
+					"pool_mode": pool,
+				},
+			}}
+			stub := &geminiCompatHTTPUpstreamStub{
+				response: &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Retry-After": {"30"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"busy"}}`)),
+				},
+			}
+			repo := &rateLimit429ProviderRepoStub{}
+			svc := newGeminiFixture(geminiDependencies{httpUpstream: stub, cfg: &googleforward.Options{}, providerRepo: repo})
+			writer := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(writer)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
+
+			_, err := svc.ForwardNative(
+				context.Background(),
+				gatewayhttp.NewGoogleBoundary(c, svc.Options, false),
+				value,
+				"gemini-2.5-flash",
+				"generateContent",
+				false,
+				[]byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`),
+			)
+
+			var failure *forward.UpstreamFailoverError
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, 1, stub.calls)
+			require.Equal(t, providercore.PlatformGemini, failure.Platform)
+			require.Equal(t, 8*time.Second, failure.SameProviderRetryDelay)
+			require.Equal(t, pool, failure.RetryableOnSameProvider)
+			require.Zero(t, writer.Body.Len())
+			if pool {
+				require.Zero(t, repo.rateLimitCalls)
+			} else {
+				require.Equal(t, 1, repo.rateLimitCalls)
+			}
+		})
+
+		t.Run("transport_error_pool_"+poolLabel, func(t *testing.T) {
+			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+				ID: 3753, Platform: providercore.PlatformGemini, Type: providercore.ProviderTypeAPIKey,
+				Credentials: map[string]any{
+					"api_key":  "key",
+					"base_url": "https://relay.example.com",
+					providercore.GeminiProviderTypeCredentialKey: providercore.GeminiProviderTypeThirdParty,
+					"pool_mode":                    pool,
+					"pool_mode_retry_status_codes": []any{float64(http.StatusBadGateway)},
+				},
+			}}
+			stub := &geminiCompatHTTPUpstreamStub{err: io.ErrUnexpectedEOF}
+			svc := newGeminiFixture(geminiDependencies{httpUpstream: stub, cfg: &googleforward.Options{}})
+			writer := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(writer)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+			_, err := svc.ForwardConverted(
+				context.Background(),
+				gatewayhttp.NewGoogleBoundary(c, svc.Options, false),
+				value,
+				protocol.ProtocolOpenAIChatCompletions,
+				[]byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`),
+			)
+
+			var failure *forward.UpstreamFailoverError
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, 1, stub.calls)
+			require.Equal(t, providercore.PlatformGemini, failure.Platform)
+			require.Equal(t, pool, failure.RetryableOnSameProvider)
+			require.Zero(t, writer.Body.Len())
+		})
+	}
+}

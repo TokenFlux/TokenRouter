@@ -130,9 +130,17 @@ func (p *inputTokensAttemptBridge) Forward(_ textflow.Selection) *textflow.Attem
 	return &textflow.AttemptFailure{Cause: err}
 }
 
-// ForwardFailed logs an unclassified count failure with its selected provider
-// ID.
+// ForwardFailed logs an unclassified input-token count failure with its
+// selected provider ID. When the client disconnected mid-request, it marks
+// unwritten responses with 499 via FailoverClientGone and downgrades logging to
+// info instead of emitting an error-level forward failure.
 func (p *inputTokensAttemptBridge) ForwardFailed(selected textflow.Selection, err error) {
+	// Mark canceled unwritten input-token requests with 499 and avoid error-level
+	// logs when the client disconnected mid-request.
+	if FailoverClientGone(p.c) {
+		p.call.Log.Info("openai_responses_input_tokens.client_disconnected", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
+		return
+	}
 	p.call.Log.Error("openai_responses_input_tokens.forward_failed", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
 }
 

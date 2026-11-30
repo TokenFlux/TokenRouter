@@ -775,6 +775,16 @@ urlFallbackLoop:
 				err = errors.New("upstream returned nil response")
 			}
 			if err != nil {
+				// Return client cancellation before recording Ops request_error notices
+				// or entering local retry backoff so disconnected callers never log
+				// synthetic upstream faults.
+				if p.Ctx.Err() != nil || errors.Is(err, context.Canceled) {
+					logger.LegacyPrintf("service.antigravity_gateway", "%s status=context_canceled error=%v", p.Prefix, err)
+					if p.Ctx.Err() != nil {
+						return nil, p.Ctx.Err()
+					}
+					return nil, err
+				}
 				safeErr := logredact.SanitizeUpstreamQueries(err.Error())
 				s.Options.Observe(RetryObservation{
 					ProviderID:         p.ProviderID,

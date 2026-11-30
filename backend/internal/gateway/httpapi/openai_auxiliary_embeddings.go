@@ -144,6 +144,11 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 		},
 
 		TransportError: func(err error) error {
+			// Return client cancellation unwrapped before writing a 502 or Ops error
+			// so outer Embeddings handling marks client disconnect instead.
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
 			safeErr := logredact.SanitizeUpstreamQueries(err.Error())
 			SetOpsUpstreamError(c, 0, safeErr, "")
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{

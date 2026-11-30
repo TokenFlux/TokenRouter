@@ -229,11 +229,18 @@ func (p *systemOneRun) Switch() {
 }
 
 // End presents a final error only while the request is active and response
-// unwritten. Typed failover uses Jev exhausted-error rules; selection business
-// errors have precedence, and missing selection receives a local
+// unwritten. Client disconnections mark 499 via FailoverClientGone without
+// writing a body; typed failover uses Jev exhausted-error rules, selection
+// business errors have precedence, and missing selection receives a local
 // provider-unavailable response.
 func (p *systemOneRun) End(err error) {
-	if err == nil || p.c.Writer.Written() || p.c.Request.Context().Err() != nil {
+	if err == nil || p.c.Writer.Written() {
+		return
+	}
+	// Mark canceled unwritten requests with 499 so access logs and Ops capture
+	// observe client disconnect consistently across protocols.
+	if gatewayhttp.FailoverClientGone(p.c) {
+		p.log.Info("systemone.client_disconnected", zap.Error(err))
 		return
 	}
 	if failure, ok := errors.AsType[*forward.UpstreamFailoverError](err); ok {

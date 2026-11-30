@@ -127,8 +127,8 @@ func TestHandleUpstreamTransportError_PersistentEvictsProvider(t *testing.T) {
 
 // TestHandleUpstreamTransportError_ClientCanceledNoFailover supplies
 // context.Canceled to transport handling with an available persistence adapter.
-// The cancellation error remains inspectable and no provider exclusion or typed
-// failover signal is produced.
+// The cancellation error remains inspectable, no Ops diagnostic or error write
+// is recorded, and no provider exclusion or typed failover signal is produced.
 func TestHandleUpstreamTransportError_ClientCanceledNoFailover(t *testing.T) {
 	repo := &transportTempUnschedRepoStub{}
 	s := NewRuntime(Dependencies{ProviderState: repo}, Options{})
@@ -143,6 +143,9 @@ func TestHandleUpstreamTransportError_ClientCanceledNoFailover(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled passthrough", err)
+	}
+	if c.observed != 0 || c.setErrors != 0 {
+		t.Fatalf("client cancel must not record Ops errors, got observed=%d setErrors=%d", c.observed, c.setErrors)
 	}
 	if repo.calls != 0 {
 		t.Fatalf("SetTempUnschedulable called %d times on client cancel, want 0", repo.calls)

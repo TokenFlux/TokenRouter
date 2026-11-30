@@ -363,7 +363,9 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 		return
 	}
 
-	if b.result != nil && b.result.ClientDisconnect {
+	// Stop before provider penalties or Anthropic 502 fallback when the client
+	// disconnected either mid-stream or before upstream headers arrived.
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
 		b.reqLog.Info("openai_messages.client_disconnected",
 			zap.Int64("provider_id", b.provider.Record.ID),
 			zap.Error(err),

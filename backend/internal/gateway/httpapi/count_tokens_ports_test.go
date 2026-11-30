@@ -14,8 +14,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -146,4 +148,59 @@ func TestCountTokensPreservesValidationBoundaryErrors(t *testing.T) {
 			require.Equal(t, tc.wantMessage, gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
 		})
 	}
+}
+
+// TestCountAttemptForwardFailedClientDisconnectMarks499 calls ForwardFailed on
+// a canceled count request before any response is written. It protects 499
+// status marking and ensures no synthetic error body is written.
+func TestCountAttemptForwardFailedClientDisconnectMarks499(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil).WithContext(ctx)
+	attempt := &countAttempt{c: c, log: zap.NewNop()}
+	attempt.ForwardFailed(textflow.Selection{Provider: provider.ProviderSnapshot{ID: 11}}, context.Canceled)
+	require.Equal(t, StatusClientClosedRequest, c.Writer.Status())
+	require.Empty(t, rec.Body.String())
+}
+
+// TestMarkClientDisconnect exercises active, result-flagged, and context-canceled
+// responses across unwritten and committed states. It verifies FailoverClientGone
+// is never bypassed by result flags and unwritten disconnects always select 499.
+func TestMarkClientDisconnect(t *testing.T) {
+	t.Run("active_no_disconnect", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		require.False(t, MarkClientDisconnect(c, false))
+		require.Equal(t, http.StatusOK, c.Writer.Status())
+	})
+
+	t.Run("result_disconnect_unwritten_marks_499", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		require.True(t, MarkClientDisconnect(c, true))
+		require.Equal(t, StatusClientClosedRequest, c.Writer.Status())
+	})
+
+	t.Run("result_disconnect_committed_keeps_200", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		c.String(http.StatusOK, "partial")
+		require.True(t, MarkClientDisconnect(c, true))
+		require.Equal(t, http.StatusOK, c.Writer.Status())
+	})
+
+	t.Run("context_canceled_and_result_disconnect_marks_499", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+		require.True(t, MarkClientDisconnect(c, true))
+		require.Equal(t, StatusClientClosedRequest, c.Writer.Status())
+	})
 }

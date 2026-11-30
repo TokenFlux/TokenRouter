@@ -220,10 +220,17 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 }
 
 // ReportGeneration reports scheduling health using the retained selected
-// target and supplied media result. Grok selects its media scheduling model
-// and passes no error detail; other targets derive the OpenAI scheduling
-// model and retain an error on failed feedback.
-func (p *generationRequestAdapter) ReportGeneration(_ context.Context, _ gatewaymedia.GenerationSelection, value *gatewaymedia.GenerationResult, success bool, err error) {
+// target and supplied media result. Failed observations from a disconnected
+// client skip scheduler feedback so cancellations never penalize providers.
+// Grok selects its media scheduling model and passes no error detail; other
+// targets derive the OpenAI scheduling model and retain an error on failed
+// feedback.
+func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, value *gatewaymedia.GenerationResult, success bool, err error) {
+	// Client cancellation does not reflect provider health; skip negative
+	// feedback for both Grok and OpenAI media targets.
+	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+		return
+	}
 	provider := p.selection.Provider
 	result := legacyGenerationResult(value)
 	if p.usesGrok() {

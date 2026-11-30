@@ -30,6 +30,8 @@ type privateHTTPBoundary struct {
 	// methods; callers keep its recorder usable through synchronous
 	// assertions.
 	Writer *privateOutputSink // recording output sink pointer
+	// observed: recorded Observe calls. setErrors: recorded SetError calls.
+	observed, setErrors int
 }
 
 // privateOutputSink records response bytes and its fixture write-state
@@ -146,13 +148,11 @@ func (b *privateHTTPBoundary) ServiceTier() string { return "" }
 // fixture state.
 func (b *privateHTTPBoundary) MarkPassthrough() {}
 
-// Observe accepts diagnostic notices that these internal output fixtures do not
-// record.
-func (b *privateHTTPBoundary) Observe(forwardcore.Notice) {}
+// Observe counts diagnostic notices delivered to this internal output fixture.
+func (b *privateHTTPBoundary) Observe(forwardcore.Notice) { b.observed++ }
 
-// SetError accepts diagnostic details that these internal output fixtures do
-// not record.
-func (b *privateHTTPBoundary) SetError(int, string, string) {}
+// SetError counts diagnostic error writes delivered to this internal output fixture.
+func (b *privateHTTPBoundary) SetError(int, string, string) { b.setErrors++ }
 
 // MatchRule returns nil for every internal fixture rule lookup. Runtime error
 // handling therefore exercises its default presentation choices unless an

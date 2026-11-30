@@ -215,9 +215,11 @@ func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textfl
 	if b.providerReleaseFunc != nil {
 		b.providerReleaseFunc()
 	}
-	// Skip scheduler score penalties on local model-attribute rejections so
-	// client capability mismatches do not degrade healthy Gemini accounts.
-	if !routing.IsModelAttributeError(err) {
+	// Skip scheduler score penalties on local model-attribute rejections and
+	// client disconnections so non-provider failures do not degrade healthy Gemini
+	// accounts while successful forwards still report health.
+	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) || (err != nil && b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
+	if !routing.IsModelAttributeError(err) && !clientDisconnected {
 		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
 	}
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward}

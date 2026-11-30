@@ -230,6 +230,62 @@ func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
 	require.False(t, bridge.c.GetBool(gatewayhttp.OpsClientBusinessLimitedKey))
 }
 
+// TestNativeGeminiAttemptBridge_ClientDisconnectMarks499AndSkipsSchedulePenalty
+// cancels the client request while native Gemini or Antigravity forwarding is
+// in flight. Forward must skip negative scheduling feedback, and OtherFailure
+// must mark unwritten responses with 499 instead of writing a 502 error body.
+func TestNativeGeminiAttemptBridge_ClientDisconnectMarks499AndSkipsSchedulePenalty(t *testing.T) {
+	for _, platform := range []string{provider.PlatformGemini, provider.PlatformAntigravity} {
+		t.Run(platform, func(t *testing.T) {
+			fixture := newNativeGeminiPricingFixture(t, platform, "generateContent")
+			bridge := fixture.bridge
+			bridge.modelName = "gemini-2.5-flash"
+			bridge.reqModel = "gemini-2.5-flash"
+			ctx, cancel := context.WithCancel(bridge.c.Request.Context())
+			bridge.c.Request = bridge.c.Request.WithContext(ctx)
+			bridge.fixed.forwardGeminiNative = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte) (*forward.MessagesResult, error) {
+				cancel()
+				return nil, context.Canceled
+			}
+			bridge.fixed.forwardAntigravityGemini = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+				cancel()
+				return nil, context.Canceled
+			}
+
+			outcome := bridge.Forward(text.AttemptState{})
+			require.ErrorIs(t, outcome.Err, context.Canceled)
+			require.Zero(t, fixture.reports)
+			require.Equal(t, 1, fixture.releases)
+
+			bridge.OtherFailure(outcome.Err)
+			require.Equal(t, gatewayhttp.StatusClientClosedRequest, bridge.c.Writer.Status())
+			require.Empty(t, fixture.response.Body.String())
+		})
+
+		t.Run(platform+"_success_with_late_cancel_still_reports", func(t *testing.T) {
+			fixture := newNativeGeminiPricingFixture(t, platform, "generateContent")
+			bridge := fixture.bridge
+			bridge.modelName = "gemini-2.5-flash"
+			bridge.reqModel = "gemini-2.5-flash"
+			ctx, cancel := context.WithCancel(bridge.c.Request.Context())
+			bridge.c.Request = bridge.c.Request.WithContext(ctx)
+			bridge.fixed.forwardGeminiNative = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte) (*forward.MessagesResult, error) {
+				cancel()
+				return &forward.MessagesResult{Model: bridge.modelName}, nil
+			}
+			bridge.fixed.forwardAntigravityGemini = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+				cancel()
+				return &forward.MessagesResult{Model: bridge.modelName}, nil
+			}
+
+			outcome := bridge.Forward(text.AttemptState{})
+			require.NoError(t, outcome.Err)
+			require.Equal(t, 1, fixture.reports)
+			require.Equal(t, 1, fixture.releases)
+		})
+	}
+}
+
 // newNativeGeminiPricingFixture constructs native attempt state with fixed
 // catalogue pricing and optional group cards. Platform callbacks count
 // forwarding and enforce the expected platform; the fixture retains a response

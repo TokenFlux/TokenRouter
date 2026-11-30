@@ -53,8 +53,9 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 		SetError: func(code int, message, detail string) { c.SetError(code, message, detail) },
 		Detail:   s.upstreamErrorDetail,
 	}
-	if !isGoogleAccount(provider) {
-		// The outer gateway owns a relay's ordinary attempts and retry budget.
+	if usesExternalGeminiRetry(provider) {
+		// The outer gateway owns a relay's ordinary attempts and retry budget,
+		// including third-party Gemini API Keys.
 		options.ExternalRetry = true
 	}
 	options.BuildError = func(err error) error {
@@ -67,7 +68,7 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 	options.FinalError = func(message string) error {
 		// A relay's final transport failure becomes a failover signal so the
 		// outer gateway can choose another provider under its retry budget.
-		if !isGoogleAccount(provider) {
+		if usesExternalGeminiRetry(provider) {
 			return &forwardcore.UpstreamFailoverError{
 				Platform:                provider.Record.Platform,
 				StatusCode:              http.StatusBadGateway,

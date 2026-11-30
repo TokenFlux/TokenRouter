@@ -186,10 +186,15 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaymedia.A
 }
 
 // ReportAlpha records selected-target scheduling health using model
-// observations from the converted search result. Success passes no error;
-// failure retains the supplied error, and the media loop invokes feedback
-// after releasing provider capacity.
-func (p *alphaRequestAdapter) ReportAlpha(_ context.Context, _ gatewaymedia.AlphaSelection, result *gatewaymedia.AlphaResult, success bool, err error) {
+// observations from the converted search result. Client cancellations skip
+// failed feedback; remaining successes pass no error and failures retain the
+// supplied error after the media loop releases provider capacity.
+func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaymedia.AlphaSelection, result *gatewaymedia.AlphaResult, success bool, err error) {
+	// Skip negative scheduler feedback when request cancellation ended the attempt
+	// so disconnected clients never degrade healthy Alpha Search providers.
+	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+		return
+	}
 	provider := p.selection.Provider
 	if success {
 		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, legacyAlphaResult(result)), true, nil)
@@ -255,12 +260,14 @@ func (p *alphaRequestAdapter) ObserveAlpha(e gatewaymedia.AlphaEvent) {
 // local model diagnosis, while later selection can present its retained
 // classified failure.
 //
-// Generic forwarding errors are attempted only before writer change, keeping
-// an existing response document intact. Exhaustion delegates classified error
-// handling with its output-change flag. Capacity marking remains separate
-// from model denial, and logging uses the retained selected target. A usable
-// shared stream-state pointer and request logger are required by these
-// presentation paths.
+// Client disconnections stop in the forward stage before generic error
+// synthesis, preserving committed output or selecting 499 via
+// FailoverClientGone. Remaining generic forwarding errors are attempted only
+// before writer change, keeping an existing response document intact.
+// Exhaustion delegates classified error handling with its output-change flag.
+// Capacity marking remains separate from model denial, and logging uses the
+// retained selected target. A usable shared stream-state pointer and request
+// logger are required by these presentation paths.
 func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 	if f == nil {
 		return
@@ -284,6 +291,12 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, http.StatusBadGateway, "upstream_error", "Upstream request failed")
 		}
 	case "forward":
+		// Stop before writing a 502 error when the client disconnected, retaining
+		// committed bytes or selecting 499 for access observation.
+		if gatewayhttp.FailoverClientGone(p.c) {
+			p.reqLog.Info("openai_alpha_search.client_disconnected", zap.Int64("provider_id", p.selection.Provider.Record.ID), zap.Error(f.Err))
+			return
+		}
 		// A changed writer can already contain search output. Attempt the generic
 		// failure before output only so another JSON object cannot append to that response.
 		if !f.Outcome.OutputChanged {

@@ -3363,6 +3363,29 @@ func TestReportOpenAIProviderScheduleResultForSelection_UsesCapturedFeedback(t *
 	require.False(t, svc.modelTransient.IsBlocked(providerID, "gpt-5.5", now.Add(2*time.Millisecond)))
 }
 
+// TestReportOpenAIProviderScheduleResult_SkipsContextCanceled reports raw and
+// wrapped context.Canceled failures for a tracked provider. Both calls must
+// return false and leave shared scheduler error samples untouched.
+func TestReportOpenAIProviderScheduleResult_SkipsContextCanceled(t *testing.T) {
+	providerID := int64(21641)
+	stats := schedulercore.NewRuntimeStats(time.Now)
+	stats.Report(providerID, true, intPtrForTest(100))
+	target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+		ID: providerID, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation,
+	}}
+	svc := newCompatibleSelectionForTest(CompatibleDependencies{
+		Shared: Shared{Feedback: stats},
+	}, nil)
+
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(target, "gemini-4-argon", false, nil, context.Canceled))
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(target, "gemini-4-argon", false, nil, fmt.Errorf("wrapped: %w", context.Canceled)))
+
+	snap := stats.FeedbackSnapshot(providerID)
+	require.Equal(t, int64(1), snap.ErrorSamples)
+	require.InDelta(t, 0.0, snap.ErrorRate, 1e-12)
+}
+
 // TestOpenAIGatewayService_SelectProviderWithScheduler_SessionSticky_ForceHTTP
 // binds an advanced OAuth target configured to force HTTP. An unrestricted
 // transport request retains session affinity, protecting protocol choice from

@@ -293,6 +293,180 @@ func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testin
 	})
 }
 
+// TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty
+// cancels client contexts before and after a keepalive commits HTTP 200 across
+// Chat, Responses, and OpenAI Messages bridges. Disconnected clients must leave
+// committed headers untouched or select 499 without writing 502 errors,
+// recording OpsStreamError, or reporting provider schedule failures, while
+// upstream deadlines on live clients still emit fallback output and feedback.
+func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	bridges := []struct {
+		name string
+		path string
+		run  func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error)
+	}{
+		{
+			name: "chat_completions",
+			path: "/v1/chat/completions",
+			run: func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error) {
+				b := &openAIChatAttemptBridge{
+					responsesAttemptBridge: responsesAttemptBridge{
+						fixed:                   deps,
+						c:                       c,
+						apiKey:                  &apikey.APIKey{ID: 1},
+						reqModel:                "gemini-4-argon",
+						reqLog:                  zap.NewNop(),
+						streamStarted:           streamStarted,
+						provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+						writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
+					},
+				}
+				b.OtherFailure(err)
+				b.Failed()
+			},
+		},
+		{
+			name: "responses",
+			path: "/v1/responses",
+			run: func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error) {
+				b := &responsesAttemptBridge{
+					fixed:                   deps,
+					c:                       c,
+					apiKey:                  &apikey.APIKey{ID: 1},
+					reqModel:                "gemini-4-argon",
+					forwardModel:            "gemini-4-argon",
+					reqLog:                  zap.NewNop(),
+					streamStarted:           streamStarted,
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
+				}
+				b.OtherFailure(err)
+				b.Failed()
+			},
+		},
+		{
+			name: "openai_messages",
+			path: "/v1/messages",
+			run: func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error) {
+				b := &openAIMessageAttemptBridge{
+					fixed:                   deps,
+					c:                       c,
+					apiKey:                  &apikey.APIKey{ID: 1},
+					reqModel:                "gemini-4-argon",
+					currentRoutingModel:     "gemini-4-argon",
+					reqLog:                  zap.NewNop(),
+					streamStarted:           streamStarted,
+					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
+				}
+				b.OtherFailure(err)
+				b.Failed()
+			},
+		},
+	}
+
+	for _, br := range bridges {
+		for _, committedSSE := range []bool{false, true} {
+			mode := "uncommitted"
+			if committedSSE {
+				mode = "keepalive_committed_sse"
+			}
+			t.Run(br.name+"_"+mode+"_client_canceled", func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				ctx, cancel := context.WithCancel(context.Background())
+				c.Request = httptest.NewRequest(http.MethodPost, br.path, nil).WithContext(ctx)
+				if committedSSE {
+					c.Header("Content-Type", "text/event-stream")
+					n, writeErr := c.Writer.Write([]byte(": keepalive\n\n"))
+					require.NoError(t, writeErr)
+					gatewayhttp.RecordStreamHeartbeat(c, n)
+					c.Writer.Flush()
+				}
+				cancel()
+
+				scheduleReports := 0
+				fallbackCalls := 0
+				deps := &openAIExecutionDependencies{
+					recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
+						return false
+					},
+					recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
+					},
+					reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
+						scheduleReports++
+						return false
+					},
+					ensureOpenAIStreamReadErrorResponse: func(*gin.Context, error, bool) bool {
+						fallbackCalls++
+						return true
+					},
+					ensureOpenAIForwardErrorResponse: func(*gin.Context, bool, error) bool {
+						fallbackCalls++
+						return true
+					},
+					ensureAnthropicErrorResponse: func(*gin.Context, bool) bool {
+						fallbackCalls++
+						return true
+					},
+				}
+
+				streamStarted := false
+				br.run(c, deps, &streamStarted, context.Canceled)
+
+				require.Zero(t, scheduleReports)
+				require.Zero(t, fallbackCalls)
+				_, hasStreamErr := gatewayhttp.GetOpsStreamError(c)
+				require.False(t, hasStreamErr)
+				if committedSSE {
+					require.Equal(t, http.StatusOK, rec.Code)
+					require.Equal(t, ": keepalive\n\n", rec.Body.String())
+				} else {
+					require.Equal(t, gatewayhttp.StatusClientClosedRequest, c.Writer.Status())
+					require.Zero(t, rec.Body.Len())
+				}
+			})
+		}
+
+		t.Run(br.name+"_upstream_deadline_live_client", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, br.path, nil)
+
+			scheduleReports := 0
+			fallbackCalls := 0
+			deps := &openAIExecutionDependencies{
+				recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
+					return false
+				},
+				recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
+				},
+				reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
+					scheduleReports++
+					return false
+				},
+				ensureOpenAIStreamReadErrorResponse: func(*gin.Context, error, bool) bool { return false },
+				ensureOpenAIForwardErrorResponse: func(*gin.Context, bool, error) bool {
+					fallbackCalls++
+					return true
+				},
+				ensureAnthropicErrorResponse: func(*gin.Context, bool) bool {
+					fallbackCalls++
+					return true
+				},
+			}
+
+			streamStarted := false
+			br.run(c, deps, &streamStarted, context.DeadlineExceeded)
+
+			require.Equal(t, 1, scheduleReports)
+			require.Equal(t, 1, fallbackCalls)
+		})
+	}
+}
+
 // CanAttempt keeps this failure-presentation fixture eligible to select once.
 func (p *heartbeatFailurePorts) CanAttempt() bool { return true }
 

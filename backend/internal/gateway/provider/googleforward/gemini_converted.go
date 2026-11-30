@@ -387,9 +387,10 @@ func (s *Gemini) geminiConvertedExchangeOptions(
 		return fmt.Errorf("%s", err.Error())
 	}
 	options.FinalError = func(message string) error {
-		// Compatible relays return an UpstreamFailoverError on transport exhaustion
-		// so the outer gateway loop can switch providers within its budget.
-		if !isGoogleAccount(targetProvider) {
+		// External relays, including third-party Gemini API Keys, return an
+		// UpstreamFailoverError on transport exhaustion so the outer gateway loop
+		// can switch providers within its budget.
+		if usesExternalGeminiRetry(targetProvider) {
 			return &forward.UpstreamFailoverError{
 				Platform:                targetProvider.Record.Platform,
 				StatusCode:              http.StatusBadGateway,
