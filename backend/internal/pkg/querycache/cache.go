@@ -18,8 +18,18 @@ import (
 // Same-key synchronous loads share singleflight results, while context-aware
 // loads use a separate waiter registry described in context_load.go. The two
 // entry points can load independently. Both paths store successful results
-// using Set, which fixes expiration at publication; callers choose stable keys
-// and payloads accepted by Clone, whose unsupported references remain shared.
+// using Set, while fire-and-forget writers use SetNoReturn to avoid a second
+// return-value clone. Writes also sweep expired entries under the write lock
+// with bounded amortized work; callers choose stable keys and payloads accepted
+// by Clone, whose unsupported references remain shared.
+
+// expiredSweepBudget bounds expired nodes unlinked per write, while
+// mapCompactMinPeak sets the minimum historical peak before shrinking a sparse
+// snapshot map in time proportional to remaining live entries.
+const (
+	expiredSweepBudget = 64
+	mapCompactMinPeak  = 128
+)
 
 // Entry carries a query payload and the timestamp used by Cache expiration
 // checks.
@@ -30,16 +40,29 @@ type Entry struct {
 	ExpiresAt time.Time // snapshot expiration timestamp
 }
 
+// cacheNode links one stored query snapshot into Cache's monotonic expiration
+// list under Cache.mu so overwrites reuse nodes without duplicating queue entries.
+type cacheNode struct {
+	key   string     // query lookup key
+	entry Entry      // cloned snapshot and expiration timestamp
+	prev  *cacheNode // earlier-expiring neighbor, or nil at head
+	next  *cacheNode // later-expiring neighbor, or nil at tail
+}
+
 // Cache stores expiring query snapshots and coalesces loads within each loading
 // entry point. Construct it with NewCache before writes, and supply payloads
 // that satisfy Clone's copying restrictions.
 type Cache struct {
-	// mu protects items while Get and Set read, expire, or publish entries.
-	// Payload copying occurs outside read locks, and callers keep unsupported
-	// shared references immutable while these entry values are in use.
-	mu    sync.RWMutex     // snapshot storage access lock
-	ttl   time.Duration    // inserted snapshot lifetime
-	items map[string]Entry // stored snapshots by query key
+	// mu protects items, head, tail, and peakItems while Get and Set read,
+	// expire, compact, or publish entries. Payload copying occurs outside locks,
+	// and callers keep unsupported shared references immutable while in use.
+	mu        sync.RWMutex          // snapshot storage access lock
+	ttl       time.Duration         // inserted snapshot lifetime
+	now       func() time.Time      // clock source; nil defaults to time.Now
+	items     map[string]*cacheNode // stored snapshot nodes by query key
+	head      *cacheNode            // oldest snapshot in monotonic expiry order
+	tail      *cacheNode            // newest snapshot in monotonic expiry order
+	peakItems int                   // maximum items count since last compaction
 	// sf merges synchronous GetOrLoad calls by key. Context-aware calls use loads
 	// separately, so the two loading APIs can run concurrently for the same key.
 	sf singleflight.Group
@@ -66,8 +89,18 @@ func NewCache(ttl time.Duration) *Cache {
 	}
 	return &Cache{
 		ttl:   ttl,
-		items: make(map[string]Entry),
+		now:   time.Now,
+		items: make(map[string]*cacheNode),
 	}
+}
+
+// currentTime samples the cache's configured clock source, falling back to
+// time.Now when a Cache value was constructed without NewCache.
+func (c *Cache) currentTime() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // Get returns a cloned entry when key exists and is unexpired at its sampled
@@ -76,17 +109,21 @@ func NewCache(ttl time.Duration) *Cache {
 //
 // An expired read upgrades from a read lock to a write lock. Set may replace
 // the entry during that interval, so deletion checks the currently stored
-// expiration again before removing it. This call still reports a miss after
-// observing its expired entry, leaving a replacement available to subsequent
-// reads.
+// expiration again before unlinking that single node in O(1) time. This call
+// still reports a miss after observing its expired entry, leaving a replacement
+// available to subsequent reads while write paths handle map compaction.
 func (c *Cache) Get(key string) (Entry, bool) {
 	if c == nil || key == "" {
 		return Entry{}, false
 	}
-	now := time.Now()
+	now := c.currentTime()
 
 	c.mu.RLock()
-	entry, ok := c.items[key]
+	node, ok := c.items[key]
+	var entry Entry
+	if ok {
+		entry = node.entry
+	}
 	c.mu.RUnlock()
 	if !ok {
 		return Entry{}, false
@@ -94,8 +131,10 @@ func (c *Cache) Get(key string) (Entry, bool) {
 	if now.After(entry.ExpiresAt) {
 		c.mu.Lock()
 		// Set can publish a newer value between the read and write locks. Remove
-		// the current entry only if the same sampled time also finds it expired.
-		if current, exists := c.items[key]; exists && now.After(current.ExpiresAt) {
+		// the current entry only if the same sampled time also finds it expired;
+		// skip map compaction here so read misses never rebuild c.items in O(n).
+		if current, exists := c.items[key]; exists && now.After(current.entry.ExpiresAt) {
+			c.unlinkNodeLocked(current)
 			delete(c.items, key)
 		}
 		c.mu.Unlock()
@@ -104,7 +143,7 @@ func (c *Cache) Get(key string) (Entry, bool) {
 	return Clone(entry), true
 }
 
-// Set clones payload, assigns expiration from the insertion time, and returns a
+// Set clones payload, assigns expiration after cloning completes, and returns a
 // cloned entry. A nil cache returns an empty Entry; an empty key returns the
 // prepared entry without storing it. Construct nonnil caches with NewCache
 // before publishing values.
@@ -112,19 +151,119 @@ func (c *Cache) Set(key string, payload any) Entry {
 	if c == nil {
 		return Entry{}
 	}
-	entry := Entry{
-		Payload:   Clone(payload),
-		ExpiresAt: time.Now().Add(c.ttl),
-	}
+	clonedPayload := Clone(payload)
 	if key == "" {
-		return Clone(entry)
+		now := c.currentTime()
+		return Clone(Entry{
+			Payload:   clonedPayload,
+			ExpiresAt: now.Add(c.ttl),
+		})
 	}
-	c.mu.Lock()
-	// Publish the cloned payload and its expiration under one write lock so Get
-	// observes both fields from the same insertion when reading this query key.
-	c.items[key] = entry
-	c.mu.Unlock()
+	entry := c.storeClonedPayload(key, clonedPayload)
 	return Clone(entry)
+}
+
+// SetNoReturn clones payload once, assigns expiration after cloning completes,
+// and publishes the snapshot without allocating a second return-value clone.
+// Nil caches and empty keys return without storing or cloning.
+func (c *Cache) SetNoReturn(key string, payload any) {
+	if c == nil || key == "" {
+		return
+	}
+	clonedPayload := Clone(payload)
+	_ = c.storeClonedPayload(key, clonedPayload)
+}
+
+// storeClonedPayload samples insertion time after cloning, publishes
+// clonedPayload at the tail of the expiration list, and sweeps expired head
+// nodes under c.mu. Active singleflight and context-load registries remain
+// untouched while sparse map storage is compacted when needed.
+func (c *Cache) storeClonedPayload(key string, clonedPayload any) Entry {
+	c.mu.Lock()
+	// Sample insertion time after Clone completes and under c.mu so deep-copy
+	// work never shortens TTL and list tail timestamps stay monotonic.
+	now := c.currentTime()
+	entry := Entry{
+		Payload:   clonedPayload,
+		ExpiresAt: now.Add(c.ttl),
+	}
+	if existing, ok := c.items[key]; ok {
+		existing.entry = entry
+		c.unlinkNodeLocked(existing)
+		c.appendTailLocked(existing)
+	} else {
+		node := &cacheNode{key: key, entry: entry}
+		c.items[key] = node
+		c.appendTailLocked(node)
+		if len(c.items) > c.peakItems {
+			c.peakItems = len(c.items)
+		}
+	}
+	c.sweepExpiredLocked(now)
+	c.compactItemsLocked()
+	c.mu.Unlock()
+	return entry
+}
+
+// sweepExpiredLocked unlinks at most expiredSweepBudget strictly expired nodes
+// from the head of the monotonic expiration list in worst-case O(1) time.
+// Callers must hold the storage write lock c.mu across the sweep.
+func (c *Cache) sweepExpiredLocked(now time.Time) {
+	for range expiredSweepBudget {
+		if c.head == nil || !now.After(c.head.entry.ExpiresAt) {
+			return
+		}
+		expired := c.head
+		c.unlinkNodeLocked(expired)
+		delete(c.items, expired.key)
+	}
+}
+
+// unlinkNodeLocked detaches node from the doubly-linked expiration list and
+// clears its neighbor pointers so removed nodes retain no list references.
+// Callers must hold the storage write lock c.mu before unlinking node.
+func (c *Cache) unlinkNodeLocked(node *cacheNode) {
+	if node.prev != nil {
+		node.prev.next = node.next
+	} else {
+		c.head = node.next
+	}
+	if node.next != nil {
+		node.next.prev = node.prev
+	} else {
+		c.tail = node.prev
+	}
+	node.prev = nil
+	node.next = nil
+}
+
+// appendTailLocked links an unlinked node as the newest entry at c.tail in
+// monotonic expiration order. Callers must hold c.mu and unlink existing nodes
+// before appending them again.
+func (c *Cache) appendTailLocked(node *cacheNode) {
+	node.prev = c.tail
+	node.next = nil
+	if c.tail != nil {
+		c.tail.next = node
+	} else {
+		c.head = node
+	}
+	c.tail = node
+}
+
+// compactItemsLocked replaces c.items from live linked-list nodes when size
+// drops to at most one quarter of a historical peak. Callers must hold c.mu;
+// walking c.head avoids scanning retained empty SwissTable slot groups.
+func (c *Cache) compactItemsLocked() {
+	if c.peakItems < mapCompactMinPeak || len(c.items)*4 > c.peakItems {
+		return
+	}
+	rebuilt := make(map[string]*cacheNode, max(len(c.items)*2, 8))
+	for node := c.head; node != nil; node = node.next {
+		rebuilt[node.key] = node
+	}
+	c.items = rebuilt
+	c.peakItems = len(rebuilt)
 }
 
 // GetOrLoad returns a cached or synchronously loaded snapshot, with the bool

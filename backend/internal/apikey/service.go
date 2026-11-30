@@ -470,6 +470,9 @@ type APIKeyService struct {
 	// resolution. Callers finish callback configuration before concurrent requests
 	// use the service.
 	groupFastPolicy func(string, bool) string // optional group acceleration callback
+	// compileIPRules overrides ipmatch.CompileIPRules in package tests verifying
+	// single-pass per-request compilation; nil selects ipmatch.CompileIPRules.
+	compileIPRules func([]string) *ipmatch.CompiledIPRules // optional IP compiler hook
 	// runtimeStart, runtimeStop, runtimeMu, operations and stopped coordinate
 	// authentication resource lifetime. Start and StopContext share runtimeMu; the
 	// operation gate closes admission before its monitor waits and closes local
@@ -748,8 +751,12 @@ func (s *APIKeyService) KeyCompileAPIKeyIPRules(apiKey *APIKey) {
 	if apiKey == nil {
 		return
 	}
-	apiKey.CompiledIPWhitelist = ipmatch.CompileIPRules(apiKey.IPWhitelist)
-	apiKey.CompiledIPBlacklist = ipmatch.CompileIPRules(apiKey.IPBlacklist)
+	compile := ipmatch.CompileIPRules
+	if s != nil && s.compileIPRules != nil {
+		compile = s.compileIPRules
+	}
+	apiKey.CompiledIPWhitelist = compile(apiKey.IPWhitelist)
+	apiKey.CompiledIPBlacklist = compile(apiKey.IPBlacklist)
 }
 
 // GenerateKey returns a cryptographically generated credential using the
@@ -1343,7 +1350,7 @@ func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, erro
 	cacheKey := s.KeyAuthCacheKey(key)
 
 	if entry, ok := s.KeyGetAuthCacheEntry(ctx, cacheKey); ok {
-		if apiKey, used, err := s.KeyApplyAuthCacheEntry(key, entry); used {
+		if apiKey, used, err := s.keyApplyAuthCacheEntryUncompiled(key, entry); used {
 			if err != nil {
 				return nil, fmt.Errorf("get api key: %w", err)
 			}
@@ -1362,7 +1369,7 @@ func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, erro
 			return nil, err
 		}
 		entry, _ := value.(*APIKeyAuthCacheEntry)
-		if apiKey, used, err := s.KeyApplyAuthCacheEntry(key, entry); used {
+		if apiKey, used, err := s.keyApplyAuthCacheEntryUncompiled(key, entry); used {
 			if err != nil {
 				return nil, fmt.Errorf("get api key: %w", err)
 			}
@@ -1373,7 +1380,7 @@ func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, erro
 		if err != nil {
 			return nil, err
 		}
-		if apiKey, used, err := s.KeyApplyAuthCacheEntry(key, entry); used {
+		if apiKey, used, err := s.keyApplyAuthCacheEntryUncompiled(key, entry); used {
 			if err != nil {
 				return nil, fmt.Errorf("get api key: %w", err)
 			}

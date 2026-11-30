@@ -50,6 +50,15 @@ type WindowCostCache interface {
 	GetWindowCostBatch(ctx context.Context, providerIDs []int64) (map[int64]float64, error)
 }
 
+// WindowCostBatchCache optionally stores multiple provider-ID cost observations
+// in a single pipelined write on cache-miss backfill.
+type WindowCostBatchCache interface {
+	// SetWindowCostBatch writes standard-cost observations for each supplied
+	// provider ID using the cache implementation's lifetime. Prefetch discards
+	// population errors so a failed write never invalidates queried DB costs.
+	SetWindowCostBatch(ctx context.Context, costs map[int64]float64) error
+}
+
 // CostWindowInput carries a provider's scheduling ceiling, sticky reserve and
 // optional query bounds.
 type CostWindowInput struct {
@@ -287,6 +296,11 @@ func (s *WindowCostGuard) Prefetch(ctx context.Context, providers []CostWindowIn
 					"providers", len(ids),
 					"window_start", startTime.Format(time.RFC3339),
 					"duration_ms", s.now().Sub(queryStart).Milliseconds())
+				batchCache, hasBatchCache := s.cache.(WindowCostBatchCache)
+				var batchCosts map[int64]float64
+				if hasBatchCache {
+					batchCosts = make(map[int64]float64, len(ids))
+				}
 				for _, providerID := range ids {
 					// A successful batch's missing row denotes zero standard cost here, so
 					// record a zero observation rather than schedule another individual read
@@ -297,10 +311,19 @@ func (s *WindowCostGuard) Prefetch(ctx context.Context, providers []CostWindowIn
 						cost = stats.StandardCost
 					}
 					costs[providerID] = cost
+					if hasBatchCache {
+						batchCosts[providerID] = cost
+						continue
+					}
 					// Cache population failure leaves the successful queried observation in
 					// this request's map; later requests can read storage again instead of
 					// failing current prefetch.
 					_ = s.cache.SetWindowCost(ctx, providerID, cost)
+				}
+				if hasBatchCache && len(batchCosts) > 0 {
+					// Backfill all queried provider costs in one pipelined batch; any write
+					// error stays best effort so the current request keeps its DB values.
+					_ = batchCache.SetWindowCostBatch(ctx, batchCosts)
 				}
 				continue
 			}

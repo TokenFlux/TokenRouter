@@ -1,12 +1,16 @@
 package rediscache
 
 import (
+	"bufio"
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +45,71 @@ import (
 // schedulerCachePayloadBenchmarkSink retains encoded-byte and member-entry
 // totals produced by each local payload benchmark iteration.
 var schedulerCachePayloadBenchmarkSink int
+
+// cancelAfterEOFRetryContext cancels its underlying context once go-redis
+// inspects Done during retry backoff after the configured pipeline attempt
+// count has observed an EOF disconnect.
+type cancelAfterEOFRetryContext struct {
+	context.Context                    // underlying cancellable context
+	eofAttempts     *atomic.Int32      // completed server EOF disconnects observed so far
+	cancelAtAttempt int32              // 1-based attempt threshold that triggers cancellation, or 0 to disable
+	cancel          context.CancelFunc // cancels the underlying context during retry backoff
+}
+
+// snapshotRoundTripHook counts standalone and pipelined Redis round-trips.
+type snapshotRoundTripHook struct {
+	single   atomic.Int64 // standalone command executions
+	pipeline atomic.Int64 // pipelined command executions
+}
+
+// Done cancels the underlying context once the configured number of EOF
+// disconnects have been delivered so go-redis exits retry backoff with
+// context.Canceled after exercising single or multi-attempt command state.
+func (c *cancelAfterEOFRetryContext) Done() <-chan struct{} {
+	if c.cancelAtAttempt > 0 && c.eofAttempts.Load() >= c.cancelAtAttempt {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+// readFakeRedisCommand reads one RESP multibulk command from br so TCP
+// disconnect tests can complete go-redis's HELLO handshake and verify both
+// pipelined header GET commands arrived before injecting a mid-reply EOF.
+func readFakeRedisCommand(br *bufio.Reader) ([]string, error) {
+	header, err := br.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	header = strings.TrimSuffix(header, "\r\n")
+	if !strings.HasPrefix(header, "*") {
+		return nil, fmt.Errorf("unexpected RESP array header %q", header)
+	}
+	argc, err := strconv.Atoi(header[1:])
+	if err != nil || argc < 0 {
+		return nil, fmt.Errorf("invalid RESP argc %q: %w", header, err)
+	}
+	args := make([]string, 0, argc)
+	for range argc {
+		bulkHeader, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		bulkHeader = strings.TrimSuffix(bulkHeader, "\r\n")
+		if !strings.HasPrefix(bulkHeader, "$") {
+			return nil, fmt.Errorf("unexpected RESP bulk header %q", bulkHeader)
+		}
+		argLen, err := strconv.Atoi(bulkHeader[1:])
+		if err != nil || argLen < 0 {
+			return nil, fmt.Errorf("invalid RESP bulk length %q: %w", bulkHeader, err)
+		}
+		payload := make([]byte, argLen+2)
+		if _, err := io.ReadFull(br, payload); err != nil {
+			return nil, err
+		}
+		args = append(args, string(payload[:argLen]))
+	}
+	return args, nil
+}
 
 // TestSchedulerCacheUpdateLastUsedUsesSideKeyWithoutRewritingPayloads updates
 // a large provider's recent-use time after bucket publication. It checks
@@ -1282,4 +1351,377 @@ func (c *schedulerCache) writeProviderIDs(ctx context.Context, values []provider
 // before activation is attempted.
 func (c *schedulerCache) writeSnapshotVersionAndReturnProviderIDs(ctx context.Context, bucket scheduler.SchedulerBucket, version string, values []providercore.Record) ([]int64, error) {
 	return c.SnapshotCache.writeSnapshotVersionAndReturnProviderIDs(ctx, bucket, version, snapshotRecords(values))
+}
+
+// DialHook forwards connection establishment unchanged.
+func (h *snapshotRoundTripHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return next(ctx, network, addr)
+	}
+}
+
+// ProcessHook increments single for non-pipelined commands.
+func (h *snapshotRoundTripHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.single.Add(1)
+		return next(ctx, cmd)
+	}
+}
+
+// ProcessPipelineHook increments pipeline for pipelined command batches.
+func (h *snapshotRoundTripHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		h.pipeline.Add(1)
+		return next(ctx, cmds)
+	}
+}
+
+// TestSchedulerCacheGetSnapshotPipelineSemanticsAndRoundTrips verifies 3-RTT
+// single-chunk snapshot reads, ready-before-active error precedence, transport
+// failure propagation, corrupt/missing metadata ordering, and multi-chunk fallback.
+func TestSchedulerCacheGetSnapshotPipelineSemanticsAndRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	hook := &snapshotRoundTripHook{}
+	rdb.AddHook(hook)
+	cache := newSchedulerCacheWithChunkSizes(rdb, 128, 128)
+	bucket := scheduler.SchedulerBucket{GroupID: 88, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeSingle}
+
+	// Unready or absent ready marker must return miss even when active holds WRONGTYPE.
+	activeKey := schedulerBucketKey(schedulerActivePrefix, bucket)
+	readyKey := schedulerBucketKey(schedulerReadyPrefix, bucket)
+	_, err := mr.Lpush(activeKey, "wrongtype")
+	require.NoError(t, err)
+
+	got, hit, err := cache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.False(t, hit)
+	require.Nil(t, got)
+
+	require.NoError(t, mr.Set(readyKey, "0"))
+	got, hit, err = cache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.False(t, hit)
+	require.Nil(t, got)
+
+	require.NoError(t, mr.Set(readyKey, ""))
+	got, hit, err = cache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.False(t, hit)
+	require.Nil(t, got)
+
+	// Once ready == "1", WRONGTYPE on active must propagate as an error.
+	require.NoError(t, mr.Set(readyKey, "1"))
+	_, hit, err = cache.GetSnapshot(ctx, bucket)
+	require.Error(t, err)
+	require.False(t, hit)
+	mr.Del(activeKey)
+	mr.Del(readyKey)
+
+	// Publish a 3-provider snapshot and verify exact 3-RTT single-chunk hit (2 pipelines + 1 ZRANGE).
+	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	records := []providercore.Record{
+		{ID: 801, Name: "p1", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Priority: 1},
+		{ID: 802, Name: "p2", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Priority: 2},
+		{ID: 803, Name: "p3", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Priority: 3},
+	}
+	require.NoError(t, cache.SetSnapshot(ctx, bucket, token, records))
+	hook.single.Store(0)
+	hook.pipeline.Store(0)
+
+	got, hit, err = cache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.True(t, hit)
+	require.Len(t, got, 3)
+	require.Equal(t, int64(1), hook.single.Load(), "ZRANGE should be the sole standalone command")
+	require.Equal(t, int64(2), hook.pipeline.Load(), "header GETs and single-chunk MGETs should be two pipelines")
+
+	// Multi-chunk (> chunkSize) falls back to sequential mgetChunked reads.
+	multiCache := newSchedulerCacheWithChunkSizes(rdb, 2, 128)
+	hook.single.Store(0)
+	hook.pipeline.Store(0)
+	gotMulti, hitMulti, err := multiCache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.True(t, hitMulti)
+	require.Len(t, gotMulti, 3)
+	require.Equal(t, int64(1), hook.pipeline.Load())
+	require.Equal(t, int64(5), hook.single.Load(), "1 ZRANGE + 2 meta MGET chunks + 2 last_used MGET chunks")
+
+	// Missing meta on earlier member returns miss before later corrupt last_used.
+	require.NoError(t, mr.Set(schedulerLastUsedKey("803"), "not-a-number"))
+	mr.Del(schedulerProviderMetaKey("801"))
+	_, hit, err = cache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.False(t, hit)
+
+	// Corrupt meta on earlier member returns decode error before later missing meta.
+	require.NoError(t, mr.Set(schedulerProviderMetaKey("801"), "{bad-json"))
+	mr.Del(schedulerProviderMetaKey("802"))
+	_, hit, err = cache.GetSnapshot(ctx, bucket)
+	require.Error(t, err)
+	require.False(t, hit)
+
+	// Transport failure on closed Redis client propagates error.
+	closedClient := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	require.NoError(t, closedClient.Close())
+	closedCache := newSchedulerCacheWithChunkSizes(closedClient, 128, 128)
+	_, hit, err = closedCache.GetSnapshot(ctx, bucket)
+	require.Error(t, err)
+	require.False(t, hit)
+
+	// Pre-exec context cancellation leaves per-command StringCmd errors nil and
+	// must propagate context.Canceled instead of returning a normal cache miss.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, hit, err = cache.GetSnapshot(canceledCtx, bucket)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, hit)
+
+	// Connection-pool timeout exhaustion across go-redis retries leaves both
+	// header StringCmds at ("", nil) and must propagate redis.ErrPoolTimeout.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	connHeld := make(chan struct{})
+	releaseConn := make(chan struct{})
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		close(connHeld)
+		<-releaseConn
+	}()
+
+	poolClient := redis.NewClient(&redis.Options{
+		Addr:            ln.Addr().String(),
+		Protocol:        2,
+		PoolSize:        1,
+		PoolTimeout:     10 * time.Millisecond,
+		MaxRetries:      1,
+		MinRetryBackoff: time.Millisecond,
+		MaxRetryBackoff: time.Millisecond,
+	})
+	t.Cleanup(func() {
+		close(releaseConn)
+		_ = poolClient.Close()
+	})
+
+	holdCtx, cancelHold := context.WithCancel(ctx)
+	defer cancelHold()
+	go func() {
+		_ = poolClient.Get(holdCtx, "occupy:sole:conn").Err()
+	}()
+	<-connHeld
+
+	poolCache := newSchedulerCacheWithChunkSizes(poolClient, 128, 128)
+	_, hit, err = poolCache.GetSnapshot(ctx, bucket)
+	require.ErrorIs(t, err, redis.ErrPoolTimeout)
+	require.False(t, hit)
+	cancelHold()
+
+	// Complete go-redis's initial HELLO handshake on real TCP sockets, read both
+	// pipelined header GET commands on each attempt, and verify disconnect,
+	// truncated bulk-string framing, and multi-retry miss preservation:
+	//   - before ready replies -> propagates context.Canceled
+	//   - complete ready "0" or "" -> preserves confirmed unready miss (nil error)
+	//   - truncated "$1\r\n1" -> propagates context.Canceled or io.ErrUnexpectedEOF
+	//   - attempt 1 complete unready + attempt 2 pre-reply EOF -> preserves miss
+	//   - complete ready "1" + active EOF -> propagates context.Canceled
+	for _, tc := range []struct {
+		name            string   // disconnect timing subcase label
+		attemptReplies  []string // raw RESP bytes written per attempt before closing socket
+		maxRetries      int      // go-redis MaxRetries (-1 disables retries)
+		cancelAtAttempt int32    // 1-based attempt threshold for backoff cancel, or 0 for none
+		wantErr         error    // expected terminal error, or nil for confirmed miss
+	}{
+		{
+			name:            "eof_before_ready_reply_propagates_cancel",
+			attemptReplies:  []string{""},
+			maxRetries:      2,
+			cancelAtAttempt: 1,
+			wantErr:         context.Canceled,
+		},
+		{
+			name:            "eof_after_ready_zero_preserves_miss",
+			attemptReplies:  []string{"$1\r\n0\r\n"},
+			maxRetries:      2,
+			cancelAtAttempt: 1,
+			wantErr:         nil,
+		},
+		{
+			name:            "eof_after_ready_empty_string_preserves_miss",
+			attemptReplies:  []string{"$0\r\n\r\n"},
+			maxRetries:      2,
+			cancelAtAttempt: 1,
+			wantErr:         nil,
+		},
+		{
+			name:            "truncated_ready_reply_propagates_cancel",
+			attemptReplies:  []string{"$1\r\n1"},
+			maxRetries:      2,
+			cancelAtAttempt: 1,
+			wantErr:         context.Canceled,
+		},
+		{
+			name:            "truncated_ready_reply_without_cancel_propagates_unexpected_eof",
+			attemptReplies:  []string{"$1\r\n1"},
+			maxRetries:      -1,
+			cancelAtAttempt: 0,
+			wantErr:         io.ErrUnexpectedEOF,
+		},
+		{
+			name:            "retry_eof_after_confirmed_ready_zero_preserves_miss",
+			attemptReplies:  []string{"$1\r\n0\r\n", ""},
+			maxRetries:      2,
+			cancelAtAttempt: 2,
+			wantErr:         nil,
+		},
+		{
+			name:            "retry_eof_after_confirmed_ready_nil_preserves_miss",
+			attemptReplies:  []string{"$-1\r\n", ""},
+			maxRetries:      2,
+			cancelAtAttempt: 2,
+			wantErr:         nil,
+		},
+		{
+			name:            "eof_after_ready_one_propagates_cancel",
+			attemptReplies:  []string{"$1\r\n1\r\n"},
+			maxRetries:      2,
+			cancelAtAttempt: 1,
+			wantErr:         context.Canceled,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eofLn, listenErr := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, listenErr)
+			t.Cleanup(func() { _ = eofLn.Close() })
+
+			var eofAttempts atomic.Int32
+			pipelineKeysCh := make(chan [2]string, len(tc.attemptReplies))
+			serverErrCh := make(chan error, 1)
+			go func() {
+				for _, reply := range tc.attemptReplies {
+					conn, acceptErr := eofLn.Accept()
+					if acceptErr != nil {
+						serverErrCh <- acceptErr
+						return
+					}
+					br := bufio.NewReader(conn)
+
+					var getReadyArgs []string
+					for {
+						cmdArgs, cmdErr := readFakeRedisCommand(br)
+						if cmdErr != nil {
+							_ = conn.Close()
+							serverErrCh <- cmdErr
+							return
+						}
+						if len(cmdArgs) == 0 {
+							_ = conn.Close()
+							serverErrCh <- fmt.Errorf("unexpected empty RESP command")
+							return
+						}
+						switch strings.ToLower(cmdArgs[0]) {
+						case "hello":
+							if _, writeErr := conn.Write([]byte("*2\r\n$5\r\nproto\r\n:2\r\n")); writeErr != nil {
+								_ = conn.Close()
+								serverErrCh <- writeErr
+								return
+							}
+						case "client":
+							if _, writeErr := conn.Write([]byte("+OK\r\n")); writeErr != nil {
+								_ = conn.Close()
+								serverErrCh <- writeErr
+								return
+							}
+						case "get":
+							getReadyArgs = cmdArgs
+						default:
+							_ = conn.Close()
+							serverErrCh <- fmt.Errorf("unexpected command before pipeline GETs: %v", cmdArgs)
+							return
+						}
+						if getReadyArgs != nil {
+							break
+						}
+					}
+
+					getActiveArgs, cmdErr := readFakeRedisCommand(br)
+					if cmdErr != nil {
+						_ = conn.Close()
+						serverErrCh <- cmdErr
+						return
+					}
+					if len(getReadyArgs) != 2 || len(getActiveArgs) != 2 || !strings.EqualFold(getActiveArgs[0], "get") {
+						_ = conn.Close()
+						serverErrCh <- fmt.Errorf("expected two pipelined GET commands, got %v and %v", getReadyArgs, getActiveArgs)
+						return
+					}
+					if reply != "" {
+						if _, writeErr := conn.Write([]byte(reply)); writeErr != nil {
+							_ = conn.Close()
+							serverErrCh <- writeErr
+							return
+						}
+					}
+					pipelineKeysCh <- [2]string{getReadyArgs[1], getActiveArgs[1]}
+					eofAttempts.Add(1)
+					_ = conn.Close()
+				}
+			}()
+
+			backoffCtx, cancelBackoff := context.WithCancel(ctx)
+			defer cancelBackoff()
+			triggerCtx := &cancelAfterEOFRetryContext{
+				Context:         backoffCtx,
+				eofAttempts:     &eofAttempts,
+				cancelAtAttempt: tc.cancelAtAttempt,
+				cancel:          cancelBackoff,
+			}
+
+			minBackoff := 5 * time.Second
+			maxBackoff := 5 * time.Second
+			if len(tc.attemptReplies) > 1 {
+				minBackoff = 5 * time.Millisecond
+				maxBackoff = 25 * time.Millisecond
+			}
+			eofClient := redis.NewClient(&redis.Options{
+				Addr:            eofLn.Addr().String(),
+				Protocol:        2,
+				MaxRetries:      tc.maxRetries,
+				MinRetryBackoff: minBackoff,
+				MaxRetryBackoff: maxBackoff,
+			})
+			t.Cleanup(func() { _ = eofClient.Close() })
+
+			eofCache := newSchedulerCacheWithChunkSizes(eofClient, 128, 128)
+			gotSnap, gotHit, snapErr := eofCache.GetSnapshot(triggerCtx, bucket)
+
+			for range len(tc.attemptReplies) {
+				select {
+				case srvErr := <-serverErrCh:
+					t.Fatalf("fake Redis server failed before injecting pipeline EOF: %v", srvErr)
+				case gotKeys := <-pipelineKeysCh:
+					require.Equal(t, [2]string{readyKey, activeKey}, gotKeys)
+				case <-time.After(2 * time.Second):
+					t.Fatal("timed out waiting for pipelined GET commands after HELLO handshake")
+				}
+			}
+
+			if tc.wantErr != nil {
+				require.ErrorIs(t, snapErr, tc.wantErr)
+			} else {
+				require.NoError(t, snapErr)
+			}
+			require.False(t, gotHit)
+			require.Nil(t, gotSnap)
+		})
+	}
 }

@@ -151,9 +151,8 @@ func (s *OpsService) CachedDashboardSnapshot(ctx context.Context, filter *OpsDas
 		ErrorTrend:      errTrend,
 	}
 
-	// Set stores its cloned generation before returning this assembled response.
-	// Later hits clone supported fields again, keeping ordinary result pointers
-	// and slices separate from cache storage.
-	s.snapshotCache.Set(cacheKey, resp)
+	// SetNoReturn stores a cloned generation without allocating a discarded
+	// return-value clone before returning this assembled response.
+	s.snapshotCache.SetNoReturn(cacheKey, resp)
 	return resp, false, nil
 }

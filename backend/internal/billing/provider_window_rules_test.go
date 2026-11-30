@@ -1,12 +1,28 @@
 package billing
 
 import (
+	"context"
+	"errors"
+	"maps"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// windowCostBatchCacheSpy records single-key vs batch-key window cost writes.
+type windowCostBatchCacheSpy struct {
+	singleCalls int               // SetWindowCost call count
+	batchCalls  int               // SetWindowCostBatch call count
+	batchErr    error             // optional error returned by SetWindowCostBatch
+	stored      map[int64]float64 // written cost observations
+}
+
+// windowCostBatchSourceStub returns static provider window stats for batch queries.
+type windowCostBatchSourceStub struct {
+	rows map[int64]*WindowCostStats // returned batch stats by provider ID
+}
 
 // TestFixedProviderWindowRequiresStrictlyPositiveLimit supplies zero,
 // negative, and NaN limits to fixed-mode reconciliation. It checks
@@ -121,4 +137,83 @@ func TestFixedDailyResetSkippedDate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "2011-12-30T11:00:00Z", NextFixedDailyReset(1, location, now).UTC().Format(time.RFC3339))
 	require.Equal(t, "2011-12-29T11:00:00Z", LastFixedDailyReset(1, location, now).UTC().Format(time.RFC3339))
+}
+
+// GetWindowCost reports misses so Prefetch exercises its batch DB path.
+func (s *windowCostBatchCacheSpy) GetWindowCost(context.Context, int64) (float64, bool, error) {
+	return 0, false, nil
+}
+
+// SetWindowCost records single-provider fallback cache writes.
+func (s *windowCostBatchCacheSpy) SetWindowCost(_ context.Context, id int64, cost float64) error {
+	s.singleCalls++
+	s.stored[id] = cost
+	return nil
+}
+
+// GetWindowCostBatch returns an empty map so all requested providers miss.
+func (s *windowCostBatchCacheSpy) GetWindowCostBatch(context.Context, []int64) (map[int64]float64, error) {
+	return map[int64]float64{}, nil
+}
+
+// SetWindowCostBatch records one batched backfill call and copies costs on nil error.
+func (s *windowCostBatchCacheSpy) SetWindowCostBatch(_ context.Context, costs map[int64]float64) error {
+	s.batchCalls++
+	if s.batchErr != nil {
+		return s.batchErr
+	}
+	maps.Copy(s.stored, costs)
+	return nil
+}
+
+// GetWindow satisfies WindowCostSource for guard construction.
+func (s windowCostBatchSourceStub) GetWindow(context.Context, int64, time.Time) (*WindowCostStats, error) {
+	return &WindowCostStats{}, nil
+}
+
+// GetWindows returns the configured batch map.
+func (s windowCostBatchSourceStub) GetWindows(context.Context, []int64, time.Time) (map[int64]*WindowCostStats, error) {
+	return s.rows, nil
+}
+
+// TestWindowCostGuardPrefetchUsesBatchBackfillAndPreservesFallback verifies
+// that Prefetch populates missing providers through SetWindowCostBatch in one
+// call, treats omitted DB rows as zero, and retains queried values when cache
+// backfill returns an error.
+func TestWindowCostGuardPrefetchUsesBatchBackfillAndPreservesFallback(t *testing.T) {
+	spy := &windowCostBatchCacheSpy{stored: make(map[int64]float64)}
+	source := windowCostBatchSourceStub{
+		rows: map[int64]*WindowCostStats{
+			101: {StandardCost: 14.25},
+		},
+	}
+	opts := WindowCostGuardOptions{
+		Now:   time.Now,
+		Log:   func(string, ...any) {},
+		Debug: func(string, ...any) {},
+		Stats: &WindowCostMetrics{},
+	}
+	guard := NewWindowCostGuard(spy, source, opts)
+	ctx := guard.Prefetch(context.Background(), []CostWindowInput{
+		{ID: 101, Enabled: true, Limit: 50},
+		{ID: 102, Enabled: true, Limit: 50},
+	})
+	require.Equal(t, 1, spy.batchCalls)
+	require.Zero(t, spy.singleCalls)
+	require.Equal(t, map[int64]float64{101: 14.25, 102: 0}, spy.stored)
+
+	failingSpy := &windowCostBatchCacheSpy{stored: make(map[int64]float64), batchErr: errors.New("redis down")}
+	failingGuard := NewWindowCostGuard(failingSpy, source, opts)
+	ctxOnErr := failingGuard.Prefetch(context.Background(), []CostWindowInput{
+		{ID: 101, Enabled: true, Limit: 50},
+		{ID: 102, Enabled: true, Limit: 50},
+	})
+	cost101, ok101 := PrefetchedWindowCost(ctxOnErr, 101)
+	require.True(t, ok101)
+	require.Equal(t, 14.25, cost101)
+	cost102, ok102 := PrefetchedWindowCost(ctxOnErr, 102)
+	require.True(t, ok102)
+	require.Zero(t, cost102)
+	okCost101, _ := PrefetchedWindowCost(ctx, 101)
+	require.Equal(t, cost101, okCost101)
 }

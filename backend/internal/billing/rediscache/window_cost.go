@@ -26,8 +26,9 @@ import (
 const (
 	// Provider cost keys identify the standard-cost observation by provider ID,
 	// and the thirty-second lease limits how long the guard can reuse it.
-	windowCostKeyPrefix = "window_cost:provider:"
-	windowCostCacheTTL  = 30 * time.Second
+	windowCostKeyPrefix      = "window_cost:provider:"
+	windowCostCacheTTL       = 30 * time.Second
+	windowCostWriteChunkSize = 256
 )
 
 // WindowCostCache stores provider standard-cost observations through a
@@ -72,6 +73,53 @@ func (c *WindowCostCache) GetWindowCost(ctx context.Context, providerID int64) (
 func (c *WindowCostCache) SetWindowCost(ctx context.Context, providerID int64, cost float64) error {
 	key := windowCostKey(providerID)
 	return c.rdb.Set(ctx, key, cost, windowCostCacheTTL).Err()
+}
+
+// SetWindowCostBatch pipelines thirty-second standard-cost replacements in
+// bounded Redis batches. Empty maps succeed without contacting Redis; when one
+// chunk fails while ctx remains active, remaining chunks still execute and the
+// first chunk error is returned at completion.
+func (c *WindowCostCache) SetWindowCostBatch(ctx context.Context, costs map[int64]float64) error {
+	if len(costs) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pipe := c.rdb.Pipeline()
+	queued := 0
+	var firstErr error
+	for providerID, cost := range costs {
+		pipe.Set(ctx, windowCostKey(providerID), cost, windowCostCacheTTL)
+		queued++
+		if queued >= windowCostWriteChunkSize {
+			// Record the first chunk failure while continuing subsequent chunks
+			// until ctx ends, matching best-effort per-provider backfill coverage.
+			if _, err := pipe.Exec(ctx); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			pipe = c.rdb.Pipeline()
+			queued = 0
+			if err := ctx.Err(); err != nil {
+				if firstErr != nil {
+					return firstErr
+				}
+				return err
+			}
+		}
+	}
+	if queued > 0 {
+		if err := ctx.Err(); err != nil {
+			if firstErr != nil {
+				return firstErr
+			}
+			return err
+		}
+		if _, err := pipe.Exec(ctx); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // GetWindowCostBatch returns usable observations indexed by requested provider

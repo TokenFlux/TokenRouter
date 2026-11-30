@@ -83,6 +83,16 @@ func (c *SnapshotCache) Set(key string, payload any) SnapshotCacheEntry {
 	return snapshotEntry(c.cache.Set(key, payload))
 }
 
+// SetNoReturn stores a cloned payload in initialized storage without computing
+// a discarded return-value clone or JSON SHA-256 entity tag. Nil receivers, nil
+// backing caches, and empty keys return without storing.
+func (c *SnapshotCache) SetNoReturn(key string, payload any) {
+	if c == nil || c.cache == nil {
+		return
+	}
+	c.cache.SetNoReturn(key, payload)
+}
+
 // GetOrLoad returns a cached or loaded snapshot with its JSON-derived tag.
 // The bool reports a cache hit; callers sharing a new load receive false.
 // Initialized storage coalesces loads and leaves loader errors uncached.

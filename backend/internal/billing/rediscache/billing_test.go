@@ -1,13 +1,32 @@
 package rediscache
 
 import (
+	"context"
+	"errors"
 	"math"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// redisRoundTripHook counts single-command vs pipelined Redis executions.
+type redisRoundTripHook struct {
+	singleCalls   atomic.Int64 // non-pipeline command executions
+	pipelineCalls atomic.Int64 // pipeline batch executions
+}
+
+// firstChunkFailPipelineHook fails the first pipelined batch while letting
+// subsequent pipeline batches execute against Redis.
+type firstChunkFailPipelineHook struct {
+	err           error        // error returned for pipeline call 1
+	pipelineCalls atomic.Int64 // observed pipeline batch invocations
+}
 
 // TestBillingBalanceKey formats positive, zero, negative and maximum int64
 // user IDs. It checks each exact balance namespace/key spelling for the
@@ -165,4 +184,126 @@ func BenchmarkJitteredTTL(b *testing.B) {
 	for range b.N {
 		_ = jitteredTTL()
 	}
+}
+
+// DialHook forwards connection establishment unchanged.
+func (h *redisRoundTripHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return next(ctx, network, addr)
+	}
+}
+
+// ProcessHook increments singleCalls for standalone Redis commands.
+func (h *redisRoundTripHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.singleCalls.Add(1)
+		return next(ctx, cmd)
+	}
+}
+
+// ProcessPipelineHook increments pipelineCalls for pipelined command batches.
+func (h *redisRoundTripHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		h.pipelineCalls.Add(1)
+		return next(ctx, cmds)
+	}
+}
+
+// TestWindowCostCacheSetWindowCostBatchPipelinesWithTTL verifies that batch
+// window-cost writes execute in a single Redis pipeline round-trip with a
+// thirty-second TTL on every provider key and round-trip cleanly via MGET.
+func TestWindowCostCacheSetWindowCostBatchPipelinesWithTTL(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	hook := &redisRoundTripHook{}
+	ctx := context.Background()
+	require.NoError(t, rdb.Ping(ctx).Err())
+	rdb.AddHook(hook)
+	cache := NewWindowCostCache(rdb)
+
+	require.NoError(t, cache.SetWindowCostBatch(ctx, nil))
+	require.Zero(t, hook.singleCalls.Load())
+	require.Zero(t, hook.pipelineCalls.Load())
+
+	input := map[int64]float64{1: 0, 2: 3.5, 3: 19.75, 4: 100.125}
+	require.NoError(t, cache.SetWindowCostBatch(ctx, input))
+	require.Zero(t, hook.singleCalls.Load())
+	require.Equal(t, int64(1), hook.pipelineCalls.Load())
+
+	for id := range input {
+		ttl := mr.TTL(windowCostKey(id))
+		require.Equal(t, windowCostCacheTTL, ttl)
+	}
+
+	got, err := cache.GetWindowCostBatch(ctx, []int64{1, 2, 3, 4, 5})
+	require.NoError(t, err)
+	require.Equal(t, input, got)
+}
+
+// DialHook forwards connection establishment unchanged.
+func (h *firstChunkFailPipelineHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return next(ctx, network, addr)
+	}
+}
+
+// ProcessHook forwards standalone Redis commands unchanged.
+func (h *firstChunkFailPipelineHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		return next(ctx, cmd)
+	}
+}
+
+// ProcessPipelineHook fails the initial batch and forwards remaining batches.
+func (h *firstChunkFailPipelineHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		if h.pipelineCalls.Add(1) == 1 {
+			return h.err
+		}
+		return next(ctx, cmds)
+	}
+}
+
+// TestWindowCostCacheSetWindowCostBatchContinuesAfterChunkError submits 257
+// provider observations across two chunks when the first chunk fails, verifying
+// the second chunk is still written with its 30s TTL while the first error returns.
+func TestWindowCostCacheSetWindowCostBatchContinuesAfterChunkError(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	ctx := context.Background()
+	require.NoError(t, rdb.Ping(ctx).Err())
+
+	errFirstChunk := errors.New("first chunk pipeline failure")
+	hook := &firstChunkFailPipelineHook{err: errFirstChunk}
+	rdb.AddHook(hook)
+	cache := NewWindowCostCache(rdb)
+
+	costs := make(map[int64]float64, windowCostWriteChunkSize+1)
+	ids := make([]int64, 0, windowCostWriteChunkSize+1)
+	for i := int64(1); i <= windowCostWriteChunkSize+1; i++ {
+		costs[i] = float64(i) + 0.25
+		ids = append(ids, i)
+	}
+
+	err := cache.SetWindowCostBatch(ctx, costs)
+	require.ErrorIs(t, err, errFirstChunk)
+	require.Equal(t, int64(2), hook.pipelineCalls.Load())
+
+	// Exactly the one provider placed into chunk 2 must have been written with TTL.
+	got, getErr := cache.GetWindowCostBatch(ctx, ids)
+	require.NoError(t, getErr)
+	require.Len(t, got, 1)
+	for id, val := range got {
+		require.Equal(t, costs[id], val)
+		require.Equal(t, windowCostCacheTTL, mr.TTL(windowCostKey(id)))
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, cache.SetWindowCostBatch(canceledCtx, costs), context.Canceled)
+	require.Equal(t, int64(2), hook.pipelineCalls.Load())
 }

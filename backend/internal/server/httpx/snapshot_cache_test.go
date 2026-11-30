@@ -270,3 +270,27 @@ func TestSnapshotContextCacheKeepsETagAndIsolation(t *testing.T) {
 	_, _, err = cache.GetOrLoadContext(canceled, "snapshot", func(context.Context) (any, error) { return nil, nil })
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// TestSnapshotCacheSetNoReturnStoresIsolatedPayloadAndComputesETagOnHit checks
+// nil/empty safety, caller-mutation isolation, and lazy ETag derivation on Get.
+func TestSnapshotCacheSetNoReturnStoresIsolatedPayloadAndComputesETagOnHit(t *testing.T) {
+	var nilFacade *SnapshotCache
+	nilFacade.SetNoReturn("k", "v")
+	(&SnapshotCache{}).SetNoReturn("k", "v")
+
+	cache := NewSnapshotCache(time.Minute)
+	cache.SetNoReturn("", map[string]int{"a": 1})
+	_, ok := cache.Get("")
+	require.False(t, ok)
+
+	raw := map[string]int{"count": 42}
+	cache.SetNoReturn("users", raw)
+	raw["count"] = 0
+
+	got, ok := cache.Get("users")
+	require.True(t, ok)
+	require.NotEmpty(t, got.ETag)
+	usersMap, ok := got.Payload.(map[string]int)
+	require.True(t, ok)
+	require.Equal(t, 42, usersMap["count"])
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -270,6 +271,16 @@ type SnapshotCacheOptions struct {
 	WriteChunkSize int // providers or members per chunk
 }
 
+// readyHeaderCmd wraps the pipelined readiness GET command to retain confirmed
+// unready observations across go-redis pipeline retries within one GetSnapshot call.
+type readyHeaderCmd struct {
+	*redis.Cmd // underlying pipelined GET command
+	// confirmedMiss records that an attempt cleanly decoded redis.Nil or a
+	// complete string reply other than "1", surviving later transport retries
+	// until a newer complete reply or Redis server error replaces it.
+	confirmedMiss bool // confirmed unready reply observed on an attempt
+}
+
 // NewSnapshotCache constructs Redis snapshot storage with the supplied codec
 // and caller-owned client. It reads only the first options value, applying
 // positive sizes and keeping defaults for missing or nonpositive overrides.
@@ -291,35 +302,65 @@ func NewSnapshotCache(rdb *redis.Client, codec SnapshotCodec, options ...Snapsho
 // or missing metadata returns hit=false; decoding and Redis errors abort the
 // read.
 //
-// Membership IDs determine the order of two aligned key lists for metadata
-// and last-used values. Chunk assembly retains nil positions so each side
-// value stays associated with the decoded provider at that position. Reads
-// are separate commands and may observe concurrent publication or deletion; a
-// miss for missing metadata lets SnapshotService apply database fallback
-// policy to the whole bucket.
+// Readiness and active-version markers are pipelined as two GET commands so
+// ready is evaluated before active. Membership IDs determine the order of two
+// aligned key lists for metadata and last-used values, pipelining both MGETs
+// when membership fits in one chunk and retaining sequential chunk reads for
+// larger buckets. A miss for missing metadata lets SnapshotService apply
+// database fallback policy to the whole bucket.
 func (c *SnapshotCache) GetSnapshot(ctx context.Context, bucket scheduler.SchedulerBucket) ([]scheduler.SnapshotProvider, bool, error) {
-	// Resolve readiness and active membership markers before provider reads so
-	// absent publication state directs SnapshotService toward its bucket-level
-	// fallback policy.
+	// Pipeline readiness and active membership GET commands while evaluating
+	// ready first so unready buckets keep miss semantics even when active errs.
 	readyKey := schedulerBucketKey(schedulerReadyPrefix, bucket)
-	readyVal, err := c.rdb.Get(ctx, readyKey).Result()
-	if err == redis.Nil {
+	activeKey := schedulerBucketKey(schedulerActivePrefix, bucket)
+	headerPipe := c.rdb.Pipeline()
+	readyCmd := &readyHeaderCmd{Cmd: redis.NewCmd(ctx, "get", readyKey)}
+	if procErr := headerPipe.Process(ctx, readyCmd); procErr != nil {
+		return nil, false, procErr
+	}
+	activeCmd := headerPipe.Get(ctx, activeKey)
+	_, pipeErr := headerPipe.Exec(ctx)
+
+	if readyCmd.confirmedMiss {
+		// Honor a complete unready reply decoded before any later active-key EOF,
+		// retry disconnect, or retry-backoff cancellation overwrote command fields.
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, err
+	readyVal, hasReadyReply := readyCmd.Val().(string)
+	readyErr := readyCmd.Err()
+	if readyErr != nil {
+		if isContextTerminationError(pipeErr) {
+			// When go-redis cancels during retry backoff after readyCmd failed with an
+			// initial transport or truncated-frame error, setCmdsErr keeps readyCmd's
+			// earlier attempt error while Exec returns the terminal cancellation cause.
+			return nil, false, pipeErr
+		}
+		return nil, false, readyErr
+	}
+	if !hasReadyReply {
+		// Pre-connection failures such as pool exhaustion fail Pipeline.Exec before
+		// per-command replies or errors are populated, leaving readyCmd.Val() nil.
+		if pipeErr != nil && !errors.Is(pipeErr, redis.Nil) {
+			return nil, false, pipeErr
+		}
+		return nil, false, nil
 	}
 	if readyVal != "1" {
 		return nil, false, nil
 	}
 
-	activeKey := schedulerBucketKey(schedulerActivePrefix, bucket)
-	activeVal, err := c.rdb.Get(ctx, activeKey).Result()
-	if err == redis.Nil {
+	activeVal, activeErr := activeCmd.Result()
+	if errors.Is(activeErr, redis.Nil) {
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, err
+	if activeErr != nil {
+		if isContextTerminationError(pipeErr) {
+			return nil, false, pipeErr
+		}
+		return nil, false, activeErr
+	}
+	if pipeErr != nil && !errors.Is(pipeErr, redis.Nil) {
+		return nil, false, pipeErr
 	}
 
 	snapshotKey := schedulerSnapshotKey(bucket, activeVal)
@@ -339,13 +380,47 @@ func (c *SnapshotCache) GetSnapshot(ctx context.Context, bucket scheduler.Schedu
 		keys = append(keys, schedulerProviderMetaKey(id))
 		lastUsedKeys = append(lastUsedKeys, schedulerLastUsedKey(id))
 	}
-	values, err := c.mgetChunked(ctx, keys)
-	if err != nil {
-		return nil, false, err
+	chunkSize := c.mgetChunkSize
+	if chunkSize <= 0 {
+		chunkSize = defaultSchedulerSnapshotMGetChunkSize
 	}
-	lastUsedValues, err := c.mgetChunked(ctx, lastUsedKeys)
-	if err != nil {
-		return nil, false, err
+	var (
+		values         []any
+		lastUsedValues []any
+	)
+	if len(keys) <= chunkSize {
+		// Single-chunk candidate lists combine metadata and side-timestamp MGET
+		// reads into one pipeline round-trip while checking meta errors first.
+		payloadPipe := c.rdb.Pipeline()
+		metaCmd := payloadPipe.MGet(ctx, keys...)
+		lastUsedCmd := payloadPipe.MGet(ctx, lastUsedKeys...)
+		_, payloadPipeErr := payloadPipe.Exec(ctx)
+		values, err = metaCmd.Result()
+		if err != nil {
+			if isContextTerminationError(payloadPipeErr) {
+				return nil, false, payloadPipeErr
+			}
+			return nil, false, err
+		}
+		lastUsedValues, err = lastUsedCmd.Result()
+		if err != nil {
+			if isContextTerminationError(payloadPipeErr) {
+				return nil, false, payloadPipeErr
+			}
+			return nil, false, err
+		}
+		if payloadPipeErr != nil {
+			return nil, false, payloadPipeErr
+		}
+	} else {
+		values, err = c.mgetChunked(ctx, keys)
+		if err != nil {
+			return nil, false, err
+		}
+		lastUsedValues, err = c.mgetChunked(ctx, lastUsedKeys)
+		if err != nil {
+			return nil, false, err
+		}
 	}
 
 	providers := make([]scheduler.SnapshotProvider, 0, len(values))
@@ -367,6 +442,40 @@ func (c *SnapshotCache) GetSnapshot(ctx context.Context, bucket scheduler.Schedu
 	}
 
 	return providers, true, nil
+}
+
+// SetErr stores err on the embedded command and updates confirmedMiss from each
+// pipeline attempt's readiness decode outcome.
+//
+// In go-redis pipelineReadCmds, SetErr runs immediately after readReply with that
+// attempt's decode error, whereas truncated bulk strings store an empty string
+// alongside io.ErrUnexpectedEOF and later retries overwrite Val() to nil before
+// reading. Recording confirmedMiss only on redis.Nil or a complete err==nil string
+// other than "1" rejects truncated frames while preserving an earlier attempt's
+// confirmed miss across transport retries unless a newer complete reply or Redis
+// protocol error supersedes it.
+func (c *readyHeaderCmd) SetErr(err error) {
+	c.Cmd.SetErr(err)
+	switch {
+	case errors.Is(err, redis.Nil):
+		c.confirmedMiss = true
+	case err == nil:
+		val, ok := c.Val().(string)
+		c.confirmedMiss = ok && val != "1"
+	default:
+		// Clear any prior unready observation when Redis returns an explicit command
+		// error such as WRONGTYPE, while retaining confirmedMiss across transport or
+		// backoff-cancellation errors on subsequent retries.
+		if _, ok := errors.AsType[redis.Error](err); ok {
+			c.confirmedMiss = false
+		}
+	}
+}
+
+// isContextTerminationError reports whether err terminated because the caller
+// context was canceled or exceeded its deadline.
+func isContextTerminationError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // CaptureBucketWriteToken returns this bucket's current epoch, initializing

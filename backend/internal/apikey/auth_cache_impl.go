@@ -528,10 +528,22 @@ func (s *APIKeyService) KeyHydrateTeamAPIKey(ctx context.Context, apiKey *APIKey
 }
 
 // KeyApplyAuthCacheEntry reports whether an entry supplies a usable lookup
-// result and reconstructs accepted positive snapshots. Negative entries report
-// a used missing-Key result; nil entries, missing snapshots and obsolete
-// versions report unused with no error so callers can reload.
+// result and reconstructs accepted positive snapshots with compiled IP rules.
+// Negative entries report a used missing-Key result; nil entries, missing
+// snapshots and obsolete versions report unused with no error so callers can
+// reload.
 func (s *APIKeyService) KeyApplyAuthCacheEntry(key string, entry *APIKeyAuthCacheEntry) (*APIKey, bool, error) {
+	apiKey, used, err := s.keyApplyAuthCacheEntryUncompiled(key, entry)
+	if apiKey != nil {
+		s.KeyCompileAPIKeyIPRules(apiKey)
+	}
+	return apiKey, used, err
+}
+
+// keyApplyAuthCacheEntryUncompiled validates cache entry presence and version,
+// reconstructing a request-private Key view without compiling IP rules so
+// GetByKey can defer rule compilation until group permission checks pass.
+func (s *APIKeyService) keyApplyAuthCacheEntryUncompiled(key string, entry *APIKeyAuthCacheEntry) (*APIKey, bool, error) {
 	if entry == nil {
 		return nil, false, nil
 	}
@@ -544,7 +556,7 @@ func (s *APIKeyService) KeyApplyAuthCacheEntry(key string, entry *APIKeyAuthCach
 	if entry.Snapshot.Version != KeyApiKeyAuthSnapshotVersion {
 		return nil, false, nil
 	}
-	return s.KeySnapshotToAPIKey(key, entry.Snapshot), true, nil
+	return s.keySnapshotToAPIKeyUncompiled(key, entry.Snapshot), true, nil
 }
 
 // KeySnapshotFromAPIKey builds a versioned snapshot from a Key with a hydrated
@@ -664,6 +676,17 @@ func (s *APIKeyService) KeySnapshotFromAPIKey(ctx context.Context, apiKey *APIKe
 // composite bindings receive the snapshot Key ID and independent group data. IP
 // rules are compiled from the copied patterns before return.
 func (s *APIKeyService) KeySnapshotToAPIKey(key string, snapshot *APIKeyAuthSnapshot) *APIKey {
+	apiKey := s.keySnapshotToAPIKeyUncompiled(key, snapshot)
+	if apiKey != nil {
+		s.KeyCompileAPIKeyIPRules(apiKey)
+	}
+	return apiKey
+}
+
+// keySnapshotToAPIKeyUncompiled copies a cached authentication snapshot into a
+// request-private APIKey view while leaving CompiledIPWhitelist and
+// CompiledIPBlacklist unset for the caller's post-fallback compilation step.
+func (s *APIKeyService) keySnapshotToAPIKeyUncompiled(key string, snapshot *APIKeyAuthSnapshot) *APIKey {
 	if snapshot == nil {
 		return nil
 	}
@@ -739,7 +762,6 @@ func (s *APIKeyService) KeySnapshotToAPIKey(key string, snapshot *APIKeyAuthSnap
 			})
 		}
 	}
-	s.KeyCompileAPIKeyIPRules(apiKey)
 	return apiKey
 }
 

@@ -119,6 +119,9 @@ type creativeQueue struct {
 	// Reservation replaces the marker value with a lease token and resets this TTL.
 	inflightTTL time.Duration // inflight marker expiration duration
 	lockTTL     time.Duration // default job lock expiration duration
+	// pollGate converges idle Reserve loops onto a single Redis poller while
+	// waking waiting workers immediately on task publication or reservation.
+	pollGate taskqueue.PollGate
 }
 
 // creativeRedisJobLock retains one Redis lock identity and token for release
@@ -200,26 +203,36 @@ func (q *creativeQueue) Enqueue(ctx context.Context, runID string) error {
 	if !applied {
 		return creative.ErrCreativeAlreadyQueued
 	}
+	q.pollGate.Notify(1)
 	return nil
 }
 
 // Reserve returns one ready task and its new active lease, or an empty-queue
-// result after the wait budget. It always makes an immediate attempt,
-// including for nonpositive block timeouts.
+// result after the wait budget. It always makes an immediate attempt for
+// nonpositive block timeouts while converging concurrent idle blocking loops
+// onto one fallback Redis poller.
 //
-// Only empty results are polled again, with waits capped at the smaller of
-// remaining budget and one second. Context cancellation interrupts waiting,
-// while other script errors return directly.
+// Ready-work notifications and successful reservations wake idle callers
+// immediately. Context cancellation interrupts waiting, while non-empty script
+// errors return directly.
 func (q *creativeQueue) Reserve(ctx context.Context, blockTimeout time.Duration) (creative.ReservedCreativeRun, error) {
-	return taskqueue.PollReserve(ctx, blockTimeout, creativeReservePollInterval, func(err error) bool {
-		return errors.Is(err, creative.ErrCreativeQueueEmpty)
-	}, func(callCtx context.Context) (creative.ReservedCreativeRun, error) {
-		runID, leaseToken, err := q.reserveOnce(callCtx)
-		if err != nil {
-			return creative.ReservedCreativeRun{}, err
-		}
-		return creative.ReservedCreativeRun{RunID: runID, LeaseToken: leaseToken}, nil
-	})
+	return taskqueue.PollReserveWithGate(
+		&q.pollGate,
+		ctx,
+		blockTimeout,
+		creativeReservePollInterval,
+		creative.ErrCreativeQueueEmpty,
+		func(err error) bool {
+			return errors.Is(err, creative.ErrCreativeQueueEmpty)
+		},
+		func(callCtx context.Context) (creative.ReservedCreativeRun, error) {
+			runID, leaseToken, err := q.reserveOnce(callCtx)
+			if err != nil {
+				return creative.ReservedCreativeRun{}, err
+			}
+			return creative.ReservedCreativeRun{RunID: runID, LeaseToken: leaseToken}, nil
+		},
+	)
 }
 
 // reserveOnce creates a token and invokes the atomic ready-to-active
@@ -274,6 +287,9 @@ func (q *creativeQueue) RequeueAfter(ctx context.Context, runID, leaseToken stri
 	if result == 0 {
 		return creative.ErrCreativeLeaseLost
 	}
+	if delay.Milliseconds() <= 0 {
+		q.pollGate.Notify(1)
+	}
 	return nil
 }
 
@@ -324,7 +340,11 @@ func (q *creativeQueue) Heartbeat(ctx context.Context, runID, leaseToken string)
 // using the current millisecond time. Nonpositive limits select one hundred,
 // and returned counts include the entries moved by that script.
 func (q *creativeQueue) MoveDueDelayedToReady(ctx context.Context, limit int) (int, error) {
-	return taskqueue.MoveDueDelayedToReady(ctx, q.rdb, q.delayedKey, q.readyKey, time.Now().UnixMilli(), limit)
+	moved, err := taskqueue.MoveDueDelayedToReady(ctx, q.rdb, q.delayedKey, q.readyKey, time.Now().UnixMilli(), limit)
+	if err == nil && moved > 0 {
+		q.pollGate.Notify(moved)
+	}
+	return moved, err
 }
 
 // RecoverStaleActive atomically returns old active entries to ready and resets
@@ -335,7 +355,11 @@ func (q *creativeQueue) RecoverStaleActive(ctx context.Context, staleAfter time.
 		return 0, creative.ErrInvalidCreativeQueuePayload
 	}
 	cutoff := time.Now().Add(-staleAfter).UnixMilli()
-	return taskqueue.RecoverStaleActiveResetInflight(ctx, q.rdb, q.activeKey, q.readyKey, q.inflightPrefix, cutoff, limit, q.inflightTTL)
+	recovered, err := taskqueue.RecoverStaleActiveResetInflight(ctx, q.rdb, q.activeKey, q.readyKey, q.inflightPrefix, cutoff, limit, q.inflightTTL)
+	if err == nil && recovered > 0 {
+		q.pollGate.Notify(recovered)
+	}
+	return recovered, err
 }
 
 // TryAcquireJobLock attempts a token-owned Redis task lock for a valid

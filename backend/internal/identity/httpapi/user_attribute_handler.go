@@ -411,7 +411,7 @@ func (h *UserAttributeHandler) GetBatchUserAttributes(c *gin.Context) {
 	// Save the service result after a successful batch read. This snapshot
 	// remains keyed to the account selection until expiry even when a later
 	// mutation changes attribute values.
-	UserAttributesBatchCache.Set(cacheKey, payload)
+	UserAttributesBatchCache.SetNoReturn(cacheKey, payload)
 	c.Header("X-Snapshot-Cache", "miss")
 	response.Success(c, payload)
 }
