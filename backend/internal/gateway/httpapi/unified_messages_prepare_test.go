@@ -18,6 +18,7 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -169,4 +170,36 @@ func TestUnifiedMessagePreparationKeepsBedrockCompatibility(t *testing.T) {
 	require.False(t, gjson.GetBytes(parsed.Body.Bytes(), "context_management").Exists())
 	require.Equal(t, "bedrock-2023-05-31", gjson.GetBytes(parsed.Body.Bytes(), "anthropic_version").String())
 	require.Empty(t, c.GetHeader("anthropic-beta"))
+}
+
+// TestUnifiedMessagePreparationPopulatesSessionContext verifies that native
+// Messages preparation binds the authenticated API Key identifier onto
+// parsed.SessionContext without mutating any previously attached context value.
+func TestUnifiedMessagePreparationPopulatesSessionContext(t *testing.T) {
+	c, _ := nativePrepareContext(context.Background())
+	groupID := int64(9)
+	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 4242, GroupID: &groupID})
+	c.Request.Header.Set("User-Agent", "claude-cli/2.1.330")
+	executor := &UnifiedTextExecutor{}
+	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 11, Platform: "anthropic", Type: "apikey"})
+
+	parsed, release, _, err := executor.prepareNativeMessages(c, target, []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	defer release()
+	require.NotNil(t, parsed.SessionContext)
+	require.Equal(t, int64(4242), parsed.SessionContext.APIKeyID)
+	require.Equal(t, "claude-cli/2.1.330", parsed.SessionContext.UserAgent)
+
+	// Reusing an already parsed request with zero APIKeyID must clone SessionContext
+	// before filling APIKeyID so callers retaining the original pointer stay untouched.
+	sharedSC := &requeststate.SessionContext{ClientIP: "198.51.100.7", UserAgent: "custom-agent"}
+	parsed.SessionContext = sharedSC
+	c.Set("parsed_request", parsed)
+	cloned, release2, _, err := executor.prepareNativeMessages(c, target, []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	defer release2()
+	require.NotNil(t, cloned.SessionContext)
+	require.Equal(t, int64(4242), cloned.SessionContext.APIKeyID)
+	require.Equal(t, "198.51.100.7", cloned.SessionContext.ClientIP)
+	require.Zero(t, sharedSC.APIKeyID, "shared SessionContext must not be mutated in place")
 }
