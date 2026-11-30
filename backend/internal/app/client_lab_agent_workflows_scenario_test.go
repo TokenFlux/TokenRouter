@@ -805,10 +805,11 @@ func runWorkflowGeminiTrailingUsageCell(t *testing.T, labRoot string, route clie
 	textQ, _ := json.Marshal("Trailing usage verified: " + token)
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 
+	var viols clientLabViolationCollector
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, raw, route.provider.validation))
+		viols.Validate(protocol.ProtocolGeminiGenerateContent, raw, route.provider.validation)
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -839,6 +840,7 @@ func runWorkflowGeminiTrailingUsageCell(t *testing.T, labRoot string, route clie
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "Gemini trailing-usage violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed)
@@ -872,16 +874,20 @@ func runWorkflowMCPLongToolNameCell(t *testing.T, labRoot string, route clientLa
 		mu              sync.Mutex
 		observedLongLen int
 		sawToolResult   bool
+		viols           clientLabViolationCollector
 	)
 
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(upProto, raw, route.provider.validation),
-			"MCP long tool request violated rules on %s: %s", route.slug, string(raw))
+		viols.Validate(upProto, raw, route.provider.validation)
 
 		insp, err := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(upProto)}, raw)
-		require.NoError(t, err)
+		if err != nil {
+			viols.RecordErr("inspect", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -961,6 +967,7 @@ func runWorkflowMCPLongToolNameCell(t *testing.T, labRoot string, route clientLa
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "MCP long tool violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout=%s", res.stdout)
@@ -1001,16 +1008,20 @@ func runWorkflowClaudeToolReferenceCell(t *testing.T, labRoot string, route clie
 		sawLoweredRef   bool
 		sawEchoResult   bool
 		leakedRawRefBlk bool
+		viols           clientLabViolationCollector
 	)
 
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(upProto, raw, route.provider.validation),
-			"ToolSearch request violated rules on %s: %s", route.slug, string(raw))
+		viols.Validate(upProto, raw, route.provider.validation)
 
 		insp, err := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(upProto)}, raw)
-		require.NoError(t, err)
+		if err != nil {
+			viols.RecordErr("inspect", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
 		bodyStr := string(raw)
 		if strings.Contains(bodyStr, `"type":"tool_reference"`) {
@@ -1085,6 +1096,7 @@ func runWorkflowClaudeToolReferenceCell(t *testing.T, labRoot string, route clie
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "ToolSearch violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout=%s", res.stdout)
@@ -1127,16 +1139,20 @@ func runWorkflowMultimodalInputCell(t *testing.T, labRoot string, route clientLa
 	var (
 		mu       sync.Mutex
 		sawImage bool
+		viols    clientLabViolationCollector
 	)
 
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(upProto, raw, route.provider.validation),
-			"multimodal request violated rules on %s: %s", route.slug, string(raw))
+		viols.Validate(upProto, raw, route.provider.validation)
 
 		insp, err := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(upProto)}, raw)
-		require.NoError(t, err)
+		if err != nil {
+			viols.RecordErr("inspect", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1180,6 +1196,7 @@ func runWorkflowMultimodalInputCell(t *testing.T, labRoot string, route clientLa
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "multimodal violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout=%s", res.stdout)
@@ -1280,15 +1297,16 @@ func runWorkflowStructuredOutputCell(t *testing.T, labRoot string, route clientL
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
 	var (
-		mu             sync.Mutex
-		sawSchemaField bool
+		mu                   sync.Mutex
+		sawSchemaField       bool
+		sawStructuredOutTool bool
+		viols                clientLabViolationCollector
 	)
 
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(upProto, raw, route.provider.validation),
-			"structured output request violated rules on %s: %s", route.slug, string(raw))
+		viols.Validate(upProto, raw, route.provider.validation)
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1302,8 +1320,14 @@ func runWorkflowStructuredOutputCell(t *testing.T, labRoot string, route clientL
 		// Claude Code --json-schema enforces output via either a StructuredOutput
 		// tool call or direct JSON text depending on mode; match whichever is active.
 		if route.profile.driver == clientDriverClaudeCode {
-			insp, _ := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(upProto)}, raw)
+			insp, err := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(upProto)}, raw)
+			viols.RecordErr("inspect", err)
 			soTool := findDeclaredToolName(raw, upProto, "StructuredOutput")
+			if soTool != "" {
+				mu.Lock()
+				sawStructuredOutTool = true
+				mu.Unlock()
+			}
 			if soTool != "" && insp.ToolResults == 0 {
 				_, _ = io.WriteString(w, buildUpstreamToolCallSSE(upProto, upModel, "call_so_1", soTool, string(structuredPayload)))
 				return
@@ -1328,6 +1352,7 @@ func runWorkflowStructuredOutputCell(t *testing.T, labRoot string, route clientL
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "structured output violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed, "stdout=%s", res.stdout)
@@ -1335,11 +1360,15 @@ func runWorkflowStructuredOutputCell(t *testing.T, labRoot string, route clientL
 	require.Empty(t, res.toolErrors)
 	require.Contains(t, res.stdout, token)
 
+	mu.Lock()
+	gotSchema := sawSchemaField
+	gotSOTool := sawStructuredOutTool
+	mu.Unlock()
 	if route.profile.driver == clientDriverCodex && upProto != protocol.ProtocolAnthropicMessages {
-		mu.Lock()
-		gotSchema := sawSchemaField
-		mu.Unlock()
 		require.True(t, gotSchema, "outbound %s request dropped structured output schema on %s", upProto, route.slug)
+	}
+	if route.profile.driver == clientDriverClaudeCode {
+		require.True(t, gotSchema || gotSOTool, "Claude --json-schema produced neither StructuredOutput tool nor outbound schema on %s", route.slug)
 	}
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }

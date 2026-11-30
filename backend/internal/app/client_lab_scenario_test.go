@@ -482,6 +482,15 @@ type liveCanaryPrefixReadCloser struct {
 	io.Closer // underlying HTTP response body closer
 }
 
+// clientLabViolationCollector records strict wire-request validation violations
+// and handler inspection errors from httptest.Server goroutines without calling
+// testing.T.FailNow off the test goroutine.
+type clientLabViolationCollector struct {
+	// mu serializes concurrent handler writes against Snapshot reads.
+	mu      sync.Mutex // guards entries
+	entries []string   // accumulated diagnostic violation messages
+}
+
 // TestClientLabConfigTemplatesAndGuards runs on every go test invocation without
 // requiring TOKENROUTER_CLIENTLAB=1. It protects pinned npm versions, template
 // rendering, .dockerignore exclusions, Dockerfile container entrypoint rules,
@@ -2491,6 +2500,30 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 	for _, r := range stage7RemainingClientLabRoutes() {
 		bind("internal/app:TestClientLabIRStage7RouteMatrixScenarios", r)
 	}
+	stage7ByKind := make(map[string]labProviderKindSpec)
+	for _, r := range stage7RemainingClientLabRoutes() {
+		if _, exists := stage7ByKind[r.provider.kind]; !exists {
+			stage7ByKind[r.provider.kind] = r.provider
+		}
+	}
+	for _, entry := range []struct {
+		providerKind string
+		profiles     []string
+	}{
+		{providerKind: "anthropic_bedrock", profiles: []string{"codex", "claude_default"}},
+		{providerKind: "anthropic_vertex", profiles: []string{"codex", "claude_default"}},
+		{providerKind: "anthropic_oauth", profiles: []string{"codex", "pi_chat"}},
+		{providerKind: "openai_oauth", profiles: []string{"claude_default", "pi_chat"}},
+		{providerKind: "gemini_oauth", profiles: []string{"codex", "claude_default"}},
+		{providerKind: "kimi_responses", profiles: []string{"claude_default", "pi_chat"}},
+		{providerKind: "zhipu_messages", profiles: []string{"codex", "pi_chat"}},
+	} {
+		if spec, ok := stage7ByKind[entry.providerKind]; ok {
+			for _, profSlug := range entry.profiles {
+				bind("internal/app:TestClientLabCloudAndOAuthExtendedScenarios", makeCustomClientLabRoute(profSlug, spec))
+			}
+		}
+	}
 	for _, profSlug := range []string{"claude_default", "codex", "pi_chat"} {
 		for _, agSpec := range antigravityLabProviderSpecs() {
 			bind("internal/app:TestClientLabAntigravityAndQoderScenarios", makeCustomClientLabRoute(profSlug, agSpec))
@@ -3757,6 +3790,39 @@ func enableClientLabParallel(t *testing.T, mode clientLabMode) {
 	}
 }
 
+// Validate runs testkit.ValidateRequestRules on raw and appends any violations
+// to c so the test goroutine can assert them cleanly after the subprocess exits.
+func (c *clientLabViolationCollector) Validate(proto protocol.ProtocolID, raw []byte, opts testkit.RequestValidationOptions) {
+	viols := testkit.ValidateRequestRules(proto, raw, opts)
+	if len(viols) == 0 {
+		return
+	}
+	c.mu.Lock()
+	for _, v := range viols {
+		c.entries = append(c.entries, fmt.Sprintf("%s: %s", v.RuleID, v.Message))
+	}
+	c.mu.Unlock()
+}
+
+// RecordErr appends a formatted error message when err is non-nil.
+func (c *clientLabViolationCollector) RecordErr(label string, err error) {
+	if err == nil {
+		return
+	}
+	c.mu.Lock()
+	c.entries = append(c.entries, fmt.Sprintf("%s: %v", label, err))
+	c.mu.Unlock()
+}
+
+// Snapshot returns a copied slice of all recorded violation messages.
+func (c *clientLabViolationCollector) Snapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]string, len(c.entries))
+	copy(out, c.entries)
+	return out
+}
+
 // runClientLabSubprocess executes inv under timeout, captures stdout and stderr,
 // and parses the structured JSONL event stream according to the executable kind.
 // It acquires a bounded subprocess concurrency slot before starting the timeout
@@ -3764,6 +3830,19 @@ func enableClientLabParallel(t *testing.T, mode clientLabMode) {
 // Startup failures or context cancellations that produce no OS ExitError report
 // exitCode -1 alongside runErr.
 func runClientLabSubprocess(parentCtx context.Context, inv clientLabInvocation, timeout time.Duration) clientLabProcessResult {
+	return runClientLabSubprocessWithHook(parentCtx, inv, timeout, nil)
+}
+
+// runClientLabSubprocessWithHook executes inv like runClientLabSubprocess and
+// invokes onSlotAcquired (when non-nil) immediately after acquiring a bounded
+// worker slot and before launching the CLI process so callers can synchronize
+// per-test timeouts against active execution rather than semaphore queue wait.
+func runClientLabSubprocessWithHook(
+	parentCtx context.Context,
+	inv clientLabInvocation,
+	timeout time.Duration,
+	onSlotAcquired func(),
+) clientLabProcessResult {
 	sem := clientLabSubprocessLimiter()
 	// Acquire a worker slot before arming the per-subprocess deadline so queued
 	// parallel subtests do not time out waiting behind active CLI processes.
@@ -3775,6 +3854,9 @@ func runClientLabSubprocess(parentCtx context.Context, inv clientLabInvocation, 
 			exitCode: -1,
 			runErr:   parentCtx.Err(),
 		}
+	}
+	if onSlotAcquired != nil {
+		onSlotAcquired()
 	}
 
 	// Bound each CLI subprocess with an independent context deadline so truncated

@@ -130,42 +130,77 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 				name:   "codex_high_to_anthropic_adaptive",
 				route:  makeCustomClientLabRoute("codex", adaptiveAnthropic),
 				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					require.Equal(t, "enabled", gjson.GetBytes(body, "thinking.type").String())
+					require.Greater(t, gjson.GetBytes(body, "thinking.budget_tokens").Int(), int64(0))
+					require.Equal(t, "high", gjson.GetBytes(body, "output_config.effort").String())
+				},
 			},
 			{
 				name:   "codex_high_to_anthropic_budget_only",
 				route:  makeCustomClientLabRoute("codex", haikuAnthropic),
 				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					require.Equal(t, "enabled", gjson.GetBytes(body, "thinking.type").String())
+					require.Greater(t, gjson.GetBytes(body, "thinking.budget_tokens").Int(), int64(0))
+					require.Empty(t, gjson.GetBytes(body, "output_config.effort").String(), "budget-only model must not emit output_config.effort")
+				},
 			},
 			{
 				name:   "codex_high_to_non_thinking_openai_chat",
 				route:  makeCustomClientLabRoute("codex", findLabProviderKind("openai_chat")),
 				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					require.Equal(t, "high", gjson.GetBytes(body, "reasoning_effort").String())
+					require.False(t, gjson.GetBytes(body, "reasoning").Exists(), "Chat Completions must lower reasoning.effort to top-level reasoning_effort")
+				},
 			},
 			{
 				name:   "claude_high_to_openai_responses",
 				route:  makeCustomClientLabRoute("claude_default", findLabProviderKind("openai")),
 				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					gotEffort := gjson.GetBytes(body, "reasoning.effort").String()
+					require.Contains(t, []string{"medium", "high", "xhigh"}, gotEffort,
+						"Claude thinking config must map onto a positive OpenAI Responses reasoning.effort")
+				},
 			},
 			{
 				name:   "claude_low_to_gemini_pro",
 				route:  makeCustomClientLabRoute("claude_default", geminiPro),
 				effort: "low",
+				check: func(t *testing.T, body []byte) {
+					tc := gjson.GetBytes(body, "generationConfig.thinkingConfig")
+					require.True(t, tc.Get("thinkingBudget").Int() > 0 || tc.Get("thinkingLevel").String() != "",
+						"Gemini Pro low effort should emit positive thinkingBudget or thinkingLevel: %s", tc.Raw)
+				},
 			},
 			{
 				name:   "pi_messages_high_to_deepseek_chat",
 				route:  makeCustomClientLabRoute("pi_messages", deepseekChat),
 				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					require.True(t,
+						gjson.GetBytes(body, "thinking.type").String() == "enabled" ||
+							gjson.GetBytes(body, "reasoning_effort").String() != "",
+						"DeepSeek Chat high effort should enable thinking or reasoning_effort: %s", string(body))
+				},
 			},
 			{
 				name:   "codex_none_to_gemini_flash",
 				route:  makeCustomClientLabRoute("codex", geminiFlash),
 				effort: "none",
+				check: func(t *testing.T, body []byte) {
+					tb := gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingBudget")
+					require.True(t, tb.Exists(), "Gemini Flash effort=none must explicitly emit thinkingBudget=0")
+					require.Equal(t, int64(0), tb.Int())
+				},
 			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				enableClientLabParallel(t, mode)
-				runReasoningEffortMatrixCell(t, labRoot, tc.route, tc.effort)
+				runReasoningEffortMatrixCell(t, labRoot, tc.route, tc.effort, tc.check)
 			})
 		}
 	})
@@ -545,9 +580,10 @@ func runReasoningGeminiTextSignatureCell(t *testing.T, labRoot string, route cli
 }
 
 // runReasoningEffortMatrixCell executes a real CLI configured at effort against
-// route and asserts clean dialect adaptation, zero validation violations, and
-// usage settlement parity across adaptive, budget-only, and non-thinking targets.
-func runReasoningEffortMatrixCell(t *testing.T, labRoot string, route clientLabRoute, effort string) {
+// route and asserts clean dialect adaptation, outbound reasoning fields via
+// check, zero validation violations, and usage settlement parity across
+// adaptive, budget-only, and non-thinking targets.
+func runReasoningEffortMatrixCell(t *testing.T, labRoot string, route clientLabRoute, effort string, check func(*testing.T, []byte)) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug+"_"+effort, clientLabScenarioEffortMatrix)
 	replySSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "eff_1", "Effort ok: "+token)
@@ -577,6 +613,20 @@ func runReasoningEffortMatrixCell(t *testing.T, labRoot string, route clientLabR
 
 	gw5xx, gen200, _ := gwRec.summary()
 	require.Empty(t, mockH.Violations(), "upstream violations on %s (effort=%s): %+v", route.slug, effort, mockH.Violations())
+	reqs := mockH.Requests()
+	require.NotEmpty(t, reqs, "no upstream request captured on %s (effort=%s)", route.slug, effort)
+	if check != nil {
+		// Inspect the main generation request (carrying user prompt or tools)
+		// rather than any auxiliary warmup/title probe.
+		targetBody := reqs[len(reqs)-1].Body
+		for _, rec := range reqs {
+			if strings.Contains(string(rec.Body), "Acknowledge this effort check") {
+				targetBody = rec.Body
+				break
+			}
+		}
+		check(t, targetBody)
+	}
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed)
@@ -740,7 +790,6 @@ func runAnthropic400SignatureRecoveryCell(t *testing.T, labRoot string, route cl
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 	nameQ, _ := json.Marshal(route.profile.shellToolName)
 	args1Q, _ := json.Marshal(marshalCmd(fmt.Sprintf("printf '%%s' 's1_%s' > rec1.txt", token)))
-	args2Q, _ := json.Marshal(marshalCmd(fmt.Sprintf("printf '%%s' 's2_%s' > rec2.txt", token)))
 
 	turn1SSE := strings.Join([]string{
 		"event: message_start",
@@ -787,7 +836,6 @@ func runAnthropic400SignatureRecoveryCell(t *testing.T, labRoot string, route cl
 		turn2Retries  atomic.Int32
 		turn3HadBad   atomic.Bool
 	)
-	_ = args2Q
 
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -903,14 +951,19 @@ func runGemini400SignatureRecoveryCell(t *testing.T, labRoot string, route clien
 	var (
 		rejectedOnce  atomic.Int32
 		sawRetryPlace atomic.Bool
+		viols         clientLabViolationCollector
 	)
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, raw, route.provider.validation))
+		viols.Validate(protocol.ProtocolGeminiGenerateContent, raw, route.provider.validation)
 
 		insp, err := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(protocol.ProtocolGeminiGenerateContent)}, raw)
-		require.NoError(t, err)
+		if err != nil {
+			viols.RecordErr("inspect", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		bodyStr := string(raw)
 
 		if insp.ToolResults >= 1 && rejectedOnce.CompareAndSwap(0, 1) {
@@ -949,6 +1002,7 @@ func runGemini400SignatureRecoveryCell(t *testing.T, labRoot string, route clien
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "Gemini 400 recovery violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed)
@@ -984,14 +1038,19 @@ func runGrok400CiphertextRecoveryCell(t *testing.T, labRoot string, route client
 	var (
 		rejectedOnce atomic.Int32
 		sawStripped  atomic.Bool
+		viols        clientLabViolationCollector
 	)
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolOpenAIResponses, raw, route.provider.validation))
+		viols.Validate(protocol.ProtocolOpenAIResponses, raw, route.provider.validation)
 
 		insp, err := mockupstream.InspectRequest(mockupstream.Endpoint{Protocol: string(protocol.ProtocolOpenAIResponses)}, raw)
-		require.NoError(t, err)
+		if err != nil {
+			viols.RecordErr("inspect", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		bodyStr := string(raw)
 
 		if insp.ToolResults >= 1 && strings.Contains(bodyStr, "xai_lab_reason_1") && rejectedOnce.CompareAndSwap(0, 1) {
@@ -1030,6 +1089,7 @@ func runGrok400CiphertextRecoveryCell(t *testing.T, labRoot string, route client
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "Grok 400 recovery violations on %s", route.slug)
 	require.Zero(t, gw5xx)
 	require.Zero(t, res.exitCode, "stderr=%s stdout=%s", res.stderr, res.stdout)
 	require.True(t, res.completed)

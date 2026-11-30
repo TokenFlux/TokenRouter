@@ -56,6 +56,15 @@ type labOpsErrorRecorder struct {
 	entries []ops.OpsInsertErrorLogInput // captured Ops error inputs
 }
 
+// clientLabStatusCaptureWriter wraps an http.ResponseWriter to capture the
+// committed HTTP status code while preserving http.Flusher and ResponseController
+// unwrapping for SSE keepalive tests.
+type clientLabStatusCaptureWriter struct {
+	http.ResponseWriter     // underlying HTTP response writer
+	status              int // first HTTP status code written via WriteHeader
+	wroteHeader         bool
+}
+
 // Enqueue appends input to r's thread-safe slice for later inspection.
 func (r *labOpsErrorRecorder) Enqueue(_ *ops.OpsService, input *ops.OpsInsertErrorLogInput) {
 	if input == nil {
@@ -73,6 +82,29 @@ func (r *labOpsErrorRecorder) Entries() []ops.OpsInsertErrorLogInput {
 	out := make([]ops.OpsInsertErrorLogInput, len(r.entries))
 	copy(out, r.entries)
 	return out
+}
+
+// WriteHeader records the first committed HTTP status code and delegates to the
+// underlying writer.
+func (w *clientLabStatusCaptureWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.status = code
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Flush forwards SSE flushes to the underlying ResponseWriter when it
+// implements http.Flusher.
+func (w *clientLabStatusCaptureWriter) Flush() {
+	if fl, ok := w.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+// Unwrap exposes the underlying ResponseWriter for http.ResponseController.
+func (w *clientLabStatusCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // TestClientLabTransportAndFaultScenarios runs real Codex CLI, Claude Code, and
@@ -286,6 +318,7 @@ func runTransportFinishReasonCell(t *testing.T, labRoot string, route clientLabR
 	require.Empty(t, mockH.Violations())
 	require.Zero(t, gw5xx)
 	require.NotEqual(t, -1, res.exitCode, "CLI hung on finish reason %s (%s): stderr=%s", kind, route.slug, res.stderr)
+	require.Contains(t, res.stdout, token, "CLI output did not receive %s text marker on %s", kind, route.slug)
 	require.GreaterOrEqual(t, gen200, 1)
 	require.Equal(t, gen200, len(lab.UsageLogs()))
 }
@@ -303,11 +336,14 @@ func runTransportPreSemanticSSEFailoverCell(t *testing.T, labRoot string, route 
 	primaryErrSSE := buildUpstreamPreSemanticErrorSSE(upProto, upModel)
 	secondarySSE := buildUpstreamTextSSE(upProto, upModel, "presem_ok", "Pre-semantic failover ok: "+token)
 
-	var p1Hits atomic.Int32
+	var (
+		p1Hits atomic.Int32
+		viols  clientLabViolationCollector
+	)
 	p1Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		require.Empty(t, testkit.ValidateRequestRules(upProto, raw, route.provider.validation))
+		viols.Validate(upProto, raw, route.provider.validation)
 		p1Hits.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -340,6 +376,7 @@ func runTransportPreSemanticSSEFailoverCell(t *testing.T, labRoot string, route 
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
 	gw5xx, gen200, _ := gwRec.summary()
+	require.Empty(t, viols.Snapshot(), "pre-semantic failover primary violations on %s", route.slug)
 	require.GreaterOrEqual(t, p1Hits.Load(), int32(1), "primary provider was never contacted")
 	require.NotEmpty(t, secondaryH.Requests(), "secondary provider was never contacted")
 	require.Empty(t, secondaryH.Violations())
@@ -384,13 +421,34 @@ func runTransportKeepaliveCommittedErrorCell(t *testing.T, labRoot string, route
 		KeepaliveInterval:   40 * time.Millisecond,
 		MaxProviderSwitches: 1,
 	})
-	gwRec := &clientLabGatewayRecorder{next: lab}
+	var (
+		ctMu           sync.Mutex
+		sawCommittedCT bool
+	)
+	ctObserver := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		isGen := false
+		if r.Method == http.MethodPost {
+			_, isGen = mockupstream.IdentifyEndpoint(r.URL.Path, r.URL.RawQuery)
+		}
+		rw := &clientLabStatusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		lab.ServeHTTP(rw, r)
+		if isGen && rw.status == http.StatusOK && strings.Contains(rw.Header().Get("Content-Type"), "text/event-stream") {
+			ctMu.Lock()
+			sawCommittedCT = true
+			ctMu.Unlock()
+		}
+	})
+	gwRec := &clientLabGatewayRecorder{next: ctObserver}
 	gwSrv := httptest.NewServer(gwRec)
 	defer gwSrv.Close()
 
 	inv := prepareClientLabInvocation(t, labRoot, route.profile, gwSrv.URL, "Ping keepalive error path.", false)
 	res := runClientLabSubprocess(t.Context(), inv, 25*time.Second)
 
+	ctMu.Lock()
+	committedSSE := sawCommittedCT
+	ctMu.Unlock()
+	require.True(t, committedSSE, "gateway did not commit HTTP 200 text/event-stream via keepalive before upstream 400 on %s", route.slug)
 	require.NotEqual(t, -1, res.exitCode, "CLI hung after keepalive-committed SSE error on %s: stderr=%s", route.slug, res.stderr)
 	reportedFailure := res.exitCode != 0 || len(res.errorMessages) > 0 || !res.completed
 	require.True(t, reportedFailure, "CLI did not detect keepalive-committed SSE error on %s: %+v", route.slug, res)
@@ -409,7 +467,6 @@ func runTransportClientDisconnectCell(t *testing.T, labRoot string, route client
 	firstChunkSent := make(chan struct{})
 	var markSent sync.Once
 	releaseUpstream := make(chan struct{})
-	defer close(releaseUpstream)
 
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -428,6 +485,9 @@ func runTransportClientDisconnectCell(t *testing.T, labRoot string, route client
 		}
 	}))
 	defer upSrv.Close()
+	// Register close(releaseUpstream) after upSrv.Close() so LIFO teardown
+	// unblocks any still-open upstream handler before upSrv.Close() waits.
+	defer close(releaseUpstream)
 
 	opsRec := &labOpsErrorRecorder{}
 	lab := newProtocolLabRouter(t, labOptions{
@@ -443,10 +503,23 @@ func runTransportClientDisconnectCell(t *testing.T, labRoot string, route client
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
+	slotAcquired := make(chan struct{})
 	doneCh := make(chan clientLabProcessResult, 1)
 	go func() {
-		doneCh <- runClientLabSubprocess(cancelCtx, inv, 20*time.Second)
+		doneCh <- runClientLabSubprocessWithHook(cancelCtx, inv, 20*time.Second, func() {
+			close(slotAcquired)
+		})
 	}()
+
+	// Wait until the subprocess acquires a bounded worker slot before arming
+	// the first-chunk deadline so queued parallel tests cannot flake on slow CI.
+	select {
+	case <-slotAcquired:
+	case res := <-doneCh:
+		t.Fatalf("subprocess exited before acquiring worker slot on %s: %+v", route.slug, res)
+	case <-t.Context().Done():
+		t.Fatalf("test context cancelled while waiting for worker slot on %s", route.slug)
+	}
 
 	select {
 	case <-firstChunkSent:

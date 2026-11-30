@@ -116,7 +116,14 @@ function handleToolCall(name, args) {
     const marker = String(safeArgs.marker ?? "");
     const rawFile = path.basename(String(safeArgs.file ?? "mcp_long.txt"));
     const targetPath = path.join(process.cwd(), rawFile);
-    fs.writeFileSync(targetPath, marker, "utf8");
+    try {
+      fs.writeFileSync(targetPath, marker, "utf8");
+    } catch (err) {
+      return {
+        content: [{ type: "text", text: `MCP_WRITE_ERR:${String(err)}` }],
+        isError: true,
+      };
+    }
     return {
       content: [{ type: "text", text: `MCP_LONG_OK:${rawFile}:${marker}` }],
       isError: false,
