@@ -183,6 +183,7 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 			nextAfterTurn(capture)
 		}
 	}
+	isCodexCLI := upstreamopenai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.Options != nil && s.Requests.Options.ForceCLI)
 	runtime := gatewayws.PassthroughSession{Parameters: func() gatewayws.Parameters {
 		if s.Runtime != nil {
 			return s.Runtime.Snapshot()
@@ -191,7 +192,7 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 			return *s.Options
 		}
 		return gatewayws.DefaultParameters()
-	}, Port: port, Hooks: coreHooks, Options: gatewayws.PassthroughOptions{ProviderID: provider.Record.ID, OAuth: provider.View().IsOpenAIOAuth(), WriteTimeout: s.openAIWSWriteTimeout(), IdleTimeout: s.openAIWSPassthroughIdleTimeout(), InterTurnIdleTimeout: s.openAIWSIngressInterTurnIdleTimeout()}}
+	}, Port: port, Hooks: coreHooks, Options: gatewayws.PassthroughOptions{ProviderID: provider.Record.ID, OAuth: provider.View().IsOpenAIOAuth(), Codex: isCodexCLI, WriteTimeout: s.openAIWSWriteTimeout(), IdleTimeout: s.openAIWSPassthroughIdleTimeout(), InterTurnIdleTimeout: s.openAIWSIngressInterTurnIdleTimeout()}}
 	return runtime.Run(ctx, passthroughClientFrames{
 		WSClientFrames: gatewayhttp.WSClientFrames{Conn: clientConn},
 		bindResponse:   bindResponseOnce,

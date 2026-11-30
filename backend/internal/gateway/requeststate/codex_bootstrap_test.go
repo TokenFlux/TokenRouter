@@ -1,9 +1,11 @@
 package requeststate
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -419,6 +421,122 @@ func TestNormalizeCodexBootstrapsCombinedPassAndZeroAllocClean(t *testing.T) {
 		}
 	})
 	require.Zero(t, allocs)
+
+	codexAllocs := testing.AllocsPerRun(20, func() {
+		out, res := NormalizeCodexBootstrapsForClient(clean, true)
+		if res.Changed() || len(out) != len(clean) {
+			t.Fatal("unexpected standalone change on clean Codex payload")
+		}
+	})
+	require.Zero(t, codexAllocs)
+
+	cleanWithANSI := bytes.Replace(clean, []byte("code review"), []byte(`\u001b[32mcode review\u001b[0m`), 4)
+	ansiAllocs := testing.AllocsPerRun(20, func() {
+		out, res := NormalizeCodexBootstrapsForClient(cleanWithANSI, true)
+		if res.Changed() || len(out) != len(cleanWithANSI) {
+			t.Fatal("unexpected standalone change on clean ANSI-escaped Codex payload")
+		}
+	})
+	require.Zero(t, ansiAllocs)
+}
+
+// TestNormalizeCodexBootstrapsForClientStandaloneOutputs verifies official
+// Codex standalone function_call_output rewriting across missing, blank, and
+// null call IDs, content arrays, compaction context, and empty orphan removal.
+// Non-Codex requests must retain strict allowlist behavior and leave arbitrary
+// missing-call-ID outputs unchanged for downstream HTTP 400 validation.
+func TestNormalizeCodexBootstrapsForClientStandaloneOutputs(t *testing.T) {
+	t.Run("rewrites named and unnamed standalone outputs for Codex clients", func(t *testing.T) {
+		body := []byte(`{"model":"gpt-6.2-astra","previous_response_id":null,"metadata":{"seq":9007199254740993},"input":[` +
+			`{"type":"compaction","encrypted_content":"enc_1"},` +
+			`{"type":"function_call_output","namespace":"codex_tui","name":"goal_objective","call_id":null,"output":"Finish the refactor"},` +
+			`{"type":"function_call_output","namespace":"codex_app","name":"codex_apps_open_page","call_id":"  ","output":[{"type":"output_text","text":"Open page state"},{"type":"input_image","image_url":"https://example.com/a.png"}]},` +
+			`{"type":"function_call_output","output":{"status":"ready"}}` +
+			`]}`)
+
+		got, res := NormalizeCodexBootstrapsForClient(body, true)
+		require.True(t, res.StandaloneChanged)
+		require.False(t, res.AutomationChanged)
+		require.False(t, res.DelegationChanged)
+		require.Equal(t, 3, res.RewrittenCount)
+		require.Equal(t, 0, res.DroppedCount)
+		require.Equal(t, []string{"codex_tui:goal_objective", "codex_app:codex_apps_open_page", "<unnamed>"}, res.ItemLabels)
+		require.Equal(t, "9007199254740993", gjson.GetBytes(got, "metadata.seq").Raw)
+		require.Equal(t, "compaction", gjson.GetBytes(got, "input.0.type").String())
+		require.Equal(t, "message", gjson.GetBytes(got, "input.1.type").String())
+		require.Equal(t, "user", gjson.GetBytes(got, "input.1.role").String())
+		require.Equal(t, "Finish the refactor", gjson.GetBytes(got, "input.1.content.0.text").String())
+		require.Equal(t, "input_text", gjson.GetBytes(got, "input.2.content.0.type").String())
+		require.Equal(t, "Open page state", gjson.GetBytes(got, "input.2.content.0.text").String())
+		require.Equal(t, "input_image", gjson.GetBytes(got, "input.2.content.1.type").String())
+		require.Equal(t, `{"status":"ready"}`, gjson.GetBytes(got, "input.3.content.0.text").String())
+
+		nonCodexGot, nonCodexRes := NormalizeCodexBootstrapsForClient(body, false)
+		require.False(t, nonCodexRes.Changed())
+		require.Equal(t, body, nonCodexGot)
+	})
+
+	t.Run("drops empty orphan output when sibling items remain but refuses empty input", func(t *testing.T) {
+		withSibling := []byte(`{"model":"gpt-6.2-astra","input":[` +
+			`{"type":"message","role":"user","content":"continue"},` +
+			`{"type":"function_call_output","name":"empty_ctx","call_id":null,"output":"   "}` +
+			`]}`)
+		got, res := NormalizeCodexBootstrapsForClient(withSibling, true)
+		require.True(t, res.StandaloneChanged)
+		require.Equal(t, 0, res.RewrittenCount)
+		require.Equal(t, 1, res.DroppedCount)
+		require.Equal(t, []string{"empty_ctx"}, res.ItemLabels)
+		require.Equal(t, 1, len(gjson.GetBytes(got, "input").Array()))
+		require.Equal(t, "message", gjson.GetBytes(got, "input.0.type").String())
+
+		soleEmpty := []byte(`{"model":"gpt-6.2-astra","input":[{"type":"function_call_output","name":"empty_ctx","output":""}]}`)
+		soleGot, soleRes := NormalizeCodexBootstrapsForClient(soleEmpty, true)
+		require.False(t, soleRes.Changed())
+		require.Equal(t, soleEmpty, soleGot)
+	})
+
+	t.Run("accepts null call_id on recognized bootstraps and leaves non-function outputs intact", func(t *testing.T) {
+		nullDelegation := []byte(`{"model":"gpt-5","input":[{"type":"function_call_output","namespace":"codex_tui","name":"create_thread","call_id":null,"output":` + mustJSON(t, delegationEnvelope) + `}]}`)
+		got, res := NormalizeCodexBootstrapsForClient(nullDelegation, false)
+		require.True(t, res.DelegationChanged)
+		require.False(t, res.StandaloneChanged)
+		require.Equal(t, "message", gjson.GetBytes(got, "input.0.type").String())
+
+		toolSearchOnly := []byte(`{"model":"gpt-6.2-astra","input":[{"type":"tool_search_output","status":"completed"}]}`)
+		tsGot, tsRes := NormalizeCodexBootstrapsForClient(toolSearchOnly, true)
+		require.False(t, tsRes.Changed())
+		require.Equal(t, toolSearchOnly, tsGot)
+
+		numericCallID := []byte(`{"model":"gpt-6.2-astra","input":[{"type":"function_call_output","call_id":42,"output":"bad"}]}`)
+		numGot, numRes := NormalizeCodexBootstrapsForClient(numericCallID, true)
+		require.False(t, numRes.Changed())
+		require.Equal(t, numericCallID, numGot)
+	})
+
+	t.Run("preserves text parts and raw JSON data arrays while dropping blank structured arrays", func(t *testing.T) {
+		body := []byte(`{"model":"gpt-6.2-astra","input":[` +
+			`{"type":"function_call_output","name":"mcp_text","output":[{"type":"text","text":"MCP text block"}]},` +
+			`{"type":"function_call_output","name":"raw_list","output":[{"file":"a.go"},{"file":"b.go"}]},` +
+			`{"type":"function_call_output","name":"blank_parts","output":[{"type":"input_text","text":"   "}]}` +
+			`]}`)
+
+		got, res := NormalizeCodexBootstrapsForClient(body, true)
+		require.True(t, res.StandaloneChanged)
+		require.Equal(t, 2, res.RewrittenCount)
+		require.Equal(t, 1, res.DroppedCount)
+		require.Equal(t, 2, len(gjson.GetBytes(got, "input").Array()))
+		require.Equal(t, "input_text", gjson.GetBytes(got, "input.0.content.0.type").String())
+		require.Equal(t, "MCP text block", gjson.GetBytes(got, "input.0.content.0.text").String())
+		require.Equal(t, `[{"file":"a.go"},{"file":"b.go"}]`, gjson.GetBytes(got, "input.1.content.0.text").String())
+	})
+
+	t.Run("truncates multibyte UTF-8 labels on rune boundaries", func(t *testing.T) {
+		longChinese := strings.Repeat("工具", 30)
+		label := FormatCodexOutputItemLabel("mcp_中文", longChinese)
+		require.LessOrEqual(t, len(label), maxCodexBootstrapLogLabelLen)
+		require.True(t, utf8.ValidString(label))
+		require.True(t, strings.HasPrefix(label, "mcp_中文:"))
+	})
 }
 
 // BenchmarkNormalizeCodexBootstraps_NoCandidate measures combined bootstrap

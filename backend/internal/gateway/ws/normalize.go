@@ -54,6 +54,11 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 		// the first frame, before moderation and execution consumers read their
 		// normalized content.
 		trimmed = p.PromptReplace(ctx, trimmed)
+		// Normalize Codex standalone missing-call-ID outputs on subsequent turns
+		// with the same client-aware rules applied to the first WebSocket frame.
+		if normalizedFrame, normRes := requeststate.NormalizeCodexBootstrapsForClient(trimmed, o.Codex); normRes.Changed() {
+			trimmed = normalizedFrame
+		}
 	}
 
 	values := gjson.GetManyBytes(trimmed, "type", "model", "prompt_cache_key", "previous_response_id")

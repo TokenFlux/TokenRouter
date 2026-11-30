@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -353,6 +354,11 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			// Apply user replacements before later-frame policy checks, so moderation
 			// and provider normalization inspect the content selected for forwarding.
 			payload = p.PromptReplace(ctx, payload)
+			// Normalize Codex standalone missing-call-ID outputs on subsequent
+			// dedicated-session frames before moderation and upstream forwarding.
+			if normalizedPayload, normRes := requeststate.NormalizeCodexBootstrapsForClient(payload, s.Options.Codex); normRes.Changed() {
+				payload = normalizedPayload
+			}
 			eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 			isResponseCreate := eventType == "response.create"
 			responseCreateAt := time.Time{}

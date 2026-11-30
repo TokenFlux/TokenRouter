@@ -178,39 +178,30 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 	} else if changed {
 		body = cappedBody
 	}
-	// Repair automation and delegation bootstrap call outputs in a single pass when
-	// the HTTP backend supports combined screening; session identity retains the pre-repair bytes.
+	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI
+	// Repair automation, delegation, and official Codex standalone missing-call-ID
+	// outputs in one pass; session identity retains the pre-repair bytes.
 	bootstrapStart := time.Now()
-	if combined, hasCombined := h.backend.(interface {
-		NormalizeBootstraps([]byte) ([]byte, bool, bool)
-	}); hasCombined {
-		normalizedBody, automationChanged, delegationChanged := combined.NormalizeBootstraps(body)
-		if automationChanged || delegationChanged {
-			body = normalizedBody
-		}
-		if automationChanged {
-			reqLog.Info("openai.codex_automation_bootstrap_normalized",
-				zap.String("normalization", "call_output_to_user_message"),
-			)
-		}
-		if delegationChanged {
-			reqLog.Info("openai.codex_delegation_bootstrap_normalized",
-				zap.String("normalization", "call_output_to_user_message"),
-			)
-		}
-	} else {
-		if normalizedBody, changed := h.backend.NormalizeBootstrap(body, false); changed {
-			body = normalizedBody
-			reqLog.Info("openai.codex_automation_bootstrap_normalized",
-				zap.String("normalization", "call_output_to_user_message"),
-			)
-		}
-		if normalizedBody, changed := h.backend.NormalizeBootstrap(body, true); changed {
-			body = normalizedBody
-			reqLog.Info("openai.codex_delegation_bootstrap_normalized",
-				zap.String("normalization", "call_output_to_user_message"),
-			)
-		}
+	normalizedBody, bootstrapResult := h.backend.NormalizeBootstraps(body, isCodexClient)
+	if bootstrapResult.Changed() {
+		body = normalizedBody
+	}
+	if bootstrapResult.AutomationChanged {
+		reqLog.Info("openai.codex_automation_bootstrap_normalized",
+			zap.String("normalization", "call_output_to_user_message"),
+		)
+	}
+	if bootstrapResult.DelegationChanged {
+		reqLog.Info("openai.codex_delegation_bootstrap_normalized",
+			zap.String("normalization", "call_output_to_user_message"),
+		)
+	}
+	if bootstrapResult.StandaloneChanged {
+		reqLog.Info("openai.codex_standalone_output_normalized",
+			zap.Int("rewritten_count", bootstrapResult.RewrittenCount),
+			zap.Int("dropped_count", bootstrapResult.DroppedCount),
+			zap.Strings("item_labels", bootstrapResult.ItemLabels),
+		)
 	}
 	bootstrapElapsed = time.Since(bootstrapStart)
 	timing.ObserveSubstage(c.Request.Context(), "bootstrap_ms", bootstrapElapsed)
@@ -296,7 +287,7 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 	// Client-declared image intent controls permissions, concurrency, and provider capability; broader intent
 	// guides tools and billing.
 	imageIntent := h.backend.ExplicitImageIntent("/v1/responses", routingModel, forwardBody)
-	selectionCtx := media.WithResponsesImageSelection(c.Request.Context(), forwardBody, openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI)
+	selectionCtx := media.WithResponsesImageSelection(c.Request.Context(), forwardBody, isCodexClient)
 	if imageIntent {
 		// Use group-mapped client image intent for the image-family concurrency marker.
 		selectionCtx = h.backend.ImageContext(selectionCtx)

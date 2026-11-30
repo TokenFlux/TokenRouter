@@ -78,6 +78,25 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	// additional tool models with Key rules so session hashing sees the same
 	// accepted first request.
 	firstMessage = p.Prompt(ctx, firstMessage)
+	// Normalize Codex standalone missing-call-ID outputs before model rewriting
+	// and continuation coverage inspection so valid client sessions are not
+	// treated as unlinked tool history.
+	if normalizedFirst, normRes := requeststate.NormalizeCodexBootstrapsForClient(firstMessage, in.Codex); normRes.Changed() {
+		firstMessage = normalizedFirst
+		if normRes.AutomationChanged {
+			reqLog.Info("openai.codex_automation_bootstrap_normalized", EntryString("normalization", "call_output_to_user_message"))
+		}
+		if normRes.DelegationChanged {
+			reqLog.Info("openai.codex_delegation_bootstrap_normalized", EntryString("normalization", "call_output_to_user_message"))
+		}
+		if normRes.StandaloneChanged {
+			reqLog.Info("openai.codex_standalone_output_normalized",
+				EntryInt("rewritten_count", normRes.RewrittenCount),
+				EntryInt("dropped_count", normRes.DroppedCount),
+				EntryString("item_labels", strings.Join(normRes.ItemLabels, ",")),
+			)
+		}
+	}
 	firstMessage, err = modeltrace.RewriteAPIKeyAdditionalModels(firstMessage, apiKey.ModelMapping)
 	if err != nil {
 		p.Close(1008, "invalid websocket tool model")

@@ -8,30 +8,35 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
-// codex_bootstrap.go recognizes Codex bootstrap tool-output items and rewrites
-// them as user input messages.
-// Codex can inject delegation or automation bootstrap text using a
-// tool-output-shaped item without a call identifier. Recognized bootstrap items
-// are reclassified as user messages at their existing input positions,
-// retaining the output text as the user input.
+// codex_bootstrap.go recognizes Codex bootstrap and standalone tool-output
+// items lacking a call identifier and rewrites them into standard user
+// messages. Codex can inject delegation, automation, ambient context, or
+// post-compaction standalone function_call_output items without a call_id,
+// which strict Responses HTTP validators and upstreams reject.
 //
 // Conservative byte and zero-copy input screening skips full uniqueness and map
-// decoding when no missing-ID bootstrap candidate can exist. When a candidate
-// is present, the normalizer rejects duplicate JSON members before decoding an
-// object so conflicting discriminators or identities cannot silently collapse
-// during a rewrite. Candidate items need absent or blank string call IDs;
-// delegation permits other identified history and a string previous response ID,
-// while automation permits only bootstrap context. Narrow text/XML recognition
-// decides which items qualify and json.Number retains unrelated numeric
-// spelling during whole-object encoding. Declined requests return the supplied
-// bytes; recognition establishes a supported format, leaving authorization and
-// source trust with the caller.
+// decoding when no missing-ID candidate can exist. When a candidate is present,
+// the normalizer rejects duplicate JSON members before decoding an object so
+// conflicting discriminators or identities cannot silently collapse during a
+// rewrite. Recognized automation and delegation shapes convert for any caller,
+// while official Codex clients also normalize any remaining missing-call-ID
+// function_call_output items by converting non-empty output into user content
+// or dropping empty orphans when other input items remain. Declined requests
+// return the supplied bytes unchanged.
+
+// These bounds cap diagnostic label collection on standalone output rewrites so
+// request logs stay compact and free of payload text.
+const (
+	maxCodexBootstrapLogLabels   = 8
+	maxCodexBootstrapLogLabelLen = 64
+)
 
 var (
 	// These byte markers screen raw JSON before structural candidate inspection;
@@ -42,36 +47,92 @@ var (
 	codexBootstrapTUINamespaceNeedle  = []byte("codex_tui")
 )
 
+// CodexBootstrapNormalizationResult records which normalization paths modified
+// a Responses payload along with bounded, content-free labels for logging.
+type CodexBootstrapNormalizationResult struct {
+	// AutomationChanged, DelegationChanged, and StandaloneChanged report which
+	// normalization passes modified input items. Any true flag indicates callers
+	// should adopt the returned payload slice instead of the input bytes.
+	AutomationChanged bool // recognized automation prompt or heartbeat rewritten
+	DelegationChanged bool // recognized delegation envelope rewritten
+	StandaloneChanged bool // official Codex standalone output rewritten or dropped
+	RewrittenCount    int  // total outputs converted into user messages
+	DroppedCount      int  // empty orphan outputs removed from input
+	// ItemLabels holds deduplicated, truncated namespace:name identifiers from
+	// normalized standalone outputs without copying payload text.
+	ItemLabels []string // bounded sanitized labels for diagnostics
+}
+
+// Changed reports whether any bootstrap or standalone normalization pass
+// modified the request payload.
+func (r CodexBootstrapNormalizationResult) Changed() bool {
+	return r.AutomationChanged || r.DelegationChanged || r.StandaloneChanged
+}
+
 // NormalizeCodexBootstraps evaluates automation and delegation bootstrap
 // repairs in sequence while validating member uniqueness and decoding the
 // request object at most once. It returns the resulting bytes alongside
 // separate change flags for automation and delegation; declined requests return
 // the supplied slice and false flags.
 func NormalizeCodexBootstraps(body []byte) ([]byte, bool, bool) {
-	if !mayContainCodexBootstrapCandidate(body, true, true) {
-		return body, false, false
+	normalized, result := NormalizeCodexBootstrapsForClient(body, false)
+	return normalized, result.AutomationChanged, result.DelegationChanged
+}
+
+// NormalizeCodexBootstrapsForClient evaluates recognized automation and
+// delegation bootstraps and, when isCodexClient is true, normalizes remaining
+// standalone function_call_output items lacking a usable call_id. Clean
+// payloads return the original slice with zero allocations.
+//
+// Recognized automation and delegation envelopes run before the Codex-only
+// fallback so existing classification flags remain accurate. On official Codex
+// requests, any leftover missing-call-ID function_call_output with usable
+// output is rewritten in place as a user message, while empty orphans are
+// dropped only when at least one other input item remains. Duplicate JSON keys
+// or malformed non-string call_id values decline rewriting and return body
+// unchanged.
+func NormalizeCodexBootstrapsForClient(body []byte, isCodexClient bool) ([]byte, CodexBootstrapNormalizationResult) {
+	if !mayContainCodexBootstrapCandidate(body, true, true, isCodexClient) {
+		return body, CodexBootstrapNormalizationResult{}
 	}
 	// A map rewrite would collapse duplicate members and choose one identity or
 	// discriminator. Decline before decoding so the supplied ambiguity remains visible.
 	if !HasUniqueJSONMembers(body) {
-		return body, false, false
+		return body, CodexBootstrapNormalizationResult{}
 	}
 	request, ok := decodeCodexBootstrapRequest(body)
 	if !ok {
-		return body, false, false
+		return body, CodexBootstrapNormalizationResult{}
 	}
-	automationChanged := applyCodexCallOutputBootstrap(request, IsCodexAutomationCandidate, false)
-	delegationChanged := applyCodexCallOutputBootstrap(request, IsCodexDelegationCandidate, true)
-	if !automationChanged && !delegationChanged {
-		return body, false, false
+
+	var result CodexBootstrapNormalizationResult
+	if rewritten := applyCodexCallOutputBootstrap(request, IsCodexAutomationCandidate, false); rewritten > 0 {
+		result.AutomationChanged = true
+		result.RewrittenCount += rewritten
 	}
-	normalized, err := json.Marshal(request)
+	if rewritten := applyCodexCallOutputBootstrap(request, IsCodexDelegationCandidate, true); rewritten > 0 {
+		result.DelegationChanged = true
+		result.RewrittenCount += rewritten
+	}
+	if isCodexClient {
+		standaloneRewritten, standaloneDropped, labels := applyCodexStandaloneFunctionCallOutputs(request)
+		if standaloneRewritten > 0 || standaloneDropped > 0 {
+			result.StandaloneChanged = true
+			result.RewrittenCount += standaloneRewritten
+			result.DroppedCount += standaloneDropped
+			result.ItemLabels = labels
+		}
+	}
+	if !result.Changed() {
+		return body, CodexBootstrapNormalizationResult{}
+	}
+	normalized, err := wirejson.Marshal(request)
 	if err != nil {
 		// Reencoding failed after temporary object changes. Retain the original
 		// request so callers cannot adopt a partial bootstrap conversion.
-		return body, false, false
+		return body, CodexBootstrapNormalizationResult{}
 	}
-	return normalized, automationChanged, delegationChanged
+	return normalized, result
 }
 
 // NormalizeCodexDelegationBootstrap reclassifies recognized missing-ID
@@ -79,7 +140,7 @@ func NormalizeCodexBootstraps(body []byte) ([]byte, bool, bool) {
 // calls or item references and string previous-response evidence; declined
 // input retains the supplied slice and false.
 func NormalizeCodexDelegationBootstrap(body []byte) ([]byte, bool) {
-	if !mayContainCodexBootstrapCandidate(body, false, true) {
+	if !mayContainCodexBootstrapCandidate(body, false, true, false) {
 		return body, false
 	}
 	// A resumed delegation can accompany identified call history. Permit that
@@ -92,7 +153,7 @@ func NormalizeCodexDelegationBootstrap(body []byte) ([]byte, bool) {
 // call/reference context declines bootstrap conversion, returning the supplied
 // bytes and false.
 func NormalizeCodexAutomationBootstrap(body []byte) ([]byte, bool) {
-	if !mayContainCodexBootstrapCandidate(body, true, false) {
+	if !mayContainCodexBootstrapCandidate(body, true, false, false) {
 		return body, false
 	}
 	return NormalizeCodexCallOutputBootstrap(body, IsCodexAutomationCandidate, false)
@@ -104,8 +165,8 @@ func NormalizeCodexAutomationBootstrap(body []byte) ([]byte, bool) {
 // and conversion and must leave decoded items unchanged.
 //
 // Unique-member validation precedes decoding so a conflicting field cannot
-// disappear when the object is rebuilt. Candidate call_id values may be absent
-// or blank strings; ordinary identified history is admitted only when
+// disappear when the object is rebuilt. Candidate call_id values may be absent,
+// null, or blank strings; ordinary identified history is admitted only when
 // allowHistoricalContext is true. Rewritten items retain their output text and
 // input order while losing their tool-output wrapper. The whole object is
 // reencoded with json.Number values, and any rejection or lack of conversion
@@ -120,10 +181,10 @@ func NormalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]
 	if !ok {
 		return body, false
 	}
-	if !applyCodexCallOutputBootstrap(request, isCandidate, allowHistoricalContext) {
+	if applyCodexCallOutputBootstrap(request, isCandidate, allowHistoricalContext) == 0 {
 		return body, false
 	}
-	normalized, err := json.Marshal(request)
+	normalized, err := wirejson.Marshal(request)
 	if err != nil {
 		// Reencoding failed after temporary object changes. Retain the original
 		// request so callers cannot adopt a partial bootstrap conversion.
@@ -133,11 +194,13 @@ func NormalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]
 }
 
 // mayContainCodexBootstrapCandidate conservatively screens body for any
-// automation or delegation bootstrap item before full uniqueness and map
-// decoding. False guarantees that neither selected normalizer can rewrite body;
-// escaped JSON keys conservatively return true so full decoding decides.
-func mayContainCodexBootstrapCandidate(body []byte, checkAutomation, checkDelegation bool) bool {
-	if len(body) == 0 || (!checkAutomation && !checkDelegation) {
+// automation, delegation, or Codex standalone missing-call-ID item before full
+// uniqueness and map decoding. False guarantees that no selected normalizer can
+// rewrite body; escaped object keys or escaped discriminator fields
+// conservatively return true so full decoding decides, while Unicode escapes
+// inside ordinary payload text such as terminal ANSI codes stay zero-alloc.
+func mayContainCodexBootstrapCandidate(body []byte, checkAutomation, checkDelegation, allowGenericStandalone bool) bool {
+	if len(body) == 0 || (!checkAutomation && !checkDelegation && !allowGenericStandalone) {
 		return false
 	}
 	hasUnicodeEscape := bytes.Contains(body, codexBootstrapUnicodeEscapeNeedle)
@@ -145,10 +208,12 @@ func mayContainCodexBootstrapCandidate(body []byte, checkAutomation, checkDelega
 		if !bytes.Contains(body, codexBootstrapOutputTypeNeedle) {
 			return false
 		}
-		hasApp := bytes.Contains(body, codexBootstrapAppNamespaceNeedle)
-		hasTUI := checkDelegation && bytes.Contains(body, codexBootstrapTUINamespaceNeedle)
-		if !hasApp && !hasTUI {
-			return false
+		if !allowGenericStandalone {
+			hasApp := bytes.Contains(body, codexBootstrapAppNamespaceNeedle)
+			hasTUI := checkDelegation && bytes.Contains(body, codexBootstrapTUINamespaceNeedle)
+			if !hasApp && !hasTUI {
+				return false
+			}
 		}
 	}
 
@@ -156,72 +221,266 @@ func mayContainCodexBootstrapCandidate(body []byte, checkAutomation, checkDelega
 	if !root.IsObject() {
 		return false
 	}
-	foundCandidate := false
-	root.ForEach(func(key, value gjson.Result) bool {
-		// Escaped root keys can alias input or previous_response_id; let the full
-		// uniqueness and map decoder evaluate those rare representations.
-		if strings.Contains(key.Raw, `\u`) {
-			foundCandidate = true
-			return false
+	inputRaw, escapedRootKey, foundInput := findObjectMemberRaw(root.Raw, "input")
+	if escapedRootKey {
+		return true
+	}
+	if !foundInput {
+		return false
+	}
+	return inputRawContainsCodexBootstrapCandidate(inputRaw, checkAutomation, checkDelegation, allowGenericStandalone)
+}
+
+// findObjectMemberRaw walks top-level keys of a JSON object string without
+// heap allocations. It reports whether any top-level key contains a Unicode
+// escape so callers can fall back to full decoding, and returns the raw value
+// slice of the first exact match for targetKey.
+func findObjectMemberRaw(raw, targetKey string) (string, bool, bool) {
+	if len(raw) < 2 || raw[0] != '{' {
+		return "", false, false
+	}
+	i := 1
+	var matchedVal string
+	found := false
+	for i < len(raw) {
+		for i < len(raw) && isJSONWhitespaceOrComma(raw[i]) {
+			i++
 		}
-		if key.Str != "input" || !value.IsArray() {
+		if i >= len(raw) || raw[i] == '}' {
+			break
+		}
+		if raw[i] != '"' {
+			return "", true, false
+		}
+		keyEnd := scanJSONStringEnd(raw, i)
+		if keyEnd <= i {
+			return "", true, false
+		}
+		keyRaw := raw[i+1 : keyEnd-1]
+		if strings.Contains(keyRaw, `\u`) {
+			return "", true, false
+		}
+		i = keyEnd
+		for i < len(raw) && isJSONWhitespace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] != ':' {
+			return "", true, false
+		}
+		i++
+		for i < len(raw) && isJSONWhitespace(raw[i]) {
+			i++
+		}
+		valEnd := scanJSONValueEnd(raw, i)
+		if valEnd <= i {
+			return "", true, false
+		}
+		if !found && keyRaw == targetKey {
+			matchedVal = raw[i:valEnd]
+			found = true
+		}
+		i = valEnd
+	}
+	return matchedVal, false, found
+}
+
+// objectHasEscapedTopLevelKey reports whether a JSON object string has any
+// top-level key containing a Unicode escape or malformed syntax.
+func objectHasEscapedTopLevelKey(raw string) bool {
+	if len(raw) < 2 || raw[0] != '{' {
+		return false
+	}
+	i := 1
+	for i < len(raw) {
+		for i < len(raw) && isJSONWhitespaceOrComma(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] == '}' {
+			break
+		}
+		if raw[i] != '"' {
 			return true
 		}
-		value.ForEach(func(_, item gjson.Result) bool {
-			if !item.IsObject() {
-				return true
-			}
-			var typ, namespace, name string
-			var hasOutput, disallowedCallID, escapedKey bool
-			item.ForEach(func(itemKey, itemVal gjson.Result) bool {
-				if strings.Contains(itemKey.Raw, `\u`) {
-					escapedKey = true
-					return false
-				}
-				switch itemKey.Str {
-				case "type":
-					if itemVal.Type == gjson.String {
-						typ = itemVal.Str
-					}
-				case "namespace":
-					if itemVal.Type == gjson.String {
-						namespace = itemVal.Str
-					}
-				case "name":
-					if itemVal.Type == gjson.String {
-						name = itemVal.Str
-					}
-				case "output":
-					if itemVal.Type == gjson.String {
-						hasOutput = true
-					}
-				case "call_id":
-					if itemVal.Type != gjson.String || strings.TrimSpace(itemVal.Str) != "" {
-						disallowedCallID = true
-					}
-				}
-				return true
-			})
-			if escapedKey {
-				foundCandidate = true
-				return false
-			}
-			if typ != "function_call_output" || !hasOutput || disallowedCallID {
-				return true
-			}
-			if checkAutomation && namespace == "codex_app" && name == "automation_update" {
-				foundCandidate = true
-				return false
-			}
-			if checkDelegation && IsCodexDelegationTool(namespace, name) {
-				foundCandidate = true
-				return false
-			}
+		keyEnd := scanJSONStringEnd(raw, i)
+		if keyEnd <= i {
 			return true
-		})
-		return !foundCandidate
-	})
-	return foundCandidate
+		}
+		if strings.Contains(raw[i+1:keyEnd-1], `\u`) {
+			return true
+		}
+		i = keyEnd
+		for i < len(raw) && isJSONWhitespace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] != ':' {
+			return true
+		}
+		i++
+		for i < len(raw) && isJSONWhitespace(raw[i]) {
+			i++
+		}
+		valEnd := scanJSONValueEnd(raw, i)
+		if valEnd <= i {
+			return true
+		}
+		i = valEnd
+	}
+	return false
+}
+
+// isJSONWhitespace reports whether b is one of the four JSON whitespace bytes.
+func isJSONWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+// isJSONWhitespaceOrComma reports whether b separates elements or members in
+// JSON arrays and objects.
+func isJSONWhitespaceOrComma(b byte) bool {
+	return b == ',' || isJSONWhitespace(b)
+}
+
+// inputRawContainsCodexBootstrapCandidate scans a raw JSON array slice for a
+// matching missing-call-ID function_call_output using borrowed gjson lookups
+// without per-item closure allocations. Escaped keys or escaped discriminator
+// values conservatively return true while escapes inside ordinary output text
+// do not trigger heap allocations.
+func inputRawContainsCodexBootstrapCandidate(raw string, checkAutomation, checkDelegation, allowGenericStandalone bool) bool {
+	if len(raw) < 2 || raw[0] != '[' {
+		return false
+	}
+	// Walk top-level JSON array elements directly over borrowed bytes so clean
+	// Codex histories with populated call_id values incur zero heap allocations.
+	i := 1
+	for i < len(raw) {
+		for i < len(raw) && isJSONWhitespaceOrComma(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] == ']' {
+			break
+		}
+		elemEnd := scanJSONValueEnd(raw, i)
+		if elemEnd <= i {
+			return true
+		}
+		elem := raw[i:elemEnd]
+		i = elemEnd
+		if len(elem) < 2 || elem[0] != '{' {
+			continue
+		}
+		elemHasEscape := strings.Contains(elem, `\u`)
+		if !elemHasEscape && !strings.Contains(elem, "function_call_output") {
+			continue
+		}
+		if elemHasEscape && objectHasEscapedTopLevelKey(elem) {
+			return true
+		}
+		item := gjson.Parse(elem)
+		if itemMatchesCodexCandidate(item, checkAutomation, checkDelegation, allowGenericStandalone) {
+			return true
+		}
+	}
+	return false
+}
+
+// itemMatchesCodexCandidate reports whether a single input object is a
+// missing-call-ID function_call_output eligible for rewriting, conservatively
+// returning true when a discriminator or identity value contains a Unicode
+// escape.
+func itemMatchesCodexCandidate(item gjson.Result, checkAutomation, checkDelegation, allowGenericStandalone bool) bool {
+	typeRes := item.Get("type")
+	if strings.Contains(typeRes.Raw, `\u`) {
+		return true
+	}
+	if typeRes.Type != gjson.String || typeRes.Str != "function_call_output" {
+		return false
+	}
+	callID := item.Get("call_id")
+	if strings.Contains(callID.Raw, `\u`) {
+		return true
+	}
+	if callID.Exists() && callID.Type != gjson.Null && (callID.Type != gjson.String || strings.TrimSpace(callID.Str) != "") {
+		return false
+	}
+	if allowGenericStandalone {
+		return true
+	}
+	if item.Get("output").Type != gjson.String {
+		return false
+	}
+	namespace := item.Get("namespace")
+	name := item.Get("name")
+	if strings.Contains(namespace.Raw, `\u`) || strings.Contains(name.Raw, `\u`) {
+		return true
+	}
+	if namespace.Type != gjson.String || name.Type != gjson.String {
+		return false
+	}
+	if checkAutomation && namespace.Str == "codex_app" && name.Str == "automation_update" {
+		return true
+	}
+	return checkDelegation && IsCodexDelegationTool(namespace.Str, name.Str)
+}
+
+// scanJSONValueEnd returns the exclusive end offset of one JSON value starting
+// at start in raw, or start when the value is truncated or malformed.
+func scanJSONValueEnd(raw string, start int) int {
+	if start >= len(raw) {
+		return start
+	}
+	switch raw[start] {
+	case '"':
+		return scanJSONStringEnd(raw, start)
+	case '{', '[':
+		depth := 0
+		for i := start; i < len(raw); i++ {
+			switch raw[i] {
+			case '"':
+				end := scanJSONStringEnd(raw, i)
+				if end <= i {
+					return start
+				}
+				i = end - 1
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1
+				}
+			}
+		}
+		return start
+	default:
+		i := start
+		for i < len(raw) {
+			switch raw[i] {
+			case ',', ']', '}', ' ', '\t', '\r', '\n':
+				return i
+			}
+			i++
+		}
+		return i
+	}
+}
+
+// scanJSONStringEnd returns the exclusive end offset of a quoted JSON string
+// starting at start, or start when the string is unterminated.
+func scanJSONStringEnd(raw string, start int) int {
+	escaped := false
+	for i := start + 1; i < len(raw); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if raw[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if raw[i] == '"' {
+			return i + 1
+		}
+	}
+	return start
 }
 
 // decodeCodexBootstrapRequest decodes body into a number-preserving top-level
@@ -240,18 +499,19 @@ func decodeCodexBootstrapRequest(body []byte) (map[string]any, bool) {
 }
 
 // applyCodexCallOutputBootstrap validates context and rewrites qualifying
-// missing-ID bootstrap items inside a decoded request object. All validation
-// completes before input mutation, so a false result leaves request unchanged.
-func applyCodexCallOutputBootstrap(request map[string]any, isCandidate func(map[string]any) bool, allowHistoricalContext bool) bool {
+// missing-ID bootstrap items inside a decoded request object, returning the
+// count of rewritten items. All validation completes before input mutation, so
+// a zero result leaves request unchanged.
+func applyCodexCallOutputBootstrap(request map[string]any, isCandidate func(map[string]any) bool, allowHistoricalContext bool) int {
 	if previousResponseID, exists := request["previous_response_id"]; exists {
 		value, ok := previousResponseID.(string)
 		if !ok || (!allowHistoricalContext && strings.TrimSpace(value) != "") {
-			return false
+			return 0
 		}
 	}
 	input, ok := request["input"].([]any)
 	if !ok {
-		return false
+		return 0
 	}
 
 	// Validate surrounding call identities before adopting any conversion.
@@ -264,10 +524,8 @@ func applyCodexCallOutputBootstrap(request map[string]any, isCandidate func(map[
 		}
 		typ := StringField(item, "type")
 		if isCandidate(item) {
-			callIDValue, exists := item["call_id"]
-			callID, isString := callIDValue.(string)
-			if exists && (!isString || strings.TrimSpace(callID) != "") {
-				return false
+			if !isMissingOrBlankCallID(item) {
+				return 0
 			}
 			continue
 		}
@@ -275,17 +533,17 @@ func applyCodexCallOutputBootstrap(request map[string]any, isCandidate func(map[
 			if allowHistoricalContext && strings.TrimSpace(StringField(item, "id")) != "" {
 				continue
 			}
-			return false
+			return 0
 		}
 		if strings.HasSuffix(typ, "_call") || IsResponsesCallOutputType(typ) {
 			if allowHistoricalContext && strings.TrimSpace(StringField(item, "call_id")) != "" {
 				continue
 			}
-			return false
+			return 0
 		}
 	}
 
-	changed := false
+	rewritten := 0
 	for i, raw := range input {
 		item, ok := raw.(map[string]any)
 		if !ok || !isCandidate(item) {
@@ -297,17 +555,249 @@ func applyCodexCallOutputBootstrap(request map[string]any, isCandidate func(map[
 		}
 		// The candidate lacks a call ID, so its tool-output wrapper cannot name a
 		// prior invocation. Give its text a user-message wrapper at the same position.
-		input[i] = map[string]any{
-			"type": "message",
-			"role": "user",
-			"content": []any{map[string]any{
-				"type": "input_text",
-				"text": output,
-			}},
-		}
-		changed = true
+		input[i] = buildCodexUserMessageItem([]any{map[string]any{
+			"type": "input_text",
+			"text": output,
+		}})
+		rewritten++
 	}
-	return changed
+	return rewritten
+}
+
+// applyCodexStandaloneFunctionCallOutputs rewrites or drops missing-call-ID
+// function_call_output items for official Codex requests. It preserves valid
+// sibling tool calls, compaction records, and message ordering while refusing
+// to produce an empty input array.
+//
+// Items with non-empty string, content-part array, or JSON object output are
+// converted in place into user messages so ambient context, goals, or
+// post-compaction outputs survive forwarding. Items with absent or empty output
+// are dropped only when at least one other item remains in input; otherwise the
+// request is left untouched for downstream HTTP 400 validation.
+func applyCodexStandaloneFunctionCallOutputs(request map[string]any) (int, int, []string) {
+	if previousResponseID, exists := request["previous_response_id"]; exists && previousResponseID != nil {
+		if _, ok := previousResponseID.(string); !ok {
+			return 0, 0, nil
+		}
+	}
+	input, ok := request["input"].([]any)
+	if !ok || len(input) == 0 {
+		return 0, 0, nil
+	}
+
+	type standaloneAction struct {
+		rewrite bool
+		drop    bool
+		content []any
+	}
+	actions := make([]standaloneAction, len(input))
+	rewritten := 0
+	dropped := 0
+	var labels []string
+	var seenLabels map[string]struct{}
+
+	for i, raw := range input {
+		item, ok := raw.(map[string]any)
+		if !ok || StringField(item, "type") != "function_call_output" {
+			continue
+		}
+		if !isMissingOrBlankCallID(item) {
+			continue
+		}
+		if content, hasContent := extractCodexOutputUserContent(item["output"]); hasContent {
+			actions[i] = standaloneAction{rewrite: true, content: content}
+			rewritten++
+		} else {
+			actions[i] = standaloneAction{drop: true}
+			dropped++
+		}
+		label := FormatCodexOutputItemLabel(StringField(item, "namespace"), StringField(item, "name"))
+		if label != "" && len(labels) < maxCodexBootstrapLogLabels {
+			if seenLabels == nil {
+				seenLabels = make(map[string]struct{}, maxCodexBootstrapLogLabels)
+			}
+			if _, exists := seenLabels[label]; !exists {
+				seenLabels[label] = struct{}{}
+				labels = append(labels, label)
+			}
+		}
+	}
+	if rewritten == 0 && dropped == 0 {
+		return 0, 0, nil
+	}
+	// Never collapse input to an empty array by dropping the sole orphan item;
+	// keep the original payload so normal validation rejects it with HTTP 400.
+	if dropped == len(input) {
+		return 0, 0, nil
+	}
+
+	if dropped == 0 {
+		for i, act := range actions {
+			if act.rewrite {
+				input[i] = buildCodexUserMessageItem(act.content)
+			}
+		}
+		return rewritten, 0, labels
+	}
+
+	filtered := make([]any, 0, len(input)-dropped)
+	for i, raw := range input {
+		act := actions[i]
+		if act.drop {
+			continue
+		}
+		if act.rewrite {
+			filtered = append(filtered, buildCodexUserMessageItem(act.content))
+			continue
+		}
+		filtered = append(filtered, raw)
+	}
+	request["input"] = filtered
+	return rewritten, dropped, labels
+}
+
+// isMissingOrBlankCallID reports whether item omits call_id or supplies a null
+// or whitespace-only string value. Non-string non-nil values return false so
+// malformed numeric or object IDs are left for strict validation.
+func isMissingOrBlankCallID(item map[string]any) bool {
+	callIDValue, exists := item["call_id"]
+	if !exists || callIDValue == nil {
+		return true
+	}
+	callID, isString := callIDValue.(string)
+	return isString && strings.TrimSpace(callID) == ""
+}
+
+// buildCodexUserMessageItem wraps normalized content parts in a standard
+// Responses user message object.
+func buildCodexUserMessageItem(content []any) map[string]any {
+	return map[string]any{
+		"type":    "message",
+		"role":    "user",
+		"content": content,
+	}
+}
+
+// extractCodexOutputUserContent converts a standalone function_call_output
+// payload into Responses user-message content parts. Strings, supported
+// content-part arrays, non-empty JSON data arrays, and non-empty JSON objects
+// are accepted; blank strings, nil, empty containers, and structured part
+// arrays with only blank text return false.
+func extractCodexOutputUserContent(raw any) ([]any, bool) {
+	switch value := raw.(type) {
+	case string:
+		if strings.TrimSpace(value) == "" {
+			return nil, false
+		}
+		return []any{map[string]any{
+			"type": "input_text",
+			"text": value,
+		}}, true
+	case []any:
+		if len(value) == 0 {
+			return nil, false
+		}
+		parts := make([]any, 0, len(value))
+		sawStructuredPart := false
+		for _, elem := range value {
+			part, ok := elem.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(StringField(part, "type")) {
+			case "input_text":
+				sawStructuredPart = true
+				if text := StringField(part, "text"); strings.TrimSpace(text) != "" {
+					parts = append(parts, part)
+				}
+			case "output_text", "text":
+				sawStructuredPart = true
+				if text := StringField(part, "text"); strings.TrimSpace(text) != "" {
+					parts = append(parts, map[string]any{
+						"type": "input_text",
+						"text": text,
+					})
+				}
+			case "input_image", "input_file":
+				sawStructuredPart = true
+				parts = append(parts, part)
+			}
+		}
+		if len(parts) > 0 {
+			return parts, true
+		}
+		// Preserve non-empty raw JSON data arrays as text instead of dropping
+		// them, while still treating structured part arrays with only blank text
+		// as empty orphans.
+		if sawStructuredPart {
+			return nil, false
+		}
+		encoded, err := wirejson.Marshal(value)
+		if err != nil || len(encoded) == 0 {
+			return nil, false
+		}
+		return []any{map[string]any{
+			"type": "input_text",
+			"text": string(encoded),
+		}}, true
+	case map[string]any:
+		if len(value) == 0 {
+			return nil, false
+		}
+		encoded, err := wirejson.Marshal(value)
+		if err != nil || len(encoded) == 0 {
+			return nil, false
+		}
+		return []any{map[string]any{
+			"type": "input_text",
+			"text": string(encoded),
+		}}, true
+	default:
+		return nil, false
+	}
+}
+
+// FormatCodexOutputItemLabel builds a compact, UTF-8-safe namespace:name label
+// for logging tool-output normalization and validation diagnostics without
+// inspecting payload text.
+func FormatCodexOutputItemLabel(namespace, name string) string {
+	namespace = strings.TrimSpace(namespace)
+	name = strings.TrimSpace(name)
+	var label string
+	switch {
+	case namespace != "" && name != "":
+		label = namespace + ":" + name
+	case name != "":
+		label = name
+	case namespace != "":
+		label = namespace
+	default:
+		label = "<unnamed>"
+	}
+	return truncateUTF8Bytes(label, maxCodexBootstrapLogLabelLen)
+}
+
+// truncateUTF8Bytes shortens s to at most maxBytes without splitting a
+// multi-byte UTF-8 rune.
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for idx := range s {
+		if idx > maxBytes {
+			break
+		}
+		end = idx
+	}
+	if end == 0 && maxBytes > 0 {
+		_, size := utf8.DecodeRuneInString(s)
+		if size <= maxBytes {
+			return s[:size]
+		}
+		return ""
+	}
+	return s[:end]
 }
 
 // HasUniqueJSONMembers reports whether body contains one complete JSON value

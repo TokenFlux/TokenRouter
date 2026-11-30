@@ -145,6 +145,7 @@ type NormalizeOptions struct {
 	// invokes AliasTools for OAuth only when HTTP bridge mode is not forced.
 	OAuth           bool // OAuth tool aliasing enabled
 	ForceHTTPBridge bool // HTTP bridge mode forced
+	Codex           bool // official Codex client standalone output normalization enabled
 }
 
 // RequestNormalizer validates one turn using the retained session model and

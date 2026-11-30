@@ -195,21 +195,11 @@ func (p openAITextHTTPBackend) PolicyDenied(c *gin.Context) {
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 }
 
-// NormalizeBootstrap delegates delegation or automation bootstrap repair
-// according to the supplied flag. Each helper returns body and adoption state,
-// and the HTTP entry installs returned bytes only for a reported change.
-func (p openAITextHTTPBackend) NormalizeBootstrap(body []byte, delegation bool) ([]byte, bool) {
-	if delegation {
-		return requeststate.NormalizeCodexDelegationBootstrap(body)
-	}
-	return requeststate.NormalizeCodexAutomationBootstrap(body)
-}
-
-// NormalizeBootstraps repairs both automation and delegation Codex bootstrap
-// call-output shapes in one shared pass, returning adopted bytes and separate
-// change flags for request logging.
-func (p openAITextHTTPBackend) NormalizeBootstraps(body []byte) ([]byte, bool, bool) {
-	return requeststate.NormalizeCodexBootstraps(body)
+// NormalizeBootstraps repairs recognized Codex automation and delegation
+// bootstraps and, when isCodexClient is true, normalizes remaining standalone
+// missing-call-ID function_call_output items in one shared pass.
+func (p openAITextHTTPBackend) NormalizeBootstraps(body []byte, isCodexClient bool) ([]byte, requeststate.CodexBootstrapNormalizationResult) {
+	return requeststate.NormalizeCodexBootstrapsForClient(body, isCodexClient)
 }
 
 // ValidateTier delegates service-tier field validation before route execution

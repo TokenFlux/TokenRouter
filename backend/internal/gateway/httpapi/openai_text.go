@@ -168,10 +168,11 @@ type OpenAITextBackend interface {
 	// PolicyDenied records local policy limitation on the current request for
 	// Ops.
 	PolicyDenied(*gin.Context)
-	// NormalizeBootstrap repairs delegation bootstrap when its second argument
-	// is true, and automation bootstrap otherwise. The change flag identifies
-	// adopted repair bytes; the entry retains its current body when false.
-	NormalizeBootstrap([]byte, bool) ([]byte, bool)
+	// NormalizeBootstraps repairs recognized automation and delegation bootstraps
+	// and, when its second argument marks an official Codex client, normalizes
+	// remaining standalone missing-call-ID function_call_output items. Callers
+	// adopt returned bytes only when the result reports a change.
+	NormalizeBootstraps([]byte, bool) ([]byte, requeststate.CodexBootstrapNormalizationResult)
 	// ValidateTier validates the input service-tier field before upstream
 	// preparation. A returned error ends the HTTP entry with its protocol
 	// validation response, and successful validation leaves later provider

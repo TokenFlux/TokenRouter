@@ -262,6 +262,7 @@ type PassthroughPort interface {
 type PassthroughOptions struct {
 	ProviderID int64 // selected upstream provider identifier
 	OAuth      bool  // OAuth tool aliasing enabled
+	Codex      bool  // official Codex client standalone output normalization enabled
 	// WriteTimeout and IdleTimeout initialize budgets when no parameter reader is
 	// supplied. With Parameters available, accepted-turn write and read budgets
 	// come from captured snapshots; some first-frame and rejection writes still
