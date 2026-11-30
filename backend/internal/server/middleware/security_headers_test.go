@@ -554,3 +554,58 @@ func countDirectiveValue(policy, directive, value string) int {
 	}
 	return 0
 }
+
+// TestSecurityHeadersSkipsFrameReaderOnGatewayRoutesAndDisabledCSP verifies
+// that gateway relay prefixes and disabled CSP configurations still emit the
+// three baseline security headers without invoking the dynamic frame reader.
+func TestSecurityHeadersSkipsFrameReaderOnGatewayRoutesAndDisabledCSP(t *testing.T) {
+	frameCalls := 0
+	frameReader := func() []string {
+		frameCalls++
+		return []string{"https://embed.example.com"}
+	}
+
+	enabled := SecurityHeaders(config.CSPConfig{
+		Enabled: true,
+		Policy:  "default-src 'self'; script-src 'self' __CSP_NONCE__; frame-src 'self'",
+	}, frameReader)
+
+	for _, path := range []string{
+		"/v1/responses",
+		"/v1/messages",
+		"/v1/chat/completions",
+		"/v1beta/models/gemini-2.5-pro:generateContent",
+		"/antigravity/v1/messages",
+		"/responses",
+		"/images/generations",
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+		enabled(c)
+		require.Zero(t, frameCalls, path)
+		require.Empty(t, w.Header().Get("Content-Security-Policy"), path)
+		require.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"), path)
+		require.Equal(t, "DENY", w.Header().Get("X-Frame-Options"), path)
+		require.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"), path)
+	}
+
+	disabled := SecurityHeaders(config.CSPConfig{
+		Enabled: false,
+		Policy:  "default-src 'self'; frame-src 'self'",
+	}, frameReader)
+	wDisabled := httptest.NewRecorder()
+	cDisabled, _ := gin.CreateTestContext(wDisabled)
+	cDisabled.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	disabled(cDisabled)
+	require.Zero(t, frameCalls)
+	require.Empty(t, wDisabled.Header().Get("Content-Security-Policy"))
+	require.Equal(t, "nosniff", wDisabled.Header().Get("X-Content-Type-Options"))
+
+	wBrowser := httptest.NewRecorder()
+	cBrowser, _ := gin.CreateTestContext(wBrowser)
+	cBrowser.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	enabled(cBrowser)
+	require.Equal(t, 1, frameCalls)
+	require.Contains(t, wBrowser.Header().Get("Content-Security-Policy"), "https://embed.example.com")
+}

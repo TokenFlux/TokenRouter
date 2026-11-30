@@ -1,14 +1,18 @@
 package requeststate
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"unsafe"
+	"weak"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -34,8 +38,12 @@ import (
 // identity.
 
 // claudeCodeLongContextModelSuffix identifies the trailing client context
-// selector removed during Anthropic model parsing before routing.
-const claudeCodeLongContextModelSuffix = "[1m]"
+// selector removed during Anthropic model parsing before routing, and
+// bodyValidationMemoCap bounds retained validation results per request.
+const (
+	claudeCodeLongContextModelSuffix = "[1m]"
+	bodyValidationMemoCap            = 8
+)
 
 // These patterns extract User-Agent product names and remove standalone version
 // strings so session affinity can survive client version updates.
@@ -68,13 +76,41 @@ type jsonRange struct {
 	kind  gjson.Type // captured gjson value type
 }
 
+// bodyValidationMemoContextKey identifies the per-request BodyValidationMemo
+// stored in a request context.
+type bodyValidationMemoContextKey struct{}
+
+// bodyValidationEntry pairs one immutable request-body byte subslice with its
+// cached wirejson.ValidateRequestObject result without keeping superseded body
+// allocations reachable across long-lived streaming responses.
+type bodyValidationEntry struct {
+	data weak.Pointer[byte] // weak reference to immutable backing slice start
+	len  int                // immutable slice byte length
+	err  error              // cached wirejson.ValidateRequestObject result
+}
+
+// BodyValidationMemo caches wirejson.ValidateRequestObject outcomes for exact
+// immutable byte subslices observed within a single gateway request.
+type BodyValidationMemo struct {
+	// mu serializes reads, ring insertions, clearing, and diagnostic run counts
+	// across entries, count, next, and runs so request-scoped validation state
+	// stays race-free across sub-operations.
+	mu      sync.Mutex                                 // guards entries, count, next, and runs
+	entries [bodyValidationMemoCap]bodyValidationEntry // bounded ring of validated subslices
+	count   int                                        // populated entry count up to bodyValidationMemoCap
+	next    int                                        // next ring slot index to overwrite
+	runs    int                                        // uncached wirejson.ValidateRequestObject executions
+}
+
 // RequestBodyRef retains forwarding bytes shared with its request owner.
 // Callers keep the supplied backing storage stable and use
 // ParsedRequest.ReplaceBody when parsed fields or ranges also need refreshing.
 type RequestBodyRef struct {
-	// data retains the caller's backing storage. Replace changes this reference;
-	// parsed range and scalar refresh belongs to ParsedRequest.ReplaceBody.
-	data []byte // retained forwarding body bytes
+	// data retains the caller's backing storage, while memo optionally carries
+	// the owning request's validation cache into ParseGatewayRequest. Replace
+	// changes data; parsed range and scalar refresh belongs to ParsedRequest.ReplaceBody.
+	data []byte              // retained forwarding body bytes
+	memo *BodyValidationMemo // optional per-request strict validation cache
 }
 
 // ParsedRequest holds scalar request fields and raw views used by forwarding
@@ -139,6 +175,147 @@ type scannedGatewayRequestFields struct {
 // and supply replacement storage when content changes.
 func NewRequestBodyRef(data []byte) *RequestBodyRef {
 	return &RequestBodyRef{data: data}
+}
+
+// NewRequestBodyRefWithContext retains data as a forwarding body reference and
+// attaches any BodyValidationMemo carried on ctx so ParseGatewayRequest reuses
+// an already completed strict validation for the exact immutable slice.
+func NewRequestBodyRefWithContext(ctx context.Context, data []byte) *RequestBodyRef {
+	return &RequestBodyRef{
+		data: data,
+		memo: bodyValidationMemoFromContext(ctx),
+	}
+}
+
+// WithBodyValidationMemo returns ctx unchanged when it already carries a
+// BodyValidationMemo, or derives a child context with a fresh request-local
+// memo. A nil parent becomes context.Background.
+func WithBodyValidationMemo(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if bodyValidationMemoFromContext(ctx) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, bodyValidationMemoContextKey{}, &BodyValidationMemo{})
+}
+
+// ValidateRequestObject runs wirejson.ValidateRequestObject on body, reusing
+// and recording the exact validation outcome in ctx's BodyValidationMemo when
+// present. Callers must pass only immutable request-body slices whose backing
+// bytes will never be modified in place.
+func ValidateRequestObject(ctx context.Context, body []byte) error {
+	return validateRequestObjectWithMemo(bodyValidationMemoFromContext(ctx), body)
+}
+
+// ClearBodyValidationMemo releases all cached subslice entries from ctx's
+// BodyValidationMemo once ingress admission and parsing finish, while retaining
+// the cumulative validation run counter. Nil or unmarked contexts are ignored.
+func ClearBodyValidationMemo(ctx context.Context) {
+	memo := bodyValidationMemoFromContext(ctx)
+	if memo == nil {
+		return
+	}
+	memo.mu.Lock()
+	clear(memo.entries[:])
+	memo.count = 0
+	memo.next = 0
+	memo.mu.Unlock()
+}
+
+// BodyValidationRuns returns the number of uncached strict object validations
+// executed through ctx's BodyValidationMemo. Nil or unmarked contexts return
+// zero because no request-local memo recorded validations on them.
+func BodyValidationRuns(ctx context.Context) int {
+	memo := bodyValidationMemoFromContext(ctx)
+	if memo == nil {
+		return 0
+	}
+	memo.mu.Lock()
+	runs := memo.runs
+	memo.mu.Unlock()
+	return runs
+}
+
+// bodyValidationMemoFromContext extracts the per-request BodyValidationMemo
+// from ctx, or returns nil when ctx is nil or unmarked.
+func bodyValidationMemoFromContext(ctx context.Context) *BodyValidationMemo {
+	if ctx == nil {
+		return nil
+	}
+	memo, _ := ctx.Value(bodyValidationMemoContextKey{}).(*BodyValidationMemo)
+	return memo
+}
+
+// validateRequestObjectWithMemo returns the cached wirejson.ValidateRequestObject
+// outcome for the exact non-empty immutable subslice (SliceData, len), or
+// validates body and records a weak reference when memo is non-nil. Nil memos
+// and zero-length slices bypass caching and run strict validation directly.
+//
+// Weak slice pointers allow replaced multi-megabyte admission buffers to be
+// reclaimed by GC before streaming completes while Go's runtime clears dead
+// handles to nil so recycled virtual addresses cannot cause a false cache hit.
+func validateRequestObjectWithMemo(memo *BodyValidationMemo, body []byte) error {
+	if memo == nil || len(body) == 0 {
+		return wirejson.ValidateRequestObject(body)
+	}
+	ptr := unsafe.SliceData(body)
+	n := len(body)
+
+	memo.mu.Lock()
+	for i := range memo.count {
+		entry := memo.entries[i]
+		if entry.len == n && entry.data.Value() == ptr {
+			err := entry.err
+			memo.mu.Unlock()
+			runtime.KeepAlive(body)
+			return err
+		}
+	}
+	memo.mu.Unlock()
+
+	err := wirejson.ValidateRequestObject(body)
+	weakPtr := weak.Make(ptr)
+
+	memo.mu.Lock()
+	memo.runs++
+	start := 0
+	if memo.count == bodyValidationMemoCap {
+		start = memo.next
+	}
+	reclaimedSlot := -1
+	for offset := range memo.count {
+		i := (start + offset) % memo.count
+		livePtr := memo.entries[i].data.Value()
+		if livePtr == ptr && memo.entries[i].len == n {
+			memo.entries[i].err = err
+			memo.mu.Unlock()
+			runtime.KeepAlive(body)
+			return err
+		}
+		// Reuse the oldest slot whose prior body buffer was already collected before
+		// advancing the ring cursor past live subslices.
+		if livePtr == nil && reclaimedSlot < 0 {
+			reclaimedSlot = i
+		}
+	}
+	if reclaimedSlot >= 0 {
+		memo.entries[reclaimedSlot] = bodyValidationEntry{data: weakPtr, len: n, err: err}
+		// Advance next when the reclaimed slot sat at the eviction cursor so the
+		// next ring wrap evicts an older surviving entry instead of this insertion.
+		if memo.count == bodyValidationMemoCap && reclaimedSlot == memo.next {
+			memo.next = (memo.next + 1) % bodyValidationMemoCap
+		}
+	} else {
+		memo.entries[memo.next] = bodyValidationEntry{data: weakPtr, len: n, err: err}
+		memo.next = (memo.next + 1) % bodyValidationMemoCap
+		if memo.count < bodyValidationMemoCap {
+			memo.count++
+		}
+	}
+	memo.mu.Unlock()
+	runtime.KeepAlive(body)
+	return err
 }
 
 // Bytes returns the currently retained body slice, or nil for a nil reference.
@@ -279,6 +456,13 @@ func normalizeClaudeCodeLongContextModel(model string) string {
 // scalars, and records raw ranges for the selected protocol. Callers provide a
 // body reference and serialize access to its retained storage during parsing
 // and subsequent raw reads.
+func parseGatewayRequestCurrentBody(parsed *ParsedRequest, protocol string) error {
+	return parseGatewayRequestBody(parsed, protocol, false)
+}
+
+// parseGatewayRequestBody extracts scalars and raw byte ranges for protocol,
+// skipping syntax revalidation when alreadyValidated confirms that parsed.Body
+// already passed strict RFC 8259 object validation.
 //
 // Invalid JSON fails before scalar reset. Once JSON is valid, earlier derived
 // values are cleared, then model and stream type checks can return with
@@ -289,13 +473,13 @@ func normalizeClaudeCodeLongContextModel(model string) string {
 // float64 values compared against converted int bounds. A successful parse does
 // not require a top-level object, and caller-owned identity fields remain
 // attached to this request.
-func parseGatewayRequestCurrentBody(parsed *ParsedRequest, protocol string) error {
+func parseGatewayRequestBody(parsed *ParsedRequest, protocol string, alreadyValidated bool) error {
 	if parsed == nil || parsed.Body == nil {
 		return fmt.Errorf("empty request body")
 	}
 
 	bodyBytes := parsed.Body.Bytes()
-	if !gjson.ValidBytes(bodyBytes) {
+	if !alreadyValidated && !gjson.ValidBytes(bodyBytes) {
 		return DescribeInvalidJSON(bodyBytes)
 	}
 
@@ -563,14 +747,14 @@ func ParseGatewayRequest(body *RequestBodyRef, protocol string) (*ParsedRequest,
 		return nil, fmt.Errorf("empty request body")
 	}
 	raw := body.Bytes()
-	if !gjson.ValidBytes(raw) {
-		return nil, DescribeInvalidJSON(raw)
-	}
-	if err := wirejson.ValidateRequestObject(raw); err != nil {
+	if err := validateRequestObjectWithMemo(body.memo, raw); err != nil {
+		if !gjson.ValidBytes(raw) {
+			return nil, DescribeInvalidJSON(raw)
+		}
 		return nil, err
 	}
 	parsed := &ParsedRequest{Body: body}
-	if err := parseGatewayRequestCurrentBody(parsed, protocol); err != nil {
+	if err := parseGatewayRequestBody(parsed, protocol, true); err != nil {
 		return nil, err
 	}
 	return parsed, nil

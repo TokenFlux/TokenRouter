@@ -8,7 +8,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -159,11 +158,23 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 		}
 		return b.binding().forwardAsChatCompletions(b.c.Request.Context(), b.c, b.provider, b.forwardBody, b.promptCacheKey, "", tlsRouterMatch)
 	}()
-	var cyberBlockBodyChat []byte
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
-		cyberBlockBodyChat = b.body
+		// Skip payload SHA-256 hashing and requested-field assembly on unmarked
+		// Chat attempts where Cyber policy recording is a guaranteed no-op.
+		b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(
+			b.c,
+			b.apiKey,
+			b.provider,
+			b.subscription,
+			b.reqModel,
+			err != nil,
+			b.body,
+			gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""),
+			b.payloadHash(),
+		)
+	} else {
+		b.cyberPolicyHandled = false
 	}
-	b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, cyberBlockBodyChat, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""), billing.HashUsageRequestPayload(b.body))
 
 	forwardDurationMs := time.Since(forwardStart).Milliseconds()
 	upstreamLatencyMs, _ := GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)

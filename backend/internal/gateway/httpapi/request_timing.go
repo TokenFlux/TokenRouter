@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -57,11 +58,14 @@ type timingWriter struct {
 
 // timingFrames buffers one complete SSE frame or newline-delimited JSON object.
 type timingFrames struct {
-	stopped bool                 // all required observations already recorded
-	line    []byte               // partial input line
-	data    []byte               // current SSE data fields
-	event   string               // current SSE event name
-	observe func(string, string) // synchronous completed payload callback
+	stopped bool // all required observations already recorded
+	// maxLineSize bounds buffered line and SSE data bytes per event; nonpositive
+	// values select OpenAIResponseDefaultMaxLineSize for production observers.
+	maxLineSize int                  // byte ceiling override when positive
+	line        []byte               // partial input line
+	data        []byte               // current SSE data fields
+	event       string               // current SSE event name
+	observe     func(string, string) // synchronous completed payload callback
 }
 
 // TextRequestTiming installs admission observation before authentication reads
@@ -251,6 +255,15 @@ func (w *timingWriter) Flush() {
 	}
 }
 
+// lineLimit returns maxLineSize when positive, or OpenAIResponseDefaultMaxLineSize
+// for zero-value production timing observers.
+func (f *timingFrames) lineLimit() int {
+	if f.maxLineSize > 0 {
+		return f.maxLineSize
+	}
+	return OpenAIResponseDefaultMaxLineSize
+}
+
 // feed accepts borrowed bytes and dispatches only complete event boundaries.
 // It handles arbitrary transport chunk splits and CRLF framing without modifying
 // the borrowed bytes or retaining an entire response across multiple events.
@@ -261,11 +274,12 @@ func (w *timingWriter) Flush() {
 // caller has observed every milestone it needs, parsing stops and retained
 // buffers are released on the next feed.
 func (f *timingFrames) feed(p []byte) {
-	for _, b := range p {
-		// Diagnostic framing uses the existing default SSE size ceiling. Oversized
-		// observations stop parsing without changing the platform reader's own limit,
-		// response bytes, or error handling.
-		if len(f.line)+len(f.data) > OpenAIResponseDefaultMaxLineSize {
+	limit := f.lineLimit()
+	for len(p) > 0 {
+		// Diagnostic framing uses the existing default SSE size ceiling unless a
+		// test overrides maxLineSize. Oversized observations stop parsing without
+		// changing the platform reader's own limit, response bytes, or error handling.
+		if len(f.line)+len(f.data) > limit {
 			f.stopped = true
 		}
 		if f.stopped {
@@ -273,36 +287,59 @@ func (f *timingFrames) feed(p []byte) {
 			f.data = nil
 			return
 		}
-		if b == '\n' {
-			f.consume(strings.TrimSuffix(string(f.line), "\r"))
-			f.line = f.line[:0]
-		} else {
-			f.line = append(f.line, b)
+		nl := bytes.IndexByte(p, '\n')
+		if nl < 0 {
+			// Match byte-by-byte cap semantics: an incomplete chunk only trips the
+			// limit within this feed call if a byte before its final byte already
+			// sees len(line)+len(data) > limit.
+			if len(f.line)+len(p)-1+len(f.data) > limit {
+				f.stopped = true
+				f.line = nil
+				f.data = nil
+				return
+			}
+			f.line = append(f.line, p...)
+			return
 		}
+		seg := p[:nl]
+		p = p[nl+1:]
+		if len(f.line)+len(seg)+len(f.data) > limit {
+			f.stopped = true
+			f.line = nil
+			f.data = nil
+			return
+		}
+		if len(f.line) == 0 {
+			f.consume(bytes.TrimSuffix(seg, []byte{'\r'}))
+			continue
+		}
+		f.line = append(f.line, seg...)
+		f.consume(bytes.TrimSuffix(f.line, []byte{'\r'}))
+		f.line = f.line[:0]
 	}
 }
 
-// consume processes one framing line and preserves multiline SSE payload order.
+// consume processes one framing line slice and preserves multiline SSE payload order.
 // Comments do not count as data. A newline-delimited complete JSON object is
-// reported as a native event rather than an SSE data observation.
-func (f *timingFrames) consume(line string) {
-	if line == "" {
+// reported as a native event without per-line string copies on ordinary SSE lines.
+func (f *timingFrames) consume(line []byte) {
+	if len(line) == 0 {
 		f.dispatch()
 		return
 	}
-	if value, ok := strings.CutPrefix(line, "event:"); ok {
-		f.event = strings.TrimSpace(value)
+	if value, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+		f.event = string(bytes.TrimSpace(value))
 		return
 	}
-	if value, ok := strings.CutPrefix(line, "data:"); ok {
+	if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
 		if len(f.data) > 0 {
 			f.data = append(f.data, '\n')
 		}
-		f.data = append(f.data, strings.TrimPrefix(value, " ")...)
+		f.data = append(f.data, bytes.TrimPrefix(value, []byte(" "))...)
 		return
 	}
-	if len(f.data) == 0 && gjson.Valid(line) {
-		f.observe(line, "@json")
+	if len(f.data) == 0 && gjson.ValidBytes(line) {
+		f.observe(string(line), "@json")
 	}
 }
 
@@ -310,14 +347,18 @@ func (f *timingFrames) consume(line string) {
 // Invalid or truncated JSON is not timing evidence. DONE remains a complete
 // terminal data event even though it is not itself a JSON document.
 func (f *timingFrames) dispatch() {
-	data := strings.TrimSpace(string(f.data))
-	if data == "[DONE]" || gjson.Valid(data) {
-		f.observe(data, f.event)
-	} else if documents, repaired := openai.SplitConcatenatedJSONDocuments([]byte(data)); repaired {
-		// Use the codec's bounded repair rule so observed content matches the valid
-		// documents it accepts, while truncated or otherwise invalid payloads remain unobserved.
-		for _, document := range documents {
-			f.observe(string(document), f.event)
+	trimmed := bytes.TrimSpace(f.data)
+	if bytes.Equal(trimmed, []byte("[DONE]")) {
+		f.observe("[DONE]", f.event)
+	} else if len(trimmed) > 0 && gjson.ValidBytes(trimmed) {
+		f.observe(string(trimmed), f.event)
+	} else if len(trimmed) > 0 {
+		if documents, repaired := openai.SplitConcatenatedJSONDocuments(trimmed); repaired {
+			// Use the codec's bounded repair rule so observed content matches the valid
+			// documents it accepts, while truncated or otherwise invalid payloads remain unobserved.
+			for _, document := range documents {
+				f.observe(string(document), f.event)
+			}
 		}
 	}
 	f.data = f.data[:0]
@@ -330,7 +371,7 @@ func (f *timingFrames) finish() {
 		return
 	}
 	if len(f.line) > 0 {
-		f.consume(strings.TrimSuffix(string(f.line), "\r"))
+		f.consume(bytes.TrimSuffix(f.line, []byte{'\r'}))
 		f.line = f.line[:0]
 	}
 	f.dispatch()

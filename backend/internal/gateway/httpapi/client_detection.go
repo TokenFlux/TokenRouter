@@ -147,7 +147,7 @@ func PrepareMessageClientContext(c *gin.Context, body []byte, bounds func(contex
 			return err
 		}
 	}
-	parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(identityBody), "anthropic")
+	parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), identityBody), "anthropic")
 	if err != nil {
 		return err
 	}

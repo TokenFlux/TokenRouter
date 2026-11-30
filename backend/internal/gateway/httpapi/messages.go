@@ -23,7 +23,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -263,6 +262,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	)
 	defer h.backend.CompatibilityMetrics(reqLog)
 
+	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
 	if err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -283,7 +283,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	recordIngressValidate := func() {
 		timing.ObserveSubstage(c.Request.Context(), "ingress_validate_ms", time.Since(ingressValidateStart))
 	}
-	if err := wirejson.ValidateRequestObject(body); err != nil {
+	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 		recordIngressValidate()
 		LogRequestBodyParseFailure(reqLog, body, err)
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
@@ -294,7 +294,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	// sticky identity both describe the content later forwarded for this request.
 	body = h.prompt.ApplyUserPromptReplacementToBody(c.Request.Context(), body, "anthropic_messages")
 
-	bodyRef := requeststate.NewRequestBodyRef(body)
+	bodyRef := requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body)
 	parsedReq, err := requeststate.ParseGatewayRequest(bodyRef, capability.PlatformAnthropic)
 	if err != nil {
 		recordIngressValidate()
@@ -302,6 +302,9 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return
 	}
+	// Release cached validation entries once ingress parsing finishes so
+	// streaming execution retains no admission memo state.
+	requeststate.ClearBodyValidationMemo(c.Request.Context())
 	body = parsedReq.Body.Bytes()
 	reqModel := parsedReq.Model
 	reqStream := parsedReq.Stream

@@ -137,10 +137,27 @@ type responsesAttemptBridge struct {
 	// cyberPolicyHandled: current Cyber mark handled. wroteFallback:
 	// missing terminal error supplied.
 	cyberPolicyHandled, wroteFallback bool
+	// requestPayloadHash and hasRequestPayloadHash memoize the SHA-256
+	// digest of the immutable admitted body across Cyber policy recording
+	// and synchronous completion capture.
+	requestPayloadHash    string // cached HashUsageRequestPayload(body)
+	hasRequestPayloadHash bool   // whether requestPayloadHash is populated
 	// retained cross-mode reasoning history
 	passthroughFailoverState openAIPassthroughFailoverState
 	// current terminal-failure diagnostic attributes
 	fields []zap.Field
+}
+
+// payloadHash computes and caches the SHA-256 usage payload digest for the
+// bridge's immutable admitted body. Callers invoke it synchronously before
+// handing snapshots to background workers, allowing marked Cyber handling and
+// completion capture to share a single digest computation.
+func (b *responsesAttemptBridge) payloadHash() string {
+	if !b.hasRequestPayloadHash {
+		b.requestPayloadHash = billing.HashUsageRequestPayload(b.body)
+		b.hasRequestPayloadHash = true
+	}
+	return b.requestPayloadHash
 }
 
 // Select resolves the current request under transport, capability, and
@@ -320,11 +337,24 @@ func (b *responsesAttemptBridge) Forward() textflow.ResponseOutcome {
 		}()
 		return b.binding().forward(b.c.Request.Context(), b.c, b.provider, attemptBody)
 	}()
-	var cyberBlockBodyHTTP []byte
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
-		cyberBlockBodyHTTP = b.sessionHashBody
+		// Compute the payload digest only when a Cyber policy mark is present on
+		// the request context, avoiding eager SHA-256 hashing on ordinary attempts.
+		b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(
+			b.c,
+			b.apiKey,
+			b.provider,
+			b.subscription,
+			b.reqModel,
+			err != nil,
+			b.sessionHashBody,
+			gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""),
+			b.payloadHash(),
+			b.nativeCompactionV2,
+		)
+	} else {
+		b.cyberPolicyHandled = false
 	}
-	b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, cyberBlockBodyHTTP, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""), billing.HashUsageRequestPayload(b.body), b.nativeCompactionV2)
 	forwardDurationMs := time.Since(forwardStart).Milliseconds()
 	upstreamLatencyMs, _ := GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)
 	responseLatencyMs := forwardDurationMs
@@ -359,7 +389,7 @@ func (b *responsesAttemptBridge) Complete() {
 	}
 	completionInput := b.captureCompletion(gatewaycapture.OpenAICapture{
 		Result:             res,
-		RequestPayloadHash: billing.HashUsageRequestPayload(b.body),
+		RequestPayloadHash: b.payloadHash(),
 		PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, res.UpstreamModel),
 		NativeCompactionV2: b.nativeCompactionV2,
 	})

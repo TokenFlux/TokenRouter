@@ -1,16 +1,20 @@
 package requeststate
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -861,4 +865,163 @@ func TestParseGatewayRequest_RejectsDuplicateAndCaseVariantFields(t *testing.T) 
 		_, err := ParseGatewayRequest(NewRequestBodyRef([]byte(body)), capability.PlatformAnthropic)
 		require.Error(t, err, body)
 	}
+}
+
+// TestBodyValidationMemoSubsliceIsolationAndRingWrap verifies that per-request
+// object validation memoizes exact immutable byte subslices, counts cache hits
+// across ValidateRequestObject and ParseGatewayRequest, evicts oldest entries
+// on ring wrap, and clears retained entries via ClearBodyValidationMemo.
+func TestBodyValidationMemoSubsliceIsolationAndRingWrap(t *testing.T) {
+	ctx := WithBodyValidationMemo(context.Background())
+	require.Same(t, ctx, WithBodyValidationMemo(ctx))
+	memo := bodyValidationMemoFromContext(ctx)
+	require.NotNil(t, memo)
+	require.Zero(t, BodyValidationRuns(ctx))
+
+	doubleBOM := []byte("\xef\xbb\xbf\xef\xbb\xbf{\"model\":\"claude-haiku-4-5\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+	afterFirstBOM := doubleBOM[3:]
+	afterSecondBOM := doubleBOM[6:]
+
+	require.NoError(t, ValidateRequestObject(ctx, afterSecondBOM))
+	require.Equal(t, 1, BodyValidationRuns(ctx))
+	require.NoError(t, ValidateRequestObject(ctx, afterSecondBOM))
+	require.Equal(t, 1, BodyValidationRuns(ctx))
+
+	parsed, err := ParseGatewayRequest(NewRequestBodyRefWithContext(ctx, afterSecondBOM), capability.PlatformAnthropic)
+	require.NoError(t, err)
+	require.Equal(t, "claude-haiku-4-5", parsed.Model)
+	require.Equal(t, 1, BodyValidationRuns(ctx))
+
+	err = ValidateRequestObject(ctx, afterFirstBOM)
+	require.ErrorIs(t, err, wirejson.ErrInvalidRequestJSON)
+	require.Equal(t, 2, BodyValidationRuns(ctx))
+
+	invalid := []byte(`{"model":"claude-haiku-4-5",`)
+	require.ErrorIs(t, ValidateRequestObject(ctx, invalid), wirejson.ErrInvalidRequestJSON)
+	require.Equal(t, 3, BodyValidationRuns(ctx))
+	_, parseErr := ParseGatewayRequest(NewRequestBodyRefWithContext(ctx, invalid), capability.PlatformAnthropic)
+	require.Error(t, parseErr)
+	require.Equal(t, 3, BodyValidationRuns(ctx))
+	require.True(t, strings.HasPrefix(parseErr.Error(), "invalid json (len="), parseErr.Error())
+
+	liveRingSlices := make([][]byte, 0, bodyValidationMemoCap+4)
+	for i := range bodyValidationMemoCap + 4 {
+		slice := []byte(fmt.Sprintf(`{"model":"gpt-5","padding":"0123456789abcdef0123456789abcdef","n":%d}`, i))
+		liveRingSlices = append(liveRingSlices, slice)
+		require.NoError(t, ValidateRequestObject(ctx, slice))
+	}
+	runsAfterWrap := 3 + bodyValidationMemoCap + 4
+	require.Equal(t, runsAfterWrap, BodyValidationRuns(ctx))
+
+	// Recent ring entries remain cached, whereas afterSecondBOM was evicted by
+	// ring wrap and must invoke wirejson.ValidateRequestObject again.
+	require.NoError(t, ValidateRequestObject(ctx, liveRingSlices[len(liveRingSlices)-1]))
+	require.Equal(t, runsAfterWrap, BodyValidationRuns(ctx))
+
+	parsed, err = ParseGatewayRequest(NewRequestBodyRefWithContext(ctx, afterSecondBOM), capability.PlatformAnthropic)
+	require.NoError(t, err)
+	require.Equal(t, "claude-haiku-4-5", parsed.Model)
+	require.Equal(t, runsAfterWrap+1, BodyValidationRuns(ctx))
+	require.NoError(t, ValidateRequestObject(ctx, afterSecondBOM))
+	require.Equal(t, runsAfterWrap+1, BodyValidationRuns(ctx))
+
+	ClearBodyValidationMemo(ctx)
+	require.NoError(t, ValidateRequestObject(ctx, afterSecondBOM))
+	require.Equal(t, runsAfterWrap+2, BodyValidationRuns(ctx))
+	require.Error(t, parsed.ReplaceBody([]byte(`{invalid`)))
+	runtime.KeepAlive(liveRingSlices)
+}
+
+// TestBodyValidationMemoReleasesSupersededLargeBodiesOnGC validates an eight-MiB
+// pre-rewrite payload before replacing it with a rewritten payload on the same
+// request context. Garbage collection must reclaim the superseded buffer while
+// the active context and current payload remain live for streaming.
+func TestBodyValidationMemoReleasesSupersededLargeBodiesOnGC(t *testing.T) {
+	ctx := WithBodyValidationMemo(context.Background())
+
+	var weakReplaced weak.Pointer[byte]
+	func() {
+		superseded := []byte(`{"model":"GPT/gpt-5","input":"` + strings.Repeat("x", 8<<20) + `"}`)
+		weakReplaced = weak.Make(&superseded[0])
+		require.NoError(t, ValidateRequestObject(ctx, superseded))
+		require.Equal(t, 1, BodyValidationRuns(ctx))
+	}()
+
+	active := []byte(`{"model":"gpt-5","input":"` + strings.Repeat("y", 1024) + `"}`)
+	require.NoError(t, ValidateRequestObject(ctx, active))
+	require.Equal(t, 2, BodyValidationRuns(ctx))
+
+	for range 4 {
+		runtime.GC()
+		if weakReplaced.Value() == nil {
+			break
+		}
+	}
+	require.Nil(t, weakReplaced.Value(), "superseded multi-MiB buffer must not stay pinned by BodyValidationMemo")
+
+	require.NoError(t, ValidateRequestObject(ctx, active))
+	require.Equal(t, 2, BodyValidationRuns(ctx))
+	runtime.KeepAlive(active)
+	runtime.KeepAlive(ctx)
+}
+
+// TestBodyValidationMemoAdvancesCursorWhenReusingReclaimedNextSlot fills the
+// ring so next wraps to slot zero, lets garbage collection reclaim slot zero,
+// and inserts two distinct payloads. Reusing slot zero must advance next so the
+// subsequent insertion evicts slot one rather than the freshly inserted entry.
+func TestBodyValidationMemoAdvancesCursorWhenReusingReclaimedNextSlot(t *testing.T) {
+	ctx := WithBodyValidationMemo(context.Background())
+
+	weakZero, keptSlots := func() (weak.Pointer[byte], [][]byte) {
+		slotZero := []byte(`{"model":"gpt-5","slot":0,"padding":"` + strings.Repeat("z", 64<<10) + `"}`)
+		w := weak.Make(&slotZero[0])
+		require.NoError(t, ValidateRequestObject(ctx, slotZero))
+
+		kept := make([][]byte, 0, bodyValidationMemoCap-1)
+		for slot := 1; slot < bodyValidationMemoCap; slot++ {
+			payload := []byte(fmt.Sprintf(`{"model":"gpt-5","slot":%d,"padding":"0123456789abcdef"}`, slot))
+			kept = append(kept, payload)
+			require.NoError(t, ValidateRequestObject(ctx, payload))
+		}
+		memo := bodyValidationMemoFromContext(ctx)
+		require.NotNil(t, memo)
+		memo.mu.Lock()
+		count, next := memo.count, memo.next
+		memo.mu.Unlock()
+		require.Equal(t, bodyValidationMemoCap, count)
+		require.Equal(t, 0, next)
+		// Keep slotZero strongly reachable until all eight slots are occupied and
+		// next wraps to slot zero so GC cannot reuse slot zero mid-fill.
+		runtime.KeepAlive(slotZero)
+		return w, kept
+	}()
+	require.Equal(t, bodyValidationMemoCap, BodyValidationRuns(ctx))
+
+	for range 4 {
+		runtime.GC()
+		if weakZero.Value() == nil {
+			break
+		}
+	}
+	require.Nil(t, weakZero.Value(), "slot zero buffer must be reclaimed before testing cursor advancement")
+
+	reusedAtZero := []byte(`{"model":"gpt-5","slot":100,"padding":"reused-slot-zero"}`)
+	require.NoError(t, ValidateRequestObject(ctx, reusedAtZero))
+	require.Equal(t, bodyValidationMemoCap+1, BodyValidationRuns(ctx))
+
+	evictsSlotOne := []byte(`{"model":"gpt-5","slot":101,"padding":"evicts-oldest-live-slot"}`)
+	require.NoError(t, ValidateRequestObject(ctx, evictsSlotOne))
+	require.Equal(t, bodyValidationMemoCap+2, BodyValidationRuns(ctx))
+
+	// reusedAtZero must remain cached, whereas keptSlots[0] (slot 1, the oldest
+	// surviving entry) must have been evicted by evictsSlotOne.
+	require.NoError(t, ValidateRequestObject(ctx, reusedAtZero))
+	require.Equal(t, bodyValidationMemoCap+2, BodyValidationRuns(ctx))
+
+	require.NoError(t, ValidateRequestObject(ctx, keptSlots[0]))
+	require.Equal(t, bodyValidationMemoCap+3, BodyValidationRuns(ctx))
+
+	runtime.KeepAlive(keptSlots)
+	runtime.KeepAlive(reusedAtZero)
+	runtime.KeepAlive(evictsSlotOne)
 }

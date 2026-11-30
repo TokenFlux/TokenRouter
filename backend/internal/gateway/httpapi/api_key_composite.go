@@ -9,6 +9,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +20,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/systemone"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -339,10 +340,11 @@ func CompositeModelFromRequest(request *http.Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := wirejson.ValidateRequestObject(bytes.TrimPrefix(body, utf8ByteOrderMark)); err != nil {
+	trimmed := bytes.TrimPrefix(body, utf8ByteOrderMark)
+	if err := requeststate.ValidateRequestObject(request.Context(), trimmed); err != nil {
 		return "", infraerrors.BadRequest("INVALID_REQUEST_BODY", RequestBodyParseErrorMessage(err))
 	}
-	model := strings.TrimSpace(gjson.GetBytes(bytes.TrimPrefix(body, utf8ByteOrderMark), "model").String())
+	model := strings.TrimSpace(gjson.GetBytes(trimmed, "model").String())
 	if model == "" {
 		return "", apikey.ErrCompositeKeyPrefixRequired
 	}
@@ -410,7 +412,7 @@ func RewriteCompositeAdditionalModels(request *http.Request, apiKey *apikey.APIK
 	if err != nil {
 		return err
 	}
-	if err := wirejson.ValidateRequestObject(bytes.TrimPrefix(body, utf8ByteOrderMark)); err != nil {
+	if err := requeststate.ValidateRequestObject(request.Context(), bytes.TrimPrefix(body, utf8ByteOrderMark)); err != nil {
 		return infraerrors.BadRequest("INVALID_REQUEST_BODY", RequestBodyParseErrorMessage(err))
 	}
 	rewritten := body
@@ -453,17 +455,33 @@ func RewriteCompositeAdditionalModels(request *http.Request, apiKey *apikey.APIK
 // body was restored on that path.
 //
 // Decoding delegates to httpx, which can truncate decoded data at 64 MiB without
-// a size error; callers still validate completeness. The installed reader shares
-// the returned bytes. Callers leave those bytes unchanged during downstream reads
-// and retain cleanup responsibility for the replaced original body.
+// a size error; callers still validate completeness. Empty inputs return a
+// non-nil empty slice while non-empty restored readers advance to EOF and hand
+// their immutable backing slice to a fresh cursor without copying. Callers leave
+// those bytes unchanged during downstream reads and retain cleanup responsibility
+// for the replaced original body.
 func ReadAndRestoreRequestBody(request *http.Request) ([]byte, error) {
 	if request == nil || request.Body == nil {
 		return nil, apikey.ErrCompositeKeyPrefixRequired
 	}
 	startedAt := time.Now()
-	rawBody, err := io.ReadAll(request.Body)
-	if err != nil {
-		return nil, err
+	var rawBody []byte
+	if rb, ok := request.Body.(*restoredRequestBody); ok && rb.reader.Len() == len(rb.data) {
+		// Advance the replaced cursor to EOF so callers retaining the prior Body
+		// reference observe exhaustion while a fresh reader reuses the immutable
+		// slice and synchronizes both ContentLength and the Content-Length header.
+		_, _ = rb.reader.Seek(0, io.SeekEnd)
+		if len(rb.data) == 0 {
+			rawBody = []byte{}
+		} else {
+			rawBody = rb.data
+		}
+	} else {
+		var err error
+		rawBody, err = io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	SetRequestBody(request, rawBody)
 
@@ -496,9 +514,12 @@ func ReadAndRestoreRequestBody(request *http.Request) ([]byte, error) {
 // Callers provide an initialized Header map. The previous Body is replaced
 // without being closed and remains under its existing owner's cleanup responsibility.
 func SetRequestBody(request *http.Request, body []byte) {
-	request.Body = io.NopCloser(bytes.NewReader(body))
+	request.Body = &restoredRequestBody{
+		data:   body,
+		reader: bytes.NewReader(body),
+	}
 	request.ContentLength = int64(len(body))
-	request.Header.Set("Content-Length", fmt.Sprintf("%d", len(body)))
+	request.Header.Set("Content-Length", strconv.Itoa(len(body)))
 }
 
 // MultipartModel reads the unique scalar multipart field named model and trims its value.

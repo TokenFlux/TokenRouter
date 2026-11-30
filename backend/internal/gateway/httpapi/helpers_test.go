@@ -628,11 +628,12 @@ type prefaceBackend struct {
 // geminiPrefaceBackend shares preface observations while capturing prepared
 // Gemini execution input.
 type geminiPrefaceBackend struct {
-	GeminiNativeBackend                   // unconfigured scheduling/storage fixture methods
-	base                *prefaceBackend   // shared preface phase recorder
-	request             execution.Request // captured unified execution request
-	output              *MessagesOutput   // captured Messages output pointer
-	bound               int64             // configured cached provider identity
+	GeminiNativeBackend                                          // unconfigured scheduling/storage fixture methods
+	base                *prefaceBackend                          // shared preface phase recorder
+	request             execution.Request                        // captured unified execution request
+	output              *MessagesOutput                          // captured Messages output pointer
+	bound               int64                                    // configured cached provider identity
+	onExecute           func(context.Context, execution.Request) // optional assertion hook run inside Execute
 }
 
 // unifiedRecordFunds reports successful settlement for usage tests through the
@@ -3366,12 +3367,15 @@ func (p *geminiPrefaceBackend) BindSticky(context.Context, *int64, string, int64
 // failover observations.
 func (p *geminiPrefaceBackend) FailoverObservation(context.Context, string, map[string]any) {}
 
-// Execute retains the unified request and requires a MessagesOutput fixture
-// sink. Another sink returns an error naming its type before output capture;
-// accepted execution retains shared input/output references and records entry
-// in the base fixture.
-func (p *geminiPrefaceBackend) Execute(_ context.Context, in execution.Request, out upstreamcore.OutputSink) (execution.ExecutionResult, error) {
+// Execute retains the unified request, runs any configured onExecute assertion
+// hook against the incoming execution context, and requires a MessagesOutput
+// fixture sink. Another sink returns an error naming its type before output
+// capture; accepted execution records entry in the base fixture.
+func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request, out upstreamcore.OutputSink) (execution.ExecutionResult, error) {
 	p.request = in
+	if p.onExecute != nil {
+		p.onExecute(ctx, in)
+	}
 	output, ok := out.(*MessagesOutput)
 	if !ok {
 		return execution.ExecutionResult{}, fmt.Errorf("unexpected Gemini output %T", out)

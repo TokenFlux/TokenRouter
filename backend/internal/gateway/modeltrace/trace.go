@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
@@ -84,14 +86,31 @@ func RegisterStage(ctx context.Context, model string) {
 }
 
 // RewriteAPIKeyAdditionalModels applies one-hop API Key mappings to model
-// names in Responses tools. Empty input, empty rules, or syntactically invalid
-// JSON passes through; duplicate keys, case-variant protocol fields, or a field
-// mutation error return the supplied body and that error.
+// names in Responses tools without a request-scoped validation memo. Empty
+// input, empty rules, or syntactically invalid JSON passes through; duplicate
+// keys, case-variant protocol fields, or a field mutation error return the
+// supplied body and that error.
 func RewriteAPIKeyAdditionalModels(body []byte, mapping map[string]string) ([]byte, error) {
-	if len(body) == 0 || len(mapping) == 0 || !gjson.ValidBytes(body) {
+	return RewriteAPIKeyAdditionalModelsContext(context.Background(), body, mapping)
+}
+
+// RewriteAPIKeyAdditionalModelsContext applies one-hop API Key mappings to
+// model names in Responses tools while reusing any BodyValidationMemo attached
+// to ctx for unchanged immutable request bytes. Empty payloads and empty
+// mapping tables return body immediately without parsing. Syntactically invalid
+// JSON also passes through without error so downstream protocol handlers
+// preserve their own parse-error reporting, whereas non-object values and
+// ambiguous member names return the supplied body and validation error.
+func RewriteAPIKeyAdditionalModelsContext(ctx context.Context, body []byte, mapping map[string]string) ([]byte, error) {
+	if len(body) == 0 || len(mapping) == 0 {
 		return body, nil
 	}
-	if err := wirejson.ValidateRequestObject(body); err != nil {
+	if err := requeststate.ValidateRequestObject(ctx, body); err != nil {
+		// Malformed JSON continues to the endpoint's own parser, while valid
+		// non-object values and duplicate or case-ambiguous keys fail here.
+		if errors.Is(err, wirejson.ErrInvalidRequestJSON) && !gjson.ValidBytes(body) {
+			return body, nil
+		}
 		return body, err
 	}
 	rewritten := body

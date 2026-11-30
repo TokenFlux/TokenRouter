@@ -98,6 +98,7 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 	}
 
 	// Read the body after authentication and dependency validation.
+	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
 	if err != nil {
 		if maxErr, ok := openAITextMaxBytesError(err); ok {
@@ -135,18 +136,21 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 
 	// Validate the original client JSON before accepting any compact-rewritten
 	// copy so compact normalization cannot collapse duplicate or ambiguous keys.
-	if err := wirejson.ValidateRequestObject(rawClientBody); err != nil {
+	if err := requeststate.ValidateRequestObject(c.Request.Context(), rawClientBody); err != nil {
 		recordIngressValidate()
 		LogRequestBodyParseFailure(reqLog, rawClientBody, err)
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
 		return
 	}
-	if err := wirejson.ValidateRequestObject(body); err != nil {
+	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 		recordIngressValidate()
 		LogRequestBodyParseFailure(reqLog, body, err)
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
 		return
 	}
+	// Release cached validation entries once ingress validation finishes so
+	// streaming execution retains no admission memo state.
+	requeststate.ClearBodyValidationMemo(c.Request.Context())
 	// Retain prompt-replaced bytes for identity before effort and bootstrap
 	// edits; affinity and cyber checks later use this view of the admitted client input.
 	body = h.prompt.ApplyUserPromptReplacementToBody(c.Request.Context(), body, "openai_responses")

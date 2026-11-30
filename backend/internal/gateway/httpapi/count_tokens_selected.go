@@ -32,18 +32,19 @@ import (
 // Gemini preparation converts the Messages body via protocol/convert with
 // ReplayScheme and PlaceholderToken cleared, resolves its upstream model, and
 // wraps the result under generateContentRequest for native countTokens. The
-// output adapter reads successful totalTokens events and retains a local
-// estimate for the runtime's OAuth-scope rejection path. Both paths write the
-// Messages count shape, while other native failures use the shared Google error
-// mapping translated back into an Anthropic error.
+// output adapter reads successful totalTokens events and retains converted
+// generation bytes so the runtime's OAuth-scope rejection path can estimate
+// tokens lazily. Both paths write the Messages count shape, while other native
+// failures use the shared Google error mapping translated back into an
+// Anthropic error.
 
 // messagesCountGoogleOutput translates native count output through the shared Google error adapter.
 type messagesCountGoogleOutput struct {
 	GoogleBoundary              // shared Google error mapping
 	context        *gin.Context // client HTTP output context
-	// fallback is estimated from the converted generation body before forwarding.
-	// Count uses this value when the runtime substitutes counting after an OAuth-scope rejection.
-	fallback int
+	// patchedBody retains the converted Gemini generation object so Count can
+	// compute a local estimate lazily if the runtime hits an OAuth-scope fallback.
+	patchedBody []byte
 }
 
 // messagesCountSink validates native count data before writing the Messages count response.
@@ -161,7 +162,7 @@ func forwardGeminiMessagesCount(
 	output := &messagesCountGoogleOutput{
 		GoogleBoundary: NewGoogleBoundary(c, executor.Runtime.Options, false),
 		context:        c,
-		fallback:       gemininative.EstimateGeminiCountTokens(patchedBody),
+		patchedBody:    patchedBody,
 	}
 	_, err = executor.Runtime.ForwardNative(ctx, output, target, parsed.Model, "countTokens", false, request)
 	return err
@@ -252,12 +253,12 @@ func wrapGeminiCountTokensRequestBytes(geminiBody []byte, upstreamModel string) 
 	return patchedBody, bytes.TrimSpace(outerBuf.Bytes()), nil
 }
 
-// Count writes the estimate captured before native Gemini forwarding.
-// The runtime-supplied count argument is ignored. Scope-error fallback therefore
-// uses the adapter's converted generation-body estimate and writes HTTP 200
-// with the Messages input_tokens field.
+// Count computes a local token estimate from the retained converted generation
+// body when native Gemini countTokens falls back after an OAuth-scope rejection.
+// The runtime-supplied count argument is ignored so the client receives the
+// adapter's converted generation-body estimate in the Messages input_tokens shape.
 func (o *messagesCountGoogleOutput) Count(_ int) {
-	o.context.JSON(http.StatusOK, gin.H{"input_tokens": o.fallback})
+	o.context.JSON(http.StatusOK, gin.H{"input_tokens": gemininative.EstimateGeminiCountTokens(o.patchedBody)})
 }
 
 // GoogleError translates a native status and message into an Anthropic upstream error.

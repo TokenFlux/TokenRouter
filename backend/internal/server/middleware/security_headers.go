@@ -20,14 +20,15 @@ import (
 // supplemented with the sources the application's CAPTCHA, identity, payment,
 // analytics, and loopback-import integrations are granted. A fixed policy is
 // prepared when middleware is constructed, while optional frame origins are
-// read per request.
+// read per request only for non-gateway browser routes with CSP enabled.
 //
-// Baseline response headers apply before the selected gateway-path exclusions,
-// which skip nonce generation and CSP assignment. Other paths receive nonce
-// replacement when CSP is enabled. Policy editing uses textual directive
-// insertion, so callers provide canonical CSP source tokens and policy syntax.
-// If the entropy reader fails, crypto/rand.Read terminates the process before
-// the middleware can apply its fallback policy.
+// Baseline response headers apply before the selected gateway-path and CSP
+// enablement checks, which skip dynamic frame-src assembly, nonce generation,
+// and CSP assignment. Eligible browser paths receive dynamic frame origins and
+// nonce replacement. Policy editing uses textual directive insertion, so
+// callers provide canonical CSP source tokens and policy syntax. If the entropy
+// reader fails, crypto/rand.Read terminates the process before the middleware
+// can apply its fallback policy.
 
 const (
 	// Nonce identifiers and integration source tokens connect request context,
@@ -182,15 +183,15 @@ func GetNonceFromContext(c *gin.Context) string {
 
 // SecurityHeaders constructs baseline browser-header middleware from cfg and an
 // optional frame-origin reader. Blank policy selects DefaultCSPPolicy and
-// runtime supplementation runs at construction. The frame reader is called per
-// request before path and enablement checks; supply canonical CSP sources safe
-// for concurrent reads.
+// runtime supplementation runs at construction. Baseline security headers are
+// written on every response; selected gateway prefixes and disabled CSP configs
+// return before invoking the frame reader or generating a nonce.
 //
-// Selected gateway prefixes skip CSP and nonce assignment after baseline
-// headers are set. Other paths generate and store a request nonce when CSP is
-// enabled, then replace every policy placeholder with that value for frontend
-// rendering. The source insertion helpers edit text and do not validate
-// supplied origin tokens or deduplicate dynamic frame values.
+// When CSP is enabled on non-gateway paths, the frame reader supplies canonical
+// CSP sources safe for concurrent reads, and a request nonce is generated,
+// stored, and substituted at every policy placeholder for frontend rendering.
+// The source insertion helpers edit text and do not validate supplied origin
+// tokens or deduplicate dynamic frame values.
 func SecurityHeaders(cfg httpconfig.CSPConfig, getFrameSrcOrigins func() []string) gin.HandlerFunc {
 	policy := strings.TrimSpace(cfg.Policy)
 	if policy == "" {
@@ -203,6 +204,17 @@ func SecurityHeaders(cfg httpconfig.CSPConfig, getFrameSrcOrigins func() []strin
 	policy = enhanceCSPPolicy(policy)
 
 	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		// Gateway relay endpoints and disabled CSP configurations never emit a
+		// Content-Security-Policy header, so skip dynamic frame-src construction
+		// and nonce generation on those paths.
+		if isAPIRoutePath(c) || !cfg.Enabled {
+			c.Next()
+			return
+		}
+
 		finalPolicy := policy
 		if getFrameSrcOrigins != nil {
 			for _, origin := range getFrameSrcOrigins() {
@@ -212,31 +224,18 @@ func SecurityHeaders(cfg httpconfig.CSPConfig, getFrameSrcOrigins func() []strin
 			}
 		}
 
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("X-Frame-Options", "DENY")
-		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
-		// Per-request nonce text belongs to frontend rendering. The selected gateway
-		// path skips that phase after the frame reader and baseline response headers
-		// have already run.
-		if isAPIRoutePath(c) {
-			c.Next()
-			return
-		}
-
-		if cfg.Enabled {
-			nonce, err := GenerateNonce()
-			if err != nil {
-				// If the nonce helper returns an error, replace each placeholder with
-				// unsafe-inline because rendering has no request nonce to share with CSP.
-				logging.LegacyPrintf("middleware.security_headers", "[SecurityHeaders] %v; using CSP without a nonce", err)
-				c.Header("Content-Security-Policy", strings.ReplaceAll(finalPolicy, NonceTemplate, "'unsafe-inline'"))
-			} else {
-				// Publish the nonce before downstream frontend rendering. A
-				// placeholder-based policy substitutes that same value in every matching
-				// header position so rendered HTML and CSP agree.
-				c.Set(CSPNonceKey, nonce)
-				c.Header("Content-Security-Policy", strings.ReplaceAll(finalPolicy, NonceTemplate, "'nonce-"+nonce+"'"))
-			}
+		nonce, err := GenerateNonce()
+		if err != nil {
+			// If the nonce helper returns an error, replace each placeholder with
+			// unsafe-inline because rendering has no request nonce to share with CSP.
+			logging.LegacyPrintf("middleware.security_headers", "[SecurityHeaders] %v; using CSP without a nonce", err)
+			c.Header("Content-Security-Policy", strings.ReplaceAll(finalPolicy, NonceTemplate, "'unsafe-inline'"))
+		} else {
+			// Publish the nonce before downstream frontend rendering. A
+			// placeholder-based policy substitutes that same value in every matching
+			// header position so rendered HTML and CSP agree.
+			c.Set(CSPNonceKey, nonce)
+			c.Header("Content-Security-Policy", strings.ReplaceAll(finalPolicy, NonceTemplate, "'nonce-"+nonce+"'"))
 		}
 		c.Next()
 	}

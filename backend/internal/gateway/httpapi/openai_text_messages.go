@@ -15,7 +15,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // openai_text_messages.go admits Messages requests and prepares group mapping
@@ -93,6 +92,7 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 		return
 	}
 
+	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
 	if err != nil {
 		if maxErr, ok := openAITextMaxBytesError(err); ok {
@@ -107,7 +107,7 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 		return
 	}
 
-	if err := wirejson.ValidateRequestObject(body); err != nil {
+	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 		LogRequestBodyParseFailure(reqLog, body, err)
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
 		return

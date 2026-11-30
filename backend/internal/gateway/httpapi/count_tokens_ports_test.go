@@ -102,3 +102,48 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, int16(usage.RequestTypeSync), value)
 }
+
+// TestCountTokensPreservesValidationBoundaryErrors verifies empty, single-BOM,
+// double-BOM, non-object, trailing-JSON, duplicate-key, and oversized inputs on
+// CountTokensHandler so memoized validation preserves Anthropic error contracts.
+func TestCountTokensPreservesValidationBoundaryErrors(t *testing.T) {
+	fixture := &countHTTPContract{t: t, group: 42}
+	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{}}
+	ports := CountHTTPPorts{
+		Executor:             fixture,
+		Funding:              fixture,
+		Diagnoser:            routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
+		ReadAccess:           func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
+		ObserveCompatibility: func(*zap.Logger) {},
+	}
+	handler := NewCountTokensHandler(96, 2, ports, fixture)
+
+	for _, tc := range []struct {
+		name        string // boundary fixture label
+		body        string // raw request payload
+		wantStatus  int    // expected HTTP status
+		wantMessage string // expected Anthropic error message
+	}{
+		{name: "empty", body: "", wantStatus: http.StatusBadRequest, wantMessage: "Request body is empty"},
+		{name: "single_bom", body: "\xef\xbb\xbf", wantStatus: http.StatusBadRequest, wantMessage: "Request body is empty"},
+		{name: "double_bom", body: "\xef\xbb\xbf\xef\xbb\xbf{\"model\":\"claude-haiku-4-5\",\"messages\":[]}", wantStatus: http.StatusBadRequest, wantMessage: "Failed to parse request body"},
+		{name: "array", body: "[]", wantStatus: http.StatusBadRequest, wantMessage: "Failed to parse request body"},
+		{name: "null", body: "null", wantStatus: http.StatusBadRequest, wantMessage: "Failed to parse request body"},
+		{name: "trailing_json", body: `{"model":"claude-haiku-4-5"}{}`, wantStatus: http.StatusBadRequest, wantMessage: "Failed to parse request body"},
+		{name: "duplicate_key", body: `{"model":"claude-haiku-4-5","model":"claude-opus-4-6","messages":[]}`, wantStatus: http.StatusBadRequest, wantMessage: `Request body contains duplicate JSON key "model"`},
+		{name: "ambiguous_case", body: `{"Model":"claude-haiku-4-5","messages":[]}`, wantStatus: http.StatusBadRequest, wantMessage: `Request body contains ambiguous JSON key "Model" for protocol field "model"`},
+		{name: "oversized", body: `{"model":"claude-haiku-4-5","messages":[{"role":"user","content":"` + strings.Repeat("a", 96) + `"}]}`, wantStatus: http.StatusRequestEntityTooLarge, wantMessage: BodyTooLargeMessage(96)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(tc.body))
+			authctx.SetPrincipal(c, identity.Principal{UserID: 1}, 1, "")
+			handler.CountTokens(c)
+			require.Equal(t, tc.wantStatus, rec.Code)
+			require.Equal(t, "error", gjson.GetBytes(rec.Body.Bytes(), "type").String())
+			require.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
+			require.Equal(t, tc.wantMessage, gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
+		})
+	}
+}

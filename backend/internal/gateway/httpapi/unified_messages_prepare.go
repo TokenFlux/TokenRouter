@@ -90,7 +90,7 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 		}
 	}
 	if parsed == nil && err == nil {
-		parsed, err = requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), "anthropic")
+		parsed, err = requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body), "anthropic")
 	}
 	if err != nil {
 		MarkResponseCommitted(c)

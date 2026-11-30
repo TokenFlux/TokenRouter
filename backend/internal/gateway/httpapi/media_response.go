@@ -157,7 +157,7 @@ func ReadGrokVoiceBody(c *gin.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectAmbiguousJSONObject(body); err != nil {
+	if err := rejectAmbiguousJSONObject(c.Request.Context(), body); err != nil {
 		return nil, err
 	}
 	return body, nil

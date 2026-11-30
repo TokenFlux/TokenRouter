@@ -25,7 +25,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -242,6 +241,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 	stream := action == "streamGenerateContent"
 	reqLog = reqLog.With(zap.String("model", modelName), zap.String("action", action), zap.Bool("stream", stream))
 
+	ensureRequestValidationMemo(c)
 	body, err := ReadRequestBodyWithPrealloc(c.Request)
 	if err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -267,7 +267,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 	// non-canonical protocol field casing before prompt replacement or moderation;
 	// non-JSON bytes still pass through moderation first and are rejected below.
 	if len(body) > 0 && gjson.ValidBytes(body) {
-		if err := wirejson.ValidateRequestObject(body); err != nil {
+		if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 			LogRequestBodyParseFailure(reqLog, body, err)
 			WriteGoogleError(c, http.StatusBadRequest, RequestBodyParseErrorMessage(err))
 			return
@@ -281,7 +281,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		return
 	}
 	if len(body) > 0 {
-		if err := wirejson.ValidateRequestObject(body); err != nil {
+		if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 			LogRequestBodyParseFailure(reqLog, body, err)
 			WriteGoogleError(c, http.StatusBadRequest, RequestBodyParseErrorMessage(err))
 			return
@@ -344,7 +344,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		// caller metadata so ordinary native clients can still obtain sticky routing.
 		// Session parsing is advisory: invalid input can leave no content seed while
 		// execution still receives the request body for its selected native action.
-		parsedReq, _ := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), capability.PlatformGemini)
+		parsedReq, _ := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body), capability.PlatformGemini)
 		if parsedReq != nil {
 			parsedReq.SessionContext = &requeststate.SessionContext{
 				ClientIP:  clientip.GetClientIP(c),
@@ -354,6 +354,9 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 		sessionHash = session.GenerateSessionHash(parsedReq, slog.Info)
 	}
+	// Release cached validation entries after session parsing finishes so ordinary
+	// SDK requests reuse ingress validation once and streaming retains no memo state.
+	requeststate.ClearBodyValidationMemo(c.Request.Context())
 	sessionKey := sessionHash
 	if sessionHash != "" {
 		sessionKey = "gemini:" + sessionHash

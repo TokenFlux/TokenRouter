@@ -603,3 +603,105 @@ func TestRequestIdentifierResponseUsesOriginalDispatch(t *testing.T) {
 	require.Equal(t, "second", saved.Attempts[1].RequestID)
 	require.Equal(t, 200, saved.Attempts[1].Status)
 }
+
+// TestTimingFramesFeedChunkSplitsAndLineLimit verifies chunk-scanned SSE and
+// NDJSON framing across split CRLF pairs, multiline data fields, and exact
+// OpenAIResponseDefaultMaxLineSize boundaries.
+func TestTimingFramesFeedChunkSplitsAndLineLimit(t *testing.T) {
+	t.Run("split_crlf_and_multiline_data", func(t *testing.T) {
+		type seen struct {
+			data  string
+			event string
+		}
+		var got []seen
+		f := timingFrames{observe: func(data, event string) {
+			got = append(got, seen{data: data, event: event})
+		}}
+		chunks := []string{
+			": keepalive\r",
+			"\nevent: response.output_text.delta\r",
+			"\ndata: {\"type\":\"response.output_text.delta\",\r",
+			"\ndata: \"delta\":\"hi\"}\r",
+			"\n\r",
+			"\ndata: [DONE]\r\n\r\n",
+		}
+		for _, chunk := range chunks {
+			f.feed([]byte(chunk))
+		}
+		require.Equal(t, []seen{
+			{data: "{\"type\":\"response.output_text.delta\",\n\"delta\":\"hi\"}", event: "response.output_text.delta"},
+			{data: "[DONE]", event: ""},
+		}, got)
+	})
+
+	t.Run("exact_line_limit_incomplete_and_newline_boundaries", func(t *testing.T) {
+		const testLimit = 64
+		prefix := `{"text":"`
+		suffix := `"}`
+
+		// Verify default production ceiling remains OpenAIResponseDefaultMaxLineSize
+		// while exercising exact limit, limit+1, split-chunk, and newline stops with
+		// a small override instead of allocating multi-hundred-MiB strings.
+		var defaultFrames timingFrames
+		require.Equal(t, OpenAIResponseDefaultMaxLineSize, defaultFrames.lineLimit())
+
+		exactLimit := prefix + strings.Repeat("a", testLimit-len(prefix)-len(suffix)) + suffix
+		require.Len(t, exactLimit, testLimit)
+		observedExactNL := 0
+		fExactNL := timingFrames{maxLineSize: testLimit, observe: func(string, string) { observedExactNL++ }}
+		fExactNL.feed([]byte(exactLimit + "\n"))
+		require.False(t, fExactNL.stopped)
+		require.Equal(t, 1, observedExactNL)
+
+		// Without a trailing newline, byte-by-byte feeding accepts testLimit+1 bytes
+		// and lets finish() observe the EOF frame, whereas one extra byte or a
+		// newline stops framing and releases buffered slices.
+		exactPlusOne := prefix + strings.Repeat("a", testLimit+1-len(prefix)-len(suffix)) + suffix
+		require.Len(t, exactPlusOne, testLimit+1)
+
+		observedEOF := 0
+		fEOF := timingFrames{maxLineSize: testLimit, observe: func(string, string) { observedEOF++ }}
+		fEOF.feed([]byte(exactPlusOne))
+		require.False(t, fEOF.stopped)
+		fEOF.finish()
+		require.Equal(t, 1, observedEOF)
+
+		observedSplitEOF := 0
+		fSplitEOF := timingFrames{maxLineSize: testLimit, observe: func(string, string) { observedSplitEOF++ }}
+		fSplitEOF.feed([]byte(exactPlusOne[:31]))
+		fSplitEOF.feed([]byte(exactPlusOne[31:]))
+		require.False(t, fSplitEOF.stopped)
+		fSplitEOF.finish()
+		require.Equal(t, 1, observedSplitEOF)
+
+		observedOver := 0
+		fOver := timingFrames{maxLineSize: testLimit, observe: func(string, string) { observedOver++ }}
+		fOver.feed([]byte(exactPlusOne + "x"))
+		require.True(t, fOver.stopped)
+		require.Nil(t, fOver.line)
+		require.Nil(t, fOver.data)
+		fOver.finish()
+		require.Zero(t, observedOver)
+
+		observedNewlineStop := 0
+		fNL := timingFrames{maxLineSize: testLimit, observe: func(string, string) { observedNewlineStop++ }}
+		fNL.feed([]byte(exactPlusOne + "\n"))
+		require.True(t, fNL.stopped)
+		require.Nil(t, fNL.line)
+		require.Nil(t, fNL.data)
+		require.Zero(t, observedNewlineStop)
+	})
+}
+
+// BenchmarkTimingFramesFeedSSE measures chunk-scanned SSE framing throughput
+// across typical streaming delta events without stopping after the first event.
+func BenchmarkTimingFramesFeedSSE(b *testing.B) {
+	chunk := []byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello world token chunk\"}\n\n")
+	f := timingFrames{observe: func(string, string) {}}
+	b.SetBytes(int64(len(chunk)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		f.feed(chunk)
+	}
+}

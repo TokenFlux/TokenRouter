@@ -1,6 +1,7 @@
 package openaiattempt
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -9,11 +10,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -269,4 +274,186 @@ func (e *completionCaptureEffects) InvalidateAuth(context.Context, string) {}
 // task runs.
 func (e *completionCaptureEffects) Settled(input completion.SettlementInput, _ *billing.UsageBillingApplyResult) {
 	e.input = &input
+}
+
+// TestAttemptForwardSkipsAndSharesCyberPayloadHash verifies that unmarked
+// attempts skip SHA-256 payload hashing during Forward, Chat skips payload
+// hashing entirely when unmarked, and Cyber-marked Responses/Messages attempts
+// share one cached digest between Forward and Complete.
+func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
+	body := []byte(`{"model":"gpt-5","input":"hello","messages":[{"role":"user","content":"hello"}]}`)
+	wantHash := billing.HashUsageRequestPayload(body)
+
+	for _, entry := range []string{"responses", "chat", "messages"} {
+		t.Run("unmarked_"+entry, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+			cyberCalls := 0
+			result := &forward.OpenAIResult{Model: "gpt-5", UpstreamModel: "gpt-5"}
+			fixed := &openAIExecutionDependencies{
+				deriveOpenAIForwardAttemptBody: func(_ *zap.Logger, forwardBody []byte, _ *gatewayprovider.ExecutionProvider, _ *openAIPassthroughFailoverState) []byte {
+					return forwardBody
+				},
+				forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
+					return result, nil
+				},
+				forwardAsChatCompletions: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					return result, nil
+				},
+				forwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					return result, nil
+				},
+				matchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+					return egress.TLSFingerprintRouterMatchResult{}
+				},
+				enforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+					return nil
+				},
+				recordCyberPolicyIfMarked: func(*gin.Context, *apikey.APIKey, *gatewayprovider.ExecutionProvider, *billing.UserSubscription, string, bool, []byte, routing.PricingUsageFields, string, ...bool) bool {
+					cyberCalls++
+					return false
+				},
+				submitOpenAIUsageRecordTask: func(*gin.Context, *forward.OpenAIResult, completion.UsageRecordTask) {},
+			}
+			base := &responsesAttemptBridge{
+				fixed:       fixed,
+				c:           c,
+				apiKey:      &apikey.APIKey{ID: 1, User: &identity.User{ID: 2}},
+				provider:    gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3, Platform: "openai"}),
+				subject:     authctx.AuthSubject{UserID: 2},
+				reqModel:    "gpt-5",
+				body:        body,
+				forwardBody: body,
+			}
+			switch entry {
+			case "chat":
+				attempt := &openAIChatAttemptBridge{responsesAttemptBridge: *base}
+				_ = attempt.Forward()
+				require.Zero(t, cyberCalls)
+				require.False(t, attempt.hasRequestPayloadHash)
+				attempt.Complete()
+				require.False(t, attempt.hasRequestPayloadHash)
+			case "messages":
+				attempt := &openAIMessageAttemptBridge{
+					responsesAttemptBridge: *base,
+					mappedBodyForMessages:  func(bool, string) []byte { return body },
+				}
+				_ = attempt.Forward()
+				require.Zero(t, cyberCalls)
+				require.False(t, attempt.hasRequestPayloadHash)
+				attempt.Complete()
+				require.True(t, attempt.hasRequestPayloadHash)
+				require.Equal(t, wantHash, attempt.requestPayloadHash)
+			default:
+				_ = base.Forward()
+				require.Zero(t, cyberCalls)
+				require.False(t, base.hasRequestPayloadHash)
+				base.Complete()
+				require.True(t, base.hasRequestPayloadHash)
+				require.Equal(t, wantHash, base.requestPayloadHash)
+			}
+		})
+	}
+
+	for _, entry := range []struct {
+		name     string              // text protocol entry label
+		endpoint string              // inbound gateway endpoint path
+		protocol protocol.ProtocolID // client protocol identifier
+	}{
+		{name: "responses", endpoint: "/v1/responses", protocol: protocol.ProtocolOpenAIResponses},
+		{name: "messages", endpoint: "/v1/messages", protocol: protocol.ProtocolAnthropicMessages},
+	} {
+		t.Run("marked_shares_cached_digest_"+entry.name, func(t *testing.T) {
+			ctx := requeststate.WithClientProtocol(context.Background(), entry.protocol)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, entry.endpoint, nil).WithContext(ctx)
+			gatewayhttp.MarkOpsCyberPolicy(c, moderationflow.Mark{UpstreamStatus: http.StatusForbidden})
+
+			logs, funds := &testkit.UsageLogStore{}, &testkit.SettlementStore{}
+			effects := &completionCaptureEffects{}
+			recording := testkit.NewRecording(logs, funds, nil, true)
+			recording.Dependencies.Effects = effects
+			var seenCyberHash string
+			var submittedTask completion.UsageRecordTask
+			result := &forward.OpenAIResult{
+				RequestID:     "upstream-cyber",
+				Model:         "gpt-4o",
+				UpstreamModel: "gpt-4o",
+				Usage:         openai.ForwardUsage{InputTokens: 4, OutputTokens: 2},
+			}
+			fixed := &openAIExecutionDependencies{
+				recorder: completion.NewRecorder(recording.Dependencies, recording.Options),
+				deriveOpenAIForwardAttemptBody: func(_ *zap.Logger, forwardBody []byte, _ *gatewayprovider.ExecutionProvider, _ *openAIPassthroughFailoverState) []byte {
+					return forwardBody
+				},
+				forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
+					return result, nil
+				},
+				forwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					return result, nil
+				},
+				matchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+					return egress.TLSFingerprintRouterMatchResult{}
+				},
+				enforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+					return nil
+				},
+				recordCyberPolicyIfMarked: func(_ *gin.Context, _ *apikey.APIKey, _ *gatewayprovider.ExecutionProvider, _ *billing.UserSubscription, _ string, _ bool, _ []byte, _ routing.PricingUsageFields, hash string, _ ...bool) bool {
+					seenCyberHash = hash
+					return true
+				},
+				submitOpenAIUsageRecordTask: func(_ *gin.Context, _ *forward.OpenAIResult, task completion.UsageRecordTask) {
+					submittedTask = task
+				},
+			}
+			groupID := int64(2)
+			base := &responsesAttemptBridge{
+				fixed: fixed,
+				c:     c,
+				apiKey: &apikey.APIKey{
+					ID:      1,
+					UserID:  2,
+					GroupID: &groupID,
+					Group:   &routing.Group{ID: groupID, Status: routing.StatusActive, RateMultiplier: 1},
+					User:    &identity.User{ID: 2, Balance: 10},
+				},
+				provider:        gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, LoadLocation: time.LoadLocation}),
+				subject:         authctx.AuthSubject{UserID: 2},
+				reqModel:        "gpt-4o",
+				body:            bytes.Clone(body),
+				forwardBody:     body,
+				sessionHashBody: body,
+			}
+			if entry.name == "messages" {
+				attempt := &openAIMessageAttemptBridge{
+					responsesAttemptBridge: *base,
+					mappedBodyForMessages:  func(bool, string) []byte { return body },
+				}
+				_ = attempt.Forward()
+				require.True(t, attempt.cyberPolicyHandled)
+				require.True(t, attempt.hasRequestPayloadHash)
+				require.Equal(t, wantHash, seenCyberHash)
+				// Mutate the underlying body after Forward to prove Complete submits
+				// the cached digest computed during marked Cyber recording.
+				attempt.body[0] = '!'
+				attempt.Complete()
+			} else {
+				_ = base.Forward()
+				require.True(t, base.cyberPolicyHandled)
+				require.True(t, base.hasRequestPayloadHash)
+				require.Equal(t, wantHash, seenCyberHash)
+				base.body[0] = '!'
+				base.Complete()
+			}
+			require.NotNil(t, submittedTask)
+			submittedTask(context.Background())
+			require.NotNil(t, effects.input)
+			require.Equal(t, wantHash, effects.input.RequestPayloadHash)
+			require.NotNil(t, funds.LastCmd)
+			require.Equal(t, wantHash, funds.LastCmd.RequestPayloadHash)
+		})
+	}
 }

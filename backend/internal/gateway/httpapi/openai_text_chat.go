@@ -15,7 +15,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // openai_text_chat.go admits Chat Completions requests and prepares their
@@ -83,6 +82,7 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
+	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
 	if err != nil {
 		if maxErr, ok := openAITextMaxBytesError(err); ok {
@@ -98,11 +98,14 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
-	if err := wirejson.ValidateRequestObject(body); err != nil {
+	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 		LogRequestBodyParseFailure(reqLog, body, err)
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
 		return
 	}
+	// Release cached validation entries once ingress validation finishes so
+	// streaming execution retains no admission memo state.
+	requeststate.ClearBodyValidationMemo(c.Request.Context())
 	// Replace user prompts before model resolution, moderation, and session hashing so later steps share the
 	// rewritten body.
 	body = h.prompt.ApplyUserPromptReplacementToBody(c.Request.Context(), body, "chat_completions")

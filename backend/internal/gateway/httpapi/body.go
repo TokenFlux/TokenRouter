@@ -2,10 +2,16 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -35,6 +41,74 @@ const gatewayRequestBodyMaxInitCap = 8 << 20
 // lenient JSON readers before inspecting object members.
 var utf8ByteOrderMark = []byte{0xEF, 0xBB, 0xBF}
 
+// restoredRequestBody wraps an immutable in-memory request body slice as an
+// io.ReadCloser so repeated gateway admission and handler reads can reuse the
+// slice at offset zero without copying while ordinary io.Reader callers advance
+// reader normally.
+type restoredRequestBody struct {
+	data   []byte        // immutable restored request body bytes
+	reader *bytes.Reader // byte stream cursor for io.Reader consumers
+}
+
+// Read advances reader across the restored request body slice.
+func (b *restoredRequestBody) Read(p []byte) (int, error) {
+	return b.reader.Read(p)
+}
+
+// WriteTo streams remaining restored request body bytes to w without copying.
+func (b *restoredRequestBody) WriteTo(w io.Writer) (int64, error) {
+	return b.reader.WriteTo(w)
+}
+
+// Close satisfies io.ReadCloser without releasing caller-owned byte storage.
+func (*restoredRequestBody) Close() error {
+	return nil
+}
+
+// ensureRequestValidationMemo attaches a per-request BodyValidationMemo to
+// c.Request's context when absent so shared readers, handlers, and gateway
+// parsers reuse strict object validation on identical immutable slices.
+func ensureRequestValidationMemo(c *gin.Context) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	ctx := c.Request.Context()
+	withMemo := requeststate.WithBodyValidationMemo(ctx)
+	if withMemo != ctx {
+		c.Request = c.Request.WithContext(withMemo)
+	}
+}
+
+// readGatewayRequestBodyWithMaxPrealloc returns an unread restored in-memory
+// body slice directly when no Content-Encoding remains to decode, or delegates
+// to httpx.ReadRequestBodyWithMaxPrealloc otherwise.
+func readGatewayRequestBodyWithMaxPrealloc(req *http.Request, maxInitCap int) ([]byte, bool, error) {
+	if req != nil {
+		enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
+		if enc == "" || enc == "identity" {
+			if rb, ok := req.Body.(*restoredRequestBody); ok && rb.reader.Len() == len(rb.data) {
+				// Advance the restored reader to EOF so downstream callers observe
+				// the same consumed-body postcondition and non-nil empty slice as io.Copy.
+				_, _ = rb.reader.Seek(0, io.SeekEnd)
+				if len(rb.data) == 0 {
+					return []byte{}, false, nil
+				}
+				return rb.data, false, nil
+			}
+		}
+	}
+	return httpx.ReadRequestBodyWithMaxPrealloc(req, maxInitCap)
+}
+
+// requestValidationContext extracts req's context when req is non-nil so shared
+// body validation participates in any per-request BodyValidationMemo.
+func requestValidationContext(req *http.Request) context.Context {
+	if req == nil {
+		return nil
+	}
+	return req.Context()
+}
+
 // ReadLenientJSONRequestBodyWithPrealloc reads and decodes the body before
 // escaping raw control bytes inside JSON strings. maxNormalizedBytes limits the
 // normalized result; read, size, and field-ambiguity failures stop processing,
@@ -45,7 +119,7 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 		maxInitCap = int(maxNormalizedBytes)
 	}
 	startedAt := time.Now()
-	body, compressed, err := httpx.ReadRequestBodyWithMaxPrealloc(req, maxInitCap)
+	body, compressed, err := readGatewayRequestBodyWithMaxPrealloc(req, maxInitCap)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +127,7 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectAmbiguousJSONObject(normalized); err != nil {
+	if err := rejectAmbiguousJSONObject(requestValidationContext(req), normalized); err != nil {
 		return nil, err
 	}
 	if req != nil {
@@ -88,11 +162,11 @@ func NormalizeLenientJSONRequestBody(body []byte, limit int64) ([]byte, error) {
 // through unchanged for the endpoint's own parser.
 func ReadRequestBodyWithPrealloc(req *http.Request) ([]byte, error) {
 	startedAt := time.Now()
-	body, compressed, err := httpx.ReadRequestBodyWithMaxPrealloc(req, gatewayRequestBodyMaxInitCap)
+	body, compressed, err := readGatewayRequestBodyWithMaxPrealloc(req, gatewayRequestBodyMaxInitCap)
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectAmbiguousJSONObject(body); err != nil {
+	if err := rejectAmbiguousJSONObject(requestValidationContext(req), body); err != nil {
 		return nil, err
 	}
 	if req != nil {
@@ -123,10 +197,11 @@ func RequestBodyParseErrorMessage(err error) string {
 
 // rejectAmbiguousJSONObject returns wirejson.RequestFieldError when body is a
 // syntactically valid JSON object with colliding or non-canonical protocol
-// member names, and nil for malformed JSON or non-object payloads.
-func rejectAmbiguousJSONObject(body []byte) error {
+// member names, and nil for malformed JSON or non-object payloads while caching
+// the underlying validation result on ctx for the exact trimmed subslice.
+func rejectAmbiguousJSONObject(ctx context.Context, body []byte) error {
 	trimmed := bytes.TrimPrefix(body, utf8ByteOrderMark)
-	err := wirejson.ValidateRequestObject(trimmed)
+	err := requeststate.ValidateRequestObject(ctx, trimmed)
 	if fieldErr, ok := errors.AsType[*wirejson.RequestFieldError](err); ok {
 		return fieldErr
 	}
