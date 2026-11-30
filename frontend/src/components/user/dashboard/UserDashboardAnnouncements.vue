@@ -119,7 +119,7 @@ import type { UserAnnouncement } from '@/api/announcements.types'
 import AnnouncementPopup from '@/components/announcements/AnnouncementPopup.vue'
 import {
   formatAnnouncementDate,
-  summarizeAnnouncement,
+  summarizeAnnouncementRecord,
 } from '@/components/announcements/announcementDisplay'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
@@ -165,7 +165,7 @@ const timelineItems = computed(() =>
     .slice(0, MAX_ANNOUNCEMENTS)
     .map((announcement) => ({
       announcement,
-      summary: summarizeAnnouncement(announcement.content),
+      summary: summarizeAnnouncementRecord(announcement),
     })),
 )
 

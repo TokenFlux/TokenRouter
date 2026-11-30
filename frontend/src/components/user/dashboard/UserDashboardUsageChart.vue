@@ -8,7 +8,7 @@
       :aria-label="t('dashboard.usageChart.metricsLabel')"
     >
       <button
-        v-for="item in metricTabs"
+        v-for="item in staticMetricCards"
         :key="item.key"
         type="button"
         role="tab"
@@ -40,7 +40,7 @@
             class="min-w-0 truncate text-2xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-dark-50"
           >
             <!-- Keep animated digits visual and expose the settled value to screen readers. -->
-            <span aria-hidden="true">{{ item.animatedValue }}</span>
+            <span aria-hidden="true">{{ animatedMetricValues[item.key] }}</span>
             <span class="sr-only">{{ item.value }}</span>
           </span>
           <!-- Use the brand color for the selected metric's small trend. -->
@@ -376,59 +376,85 @@ const metricValueOf = (point: TrendDataPoint, key: UsageMetric): number | null =
   return point.requests
 }
 
-// Animated card values follow totals while the template exposes final values separately for
-// screen readers and rounds displayed request counts.
+// Animated card values follow totals while static card series, deltas, and settled
+// screen-reader strings live in separate computeds so count-up animation frames only
+// format the four tweened numbers without remapping bucket series.
 const animatedRequests = useCountUp(() => totals.value.requests, COUNT_UP_MS)
 const animatedTokens = useCountUp(() => totals.value.tokens, COUNT_UP_MS)
 const animatedCost = useCountUp(() => totals.value.cost, COUNT_UP_MS)
 const animatedHitRate = useCountUp(() => totals.value.cacheHitRate ?? 0, COUNT_UP_MS)
 
-// metricTabs pairs each total with its animated value, period comparison, and bucket series
-// for the dashboard metric selector.
-const metricTabs = computed(() => {
+// currentMetricSeries maps current buckets once per query response into per-metric arrays
+// shared by card sparklines, single-metric chart datasets, and peak/average annotations.
+const currentMetricSeries = computed<Record<UsageMetric, Array<number | null>>>(() => {
+  const points = current.value
+  const requests: Array<number | null> = new Array(points.length)
+  const tokens: Array<number | null> = new Array(points.length)
+  const cost: Array<number | null> = new Array(points.length)
+  const cacheHitRate: Array<number | null> = new Array(points.length)
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index]
+    requests[index] = point.requests
+    tokens[index] = point.total_tokens
+    cost[index] = point.actual_cost
+    cacheHitRate[index] = cacheHitRateOf(
+      point.input_tokens,
+      point.cache_creation_tokens,
+      point.cache_read_tokens,
+    )
+  }
+  return { requests, tokens, cost, cacheHitRate }
+})
+
+// staticMetricCards pairs each settled total with its period-over-period delta and
+// sparkline series independently of per-frame count-up values.
+const staticMetricCards = computed(() => {
   const now = totals.value
   const prev = previousTotals.value
-  // seriesOf collects one metric across current buckets for its small trend.
-  const seriesOf = (key: UsageMetric) => current.value.map((point) => metricValueOf(point, key))
+  const series = currentMetricSeries.value
   return [
     {
       key: 'requests' as const,
       icon: 'swap' as IconName,
       label: t('dashboard.usageChart.metrics.requests'),
       value: formatNumber(now.requests),
-      animatedValue: formatNumber(Math.round(animatedRequests.value)),
       delta: percentDelta(now.requests, prev?.requests),
-      series: seriesOf('requests'),
+      series: series.requests,
     },
     {
       key: 'tokens' as const,
       icon: 'layers' as IconName,
       label: t('dashboard.usageChart.metrics.tokens'),
       value: formatTokensK(now.tokens),
-      animatedValue: formatTokensK(animatedTokens.value),
       delta: percentDelta(now.tokens, prev?.tokens),
-      series: seriesOf('tokens'),
+      series: series.tokens,
     },
     {
       key: 'cost' as const,
       icon: 'dollar' as IconName,
       label: t('dashboard.usageChart.metrics.cost'),
       value: formatCostTotal(now.cost),
-      animatedValue: formatCostTotal(animatedCost.value),
       delta: percentDelta(now.cost, prev?.cost),
-      series: seriesOf('cost'),
+      series: series.cost,
     },
     {
       key: 'cacheHitRate' as const,
       icon: 'database' as IconName,
       label: t('dashboard.usageChart.metrics.cacheHitRate'),
       value: formatPercent(now.cacheHitRate),
-      animatedValue: now.cacheHitRate === null ? '—' : formatPercent(animatedHitRate.value),
       delta: pointDelta(now.cacheHitRate, prev?.cacheHitRate),
-      series: seriesOf('cacheHitRate'),
+      series: series.cacheHitRate,
     },
   ]
 })
+
+// animatedMetricValues formats only the tweened display strings updated on animation frames.
+const animatedMetricValues = computed<Record<UsageMetric, string>>(() => ({
+  requests: formatNumber(Math.round(animatedRequests.value)),
+  tokens: formatTokensK(animatedTokens.value),
+  cost: formatCostTotal(animatedCost.value),
+  cacheHitRate: totals.value.cacheHitRate === null ? '—' : formatPercent(animatedHitRate.value),
+}))
 
 // tokenSeries assigns labels and colors to the four independently displayed input, output,
 // cache-creation, and cache-read quantities.
@@ -540,7 +566,7 @@ const chartData = computed(() => {
       metric.value === 'cost'
         ? t('dashboard.usageChart.series.actualCost')
         : t(`dashboard.usageChart.metrics.${metric.value}`),
-      points.map((point) => metricValueOf(point, metric.value)),
+      currentMetricSeries.value[metric.value],
       mainColor.value,
     ),
   ]
@@ -596,7 +622,7 @@ const formatValue = (value: number | null): string => {
 // breakdowns and empty usage do not receive these single-series annotations.
 const annotation = computed(() => {
   if (metric.value === 'tokens' || !hasUsage.value) return null
-  const values = current.value.map((point) => metricValueOf(point, metric.value))
+  const values = currentMetricSeries.value[metric.value]
   let peakIndex = -1
   values.forEach((value, index) => {
     if (value !== null && (peakIndex < 0 || value > (values[peakIndex] as number)))

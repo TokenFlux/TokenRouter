@@ -98,33 +98,55 @@ export const i18n = createI18n({
   warnHtmlMessage: false,
 })
 
-// loadedLocales records catalogs already installed on i18n so later completed
-// language loads can reuse their messages.
+// loadedLocales records catalogs already installed on i18n, and pendingLocaleLoads
+// shares active catalog import promises so concurrent callers load and install each
+// locale once.
 const loadedLocales = new Set<LocaleCode>()
+const pendingLocaleLoads = new Map<LocaleCode, Promise<void>>()
 
-// loadLocaleMessages installs the selected catalog unless it has already
-// finished loading. Missing loaders and failed imports reject the promise;
-// simultaneous initial calls may load the same catalog before either completes.
+// loadLocaleMessages installs the selected catalog once and shares any active import
+// promise across concurrent callers. Missing loaders and failed imports reject the
+// returned promise while leaving failed locales eligible for a later retry.
 export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
   if (loadedLocales.has(locale)) {
     return
   }
 
+  const pending = pendingLocaleLoads.get(locale)
+  if (pending) {
+    return pending
+  }
+
   const loader = localeLoaders[locale]
   if (!loader) throw new Error(`Missing language catalog: ${locale}`)
-  const module = await loader()
-  // Mark a catalog loaded only after its messages are installed, allowing failed
-  // imports to be retried by a later request.
-  i18n.global.setLocaleMessage(locale, module.default)
-  loadedLocales.add(locale)
+
+  const loadPromise = loader()
+    .then((module) => {
+      // Mark a catalog loaded only after its messages are installed, allowing failed
+      // imports to be retried by a later request.
+      i18n.global.setLocaleMessage(locale, module.default)
+      loadedLocales.add(locale)
+    })
+    .finally(() => {
+      if (pendingLocaleLoads.get(locale) === loadPromise) {
+        pendingLocaleLoads.delete(locale)
+      }
+    })
+
+  pendingLocaleLoads.set(locale, loadPromise)
+  return loadPromise
 }
 
-// initI18n loads the current and default catalogs before applying document
-// language metadata. Call it in a browser before rendering translated content;
-// catalog failures reject initialization and leave document metadata unapplied.
+// initI18n loads the current and default catalogs without duplicate English loading
+// before applying document language metadata. Call it in a browser before rendering
+// translated content; catalog failures reject initialization and leave metadata unapplied.
 export async function initI18n(): Promise<void> {
   const current = getLocale()
-  await Promise.all([loadLocaleMessages(DEFAULT_LOCALE), loadLocaleMessages(current)])
+  if (current === DEFAULT_LOCALE) {
+    await loadLocaleMessages(DEFAULT_LOCALE)
+  } else {
+    await Promise.all([loadLocaleMessages(DEFAULT_LOCALE), loadLocaleMessages(current)])
+  }
   applyDocumentLocale(current)
 }
 
@@ -169,7 +191,11 @@ export async function setLocale(value: string, persistAccount = true): Promise<v
   // Advance ownership before loading catalogs so a slower earlier request cannot
   // publish after a newer requested language takes ownership.
   const generation = ++switchGeneration
-  await Promise.all([loadLocaleMessages(DEFAULT_LOCALE), loadLocaleMessages(locale)])
+  if (locale === DEFAULT_LOCALE) {
+    await loadLocaleMessages(DEFAULT_LOCALE)
+  } else {
+    await Promise.all([loadLocaleMessages(DEFAULT_LOCALE), loadLocaleMessages(locale)])
+  }
   if (generation !== switchGeneration) return
   i18n.global.locale.value = locale
   // Persist the browser preference before page metadata and refresh events so

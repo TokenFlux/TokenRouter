@@ -24,12 +24,30 @@ interface ApiErrorLike {
   reason?: string // granular backend reason
   metadata?: Record<string, unknown> // error interpolation values
   response?: {
+    status?: number // HTTP status from Axios-style rejection wrappers
     data?: {
       detail?: string // detailed response message
       message?: string // displayable error message
       code?: number | string // machine-readable error code
     } // response payload fields
   } // nested response wrapper
+}
+
+/**
+ * isTeamMissingError reports whether an API rejection represents expected absence of
+ * team membership. Both the API client's flat status field and nested response status
+ * are checked alongside the backend's missing-team reason codes so personal usage
+ * filters continue publishing when the account belongs to no team.
+ */
+export function isTeamMissingError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as ApiErrorLike
+  return (
+    e.reason === 'TEAM_NOT_FOUND' ||
+    e.reason === 'TEAM_MEMBERSHIP_REQUIRED' ||
+    e.status === 404 ||
+    e.response?.status === 404
+  )
 }
 
 /**

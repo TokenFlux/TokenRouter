@@ -692,4 +692,436 @@ describe('user UsageView', () => {
     expect(table.props('showProtocolConversion')).toBe(false)
     expect(table.props('showUpstreamEndpoint')).toBe(false)
   })
+
+  // Mounting the usage view starts getCurrentTeam immediately alongside personal key and
+  // group requests instead of waiting for personal lookups to finish first, then chains
+  // team keys and owner members once team identity resolves.
+  it('starts team identity discovery in parallel with personal filter requests', async () => {
+    let resolvePersonalKeys!: (value: { items: Array<{ id: number; name: string }> }) => void
+    let resolveCurrentTeam!: (value: {
+      team: { id: number; name: string }
+      membership: { user_id: number; role: string }
+    }) => void
+    list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePersonalKeys = resolve
+        }),
+    )
+    getCurrentTeam.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCurrentTeam = resolve
+        }),
+    )
+    getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-key' }])
+    getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner', role: 'owner' }])
+
+    mountUsageView()
+
+    expect(list).toHaveBeenCalledWith(1, 100, { scope: 'personal' })
+    expect(getAvailable).toHaveBeenCalledWith('personal', undefined, false)
+    expect(getCurrentTeam).toHaveBeenCalledOnce()
+    expect(getTeamKeys).not.toHaveBeenCalled()
+    expect(getTeamMembers).not.toHaveBeenCalled()
+
+    resolveCurrentTeam({
+      team: { id: 3, name: 'Core' },
+      membership: { user_id: 1, role: 'owner' },
+    })
+    await flushPromises()
+
+    expect(getTeamKeys).toHaveBeenCalledOnce()
+    expect(getTeamMembers).toHaveBeenCalledOnce()
+
+    resolvePersonalKeys({ items: [{ id: 1, name: 'personal-key' }] })
+    await flushPromises()
+    expect(getTeamMemberUsage).toHaveBeenCalledOnce()
+  })
+
+  // When a team owner is demoted to member or leaves the team (including flat status: 404
+  // errors from client.ts), UsageView clears owner charts, removes the member column, and
+  // invalidates in-flight memberUsage calls immediately even if teamAPI.keys subsequently fails.
+  it('clears owner charts and member columns immediately on demotion or flat 404 even when teamAPI.keys fails', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      getCurrentTeam.mockResolvedValueOnce({
+        team: { id: 7, name: 'Core' },
+        membership: { user_id: 1, role: 'owner' },
+        owner: { user_id: 1, role: 'owner' },
+      })
+      getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-key' }])
+      getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner', role: 'owner' }])
+      getTeamMemberUsage.mockResolvedValueOnce([
+        {
+          actor_user_id: 1,
+          display_name: 'Owner',
+          status: 'active',
+          summary: {
+            actual_cost: 2,
+            request_count: 3,
+            input_tokens: 10,
+            output_tokens: 5,
+            daily: [],
+          },
+        },
+      ])
+
+      const wrapper = mountUsageView()
+      await flushPromises()
+      expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(true)
+      expect(
+        (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+          (col) => col.key,
+        ),
+      ).toContain('user')
+
+      let resolveStaleMemberUsage!: (rows: unknown[]) => void
+      getTeamMemberUsage.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStaleMemberUsage = resolve
+          }),
+      )
+      ;(wrapper.vm as any).refreshData()
+
+      getCurrentTeam.mockResolvedValueOnce({
+        team: { id: 7, name: 'Core' },
+        membership: { user_id: 1, role: 'member' },
+        owner: { user_id: 2, role: 'owner' },
+      })
+      getTeamKeys.mockRejectedValueOnce({ status: 500, message: 'team keys failed' })
+
+      window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+      await flushPromises()
+
+      resolveStaleMemberUsage([
+        {
+          actor_user_id: 1,
+          display_name: 'Stale Owner',
+          status: 'active',
+          summary: {
+            actual_cost: 9,
+            request_count: 9,
+            input_tokens: 9,
+            output_tokens: 9,
+            daily: [],
+          },
+        },
+      ])
+      await flushPromises()
+
+      expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+      expect(
+        (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+          (col) => col.key,
+        ),
+      ).not.toContain('user')
+      expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+      getCurrentTeam.mockRejectedValueOnce({ status: 404, message: 'Not Found' })
+      list.mockResolvedValueOnce({ items: [{ id: 55, name: 'flat-404-personal-key' }] })
+      window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'zh-Hans' }))
+      await flushPromises()
+
+      const keyOptions = wrapper
+        .findAllComponents({ name: 'FilterOptions' })
+        .flatMap((item) => item.props('options') || [])
+      expect(keyOptions).toContainEqual(
+        expect.objectContaining({ value: 55, label: 'flat-404-personal-key' }),
+      )
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  // Concurrent teamAPI.keys and teamAPI.members rejections prioritize unexpected server
+  // errors (such as 500) over TEAM_MEMBERSHIP_REQUIRED regardless of which promise settles first.
+  it.each(['members-first', 'keys-first'] as const)(
+    'prioritizes 500 errors over TEAM_MEMBERSHIP_REQUIRED when %s rejects first',
+    async (order) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const wrapper = mountUsageView()
+        await flushPromises()
+        consoleErrorSpy.mockClear()
+
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Core' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        list.mockResolvedValueOnce({ items: [{ id: 88, name: 'should-not-publish' }] })
+
+        let rejectKeys!: (reason: unknown) => void
+        let rejectMembers!: (reason: unknown) => void
+        getTeamKeys.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectKeys = reject
+            }),
+        )
+        getTeamMembers.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectMembers = reject
+            }),
+        )
+
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+        await flushPromises()
+
+        const serverError = { status: 500, message: 'Internal Server Error' }
+        const membershipMissing = { status: 403, reason: 'TEAM_MEMBERSHIP_REQUIRED' }
+        if (order === 'members-first') {
+          rejectMembers(membershipMissing)
+          await Promise.resolve()
+          rejectKeys(serverError)
+        } else {
+          rejectKeys(membershipMissing)
+          await Promise.resolve()
+          rejectMembers(serverError)
+        }
+        await flushPromises()
+
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          'Failed to load usage filter options:',
+          serverError,
+        )
+        const keyOptions = wrapper
+          .findAllComponents({ name: 'FilterOptions' })
+          .flatMap((item) => item.props('options') || [])
+        expect(keyOptions).not.toContainEqual(
+          expect.objectContaining({ value: 88, label: 'should-not-publish' }),
+        )
+        wrapper.unmount()
+      } finally {
+        consoleErrorSpy.mockRestore()
+      }
+    },
+  )
+
+  // When an existing team owner refreshes options and members() rejects with
+  // TEAM_MEMBERSHIP_REQUIRED while keys() rejects with 500, owner columns, member series,
+  // and in-flight memberUsage calls are invalidated immediately before reporting the 500 error.
+  it.each(['members-first', 'keys-first'] as const)(
+    'clears stale owner charts on mixed 500 and TEAM_MEMBERSHIP_REQUIRED (%s) and on team or user switches',
+    async (order) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Team A' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-a-key' }])
+        getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner A', role: 'owner' }])
+        getTeamMemberUsage.mockResolvedValueOnce([
+          {
+            actor_user_id: 1,
+            display_name: 'Owner A',
+            status: 'active',
+            summary: {
+              actual_cost: 4,
+              request_count: 2,
+              input_tokens: 10,
+              output_tokens: 5,
+              daily: [],
+            },
+          },
+        ])
+
+        const wrapper = mountUsageView()
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toHaveLength(1)
+        expect(
+          (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+            (col) => col.key,
+          ),
+        ).toContain('user')
+
+        let resolveStaleTeamAUsage!: (rows: unknown[]) => void
+        getTeamMemberUsage.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveStaleTeamAUsage = resolve
+            }),
+        )
+        ;(wrapper.vm as any).refreshData()
+
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Team A' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        let rejectKeys!: (reason: unknown) => void
+        let rejectMembers!: (reason: unknown) => void
+        getTeamKeys.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectKeys = reject
+            }),
+        )
+        getTeamMembers.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectMembers = reject
+            }),
+        )
+
+        consoleErrorSpy.mockClear()
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+        await flushPromises()
+
+        const serverError = { status: 500, message: 'Keys Server Error' }
+        const membershipMissing = { status: 403, reason: 'TEAM_MEMBERSHIP_REQUIRED' }
+        if (order === 'members-first') {
+          rejectMembers(membershipMissing)
+          await flushPromises()
+
+          // Owner charts and columns must already be hidden while keys() is still pending,
+          // and a late memberUsage response arriving before keys() settles cannot backfill.
+          expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+          expect(
+            (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+              (col) => col.key,
+            ),
+          ).not.toContain('user')
+          expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+          resolveStaleTeamAUsage([
+            {
+              actor_user_id: 1,
+              display_name: 'Late Team A Owner Before Keys 500',
+              status: 'active',
+              summary: {
+                actual_cost: 9,
+                request_count: 9,
+                input_tokens: 9,
+                output_tokens: 9,
+                daily: [],
+              },
+            },
+          ])
+          await flushPromises()
+          expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+          rejectKeys(serverError)
+        } else {
+          rejectKeys(membershipMissing)
+          await flushPromises()
+
+          expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+          expect(
+            (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+              (col) => col.key,
+            ),
+          ).not.toContain('user')
+          expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+          rejectMembers(serverError)
+        }
+        await flushPromises()
+
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          'Failed to load usage filter options:',
+          serverError,
+        )
+        expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+        expect(
+          (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+            (col) => col.key,
+          ),
+        ).not.toContain('user')
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+        resolveStaleTeamAUsage([
+          {
+            actor_user_id: 1,
+            display_name: 'Late Team A Owner',
+            status: 'active',
+            summary: {
+              actual_cost: 9,
+              request_count: 9,
+              input_tokens: 9,
+              output_tokens: 9,
+              daily: [],
+            },
+          },
+        ])
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+        // Restore Team A owner state, then switch to Team B owner with a stale Team A
+        // memberUsage request in flight and Team B keys failing with 500.
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Team A' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-a-key' }])
+        getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner A', role: 'owner' }])
+        getTeamMemberUsage.mockResolvedValueOnce([
+          {
+            actor_user_id: 1,
+            display_name: 'Owner A',
+            status: 'active',
+            summary: {
+              actual_cost: 3,
+              request_count: 1,
+              input_tokens: 10,
+              output_tokens: 5,
+              daily: [],
+            },
+          },
+        ])
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'zh-Hans' }))
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toHaveLength(1)
+
+        let resolveLateTeamAForTeamB!: (rows: unknown[]) => void
+        getTeamMemberUsage.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveLateTeamAForTeamB = resolve
+            }),
+        )
+        ;(wrapper.vm as any).refreshData()
+
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 8, name: 'Team B' },
+          membership: { user_id: 2, role: 'owner' },
+          owner: { user_id: 2, role: 'owner' },
+        })
+        getTeamKeys.mockRejectedValueOnce(serverError)
+        getTeamMembers.mockResolvedValueOnce([{ user_id: 2, username: 'Owner B', role: 'owner' }])
+
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+        await flushPromises()
+
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+        expect((wrapper.vm as any).teamMembers).toEqual([])
+
+        resolveLateTeamAForTeamB([
+          {
+            actor_user_id: 1,
+            display_name: 'Team A Ghost',
+            status: 'active',
+            summary: {
+              actual_cost: 9,
+              request_count: 9,
+              input_tokens: 9,
+              output_tokens: 9,
+              daily: [],
+            },
+          },
+        ])
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+        wrapper.unmount()
+      } finally {
+        consoleErrorSpy.mockRestore()
+      }
+    },
+  )
 })

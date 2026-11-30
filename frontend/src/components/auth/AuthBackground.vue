@@ -1,12 +1,12 @@
 <template>
   <div
-    class="pointer-events-none absolute inset-0 z-0 select-none overflow-hidden transition-opacity duration-700"
+    class="pointer-events-none fixed inset-0 z-0 select-none overflow-hidden transition-opacity duration-700"
     :class="loaded ? 'opacity-100' : 'opacity-0'"
     aria-hidden="true"
   >
     <div
       ref="container"
-      class="absolute left-1/2 top-1/2 h-[2160px] w-[3840px] -translate-x-1/2 -translate-y-1/2"
+      class="auth-bg-stage absolute left-1/2 top-1/2 h-[2160px] w-[3840px] -translate-x-1/2 -translate-y-1/2 overflow-hidden"
     ></div>
   </div>
 </template>
@@ -45,7 +45,10 @@ let animation: AnimationItem | null = null // currently attached animation insta
 // player only while its captured value remains current.
 let loadToken = 0 // latest artwork request generation
 
-const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches // setup-time reduced-motion preference
+const prefersReducedMotion =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false // setup-time reduced-motion preference
 
 // loadAnimation loads theme artwork and the Lottie player for the current
 // container. Each request captures a generation, and a later theme change or
@@ -116,3 +119,19 @@ onBeforeUnmount(() => {
   animation = null
 })
 </script>
+
+<style scoped>
+/*
+ * Contain the fixed 3840x2160 artwork stage and size the injected Lottie SVG as a
+ * full-stage block so asynchronous player attachment never shifts surrounding content.
+ */
+.auth-bg-stage {
+  contain: layout paint style;
+}
+
+.auth-bg-stage :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+</style>

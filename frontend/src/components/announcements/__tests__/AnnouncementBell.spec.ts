@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -307,6 +308,34 @@ describe('AnnouncementBell', () => {
 
     expect(listItems()).toHaveLength(1)
     expect(findByTestId('announcement-list-loading')).toBeNull()
+
+    wrapper.unmount()
+  })
+
+  // Polling refreshes replace announcement objects with identical content and updated_at,
+  // and read acknowledgements add read_at. Cached summaries avoid re-sanitizing unchanged
+  // items while unread indicators update immediately.
+  it('reuses cached summaries across polling refreshes and read-state updates', async () => {
+    const store = useAnnouncementStore()
+    const initial = createAnnouncement(901, {
+      content: 'Cluster upgrade scheduled.\n\nDetails follow.',
+      updated_at: '2026-11-29T09:00:00Z',
+    })
+    store.announcements = [initial]
+
+    const sanitizeSpy = vi.spyOn(DOMPurify, 'sanitize')
+    const wrapper = await openAnnouncementList()
+    expect(sanitizeSpy).toHaveBeenCalledTimes(1)
+    expect(listItems()[0].dataset.unread).toBe('true')
+
+    store.announcements = [{ ...initial }]
+    await nextTick()
+    expect(sanitizeSpy).toHaveBeenCalledTimes(1)
+
+    store.announcements = [{ ...initial, read_at: '2026-11-29T09:05:00Z' }]
+    await nextTick()
+    expect(sanitizeSpy).toHaveBeenCalledTimes(1)
+    expect(listItems()[0].dataset.unread).toBe('false')
 
     wrapper.unmount()
   })

@@ -28,35 +28,66 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
-import { TABLE_DESKTOP_MIN_WIDTH } from '@/constants/layout'
+import { TABLE_DESKTOP_MEDIA_QUERY, TABLE_DESKTOP_MIN_WIDTH } from '@/constants/layout'
 
 // TablePageLayout.vue arranges action and filter slots above a table card with an
 // optional pagination footer. Desktop layout receives remaining height through the
 // AppLayout flex chain and scrolls table content, while mobile layout lets the page grow
-// with its contents.
+// with its contents. Initial viewport mode resolves synchronously before first render so
+// narrow viewports do not mount in desktop height mode and shift on mount.
 
-// isMobile records whether the browser width falls below the shared table breakpoint,
-// selecting document scrolling or the desktop table card layout.
-const isMobile = ref(false)
-
-// checkMobile updates mobile layout from the current browser width.
-//
-// It requires window and runs on mount and resize; the matching listener is removed when
-// this table page layout unmounts.
-const checkMobile = () => {
-  isMobile.value = window.innerWidth < TABLE_DESKTOP_MIN_WIDTH
+// readInitialMobile evaluates the shared desktop breakpoint synchronously before first
+// render, remaining safe in SSR and test environments without window or matchMedia.
+function readInitialMobile(): boolean {
+  if (typeof window === 'undefined') return false
+  if (typeof window.matchMedia === 'function') {
+    const mediaQuery = window.matchMedia(TABLE_DESKTOP_MEDIA_QUERY)
+    if (mediaQuery && !mediaQuery.matches) return true
+  }
+  return typeof window.innerWidth === 'number' && window.innerWidth < TABLE_DESKTOP_MIN_WIDTH
 }
 
-// Read the current width before subscribing to resize so the mounted table receives the
-// appropriate scrolling layout immediately and on later viewport changes.
+// isMobile records whether the viewport falls below the shared table breakpoint,
+// selecting document scrolling or the desktop table card layout from the first render.
+const isMobile = ref(readInitialMobile())
+let desktopMediaQuery: MediaQueryList | null = null
+
+// onMediaQueryChange updates mobile mode directly when the browser desktop media query flips.
+const onMediaQueryChange = (event: MediaQueryListEvent) => {
+  isMobile.value = !event.matches
+}
+
+// checkMobile refreshes mobile layout from matchMedia and browser width on mount and resize.
+const checkMobile = () => {
+  isMobile.value = readInitialMobile()
+}
+
+// Sync viewport state on mount and subscribe to both MediaQueryList transitions and
+// window resize events so real browsers and width-driven test suites stay aligned.
 onMounted(() => {
   checkMobile()
+  if (typeof window.matchMedia === 'function') {
+    desktopMediaQuery = window.matchMedia(TABLE_DESKTOP_MEDIA_QUERY)
+    if (typeof desktopMediaQuery?.addEventListener === 'function') {
+      desktopMediaQuery.addEventListener('change', onMediaQueryChange)
+    } else if (typeof desktopMediaQuery?.addListener === 'function') {
+      desktopMediaQuery.addListener(onMediaQueryChange)
+    }
+  }
   window.addEventListener('resize', checkMobile)
 })
 
-// Remove the resize callback when the layout unmounts so later viewport changes cannot
-// update a detached table layout instance.
+// Remove media-query and resize callbacks when the layout unmounts so later viewport
+// changes cannot update a detached table layout instance.
 onUnmounted(() => {
+  if (desktopMediaQuery) {
+    if (typeof desktopMediaQuery.removeEventListener === 'function') {
+      desktopMediaQuery.removeEventListener('change', onMediaQueryChange)
+    } else if (typeof desktopMediaQuery.removeListener === 'function') {
+      desktopMediaQuery.removeListener(onMediaQueryChange)
+    }
+    desktopMediaQuery = null
+  }
   window.removeEventListener('resize', checkMobile)
 })
 </script>

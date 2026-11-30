@@ -241,7 +241,7 @@ import type { UserAnnouncement } from '@/api/announcements.types'
 import AnnouncementArticle from '@/components/announcements/AnnouncementArticle.vue'
 import {
   formatAnnouncementDate,
-  summarizeAnnouncement,
+  summarizeAnnouncementRecord,
 } from '@/components/announcements/announcementDisplay'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -286,13 +286,13 @@ const announcementStore = useAnnouncementStore()
 // Store refs keep the list and loading state reactive when the announcement store replaces them.
 const { announcements, loading } = storeToRefs(announcementStore)
 const unreadCount = computed(() => announcementStore.unreadCount)
-// listRows pairs the first twenty announcements with their one-line summaries. Parsing
-// content is cached here so read-state changes and rerenders reuse the summaries;
-// unread counts continue to use the complete store list.
+// listRows pairs the first twenty announcements with their memoized one-line summaries
+// so polling refreshes and read-state updates skip reparsing unchanged items; unread
+// counts continue to use the complete store list.
 const listRows = computed(() =>
   announcements.value.slice(0, MAX_LISTED_ANNOUNCEMENTS).map((announcement) => ({
     announcement,
-    summary: summarizeAnnouncement(announcement.content),
+    summary: summarizeAnnouncementRecord(announcement),
   })),
 )
 // triggerClass selects the trigger recipe from the requested header variant and

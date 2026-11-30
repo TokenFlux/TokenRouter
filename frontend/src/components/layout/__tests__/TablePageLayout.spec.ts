@@ -1,5 +1,5 @@
 import { mount, enableAutoUnmount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import postcss from 'postcss'
 import {
   applyTokens,
@@ -83,6 +83,49 @@ describe('TablePageLayout responsive table scrolling', () => {
     } finally {
       // Restore the shared viewport after removing this component's listener so later tests observe their own fixture dimensions.
       wrapper?.unmount()
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+    }
+  })
+
+  // Mounting on a narrow matchMedia viewport applies mobile-mode synchronously on the
+  // initial render without waiting for a post-mount flip, and remains safe when matchMedia
+  // is absent in custom test environments.
+  it('applies mobile-mode synchronously from matchMedia on initial render and tolerates missing matchMedia', async () => {
+    let changeListener: ((event: MediaQueryListEvent) => void) | undefined
+    const originalMatchMedia = window.matchMedia
+    const originalWidth = window.innerWidth
+    try {
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+          changeListener = cb
+        }),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+
+      const wrapper = mount(TablePageLayout, { slots: { table: '<div>table</div>' } })
+      expect(wrapper.get('.table-page-layout').classes()).toContain('mobile-mode')
+
+      changeListener?.({ matches: true } as MediaQueryListEvent)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('.table-page-layout').classes()).not.toContain('mobile-mode')
+      wrapper.unmount()
+
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: undefined })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 760 })
+      const fallbackWrapper = mount(TablePageLayout, { slots: { table: '<div>table</div>' } })
+      expect(fallbackWrapper.get('.table-page-layout').classes()).toContain('mobile-mode')
+      fallbackWrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: originalMatchMedia,
+      })
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
     }
   })

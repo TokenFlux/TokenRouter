@@ -11,20 +11,41 @@
       <!-- Logo/Brand -->
       <div class="mb-8 text-center">
         <!-- Custom Logo or Default Logo -->
-        <template v-if="settingsLoaded">
+        <template v-if="brandReady">
           <div
             class="mb-4 inline-flex h-16 w-16 items-center justify-center overflow-hidden rounded-surface shadow-lg shadow-primary-500/30"
           >
-            <img :src="siteLogo || '/logo.svg'" alt="Logo" class="h-full w-full object-contain" />
+            <img
+              :src="siteLogo || '/logo.svg'"
+              alt="Logo"
+              width="64"
+              height="64"
+              class="h-full w-full object-contain"
+            />
           </div>
           <!-- Brand headings use the shared page-title colors in light and dark themes. -->
-          <h1 class="mb-2 page-title">
+          <h1 class="page-title">
             {{ siteName }}
           </h1>
-          <p class="text-sm text-gray-500 dark:text-dark-400">
+          <p v-if="siteSubtitle" class="mt-2 text-sm text-gray-500 dark:text-dark-400">
             {{ siteSubtitle }}
           </p>
         </template>
+        <!-- Reserve the brand block's exact wrapped footprint before public settings settle so centered forms do not shift across viewports. -->
+        <div
+          v-else
+          aria-hidden="true"
+          data-testid="auth-brand-placeholder"
+          class="invisible pointer-events-none select-none"
+        >
+          <div class="mb-4 inline-flex h-16 w-16"></div>
+          <div class="page-title">
+            {{ siteName }}
+          </div>
+          <p v-if="siteSubtitle" class="mt-2 text-sm">
+            {{ siteSubtitle }}
+          </p>
+        </div>
       </div>
 
       <!-- Card Container -->
@@ -49,7 +70,7 @@
 import { useI18n } from 'vue-i18n'
 import { vContentReveal } from '@/directives/contentReveal'
 import { useRoute as useMotionRoute } from 'vue-router'
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import AuthBackground from '@/components/auth/AuthBackground.vue'
 import { useAppStore } from '@/stores'
 import { sanitizeUrl } from '@/utils/url'
@@ -82,15 +103,44 @@ const siteSubtitle = computed(() =>
     ? appStore.cachedPublicSettings.site_subtitle || ''
     : t('home.heroDescription'),
 )
-const settingsLoaded = computed(() => appStore.publicSettingsLoaded)
+// settingsLoadFailed marks a completed settings fetch that produced no configuration so
+// the layout falls back to default branding instead of keeping its invisible placeholder.
+const settingsLoadFailed = ref(false)
+const brandReady = computed(() => appStore.publicSettingsLoaded || settingsLoadFailed.value)
+
+watch(
+  () => appStore.publicSettingsLoading,
+  (loading, wasLoading) => {
+    if (loading) {
+      settingsLoadFailed.value = false
+      return
+    }
+    if (wasLoading && !appStore.publicSettingsLoaded) {
+      // Fall back to default brand display when an active store settings request settles without publishing settings.
+      settingsLoadFailed.value = true
+    }
+  },
+)
 
 // currentYear evaluates the local calendar year when the computed value is first read
 // for the copyright line; it has no reactive clock source.
 const currentYear = computed(() => new Date().getFullYear())
 
-// Request public settings on mount so the branding block can become visible after the
-// store completes its configured loading process.
-onMounted(() => {
-  appStore.fetchPublicSettings()
+// Request public settings on mount so custom branding appears on success, or fall back
+// to default branding when the settings request settles without loading configuration.
+onMounted(async () => {
+  if (appStore.publicSettingsLoaded) return
+  try {
+    const result = await appStore.fetchPublicSettings()
+    if (result === null && !appStore.publicSettingsLoaded && !appStore.publicSettingsLoading) {
+      // Reveal default TokenRouter branding when public settings fail to load so the header never stays blank.
+      settingsLoadFailed.value = true
+    }
+  } catch {
+    if (!appStore.publicSettingsLoaded && !appStore.publicSettingsLoading) {
+      // Reveal default TokenRouter branding when settings retrieval throws before store state marks configuration loaded.
+      settingsLoadFailed.value = true
+    }
+  }
 })
 </script>
