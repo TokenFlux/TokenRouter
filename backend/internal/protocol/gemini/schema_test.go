@@ -135,3 +135,86 @@ func TestCleanJSONSchema_EmptyObjectInjectsReasonAndDeepCleanUndefinedStripsSent
 	require.True(t, ok)
 	require.Equal(t, "object", itemSchema["type"])
 }
+
+// TestCleanJSONSchema_BooleanAndEmptyEnumsPreservesValidWireTypes reproduces
+// MCP tool schemas declaring boolean enum restrictions alongside empty enum
+// arrays and empty-string enum elements. Boolean properties must retain type
+// "boolean" with an idempotent description hint instead of string coercion, and
+// empty enum elements or arrays must be omitted.
+func TestCleanJSONSchema_BooleanAndEmptyEnumsPreservesValidWireTypes(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"allowAsync": map[string]any{
+				"type":        "boolean",
+				"description": "Allow asynchronous worktree creation.",
+				"enum":        []any{true},
+			},
+			"nullableFlag": map[string]any{
+				"type": []any{"null", "BOOLEAN"},
+				"enum": []any{false, false},
+			},
+			"blankOnly": map[string]any{
+				"type": "string",
+				"enum": []any{""},
+			},
+			"emptyList": map[string]any{
+				"type": "string",
+				"enum": []any{},
+			},
+			"mixedStrings": map[string]any{
+				"type": "string",
+				"enum": []any{"", "fast", "accurate"},
+			},
+			"compoundEnum": map[string]any{
+				"type": "string",
+				"enum": []any{map[string]any{"nested": 1}},
+			},
+		},
+	}
+
+	cleaned := CleanJSONSchema(schema)
+	props, ok := cleaned["properties"].(map[string]any)
+	require.True(t, ok)
+
+	allowAsync, ok := props["allowAsync"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "boolean", allowAsync["type"])
+	require.NotContains(t, allowAsync, "enum")
+	require.Equal(t, "Allow asynchronous worktree creation. [Constraint: enum: true]", allowAsync["description"])
+
+	nullableFlag, ok := props["nullableFlag"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "boolean", nullableFlag["type"])
+	require.NotContains(t, nullableFlag, "enum")
+	require.Equal(t, "(nullable) [Constraint: enum: false]", nullableFlag["description"])
+
+	blankOnly, ok := props["blankOnly"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "string", blankOnly["type"])
+	require.NotContains(t, blankOnly, "enum")
+
+	emptyList, ok := props["emptyList"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "string", emptyList["type"])
+	require.NotContains(t, emptyList, "enum")
+
+	mixedStrings, ok := props["mixedStrings"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "string", mixedStrings["type"])
+	require.Equal(t, []any{"fast", "accurate"}, mixedStrings["enum"])
+
+	compoundEnum, ok := props["compoundEnum"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "string", compoundEnum["type"])
+	require.NotContains(t, compoundEnum, "enum")
+
+	// Re-running CleanJSONSchema on the already normalized map must keep
+	// boolean constraint hints and filtered enums unchanged.
+	again := CleanJSONSchema(cleaned)
+	againProps, ok := again["properties"].(map[string]any)
+	require.True(t, ok)
+	againAllowAsync, ok := againProps["allowAsync"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "Allow asynchronous worktree creation. [Constraint: enum: true]", againAllowAsync["description"])
+}

@@ -111,3 +111,50 @@ func TestCleanSchemasEmptyAndInvalidInputs(t *testing.T) {
 	_, _, err = CleanAntigravitySchema(jsontext.Value(`"scalar"`))
 	require.Error(t, err)
 }
+
+// TestCleanSchemas_BooleanAndEmptyEnumsAvoidsUpstreamInvalidArgument feeds
+// boolean enum parameters and empty enum inputs into both CleanGeminiSchema and
+// CleanAntigravitySchema. Both cleaners must preserve boolean wire types,
+// remove empty enum entries, and produce schemas that pass request validation.
+func TestCleanSchemas_BooleanAndEmptyEnumsAvoidsUpstreamInvalidArgument(t *testing.T) {
+	raw := jsontext.Value(`{
+		"type": "object",
+		"properties": {
+			"allowAsync": {"type": "boolean", "enum": [true]},
+			"emptyStr": {"type": "string", "enum": [""]},
+			"emptyArr": {"type": "string", "enum": []},
+			"partial": {"type": "string", "enum": ["", "ok"]},
+			"nullEnum": {"type": "string", "enum": null},
+			"scalarEnum": {"type": "string", "enum": "bad"}
+		},
+		"required": ["allowAsync"]
+	}`)
+
+	agCleaned, agChanged, err := CleanAntigravitySchema(raw)
+	require.NoError(t, err)
+	require.True(t, agChanged)
+	agReq := []byte(`{"tools":[{"functionDeclarations":[{"name":"mcp__codex_tui_create_worktree","parameters":` + string(agCleaned) + `}]}],"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	require.Empty(t, testkit.ValidateGeminiRequest(agReq, testkit.RequestValidationOptions{
+		DialectRules: []string{"antigravity-schema"},
+	}))
+	agStr := string(agCleaned)
+	require.Contains(t, agStr, `"allowAsync":{"description":"[Constraint: enum: true]","type":"boolean"}`)
+	require.Contains(t, agStr, `"emptyStr":{"type":"string"}`)
+	require.Contains(t, agStr, `"emptyArr":{"type":"string"}`)
+	require.Contains(t, agStr, `"partial":{"enum":["ok"],"type":"string"}`)
+	require.Contains(t, agStr, `"nullEnum":{"type":"string"}`)
+	require.Contains(t, agStr, `"scalarEnum":{"type":"string"}`)
+
+	gemCleaned, gemChanged, err := CleanGeminiSchema(raw)
+	require.NoError(t, err)
+	require.True(t, gemChanged)
+	gemReq := []byte(`{"tools":[{"functionDeclarations":[{"name":"mcp__codex_tui_create_worktree","parameters":` + string(gemCleaned) + `}]}],"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	require.Empty(t, testkit.ValidateGeminiRequest(gemReq, testkit.RequestValidationOptions{}))
+	gemStr := string(gemCleaned)
+	require.Contains(t, gemStr, `"allowAsync":{"type":"BOOLEAN"}`)
+	require.Contains(t, gemStr, `"emptyStr":{"type":"STRING"}`)
+	require.Contains(t, gemStr, `"emptyArr":{"type":"STRING"}`)
+	require.Contains(t, gemStr, `"partial":{"enum":["ok"],"type":"STRING"}`)
+	require.Contains(t, gemStr, `"nullEnum":{"type":"STRING"}`)
+	require.Contains(t, gemStr, `"scalarEnum":{"type":"STRING"}`)
+}

@@ -78,3 +78,47 @@ func TestValidateGeminiRequest(t *testing.T) {
 	require.Len(t, v, 1)
 	require.Equal(t, "GEM-SCHEMA", v[0].RuleID)
 }
+
+// TestValidateGeminiRequest_AntigravitySchemaRejectsJSONSchemaAliasAndInvalidEnum
+// validates Antigravity dialect requests containing parametersJsonSchema,
+// non-string boolean enum elements, empty-string enum elements, and empty enum
+// arrays. Each unsupported shape must report a GEM-SCHEMA violation.
+func TestValidateGeminiRequest_AntigravitySchemaRejectsJSONSchemaAliasAndInvalidEnum(t *testing.T) {
+	opts := RequestValidationOptions{DialectRules: []string{"antigravity-schema"}}
+
+	withAlias := []byte(`{
+		"tools": [{
+			"functionDeclarations": [{
+				"name": "mcp__codex_tui_create_worktree",
+				"parametersJsonSchema": {"type": "object", "properties": {"allowAsync": {"type": "boolean", "enum": [true]}}}
+			}]
+		}],
+		"contents": [{"role": "user", "parts": [{"text": "hi"}]}]
+	}`)
+	v := ValidateGeminiRequest(withAlias, opts)
+	require.Len(t, v, 1)
+	require.Equal(t, "GEM-SCHEMA", v[0].RuleID)
+	require.Contains(t, v[0].Path, "parametersJsonSchema")
+
+	badEnums := []byte(`{
+		"tools": [{
+			"functionDeclarations": [{
+				"name": "check_enums",
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"boolEnum": {"type": "boolean", "enum": [true]},
+						"emptyElem": {"type": "string", "enum": [""]},
+						"emptyArr": {"type": "string", "enum": []}
+					}
+				}
+			}]
+		}],
+		"contents": [{"role": "user", "parts": [{"text": "hi"}]}]
+	}`)
+	v = ValidateGeminiRequest(badEnums, opts)
+	require.Len(t, v, 3)
+	for _, violation := range v {
+		require.Equal(t, "GEM-SCHEMA", violation.RuleID)
+	}
+}

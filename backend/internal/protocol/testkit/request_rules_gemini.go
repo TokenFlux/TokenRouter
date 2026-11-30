@@ -178,6 +178,13 @@ func validateGeminiToolsAndSchemas(root map[string]jsonNode, opts RequestValidat
 			if !geminiToolNamePattern.MatchString(name) || len(name) > maxLen {
 				add("GEM-TOOL-NAME", dPath+".name", fmt.Sprintf("functionDeclaration name %q must match ^[a-zA-Z_][a-zA-Z0-9_.:-]{0,%d}$", name, maxLen-1))
 			}
+			if antigravitySchema {
+				for _, alias := range []string{"parametersJsonSchema", "parameters_json_schema"} {
+					if _, hasAlias := dObj[alias]; hasAlias {
+						add("GEM-SCHEMA", dPath+"."+alias, fmt.Sprintf("functionDeclaration.%s is forbidden under antigravity-schema dialect; migrate to parameters", alias))
+					}
+				}
+			}
 			if paramsVal, hasParams := dObj["parameters"]; hasParams && paramsVal.kind != nodeNull {
 				if paramsVal.kind != nodeObject {
 					add("GEM-SCHEMA", dPath+".parameters", "functionDeclaration.parameters must be a JSON object")
@@ -212,6 +219,18 @@ func validateGeminiSchemaNode(path string, n jsonNode, antigravityMode bool, add
 		if antigravityMode {
 			if !antigravityAllowedSchemaKeys[key] {
 				add("GEM-SCHEMA", childPath, fmt.Sprintf("schema keyword %q is forbidden under antigravity-schema dialect", key))
+			}
+			if key == "enum" {
+				if val.kind != nodeArray || len(val.arrVal) == 0 {
+					add("GEM-SCHEMA", childPath, "Antigravity Schema.enum must be a non-empty array of non-empty strings")
+				} else {
+					for i, elem := range val.arrVal {
+						if elem.kind != nodeString || elem.strVal == "" {
+							add("GEM-SCHEMA", fmt.Sprintf("%s[%d]", childPath, i), "Antigravity Schema.enum element must be a non-empty string")
+						}
+					}
+				}
+				continue
 			}
 		} else if geminiForbiddenSchemaKeys[key] {
 			add("GEM-SCHEMA", childPath, fmt.Sprintf("schema keyword %q is unsupported in Gemini FunctionDeclaration.parameters", key))

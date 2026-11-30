@@ -17,7 +17,7 @@ import (
 )
 
 // payload.go prepares Antigravity request envelopes, identity instructions,
-// and Gemini tool schemas.
+// and Gemini tool and response schemas.
 // Antigravity generation payloads carry a project and internal model route
 // outside the Gemini request object. The envelope carries the model supplied by
 // the caller alongside a new agent request ID and a fixed client identity.
@@ -413,16 +413,18 @@ func GetPassthroughOrDefault(upstreamMsg, defaultMsg string) string {
 }
 
 // CleanGeminiRequest cleans decoded object schemas under Gemini function
-// declarations. Invalid JSON returns an error; a request without a selected
-// object parameters map returns its supplied bytes.
+// declarations and structured-output generation config for Antigravity's
+// v1internal schema contract. Invalid JSON returns an error; a request without
+// any selected object schema map returns its supplied bytes unchanged.
 //
-// An existing camelCase declaration array takes precedence over snake_case
-// even when empty. Selected parameter maps pass through undefined removal and
-// schema adaptation, and processing any such map selects request reencoding
-// even if the cleaner makes no visible change. Other tool entries retain their
-// decoded values, including float64 numbers, within that reencoded request.
-// Schema cleanup requires terminating references and comparable entries in
-// union required arrays; valid JSON alone does not establish those conditions.
+// An existing camelCase functionDeclarations array takes precedence over
+// function_declarations even when empty. Within each declaration, parameters
+// takes precedence over parametersJsonSchema and parameters_json_schema, and
+// any cleaned schema writes into parameters while removing the JSON Schema
+// aliases so mutually exclusive fields never coexist. Under generationConfig
+// (or generation_config), responseSchema takes precedence over response_schema,
+// responseJsonSchema, and response_json_schema and writes the cleaned map into
+// responseSchema while removing alternate keys.
 func CleanGeminiRequest(body []byte) ([]byte, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -458,13 +460,24 @@ func CleanGeminiRequest(body []byte) ([]byte, error) {
 					continue
 				}
 
-				if params, ok := funcMap["parameters"].(map[string]any); ok {
-					DeepCleanUndefined(params)
-					cleaned := CleanJSONSchema(params)
-					funcMap["parameters"] = cleaned
+				if cleanAntigravitySchemaField(funcMap, "parameters", "parameters", "parametersJsonSchema", "parameters_json_schema") {
 					modified = true
 				}
 			}
+		}
+	}
+
+	// Prefer camelCase generationConfig over snake_case generation_config when
+	// normalizing structured-output response schemas for v1internal.
+	var genCfg map[string]any
+	if cfg, ok := payload["generationConfig"].(map[string]any); ok {
+		genCfg = cfg
+	} else if cfg, ok := payload["generation_config"].(map[string]any); ok {
+		genCfg = cfg
+	}
+	if genCfg != nil {
+		if cleanAntigravitySchemaField(genCfg, "responseSchema", "responseSchema", "response_schema", "responseJsonSchema", "response_json_schema") {
+			modified = true
 		}
 	}
 
@@ -475,11 +488,51 @@ func CleanGeminiRequest(body []byte) ([]byte, error) {
 	return json.Marshal(payload)
 }
 
+// cleanAntigravitySchemaField selects the first map-valued schema among
+// candidateKeys in container, runs undefined removal and Antigravity schema
+// cleanup on it, stores the result under targetKey, and deletes every other
+// candidate key so mutually exclusive schema aliases never coexist. When no
+// map-valued schema exists, any nil alias key other than targetKey is deleted
+// so null JSON Schema aliases do not leak to v1internal. It reports whether
+// container was modified.
+func cleanAntigravitySchemaField(container map[string]any, targetKey string, candidateKeys ...string) bool {
+	var selected map[string]any
+	for _, key := range candidateKeys {
+		if m, ok := container[key].(map[string]any); ok {
+			selected = m
+			break
+		}
+	}
+	if selected == nil {
+		// Strip explicit null JSON Schema aliases even when no object schema
+		// is present so v1internal never receives unrecognized null keys.
+		removedAlias := false
+		for _, key := range candidateKeys {
+			if key == targetKey {
+				continue
+			}
+			if val, exists := container[key]; exists && val == nil {
+				delete(container, key)
+				removedAlias = true
+			}
+		}
+		return removedAlias
+	}
+
+	DeepCleanUndefined(selected)
+	cleaned := CleanJSONSchema(selected)
+	// Remove every candidate alias before writing targetKey so v1internal
+	// never receives both parameters and parametersJsonSchema simultaneously.
+	for _, key := range candidateKeys {
+		delete(container, key)
+	}
+	container[targetKey] = cleaned
+	return true
+}
+
 // CleanJSONSchema delegates recursive schema adaptation to protocol/gemini and
 // returns the mutated schema map. Schema and nested maps can be mutated, so
 // callers copy mutable schema data shared with other requests before cleanup.
-// Acyclic containers, terminating references, and comparable union-required
-// entries are required by the shared cleaner; malformed values can panic.
 func CleanJSONSchema(schema map[string]any) map[string]any { return gemini.CleanJSONSchema(schema) }
 
 // DeepCleanUndefined delegates recursive undefined-field removal to
