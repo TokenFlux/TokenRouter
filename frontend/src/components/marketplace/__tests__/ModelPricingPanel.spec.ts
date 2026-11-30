@@ -458,11 +458,34 @@ describe('ModelPricingPanel', () => {
     expect(wrapper.find('[data-testid="pricing-fast-switch"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="pricing-interval-switch"]').exists()).toBe(false)
   })
+
+  // A collapsed pricing panel starts without mounting its detail rows or variant controls,
+  // then expands, switches to fast pricing, collapses, and reopens. The detail DOM stays
+  // absent before first click and preserves the user's selected speed tier afterward.
+  it('lazy-mounts detail rows on first expand and retains user selections across collapse', async () => {
+    const wrapper = mountPanel(marketplaceModel('m1', fastPricing))
+    const toggle = wrapper.get('[data-testid="model-pricing-toggle"]')
+
+    expect(wrapper.find('[data-testid="pricing-rows"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="pricing-fast-switch"]').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    expect(wrapper.find('[data-testid="pricing-rows"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="pricing-fast-switch"]').findAll('button')[1].trigger('click')
+    expect(wrapper.get('[data-testid="pricing-rows"]').text()).toContain('marketplace.fastInput')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="pricing-rows"]').exists()).toBe(true)
+
+    await toggle.trigger('click')
+    expect(wrapper.get('[data-testid="pricing-rows"]').text()).toContain('marketplace.fastInput')
+  })
 })
 
 // A priced image quote explicitly sets one resolution to zero and omits the others.
-// The declared free resolution remains in the content without unpriced size labels.
-it('显示明确免费的图片尺寸，省略未定价尺寸', () => {
+// Expanding the panel renders the declared free resolution without unpriced size labels.
+it('显示明确免费的图片尺寸，省略未定价尺寸', async () => {
   const wrapper = mountPanel(
     marketplaceModel('free-image-size', {
       pricing_mode: 'image',
@@ -470,6 +493,8 @@ it('显示明确免费的图片尺寸，省略未定价尺寸', () => {
       image_price_1k: 0,
     }),
   )
+  expect(wrapper.find('[data-testid="pricing-rows"]').exists()).toBe(false)
+  await wrapper.get('[data-testid="model-pricing-toggle"]').trigger('click')
   expect(wrapper.text()).toContain('1K')
   expect(wrapper.text()).not.toContain('2K')
   expect(wrapper.text()).not.toContain('4K')

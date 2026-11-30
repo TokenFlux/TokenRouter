@@ -21,8 +21,8 @@
       />
     </button>
 
-    <!-- Retain pricing selections when the panel closes, and let Collapse coordinate its height during exit. -->
-    <Collapse :open="expanded">
+    <!-- Defer detail DOM creation until first expand, then retain pricing selections across later collapses. -->
+    <Collapse :open="expanded" lazy>
       <div class="pt-3">
         <!-- Keep context, speed, effort, and time controls together so their selections update the same displayed quote. -->
         <div
@@ -161,7 +161,12 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { formatCompactTokenRange } from '@/utils/formatters'
-import { formatPriceNumber, pricingKind, videoPricingEntries } from '@/utils/marketplacePricing'
+import {
+  defaultNumberLocale,
+  formatPriceNumber,
+  pricingKind,
+  videoPricingEntries,
+} from '@/utils/marketplacePricing'
 import type {
   MarketplaceModel,
   MarketplaceModelPricing,
@@ -175,12 +180,13 @@ import type {
 // a context interval, speed tier, reasoning tier, and time period, while image
 // and video rows retain their own units and zero-price handling.
 //
-// Selection state belongs to the mounted panel and survives collapsing its
-// content. Available intervals and periods clamp stale selection indexes when
-// pricing data changes. The default time choice samples the configured timezone
-// when its computed dependencies update; no timer continuously advances that
-// choice. Explicit user selections take precedence over the sampled default,
-// and only token rows apply the time and reasoning multipliers.
+// Selection state belongs to the mounted panel, defers detail DOM creation until
+// the first expansion, and survives collapsing its content afterward. Available
+// intervals and periods clamp stale selection indexes when pricing data changes.
+// The default time choice samples the configured timezone when its computed
+// dependencies update; no timer continuously advances that choice. Explicit user
+// selections take precedence over the sampled default, and only token rows apply
+// the time and reasoning multipliers.
 
 // The model supplies a server-prepared public quote; this panel only chooses
 // display variants and never requests prices or persists its local selections.
@@ -218,8 +224,10 @@ function hasNonNegativeValue(value?: number | null): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
-// formatPrice appends the selected balance unit to the shared numerical formatter.
+// formatPrice appends the selected balance unit to the shared numerical formatter
+// after subscribing active computed rows to runtime default number-locale changes.
 function formatPrice(value: number): string {
+  void defaultNumberLocale.value
   return `${formatPriceNumber(value)} ${balanceUnitName.value}`
 }
 

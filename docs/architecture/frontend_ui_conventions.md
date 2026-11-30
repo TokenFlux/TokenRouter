@@ -340,7 +340,7 @@
 - 全局过渡类：写在 Tailwind `@layer` 外防裁剪，含 `fade`/`fade-slow`（纯透明）、`dropdown-fade`/`pop-float`（透明+位移，向上用 `--dropdown-shift`）、`modal`/`pop-fade`（遮罩+面板 `0.98` 缩放）。`top`/`left`/`bottom` 不参与过渡，带定位 `transform` 的提示仅用 `fade`。
 - `MotionTransition`：透传 Vue Transition 属性，退出时给旧节点设 `inert`；仅暂禁校验失败的表单控件防打断原生校验，避免其他控件闪灰。`v-show` 须传 `persisted`。菜单点击捕获层关闭时即删，面板等退出完再删。
 - 浮层跟随与外部点击：`Select`、`HelpTooltip` 等经 `useFloatingMotion` 跟随折叠/隐藏/`inert` 祖先自动关闭。`Select`、日期选择器和 `FilterDropdown` 在 `document` 捕获阶段监听外部点击，兼容弹窗内停止冒泡的场景。
-- 折叠与展开：`Collapse`（`open`/`unmountOnHide`/`animate=false`/`appear`/`after-enter`/`after-leave`）以 Grid 自适应高度，收起设 `inert`。表格明细用 `ExpandableTableRow`，原生 `<details>` 改用 `Disclosure`。`form-field-reveal` 与 `onboarding-reveal` 跳过动画即刻定位。
+- 折叠与展开：`Collapse`（`open`/`lazy`/`unmountOnHide`/`animate=false`/`appear`/`after-enter`/`after-leave`）以 Grid 自适应高度，收起设 `inert`。表格明细用 `ExpandableTableRow`，原生 `<details>` 改用 `Disclosure`。`form-field-reveal` 与 `onboarding-reveal` 跳过动画即刻定位。
 - 分段与内容显现：`vSegmented` 驱动轨道 `::before` 平滑过渡，经 `ResizeObserver` 响应尺寸变化，不增聚焦节点。`vContentReveal` 对已有容器做 150ms 淡入（`AppLayout` main、`AuthLayout` 内容区及公开页），按 `route.path` 触发，忽略 query/hash 变化。
 - 弹窗与短列表：`useDialogLifecycle` 保持滚动锁到退出完成，防重入计数和焦点抢占，Esc 只关最上层 `BaseDialog`；安全凭证弹窗用 `useLeavingPresence` 等 `after-leave` 卸载。Toast 和用户增删短列表用 `motion-list`（稳定业务 key）；分页表、虚拟列表和轮询结果不做逐行动效。
 - 减少动态效果：开启后普通变量缩为 `1ms`、位移归零，动态切换偏好取消进行中的淡入；完成与清理依赖动画事件，不用定时器。主题切换时临时关闭过渡。

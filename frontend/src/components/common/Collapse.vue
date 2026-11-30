@@ -36,10 +36,11 @@ import { isolateLeavingElement, restoreEnteringElement } from '@/utils/leavingEl
 
 // @project-doc docs/architecture/frontend_ui_conventions.md#ui_motion
 // Collapse.vue coordinates expandable content with retained component state and
-// transition completion. Closed regions become inert immediately, while optional
-// unmounting waits until the leave transition finishes. Content is restored
-// synchronously before entering so height measurement can include the next slot tree.
-// The operating system motion preference and reveal events can bypass animation.
+// transition completion. Closed regions become inert immediately, optional lazy
+// mounting defers initial slot creation until the first open, and optional unmounting
+// waits until the leave transition finishes. Content is mounted synchronously before
+// entering so height measurement can include the next slot tree. The operating system
+// motion preference and reveal events can bypass animation.
 //
 // An interrupted leave can be followed by an enter, so completion checks the current
 // open prop before releasing retained content or publishing completion.
@@ -51,13 +52,16 @@ import { isolateLeavingElement, restoreEnteringElement } from '@/utils/leavingEl
 const props = withDefaults(
   defineProps<{
     open: boolean // Requested region visibility state.
+    // Defers initial child mounting until the region first opens; once mounted, children
+    // stay retained while hidden unless unmountOnHide is also true.
+    lazy?: boolean
     // Unmounts child content after leave completion; false keeps child component state
     // while the region is hidden.
     unmountOnHide?: boolean
     animate?: boolean // Enables CSS collapse animation.
     appear?: boolean // Animates the initial entry.
   }>(),
-  { unmountOnHide: false, animate: true, appear: false },
+  { lazy: false, unmountOnHide: false, animate: true, appear: false },
 )
 
 // emit publishes the declared component notifications so the parent can update its
@@ -67,20 +71,20 @@ const emit = defineEmits<{
   'after-leave': [] // Completed hidden transition notification.
 }>()
 // preference and reducedMotion select animation policy, moving controls clipping,
-// skipAnimation covers one reveal update, and renderContent retains children until a
-// completed leave permits unmounting.
+// skipAnimation covers one reveal update, and renderContent defers lazy initial slots
+// or retains mounted children until a completed leave permits unmounting.
 const preference = usePreferredReducedMotion()
 const reducedMotion = computed(() => preference.value === 'reduce')
 const moving = ref(false)
 const skipAnimation = ref(false)
-const renderContent = ref(!props.unmountOnHide || props.open)
+const renderContent = ref(props.open || (!props.unmountOnHide && !props.lazy))
 
 watch(
-  () => [props.open, props.unmountOnHide],
+  () => [props.open, props.unmountOnHide, props.lazy],
   () => {
-    // Restore slot presence synchronously before Vue measures entering height;
-    // deferred restoration would leave the transition measuring an empty region.
-    if (props.open || !props.unmountOnHide) renderContent.value = true
+    // Mount or restore slot presence synchronously before Vue measures entering height;
+    // deferred mounting would leave the transition measuring an empty region.
+    if (props.open || (!props.unmountOnHide && !props.lazy)) renderContent.value = true
   },
   { flush: 'sync' },
 )

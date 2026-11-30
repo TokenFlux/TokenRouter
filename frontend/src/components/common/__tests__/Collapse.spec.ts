@@ -160,4 +160,34 @@ describe('Collapse', () => {
     expect(environment.listeners.size).toBe(0)
     wrapper = undefined
   })
+
+  // A lazy region starts closed, opens for edits, closes through its leave transition,
+  // and reopens. Initial mount omits the slot DOM, while first expansion mounts it
+  // synchronously and later collapses preserve child component state.
+  it('defers initial slot mounting when lazy is enabled and retains state after first open', async () => {
+    const Draft = defineComponent({
+      setup: () => ({ value: ref('') }),
+      template: '<input v-model="value" />',
+    })
+    wrapper = mount(Collapse, {
+      props: { open: false, lazy: true },
+      slots: { default: Draft },
+      global: { stubs: { transition: false } },
+    })
+    expect(wrapper.find('input').exists()).toBe(false)
+
+    await wrapper.setProps({ open: true })
+    expect(wrapper.find('input').exists()).toBe(true)
+    await finishMotion(wrapper.element)
+    await wrapper.get('input').setValue('kept-selection')
+
+    await wrapper.setProps({ open: false })
+    await finishMotion(wrapper.element)
+    expect(wrapper.find('input').exists()).toBe(true)
+    expect((wrapper.element as HTMLElement).style.display).toBe('none')
+
+    await wrapper.setProps({ open: true })
+    await finishMotion(wrapper.element)
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('kept-selection')
+  })
 })

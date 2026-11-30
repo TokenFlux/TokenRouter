@@ -345,6 +345,48 @@ describe('HelpTooltip', () => {
 
     wrapper.unmount()
   })
+
+  // Mounting a closed tooltip must not register document or window listeners upfront.
+  // Opening attaches all six dismissal and viewport listeners, closing detaches them
+  // immediately, and unmounting while open detaches any active listeners cleanly.
+  it('attaches document and window listeners only while open and cleans up on close and unmount', async () => {
+    const docAdd = vi.spyOn(document, 'addEventListener')
+    const docRemove = vi.spyOn(document, 'removeEventListener')
+    const winAdd = vi.spyOn(window, 'addEventListener')
+    const winRemove = vi.spyOn(window, 'removeEventListener')
+
+    const wrapper = mount(HelpTooltip, {
+      attachTo: document.body,
+      props: { content: 'lazy listeners', trigger: 'both' },
+      global: { stubs: { Icon: true } },
+    })
+
+    const tooltipDocEvents = ['click', 'pointerdown', 'touchstart', 'keydown']
+    const tooltipWinEvents = ['resize', 'scroll']
+    expect(docAdd.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(0)
+    expect(winAdd.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(0)
+
+    const trigger = wrapper.get('.group')
+    await trigger.trigger('mouseenter')
+    await nextTick()
+
+    expect(docAdd.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(4)
+    expect(winAdd.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(2)
+
+    await trigger.trigger('mouseleave')
+    await nextTick()
+
+    expect(docRemove.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(4)
+    expect(winRemove.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(2)
+
+    await trigger.trigger('click')
+    await nextTick()
+    expect(docAdd.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(8)
+
+    wrapper.unmount()
+    expect(docRemove.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(8)
+    expect(winRemove.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(4)
+  })
 })
 
 // An interactive panel changes height through a ResizeObserver notification after
