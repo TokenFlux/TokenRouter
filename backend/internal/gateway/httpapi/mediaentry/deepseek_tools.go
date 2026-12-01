@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -129,16 +130,40 @@ func (p *deepSeekToolRun) submittedText() string {
 	return payload.Query
 }
 
+// selectionModel returns the chat model a tool request selects a provider by.
+// The first served tool-sibling chat model in the key's group supplies the
+// identity, so selection matches the provider a tool would use without asking
+// the capability matrix about the tool model itself. An absent key or empty
+// group leaves the identity blank, which selection then rejects on its own.
+func (p *deepSeekToolRun) selectionModel() string {
+	if p.key == nil || p.key.Group == nil {
+		return ""
+	}
+	for _, model := range p.key.Group.Models {
+		if strings.HasPrefix(model, "deepseek-") &&
+			!strings.HasPrefix(model, "deepseek-ocr") &&
+			!strings.HasPrefix(model, "deepseek-asr") &&
+			!strings.HasPrefix(model, "deepseek-tts") &&
+			!strings.HasPrefix(model, "deepseek-search") &&
+			!strings.HasPrefix(model, "deepseek-fetch") {
+			return model
+		}
+	}
+	return ""
+}
+
 // selectProvider resolves one provider for the tool under the current key group.
 // Text-generation capability admits a provider, because a relay serves the
 // tools from the same upstream account as its models. A failed selection
 // returns its error, which the caller presents as an upstream failure.
 func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.SelectionResult, error) {
-	// Tool requests carry no model field, so the advertised model name is the
-	// vendor's tool model, which a provider lists beside its chat models. Passing
-	// it keeps group restriction and provider whitelist checks operating as they do
-	// for a chat request instead of selecting from an empty model identity.
-	toolModel := "deepseek-" + string(p.input.Spec.Tool)
+	// A tool request carries no model and its vendor path accepts none, so
+	// selection needs some schedulable identity to reach a provider. The group's
+	// chat model supplies that identity: it shares the provider, key, and quota the
+	// tool would use, while the forwarded request still names the tool through the
+	// path alone. Selection therefore never gates on a tool model that the
+	// capability matrix classifies as chat-unsupported.
+	toolModel := p.selectionModel()
 	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", toolModel, nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformDeepseek)
 	if err != nil {
 		return nil, err
