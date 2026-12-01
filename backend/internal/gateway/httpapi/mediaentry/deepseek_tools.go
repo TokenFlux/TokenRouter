@@ -20,7 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
@@ -170,7 +170,7 @@ func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.
 	// path alone. Selection therefore never gates on a tool model that the
 	// capability matrix classifies as chat-unsupported.
 	toolModel := p.selectionModel()
-	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", toolModel, nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformDeepseek)
+	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", toolModel, nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
 	if err != nil {
 		return nil, err
 	}
