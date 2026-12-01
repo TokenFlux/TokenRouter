@@ -17,8 +17,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
@@ -170,6 +172,11 @@ func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.
 	// path alone. Selection therefore never gates on a tool model that the
 	// capability matrix classifies as chat-unsupported.
 	toolModel := p.selectionModel()
+	// The installed client protocol is the tool endpoint, which no provider declares
+	// as an upstream route, so protocol qualification would reject the only
+	// candidate and report it as a model limit. Forwarding uses the OpenAI chat
+	// surface, so qualification runs against that protocol instead.
+	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolOpenAIChatCompletions)
 	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", toolModel, nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
 	if err != nil {
 		return nil, err
