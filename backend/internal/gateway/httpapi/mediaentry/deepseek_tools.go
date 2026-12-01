@@ -199,6 +199,7 @@ func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.
 // the gap, since the vendor answered without stating what to bill.
 func (p *deepSeekToolRun) settle(ctx context.Context, body []byte) {
 	units := p.billableUnits(body)
+	p.log.Info("deepseek_tool.units", zap.String("tool", string(p.input.Spec.Tool)), zap.String("unit", string(p.input.Spec.Unit)), zap.Float64("units", units), zap.Int("body_bytes", len(p.input.Body)))
 	if units <= 0 {
 		p.log.Warn("deepseek_tool.missing_units", zap.String("tool", string(p.input.Spec.Tool)))
 		return
