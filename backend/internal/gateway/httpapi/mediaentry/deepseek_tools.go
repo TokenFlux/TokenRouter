@@ -133,7 +133,12 @@ func (p *deepSeekToolRun) submittedText() string {
 // tools from the same upstream account as its models. A failed selection
 // returns its error, which the caller presents as an upstream failure.
 func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.SelectionResult, error) {
-	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", "", nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformDeepseek)
+	// Tool requests carry no model field, so the tool name itself is the routing
+	// identity a provider advertises. Passing it keeps model-based eligibility,
+	// group restriction, and provider whitelist checks operating as they do for a
+	// chat request instead of selecting from an empty model identity.
+	toolModel := string(p.input.Spec.Tool)
+	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", toolModel, nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformDeepseek)
 	if err != nil {
 		return nil, err
 	}
