@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
@@ -132,7 +133,7 @@ func (p *deepSeekToolRun) submittedText() string {
 // tools from the same upstream account as its models. A failed selection
 // returns its error, which the caller presents as an upstream failure.
 func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.SelectionResult, error) {
-	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", "", nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, "")
+	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", "", nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformDeepseek)
 	if err != nil {
 		return nil, err
 	}
