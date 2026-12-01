@@ -729,7 +729,10 @@ func BuildPerRequestDisplayPricing(resolved *ResolvedPricing, rateMultiplier flo
 				defaultContextPriced = true
 			}
 		}
-		if !defaultContextPriced {
+		// A default that repeats a single labeled amount describes the same unit, so
+		// the labeled row already names and prices it.
+		redundant := len(units) == 1 && units[0].USDPerUnit == defaultPrice*rateMultiplier
+		if !defaultContextPriced && !redundant {
 			units = append(units, ModelDisplayRequestUnit{USDPerUnit: defaultPrice * rateMultiplier})
 		}
 	}

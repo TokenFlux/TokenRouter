@@ -215,7 +215,8 @@ func TestDefaultBillingModeIgnoresModelSpelling(t *testing.T) {
 
 // TestPerRequestDisplayQuotesLabeledUnits covers unit-priced cards. A labeled
 // per-request card displays each fixed unit, an unlabeled amount appears only
-// when an explicit default exists and every unlabeled amount equals it, and
+// when an explicit default exists and every unlabeled amount equals it, a
+// default repeating a single labeled amount does not duplicate that row, and
 // explicit image dimensions keep the image display so existing dimension quotes
 // are unchanged.
 func TestPerRequestDisplayQuotesLabeledUnits(t *testing.T) {
@@ -241,6 +242,16 @@ func TestPerRequestDisplayQuotesLabeledUnits(t *testing.T) {
 	scaled, ok := DisplayPricingFromResolved("deepseek-ocr", 0.5, generic)
 	if !ok || scaled.RequestUnits[0].USDPerUnit != page*0.5 {
 		t.Fatalf("display rate was not applied: %+v", scaled.RequestUnits)
+	}
+
+	// A card that also sets the default to the single labeled amount describes
+	// one unit, so the labeled row is the only one displayed.
+	only := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig,
+		DefaultPerRequestPrice: page, DefaultPerRequestPricePresent: true,
+		RequestTiers: []PricingInterval{{TierLabel: "页", PerRequestPrice: &page}}}
+	deduped, ok := DisplayPricingFromResolved("deepseek-ocr", 1, only)
+	if !ok || len(deduped.RequestUnits) != 1 || deduped.RequestUnits[0].Label != "页" {
+		t.Fatalf("a default repeating the labeled amount produced a duplicate row: %+v", deduped.RequestUnits)
 	}
 
 	image := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig, RequestTiers: []PricingInterval{{TierLabel: "1k", PerRequestPrice: &zero}}}
