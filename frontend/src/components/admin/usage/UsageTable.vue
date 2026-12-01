@@ -1374,7 +1374,7 @@ const emit = defineEmits<{
 // Translation, balance and USD formatting, and clipboard access supply presentation and
 // copy feedback for displayed usage rows.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol, formatBalanceAmount, formatUsdAmount } =
+const { prefixBalanceSymbol, usdUnitSymbol, formatBalanceAmount, formatUsdAmount } =
   useBalanceDisplay()
 const { copyToClipboard } = useClipboard()
 // copiedRequestId marks the upstream identifier whose copy action most recently succeeded
@@ -1770,7 +1770,7 @@ const formatUserAgent = (ua: string): string => {
 const formatDetailedBalance = (value: number | null | undefined): string =>
   formatBalanceAmount(value, {
     fractionDigits: 6,
-    fallback: `${balanceUnitSymbol.value}0.000000`,
+    fallback: prefixBalanceSymbol('0.000000'),
   })
 
 // formatDetailedUsdAmount formats six-decimal provider amounts using the USD formatter.

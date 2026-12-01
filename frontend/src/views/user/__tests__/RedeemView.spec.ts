@@ -129,7 +129,7 @@ describe('兑换成功反馈', () => {
   // parameterized test protects response-derived feedback, cleared input, applicable refresh
   // requests, and absence of a duplicate success toast.
   it.each([
-    ['balance', 12.5, '余额已到账 +积分12.50'],
+    ['balance', 12.5, '余额已到账 +\u2060积\u2060分\u206012.50'],
     ['concurrency', 3, '并发数 +3'],
     ['subscription', 0, '订阅已领取'],
   ])('展示 %s 权益，清空输入并刷新数据，不重复弹成功 Toast', async (type, value, detail) => {
@@ -159,7 +159,9 @@ describe('兑换成功反馈', () => {
   it('英文成功提示也包含实际到账金额和自定义单位', async () => {
     await mountView('en')
     await submit()
-    expect(wrapper!.get('[role="status"]').text()).toContain('Balance credited +积分12.50')
+    expect(wrapper!.get('[role="status"]').text()).toContain(
+      'Balance credited +\u2060积\u2060分\u206012.50',
+    )
   })
 
   // Redemption succeeds while the subsequent account refresh remains unresolved. The test

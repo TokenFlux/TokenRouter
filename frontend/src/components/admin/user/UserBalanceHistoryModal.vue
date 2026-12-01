@@ -473,12 +473,11 @@ const getItemTitle = (item: BalanceHistoryItem) => {
 
 // formatValue renders signed balance amounts, subscription days, or signed concurrency
 // values according to the entry type. Subscription duration uses validity_days when
-// truthy and otherwise rounds value; the balance path prefixes its formatted magnitude
-// with the original adjustment direction.
+// truthy and otherwise rounds value; the balance path writes an explicit "+" or "-"
+// before the balance symbol.
 const formatValue = (item: BalanceHistoryItem) => {
   if (isBalanceType(item.type)) {
-    const sign = item.value >= 0 ? '+' : '-'
-    return `${sign}${formatBalanceAmount(Math.abs(item.value))}`
+    return formatBalanceAmount(item.value, { signDisplay: 'always' })
   }
   if (isSubscriptionType(item.type)) {
     // Subscription history uses an explicit truthy validity period when present, then

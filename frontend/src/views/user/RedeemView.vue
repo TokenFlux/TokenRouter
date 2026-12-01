@@ -386,12 +386,10 @@ const formatHistoryValue = (item: RedeemHistoryItem) => {
   }
 }
 
-// formatSignedBalanceAmount formats an absolute amount with an explicit positive or negative
-// sign.
-const formatSignedBalanceAmount = (value: number, fractionDigits: number) => {
-  const sign = value >= 0 ? '+' : '-'
-  return `${sign}${formatBalanceAmount(Math.abs(value), { fractionDigits })}`
-}
+// formatSignedBalanceAmount formats an amount with an explicit positive or negative sign
+// placed before the balance symbol.
+const formatSignedBalanceAmount = (value: number, fractionDigits: number) =>
+  formatBalanceAmount(value, { fractionDigits, signDisplay: 'always' })
 
 // fetchHistory requests the selected page and publishes it only while its request ID remains
 // current and the page is mounted. Superseded successful responses resolve true after being

@@ -23,7 +23,8 @@ afterEach(() => {
 describe('BalanceAmount', () => {
   /**
    * A configured text currency symbol is present and no custom SVG is supplied. The
-   * amount retains that symbol and the requested four fraction digits.
+   * amount retains that symbol, joined by a word joiner so it cannot wrap, and the
+   * requested four fraction digits.
    */
   it('没有自定义 SVG 时使用配置的金额符号', () => {
     window.__APP_CONFIG__ = {
@@ -37,7 +38,7 @@ describe('BalanceAmount', () => {
       global: { plugins: [createPinia()] },
     })
 
-    expect(wrapper.text()).toBe('🍥1.2345')
+    expect(wrapper.text()).toBe('🍥\u20601.2345')
     expect(wrapper.find('.balance-icon-svg').exists()).toBe(false)
   })
 

@@ -147,7 +147,7 @@
                 {{ formatTokens(model.total_tokens) }}
               </td>
               <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                {{ balanceUnitSymbol }}{{ formatCost(model.actual_cost) }}
+                {{ prefixBalanceSymbol(formatCost(model.actual_cost)) }}
               </td>
               <td
                 v-if="showProviderCost"
@@ -244,7 +244,7 @@
               {{ formatTokens(item.tokens) }}
             </td>
             <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-              {{ balanceUnitSymbol }}{{ formatCost(item.actual_cost) }}
+              {{ prefixBalanceSymbol(formatCost(item.actual_cost)) }}
             </td>
           </tr>
         </tbody>
@@ -298,7 +298,7 @@ onBeforeUnmount(hideExternalTooltip)
 // Translations and currency symbols supply the chart headings, table values, and tooltip
 // labels for the active application settings.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // DistributionMetric selects the usage quantity used for chart ordering.
 // tokens uses total_tokens, while actual_cost uses the recorded actual charge.
@@ -600,7 +600,7 @@ const doughnutOptions = computed(() => ({
           const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
           const formattedValue =
             props.metric === 'actual_cost'
-              ? `${balanceUnitSymbol.value}${formatCost(value)}`
+              ? prefixBalanceSymbol(formatCost(value))
               : formatTokens(value)
           return `${context.label}: ${formattedValue} (${percentage}%)`
         },
@@ -628,7 +628,7 @@ const rankingDoughnutOptions = computed(() => ({
           // Show one decimal place and treat a zero total as zero share so empty
           // spending stays displayable.
           const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
-          return `${context.label}: ${balanceUnitSymbol.value}${formatCost(value)} (${percentage}%)`
+          return `${context.label}: ${prefixBalanceSymbol(formatCost(value))} (${percentage}%)`
         },
       },
     },

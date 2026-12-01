@@ -120,7 +120,7 @@
                 {{ formatTokens(item.total_tokens) }}
               </td>
               <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                {{ balanceUnitSymbol }}{{ formatCost(item.actual_cost) }}
+                {{ prefixBalanceSymbol(formatCost(item.actual_cost)) }}
               </td>
               <td
                 v-if="showStandardCost"
@@ -180,7 +180,7 @@ onBeforeUnmount(hideExternalTooltip)
 // Translations and currency symbols supply the chart headings, table values, and tooltip
 // labels for the active application settings.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // DistributionMetric selects the usage quantity used for chart ordering.
 // tokens uses total_tokens, while actual_cost uses the recorded actual charge.
@@ -340,9 +340,7 @@ const tooltipLabel = (context: any) => {
   // all selected metric values are zero.
   const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
   const formattedValue =
-    props.metric === 'actual_cost'
-      ? `${balanceUnitSymbol.value}${formatCost(value)}`
-      : formatTokens(value)
+    props.metric === 'actual_cost' ? prefixBalanceSymbol(formatCost(value)) : formatTokens(value)
   return `${context.label}: ${formattedValue} (${percentage}%)`
 }
 

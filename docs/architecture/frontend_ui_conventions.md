@@ -390,6 +390,7 @@
 - 中文与 Emoji 回退：苹方限苹果设备，思源黑体切约 100 个 woff2 按需加载。`postcss.config.js` 的 `adjust-noto-sans-sc-font-face` 将思源黑体字重上限改为 600（对齐苹方 Semibold）并剔除彩色 emoji 码位。
 - 禁加 Emoji 字体：字体栈不放 `"Apple Color Emoji"`，避免 Jakarta 未加载时 Chrome 用其渲染数字和空格导致变宽。
 - 字号层级与下限：全站最小字号 `text-xs`（12px，含徽章与辅助数字），门禁拦截 `text-[9px]`、`text-[10px]`、`text-[11px]`。正文与表格用 `text-sm`，说明文字用 `text-xs`，页面标题用 `.page-title`（`text-2xl font-bold`），`h1` 不单独设字号。
+- 余额符号与金额不拆行：余额金额统一用 `useBalanceDisplay` 的 `formatBalanceAmount`（带正负号传 `signDisplay: 'always'`），自行格式化的数字（如图表 `1.25K`）用 `prefixBalanceSymbol` 拼符号，不手写 `balanceUnitSymbol` 拼接。emoji 或中文符号（如 `🍥`、`积分`）前后允许断行，窄表格列会把符号和数字拆成两行，格式化函数会在这类符号的字符之间和数字前插入不可见的 U+2060。ASCII 与货币符号（`$`、`¥`）保持原文。
 
 ## 合法例外
 

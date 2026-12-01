@@ -78,7 +78,7 @@ describe('UserTokenRanking', () => {
     await flushPromises()
 
     const costCell = wrapper.findAll('tbody tr')[0].findAll('td').at(-1)!
-    expect(costCell.text()).toBe('🍥0.5000')
+    expect(costCell.text()).toBe('🍥\u20600.5000')
     wrapper.unmount()
   })
 

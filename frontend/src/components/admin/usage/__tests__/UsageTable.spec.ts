@@ -24,6 +24,7 @@ vi.mock('@/composables/useBalanceDisplay', () => ({
     usdUnitSymbol: '$',
     formatBalanceAmount: (value: number | null | undefined) => `$${(value ?? 0).toFixed(6)}`,
     formatUsdAmount: (value: number | null | undefined) => `$${(value ?? 0).toFixed(6)}`,
+    prefixBalanceSymbol: (amountText: string) => `$${amountText}`,
   }),
 }))
 

@@ -29,7 +29,7 @@
             {{ formatTokens(user.total_tokens) }}
           </td>
           <td class="py-1 text-right text-green-600 dark:text-green-400">
-            {{ balanceUnitSymbol }}{{ formatCost(user.actual_cost) }}
+            {{ prefixBalanceSymbol(formatCost(user.actual_cost)) }}
           </td>
           <td v-if="showProviderCost" class="py-1 text-right text-orange-500 dark:text-orange-400">
             {{ usdUnitSymbol }}{{ formatCost(user.provider_cost) }}
@@ -59,7 +59,7 @@ import { formatTokens } from '@/utils/format'
 // Translations and currency symbols label empty results and distinguish actual charges
 // from USD provider and standard costs in the detail rows.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // props carries the parent-owned user detail list and loading state; optional cost
 // columns are enabled by default for administrator dashboard usage.

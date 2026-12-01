@@ -43,6 +43,6 @@ describe('ProviderTodayStatsCell', () => {
     })
 
     expect(wrapper.text()).toContain('usage.providerBilled:$190.15')
-    expect(wrapper.text()).toContain('usage.userBilled:🍥4,754.97')
+    expect(wrapper.text()).toContain('usage.userBilled:🍥\u20604,754.97')
   })
 })
