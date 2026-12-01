@@ -14,6 +14,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/deepseektools"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -183,6 +184,11 @@ func (f *DeepSeekToolForwarder) Forward(ctx context.Context, c *gin.Context, tar
 	if target == nil {
 		return nil, errors.New("tool provider is required")
 	}
+	// The tool endpoint names its tool in the path and forwards over the OpenAI chat
+	// surface, so the attempt protocol is chat. A provider route exists for that
+	// protocol and not for the tool endpoint itself, which is what attempt lookup
+	// would otherwise demand.
+	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolOpenAIChatCompletions)
 	selected, err := gatewayprovider.ProviderForProtocolAttempt(ctx, target)
 	if err != nil {
 		return nil, err
