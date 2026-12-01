@@ -222,6 +222,13 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 		gateway.POST("/x_search", func(c *gin.Context) {
 			searchHTTP.XSearch(c)
 		})
+		// DeepSeek serves its tools outside chat completions, so each one names its
+		// tool through the path and forwards the vendor format unchanged.
+		for _, tool := range []string{"ocr", "search", "fetch", "tts", "asr"} {
+			gateway.POST("/tools/"+tool, func(c *gin.Context) {
+				auxiliaryHTTP.DeepSeekTools(c, tool)
+			})
+		}
 	}
 
 	// The Gemini SDK and CLI use the native /v1beta endpoints.
