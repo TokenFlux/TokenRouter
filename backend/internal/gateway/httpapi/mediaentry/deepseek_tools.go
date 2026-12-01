@@ -83,6 +83,7 @@ func (p *deepSeekToolRun) Run(ctx context.Context) error {
 	}
 	body, err := forwarder(ctx, p.c, selection.Provider, p.input)
 	if err != nil {
+		p.log.Warn("deepseek_tool.forward_failed", zap.String("tool", string(p.input.Spec.Tool)), zap.Error(err))
 		return err
 	}
 	p.settle(ctx, body)
@@ -172,10 +173,11 @@ func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.
 	// path alone. Selection therefore never gates on a tool model that the
 	// capability matrix classifies as chat-unsupported.
 	toolModel := p.selectionModel()
-	// The installed client protocol is the tool endpoint, which no provider declares
-	// as an upstream route, so protocol qualification would reject the only
-	// candidate and report it as a model limit. Forwarding uses the OpenAI chat
-	// surface, so qualification runs against that protocol instead.
+	// A tool request reaches the provider through the OpenAI chat surface, so the
+	// route plan and client protocol are the chat ones. Without that plan, protocol
+	// qualification has no route to match and reports the only candidate as
+	// model-limited.
+	ctx, _ = mediaHTTPAdapter{h: p.h}.Plan(p.c, toolModel, false)
 	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolOpenAIChatCompletions)
 	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", toolModel, nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
 	if err != nil {
