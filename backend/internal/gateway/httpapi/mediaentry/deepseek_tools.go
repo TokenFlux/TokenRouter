@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -211,7 +212,7 @@ func (p *deepSeekToolRun) settle(ctx context.Context, body []byte) {
 	value := &forward.OpenAIResult{
 		Model:         toolModel,
 		UpstreamModel: toolModel,
-		ToolUnits:     float64(units),
+		ToolUnits:     units,
 	}
 	key, _ := keyhttp.GetAPIKeyFromContext(p.c)
 	subscription, _ := gatewayhttp.SubscriptionFromContext(p.c)
@@ -237,15 +238,19 @@ func (p *deepSeekToolRun) settle(ctx context.Context, body []byte) {
 }
 
 // billableUnits returns the quantity a delivered response bills. Call-billed
-// tools report one unit; page-billed and duration-billed tools read the count
-// the vendor reports, and a duration converts from milliseconds into the hours
-// the operator prices.
-func (p *deepSeekToolRun) billableUnits(body []byte) int {
-	if p.input.Spec.BillsPages() {
-		return deepseektools.BillableUnits(p.input.Spec, body)
+// tools report one unit and page-billed tools report the vendor count. A
+// duration-billed tool reports the vendor duration as fractional hours, which is
+// the unit speech recognition is priced in, so a short recording is charged its
+// own length rather than a whole hour. A character-billed tool counts the text
+// the caller submitted, because the vendor answers with audio and reports no
+// length.
+func (p *deepSeekToolRun) billableUnits(body []byte) float64 {
+	switch {
+	case p.input.Spec.BillsHours():
+		return deepseektools.BilledHours(p.input.Spec, body)
+	case p.input.Spec.Unit == deepseektools.UnitCharacter:
+		return float64(utf8.RuneCountInString(p.submittedText()))
+	default:
+		return float64(deepseektools.BillableUnits(p.input.Spec, body))
 	}
-	if p.input.Spec.BillsHours() {
-		return 0 // duration billing is settled by the dedicated audio path
-	}
-	return deepseektools.BillableUnits(p.input.Spec, body)
 }
