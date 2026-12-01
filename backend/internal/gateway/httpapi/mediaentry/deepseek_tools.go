@@ -131,25 +131,31 @@ func (p *deepSeekToolRun) submittedText() string {
 }
 
 // selectionModel returns the chat model a tool request selects a provider by.
-// The first served tool-sibling chat model in the key's group supplies the
-// identity, so selection matches the provider a tool would use without asking
-// the capability matrix about the tool model itself. An absent key or empty
-// group leaves the identity blank, which selection then rejects on its own.
+// The group's served models supply the identity when the key carries them, and a
+// vendor chat model name is the fallback because a relay always serves one
+// beside its tools. Selection needs a schedulable chat identity, not the tool
+// model the capability matrix classifies as chat-unsupported.
 func (p *deepSeekToolRun) selectionModel() string {
-	if p.key == nil || p.key.Group == nil {
-		return ""
-	}
-	for _, model := range p.key.Group.Models {
-		if strings.HasPrefix(model, "deepseek-") &&
-			!strings.HasPrefix(model, "deepseek-ocr") &&
-			!strings.HasPrefix(model, "deepseek-asr") &&
-			!strings.HasPrefix(model, "deepseek-tts") &&
-			!strings.HasPrefix(model, "deepseek-search") &&
-			!strings.HasPrefix(model, "deepseek-fetch") {
-			return model
+	if p.key != nil && p.key.Group != nil {
+		for _, model := range p.key.Group.Models {
+			if isChatModelName(model) {
+				return model
+			}
 		}
 	}
-	return ""
+	return "deepseek-flash"
+}
+
+// isChatModelName reports whether a served model name is a chat model rather
+// than a tool endpoint. Tool models bill by page, call, duration, or characters
+// and therefore cannot carry a text-generation request.
+func isChatModelName(model string) bool {
+	for _, tool := range []string{"ocr", "asr", "tts", "search", "fetch"} {
+		if strings.HasSuffix(model, "-"+tool) {
+			return false
+		}
+	}
+	return true
 }
 
 // selectProvider resolves one provider for the tool under the current key group.
