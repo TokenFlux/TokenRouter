@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -18,8 +20,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/jev"
 )
 
 // deepseek_tools_handler.go serves the DeepSeek tool endpoints on the vendor's
@@ -202,31 +202,43 @@ func (f *DeepSeekToolForwarder) Forward(ctx context.Context, c *gin.Context, tar
 		proxy = selected.Record.Proxy.URL()
 	}
 	endpoint := strings.TrimSuffix(base, "/") + input.Spec.UpstreamPath
-	writer := &capturingWriter{ResponseWriter: c.Writer}
-	t := &jev.Target{
-		ProviderID:  selected.Record.ID,
-		URL:         endpoint,
-		Token:       selected.View().GetCredential("api_key"),
-		ReadLimit:   f.ReadLimit,
-		ContentType: input.ContentType,
-		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.BindExecutionHeaders(selected)(h)
-			gatewayprovider.FinalizeRequestHeaders(selected, endpoint, clientHeaderReader(c), h)
-		},
-		Do: func(req *http.Request) (*http.Response, error) {
-			return f.Transport.Do(req, proxy, selected.Record.ID, selected.Record.Concurrency)
-		},
-		WriteHeaders: func(out, in http.Header) {
-			egressprovider.WriteFilteredHeaders(out, in, f.HeaderFilter)
-		},
-	}
-	_, err = (jev.Executor{}).Execute(ctx, upstream.AttemptInput{
-		Protocol: protocol.ProtocolOpenAIChatCompletions,
-		Body:     input.Body,
-		Target:   t,
-	}, NewResponseSink(c))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(input.Body))
 	if err != nil {
 		return nil, err
 	}
-	return writer.Captured(), nil
+	request.Header.Set("Content-Type", input.ContentType)
+	request.Header.Set("Authorization", "Bearer "+selected.View().GetCredential("api_key"))
+	gatewayprovider.BindExecutionHeaders(selected)(request.Header)
+	gatewayprovider.FinalizeRequestHeaders(selected, endpoint, clientHeaderReader(c), request.Header)
+	response, err := f.Transport.Do(request, proxy, selected.Record.ID, selected.Record.Concurrency)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(response.Body, f.readLimit()))
+	if err != nil {
+		return nil, err
+	}
+	egressprovider.WriteFilteredHeaders(c.Writer.Header(), response.Header, f.HeaderFilter)
+	c.Status(response.StatusCode)
+	if _, err := c.Writer.Write(payload); err != nil {
+		return nil, err
+	}
+	if response.StatusCode >= http.StatusBadRequest {
+		return nil, fmt.Errorf("%w: upstream status %d", ErrToolUpstreamFailed, response.StatusCode)
+	}
+	return payload, nil
+}
+
+// ErrToolUpstreamFailed marks a tool exchange the provider rejected so the
+// caller can present its own envelope instead of a partially written response.
+var ErrToolUpstreamFailed = errors.New("tool upstream failed")
+
+// readLimit returns the configured response cap, defaulting to sixteen MiB so a
+// missing configuration still bounds what the handler buffers.
+func (f *DeepSeekToolForwarder) readLimit() int64 {
+	if f.ReadLimit > 0 {
+		return f.ReadLimit
+	}
+	return 16 << 20
 }
