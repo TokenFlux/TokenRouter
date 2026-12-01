@@ -102,7 +102,6 @@ func (s *Recorder) CalculateRecordUsageCost(
 	// per-request card instead of falling through to token pricing.
 	if result.ToolUnits > 0 {
 		resolved, pricingModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
-		s.printf("service.gateway", "[Billing] tool units billingModel=%s pricingModel=%s units=%v resolved=%v", billingModel, pricingModel, result.ToolUnits, resolved != nil)
 		if resolved != nil && resolved.Mode == BillingModePerRequest {
 			gid := apiKey.Group.ID
 			cost, err := s.billingService.CalculateCostUnified(CostInput{
@@ -363,6 +362,21 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		}
 		cfg := groupAudioPriceConfigFromAPIKey(apiKey)
 		return s.billingService.CalculateAudioCost(result.AudioUsage.Mode, result.AudioUsage.DurationOrUnits, cfg, webSearchMultiplier), nil
+	}
+
+	// A standalone tool reports its own billable quantity, so a page-, duration-,
+	// or character-billed response prices those units against the configured
+	// per-request card instead of falling through to token pricing.
+	if result != nil && result.ToolUnits > 0 {
+		if resolved := s.ResolveConfigPricing(ctx, billingModel, apiKey); resolved != nil && resolved.Mode == BillingModePerRequest {
+			gid := apiKey.Group.ID
+			return s.billingService.CalculateCostUnified(CostInput{
+				Ctx: ctx, Model: billingModel, GroupID: &gid,
+				UsageUnits: result.ToolUnits, RateMultiplier: multiplier,
+				PricingAt: pricingAt, Resolver: s.resolver, Resolved: resolved,
+			})
+		}
+		return nil, nil
 	}
 
 	if result != nil && result.ImageCount > 0 {
