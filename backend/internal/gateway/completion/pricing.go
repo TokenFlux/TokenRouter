@@ -102,6 +102,7 @@ func (s *Recorder) CalculateRecordUsageCost(
 	// per-request card instead of falling through to token pricing.
 	if result.ToolUnits > 0 {
 		resolved, pricingModel := s.resolveConfigPricingForUsage(ctx, billingModel, apiKey)
+		s.printf("service.gateway", "[Billing] tool units billingModel=%s pricingModel=%s units=%v resolved=%v", billingModel, pricingModel, result.ToolUnits, resolved != nil)
 		if resolved != nil && resolved.Mode == BillingModePerRequest {
 			gid := apiKey.Group.ID
 			cost, err := s.billingService.CalculateCostUnified(CostInput{
