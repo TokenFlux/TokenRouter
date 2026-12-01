@@ -248,8 +248,8 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 
 - 管理员读写：用户列表、详情和更新响应含可空数字 `balance_recharge_multiplier`（普通用户资料更新无此可写字段）。`PUT /api/v1/admin/users/:id` 省略保留原值，传 `null` 清除覆盖，传有限正数设置覆盖，其余返回 `INVALID_BALANCE_RECHARGE_MULTIPLIER`；MCP `users.update` 语义相同。
 - 列表排序：`GET /api/v1/admin/users` 支持 `sort_by=balance_recharge_multiplier` 和 `sort_order=asc|desc`，同值按同方向用户 ID 排序，NULL 始终排在末尾。
-- 预览与下单：`GET /api/v1/payment/checkout-info` 需用户身份，返回 `balance_recharge_multiplier`（实际倍率）、`default_balance_recharge_multiplier`（全局倍率）和 `user_balance_recharge_multiplier`（可空专属倍率）。下单不接收用户指定倍率，由服务端读取当前条款，规则见[用户专属充值倍率](../domains/payments_and_entitlements.md#personal_recharge_multiplier)。
-- 下单前置校验：在订单保存和渠道支付创建前返回 HTTP 400。`order_type` 省略或空串表示 `balance`，其余只接受 `subscription`，未知值返回 `INVALID_CHECKOUT_ORDER_TYPE`；余额到账金额舍入后为零、非有限值或达到 1 万亿时返回 `INVALID_CREDITED_AMOUNT`。
+- 预览与下单：`GET /api/v1/payment/checkout-info` 需用户身份，返回 `base_currency`（计价基准币种）、`exchange_rates`（外币到基准币种汇率表）、`min_amount` 与 `max_amount`（基准币种单笔范围），以及 `balance_recharge_multiplier`（实际倍率）、`default_balance_recharge_multiplier`（全局倍率）和 `user_balance_recharge_multiplier`（可空专属倍率）。管理员综合设置同步提供 `payment_base_currency` 与 `payment_exchange_rates`。下单不接收用户指定倍率或汇率，由服务端读取当前条款，规则见[多币种计价与渠道结算](../domains/payments_and_entitlements.md#multi_currency_pricing)与[用户专属充值倍率](../domains/payments_and_entitlements.md#personal_recharge_multiplier)。
+- 下单前置校验：在订单保存和渠道支付创建前返回 HTTP 400。`order_type` 省略或空串表示 `balance`，其余只接受 `subscription`，未知值返回 `INVALID_CHECKOUT_ORDER_TYPE`；跨币种渠道缺少正数汇率时返回 `PAYMENT_CURRENCY_RATE_MISSING`（`metadata` 含 `from_currency`、`to_currency`、`base_currency`）；正数本金折算后为零返回 `INVALID_AMOUNT`；余额到账金额舍入后为零、非有限值或达到 1 万亿时返回 `INVALID_CREDITED_AMOUNT`。
 
 <a id="subscription_self_revoke_api"></a>
 ### 订阅自助撤销

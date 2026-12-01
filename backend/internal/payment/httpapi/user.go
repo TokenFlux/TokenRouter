@@ -46,8 +46,16 @@ type UserCheckoutInfoResponse struct {
 	// response does not clone that map; callers keep its values stable through
 	// JSON serialization.
 	Methods   map[string]payment.MethodLimits `json:"methods"`
-	GlobalMin float64                         `json:"global_min"` // global minimum purchase amount
-	GlobalMax float64                         `json:"global_max"` // global maximum purchase amount
+	GlobalMin float64                         `json:"global_min"` // widest method minimum purchase amount
+	GlobalMax float64                         `json:"global_max"` // widest method maximum purchase amount
+	MinAmount float64                         `json:"min_amount"` // global base-currency minimum recharge amount
+	MaxAmount float64                         `json:"max_amount"` // global base-currency maximum recharge amount
+	// BaseCurrency is the three-letter ISO pricing currency for balance principal,
+	// global limits, and unlabeled plans.
+	BaseCurrency string `json:"base_currency"`
+	// ExchangeRates maps foreign ISO currency codes to how many units of
+	// BaseCurrency equal one unit of that currency.
+	ExchangeRates payment.ExchangeRateSettings `json:"exchange_rates"`
 	// Plans is a newly assembled sale display slice. Its group collections are
 	// copied, while each optional quota/original-price pointer retains the sale
 	// plan's observation.
@@ -402,6 +410,13 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 	plans, _ := h.plans.ListPlansForSale(ctx)
 	planList := make([]UserCheckoutPlan, 0, len(plans))
 	for _, p := range plans {
+		planCurrency := p.Currency
+		// Unmigrated legacy installations with only SUBSCRIPTION_USD_TO_CNY_RATE > 0
+		// price unlabeled plans in USD; materialize that unit before checkout-info
+		// publishes synthesized exchange_rates.
+		if strings.TrimSpace(planCurrency) == "" && cfg.UsesLegacyImplicitUSDPlanCurrency() {
+			planCurrency = "USD"
+		}
 		planList = append(planList, UserCheckoutPlan{
 			ID:                   p.ID,
 			DailyLimitUSD:        p.DailyLimitUSD,
@@ -411,7 +426,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 			Description:          p.Description,
 			Price:                p.Price,
 			OriginalPrice:        p.OriginalPrice,
-			Currency:             p.Currency,
+			Currency:             planCurrency,
 			ValidityDays:         p.ValidityDays,
 			ValidityUnit:         p.ValidityUnit,
 			GroupIDs:             append([]int64(nil), p.GroupIDs...),
@@ -425,6 +440,10 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		Methods:                          limitsResp.Methods,
 		GlobalMin:                        limitsResp.GlobalMin,
 		GlobalMax:                        limitsResp.GlobalMax,
+		MinAmount:                        cfg.MinAmount,
+		MaxAmount:                        cfg.MaxAmount,
+		BaseCurrency:                     cfg.EffectiveBaseCurrency(),
+		ExchangeRates:                    cfg.EffectiveExchangeRates(),
 		Plans:                            planList,
 		BalanceDisabled:                  cfg.BalanceDisabled,
 		BalanceRechargeMultiplier:        rates.Effective,

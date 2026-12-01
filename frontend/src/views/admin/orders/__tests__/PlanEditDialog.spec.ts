@@ -87,6 +87,11 @@ function createTestI18n() {
             }: {
               named: (key: string) => unknown /* localized message parameter accessor */
             }) => `fee ${named('feeRate')}%, total ${named('total')}`,
+            subscriptionSettlementPreview: ({
+              named,
+            }: {
+              named: (key: string) => unknown /* localized message parameter accessor */
+            }) => `Cross-currency preview: ${named('previews')}`,
           },
         },
         common: {
@@ -109,7 +114,7 @@ function createTestI18n() {
 function mountDialog(
   paymentConfig: Pick<
     AdminPaymentConfig,
-    'subscription_usd_to_cny_rate' | 'recharge_fee_rate'
+    'base_currency' | 'exchange_rates' | 'subscription_usd_to_cny_rate' | 'recharge_fee_rate'
   > | null = null,
   plan: SubscriptionPlan | null = null,
 ) {
@@ -429,5 +434,23 @@ describe('PlanEditDialog', () => {
 
     expect(wrapper.text()).not.toContain('CNY charge:')
     expect(wrapper.text()).not.toContain(formatPaymentAmount(71.43, 'CNY'))
+  })
+
+  // A CNY-priced plan on a CNY-base site with a configured USD settlement rate displays the
+  // converted USD settlement preview. Administrators can verify foreign gateway charges directly
+  // inside the plan editor before publishing the plan.
+  it('shows cross-currency USD settlement preview for CNY plans when exchange_rates is configured', async () => {
+    const wrapper = mountDialog({
+      base_currency: 'CNY',
+      exchange_rates: { USD: 7.25 },
+      subscription_usd_to_cny_rate: 7.25,
+      recharge_fee_rate: 0,
+    })
+
+    await wrapper.find('[data-testid="plan-price"]').setValue('99')
+
+    expect(wrapper.get('[data-testid="plan-settlement-preview"]').text()).toContain(
+      `${formatPaymentAmount(13.66, 'USD')} (USD)`,
+    )
   })
 })

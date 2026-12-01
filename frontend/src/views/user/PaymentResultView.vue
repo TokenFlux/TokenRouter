@@ -208,7 +208,11 @@ import { useAuthStore } from '@/stores/auth'
 import { paymentAPI } from '@/api/payment'
 import type { PublicOrderVerifyResult } from '@/api/payment'
 import type { OrderStatus, PaymentOrder, PublicPaymentOrder } from '@/api/payment.types'
-import { formatPaymentAmount, normalizePaymentCurrency } from '@/utils/payment/currency'
+import {
+  formatPaymentAmount,
+  normalizePaymentCurrency,
+  paymentCurrencyFractionDigits,
+} from '@/utils/payment/currency'
 import { normalizePaymentMethodForDisplay, paymentMethodI18nKey } from './payment/paymentUx'
 
 /**
@@ -272,23 +276,25 @@ let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let userBalanceRefreshStarted = false
 const refreshAttempts = ref(0)
 
-/** baseAmount subtracts an explicit fee amount from the gateway charge. Replies without that fee split reconstruct the base from the stored percentage rate, rounding to two decimals. */
+/** baseAmount subtracts an explicit fee amount from the gateway charge. Replies without that fee split reconstruct the base from the stored percentage rate, rounding at the payment currency's precision. */
 const baseAmount = computed(() => {
   if (!hasAmountFields(order.value)) return 0
+  const scale = 10 ** paymentCurrencyFractionDigits(currency.value)
   const feeRate = Number(order.value.fee_rate) || 0
   if ((order.value.fee_amount || 0) > 0)
-    return Math.round((order.value.pay_amount - order.value.fee_amount) * 100) / 100
+    return Math.round((order.value.pay_amount - order.value.fee_amount) * scale) / scale
   if (feeRate <= 0) return order.value.pay_amount ?? 0
-  return Math.round((order.value.pay_amount / (1 + feeRate / 100)) * 100) / 100
+  return Math.round((order.value.pay_amount / (1 + feeRate / 100)) * scale) / scale
 })
 
 /** feeAmount prefers the explicit fee split. When the split is absent and a positive rate exists, the displayed fee is the charge minus the reconstructed base amount. */
 const feeAmount = computed(() => {
   if (!hasAmountFields(order.value)) return 0
+  const scale = 10 ** paymentCurrencyFractionDigits(currency.value)
   const feeRate = Number(order.value.fee_rate) || 0
   if ((order.value.fee_amount || 0) > 0) return order.value.fee_amount
   if (feeRate <= 0) return 0
-  return Math.round((order.value.pay_amount - baseAmount.value) * 100) / 100
+  return Math.round((order.value.pay_amount - baseAmount.value) * scale) / scale
 })
 
 const localeCode = computed(() => {

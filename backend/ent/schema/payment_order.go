@@ -59,10 +59,10 @@ func (PaymentOrder) Fields() []ent.Field {
 		// fees and any subscription currency conversion, so the amounts can differ.
 		// Entitlement amount snapshot.
 		field.Float("amount").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}),
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}),
 		// Channel payment amount.
 		field.Float("pay_amount").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}),
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}),
 		// fee_rate, fee_fixed, fee_rate_amount, and fee_amount preserve the
 		// checkout fee breakdown. Percentage and fixed fees contribute to fee_amount,
 		// which is included in pay_amount at the channel currency precision.
@@ -72,15 +72,15 @@ func (PaymentOrder) Fields() []ent.Field {
 			Default(0),
 		// Fixed channel fee.
 		field.Float("fee_fixed").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}).
 			Default(0),
 		// Calculated percentage fee.
 		field.Float("fee_rate_amount").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}).
 			Default(0),
 		// Combined checkout fees.
 		field.Float("fee_amount").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}).
 			Default(0),
 		// recharge_code identifies the order-specific balance grant. Checkout
 		// writes it after obtaining the numeric order ID, and fulfillment reuses
@@ -195,7 +195,7 @@ func (PaymentOrder) Fields() []ent.Field {
 		// amount. Refund planning separately calculates the proportional channel
 		// refund from pay_amount, so this field is not the channel refund amount.
 		field.Float("refund_amount").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}).
 			Default(0),
 		// Recorded refund reason.
 		field.String("refund_reason").

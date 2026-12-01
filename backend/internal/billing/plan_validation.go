@@ -1,7 +1,11 @@
 package billing
 
 import (
+	"fmt"
+	"math"
 	"strings"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -74,16 +78,60 @@ func NormalizePlanCurrency(raw string) (string, error) {
 	// Check the three-letter ASCII format while retaining an empty
 	// unspecified currency above; callers do not obtain registry membership
 	// validation from this text normalization.
-	valid := len(currency) == 3
-	for _, r := range currency {
-		if r < 'A' || r > 'Z' {
-			valid = false
-		}
-	}
-	if !valid {
+	if valid := len(currency) == 3; !valid {
 		return "", apperror.BadRequest("PLAN_CURRENCY_INVALID", "currency must be a 3-letter ISO currency code")
 	}
+	for _, r := range currency {
+		if r < 'A' || r > 'Z' {
+			return "", apperror.BadRequest("PLAN_CURRENCY_INVALID", "currency must be a 3-letter ISO currency code")
+		}
+	}
 	return currency, nil
+}
+
+// PlanCurrencyMaxFractionDigits returns the maximum fractional digits accepted
+// for subscription plan prices in normalized currency. Zero- and three-decimal
+// ISO presets use their respective scales, empty unspecified currencies permit
+// up to three decimals for inherited base currencies, and other explicit codes
+// use two decimals.
+func PlanCurrencyMaxFractionDigits(currency string) int {
+	normalized := strings.ToUpper(strings.TrimSpace(currency))
+	if normalized == "" {
+		return 3
+	}
+	switch normalized {
+	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
+		return 0
+	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
+		return 3
+	default:
+		return 2
+	}
+}
+
+// ValidatePlanCurrencyAmounts checks that price and any positive originalPrice
+// are finite and fit within the accepted fractional precision of currency.
+// Zero-decimal currencies such as JPY reject fractional amounts before storage
+// or checkout can silently round them.
+func ValidatePlanCurrencyAmounts(currency string, price float64, originalPrice *float64) error {
+	digits := PlanCurrencyMaxFractionDigits(currency)
+	if math.IsNaN(price) || math.IsInf(price, 0) || price <= 0 || !fitsDecimalScale(price, digits) {
+		return apperror.BadRequest("PLAN_PRICE_INVALID", fmt.Sprintf("price must be positive and allow at most %d decimal places", digits))
+	}
+	if originalPrice != nil {
+		if math.IsNaN(*originalPrice) || math.IsInf(*originalPrice, 0) || *originalPrice < 0 || (*originalPrice > 0 && !fitsDecimalScale(*originalPrice, digits)) {
+			return apperror.BadRequest("PLAN_ORIGINAL_PRICE_INVALID", fmt.Sprintf("original price must be non-negative and allow at most %d decimal places", digits))
+		}
+	}
+	return nil
+}
+
+// fitsDecimalScale reports whether finite value v has no nonzero digits beyond
+// maxFractionDigits places after decimal scaling.
+func fitsDecimalScale(v float64, maxFractionDigits int) bool {
+	// Multiply by 10^maxFractionDigits in decimal arithmetic before checking truncation.
+	scaled := decimal.NewFromFloat(v).Mul(decimal.New(1, int32(maxFractionDigits)))
+	return scaled.Equal(scaled.Truncate(0))
 }
 
 // NormalizePlanGroupIDs returns a new ordered slice of distinct

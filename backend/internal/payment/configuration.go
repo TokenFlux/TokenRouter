@@ -16,21 +16,23 @@ import (
 // configuration.go translates stored payment settings into checkout
 // configuration and prepares partial updates.
 // Payment settings use string persistence while checkout consumes booleans,
-// numeric defaults, normalized methods and fee maps. Ordinary reads recognize
-// literal true and retain successfully parsed numeric values, while only
-// multiplier, conversion rate and fee operations apply their own
-// validation/normalization. Localized display settings are resolved before
-// parsing, and the mobile Alipay precreate flag has a separate environment
-// override.
+// numeric defaults, normalized methods, base currency, exchange rates and fee
+// maps. Ordinary reads recognize literal true and retain successfully parsed
+// numeric values, while base currency, multiplier, exchange rate and fee
+// operations apply their own validation and normalization. Localized display
+// settings are resolved before parsing, and the mobile Alipay precreate flag
+// has a separate environment override.
 //
 // Partial updates distinguish omitted pointers/maps/slices from supplied
 // false, zero or empty values. Positive-only formatting can clear stored text
-// and thereby select a later parser default; conversion rates use full float
-// text while ordinary money settings use two decimals. Enabled method fees
-// replace the legacy percentage rate, and malformed fee JSON becomes an empty
-// override map. Visibility/source helpers are callable calculations with their
-// own eligibility preconditions, so their existence does not establish that
-// every checkout path applies those exposure settings.
+// and thereby select a later parser default; exchange rates store positive JSON
+// numbers keyed by currency code, purchase bounds use the effective base
+// currency's precision, and recharge multipliers use two decimals. Enabled
+// method fees replace the legacy percentage rate, and
+// malformed fee or exchange-rate JSON becomes an empty map. Visibility/source
+// helpers are callable calculations with their own eligibility preconditions,
+// so their existence does not establish that every checkout path applies those
+// exposure settings.
 
 // Payment setting keys address string-backed configuration and display values.
 // ConfigDefaultOrderTimeoutMin and ConfigDefaultMaxPendingOrders supply
@@ -57,9 +59,14 @@ const (
 	SettingBalancePayDisabled = "BALANCE_PAYMENT_DISABLED"
 	// credited principal multiplier setting.
 	SettingBalanceRechargeMult = "BALANCE_RECHARGE_MULTIPLIER"
-	// SettingSubscriptionUSDToCNYRate stores CNY per subscription USD using exact
-	// positive float text. Zero or absent text disables conversion, and checkout
-	// applies a positive rate before fees only for CNY charges.
+	// SettingPaymentBaseCurrency stores the three-letter ISO pricing currency
+	// governing balance recharge principal, global limits, and unlabeled plans.
+	SettingPaymentBaseCurrency = "PAYMENT_BASE_CURRENCY"
+	// SettingPaymentExchangeRates stores JSON currency rates expressing how many
+	// base-currency units equal one unit of each foreign settlement currency.
+	SettingPaymentExchangeRates = "PAYMENT_EXCHANGE_RATES"
+	// SettingSubscriptionUSDToCNYRate stores legacy CNY per subscription USD for
+	// rollback compatibility when PAYMENT_EXCHANGE_RATES is not yet populated.
 	SettingSubscriptionUSDToCNYRate = "SUBSCRIPTION_USD_TO_CNY_RATE"
 	// legacy percentage fee setting.
 	SettingRechargeFeeRate = "RECHARGE_FEE_RATE"
@@ -118,6 +125,13 @@ type PaymentConfig struct {
 	BalanceDisabled bool `json:"balance_disabled"`
 	// credited points per principal.
 	BalanceRechargeMultiplier float64 `json:"balance_recharge_multiplier"`
+	// BaseCurrency is the normalized three-letter ISO pricing currency for balance
+	// principal, global limits, and unlabeled plans; empty defaults to CNY.
+	BaseCurrency string `json:"base_currency"`
+	// ExchangeRates maps foreign ISO currency codes to their value in BaseCurrency.
+	// A nil map indicates SettingPaymentExchangeRates was never stored, whereas an
+	// allocated empty map indicates explicit empty configuration.
+	ExchangeRates ExchangeRateSettings `json:"exchange_rates"`
 	// CNY per subscription USD.
 	SubscriptionUSDToCNYRate float64 `json:"subscription_usd_to_cny_rate"`
 	// legacy fee percentage points.
@@ -171,8 +185,9 @@ type UpdatePaymentConfigRequest struct {
 	// written as false text; nil retains its persisted setting.
 	Enabled *bool `json:"enabled"`
 	// MinAmount, MaxAmount and DailyLimit omit their settings when nil. Supplied
-	// nonpositive values clear text, and other values use two-decimal formatting;
-	// their parser defaults are one, zero and zero respectively.
+	// nonpositive values clear text, and positive values format at the effective
+	// base currency's precision; their parser defaults are one, zero and zero
+	// respectively.
 	//
 	// minimum purchase principal.
 	MinAmount *float64 `json:"min_amount"`
@@ -200,6 +215,12 @@ type UpdatePaymentConfigRequest struct {
 	// multiplier into zero text, whose later normalization selects the default
 	// multiplier.
 	BalanceRechargeMultiplier *float64 `json:"balance_recharge_multiplier"`
+	// BaseCurrency updates the three-letter ISO pricing base currency when nonnil;
+	// blank text normalizes to CNY and invalid codes fail validation.
+	BaseCurrency *string `json:"base_currency"`
+	// ExchangeRates replaces the foreign-currency pivot table when nonnil. Zero
+	// entries are removed and an empty map writes an empty JSON object.
+	ExchangeRates ExchangeRateSettings `json:"exchange_rates"`
 	// SubscriptionUSDToCNYRate is omitted when nil and otherwise must be finite
 	// nonnegative. Zero clears text to disable conversion; positive values retain
 	// full float precision.
@@ -433,7 +454,9 @@ func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, e
 	keys := []string{
 		SettingPaymentEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit, SettingOrderTimeoutMinutes, SettingMaxPendingOrders,
-		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult, SettingSubscriptionUSDToCNYRate, SettingRechargeFeeRate, SettingPaymentMethodFees, SettingLoadBalanceStrategy,
+		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult,
+		SettingPaymentBaseCurrency, SettingPaymentExchangeRates, SettingSubscriptionUSDToCNYRate,
+		SettingRechargeFeeRate, SettingPaymentMethodFees, SettingLoadBalanceStrategy,
 		SettingProductNamePrefix, SettingProductNameSuffix,
 		SettingHelpImageURL, SettingHelpText,
 		SettingCancelRateLimitOn, SettingCancelRateLimitMax,
@@ -473,6 +496,16 @@ func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, e
 // list, so their helper calculations remain separate from basic configuration
 // decoding.
 func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *PaymentConfig {
+	baseCurrency, err := NormalizePaymentCurrency(vals[SettingPaymentBaseCurrency])
+	if err != nil {
+		baseCurrency = DefaultPaymentCurrency
+	}
+	subUSDToCNYRate := NormalizeSubscriptionUSDToCNYRate(ConfigPcParseFloat(vals[SettingSubscriptionUSDToCNYRate], 0))
+	rawExchangeRates := strings.TrimSpace(vals[SettingPaymentExchangeRates])
+	var exchangeRates ExchangeRateSettings
+	if rawExchangeRates != "" {
+		exchangeRates = ConfigParseExchangeRateSettings(rawExchangeRates, baseCurrency)
+	}
 	cfg := &PaymentConfig{
 		Enabled:                   vals[SettingPaymentEnabled] == "true",
 		MinAmount:                 ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
@@ -482,7 +515,9 @@ func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *Paymen
 		MaxPendingOrders:          ConfigPcParseInt(vals[SettingMaxPendingOrders], ConfigDefaultMaxPendingOrders),
 		BalanceDisabled:           vals[SettingBalancePayDisabled] == "true",
 		BalanceRechargeMultiplier: NormalizeBalanceRechargeMultiplier(ConfigPcParseFloat(vals[SettingBalanceRechargeMult], DefaultBalanceRechargeMultiplier)),
-		SubscriptionUSDToCNYRate:  NormalizeSubscriptionUSDToCNYRate(ConfigPcParseFloat(vals[SettingSubscriptionUSDToCNYRate], 0)),
+		BaseCurrency:              baseCurrency,
+		ExchangeRates:             exchangeRates,
+		SubscriptionUSDToCNYRate:  subUSDToCNYRate,
 		RechargeFeeRate:           ConfigPcParseFloat(vals[SettingRechargeFeeRate], 0),
 		MethodFees:                ConfigParseMethodFeeSettings(vals[SettingPaymentMethodFees]),
 		LoadBalanceStrategy:       vals[SettingLoadBalanceStrategy],
@@ -699,12 +734,156 @@ func (cfg *PaymentConfig) EffectiveMethodFee(method string) FeeConfig {
 	return FeeConfig{FeeRate: cfg.RechargeFeeRate}
 }
 
-// UpdatePaymentConfig validates/builds supplied setting values and delegates
-// one partial SetMultiple write. Omitted fields are absent from that map,
-// while supplied clearing/false values follow their formatter rules;
-// repository errors remain visible.
+// EffectiveBaseCurrency returns the normalized pricing base currency on cfg,
+// falling back to CNY when cfg is nil or BaseCurrency is unset or malformed.
+// Callers use this helper so checkout, snapshots, and daily limits share one
+// canonical three-letter code even on zero-initialized configuration values.
+func (cfg *PaymentConfig) EffectiveBaseCurrency() string {
+	if cfg == nil {
+		return DefaultPaymentCurrency
+	}
+	normalized, err := NormalizePaymentCurrency(cfg.BaseCurrency)
+	if err != nil {
+		return DefaultPaymentCurrency
+	}
+	return normalized
+}
+
+// EffectiveExchangeRates returns a normalized map of positive currency rates
+// relative to EffectiveBaseCurrency. When explicit ExchangeRates are absent on a
+// CNY-base config with a positive legacy SubscriptionUSDToCNYRate, it synthesizes
+// the equivalent USD entry for backward compatibility.
+func (cfg *PaymentConfig) EffectiveExchangeRates() ExchangeRateSettings {
+	if cfg == nil {
+		return ExchangeRateSettings{}
+	}
+	base := cfg.EffectiveBaseCurrency()
+	out := ExchangeRateSettings{}
+	for rawKey, val := range cfg.ExchangeRates {
+		code, err := NormalizePaymentCurrency(rawKey)
+		if err != nil || code == base || math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
+			continue
+		}
+		out[code] = val
+	}
+	if len(out) == 0 && cfg.ExchangeRates == nil && base == DefaultPaymentCurrency {
+		if legacy := NormalizeSubscriptionUSDToCNYRate(cfg.SubscriptionUSDToCNYRate); legacy > 0 {
+			out["USD"] = legacy
+		}
+	}
+	return out
+}
+
+// UsesLegacyImplicitUSDPlanCurrency reports whether an unlabeled subscription
+// plan should inherit legacy USD pricing because only SubscriptionUSDToCNYRate
+// was configured without explicit multi-currency exchange-rate settings. Once
+// PAYMENT_EXCHANGE_RATES is stored or ExchangeRates is non-nil, blank plans
+// inherit EffectiveBaseCurrency instead.
+func (cfg *PaymentConfig) UsesLegacyImplicitUSDPlanCurrency() bool {
+	if cfg == nil || cfg.ExchangeRates != nil {
+		return false
+	}
+	return cfg.EffectiveBaseCurrency() == DefaultPaymentCurrency &&
+		NormalizeSubscriptionUSDToCNYRate(cfg.SubscriptionUSDToCNYRate) > 0
+}
+
+// ConfigParseExchangeRateSettings decodes stored JSON exchange rates, retaining
+// valid three-letter ISO codes distinct from baseCurrency with finite positive
+// values. Blank or malformed JSON returns an allocated empty map.
+func ConfigParseExchangeRateSettings(raw, baseCurrency string) ExchangeRateSettings {
+	if strings.TrimSpace(raw) == "" {
+		return ExchangeRateSettings{}
+	}
+	base, err := NormalizePaymentCurrency(baseCurrency)
+	if err != nil {
+		base = DefaultPaymentCurrency
+	}
+	var decoded map[string]float64
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return ExchangeRateSettings{}
+	}
+	out := ExchangeRateSettings{}
+	for k, v := range decoded {
+		code, normErr := NormalizePaymentCurrency(k)
+		if normErr != nil || code == base || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			continue
+		}
+		out[code] = v
+	}
+	return out
+}
+
+// ConfigValidateExchangeRateSettings checks that every supplied exchange-rate
+// entry uses a non-empty three-letter ISO currency key and a finite nonnegative
+// rate. Zero is permitted so callers can delete an existing currency entry.
+func ConfigValidateExchangeRateSettings(rates ExchangeRateSettings) error {
+	for rawKey, v := range rates {
+		if strings.TrimSpace(rawKey) == "" {
+			return infraerrors.BadRequest("INVALID_PAYMENT_EXCHANGE_RATES", "exchange rate currency code is required")
+		}
+		if _, err := NormalizePaymentCurrency(rawKey); err != nil {
+			return infraerrors.BadRequest("INVALID_PAYMENT_EXCHANGE_RATES", "exchange rate currency must be a 3-letter ISO code")
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return infraerrors.BadRequest("INVALID_PAYMENT_EXCHANGE_RATES", "exchange rate must be a non-negative finite number")
+		}
+	}
+	return nil
+}
+
+// ConfigFormatExchangeRateSettings normalizes and serializes positive foreign
+// currency rates for JSON storage, omitting zero values and baseCurrency. Nil
+// input returns empty text; an empty retained map encodes as "{}".
+func ConfigFormatExchangeRateSettings(rates ExchangeRateSettings, baseCurrency string) string {
+	if rates == nil {
+		return ""
+	}
+	base := ""
+	if strings.TrimSpace(baseCurrency) != "" {
+		if normBase, err := NormalizePaymentCurrency(baseCurrency); err == nil {
+			base = normBase
+		}
+	}
+	normalized := ExchangeRateSettings{}
+	for rawKey, v := range rates {
+		if strings.TrimSpace(rawKey) == "" || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		code, err := NormalizePaymentCurrency(rawKey)
+		if err != nil || (base != "" && code == base) {
+			continue
+		}
+		// Retain up to eight fractional places so low-unit currencies preserve FX precision.
+		normalized[code] = math.Round(v*1e8) / 1e8
+	}
+	if len(normalized) == 0 {
+		return "{}"
+	}
+	data, err := json.Marshal(normalized)
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
+}
+
+// UpdatePaymentConfig validates/builds supplied setting values against current
+// currency configuration and delegates one partial SetMultiple write. Omitted
+// fields are absent from that map unless base-currency or exchange-rate sync
+// updates their companion keys; repository errors remain visible.
 func (s *ConfigService) UpdatePaymentConfig(ctx context.Context, req UpdatePaymentConfigRequest) error {
-	values, err := PreparePaymentConfig(req)
+	var current map[string]string
+	if s.settingRepo != nil && (req.BaseCurrency != nil || req.ExchangeRates != nil || req.SubscriptionUSDToCNYRate != nil) {
+		var err error
+		current, err = s.settingRepo.GetMultiple(ctx, []string{
+			SettingPaymentBaseCurrency,
+			SettingPaymentExchangeRates,
+			SettingSubscriptionUSDToCNYRate,
+		})
+		if err != nil {
+			return fmt.Errorf("get payment currency settings: %w", err)
+		}
+	}
+	values, err := PreparePaymentConfigWithCurrent(req, current)
 	if err != nil {
 		return err
 	}
@@ -712,21 +891,48 @@ func (s *ConfigService) UpdatePaymentConfig(ctx context.Context, req UpdatePayme
 }
 
 // PreparePaymentConfig validates selected numeric/fee inputs and builds a new
-// partial string-setting map without persistence. Nil pointers/maps/slices
-// omit their keys, while supplied zero/false/empty inputs take their
-// corresponding formatting path.
-//
-// Multiplier must be finite positive, subscription rate finite nonnegative,
-// and legacy fee finite within zero through one hundred with exact two-decimal
-// scaling. Method overrides use their separate tolerance validator. Other
-// numeric/text fields receive no equivalent broad validation here:
-// positive-only helpers can clear values to parser defaults or serialize
-// successfully supplied nonfinite text. Standalone settings service and
-// combined settings participant share this prepared map for their later write.
+// partial string-setting map without prior stored context. Callers holding
+// current setting observations should call PreparePaymentConfigWithCurrent so
+// base-currency changes and partial exchange-rate updates stay synchronized.
 func PreparePaymentConfig(req UpdatePaymentConfigRequest) (map[string]string, error) {
+	return PreparePaymentConfigWithCurrent(req, nil)
+}
+
+// PreparePaymentConfigWithCurrent validates selected numeric/fee inputs and
+// builds a partial string-setting map reconciled with current stored currency
+// settings. Nil pointers/maps/slices omit their keys unless base-currency
+// transitions or USD-to-CNY rollback synchronization update companion keys.
+//
+// Changing BaseCurrency away from the stored base without supplying a new
+// ExchangeRates map clears stored foreign rates so rates quoted in the old base
+// currency are never reinterpreted in the new base currency. Updating
+// ExchangeRates or BaseCurrency also synchronizes SettingSubscriptionUSDToCNYRate
+// for binary rollback compatibility.
+func PreparePaymentConfigWithCurrent(req UpdatePaymentConfigRequest, current map[string]string) (map[string]string, error) {
 	if req.BalanceRechargeMultiplier != nil {
 		if math.IsNaN(*req.BalanceRechargeMultiplier) || math.IsInf(*req.BalanceRechargeMultiplier, 0) || *req.BalanceRechargeMultiplier <= 0 {
 			return nil, infraerrors.BadRequest("INVALID_BALANCE_RECHARGE_MULTIPLIER", "balance recharge multiplier must be greater than 0")
+		}
+	}
+	prevBase := DefaultPaymentCurrency
+	if current != nil {
+		if parsedPrev, err := NormalizePaymentCurrency(current[SettingPaymentBaseCurrency]); err == nil {
+			prevBase = parsedPrev
+		}
+	}
+	effectiveBase := prevBase
+	var normalizedBase string
+	if req.BaseCurrency != nil {
+		var err error
+		normalizedBase, err = NormalizePaymentCurrency(*req.BaseCurrency)
+		if err != nil {
+			return nil, infraerrors.BadRequest("INVALID_PAYMENT_BASE_CURRENCY", err.Error())
+		}
+		effectiveBase = normalizedBase
+	}
+	if req.ExchangeRates != nil {
+		if err := ConfigValidateExchangeRateSettings(req.ExchangeRates); err != nil {
+			return nil, err
 		}
 	}
 	if req.SubscriptionUSDToCNYRate != nil {
@@ -757,13 +963,13 @@ func PreparePaymentConfig(req UpdatePaymentConfigRequest) (map[string]string, er
 		m[SettingPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
 	}
 	if req.MinAmount != nil {
-		m[SettingMinRechargeAmount] = ConfigFormatPositiveFloat(req.MinAmount)
+		m[SettingMinRechargeAmount] = configFormatPositiveCurrencyAmount(req.MinAmount, effectiveBase)
 	}
 	if req.MaxAmount != nil {
-		m[SettingMaxRechargeAmount] = ConfigFormatPositiveFloat(req.MaxAmount)
+		m[SettingMaxRechargeAmount] = configFormatPositiveCurrencyAmount(req.MaxAmount, effectiveBase)
 	}
 	if req.DailyLimit != nil {
-		m[SettingDailyRechargeLimit] = ConfigFormatPositiveFloat(req.DailyLimit)
+		m[SettingDailyRechargeLimit] = configFormatPositiveCurrencyAmount(req.DailyLimit, effectiveBase)
 	}
 	if req.OrderTimeoutMin != nil {
 		m[SettingOrderTimeoutMinutes] = ConfigFormatPositiveInt(req.OrderTimeoutMin)
@@ -780,8 +986,43 @@ func PreparePaymentConfig(req UpdatePaymentConfigRequest) (map[string]string, er
 	if req.BalanceRechargeMultiplier != nil {
 		m[SettingBalanceRechargeMult] = ConfigFormatPositiveFloat(req.BalanceRechargeMultiplier)
 	}
+	if req.BaseCurrency != nil {
+		m[SettingPaymentBaseCurrency] = normalizedBase
+	}
+	if req.ExchangeRates != nil {
+		m[SettingPaymentExchangeRates] = ConfigFormatExchangeRateSettings(req.ExchangeRates, effectiveBase)
+	} else if req.BaseCurrency != nil && current != nil && effectiveBase != prevBase && strings.TrimSpace(current[SettingPaymentExchangeRates]) != "" {
+		// Stored exchange rates are quoted in prevBase, so clear them when switching
+		// base currency without an accompanying replacement rate table.
+		m[SettingPaymentExchangeRates] = "{}"
+	}
 	if req.SubscriptionUSDToCNYRate != nil {
 		m[SettingSubscriptionUSDToCNYRate] = ConfigFormatPositiveFloatExact(req.SubscriptionUSDToCNYRate)
+	}
+	if req.ExchangeRates != nil || (req.BaseCurrency != nil && req.SubscriptionUSDToCNYRate == nil) {
+		rawResultingRates := m[SettingPaymentExchangeRates]
+		if _, written := m[SettingPaymentExchangeRates]; !written && current != nil {
+			rawResultingRates = current[SettingPaymentExchangeRates]
+		}
+		resultingRates := ConfigParseExchangeRateSettings(rawResultingRates, effectiveBase)
+		// Keep legacy USD-to-CNY storage aligned with CNY-base USD rates and clear it
+		// whenever USD is removed or another pricing base currency is active.
+		if effectiveBase == DefaultPaymentCurrency {
+			usdRate := resultingRates["USD"]
+			m[SettingSubscriptionUSDToCNYRate] = ConfigFormatPositiveFloatExact(&usdRate)
+		} else {
+			m[SettingSubscriptionUSDToCNYRate] = ""
+		}
+	} else if req.SubscriptionUSDToCNYRate != nil && current != nil && effectiveBase == DefaultPaymentCurrency && strings.TrimSpace(current[SettingPaymentExchangeRates]) != "" {
+		// Propagate standalone legacy USD-rate updates into an existing exchange-rate
+		// map so partial callers cannot leave the two settings out of sync.
+		existing := ConfigParseExchangeRateSettings(current[SettingPaymentExchangeRates], effectiveBase)
+		if *req.SubscriptionUSDToCNYRate > 0 {
+			existing["USD"] = *req.SubscriptionUSDToCNYRate
+		} else {
+			delete(existing, "USD")
+		}
+		m[SettingPaymentExchangeRates] = ConfigFormatExchangeRateSettings(existing, effectiveBase)
 	}
 	if req.RechargeFeeRate != nil {
 		m[SettingRechargeFeeRate] = ConfigFormatNonNegativeFloat(req.RechargeFeeRate)
@@ -860,6 +1101,20 @@ func ConfigFormatPositiveFloat(v *float64) string {
 	}
 	// Serialize ordinary money settings at two decimal places.
 	return strconv.FormatFloat(*v, 'f', 2, 64)
+}
+
+// configFormatPositiveCurrencyAmount formats a positive currency bound at the
+// accepted precision of currency. Nil, nonfinite, or nonpositive results return
+// empty text so parser defaults apply cleanly when storage is read back.
+func configFormatPositiveCurrencyAmount(v *float64, currency string) string {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v <= 0 {
+		return ""
+	}
+	formatted := FormatAmountForCurrency(*v, currency)
+	if ConfigPcParseFloat(formatted, 0) <= 0 {
+		return ""
+	}
+	return formatted
 }
 
 // ConfigFormatPositiveFloatExact returns empty for nil/nonpositive input and

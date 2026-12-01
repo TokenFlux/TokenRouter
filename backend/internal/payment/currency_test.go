@@ -1,9 +1,15 @@
 package payment
 
 import (
+	"errors"
 	"math"
 	"testing"
 )
+
+// currency_test.go verifies payment amount minor-unit scaling, currency-code
+// normalization, provider default currencies, and pivot exchange-rate math.
+// Fixtures exercise zero-, two-, and three-decimal ISO presets, legacy whole-unit
+// API scaling, and missing-rate rejections across checkout conversions.
 
 // TestYuanToFen parses signed, zero, integer, and decimal CNY inputs.
 // It checks exact fen results for values sensitive to binary-float
@@ -247,5 +253,115 @@ func TestNormalizePaymentCurrencyRejectsInvalidCodes(t *testing.T) {
 	}
 	if _, err := NormalizePaymentCurrency("US1"); err == nil {
 		t.Fatal("expected non-letter currency to fail")
+	}
+}
+
+// TestConvertCurrencyAmountPivotAndPrecision converts amounts across CNY, USD,
+// EUR, and zero-decimal JPY through a configured base currency. It verifies
+// exact decimal rounding, cross-currency pivot division, same-currency bypass,
+// and ErrCurrencyExchangeRateMissing when a foreign rate is absent.
+func TestConvertCurrencyAmountPivotAndPrecision(t *testing.T) {
+	rates := ExchangeRateSettings{
+		"USD": 7.25,
+		"EUR": 7.85,
+		"JPY": 0.048,
+	}
+	tests := []struct {
+		name          string               // conversion test case name
+		amount        float64              // source amount to convert
+		from          string               // source ISO currency code
+		to            string               // target ISO currency code
+		base          string               // configured base currency code
+		rates         ExchangeRateSettings // configured foreign-to-base rates
+		wantConverted float64              // expected rounded target amount
+		wantMissing   bool                 // expected missing-rate rejection
+	}{
+		{
+			name:          "cny plan to usd infini",
+			amount:        99,
+			from:          "CNY",
+			to:            "USD",
+			base:          "CNY",
+			rates:         rates,
+			wantConverted: 13.66,
+		},
+		{
+			name:          "cny balance to usd infini",
+			amount:        100,
+			from:          "CNY",
+			to:            "USD",
+			base:          "CNY",
+			rates:         rates,
+			wantConverted: 13.79,
+		},
+		{
+			name:          "usd plan to cny alipay",
+			amount:        9.99,
+			from:          "USD",
+			to:            "CNY",
+			base:          "CNY",
+			rates:         ExchangeRateSettings{"USD": 7.15},
+			wantConverted: 71.43,
+		},
+		{
+			name:          "cny to zero-decimal jpy",
+			amount:        100,
+			from:          "CNY",
+			to:            "JPY",
+			base:          "CNY",
+			rates:         rates,
+			wantConverted: 2083,
+		},
+		{
+			name:          "eur plan to usd settlement via cny pivot",
+			amount:        100,
+			from:          "EUR",
+			to:            "USD",
+			base:          "CNY",
+			rates:         rates,
+			wantConverted: 108.28,
+		},
+		{
+			name:          "same currency bypasses empty rates",
+			amount:        19.9,
+			from:          "USD",
+			to:            "usd",
+			base:          "CNY",
+			rates:         nil,
+			wantConverted: 19.9,
+		},
+		{
+			name:        "missing foreign rate fails closed",
+			amount:      99,
+			from:        "CNY",
+			to:          "USD",
+			base:        "CNY",
+			rates:       ExchangeRateSettings{"EUR": 7.85},
+			wantMissing: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, effRate, err := ConvertCurrencyAmount(tt.amount, tt.from, tt.to, tt.base, tt.rates)
+			if tt.wantMissing {
+				if !errors.Is(err, ErrCurrencyExchangeRateMissing) {
+					t.Fatalf("ConvertCurrencyAmount error = %v, want ErrCurrencyExchangeRateMissing", err)
+				}
+				if CanConvertCurrency(tt.from, tt.to, tt.base, tt.rates) {
+					t.Fatal("CanConvertCurrency returned true for missing rate")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ConvertCurrencyAmount unexpected error: %v", err)
+			}
+			if !CanConvertCurrency(tt.from, tt.to, tt.base, tt.rates) {
+				t.Fatal("CanConvertCurrency returned false for valid conversion")
+			}
+			if math.Abs(got-tt.wantConverted) > 1e-9 {
+				t.Fatalf("ConvertCurrencyAmount = %v (rate %v), want %v", got, effRate, tt.wantConverted)
+			}
+		})
 	}
 }

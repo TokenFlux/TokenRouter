@@ -63,7 +63,11 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { formatNumberLocaleString } from '@/utils/format'
-import { currencySymbol } from '@/utils/payment/currency'
+import {
+  currencySymbol,
+  normalizePaymentCurrency,
+  paymentCurrencyFractionDigits,
+} from '@/utils/payment/currency'
 
 /**
  * AmountInput.vue edits a recharge amount through presets and a custom decimal field.
@@ -74,8 +78,8 @@ import { currencySymbol } from '@/utils/payment/currency'
  * partially entered amount can stay editable. Valid positive numbers are emitted to
  * checkout; empty, zero, and unparseable accepted text emit null. Parent updates replace
  * the text when they contain a different nonnull value, while a null model leaves the
- * current editing text intact. Input precision is limited to two decimal places by this
- * control.
+ * current editing text intact. Input precision follows the supplied currency's accepted
+ * fractional digits.
  */
 
 const props = withDefaults(
@@ -127,9 +131,13 @@ const placeholderText = computed(() => {
   return t('payment.enterAmount')
 })
 
-// Custom entry accepts at most two decimals; currency-specific display precision is applied
-// separately by checkout amount formatting.
-const AMOUNT_PATTERN = /^\d*(\.\d{0,2})?$/
+// Custom entry accepts fractional digits up to the pricing currency's supported precision,
+// rejecting decimals immediately for zero-decimal currencies such as JPY and KRW.
+const amountPattern = computed(() => {
+  const digits = paymentCurrencyFractionDigits(normalizePaymentCurrency(props.currency))
+  if (digits <= 0) return /^\d*$/
+  return new RegExp(`^\\d*(\\.\\d{0,${digits}})?$`)
+})
 
 /**
  * selectAmount copies a preset into the input and emits its numeric value.
@@ -140,16 +148,16 @@ function selectAmount(amt: number) {
 }
 
 /**
- * handleInput accepts decimal text with at most two fractional digits and updates the
- * checkout model. Accepted text stays in customText even when it currently represents no
- * positive amount, allowing an empty field or partial decimal to remain editable. Empty,
- * zero, and unparseable accepted values emit null; positive parsed values emit their
- * number. A pattern mismatch returns before changing either component state or emitted
- * model, leaving the current value for the next valid input event.
+ * handleInput accepts decimal text matching the pricing currency's fractional precision and
+ * updates the checkout model. Accepted text stays in customText even when it currently
+ * represents no positive amount, allowing an empty field or partial decimal to remain
+ * editable. Empty, zero, and unparseable accepted values emit null; positive parsed values
+ * emit their number. A pattern mismatch returns before changing either component state or
+ * emitted model, leaving the current value for the next valid input event.
  */
 function handleInput(e: Event) {
   const val = (e.target as HTMLInputElement).value
-  if (!AMOUNT_PATTERN.test(val)) return
+  if (!amountPattern.value.test(val)) return
   customText.value = val
   if (val === '') {
     emit('update:modelValue', null)

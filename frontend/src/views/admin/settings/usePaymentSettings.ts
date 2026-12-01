@@ -6,6 +6,15 @@ import type { ProviderInstance } from '@/api/payment.types'
 import PaymentProviderDialog from '@/components/admin/payment/PaymentProviderDialog.vue'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { useAppStore } from '@/stores'
+import {
+  DEFAULT_PAYMENT_CURRENCY,
+  PAYMENT_CURRENCY_OPTIONS,
+  currencySymbol,
+  formatPaymentAmount,
+  isExplicitPaymentCurrency,
+  normalizePaymentCurrency,
+  paymentCurrencyFractionDigits,
+} from '@/utils/payment/currency'
 import { normalizeVisibleMethod } from '@/utils/payment/paymentFlow'
 import type { SettingsForm } from './settingsState'
 
@@ -35,6 +44,7 @@ export type PaymentSettingsForm = Pick<
   | 'payment_alipay_force_qrcode'
   | 'payment_alipay_mobile_precreate_deep_link'
   | 'payment_balance_recharge_multiplier'
+  | 'payment_base_currency'
   | 'payment_cancel_rate_limit_enabled'
   | 'payment_cancel_rate_limit_max'
   | 'payment_cancel_rate_limit_unit'
@@ -43,6 +53,7 @@ export type PaymentSettingsForm = Pick<
   | 'payment_daily_limit'
   | 'payment_enabled'
   | 'payment_enabled_types'
+  | 'payment_exchange_rates'
   | 'payment_load_balance_strategy'
   | 'payment_max_amount'
   | 'payment_max_pending_orders'
@@ -163,24 +174,212 @@ export function usePaymentSettings(
   }
 
   /**
+   * providerSettlementCurrency resolves the settlement ISO currency of a
+   * persisted provider instance, matching backend DefaultInfiniPaymentCurrency
+   * and CNY defaults when optional currency fields are omitted.
+   */
+  function providerSettlementCurrency(provider: ProviderInstance): string {
+    const key = provider.provider_key
+    if (key === 'infini') {
+      return normalizePaymentCurrency(provider.config?.currency || 'USD')
+    }
+    if (key === 'stripe' || key === 'airwallex' || key === 'epusdt') {
+      return normalizePaymentCurrency(provider.config?.currency || DEFAULT_PAYMENT_CURRENCY)
+    }
+    return DEFAULT_PAYMENT_CURRENCY
+  }
+
+  const paymentBaseCurrency = computed(() => normalizePaymentCurrency(form.payment_base_currency))
+
+  const baseCurrencyOptions = computed(() => {
+    const codes = new Set<string>(PAYMENT_CURRENCY_OPTIONS)
+    codes.add(paymentBaseCurrency.value)
+    return Array.from(codes).map((code) => ({
+      value: code,
+      label: `${code} (${currencySymbol(code)})`,
+    }))
+  })
+
+  /**
+   * setBaseCurrency updates the pricing base currency on the shared draft and
+   * clears existing foreign-currency rates whenever the base unit changes.
+   * Rates are quoted relative to the active base currency, so switching base
+   * units requires fresh entries rather than reinterpreting old figures.
+   */
+  function setBaseCurrency(nextCurrency: string) {
+    const previous = paymentBaseCurrency.value
+    const normalized = normalizePaymentCurrency(nextCurrency)
+    form.payment_base_currency = normalized
+    if (normalized !== previous) {
+      form.payment_exchange_rates = {}
+      return
+    }
+    if (form.payment_exchange_rates && normalized in form.payment_exchange_rates) {
+      const nextRates = { ...form.payment_exchange_rates }
+      delete nextRates[normalized]
+      form.payment_exchange_rates = nextRates
+    }
+  }
+
+  /**
+   * methodSettlementCurrency resolves the settlement currency displayed for a
+   * fee-override row, preferring enabled provider instances before configured
+   * disabled instances and provider-family defaults.
+   */
+  function methodSettlementCurrency(method: string): string {
+    if (method === 'alipay' || method === 'wxpay') return DEFAULT_PAYMENT_CURRENCY
+    const matchesMethod = (p: ProviderInstance) =>
+      p.provider_key === method ||
+      (Array.isArray(p.supported_types) && p.supported_types.includes(method))
+    const matched =
+      providers.value.find((p) => p.enabled && matchesMethod(p)) ||
+      providers.value.find(matchesMethod)
+    if (matched) return providerSettlementCurrency(matched)
+    if (method === 'infini') return 'USD'
+    return paymentBaseCurrency.value
+  }
+
+  /**
+   * methodCurrencySymbol returns the display currency symbol for a fee-override
+   * row's resolved settlement currency.
+   */
+  function methodCurrencySymbol(method: string): string {
+    return currencySymbol(methodSettlementCurrency(method))
+  }
+
+  const exchangeRateEntries = computed(() =>
+    Object.entries(form.payment_exchange_rates || {}).map(([currency, rate]) => ({
+      currency,
+      rate,
+    })),
+  )
+
+  const missingProviderForeignCurrencies = computed(() => {
+    const base = paymentBaseCurrency.value
+    const rates = form.payment_exchange_rates || {}
+    const missing = new Set<string>()
+    for (const provider of providers.value) {
+      if (!provider.enabled) continue
+      const ccy = providerSettlementCurrency(provider)
+      if (ccy !== base && !(Number(rates[ccy]) > 0)) {
+        missing.add(ccy)
+      }
+    }
+    return Array.from(missing)
+  })
+
+  /**
+   * foreignCurrencyOptionsForRow lists selectable three-letter foreign currency
+   * options for one exchange-rate row, excluding the base currency and codes
+   * already claimed by other rows.
+   */
+  function foreignCurrencyOptionsForRow(currentCurrency: string) {
+    const base = paymentBaseCurrency.value
+    const claimed = new Set(Object.keys(form.payment_exchange_rates || {}))
+    if (currentCurrency) claimed.delete(currentCurrency)
+    const codes = new Set<string>(PAYMENT_CURRENCY_OPTIONS)
+    for (const provider of providers.value) {
+      codes.add(providerSettlementCurrency(provider))
+    }
+    if (currentCurrency) codes.add(currentCurrency)
+    return Array.from(codes)
+      .filter((code) => code !== base && !claimed.has(code))
+      .map((code) => ({
+        value: code,
+        label: `${code} (${currencySymbol(code)})`,
+      }))
+  }
+
+  const canAddExchangeRate = computed(() => foreignCurrencyOptionsForRow('').length > 0)
+
+  /**
+   * addExchangeRate appends an editable foreign-currency rate row to the draft,
+   * preferring a supplied currency or unconfigured enabled provider currency.
+   * Duplicate or self-currency requests leave the existing draft map unchanged.
+   */
+  function addExchangeRate(preferredCurrency?: string) {
+    const base = paymentBaseCurrency.value
+    const currentRates = form.payment_exchange_rates || {}
+    const candidate =
+      preferredCurrency && isExplicitPaymentCurrency(preferredCurrency)
+        ? normalizePaymentCurrency(preferredCurrency)
+        : missingProviderForeignCurrencies.value.find((code) => !(code in currentRates)) ||
+          foreignCurrencyOptionsForRow('')[0]?.value ||
+          ''
+    if (!candidate || candidate === base || candidate in currentRates) return
+    form.payment_exchange_rates = {
+      ...currentRates,
+      [candidate]: 0,
+    }
+  }
+
+  /**
+   * changeExchangeRateCurrency renames an existing exchange-rate row's currency
+   * key while preserving row order and the entered rate value. Collisions with
+   * the base currency or another claimed row are ignored without mutation.
+   */
+  function changeExchangeRateCurrency(oldCurrency: string, nextCurrency: string) {
+    if (!isExplicitPaymentCurrency(nextCurrency)) return
+    const normalized = normalizePaymentCurrency(nextCurrency)
+    const currentRates = form.payment_exchange_rates || {}
+    if (
+      normalized === oldCurrency ||
+      normalized === paymentBaseCurrency.value ||
+      normalized in currentRates
+    ) {
+      return
+    }
+    const nextRates: Record<string, number> = {}
+    for (const [code, rate] of Object.entries(currentRates)) {
+      nextRates[code === oldCurrency ? normalized : code] = rate
+    }
+    form.payment_exchange_rates = nextRates
+  }
+
+  /**
+   * setExchangeRateValue parses and stores a finite positive exchange rate with
+   * up to eight decimal places. Blank or nonpositive edits stay at zero in the
+   * draft so save validation can prompt the operator before submission.
+   */
+  function setExchangeRateValue(currency: string, rawValue: string) {
+    const parsed = Number.parseFloat(rawValue)
+    // Match backend eight-decimal FX storage precision so low-unit currencies retain accuracy.
+    const rate = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1e8) / 1e8 : 0
+    form.payment_exchange_rates = {
+      ...(form.payment_exchange_rates || {}),
+      [currency]: rate,
+    }
+  }
+
+  /**
+   * removeExchangeRate deletes a foreign currency entry from the payment draft.
+   */
+  function removeExchangeRate(currency: string) {
+    const nextRates = { ...(form.payment_exchange_rates || {}) }
+    delete nextRates[currency]
+    form.payment_exchange_rates = nextRates
+  }
+
+  /**
    * methodFeePreview formats the surcharge and total for a base amount of one
-   * hundred. It initializes missing method settings, rounds percentage fees
-   * upward to cents, and rounds the combined fixed and percentage charge to
-   * cents.
+   * hundred settlement-currency units. Percentage fees round upward to the
+   * currency's smallest unit before combining with the fixed fee.
    */
   function methodFeePreview(method: string): string {
     const cfg = ensurePaymentMethodFee(method)
-    // Use one hundred currency units for the displayed example.
+    const currency = methodSettlementCurrency(method)
+    const scale = 10 ** paymentCurrencyFractionDigits(currency)
+    // Use one hundred settlement-currency units for the displayed example.
     const base = 100
     // The small tolerance prevents floating-point noise from adding an extra
-    // cent when the percentage charge already lands on a cent.
-    const rateFee = Math.ceil(((base * (Number(cfg.fee_rate) || 0)) / 100) * 100 - 1e-9) / 100
-    // Round the combined charge to two decimal places.
-    const totalFee =
-      Math.round(((Number(cfg.fixed_fee) || 0) + rateFee + Number.EPSILON) * 100) / 100
+    // minor unit when the percentage charge already lands on an exact boundary.
+    const rateFee = Math.ceil(((base * (Number(cfg.fee_rate) || 0)) / 100) * scale - 1e-9) / scale
+    const fixedFee = Math.round((Number(cfg.fixed_fee) || 0) * scale) / scale
+    const totalFee = Math.round((fixedFee + rateFee + Number.EPSILON) * scale) / scale
     return t('admin.settings.payment.methodFeePreview', {
-      fee: totalFee.toFixed(2),
-      amount: (base + totalFee).toFixed(2),
+      base: formatPaymentAmount(base, currency),
+      fee: formatPaymentAmount(totalFee, currency),
+      amount: formatPaymentAmount(base + totalFee, currency),
     })
   }
 
@@ -783,6 +982,19 @@ export function usePaymentSettings(
   }
   return {
     paymentGuideHref,
+    paymentBaseCurrency,
+    baseCurrencyOptions,
+    setBaseCurrency,
+    methodSettlementCurrency,
+    methodCurrencySymbol,
+    exchangeRateEntries,
+    missingProviderForeignCurrencies,
+    foreignCurrencyOptionsForRow,
+    canAddExchangeRate,
+    addExchangeRate,
+    changeExchangeRateCurrency,
+    setExchangeRateValue,
+    removeExchangeRate,
     paymentMethodFeeOptions,
     defaultPaymentMethodFee,
     ensurePaymentMethodFee,

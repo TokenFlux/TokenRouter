@@ -177,8 +177,14 @@ function sortedAmounts(amounts: CurrencyAmounts): [string, number][] {
 }
 
 // formatMoney formats a numeric amount as a localized currency string for display.
+// Non-ISO currency codes fall back to currency-prefixed fixed decimal formatting.
 function formatMoney(currency: string, amount: number): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  } catch {
+    // Keep non-ISO three-letter codes readable when Intl rejects the currency identifier.
+    return `${currency} ${(Number.isFinite(amount) ? amount : 0).toFixed(2)}`
+  }
 }
 
 // formatUnitPrice identifies the payment currency for each four-decimal balance purchase

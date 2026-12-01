@@ -26,6 +26,9 @@ const (
 	// CodePaymentCreateUnconfirmed identifies uncertain external creation so callers
 	// keep the committed merchant order available for signed callback recovery.
 	CodePaymentCreateUnconfirmed = "PAYMENT_CREATE_UNCONFIRMED"
+	// CodePaymentCurrencyRateMissing reports that cross-currency checkout lacks a
+	// configured exchange rate between the pricing currency and channel currency.
+	CodePaymentCurrencyRateMissing = "PAYMENT_CURRENCY_RATE_MISSING"
 
 	// Payment method labels include canonical visible methods, historical
 	// aliases, and adapter identities interpreted by configuration and dispatch.

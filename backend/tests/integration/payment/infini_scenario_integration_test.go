@@ -45,6 +45,14 @@ type infiniCreateErrorProvider struct {
 	failure          error // configured checkout failure
 }
 
+// infiniCaptureCreateProvider records the exact CreatePaymentRequest sent to
+// Infini and returns a deterministic hosted-checkout session response.
+type infiniCaptureCreateProvider struct {
+	payment.Provider                              // unused provider methods
+	captured         payment.CreatePaymentRequest // last captured initiation payload
+	tradeNo          string                       // synthetic upstream order ID
+}
+
 // CreatePayment counts one invocation and returns the configured failure.
 func (p *infiniCreateErrorProvider) CreatePayment(context.Context, payment.CreatePaymentRequest) (*payment.CreatePaymentResponse, error) {
 	p.calls++
@@ -111,8 +119,10 @@ func TestInfiniCreationFailureLifecycle(t *testing.T) {
 			require.NoError(t, err)
 
 			config := paymenttestkit.Configuration(client, &paymentFulfillmentSettingRepoStub{values: map[string]string{
-				payment.SettingPaymentEnabled:      "true",
-				payment.SettingEnabledPaymentTypes: payment.TypeInfini,
+				payment.SettingPaymentEnabled:       "true",
+				payment.SettingEnabledPaymentTypes:  payment.TypeInfini,
+				payment.SettingPaymentBaseCurrency:  "CNY",
+				payment.SettingPaymentExchangeRates: `{"USD":7.25}`,
 			}}, nil)
 			provider := &infiniCreateErrorProvider{failure: tc.failure}
 			checkout := payment.NewCheckout(
@@ -299,4 +309,135 @@ func TestInfiniConcurrentAndLatePaymentCreditsOnce(t *testing.T) {
 			require.ErrorContains(t, core.HandlePaymentNotification(ctx, notification, payment.TypeInfini), "conflicts")
 		})
 	}
+}
+
+// CreatePayment records req and returns a ready hosted cashier URL.
+func (p *infiniCaptureCreateProvider) CreatePayment(_ context.Context, req payment.CreatePaymentRequest) (*payment.CreatePaymentResponse, error) {
+	p.captured = req
+	return &payment.CreatePaymentResponse{
+		TradeNo: p.tradeNo,
+		PayURL:  "https://checkout-sandbox.infini.money/pay/" + p.tradeNo,
+	}, nil
+}
+
+// TestInfiniCrossCurrencyCheckoutAndFulfillment exercises a CNY-priced site
+// initiating and fulfilling Infini USD orders through the payment runtime. It
+// verifies missing-rate rejection before order creation, USD charge conversion,
+// full CNY entitlement crediting, and CNY daily-limit enforcement after setting
+// the USD exchange rate.
+func TestInfiniCrossCurrencyCheckoutAndFulfillment(t *testing.T) {
+	ctx := t.Context()
+	client, _, existing := refundOrderFixture(t, payment.OrderStatusCompleted)
+	instanceID, err := strconv.ParseInt(*existing.ProviderInstanceID, 10, 64)
+	require.NoError(t, err)
+	// Isolate today's daily-limit check from the completed seed order created by refundOrderFixture.
+	_, err = client.PaymentOrder.UpdateOneID(existing.ID).
+		SetPaidAt(time.Now().Add(-48 * time.Hour)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	baseCfg := infiniIntegrationConfig(t)
+	rawCfg, err := json.Marshal(baseCfg)
+	require.NoError(t, err)
+	_, err = client.PaymentProviderInstance.UpdateOneID(instanceID).
+		SetProviderKey(payment.TypeInfini).
+		SetSupportedTypes(payment.TypeInfini).
+		SetPaymentMode("popup").
+		SetRefundEnabled(false).
+		SetConfig(string(rawCfg)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	settingValues := map[string]string{
+		payment.SettingPaymentEnabled:      "true",
+		payment.SettingEnabledPaymentTypes: payment.TypeInfini,
+		payment.SettingPaymentBaseCurrency: "CNY",
+		payment.SettingBalanceRechargeMult: "2",
+		payment.SettingDailyRechargeLimit:  "150",
+		payment.SettingPaymentMethodFees:   `{"infini":{"enabled":true,"fixed_fee":0.30,"fee_rate":2.9}}`,
+	}
+	config := paymenttestkit.Configuration(client, &paymentFulfillmentSettingRepoStub{values: settingValues}, nil)
+	capture := &infiniCaptureCreateProvider{tradeNo: "ord_infini_fx_001"}
+	checkout := payment.NewCheckout(
+		paymentpostgres.NewOrderStore(client),
+		config,
+		payment.NewDefaultLoadBalancer(paymentpostgres.NewInstanceStore(client), nil),
+		nil,
+		payment.CheckoutRuntime{
+			User: func(context.Context, int64) (*payment.Buyer, error) {
+				return &payment.Buyer{ID: existing.UserID, Status: "active", Email: existing.UserEmail}, nil
+			},
+			CreateProvider: func(string, string, map[string]string) (payment.Provider, error) {
+				return capture, nil
+			},
+		},
+	)
+
+	// 1. Missing USD rate fails closed before any local order or upstream call.
+	_, missingErr := checkout.CreateOrder(ctx, payment.CreateOrderRequest{
+		UserID:      existing.UserID,
+		Amount:      100,
+		PaymentType: payment.TypeInfini,
+		ReturnURL:   "https://site.example/payment/result",
+		SrcHost:     "site.example",
+	})
+	require.Equal(t, payment.CodePaymentCurrencyRateMissing, apperror.Reason(missingErr))
+	require.Empty(t, capture.captured.Amount)
+
+	// 2. Configure 1 USD = 7.25 CNY: 100 CNY -> 13.79 USD base + 0.30 fixed + 0.40 (2.9%) = 14.49 USD.
+	settingValues[payment.SettingPaymentExchangeRates] = `{"USD":7.25}`
+	created, err := checkout.CreateOrder(ctx, payment.CreateOrderRequest{
+		UserID:      existing.UserID,
+		Amount:      100,
+		PaymentType: payment.TypeInfini,
+		ReturnURL:   "https://site.example/payment/result",
+		SrcHost:     "site.example",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = client.PaymentOrder.DeleteOneID(created.OrderID).Exec(cleanupCtx)
+	})
+	require.Equal(t, 200.0, created.Amount)
+	require.Equal(t, "USD", created.Currency)
+	require.Equal(t, 14.49, created.PayAmount)
+	require.Equal(t, "14.49", capture.captured.Amount)
+	require.Equal(t, "TokenRouter 13.79 USD", capture.captured.Subject)
+
+	// 3. Fulfill via signed webhook metadata and verify 200 balance credit + CNY daily limit enforcement.
+	adapter, err := paymentadapter.NewInfini(*existing.ProviderInstanceID, baseCfg)
+	require.NoError(t, err)
+	persisted, err := client.PaymentOrder.Get(ctx, created.OrderID)
+	require.NoError(t, err)
+	repo := billingpostgres.NewRedeemCodeRepository(client)
+	reader := &fulfillmentBalance{getByIDUser: &billing.UserSummary{ID: existing.UserID}}
+	mutations := billingpostgres.NewRedeemMutations(client, billingpostgres.RedeemWriters{Balances: billingpostgres.NewBalanceStore(client)})
+	redeemer := billing.NewRedeemService(repo, reader, nil, nil, nil, mutations, nil, nil, billing.RedeemRuntime{})
+	core := paymenttestkit.Fulfillment(client, redeemer, nil, nil)
+
+	require.NoError(t, core.HandlePaymentNotification(ctx, &payment.PaymentNotification{
+		OrderID:  persisted.OutTradeNo,
+		TradeNo:  "ord_infini_fx_001",
+		Amount:   14.49,
+		Status:   payment.NotificationStatusSuccess,
+		Metadata: adapter.MerchantIdentityMetadata(),
+	}, payment.TypeInfini))
+
+	updatedUser, err := client.User.Get(ctx, existing.UserID)
+	require.NoError(t, err)
+	// refundOrderFixture initializes user balance at 100; 100 CNY * 2 multiplier adds 200 -> 300.
+	require.Equal(t, 300.0, updatedUser.Balance)
+
+	// Daily limit is 150 CNY and 100 CNY was just spent (even though PayAmount was 14.49 USD),
+	// so another 60 CNY order must hit DAILY_LIMIT_EXCEEDED with 50.00 remaining!
+	_, limitErr := checkout.CreateOrder(ctx, payment.CreateOrderRequest{
+		UserID:      existing.UserID,
+		Amount:      60,
+		PaymentType: payment.TypeInfini,
+		ReturnURL:   "https://site.example/payment/result",
+		SrcHost:     "site.example",
+	})
+	require.Equal(t, "DAILY_LIMIT_EXCEEDED", apperror.Reason(limitErr))
+	require.Equal(t, "50.00", apperror.FromError(limitErr).Metadata["remaining"])
 }

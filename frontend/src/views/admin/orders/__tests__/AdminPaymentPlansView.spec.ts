@@ -115,4 +115,67 @@ describe('AdminPaymentPlansView', () => {
     expect(wrapper.text()).toContain('$10.00')
     expect(wrapper.findComponent(TablePageLayoutStub).exists()).toBe(true)
   })
+
+  // Configured base_currency governs unlabeled subscription plans when payment configuration is
+  // loaded. Zero-decimal currencies such as JPY also render whole-unit amounts without trailing
+  // cents across both current and comparison prices.
+  it('inherits configured CNY base currency for blank plans and omits decimals for JPY', async () => {
+    getConfig.mockResolvedValue({
+      data: {
+        base_currency: 'CNY',
+        exchange_rates: { USD: 7.25 },
+        subscription_usd_to_cny_rate: 7.25,
+      },
+    })
+    getPlans.mockResolvedValue({
+      data: [
+        {
+          id: 10,
+          name: 'Unlabeled CNY plan',
+          group_id: 1,
+          price: 99,
+          original_price: 0,
+          currency: '',
+          validity_days: 30,
+          validity_unit: 'day',
+          sort_order: 0,
+          for_sale: true,
+          features: [],
+        },
+        {
+          id: 11,
+          name: 'JPY plan',
+          group_id: 1,
+          price: 1500,
+          original_price: 2000,
+          currency: 'JPY',
+          validity_days: 30,
+          validity_unit: 'day',
+          sort_order: 1,
+          for_sale: true,
+          features: [],
+        },
+      ],
+    })
+
+    const wrapper = mount(AdminPaymentPlansView, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          TablePageLayout: TablePageLayoutStub,
+          DataTable: DataTableStub,
+          ConfirmDialog: true,
+          Icon: true,
+          PlanEditDialog: true,
+        },
+      },
+    })
+
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('¥99.00')
+    expect(wrapper.text()).toContain('¥1500JPY')
+    expect(wrapper.text()).toContain('¥2000')
+  })
 })

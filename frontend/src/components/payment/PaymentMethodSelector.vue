@@ -5,7 +5,7 @@
       v-for="method in sortedMethods"
       :key="method.type"
       type="button"
-      :title="methodLabel(method)"
+      :title="methodTitle(method)"
       :disabled="!method.available"
       :aria-pressed="selected === method.type"
       :class="[
@@ -38,7 +38,14 @@
         >
           {{ methodLabel(method) }}
         </span>
-        <span v-if="methodFeeLabel(method)" class="text-xs text-gray-500 dark:text-dark-400">
+        <span
+          v-if="!method.available && method.unavailable_reason"
+          data-testid="payment-method-unavailable-reason"
+          class="truncate text-xs text-amber-600 dark:text-amber-400"
+        >
+          {{ method.unavailable_reason }}
+        </span>
+        <span v-else-if="methodFeeLabel(method)" class="text-xs text-gray-500 dark:text-dark-400">
           {{ methodFeeLabel(method) }}
         </span>
       </span>
@@ -59,24 +66,28 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import { formatPaymentAmount } from '@/utils/payment/currency'
 import { METHOD_ORDER, paymentMethodIconUrl } from '@/utils/payment/paymentMethods'
 
 /**
- * PaymentMethodSelector.vue renders available payment methods with fees, icons, and
- * controlled selection. Clicking the selected available method requests an empty
- * selection. Built-in wallets share artwork with their direct aliases, while custom
- * methods keep their labels and use the generic payment icon.
+ * PaymentMethodSelector.vue renders available payment methods with settlement-currency fees,
+ * icons, disabled-reason hints, and controlled selection. Clicking the selected available
+ * method requests an empty selection. Built-in wallets share artwork with their direct
+ * aliases, while custom methods keep their labels and use the generic payment icon.
  */
 
 /**
- * PaymentMethodOption carries one method's display name, fee preview, and availability.
+ * PaymentMethodOption carries one method's display name, settlement currency, fee preview,
+ * and availability state.
  */
 export interface PaymentMethodOption {
   type: string // visible payment method code
+  currency?: string // method settlement ISO currency
   fee_fixed: number // fixed fee display amount
   display_name?: string // configured optional display label
   fee_rate: number // percentage fee display rate
   available: boolean // current checkout eligibility
+  unavailable_reason?: string // localized reason when disabled
 }
 
 const props = defineProps<{
@@ -113,13 +124,26 @@ function methodLabel(method: PaymentMethodOption): string {
 }
 
 /**
- * methodFeeLabel joins positive fixed and percentage fees for display. Fixed fees
- * currently use a yuan prefix with two decimals, and a method with no positive fee returns
- * an empty label.
+ * methodTitle combines the visible method label with any unavailable reason so hovered
+ * disabled cards explain why selection is blocked even when narrow columns truncate text.
+ */
+function methodTitle(method: PaymentMethodOption): string {
+  const label = methodLabel(method)
+  if (!method.available && method.unavailable_reason) {
+    return `${label} (${method.unavailable_reason})`
+  }
+  return label
+}
+
+/**
+ * methodFeeLabel joins positive fixed and percentage fees for display. Fixed fees format in
+ * the method's settlement currency, and a method with no positive fee returns an empty label.
  */
 function methodFeeLabel(method: PaymentMethodOption): string {
   const parts: string[] = []
-  if ((method.fee_fixed || 0) > 0) parts.push(`¥${method.fee_fixed.toFixed(2)}`)
+  if ((method.fee_fixed || 0) > 0) {
+    parts.push(formatPaymentAmount(method.fee_fixed, method.currency))
+  }
   if ((method.fee_rate || 0) > 0) parts.push(`${method.fee_rate}%`)
   if (parts.length === 0) return ''
   return `${t('payment.fee')} ${parts.join(' + ')}`

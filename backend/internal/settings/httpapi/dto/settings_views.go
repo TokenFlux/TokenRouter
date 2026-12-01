@@ -303,23 +303,25 @@ type SystemSettings struct {
 	AdvancedSchedulerEffectiveStickyEscapeErrorRate  string                                      `json:"advanced_scheduler_effective_sticky_escape_error_rate"` // resolved error-rate escape threshold
 	OpenAIQuotaAutoPauseSettings                     ops.OpsOpenAIProviderQuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"`                      // global OpenAI quota pause thresholds
 
-	PaymentEnabled                   bool                      `json:"payment_enabled"`                      // payment system availability switch
-	PaymentMinAmount                 float64                   `json:"payment_min_amount"`                   // minimum recharge payment amount
-	PaymentMaxAmount                 float64                   `json:"payment_max_amount"`                   // maximum recharge payment amount
-	PaymentDailyLimit                float64                   `json:"payment_daily_limit"`                  // per-user daily recharge allowance
-	PaymentOrderTimeoutMin           int                       `json:"payment_order_timeout_minutes"`        // minutes
-	PaymentMaxPendingOrders          int                       `json:"payment_max_pending_orders"`           // per-user pending payment order allowance
-	PaymentEnabledTypes              []string                  `json:"payment_enabled_types"`                // enabled payment method type list
-	PaymentBalanceDisabled           bool                      `json:"payment_balance_disabled"`             // subscription balance-payment disable switch
-	PaymentBalanceRechargeMultiplier float64                   `json:"payment_balance_recharge_multiplier"`  // recharge balance grant multiplier
-	PaymentSubscriptionUSDToCNYRate  float64                   `json:"payment_subscription_usd_to_cny_rate"` // subscription USD-to-CNY conversion rate
-	PaymentRechargeFeeRate           float64                   `json:"payment_recharge_fee_rate"`            // global recharge fee percentage
-	PaymentMethodFees                payment.MethodFeeSettings `json:"payment_method_fees"`                  // per-method recharge fee settings
-	PaymentLoadBalanceStrat          string                    `json:"payment_load_balance_strategy"`        // payment instance selection strategy
-	PaymentProductNamePrefix         string                    `json:"payment_product_name_prefix"`          // source payment product-name prefix
-	PaymentProductNameSuffix         string                    `json:"payment_product_name_suffix"`          // source payment product-name suffix
-	PaymentHelpImageURL              string                    `json:"payment_help_image_url"`               // source payment help image reference
-	PaymentHelpText                  string                    `json:"payment_help_text"`                    // source payment help display text
+	PaymentEnabled                   bool                         `json:"payment_enabled"`                      // payment system availability switch
+	PaymentMinAmount                 float64                      `json:"payment_min_amount"`                   // minimum recharge payment amount
+	PaymentMaxAmount                 float64                      `json:"payment_max_amount"`                   // maximum recharge payment amount
+	PaymentDailyLimit                float64                      `json:"payment_daily_limit"`                  // per-user daily recharge allowance
+	PaymentOrderTimeoutMin           int                          `json:"payment_order_timeout_minutes"`        // minutes
+	PaymentMaxPendingOrders          int                          `json:"payment_max_pending_orders"`           // per-user pending payment order allowance
+	PaymentEnabledTypes              []string                     `json:"payment_enabled_types"`                // enabled payment method type list
+	PaymentBalanceDisabled           bool                         `json:"payment_balance_disabled"`             // subscription balance-payment disable switch
+	PaymentBalanceRechargeMultiplier float64                      `json:"payment_balance_recharge_multiplier"`  // recharge balance grant multiplier
+	PaymentBaseCurrency              string                       `json:"payment_base_currency"`                // three-letter ISO pricing base currency
+	PaymentExchangeRates             payment.ExchangeRateSettings `json:"payment_exchange_rates"`               // foreign currency rates in base currency
+	PaymentSubscriptionUSDToCNYRate  float64                      `json:"payment_subscription_usd_to_cny_rate"` // subscription USD-to-CNY conversion rate
+	PaymentRechargeFeeRate           float64                      `json:"payment_recharge_fee_rate"`            // global recharge fee percentage
+	PaymentMethodFees                payment.MethodFeeSettings    `json:"payment_method_fees"`                  // per-method recharge fee settings
+	PaymentLoadBalanceStrat          string                       `json:"payment_load_balance_strategy"`        // payment instance selection strategy
+	PaymentProductNamePrefix         string                       `json:"payment_product_name_prefix"`          // source payment product-name prefix
+	PaymentProductNameSuffix         string                       `json:"payment_product_name_suffix"`          // source payment product-name suffix
+	PaymentHelpImageURL              string                       `json:"payment_help_image_url"`               // source payment help image reference
+	PaymentHelpText                  string                       `json:"payment_help_text"`                    // source payment help display text
 
 	PaymentCancelRateLimitEnabled bool   `json:"payment_cancel_rate_limit_enabled"`     // payment cancellation throttle switch
 	PaymentCancelRateLimitMax     int    `json:"payment_cancel_rate_limit_max"`         // allowed cancellations per selected window

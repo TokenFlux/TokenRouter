@@ -369,6 +369,70 @@ func TestFormatGatewayRefundAmountUsesOrderCurrency(t *testing.T) {
 	require.Equal(t, "12.345", payment.FormatGatewayRefundAmount(12.345, order))
 }
 
+// TestPrepareRefundRejectsZeroRoundedGatewayAmount seeds a completed USD-settled
+// balance order with high-multiplier credits and requests a tiny partial refund
+// whose proportional USD repayment rounds down to 0.00. PrepareRefund must fail
+// closed with INVALID_AMOUNT before deducting balance or claiming the order.
+func TestPrepareRefundRejectsZeroRoundedGatewayAmount(t *testing.T) {
+	ctx := context.Background()
+	client := sqlitetest.NewClient(t)
+
+	user, err := client.User.Create().
+		SetEmail("zero-refund@example.com").
+		SetUsername("zero-refund").
+		SetPasswordHash("hash").
+		SetBalance(10).
+		Save(ctx)
+	require.NoError(t, err)
+
+	inst, err := client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeStripe).
+		SetName("Stripe USD").
+		SetSupportedTypes(payment.TypeStripe).
+		SetEnabled(true).
+		SetRefundEnabled(true).
+		SetConfig(`{"currency":"USD"}`).
+		Save(ctx)
+	require.NoError(t, err)
+	instID := strconv.FormatInt(inst.ID, 10)
+	providerKey := payment.TypeStripe
+
+	order, err := client.PaymentOrder.Create().
+		SetUserID(user.ID).
+		SetUserEmail(user.Email).
+		SetUserName(user.Username).
+		SetAmount(10).
+		SetPayAmount(0.14).
+		SetFeeRate(0).
+		SetRechargeCode("PAY-ZERO-REFUND").
+		SetOutTradeNo("tr_20261202ZEROREF1").
+		SetPaymentType(payment.TypeStripe).
+		SetPaymentTradeNo("pi_zero_refund").
+		SetOrderType(payment.OrderTypeBalance).
+		SetStatus(payment.OrderStatusCompleted).
+		SetProviderInstanceID(instID).
+		SetProviderKey(providerKey).
+		SetProviderSnapshot(map[string]any{
+			"schema_version":       2,
+			"provider_instance_id": instID,
+			"provider_key":         providerKey,
+			"currency":             "USD",
+		}).
+		SetExpiresAt(time.Now().Add(time.Hour)).
+		SetPaidAt(time.Now()).
+		SetClientIP("127.0.0.1").
+		SetSrcHost("api.example.com").
+		Save(ctx)
+	require.NoError(t, err)
+
+	svc := newRefundWorkflowFixture(client, &refundBalanceFixture{user: &payment.RefundUser{Balance: 10}}, paymenttestkit.LegacyLoadBalancer(client), nil)
+	plan, earlyResult, err := svc.PrepareRefund(ctx, order.ID, 0.1, "tiny partial", false, true)
+	require.Nil(t, plan)
+	require.Nil(t, earlyResult)
+	require.Error(t, err)
+	require.Equal(t, "INVALID_AMOUNT", apperror.Reason(err))
+}
+
 // TestValidateRefundProviderResponseAcceptsPending compares pending, success,
 // failure and nil channel responses. It accepts progress or success and
 // rejects the failed or absent observations before workflow finalization.

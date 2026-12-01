@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { currencySymbol, formatPaymentAmount, paymentCurrencyFractionDigits } from '../currency'
+import {
+  canConvertPaymentCurrency,
+  convertPaymentCurrency,
+  currencySymbol,
+  formatExchangeRateRelation,
+  formatPaymentAmount,
+  paymentCurrencyFractionDigits,
+  resolveEffectiveExchangeRates,
+  resolvePlanPricingCurrency,
+} from '../currency'
 
 /**
  * currency.spec.ts checks currency normalization, symbols, and decimal precision shared by
@@ -38,5 +47,51 @@ describe('formatPaymentAmount', () => {
     expect(currencySymbol('USD')).toBe('$')
     expect(currencySymbol('NZD')).toBe('NZ$')
     expect(currencySymbol('KWD')).toBe('KWD')
+  })
+
+  // Cross-currency conversions pivot through the base currency using exact decimal rounding.
+  // Missing foreign rates return null instead of charging 1:1, and eight-decimal low-unit
+  // foreign rates preserve their significant digits in summary hints.
+  it('converts across base and foreign currencies and rejects missing rates', () => {
+    const rates = { USD: 7.25, EUR: 7.85, JPY: 0.048, VND: 0.00003937 }
+    expect(convertPaymentCurrency(99, 'CNY', 'USD', 'CNY', rates)?.converted).toBe(13.66)
+    expect(convertPaymentCurrency(100, 'CNY', 'USD', 'CNY', rates)?.converted).toBe(13.79)
+    expect(convertPaymentCurrency(9.99, 'USD', 'CNY', 'CNY', { USD: 7.15 })?.converted).toBe(71.43)
+    expect(convertPaymentCurrency(100, 'CNY', 'JPY', 'CNY', rates)?.converted).toBe(2083)
+    expect(convertPaymentCurrency(100, 'EUR', 'USD', 'CNY', rates)?.converted).toBe(108.28)
+    expect(convertPaymentCurrency(99, 'CNY', 'USD', 'CNY', {})).toBeNull()
+    expect(canConvertPaymentCurrency('CNY', 'USD', 'CNY', {})).toBe(false)
+    expect(canConvertPaymentCurrency('USD', 'USD', 'CNY', {})).toBe(true)
+    expect(formatExchangeRateRelation('CNY', 'USD', 'CNY', rates)).toBe('1 USD = 7.25 CNY')
+    expect(formatExchangeRateRelation('USD', 'VND', 'USD', { VND: 0.00003937 })).toBe(
+      '1 VND = 0.00003937 USD',
+    )
+  })
+
+  // Unlabeled plans inherit the payment base currency on modern deployments. Unmigrated
+  // installations with only subscription_usd_to_cny_rate configured retain legacy implicit USD
+  // pricing and synthesize the matching USD exchange-rate entry.
+  it('resolves unlabeled plan currencies and legacy exchange-rate fallbacks', () => {
+    expect(
+      resolvePlanPricingCurrency('', {
+        baseCurrency: 'CNY',
+        hasExplicitExchangeRates: true,
+        subscriptionUsdToCnyRate: 7.25,
+      }),
+    ).toBe('CNY')
+    expect(
+      resolvePlanPricingCurrency('', {
+        baseCurrency: 'CNY',
+        hasExplicitExchangeRates: false,
+        subscriptionUsdToCnyRate: 7.25,
+      }),
+    ).toBe('USD')
+    expect(
+      resolveEffectiveExchangeRates({
+        baseCurrency: 'CNY',
+        exchangeRates: undefined,
+        subscriptionUsdToCnyRate: 7.25,
+      }),
+    ).toEqual({ USD: 7.25 })
   })
 })

@@ -1,14 +1,17 @@
 package payment
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/shopspring/decimal"
 )
 
-// currency.go converts payment amounts between decimal text and integer API
-// units using currency-specific precision.
+// currency.go converts payment amounts between decimal text, integer API units,
+// and settlement currencies using currency-specific precision and configured
+// pivot exchange rates.
 // Payment amount precision and integer API encoding are separate
 // currency properties. Most configured currencies use the same decimal
 // scale for both, while the ISK and UGX entries accept whole-unit
@@ -17,8 +20,10 @@ import (
 // fails the input-precision check.
 //
 // Decimal parsing checks whether the numeric amount fits its accepted
-// precision before scaling it for the API. Signed values remain signed;
-// callers impose business amount limits and integer-range requirements.
+// precision before scaling it for the API. Cross-currency conversion pivots
+// through a configured base currency in decimal arithmetic before rounding to
+// the target currency's maximum fractional digits, returning
+// ErrCurrencyExchangeRateMissing when either side lacks a positive rate.
 // Currency normalization validates three ASCII letters, and unlisted
 // valid codes use two-decimal units. Display and precision lookup also
 // use that default for invalid codes, while the string-to-integer
@@ -37,6 +42,10 @@ const (
 // from accepted fractional digits, including the retained legacy
 // whole-unit input with hundredth-unit API encoding.
 var (
+	// ErrCurrencyExchangeRateMissing classifies cross-currency conversions whose
+	// source or target currency has no positive rate relative to the base currency.
+	ErrCurrencyExchangeRateMissing = errors.New("payment currency exchange rate is not configured")
+
 	zeroDecimalAmountUnit  = paymentCurrencyAmountUnit{apiMinorUnit: 0, maxFractionDigits: 0}
 	twoDecimalAmountUnit   = paymentCurrencyAmountUnit{apiMinorUnit: 2, maxFractionDigits: 2}
 	threeDecimalAmountUnit = paymentCurrencyAmountUnit{apiMinorUnit: 3, maxFractionDigits: 3}
@@ -69,6 +78,10 @@ var (
 		"TND": threeDecimalAmountUnit,
 	}
 )
+
+// ExchangeRateSettings maps three-letter ISO currency codes to how many units
+// of the configured payment base currency equal one unit of that currency.
+type ExchangeRateSettings map[string]float64
 
 // paymentCurrencyAmountUnit holds API scaling and accepted decimal precision
 // for one currency.
@@ -236,4 +249,99 @@ func ProviderConfigCurrency(providerKey string, cfg map[string]string) string {
 	// retain CNY for snapshot and formatting consumers; this helper returns
 	// a usable label rather than a configuration error.
 	return DefaultPaymentCurrency
+}
+
+// CanConvertCurrency reports whether positive amounts in fromCurrency can be
+// converted into toCurrency through baseCurrency using rates. Identical
+// normalized currencies always return true without consulting the rate map.
+func CanConvertCurrency(fromCurrency, toCurrency, baseCurrency string, rates ExchangeRateSettings) bool {
+	from, err := NormalizePaymentCurrency(fromCurrency)
+	if err != nil {
+		return false
+	}
+	to, err := NormalizePaymentCurrency(toCurrency)
+	if err != nil {
+		return false
+	}
+	if from == to {
+		return true
+	}
+	base, err := NormalizePaymentCurrency(baseCurrency)
+	if err != nil {
+		return false
+	}
+	_, okFrom := currencyUnitInBase(from, base, rates)
+	_, okTo := currencyUnitInBase(to, base, rates)
+	return okFrom && okTo
+}
+
+// ConvertCurrencyAmount converts amount from fromCurrency into toCurrency
+// through baseCurrency using decimal arithmetic and rounds to toCurrency's
+// maximum fractional digits. Same-currency conversions return effectiveRate 1
+// without requiring an entry in rates.
+//
+// Cross-currency conversions multiply by unitInBase(fromCurrency) before
+// dividing by unitInBase(toCurrency) so intermediate reciprocals do not lose
+// precision. Missing or nonpositive rate entries return wrapped
+// ErrCurrencyExchangeRateMissing; callers separately enforce positive-charge
+// minimums after rounding.
+// @project-doc docs/domains/payments_and_entitlements.md#multi_currency_pricing
+func ConvertCurrencyAmount(amount float64, fromCurrency, toCurrency, baseCurrency string, rates ExchangeRateSettings) (float64, float64, error) {
+	if math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return 0, 0, fmt.Errorf("invalid currency amount")
+	}
+	from, err := NormalizePaymentCurrency(fromCurrency)
+	if err != nil {
+		return 0, 0, err
+	}
+	to, err := NormalizePaymentCurrency(toCurrency)
+	if err != nil {
+		return 0, 0, err
+	}
+	fractionDigits := int32(CurrencyMaxFractionDigits(to))
+	if from == to {
+		return decimal.NewFromFloat(amount).Round(fractionDigits).InexactFloat64(), 1, nil
+	}
+	base, err := NormalizePaymentCurrency(baseCurrency)
+	if err != nil {
+		return 0, 0, err
+	}
+	fromUnit, okFrom := currencyUnitInBase(from, base, rates)
+	toUnit, okTo := currencyUnitInBase(to, base, rates)
+	if !okFrom || !okTo {
+		return 0, 0, fmt.Errorf("%w: %s to %s (base %s)", ErrCurrencyExchangeRateMissing, from, to, base)
+	}
+	converted := decimal.NewFromFloat(amount).
+		Mul(fromUnit).
+		Div(toUnit).
+		Round(fractionDigits).
+		InexactFloat64()
+	effectiveRate := fromUnit.Div(toUnit).Round(8).InexactFloat64()
+	return converted, effectiveRate, nil
+}
+
+// currencyUnitInBase resolves how many units of base equal one unit of
+// normalized currency ccy. The base currency itself equals one; other codes
+// require a finite positive entry in rates.
+func currencyUnitInBase(ccy, base string, rates ExchangeRateSettings) (decimal.Decimal, bool) {
+	if ccy == base {
+		return decimal.NewFromInt(1), true
+	}
+	if len(rates) == 0 {
+		return decimal.Zero, false
+	}
+	raw, ok := rates[ccy]
+	if !ok {
+		for k, v := range rates {
+			if strings.EqualFold(strings.TrimSpace(k), ccy) {
+				raw = v
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok || math.IsNaN(raw) || math.IsInf(raw, 0) || raw <= 0 {
+		return decimal.Zero, false
+	}
+	return decimal.NewFromFloat(raw), true
 }

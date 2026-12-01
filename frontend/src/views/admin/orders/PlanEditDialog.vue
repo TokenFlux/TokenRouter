@@ -20,14 +20,18 @@
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div>
           <label class="input-label"
-            >{{ t('payment.admin.price') }} <span class="text-red-500">*</span></label
+            >{{ t('payment.admin.price') }}
+            <span class="ml-1 text-xs font-normal text-gray-500 dark:text-dark-400"
+              >({{ resolvedPlanCurrency }})</span
+            >
+            <span class="text-red-500">*</span></label
           >
           <input
             data-testid="plan-price"
             v-model.number="planForm.price"
             type="number"
-            step="0.01"
-            min="0.01"
+            :step="planPriceStep"
+            :min="planPriceStep"
             class="input"
             required
           />
@@ -49,6 +53,17 @@
               }}
             </span>
           </p>
+          <p
+            v-if="subscriptionSettlementPreviews"
+            data-testid="plan-settlement-preview"
+            class="mt-1 text-xs font-medium text-primary-600 dark:text-primary-400"
+          >
+            {{
+              t('payment.admin.subscriptionSettlementPreview', {
+                previews: subscriptionSettlementPreviews,
+              })
+            }}
+          </p>
         </div>
         <div>
           <label class="input-label">{{ t('payment.admin.originalPrice') }}</label>
@@ -56,7 +71,7 @@
             data-testid="plan-original_price"
             v-model.number="planForm.original_price"
             type="number"
-            step="0.01"
+            :step="planPriceStep"
             min="0"
             class="input"
           />
@@ -239,7 +254,15 @@ import { adminPaymentAPI } from '@/api/admin/payment'
 import type { AdminPaymentConfig } from '@/api/admin/payment'
 import { groupsAPI } from '@/api/admin/groups'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { formatPaymentAmount } from '@/utils/payment/currency'
+import {
+  DEFAULT_PAYMENT_CURRENCY,
+  convertPaymentCurrency,
+  formatPaymentAmount,
+  normalizePaymentCurrency,
+  paymentCurrencyFractionDigits,
+  resolveEffectiveExchangeRates,
+  resolvePlanPricingCurrency,
+} from '@/utils/payment/currency'
 import type { SubscriptionPlan } from '@/api/payment.types'
 import type { AdminGroup } from '@/api/groups.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -373,26 +396,86 @@ function roundCnyAmount(value: number): number {
 // ceilCnyAmount rounds a computed CNY fee upward to a whole cent.
 function ceilCnyAmount(value: number): number {
   // Round fees upward to a whole CNY cent.
-  return Math.ceil(value * 100) / 100
+  return Math.ceil(value * 100 - 1e-9) / 100
 }
 
-// subscriptionCnyPreview combines positive price and conversion rate with percentage fees;
-// rounded base amounts and upward-rounded fees determine the displayed total.
+// effectiveBaseCurrency, effectiveExchangeRates, and resolvedPlanCurrency derive
+// pricing-to-settlement previews from configured base currency and FX tables.
+const effectiveBaseCurrency = computed(() =>
+  normalizePaymentCurrency(props.paymentConfig?.base_currency),
+)
+const effectiveExchangeRates = computed(() =>
+  resolveEffectiveExchangeRates({
+    baseCurrency: effectiveBaseCurrency.value,
+    exchangeRates: props.paymentConfig?.exchange_rates,
+    subscriptionUsdToCnyRate: props.paymentConfig?.subscription_usd_to_cny_rate,
+  }),
+)
+const resolvedPlanCurrency = computed(() =>
+  resolvePlanPricingCurrency(planForm.currency, {
+    baseCurrency: effectiveBaseCurrency.value,
+    hasExplicitExchangeRates: props.paymentConfig?.exchange_rates != null,
+    subscriptionUsdToCnyRate: props.paymentConfig?.subscription_usd_to_cny_rate,
+  }),
+)
+// planPriceStep matches the resolved plan currency's fractional digits for whole-unit, cent, or millime entry.
+const planPriceStep = computed(() => {
+  const digits = paymentCurrencyFractionDigits(resolvedPlanCurrency.value)
+  return digits <= 0 ? '1' : `0.${'0'.repeat(digits - 1)}1`
+})
+
+// subscriptionCnyPreview combines a foreign-currency plan price with CNY conversion
+// and optional default percentage fees when CNY is a distinct settlement currency.
 const subscriptionCnyPreview = computed(() => {
   const price = Number(planForm.price) || 0
-  const rate = Number(props.paymentConfig?.subscription_usd_to_cny_rate) || 0
-  if (price <= 0 || rate <= 0) return null
+  if (price <= 0 || resolvedPlanCurrency.value === DEFAULT_PAYMENT_CURRENCY) return null
+  const conversion = convertPaymentCurrency(
+    price,
+    resolvedPlanCurrency.value,
+    DEFAULT_PAYMENT_CURRENCY,
+    effectiveBaseCurrency.value,
+    effectiveExchangeRates.value,
+  )
+  if (!conversion || conversion.converted <= 0) return null
 
-  const amount = roundCnyAmount(price * rate)
+  const amount = conversion.converted
   const feeRate = Number(props.paymentConfig?.recharge_fee_rate) || 0
   const fee = feeRate > 0 ? ceilCnyAmount((amount * feeRate) / 100) : 0
   const total = feeRate > 0 ? roundCnyAmount(amount + fee) : amount
 
   return {
-    amount: formatPaymentAmount(amount, 'CNY'),
+    amount: formatPaymentAmount(amount, DEFAULT_PAYMENT_CURRENCY),
     feeRate,
-    total: formatPaymentAmount(total, 'CNY'),
+    total: formatPaymentAmount(total, DEFAULT_PAYMENT_CURRENCY),
   }
+})
+
+// subscriptionSettlementPreviews summarizes converted charges across non-CNY
+// settlement currencies configured in paymentConfig.exchange_rates.
+const subscriptionSettlementPreviews = computed(() => {
+  const price = Number(planForm.price) || 0
+  if (price <= 0) return ''
+  const candidateTargets = new Set<string>([
+    effectiveBaseCurrency.value,
+    ...Object.keys(effectiveExchangeRates.value),
+  ])
+  candidateTargets.delete(resolvedPlanCurrency.value)
+  // CNY conversion is already displayed by subscriptionCnyPreview above.
+  candidateTargets.delete(DEFAULT_PAYMENT_CURRENCY)
+  const items: string[] = []
+  for (const target of candidateTargets) {
+    const conversion = convertPaymentCurrency(
+      price,
+      resolvedPlanCurrency.value,
+      target,
+      effectiveBaseCurrency.value,
+      effectiveExchangeRates.value,
+    )
+    if (conversion && conversion.converted > 0) {
+      items.push(`${formatPaymentAmount(conversion.converted, target)} (${target})`)
+    }
+  }
+  return items.join(', ')
 })
 
 // Each opening hydrates a fresh draft for the selected plan; nested localization is copied

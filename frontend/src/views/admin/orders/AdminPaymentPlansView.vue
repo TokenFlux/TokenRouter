@@ -26,12 +26,12 @@
         >
           <template #cell-price="{ value, row }">
             <div class="text-sm">
-              <span class="font-medium text-gray-900 dark:text-white"
-                >{{ planCurrencySymbol(row.currency) }}{{ (value ?? 0).toFixed(2) }}</span
-              >
+              <span class="font-medium text-gray-900 dark:text-white">{{
+                formatPlanPrice(value ?? 0, row.currency)
+              }}</span>
               <span v-if="row.currency" class="ml-1 text-xs text-gray-400">{{ row.currency }}</span>
               <span v-if="row.original_price" class="ml-1 text-xs text-gray-400 line-through">
-                {{ planCurrencySymbol(row.currency) }}{{ row.original_price.toFixed(2) }}
+                {{ formatPlanPrice(row.original_price, row.currency) }}
               </span>
             </div>
           </template>
@@ -125,12 +125,18 @@ import DataTable from '@/components/common/table/DataTable.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import PlanEditDialog from './PlanEditDialog.vue'
-import { currencySymbol } from '@/utils/payment/currency'
+import {
+  currencySymbol,
+  isExplicitPaymentCurrency,
+  normalizePaymentCurrency,
+  paymentCurrencyFractionDigits,
+  resolvePlanPricingCurrency,
+} from '@/utils/payment/currency'
 
 // AdminPaymentPlansView.vue lists subscription plans and coordinates editing, sale
-// availability, and deletion. Plan prices use each plan's currency with USD for legacy
-// empty values, while optional payment configuration supplies the edit dialog's conversion
-// preview.
+// availability, and deletion. Plan prices resolve explicit plan currencies or the
+// configured payment base currency (with legacy USD fallback when base currency is absent),
+// while optional payment configuration supplies the edit dialog's conversion preview.
 
 // t resolves the locale labels used by payment controls, validation messages, and
 // displayed order information.
@@ -139,16 +145,35 @@ const { t } = useI18n()
 // handlers retain their local view state.
 const appStore = useAppStore()
 
-// planCurrencySymbol resolves the symbol for a plan's configured currency code. An empty
-// or absent code is interpreted as USD for legacy plan prices displayed in the management
-// table.
-function planCurrencySymbol(currency?: string): string {
-  return currencySymbol(currency || 'USD')
-}
-
 // paymentConfig holds optional conversion settings for the plan editor preview; list
 // management remains usable if loading fails.
 const paymentConfig = ref<AdminPaymentConfig | null>(null)
+
+// resolveDisplayedPlanCurrency determines the three-letter currency code used to render a
+// plan row. Explicit codes win, loaded base-currency settings govern unlabeled plans, and
+// USD remains the fallback while payment configuration is unavailable or unmigrated.
+function resolveDisplayedPlanCurrency(currency?: string): string {
+  if (isExplicitPaymentCurrency(currency)) {
+    return normalizePaymentCurrency(currency)
+  }
+  if (isExplicitPaymentCurrency(paymentConfig.value?.base_currency)) {
+    return resolvePlanPricingCurrency('', {
+      baseCurrency: paymentConfig.value?.base_currency,
+      hasExplicitExchangeRates: paymentConfig.value?.exchange_rates != null,
+      subscriptionUsdToCnyRate: paymentConfig.value?.subscription_usd_to_cny_rate,
+    })
+  }
+  return 'USD'
+}
+
+// formatPlanPrice renders a numeric plan price with its resolved currency symbol and
+// currency-specific fractional precision. Zero-decimal currencies omit fractional digits
+// while two- and three-decimal currencies keep fixed places.
+function formatPlanPrice(amount: number, currency?: string): string {
+  const resolved = resolveDisplayedPlanCurrency(currency)
+  const digits = paymentCurrencyFractionDigits(resolved)
+  return `${currencySymbol(resolved)}${(Number(amount) || 0).toFixed(digits)}`
+}
 
 // loadPaymentConfig loads conversion settings used by the plan editor's price preview.
 // Failure is tolerated because plan listing and editing can operate while preview

@@ -303,13 +303,13 @@ func (s *ConfigService) ConfigPcInstanceEasyPayCustomMethodDisplayName(inst *Pro
 // deduplicating numeric instance IDs within each group. Callers supply already
 // eligible rows; enabled state is not inspected here.
 //
-// Exact Stripe provider identity contributes one Stripe checkout group
-// independently of its supported subtype list. Other providers expand trimmed
-// ConfigSplitTypes labels without visible alias normalization, preserving
-// those raw group keys for later handling. Two rows with the same ID/key group
-// contribute only the first pointer, while the same ID can appear under
-// different keys. Source-resolution code separately updates the canonical
-// Alipay/WeChat groups.
+// Exact Stripe provider identity and Airwallex instances with empty
+// supportedTypes contribute one provider-key checkout group independently of
+// subtype labels. Other providers expand trimmed ConfigSplitTypes labels without
+// visible alias normalization, preserving those raw group keys for later
+// handling. Two rows with the same ID/key group contribute only the first
+// pointer, while the same ID can appear under different keys. Source-resolution
+// code separately updates the canonical Alipay/WeChat groups.
 func ConfigPcGroupByPaymentType(instances []*ProviderInstance) map[string][]*ProviderInstance {
 	typeInstances := make(map[string][]*ProviderInstance)
 	seen := make(map[string]map[int64]bool)
@@ -330,7 +330,15 @@ func ConfigPcGroupByPaymentType(instances []*ProviderInstance) map[string][]*Pro
 			add(TypeStripe, inst)
 			continue
 		}
-		for _, t := range ConfigSplitTypes(inst.SupportedTypes) {
+		types := ConfigSplitTypes(inst.SupportedTypes)
+		// Airwallex hosted checkout instances with empty supportedTypes still serve
+		// the airwallex method in LoadBalancer, so include them in method currency
+		// and limit aggregation under their provider key.
+		if len(types) == 0 && inst.ProviderKey == TypeAirwallex {
+			add(TypeAirwallex, inst)
+			continue
+		}
+		for _, t := range types {
 			add(t, inst)
 		}
 	}

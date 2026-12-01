@@ -10,6 +10,7 @@ import {
   defaultLoginAgreementDocuments,
   normalizeUserPromptReplacementConfig,
 } from './settingsDefaults'
+import { normalizePaymentCurrency, resolveEffectiveExchangeRates } from '@/utils/payment/currency'
 import type { useGeneralSettings } from './useGeneralSettings'
 import type { useSecuritySettings } from './useSecuritySettings'
 import type { useUsersSettings } from './useUsersSettings'
@@ -121,6 +122,12 @@ export function createSettingsHydration(
       default_threshold_5h: response.openai_provider_quota_auto_pause?.default_threshold_5h ?? 0,
       default_threshold_7d: response.openai_provider_quota_auto_pause?.default_threshold_7d ?? 0,
     }
+    form.payment_base_currency = normalizePaymentCurrency(response.payment_base_currency)
+    form.payment_exchange_rates = resolveEffectiveExchangeRates({
+      baseCurrency: form.payment_base_currency,
+      exchangeRates: response.payment_exchange_rates,
+      subscriptionUsdToCnyRate: response.payment_subscription_usd_to_cny_rate,
+    })
     if (Array.isArray(response.default_subscriptions)) {
       form.default_subscriptions = normalizeDefaultSubscriptionSettings(
         response.default_subscriptions,

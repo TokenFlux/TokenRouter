@@ -6,6 +6,7 @@
 
 - [权益模型](#权益模型)：余额、订阅、兑换码和订单的职责划分。
 - [订单与快照](#订单与快照)：下单校验、订单号格式、快照字段与实例刷新。
+- [多币种计价与渠道结算](#multi_currency_pricing)：基准币种、套餐计价、枢纽汇率折算与跨币种限额归一。
 - [用户专属充值倍率](#personal_recharge_multiplier)：专属倍率覆盖、舍入边界与展示规则。
 - [支付统计与展示单位](#payment_statistics_units)：仪表盘分币种统计、双币种显示与平均单价。
 - [支付状态机](#支付状态机)：状态迁移、幂等租约与防并发覆盖。
@@ -64,6 +65,25 @@
 
 套餐介绍、权益、支付帮助和自定义方式名称的翻译规则见[用户侧国际化](../interfaces/user_localization.md#content_owners)。
 
+<a id="multi_currency_pricing"></a>
+## 多币种计价与渠道结算
+
+下单链路区分计价币种、渠道结算币种与内部权益单位，使同一套商品定价可安全对接不同结算币种的支付实例：
+
+| 层级 | 配置与数据来源 | 职责与精度边界 |
+| --- | --- | --- |
+| 计价层 | `PAYMENT_BASE_CURRENCY`（默认 `CNY`）与 `SubscriptionPlan.currency` | 决定余额充值本金、全局单笔上下限、全局每日限额与套餐原价币种；套餐留空时继承基准币种（仅未迁移的存量 `SUBSCRIPTION_USD_TO_CNY_RATE > 0` 回退视为 `USD`） |
+| 汇率折算层 | `PAYMENT_EXCHANGE_RATES`（`1 外币 = X 基准币种`） | 以基准币种为枢纽做高精度十进制乘除，再按目标结算币种允许的小数位（如 `USD` 2 位、`JPY`/`KRW` 0 位、`KWD` 3 位）四舍五入 |
+| 渠道结算层 | 提供商实例配置的 `currency` 与按渠道手续费 | 在折算后的结算本金上叠加渠道固定费和比例费得到 `pay_amount`，按结算币种匹配实例单笔与日限额并发起收款 |
+| 权益与退款层 | `order.amount`、`plan_snapshot`、`provider_snapshot` | 余额按计价本金乘充值倍率发放，订阅按快照发放，退款与分币种统计各自读取快照币种 |
+
+折算、拦截与限额归一遵循以下规则：
+
+- 缺汇率拦截：计价币种与渠道结算币种相同时直接按目标币种精度取整，不依赖汇率表。跨币种结算缺少任一侧正数汇率时，买方结账页置灰该支付方式并提示缺失币种，后端 `CreateOrder` 在落库和调用上游前返回 `400 PAYMENT_CURRENCY_RATE_MISSING`。切换 `PAYMENT_BASE_CURRENCY` 但未同时提交新汇率表时，系统自动清空旧基准下的外币汇率，防止将旧基准汇率误当作新基准使用。
+- 极小金额保护：正数计价本金折算后若按结算币种精度四舍五入为 `0`，或跨币种余额订单发起极小比例部分退款导致渠道应退金额四舍五入为 `0`，均直接返回 `400 INVALID_AMOUNT`。
+- 快照与标题：`plan_snapshot.currency` 始终记录解析后的计价币种，`provider_snapshot` 同步保存 `pricing_currency`、`pricing_amount`、`settlement_base_amount`、`exchange_rate`、`base_currency` 和 `base_amount`。余额订单未自定义前后缀时，默认商品标题使用折算后的结算本金与结算币种，与上游收银台账单一致。
+- 跨币种每日限额：全局 `DAILY_RECHARGE_LIMIT` 按 `PAYMENT_BASE_CURRENCY` 核算。当日已付订单优先累加快照中同基准币种的 `base_amount`；缺少同基准快照的历史或改基准前订单按订单币种与当前汇率折算回基准币种，缺失对应汇率时返回 `400 PAYMENT_CURRENCY_RATE_MISSING` 拒绝下单。
+
 <a id="personal_recharge_multiplier"></a>
 ## 用户专属充值倍率
 
@@ -91,7 +111,7 @@
 
 - 购买分布：`purchase_distribution` 每条记录带有 `currency`，同一套餐或按量支付类别在不同币种下独立统计；前端先选择币种，再计算该币种内的金额和订单数占比。
 - 订阅订单双币种：订阅订单的 `amount` 为原始套餐价格，`amount_currency` 来自下单时的套餐快照；`pay_amount` 和手续费使用支付通道 `currency`。创建订单、用户查询、公开支付结果和管理员查询均返回这两个币种，页面分别格式化原价和实付。
-- 余额与历史兼容：余额订单省略 `amount_currency`，到账数量使用自定义余额单位。启用 USD 到 CNY 换算时，未填币种的套餐在快照中记为 `USD`；历史快照无可用套餐币种时，原价展示沿用订单支付币种。
+- 余额与历史兼容：余额订单省略 `amount_currency`，到账数量使用自定义余额单位。下单时套餐快照始终写入解析后的计价币种；历史快照无可用套餐币种时，原价展示沿用订单支付币种。
 - 平均购买单价：`avg_reasoning_point_purchase_unit_price` 返回币种到单价的映射，按该币种 `本金合计 / 购买单位合计` 保留四位小数。
 - 统计口径与展示：本金为实付减手续费，购买单位取余额订单到账金额或订阅快照月额度，非正值不参与。`reasoning_point_purchase_order_count` 为全币种参与总数，展示格式为"支付币种 单价/自定义余额单位"。
 

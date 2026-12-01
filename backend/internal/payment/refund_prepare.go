@@ -153,6 +153,12 @@ func (s *RefundWorkflow) PrepareRefund(ctx context.Context, oid int64, amt float
 	if o.OrderType != OrderTypeSubscription {
 		ga = CalculateGatewayRefundAmount(o.Amount, o.PayAmount, amt, orderCurrency)
 	}
+	// Reject tiny partial balance refunds whose proportional gateway repayment
+	// rounds to zero in the settlement currency before deducting wallet balance.
+	if o.PayAmount > 0 && ga <= 0 {
+		return nil, nil, infraerrors.BadRequest("INVALID_AMOUNT", "refund amount is too small for payment currency "+orderCurrency).
+			WithMetadata(map[string]string{"currency": orderCurrency})
+	}
 	rr := strings.TrimSpace(reason)
 	if rr == "" && o.RefundRequestReason != nil {
 		rr = *o.RefundRequestReason

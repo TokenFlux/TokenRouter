@@ -91,6 +91,7 @@
                     v-for="plan in checkout.plans"
                     :key="plan.id"
                     :plan="plan"
+                    :default-currency="defaultPlanCurrency"
                     :active-subscriptions="activeSubscriptions"
                     @select="selectPlan"
                   />
@@ -251,7 +252,7 @@
                     :amounts="[10, 20, 50, 100, 200, 500, 1000, 2000, 5000]"
                     :min="globalMinAmount"
                     :max="globalMaxAmount"
-                    :currency="selectedCurrency"
+                    :currency="baseCurrency"
                   />
                   <p v-if="amountError" class="mt-2 text-xs text-amber-600 dark:text-amber-300">{{
                     amountError
@@ -381,11 +382,27 @@
                         }}</span>
                         <span :aria-hidden="isRechargeAmountAnimating || undefined">{{
                           isRechargeAmountAnimating
-                            ? formatSelectedPaymentAmount(animatedRechargeAmount)
+                            ? formatPricingAmount(animatedRechargeAmount)
                             : checkoutBaseText
                         }}</span>
                       </dd>
                     </dl>
+                    <Collapse :open="isCrossCurrencyCheckout" unmount-on-hide>
+                      <dl
+                        data-testid="checkout-converted-base"
+                        class="flex justify-between gap-4 pt-2"
+                      >
+                        <dt class="text-gray-500 dark:text-dark-400">{{ convertedBaseLabel }}</dt>
+                        <dd class="tabular-nums text-gray-900 dark:text-dark-100">
+                          <span v-if="isRechargeAmountAnimating" class="sr-only">{{
+                            formatSelectedPaymentAmount(checkoutSettlementBase)
+                          }}</span>
+                          <span :aria-hidden="isRechargeAmountAnimating || undefined">{{
+                            formatSelectedPaymentAmount(displayedSettlementBase)
+                          }}</span>
+                        </dd>
+                      </dl>
+                    </Collapse>
                     <!-- Each fee row collapses with its spacing, so the total follows the visible breakdown. -->
                     <Collapse
                       v-for="fee in checkoutFeeRows"
@@ -446,7 +463,7 @@
                     <template v-if="hasPersonalRechargeRate">
                       <span class="sr-only">{{
                         t('payment.personalRechargeRateAccessible', {
-                          currency: selectedCurrency,
+                          currency: baseCurrency,
                           amount: balanceRechargeMultiplier.toFixed(2),
                           defaultAmount: defaultBalanceRechargeMultiplier.toFixed(2),
                           unitName: balanceUnitName,
@@ -458,7 +475,7 @@
                         scope="global"
                         aria-hidden="true"
                       >
-                        <template #currency>{{ selectedCurrency }}</template>
+                        <template #currency>{{ baseCurrency }}</template>
                         <template #amount>
                           <s
                             v-if="balanceRechargeMultiplier !== defaultBalanceRechargeMultiplier"
@@ -477,7 +494,7 @@
                     </template>
                     <template v-else>{{
                       t('payment.rechargeRatePreview', {
-                        currency: selectedCurrency,
+                        currency: baseCurrency,
                         amount: balanceRechargeMultiplier.toFixed(2),
                         unitName: balanceUnitName,
                       })
@@ -570,6 +587,7 @@
           v-for="plan in renewalPlans"
           :key="plan.id"
           :plan="plan"
+          :default-currency="defaultPlanCurrency"
           :active-subscriptions="activeSubscriptions"
           @select="selectPlanFromModal"
         />
@@ -643,9 +661,15 @@ import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useCountUp } from '@/composables/useCountUp'
 import {
   DEFAULT_PAYMENT_CURRENCY,
+  canConvertPaymentCurrency,
+  convertPaymentCurrency,
+  formatExchangeRateRelation,
   formatPaymentAmount,
+  isExplicitPaymentCurrency,
   normalizePaymentCurrency,
   paymentCurrencyFractionDigits,
+  resolveEffectiveExchangeRates,
+  resolvePlanPricingCurrency,
 } from '@/utils/payment/currency'
 import { planValiditySuffix as validitySuffixOf } from '@/utils/payment/validity'
 import type { PaymentMethodOption } from '@/components/payment/PaymentMethodSelector.vue'
@@ -654,16 +678,17 @@ import { usePaymentSelection } from './payment/usePaymentSelection'
 
 /**
  * PaymentView.vue renders recharge and subscription checkout from the current payment
- * configuration. It owns editable amount and billing fields, computes currency-specific
- * fee previews and method availability, and delegates subscription acknowledgement and
- * order launch to page-private controllers.
+ * configuration. It owns editable amount and billing fields, resolves pricing-to-settlement
+ * currency conversions, computes fee previews and method availability, and delegates
+ * subscription acknowledgement and order launch to page-private controllers.
  *
  * The purchase page loads checkout configuration before restoring an order or consuming
  * WeChat return parameters. Recovery takes precedence over the ordinary selection display,
  * while subscription route queries can select a plan or open renewal choices after
- * authorization handling. Subscription fee previews apply the configured USD-to-CNY rate
- * only when enabled. Form validation and display remain on this page so launch operations
- * receive the same billing values the user reviewed.
+ * authorization handling. Balance principal and unlabeled plans inherit the configured base
+ * currency, cross-currency methods pivot through configured exchange rates, and methods
+ * missing a required exchange rate remain disabled with a visible reason so launch
+ * operations only receive payable billing values.
  */
 
 // Page dependencies supply account state, localization, route intent, and checkout feedback
@@ -720,6 +745,10 @@ const checkout = ref<CheckoutInfoResponse>({
   methods: {},
   global_min: 0,
   global_max: 0,
+  min_amount: 0,
+  max_amount: 0,
+  base_currency: DEFAULT_PAYMENT_CURRENCY,
+  exchange_rates: {},
   plans: [],
   balance_disabled: false,
   balance_recharge_multiplier: 1,
@@ -834,8 +863,48 @@ function formatPlanQuota(value: number | null | undefined): string {
   return formatBalanceAmount(value, { fractionDigits: Number.isInteger(amount) ? 0 : 2 })
 }
 
+// Checkout base currency and exchange-rate resolution keep balance principal, unlabeled
+// plans, and method settlement charges synchronized with backend checkout rules.
+const hasExplicitExchangeRates = computed(() => checkout.value.exchange_rates != null)
+const baseCurrency = computed(() => {
+  if (isExplicitPaymentCurrency(checkout.value.base_currency)) {
+    return normalizePaymentCurrency(checkout.value.base_currency)
+  }
+  if (hasExplicitExchangeRates.value || subscriptionUsdToCnyRate.value > 0) {
+    return DEFAULT_PAYMENT_CURRENCY
+  }
+  // Older replies without base_currency adopt a unanimous method currency when all visible gateways share one unit.
+  const methodCurrencies = Array.from(
+    new Set(
+      Object.values(visibleMethods.value).map((ml) => normalizePaymentCurrency(ml?.currency)),
+    ),
+  )
+  return methodCurrencies.length === 1 ? methodCurrencies[0] : DEFAULT_PAYMENT_CURRENCY
+})
+const effectiveExchangeRates = computed(() =>
+  resolveEffectiveExchangeRates({
+    baseCurrency: baseCurrency.value,
+    exchangeRates: checkout.value.exchange_rates,
+    subscriptionUsdToCnyRate: subscriptionUsdToCnyRate.value,
+  }),
+)
+const defaultPlanCurrency = computed(() =>
+  resolvePlanPricingCurrency('', {
+    baseCurrency: baseCurrency.value,
+    hasExplicitExchangeRates: hasExplicitExchangeRates.value,
+    subscriptionUsdToCnyRate: subscriptionUsdToCnyRate.value,
+  }),
+)
+const selectedPlanPricingCurrency = computed(() =>
+  resolvePlanPricingCurrency(selectedPlan.value?.currency, {
+    baseCurrency: baseCurrency.value,
+    hasExplicitExchangeRates: hasExplicitExchangeRates.value,
+    subscriptionUsdToCnyRate: subscriptionUsdToCnyRate.value,
+  }),
+)
+
 /**
- * amountFitsMethod checks a positive amount against the visible method's limits.
+ * amountFitsMethod checks a positive settlement amount against the visible method's limits.
  * Nonpositive amounts are accepted for selection purposes, missing methods reject positive
  * amounts, and zero limits leave their corresponding side unbounded.
  */
@@ -848,18 +917,121 @@ function amountFitsMethod(amt: number, methodType: string): boolean {
   return true
 }
 
-// Visible methods decide the amount range shown to users.
+/**
+ * isWithinConfiguredRechargeBounds checks a positive balance principal against the site's
+ * configured min_amount and max_amount in baseCurrency.
+ */
+function isWithinConfiguredRechargeBounds(principal: number): boolean {
+  const minAmt = Number(checkout.value.min_amount) || 0
+  const maxAmt = Number(checkout.value.max_amount) || 0
+  if (minAmt > 0 && principal < minAmt) return false
+  if (maxAmt > 0 && principal > maxAmt) return false
+  return true
+}
+
+// Visible convertible methods and global min/max settings determine the base-currency
+// recharge input bounds shown on AmountInput.
 const globalMinAmount = computed(() => {
-  const limits = Object.values(visibleMethods.value)
-  if (limits.length === 0) return 0
-  if (limits.some((limit) => limit.single_min <= 0)) return 0
-  return Math.min(...limits.map((limit) => limit.single_min))
+  const configuredMin = Math.max(0, Number(checkout.value.min_amount) || 0)
+  const convertibleLimits = Object.values(visibleMethods.value).filter(
+    (limit) =>
+      limit.available !== false &&
+      canConvertPaymentCurrency(
+        baseCurrency.value,
+        normalizePaymentCurrency(limit.currency || baseCurrency.value),
+        baseCurrency.value,
+        effectiveExchangeRates.value,
+      ),
+  )
+  if (convertibleLimits.length === 0 || convertibleLimits.some((limit) => limit.single_min <= 0)) {
+    return configuredMin
+  }
+  const convertedMins = convertibleLimits
+    .map((limit) => {
+      const methodCurrency = normalizePaymentCurrency(limit.currency || baseCurrency.value)
+      let converted =
+        convertPaymentCurrency(
+          limit.single_min,
+          methodCurrency,
+          baseCurrency.value,
+          baseCurrency.value,
+          effectiveExchangeRates.value,
+        )?.converted ?? 0
+      // Step upward by one base-currency minor unit when midpoint rounding converts back below single_min.
+      if (converted > 0 && methodCurrency !== baseCurrency.value) {
+        const roundTrip =
+          convertPaymentCurrency(
+            converted,
+            baseCurrency.value,
+            methodCurrency,
+            baseCurrency.value,
+            effectiveExchangeRates.value,
+          )?.converted ?? 0
+        if (roundTrip < limit.single_min) {
+          converted = roundMoneyForCurrency(
+            converted + 1 / currencyScale(baseCurrency.value),
+            baseCurrency.value,
+          )
+        }
+      }
+      return converted
+    })
+    .filter((val) => val > 0)
+  const methodsMin = convertedMins.length > 0 ? Math.min(...convertedMins) : 0
+  return Math.max(configuredMin, methodsMin)
 })
 const globalMaxAmount = computed(() => {
-  const limits = Object.values(visibleMethods.value)
-  if (limits.length === 0) return 0
-  if (limits.some((limit) => limit.single_max <= 0)) return 0
-  return Math.max(...limits.map((limit) => limit.single_max))
+  const configuredMax = Math.max(0, Number(checkout.value.max_amount) || 0)
+  const convertibleLimits = Object.values(visibleMethods.value).filter(
+    (limit) =>
+      limit.available !== false &&
+      canConvertPaymentCurrency(
+        baseCurrency.value,
+        normalizePaymentCurrency(limit.currency || baseCurrency.value),
+        baseCurrency.value,
+        effectiveExchangeRates.value,
+      ),
+  )
+  let methodsMax = 0
+  if (convertibleLimits.length > 0 && !convertibleLimits.some((limit) => limit.single_max <= 0)) {
+    const convertedMaxs = convertibleLimits
+      .map((limit) => {
+        const methodCurrency = normalizePaymentCurrency(limit.currency || baseCurrency.value)
+        let converted =
+          convertPaymentCurrency(
+            limit.single_max,
+            methodCurrency,
+            baseCurrency.value,
+            baseCurrency.value,
+            effectiveExchangeRates.value,
+          )?.converted ?? 0
+        // Step downward by one base-currency minor unit when midpoint rounding converts back above single_max.
+        if (converted > 0 && methodCurrency !== baseCurrency.value) {
+          const roundTrip =
+            convertPaymentCurrency(
+              converted,
+              baseCurrency.value,
+              methodCurrency,
+              baseCurrency.value,
+              effectiveExchangeRates.value,
+            )?.converted ?? 0
+          if (roundTrip > limit.single_max) {
+            converted = Math.max(
+              0,
+              roundMoneyForCurrency(
+                converted - 1 / currencyScale(baseCurrency.value),
+                baseCurrency.value,
+              ),
+            )
+          }
+        }
+        return converted
+      })
+      .filter((val) => val > 0)
+    methodsMax = convertedMaxs.length > 0 ? Math.max(...convertedMaxs) : 0
+  }
+  if (configuredMax > 0 && methodsMax > 0) return Math.min(configuredMax, methodsMax)
+  return configuredMax > 0 ? configuredMax : methodsMax
 })
 
 // Selected method's limits (for validation and error messages)
@@ -945,7 +1117,17 @@ function validateStripeBillingInfo(): boolean {
   return true
 }
 
-const selectedCurrency = computed(() => normalizePaymentCurrency(selectedLimit.value?.currency))
+const isSubscriptionCheckout = computed(
+  () => activeTab.value === 'subscription' && selectedPlan.value !== null,
+)
+const checkoutPricingCurrency = computed(() =>
+  isSubscriptionCheckout.value ? selectedPlanPricingCurrency.value : baseCurrency.value,
+)
+const selectedCurrency = computed(() =>
+  selectedLimit.value
+    ? normalizePaymentCurrency(selectedLimit.value.currency || baseCurrency.value)
+    : checkoutPricingCurrency.value,
+)
 const localeCode = computed(() => {
   const raw = i18n.locale as unknown
   if (typeof raw === 'string') return raw
@@ -962,45 +1144,39 @@ const localeCode = computed(() => {
 })
 
 /**
- * subscriptionPaymentAmountForCurrency converts plan prices using the enabled CNY
- * subscription rate. Other currencies and disabled rates round the supplied price
- * directly, keeping fee computation in the gateway currency precision.
+ * formatPricingAmount formats a purchase principal in the active pricing currency.
  */
-function subscriptionPaymentAmountForCurrency(value: number, currency: string): number {
-  const rate = subscriptionUsdToCnyRate.value
-  if (rate <= 0 || currency !== DEFAULT_PAYMENT_CURRENCY)
-    return roundMoneyForCurrency(value, currency)
-  return roundMoneyForCurrency(value * rate, currency)
+function formatPricingAmount(value: number): string {
+  return formatPaymentAmount(value, checkoutPricingCurrency.value, localeCode.value)
 }
+
 /**
- * formatSelectedPaymentAmount formats a charge in the selected method's currency and
- * locale.
+ * formatSelectedPaymentAmount formats a charge in the selected method's settlement currency
+ * and locale.
  */
 function formatSelectedPaymentAmount(value: number): string {
   return formatPaymentAmount(value, selectedCurrency.value, localeCode.value)
 }
 
 /**
- * formatSelectedSubscriptionPaymentAmount converts the plan price before formatting its
- * selected currency amount.
+ * formatSelectedSubscriptionPaymentAmount formats a plan price in the selected method's
+ * settlement currency when convertible, or in the plan's own pricing currency otherwise.
  */
 function formatSelectedSubscriptionPaymentAmount(value: number): string {
-  return formatSelectedPaymentAmount(
-    subscriptionPaymentAmountForCurrency(value, selectedCurrency.value),
-  )
-}
-const methodOptions = computed<PaymentMethodOption[]>(() =>
-  enabledMethods.value.map((type) => {
-    const ml = visibleMethods.value[type]
-    return {
-      type,
-      fee_fixed: ml?.fee_fixed ?? 0,
-      display_name: ml?.display_name,
-      fee_rate: ml?.fee_rate ?? 0,
-      available: ml?.available !== false && amountFitsMethod(validAmount.value, type),
+  if (selectedMethod.value !== '') {
+    const conversion = convertPaymentCurrency(
+      value,
+      selectedPlanPricingCurrency.value,
+      selectedCurrency.value,
+      baseCurrency.value,
+      effectiveExchangeRates.value,
+    )
+    if (conversion) {
+      return formatSelectedPaymentAmount(conversion.converted)
     }
-  }),
-)
+  }
+  return formatPaymentAmount(value, selectedPlanPricingCurrency.value, localeCode.value)
+}
 
 /**
  * FeeBreakdown exposes rounded charge components for the checkout summary.
@@ -1045,17 +1221,19 @@ function ceilMoneyForCurrency(value: number, currency: string): number {
 }
 
 /**
- * calculateFeeBreakdown combines a base amount with the selected method's fixed and
- * percentage fees. It normalizes the currency, converts fee values to numbers, and clamps
- * negative or NaN results to zero; positive Infinity remains unchanged. The base and fixed
- * fee are rounded before computing the percentage charge. Positive percentage fees round
- * upward to the smallest currency unit. The total fee and final
- * payable amount are rounded again so checkout labels and method eligibility use the same
- * displayed charge precision.
+ * calculateFeeBreakdown combines a settlement base amount with the selected method's fixed
+ * and percentage fees. It normalizes the currency, converts fee values to numbers, and
+ * clamps negative or NaN results to zero; positive Infinity remains unchanged. The base and
+ * fixed fee are rounded before computing the percentage charge. Positive percentage fees
+ * round upward to the smallest currency unit. The total fee and final payable amount are
+ * rounded again so checkout labels and method eligibility use the same displayed charge
+ * precision.
  */
 function calculateFeeBreakdown(baseAmount: number, methodType: string): FeeBreakdown {
   const methodLimit = visibleMethods.value[methodType]
-  const currency = normalizePaymentCurrency(methodLimit?.currency)
+  const currency = methodLimit
+    ? normalizePaymentCurrency(methodLimit.currency || baseCurrency.value)
+    : selectedCurrency.value
   const fixedFee = Math.max(0, Number(methodLimit?.fee_fixed) || 0)
   const feeRate = Math.max(0, Number(methodLimit?.fee_rate) || 0)
   const normalizedAmount = roundMoneyForCurrency(baseAmount, currency)
@@ -1074,26 +1252,108 @@ function calculateFeeBreakdown(baseAmount: number, methodType: string): FeeBreak
   }
 }
 
+/**
+ * buildMethodOption evaluates one payment method's settlement currency, FX availability,
+ * converted charge, and gateway single-order limits for the given pricing principal.
+ * Methods lacking a required foreign exchange rate stay disabled with a localized reason so
+ * checkout never falls back to 1:1 cross-currency billing.
+ */
+function buildMethodOption(
+  type: string,
+  pricingPrincipal: number,
+  pricingCurrency: string,
+): PaymentMethodOption {
+  const ml = visibleMethods.value[type]
+  const methodCurrency = normalizePaymentCurrency(ml?.currency || baseCurrency.value)
+  const rateConfigured = canConvertPaymentCurrency(
+    pricingCurrency,
+    methodCurrency,
+    baseCurrency.value,
+    effectiveExchangeRates.value,
+  )
+  if (!rateConfigured) {
+    return {
+      type,
+      currency: methodCurrency,
+      fee_fixed: ml?.fee_fixed ?? 0,
+      display_name: ml?.display_name,
+      fee_rate: ml?.fee_rate ?? 0,
+      available: false,
+      unavailable_reason: t('payment.exchangeRateMissing', { currency: methodCurrency }),
+    }
+  }
+  const conversion = convertPaymentCurrency(
+    pricingPrincipal,
+    pricingCurrency,
+    methodCurrency,
+    baseCurrency.value,
+    effectiveExchangeRates.value,
+  )
+  const convertedBase = conversion?.converted ?? 0
+  // Positive purchases that round down to zero in the target currency cannot be charged upstream.
+  const hasPositiveSettlement = pricingPrincipal <= 0 || convertedBase > 0
+  const payAmount = pricingPrincipal > 0 ? calculateFeeBreakdown(convertedBase, type).payAmount : 0
+  return {
+    type,
+    currency: methodCurrency,
+    fee_fixed: ml?.fee_fixed ?? 0,
+    display_name: ml?.display_name,
+    fee_rate: ml?.fee_rate ?? 0,
+    available:
+      ml?.available !== false && hasPositiveSettlement && amountFitsMethod(payAmount, type),
+  }
+}
+
+const methodOptions = computed<PaymentMethodOption[]>(() =>
+  enabledMethods.value.map((type) =>
+    buildMethodOption(type, validAmount.value, baseCurrency.value),
+  ),
+)
+
+const rechargeSettlementConversion = computed(() =>
+  convertPaymentCurrency(
+    validAmount.value,
+    baseCurrency.value,
+    selectedCurrency.value,
+    baseCurrency.value,
+    effectiveExchangeRates.value,
+  ),
+)
+const rechargeSettlementBase = computed(() => rechargeSettlementConversion.value?.converted ?? 0)
 const rechargeFeeBreakdown = computed(() =>
-  calculateFeeBreakdown(validAmount.value, selectedMethod.value),
+  calculateFeeBreakdown(rechargeSettlementBase.value, selectedMethod.value),
 )
 const totalAmount = computed(() => rechargeFeeBreakdown.value.payAmount)
 
 const amountError = computed(() => {
   if (validAmount.value <= 0) return ''
+  const minAmt = Number(checkout.value.min_amount) || 0
+  const maxAmt = Number(checkout.value.max_amount) || 0
+  if (minAmt > 0 && validAmount.value < minAmt) {
+    return t('payment.amountTooLow', {
+      min: formatPaymentAmount(minAmt, baseCurrency.value, localeCode.value),
+    })
+  }
+  if (maxAmt > 0 && validAmount.value > maxAmt) {
+    return t('payment.amountTooHigh', {
+      max: formatPaymentAmount(maxAmt, baseCurrency.value, localeCode.value),
+    })
+  }
   if (!isValidRechargeCredit(creditedAmount.value)) {
     return t('payment.errors.INVALID_CREDITED_AMOUNT')
   }
-  // No method can handle this amount
-  if (!enabledMethods.value.some((m) => amountFitsMethod(validAmount.value, m))) {
+  if (!methodOptions.value.some((option) => option.available)) {
     return t('payment.amountNoMethod')
   }
-  // Selected method can't handle this amount (but others can)
   const ml = selectedLimit.value
   if (ml) {
-    if (ml.single_min > 0 && validAmount.value < ml.single_min)
+    if (rechargeSettlementConversion.value && rechargeSettlementBase.value <= 0) {
+      return t('payment.errors.INVALID_AMOUNT')
+    }
+    const payAmt = rechargeFeeBreakdown.value.payAmount
+    if (ml.single_min > 0 && payAmt < ml.single_min)
       return t('payment.amountTooLow', { min: formatSelectedPaymentAmount(ml.single_min) })
-    if (ml.single_max > 0 && validAmount.value > ml.single_max)
+    if (ml.single_max > 0 && payAmt > ml.single_max)
       return t('payment.amountTooHigh', { max: formatSelectedPaymentAmount(ml.single_max) })
   }
   return ''
@@ -1102,9 +1362,11 @@ const amountError = computed(() => {
 const canSubmit = computed(
   () =>
     validAmount.value > 0 &&
+    isWithinConfiguredRechargeBounds(validAmount.value) &&
     isValidRechargeCredit(creditedAmount.value) &&
-    amountFitsMethod(validAmount.value, selectedMethod.value) &&
-    selectedLimit.value?.available !== false &&
+    methodOptions.value.some(
+      (option) => option.type === selectedMethod.value && option.available,
+    ) &&
     (!isStripeSelected.value ||
       (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== '')),
 )
@@ -1113,50 +1375,71 @@ const canSubmit = computed(
 // limits apply to the amount paid to that gateway.
 const subMethodOptions = computed<PaymentMethodOption[]>(() => {
   const planPrice = selectedPlan.value?.price ?? 0
-  return enabledMethods.value.map((type) => {
-    const ml = visibleMethods.value[type]
-    const currency = normalizePaymentCurrency(ml?.currency)
-    const baseAmount = subscriptionPaymentAmountForCurrency(planPrice, currency)
-    return {
-      type,
-      fee_fixed: ml?.fee_fixed ?? 0,
-      display_name: ml?.display_name,
-      fee_rate: ml?.fee_rate ?? 0,
-      available:
-        ml?.available !== false &&
-        amountFitsMethod(calculateFeeBreakdown(baseAmount, type).payAmount, type),
-    }
-  })
+  return enabledMethods.value.map((type) =>
+    buildMethodOption(type, planPrice, selectedPlanPricingCurrency.value),
+  )
 })
 
-const subscriptionFeeBreakdown = computed(() => {
-  const baseAmount = subscriptionPaymentAmountForCurrency(
+const subscriptionSettlementConversion = computed(() =>
+  convertPaymentCurrency(
     selectedPlan.value?.price ?? 0,
+    selectedPlanPricingCurrency.value,
     selectedCurrency.value,
-  )
-  return calculateFeeBreakdown(baseAmount, selectedMethod.value)
-})
+    baseCurrency.value,
+    effectiveExchangeRates.value,
+  ),
+)
+const subscriptionSettlementBase = computed(
+  () => subscriptionSettlementConversion.value?.converted ?? 0,
+)
+const subscriptionFeeBreakdown = computed(() =>
+  calculateFeeBreakdown(subscriptionSettlementBase.value, selectedMethod.value),
+)
 const subTotalAmount = computed(() => subscriptionFeeBreakdown.value.payAmount)
 
 const canSubmitSubscription = computed(
   () =>
     selectedPlan.value !== null &&
-    amountFitsMethod(selectedPlan.value.price, selectedMethod.value) &&
-    selectedLimit.value?.available !== false &&
+    subMethodOptions.value.some(
+      (option) => option.type === selectedMethod.value && option.available,
+    ) &&
     (!isStripeSelected.value ||
       (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== '')),
 )
 
-// Checkout display selects the recharge or subscription totals using the current tab and
-// selected plan, keeping the summary consistent.
-const isSubscriptionCheckout = computed(
-  () => activeTab.value === 'subscription' && selectedPlan.value !== null,
-)
 const checkoutMethodOptions = computed(() =>
   isSubscriptionCheckout.value ? subMethodOptions.value : methodOptions.value,
 )
 const checkoutFeeBreakdown = computed(() =>
   isSubscriptionCheckout.value ? subscriptionFeeBreakdown.value : rechargeFeeBreakdown.value,
+)
+const checkoutSettlementConversion = computed(() =>
+  isSubscriptionCheckout.value
+    ? subscriptionSettlementConversion.value
+    : rechargeSettlementConversion.value,
+)
+const checkoutSettlementBase = computed(() =>
+  isSubscriptionCheckout.value ? subscriptionSettlementBase.value : rechargeSettlementBase.value,
+)
+const isCrossCurrencyCheckout = computed(
+  () =>
+    selectedMethod.value !== '' &&
+    checkoutPricingCurrency.value !== selectedCurrency.value &&
+    checkoutSettlementConversion.value !== null,
+)
+const exchangeRateHintText = computed(() => {
+  if (!isCrossCurrencyCheckout.value) return ''
+  return formatExchangeRateRelation(
+    checkoutPricingCurrency.value,
+    selectedCurrency.value,
+    baseCurrency.value,
+    effectiveExchangeRates.value,
+  )
+})
+const convertedBaseLabel = computed(() =>
+  exchangeRateHintText.value
+    ? t('payment.exchangeRateApplied', { rate: exchangeRateHintText.value })
+    : t('payment.convertedAmount'),
 )
 
 // The summary uses a shorter count-up than the landing page so preset changes settle
@@ -1174,9 +1457,21 @@ const animatedRechargeAmount = useCountUp(
 const isRechargeAmountAnimating = computed(
   () => activeTab.value === 'recharge' && animatedRechargeAmount.value !== validAmount.value,
 )
+const displayedSettlementBase = computed(() => {
+  if (!isRechargeAmountAnimating.value) return checkoutSettlementBase.value
+  return (
+    convertPaymentCurrency(
+      animatedRechargeAmount.value,
+      baseCurrency.value,
+      selectedCurrency.value,
+      baseCurrency.value,
+      effectiveExchangeRates.value,
+    )?.converted ?? 0
+  )
+})
 const displayedCheckoutFeeBreakdown = computed(() =>
   isRechargeAmountAnimating.value
-    ? calculateFeeBreakdown(animatedRechargeAmount.value, selectedMethod.value)
+    ? calculateFeeBreakdown(displayedSettlementBase.value, selectedMethod.value)
     : checkoutFeeBreakdown.value,
 )
 const displayedCreditedAmount = computed(() =>
@@ -1219,10 +1514,27 @@ const checkoutBaseLabel = computed(() =>
 )
 const checkoutBaseText = computed(() => {
   if (isSubscriptionCheckout.value && selectedPlan.value) {
-    return formatSelectedSubscriptionPaymentAmount(selectedPlan.value.price)
+    return formatPaymentAmount(
+      selectedPlan.value.price,
+      selectedPlanPricingCurrency.value,
+      localeCode.value,
+    )
   }
-  return formatSelectedPaymentAmount(validAmount.value)
+  return formatPricingAmount(validAmount.value)
 })
+
+/**
+ * sortMethodOptionsByDisplayOrder returns options ordered by METHOD_ORDER so automatic
+ * fallback selection matches the visual card order in PaymentMethodSelector.
+ */
+function sortMethodOptionsByDisplayOrder(options: PaymentMethodOption[]): PaymentMethodOption[] {
+  const order: readonly string[] = METHOD_ORDER
+  return [...options].sort((a, b) => {
+    const ai = order.indexOf(a.type)
+    const bi = order.indexOf(b.type)
+    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi)
+  })
+}
 
 /**
  * handleCheckoutSubmit dispatches the shared checkout action to recharge or subscription
@@ -1236,14 +1548,27 @@ function handleCheckoutSubmit() {
   void handleSubmitRecharge()
 }
 
-// Switch a selected method when its limits reject the current amount. Leave an empty
-// selection alone so amount edits cannot undo the user's decision to deselect.
+// Switch a selected method when FX rules or gateway limits disable it. Leave an explicit
+// empty user deselection intact, and retain an amount-blocked selection when no alternative
+// method fits so partial keystrokes do not clear the buyer's method choice.
 watch(
-  () => [validAmount.value, selectedMethod.value] as const,
-  ([amt, method]) => {
-    if (!method || amt <= 0 || amountFitsMethod(amt, method)) return
-    const available = enabledMethods.value.find((m) => amountFitsMethod(amt, m))
-    if (available) selectedMethod.value = available
+  () => [checkoutMethodOptions.value, selectedMethod.value] as const,
+  ([options, method]) => {
+    if (!method) return
+    const current = options.find((option) => option.type === method)
+    if (current?.available) return
+    const fallback = sortMethodOptionsByDisplayOrder(options).find((option) => option.available)
+    if (fallback) {
+      selectedMethod.value = fallback.type
+      return
+    }
+    if (
+      !current ||
+      Boolean(current.unavailable_reason) ||
+      visibleMethods.value[method]?.available === false
+    ) {
+      selectedMethod.value = ''
+    }
   },
 )
 
@@ -1320,13 +1645,8 @@ async function loadCheckout() {
     checkout.value = res.data
     configurationLoaded = true
     if (enabledMethods.value.length) {
-      const order: readonly string[] = METHOD_ORDER
-      const sorted = [...enabledMethods.value].sort((a, b) => {
-        const ai = order.indexOf(a)
-        const bi = order.indexOf(b)
-        return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi)
-      })
-      selectedMethod.value = sorted[0]
+      const sortedOptions = sortMethodOptionsByDisplayOrder(checkoutMethodOptions.value)
+      selectedMethod.value = sortedOptions.find((option) => option.available)?.type || ''
     }
     restorePayment()
     await resumeWechatPaymentFromQuery()

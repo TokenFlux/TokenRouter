@@ -516,3 +516,141 @@ func TestCheckoutRejectsUnknownOrderTypes(t *testing.T) {
 		require.Equal(t, "INVALID_CHECKOUT_ORDER_TYPE", apperror.Reason(err))
 	}
 }
+
+// TestCalculateOrderSettlementAmountsAndMissingRateGuards exercises cross-currency
+// settlement calculation, fee composition, missing-rate rejection, and sub-cent
+// zero-rounding guards. Missing rates must return PAYMENT_CURRENCY_RATE_MISSING,
+// and tiny amounts rounding to zero must return INVALID_AMOUNT.
+func TestCalculateOrderSettlementAmountsAndMissingRateGuards(t *testing.T) {
+	t.Parallel()
+
+	fxCfg := &PaymentConfig{
+		BaseCurrency:  "CNY",
+		ExchangeRates: ExchangeRateSettings{"USD": 7.25},
+	}
+	fee, payStr, payAmt, err := CalculateOrderSettlementAmounts(
+		99,
+		"CNY",
+		FeeConfig{FixedFee: 0.30, FeeRate: 2.9},
+		"USD",
+		fxCfg,
+	)
+	require.NoError(t, err)
+	require.Equal(t, 0.40, fee.FeeRateAmount)
+	require.Equal(t, 0.70, fee.FeeAmount)
+	require.Equal(t, "14.36", payStr)
+	require.Equal(t, 14.36, payAmt)
+
+	_, _, _, err = CalculateOrderSettlementAmounts(
+		99,
+		"CNY",
+		FeeConfig{},
+		"USD",
+		&PaymentConfig{BaseCurrency: "CNY", ExchangeRates: ExchangeRateSettings{}},
+	)
+	require.Error(t, err)
+	missingAppErr := apperror.FromError(err)
+	require.Equal(t, CodePaymentCurrencyRateMissing, missingAppErr.Reason)
+	require.Equal(t, "CNY", missingAppErr.Metadata["from_currency"])
+	require.Equal(t, "USD", missingAppErr.Metadata["to_currency"])
+	require.Equal(t, "CNY", missingAppErr.Metadata["base_currency"])
+
+	_, _, _, err = CalculateOrderSettlementAmounts(
+		0.01,
+		"CNY",
+		FeeConfig{},
+		"USD",
+		fxCfg,
+	)
+	require.Error(t, err)
+	require.Equal(t, "INVALID_AMOUNT", apperror.Reason(err))
+}
+
+// TestPaymentSubjectAndPrepareExchangeRates builds default balance subjects
+// and prepares payment configuration updates across currency transitions. It
+// verifies converted gateway subject amounts, legacy USD-to-CNY synchronization,
+// base-currency switching cleanup, Airwallex empty-type grouping, and zero-gateway
+// partial refund rejection.
+func TestPaymentSubjectAndPrepareExchangeRates(t *testing.T) {
+	t.Parallel()
+
+	sel := &InstanceSelection{
+		ProviderKey: TypeInfini,
+		Config:      map[string]string{"currency": "USD"},
+	}
+	subject := PaymentSubject(
+		nil,
+		100,
+		&PaymentConfig{BaseCurrency: "CNY", ExchangeRates: ExchangeRateSettings{"USD": 7.25}},
+		sel,
+		"en",
+	)
+	require.Equal(t, "TokenRouter 13.79 USD", subject)
+
+	base := "cny"
+	prepared, err := PreparePaymentConfig(UpdatePaymentConfigRequest{
+		BaseCurrency: &base,
+		ExchangeRates: ExchangeRateSettings{
+			"usd": 7.25,
+			"cny": 1,
+			"hkd": 0,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "CNY", prepared[SettingPaymentBaseCurrency])
+	require.JSONEq(t, `{"USD":7.25}`, prepared[SettingPaymentExchangeRates])
+	require.Equal(t, "7.25", prepared[SettingSubscriptionUSDToCNYRate])
+
+	// Switching base currency without replacement rates clears stale old-base rates
+	// and zeroes the legacy CNY-specific USD rate.
+	usdBase := "USD"
+	switched, err := PreparePaymentConfigWithCurrent(
+		UpdatePaymentConfigRequest{BaseCurrency: &usdBase},
+		map[string]string{
+			SettingPaymentBaseCurrency:      "CNY",
+			SettingPaymentExchangeRates:     `{"USD":7.25,"EUR":7.85}`,
+			SettingSubscriptionUSDToCNYRate: "7.25",
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, "USD", switched[SettingPaymentBaseCurrency])
+	require.Equal(t, "{}", switched[SettingPaymentExchangeRates])
+	require.Equal(t, "", switched[SettingSubscriptionUSDToCNYRate])
+
+	// Partial exchange_rates updates without BaseCurrency strip entries matching
+	// the persisted base currency and keep legacy USD rate cleared on non-CNY sites.
+	partialUSD, err := PreparePaymentConfigWithCurrent(
+		UpdatePaymentConfigRequest{ExchangeRates: ExchangeRateSettings{"USD": 1, "EUR": 0.92}},
+		map[string]string{SettingPaymentBaseCurrency: "USD"},
+	)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"EUR":0.92}`, partialUSD[SettingPaymentExchangeRates])
+	require.Equal(t, "", partialUSD[SettingSubscriptionUSDToCNYRate])
+
+	// Parsing unmigrated settings with only SUBSCRIPTION_USD_TO_CNY_RATE > 0 keeps
+	// UsesLegacyImplicitUSDPlanCurrency active while synthesizing EffectiveExchangeRates.
+	svc := &ConfigService{}
+	legacyCfg := svc.ConfigParsePaymentConfig(map[string]string{
+		SettingSubscriptionUSDToCNYRate: "7.25",
+	})
+	require.True(t, legacyCfg.UsesLegacyImplicitUSDPlanCurrency())
+	require.Equal(t, ExchangeRateSettings{"USD": 7.25}, legacyCfg.EffectiveExchangeRates())
+
+	clearedCfg := svc.ConfigParsePaymentConfig(map[string]string{
+		SettingPaymentExchangeRates:     "{}",
+		SettingSubscriptionUSDToCNYRate: "7.25",
+	})
+	require.False(t, clearedCfg.UsesLegacyImplicitUSDPlanCurrency())
+	require.Empty(t, clearedCfg.EffectiveExchangeRates())
+
+	// Airwallex instances with empty SupportedTypes group under airwallex for
+	// currency consistency and method-limit lookup.
+	awxGroups := ConfigPcGroupByPaymentType([]*ProviderInstance{
+		{ID: 9, ProviderKey: TypeAirwallex, SupportedTypes: ""},
+	})
+	require.Len(t, awxGroups[TypeAirwallex], 1)
+
+	negative := ExchangeRateSettings{"USD": -1}
+	_, err = PreparePaymentConfig(UpdatePaymentConfigRequest{ExchangeRates: negative})
+	require.Equal(t, "INVALID_PAYMENT_EXCHANGE_RATES", apperror.Reason(err))
+}

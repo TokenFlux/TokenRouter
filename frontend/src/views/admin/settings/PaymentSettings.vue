@@ -38,7 +38,7 @@
           <div>
             <LocalizedEditor
               :label="t('admin.settings.payment.productNameSuffix')"
-              placeholder="CNY"
+              :placeholder="paymentBaseCurrency"
               v-model="form.localized_settings.payment_product_name_suffix"
               :default-source-locale="getLocale()"
             />
@@ -53,7 +53,7 @@
                   .value || 'TokenRouter') +
                 ' 100 ' +
                 (resolveContent(form.localized_settings.payment_product_name_suffix, locale)
-                  .value || 'CNY')
+                  .value || paymentBaseCurrency)
               }}
             </div>
           </div>
@@ -63,14 +63,28 @@
       <SettingsSection>
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div>
+            <label for="payment-base-currency" class="input-label">
+              {{ t('admin.settings.payment.baseCurrency') }}
+            </label>
+            <Select
+              id="payment-base-currency"
+              data-testid="payment-base-currency"
+              :model-value="paymentBaseCurrency"
+              :options="baseCurrencyOptions"
+              :aria-label="t('admin.settings.payment.baseCurrency')"
+              @update:model-value="setBaseCurrency(String($event))"
+            />
+            <p class="input-hint">{{ t('admin.settings.payment.baseCurrencyHint') }}</p>
+          </div>
+          <div>
             <label for="payment-min-amount" class="input-label">
-              {{ t('admin.settings.payment.minAmount') }}
+              {{ t('admin.settings.payment.minAmount') }} ({{ paymentBaseCurrency }})
             </label>
             <input
               id="payment-min-amount"
               :value="form.payment_min_amount || ''"
               type="number"
-              step="0.01"
+              :step="baseCurrencyAmountStep"
               min="0"
               class="input"
               :placeholder="t('admin.settings.payment.noLimit')"
@@ -81,13 +95,13 @@
           </div>
           <div>
             <label for="payment-max-amount" class="input-label">
-              {{ t('admin.settings.payment.maxAmount') }}
+              {{ t('admin.settings.payment.maxAmount') }} ({{ paymentBaseCurrency }})
             </label>
             <input
               id="payment-max-amount"
               :value="form.payment_max_amount || ''"
               type="number"
-              step="0.01"
+              :step="baseCurrencyAmountStep"
               min="0"
               class="input"
               :placeholder="t('admin.settings.payment.noLimit')"
@@ -98,13 +112,13 @@
           </div>
           <div>
             <label for="payment-daily-limit" class="input-label">
-              {{ t('admin.settings.payment.dailyLimit') }}
+              {{ t('admin.settings.payment.dailyLimit') }} ({{ paymentBaseCurrency }})
             </label>
             <input
               id="payment-daily-limit"
               :value="form.payment_daily_limit || ''"
               type="number"
-              step="0.01"
+              :step="baseCurrencyAmountStep"
               min="0"
               class="input"
               :placeholder="t('admin.settings.payment.noLimit')"
@@ -140,31 +154,11 @@
             <p class="mt-1 text-xs font-medium text-primary-600 dark:text-primary-400">
               {{
                 t('admin.settings.payment.balanceRechargePreview', {
+                  baseCurrency: paymentBaseCurrency,
                   amount: (Number(form.payment_balance_recharge_multiplier) || 1).toFixed(2),
                   unitName: previewBalanceUnitName,
                 })
               }}
-            </p>
-          </div>
-          <div>
-            <label for="payment-subscription-usd-to-cny-rate" class="input-label">
-              {{ t('admin.settings.payment.subscriptionUsdToCnyRate') }}
-            </label>
-            <input
-              id="payment-subscription-usd-to-cny-rate"
-              :value="form.payment_subscription_usd_to_cny_rate || ''"
-              type="number"
-              step="0.01"
-              min="0"
-              class="input"
-              :placeholder="t('admin.settings.payment.subscriptionUsdToCnyRateDisabled')"
-              @input="
-                form.payment_subscription_usd_to_cny_rate =
-                  parseFloat(($event.target as HTMLInputElement).value) || 0
-              "
-            />
-            <p class="input-hint">
-              {{ t('admin.settings.payment.subscriptionUsdToCnyRateHint') }}
             </p>
           </div>
           <div>
@@ -206,10 +200,114 @@
             >
               {{
                 t('admin.settings.payment.rechargeFeePreview', {
-                  fee: (Number(form.payment_recharge_fee_rate) || 0).toFixed(2),
+                  base: formatPaymentAmount(100, paymentBaseCurrency),
+                  fee: formatPaymentAmount(
+                    Number(form.payment_recharge_fee_rate) || 0,
+                    paymentBaseCurrency,
+                  ),
                 })
               }}
             </p>
+          </div>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
+        :title="t('admin.settings.payment.exchangeRatesTitle')"
+        :hint="
+          t('admin.settings.payment.exchangeRatesHint', {
+            baseCurrency: paymentBaseCurrency,
+          })
+        "
+      >
+        <div class="space-y-3">
+          <div
+            v-if="missingProviderForeignCurrencies.length > 0"
+            data-testid="payment-missing-fx-alert"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-amber-300/80 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-300"
+          >
+            <span>{{
+              t('admin.settings.payment.missingProviderRatesNotice', {
+                currencies: missingProviderForeignCurrencies.join(', '),
+              })
+            }}</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="missingCode in missingProviderForeignCurrencies"
+                :key="missingCode"
+                type="button"
+                :data-testid="`quick-add-fx-${missingCode}`"
+                class="inline-flex items-center gap-1 rounded-compact border border-amber-400/70 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:bg-dark-900 dark:text-amber-200 dark:hover:bg-dark-800"
+                @click="addExchangeRate(missingCode)"
+              >
+                <Icon name="plus" size="xs" :animate-on-hover="false" />
+                {{ t('admin.settings.payment.quickAddExchangeRate', { currency: missingCode }) }}
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="exchangeRateEntries.length === 0"
+            class="rounded-control border border-dashed border-gray-200 px-4 py-3 text-xs text-gray-500 dark:border-dark-600 dark:text-dark-400"
+          >
+            {{ t('admin.settings.payment.exchangeRatesEmpty') }}
+          </div>
+          <div v-else class="space-y-2">
+            <div
+              v-for="entry in exchangeRateEntries"
+              :key="entry.currency"
+              :data-testid="`payment-fx-row-${entry.currency}`"
+              class="flex flex-wrap items-center gap-2 rounded-control border border-gray-200 bg-gray-50/60 px-3 py-2 dark:border-dark-600 dark:bg-dark-900/50"
+            >
+              <span class="text-sm font-medium tabular-nums text-gray-700 dark:text-dark-200"
+                >1</span
+              >
+              <Select
+                class="w-32"
+                :model-value="entry.currency"
+                :options="foreignCurrencyOptionsForRow(entry.currency)"
+                :aria-label="entry.currency"
+                @update:model-value="changeExchangeRateCurrency(entry.currency, String($event))"
+              />
+              <span class="text-sm font-medium text-gray-500 dark:text-dark-400">=</span>
+              <input
+                :data-testid="`payment-fx-input-${entry.currency}`"
+                type="number"
+                step="0.00000001"
+                min="0.00000001"
+                class="input w-36 tabular-nums"
+                :value="entry.rate > 0 ? entry.rate : ''"
+                :placeholder="t('admin.settings.payment.exchangeRatePlaceholder')"
+                @input="
+                  setExchangeRateValue(entry.currency, ($event.target as HTMLInputElement).value)
+                "
+              />
+              <span class="text-sm font-medium text-gray-700 dark:text-dark-200">{{
+                paymentBaseCurrency
+              }}</span>
+              <button
+                type="button"
+                class="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-compact text-gray-400 hover:bg-gray-200/70 hover:text-red-600 dark:text-dark-400 dark:hover:bg-dark-700 dark:hover:text-red-400"
+                :title="t('admin.settings.payment.removeExchangeRate')"
+                :aria-label="`${t('admin.settings.payment.removeExchangeRate')} ${entry.currency}`"
+                @click="removeExchangeRate(entry.currency)"
+              >
+                <Icon name="trash" size="sm" :animate-on-hover="false" />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              data-testid="payment-add-fx-rate"
+              class="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
+              :disabled="!canAddExchangeRate"
+              @click="addExchangeRate()"
+            >
+              <Icon name="plus" size="xs" :animate-on-hover="false" />
+              {{ t('admin.settings.payment.addExchangeRate') }}
+            </button>
           </div>
         </div>
       </SettingsSection>
@@ -253,15 +351,21 @@
                 </p>
                 <div class="input-icon-wrap">
                   <span
-                    class="input-icon input-icon-text text-sm text-gray-400 dark:text-dark-400"
+                    :class="[
+                      'input-icon text-sm text-gray-400 dark:text-dark-400',
+                      methodCurrencySymbol(method.value).length === 1 ? 'input-icon-text' : '',
+                    ]"
                     aria-hidden="true"
-                    >¥</span
+                    >{{ methodCurrencySymbol(method.value) }}</span
                   >
                   <input
                     type="number"
                     step="0.01"
                     min="0"
-                    class="input input-has-icon input-icon-text"
+                    :class="[
+                      'input input-has-icon',
+                      methodCurrencySymbol(method.value).length === 1 ? 'input-icon-text' : '',
+                    ]"
                     :aria-label="`${method.label} ${t('admin.settings.payment.fixedFee')}`"
                     :disabled="!methodFeeEnabled(method.value)"
                     :value="methodFeeValue(method.value, 'fixed_fee')"
@@ -524,7 +628,7 @@
 </template>
 
 <script setup lang="ts">
-import { toRef } from 'vue'
+import { computed, toRef } from 'vue'
 import Collapse from '@/components/common/Collapse.vue'
 import SettingRow from '@/components/common/settings/SettingRow.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
@@ -539,6 +643,7 @@ import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import PaymentProviderList from '@/components/admin/payment/PaymentProviderList.vue'
 import ImageUpload from '@/components/common/ImageUpload.vue'
+import { formatPaymentAmount, paymentCurrencyFractionDigits } from '@/utils/payment/currency'
 import type { usePaymentSettings, PaymentSettingsForm } from './usePaymentSettings'
 
 /**
@@ -563,6 +668,18 @@ const props = defineProps<{
 // directly to the template controls in this panel.
 const {
   paymentGuideHref,
+  paymentBaseCurrency,
+  baseCurrencyOptions,
+  setBaseCurrency,
+  methodCurrencySymbol,
+  exchangeRateEntries,
+  missingProviderForeignCurrencies,
+  foreignCurrencyOptionsForRow,
+  canAddExchangeRate,
+  addExchangeRate,
+  changeExchangeRateCurrency,
+  setExchangeRateValue,
+  removeExchangeRate,
   paymentMethodFeeOptions,
   methodFeeEnabled,
   setMethodFeeEnabled,
@@ -592,4 +709,9 @@ const {
 const { form } = props
 const previewBalanceUnitName = toRef(props, 'previewBalanceUnitName')
 const { t, locale } = useI18n()
+// baseCurrencyAmountStep aligns min/max/daily-limit number steps with zero-, two-, and three-decimal base currencies.
+const baseCurrencyAmountStep = computed(() => {
+  const digits = paymentCurrencyFractionDigits(paymentBaseCurrency.value)
+  return digits <= 0 ? '1' : `0.${'0'.repeat(digits - 1)}1`
+})
 </script>

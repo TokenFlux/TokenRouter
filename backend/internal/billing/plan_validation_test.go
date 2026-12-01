@@ -328,6 +328,20 @@ func TestNormalizePlanCurrency_NonLetter(t *testing.T) {
 	require.Contains(t, err.Error(), "currency")
 }
 
+// TestValidatePlanCurrencyAmounts enforces zero-, two-, and three-decimal ISO
+// currency scales on plan sale and comparison prices. Fractional JPY and
+// three-decimal USD amounts must fail while three-decimal KWD prices succeed.
+func TestValidatePlanCurrencyAmounts(t *testing.T) {
+	require.NoError(t, ValidatePlanCurrencyAmounts("JPY", 1500, ptrFloat(2000)))
+	require.Error(t, ValidatePlanCurrencyAmounts("JPY", 99.5, nil))
+	require.Error(t, ValidatePlanCurrencyAmounts("JPY", 1000, ptrFloat(1200.5)))
+	require.NoError(t, ValidatePlanCurrencyAmounts("USD", 9.99, ptrFloat(19.99)))
+	require.Error(t, ValidatePlanCurrencyAmounts("USD", 9.995, nil))
+	require.NoError(t, ValidatePlanCurrencyAmounts("KWD", 12.345, ptrFloat(15.675)))
+	require.Error(t, ValidatePlanCurrencyAmounts("KWD", 0.0004, nil))
+	require.NoError(t, ValidatePlanCurrencyAmounts("", 12.345, nil))
+}
+
 // ptrStr returns a pointer to the supplied string for optional plan patches.
 func ptrStr(s string) *string { return &s }
 

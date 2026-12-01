@@ -22,6 +22,8 @@ import type { BasePaginationResponse } from '@/api/common.types'
  */
 export interface AdminPaymentConfig {
   enabled: boolean // Feature activation flag.
+  base_currency?: string // Pricing base currency code.
+  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
   min_amount: number // Minimum payment amount.
   max_amount: number // Maximum payment amount.
   daily_limit: number // Configured daily limit.
@@ -45,6 +47,8 @@ export interface AdminPaymentConfig {
  */
 export interface UpdatePaymentConfigRequest {
   enabled?: boolean // Feature activation flag.
+  base_currency?: string // Pricing base currency code.
+  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
   min_amount?: number // Minimum payment amount.
   max_amount?: number // Maximum payment amount.
   daily_limit?: number // Requested daily limit.

@@ -184,6 +184,8 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 					if paymentCase == "configured" || paymentCase == "config with error" {
 						payment.config = &paymentcore.PaymentConfig{}
 						fillSettingsResponseScalars(payment.config)
+						payment.config.BaseCurrency = "USD"
+						payment.config.ExchangeRates = paymentcore.ExchangeRateSettings{"EUR": 0.92}
 						payment.config.EnabledTypes = []string{"alipay", "wxpay"}
 						payment.config.MethodFees = paymentcore.MethodFeeSettings{"alipay": {Enabled: true, FixedFee: 0.25, FeeRate: 1.5}}
 					}
@@ -295,6 +297,10 @@ func assertSettingsResponseFields(t *testing.T, data map[string]json.RawMessage,
 			expected = []any{}
 		case "CustomMenuItems", "CustomEndpoints", "FooterLinks", "HomeFeaturedModels":
 			expected = json.RawMessage(settingsValue.FieldByName(field.Name).String())
+		case "PaymentBaseCurrency":
+			expected = payment.EffectiveBaseCurrency()
+		case "PaymentExchangeRates":
+			expected = payment.EffectiveExchangeRates()
 		case "PaymentMethodFees":
 			expected = payment.MethodFees
 			if payment.MethodFees == nil {
@@ -444,7 +450,7 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 }
 
 // TestSettingsFieldOwnership enumerates static participants and the flattened
-// update request type. It checks unique ownership, all 287 request fields are
+// update request type. It checks unique ownership, all 290 request fields are
 // represented, and no participant declares an extra field outside that request.
 func TestSettingsFieldOwnership(t *testing.T) {
 	defaults := scheduler.DefaultAdminSettingsDefaults()
@@ -477,7 +483,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 288, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 290, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 

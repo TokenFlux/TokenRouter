@@ -51,6 +51,8 @@ export type OrderType = 'balance' | 'subscription'
 // credentials.
 export interface PaymentConfig {
   payment_enabled: boolean // Payment checkout availability.
+  base_currency?: string // Pricing base currency code.
+  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
   min_amount: number // Minimum payment amount.
   max_amount: number // Maximum payment amount.
   daily_limit: number // Daily payment ceiling.
@@ -108,6 +110,14 @@ export interface CheckoutInfoResponse {
   methods: Record<string, MethodLimit> // Available payment method limits.
   global_min: number // Widest method minimum.
   global_max: number // Widest method maximum.
+  // min_amount and max_amount expose configured balance recharge bounds in base_currency; zero
+  // leaves the corresponding bound unlimited.
+  min_amount?: number // Minimum recharge principal in base_currency.
+  max_amount?: number // Maximum recharge principal in base_currency.
+  // base_currency names the three-letter ISO pricing currency for balance principal and
+  // unlabeled subscription plans; exchange_rates maps foreign settlement currencies into it.
+  base_currency?: string // Pricing base currency code.
+  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
   plans: SubscriptionPlan[] // Purchasable subscription plans.
   balance_disabled: boolean // Wallet recharge disabled.
   balance_recharge_multiplier: number // Effective balance recharge rate.
@@ -195,8 +205,8 @@ export interface SubscriptionPlan {
   description: string // Human-readable record description.
   price: number // Subscription purchase price.
   original_price?: number // Displayed comparison price.
-  // Display-only ISO 4217 currency label such as NZD; an empty value hides the label.
-  currency?: string // Displayed ISO 4217 currency.
+  // Three-letter ISO 4217 pricing currency code; empty inherits payment_base_currency.
+  currency?: string // Plan pricing ISO 4217 currency.
   // validity_days is a count in validity_unit despite its legacy name. Issuing
   // subscriptions converts weeks to seven days and months to thirty days; other
   // unit values use the supplied count directly as days.

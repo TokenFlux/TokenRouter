@@ -39,6 +39,8 @@ var paymentCompositeFields = []struct {
 	{"payment_enabled_types", "enabled_payment_types"},
 	{"payment_balance_disabled", "balance_disabled"},
 	{"payment_balance_recharge_multiplier", "balance_recharge_multiplier"},
+	{"payment_base_currency", "base_currency"},
+	{"payment_exchange_rates", "exchange_rates"},
 	{"payment_subscription_usd_to_cny_rate", "subscription_usd_to_cny_rate"},
 	{"payment_recharge_fee_rate", "recharge_fee_rate"},
 	{"payment_method_fees", "method_fees"},
@@ -82,6 +84,8 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 		SettingEnabledPaymentTypes,
 		SettingBalancePayDisabled,
 		SettingBalanceRechargeMult,
+		SettingPaymentBaseCurrency,
+		SettingPaymentExchangeRates,
 		SettingSubscriptionUSDToCNYRate,
 		SettingRechargeFeeRate,
 		SettingPaymentMethodFees,
@@ -97,11 +101,11 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 		SettingCancelWindowMode,
 		SettingAlipayForceQRCode,
 		SettingAlipayMobilePrecreateDeepLink,
-	}, Prepare: func(ctx context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
+	}, Prepare: func(ctx context.Context, input settings.Fields, current map[string]string) (settings.PreparedChange, error) {
 		projected := map[string]json.RawMessage{}
 		// Exclude absent payment inputs and exact raw null text while renaming their JSON keys.
 		// The typed request then preserves pointer and nil-collection omission for
-		// PreparePaymentConfig's partial update rules.
+		// PreparePaymentConfigWithCurrent's partial update rules.
 		for _, field := range paymentCompositeFields {
 			if value, ok := input[field.input]; ok && string(value) != "null" {
 				projected[field.target] = value
@@ -118,7 +122,7 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 		if err = json.Unmarshal(encoded, &request); err != nil {
 			return settings.PreparedChange{}, err
 		}
-		values, err := PreparePaymentConfig(request)
+		values, err := PreparePaymentConfigWithCurrent(request, current)
 		if err != nil {
 			return settings.PreparedChange{}, err
 		}

@@ -180,6 +180,9 @@ func (s *Plans) CreatePlan(ctx context.Context, req CreatePlanRequest) (*Subscri
 	if err != nil {
 		return nil, err
 	}
+	if err := ValidatePlanCurrencyAmounts(currency, req.Price, req.OriginalPrice); err != nil {
+		return nil, err
+	}
 	if err := ValidatePlanQuotas(req.DailyLimitUSD, req.WeeklyLimitUSD, req.MonthlyLimitUSD); err != nil {
 		return nil, err
 	}

@@ -12,7 +12,10 @@ import { buildGeneralSettingsPayload } from './generalSettingsPayload'
 import { buildIdentitySettingsPayload } from './identitySettingsPayload'
 import { buildGatewaySettingsPayload } from './gatewaySettingsPayload'
 import { buildFeaturesSettingsPayload } from './featuresSettingsPayload'
-import { buildPaymentSettingsPayload } from './paymentSettingsPayload'
+import {
+  buildPaymentSettingsPayload,
+  createPaymentSettingsValidation,
+} from './paymentSettingsPayload'
 import { buildEmailSettingsPayload } from './emailSettingsPayload'
 import { appendAuthSourceDefaultsToUpdateRequest } from './settingsFormHelpers'
 import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
@@ -102,6 +105,7 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
   const gatewayValidation = createGatewaySettingsValidation(form)
   const agreementValidation = createAgreementSettingsValidation(form, controllers.agreement)
   const identityValidation = createIdentitySettingsValidation(form, controllers.identity)
+  const paymentValidation = createPaymentSettingsValidation(form)
 
   /**
    * buildSettingsPayload validates current fields and returns the bulk request,
@@ -127,6 +131,7 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
     const normalizedDefaultSubscriptions = usersValidation.normalizeSubscriptions()
     if (normalizedDefaultSubscriptions === null) return null
     if (!identityValidation.validateCapabilities()) return null
+    if (!paymentValidation.validateExchangeRates()) return null
     generalValidation.normalizeOptionalUrls()
     const wechatStoredMode = identityValidation.normalizeStoredMode()
 

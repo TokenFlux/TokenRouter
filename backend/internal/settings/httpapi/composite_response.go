@@ -279,6 +279,8 @@ func buildSystemSettingsResponse(
 		PaymentEnabledTypes:                              paymentCfg.EnabledTypes,
 		PaymentBalanceDisabled:                           paymentCfg.BalanceDisabled,
 		PaymentBalanceRechargeMultiplier:                 paymentCfg.BalanceRechargeMultiplier,
+		PaymentBaseCurrency:                              paymentCfg.EffectiveBaseCurrency(),
+		PaymentExchangeRates:                             paymentCfg.EffectiveExchangeRates(),
 		PaymentSubscriptionUSDToCNYRate:                  paymentCfg.SubscriptionUSDToCNYRate,
 		PaymentRechargeFeeRate:                           paymentCfg.RechargeFeeRate,
 		PaymentMethodFees:                                paymentCfg.MethodFees,

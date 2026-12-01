@@ -493,6 +493,8 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   risk_control_enabled: boolean // Risk control enabled.
   cyber_session_block_enabled: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds: number // Cyber session block ttl seconds.
+  payment_base_currency: string // Payment pricing base currency.
+  payment_exchange_rates: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount: number // Payment min amount.
   payment_max_amount: number // Payment max amount.
   payment_daily_limit: number // Payment daily limit.
@@ -784,6 +786,8 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   risk_control_enabled?: boolean // Risk control enabled.
   cyber_session_block_enabled?: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds?: number // Cyber session block ttl seconds.
+  payment_base_currency?: string // Payment pricing base currency.
+  payment_exchange_rates?: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount?: number // Payment min amount.
   payment_max_amount?: number // Payment max amount.
   payment_daily_limit?: number // Payment daily limit.

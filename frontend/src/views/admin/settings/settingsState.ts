@@ -175,6 +175,8 @@ export function createSettingsForm() {
     backend_mode_enabled: false,
     hide_ccs_import_button: false,
     payment_enabled: false,
+    payment_base_currency: 'CNY',
+    payment_exchange_rates: {},
     payment_min_amount: 1,
     payment_max_amount: 10000,
     payment_daily_limit: 50000,

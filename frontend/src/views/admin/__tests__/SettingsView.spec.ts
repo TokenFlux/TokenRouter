@@ -718,6 +718,8 @@ const baseSettingsResponse = {
   payment_enabled: true,
   creative_enabled: true,
   creative_model_settings: [],
+  payment_base_currency: 'CNY',
+  payment_exchange_rates: {},
   payment_min_amount: 1,
   payment_max_amount: 10000,
   payment_daily_limit: 50000,
@@ -3276,5 +3278,66 @@ describe('admin SettingsView security tab controls', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  // An enabled Infini USD provider without a USD rate surfaces a quick-add prompt and blocks
+  // incomplete zero-rate saves. Entering a positive rate clears the warning, submits normalized
+  // multi-currency fields, and switching base currency clears old-base rates so stale figures
+  // cannot be reinterpreted in the new base unit.
+  it('warns on missing provider FX rates, validates positive rates, and clears rates on base switch', async () => {
+    getProviders.mockResolvedValueOnce({
+      data: [
+        {
+          id: 41,
+          provider_key: 'infini',
+          name: 'Infini Sandbox',
+          config: { currency: 'USD' },
+          supported_types: ['infini'],
+          enabled: true,
+          payment_mode: 'popup',
+          refund_enabled: false,
+          allow_user_refund: false,
+          limits: '',
+          sort_order: 1,
+        },
+      ],
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="payment-missing-fx-alert"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="quick-add-fx-USD"]').trigger('click')
+    await flushPromises()
+
+    // Saving before entering a positive rate rejects submission without calling updateSettings.
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateSettings).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="payment-fx-input-USD"]').setValue('7.25')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-missing-fx-alert"]').exists()).toBe(false)
+
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment_base_currency: 'CNY',
+        payment_exchange_rates: { USD: 7.25 },
+        payment_subscription_usd_to_cny_rate: 7.25,
+      }),
+    )
+
+    // Switching base currency to EUR clears CNY-denominated rates instead of keeping USD: 7.25 EUR.
+    updateSettings.mockClear()
+    const baseSelect = wrapper.getComponent('[data-testid="payment-base-currency"]')
+    await baseSelect.vm.$emit('update:modelValue', 'EUR')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-fx-row-USD"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="payment-missing-fx-alert"]').exists()).toBe(true)
   })
 })

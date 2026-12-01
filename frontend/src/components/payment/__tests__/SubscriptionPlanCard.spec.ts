@@ -98,6 +98,24 @@ describe('SubscriptionPlanCard', () => {
     expect(text).toContain('NZ$20NZD')
     expect(mountPlanCard('openai', 'CNY', 20).text()).toContain('¥10CNY')
     expect(mountPlanCard('openai').text()).toContain('$10')
+    const inheritedCny = mount(SubscriptionPlanCard, {
+      props: {
+        plan: {
+          id: 2,
+          name: 'CNY Base Plan',
+          description: '',
+          price: 99,
+          currency: '',
+          validity_days: 30,
+          validity_unit: 'day',
+          features: [],
+          for_sale: true,
+          sort_order: 1,
+        },
+        defaultCurrency: 'CNY',
+      },
+    })
+    expect(inheritedCny.text()).toContain('¥99')
   })
 
   // Plan titles include long Chinese, English, and unbroken text. The title region must retain

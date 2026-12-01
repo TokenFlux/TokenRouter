@@ -46,7 +46,7 @@
         }}</span>
         <span
           class="text-4xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-white"
-          >{{ plan.price }}</span
+          >{{ formattedPlanPrice }}</span
         >
         <span v-if="plan.currency" class="text-xs font-medium text-gray-500 dark:text-dark-400">{{
           plan.currency
@@ -56,7 +56,7 @@
           v-if="plan.original_price"
           class="ml-2 text-sm text-gray-400 line-through dark:text-dark-500"
         >
-          {{ planCurrencySymbol }}{{ plan.original_price
+          {{ planCurrencySymbol }}{{ formattedOriginalPrice
           }}<template v-if="plan.currency"> {{ plan.currency }}</template>
         </span>
       </div>
@@ -138,7 +138,7 @@ import { useI18n } from 'vue-i18n'
 import type { SubscriptionPlan } from '@/api/payment.types'
 import type { UserSubscription } from '@/api/subscriptions.types'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import { currencySymbol } from '@/utils/payment/currency'
+import { currencySymbol, roundPaymentAmount } from '@/utils/payment/currency'
 import { planValiditySuffix } from '@/utils/payment/validity'
 
 /**
@@ -151,13 +151,23 @@ import { planValiditySuffix } from '@/utils/payment/validity'
 const props = defineProps<{
   plan: SubscriptionPlan // displayed subscription plan
   activeSubscriptions?: UserSubscription[] // current user subscription records
+  defaultCurrency?: string // fallback currency when plan.currency is blank
 }>()
 const emit = defineEmits<{
   select: [plan: SubscriptionPlan] // requested subscription plan selection
 }>()
 const { t } = useI18n()
 const { formatBalanceAmount } = useBalanceDisplay()
-const planCurrencySymbol = computed(() => currencySymbol(props.plan.currency || 'USD'))
+const resolvedCardCurrency = computed(() => props.plan.currency || props.defaultCurrency || 'USD')
+const planCurrencySymbol = computed(() => currencySymbol(resolvedCardCurrency.value))
+const formattedPlanPrice = computed(() =>
+  roundPaymentAmount(props.plan.price, resolvedCardCurrency.value),
+)
+const formattedOriginalPrice = computed(() =>
+  props.plan.original_price
+    ? roundPaymentAmount(props.plan.original_price, resolvedCardCurrency.value)
+    : 0,
+)
 
 // Card presentation derives renewal, discount, quota, and duration from props; the parent owns
 // any selected plan and purchase side effects.

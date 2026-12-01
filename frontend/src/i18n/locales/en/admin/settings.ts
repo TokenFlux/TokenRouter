@@ -979,14 +979,31 @@ export default {
       enabledHint: 'Enable or disable the payment system',
       enabledPaymentTypes: 'Enabled Providers',
       enabledPaymentTypesHint: 'Disabling a provider will also disable its instances.',
+      baseCurrency: 'Pricing Base Currency',
+      baseCurrencyHint:
+        '3-letter ISO currency code used for balance top-ups, global limits, and unlabeled plans (default CNY)',
+      exchangeRatesTitle: 'Settlement Exchange Rates',
+      exchangeRatesHint:
+        'Enter rates as 1 foreign unit = X {baseCurrency} (for example, 1 USD = 7.25 CNY). Cross-currency gateways without a positive rate remain disabled at checkout.',
+      exchangeRatesEmpty:
+        'No foreign settlement rates configured. Same-currency gateways work directly; add a rate before enabling foreign-currency gateways.',
+      addExchangeRate: 'Add Currency Rate',
+      quickAddExchangeRate: 'Add {currency} Rate',
+      missingProviderRatesNotice:
+        'Configured {currencies} provider instances have no exchange rate yet. Those methods remain disabled at checkout until a rate is configured.',
+      removeExchangeRate: 'Remove rate',
+      exchangeRatePlaceholder: 'e.g. 7.25',
+      exchangeRatePositiveRequired:
+        'Enter a valid exchange rate greater than 0 for {currency}, or remove its row.',
+      exchangeRateCurrencyInvalid:
+        'Exchange rate currency must be a 3-letter ISO code different from base currency {baseCurrency}.',
       minAmount: 'Minimum Amount',
       maxAmount: 'Maximum Amount',
       dailyLimit: 'Daily Limit',
       balanceRechargeMultiplier: 'Balance Recharge Multiplier',
       balanceRechargeMultiplierHint:
-        'Multiplies the numeric recharge amount to calculate credited {unitName}. Applies to every payment currency.',
-      balanceRechargePreview:
-        'Example: a recharge amount of 1 credits {amount} {unitName}, in any payment currency.',
+        'Multiplies the recharge principal in the pricing base currency to calculate credited {unitName}. Credited balance stays consistent across settlement currencies.',
+      balanceRechargePreview: 'Example: recharging 1 {baseCurrency} credits {amount} {unitName}.',
       subscriptionUsdToCnyRate: 'Subscription USD to CNY Rate',
       subscriptionUsdToCnyRateHint:
         'CNY charged per 1 USD of plan price on CNY channels (e.g. 7.15). 0 or empty = disabled, plan price is charged as-is. When enabled, all plan prices must be set in USD',
@@ -994,16 +1011,16 @@ export default {
       rechargeFeeRate: 'Global Default Fee Rate',
       rechargeFeeRateHint:
         'Default percentage used when a payment method has no separate fee setting, 0 means no fee',
-      rechargeFeePreview: 'Preview: Recharge 100, fee {fee}',
+      rechargeFeePreview: 'Preview: Recharge {base}, fee {fee}',
       methodFeesTitle: 'Payment Method Fees',
       methodFeesHint:
-        'When separate settings are enabled, the method uses fixed fee plus fee rate. Otherwise it uses the global default rate.',
+        'When separate settings are enabled, the method charges fixed fee plus fee rate in its settlement currency. Otherwise it uses the global default rate.',
       paymentMethod: 'Payment Method',
       fixedFee: 'Fixed Fee',
       feeRate: 'Fee Rate',
       methodFeeResult: 'Fee Preview',
       methodFeeFallback: 'Uses global default fee rate',
-      methodFeePreview: 'Preview: fee {fee} on 100, pay {amount}',
+      methodFeePreview: 'Preview: fee {fee} on {base}, pay {amount}',
       orderTimeout: 'Order Timeout',
       orderTimeoutHint: 'In minutes, minimum 1',
       maxPendingOrders: 'Max Pending Orders',

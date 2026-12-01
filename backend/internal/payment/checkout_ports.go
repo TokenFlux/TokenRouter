@@ -35,11 +35,14 @@ type CheckoutDraft struct {
 	// substitutes ConfigDefaultMaxPendingOrders when it is nonpositive, counting
 	// pending and provider-processing rows in the checkout store.
 	MaxPending int
-	// DailyLimit and LimitAmount are compared with prior paid purchases by
-	// CreateCheckout. Balance history contributes PayAmount, subscription history
-	// contributes Amount, and a nonpositive DailyLimit disables that check.
-	// DailyLimit: daily purchase ceiling; LimitAmount: current purchase principal
+	// DailyLimit and LimitAmount are compared with prior paid purchases in
+	// BaseCurrency by CreateCheckout; a nonpositive DailyLimit disables that check.
+	// DailyLimit: daily purchase ceiling; LimitAmount: current base-currency principal
 	DailyLimit, LimitAmount float64
+	// BaseCurrency and ExchangeRates normalize historical multi-currency orders
+	// into one daily-limit unit during CreateCheckout.
+	BaseCurrency  string               // normalized pricing base currency
+	ExchangeRates ExchangeRateSettings // active pivot rates relative to BaseCurrency
 	// TimeoutMinutes is added to the store's current time when allocating
 	// expiration. BuildCheckoutDraft supplies the configured timeout or
 	// ConfigDefaultOrderTimeoutMin before persistence.
