@@ -83,7 +83,10 @@ func TestRechargeCreditRoundingAndStorageBounds(t *testing.T) {
 	}
 	for _, amount := range []float64{0, -1, 1e12, math.Inf(1), math.NaN()} {
 		require.False(t, IsValidCreditedBalance(amount))
+		require.False(t, IsValidPaymentAmount(amount))
 	}
 	require.True(t, IsValidCreditedBalance(0.01))
 	require.True(t, IsValidCreditedBalance(999999999999.99))
+	require.True(t, IsValidPaymentAmount(0.001))
+	require.True(t, IsValidPaymentAmount(999999999999.999))
 }

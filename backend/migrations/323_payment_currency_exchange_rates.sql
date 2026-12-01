@@ -1,36 +1,51 @@
--- Widen payment order and subscription plan monetary columns from DECIMAL(20,2)
--- to DECIMAL(20,4) so three-decimal ISO currencies (such as KWD, BHD, JOD, OMR,
--- TND, IQD, and LYD) persist exact charges without two-decimal rounding drift.
+-- Widen payment order and subscription plan monetary columns to at least
+-- DECIMAL(22,4) so three-decimal ISO currencies (such as KWD, BHD, JOD, OMR,
+-- TND, IQD, and LYD) persist exact charges without two-decimal rounding drift
+-- while preserving the full integer range of historical or wider columns.
 DO $$
+DECLARE
+    alter_clauses TEXT;
 BEGIN
-    IF EXISTS (
-        SELECT 1
-        FROM information_schema.columns
-        WHERE table_schema = current_schema()
-          AND table_name = 'payment_orders'
-          AND column_name = 'pay_amount'
-          AND numeric_scale < 4
-    ) THEN
-        ALTER TABLE payment_orders
-            ALTER COLUMN amount TYPE DECIMAL(20,4),
-            ALTER COLUMN pay_amount TYPE DECIMAL(20,4),
-            ALTER COLUMN fee_fixed TYPE DECIMAL(20,4),
-            ALTER COLUMN fee_rate_amount TYPE DECIMAL(20,4),
-            ALTER COLUMN fee_amount TYPE DECIMAL(20,4),
-            ALTER COLUMN refund_amount TYPE DECIMAL(20,4);
+    SELECT string_agg(
+        format(
+            'ALTER COLUMN %I TYPE DECIMAL(%s,%s)',
+            column_name,
+            GREATEST(numeric_precision + GREATEST(4 - numeric_scale, 0), 22),
+            GREATEST(numeric_scale, 4)
+        ),
+        ', '
+        ORDER BY ordinal_position
+    )
+    INTO alter_clauses
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'payment_orders'
+      AND column_name IN ('amount', 'pay_amount', 'fee_fixed', 'fee_rate_amount', 'fee_amount', 'refund_amount')
+      AND (numeric_precision < 22 OR numeric_scale < 4);
+
+    IF alter_clauses IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE payment_orders ' || alter_clauses;
     END IF;
 
-    IF EXISTS (
-        SELECT 1
-        FROM information_schema.columns
-        WHERE table_schema = current_schema()
-          AND table_name = 'subscription_plans'
-          AND column_name = 'price'
-          AND numeric_scale < 4
-    ) THEN
-        ALTER TABLE subscription_plans
-            ALTER COLUMN price TYPE DECIMAL(20,4),
-            ALTER COLUMN original_price TYPE DECIMAL(20,4);
+    SELECT string_agg(
+        format(
+            'ALTER COLUMN %I TYPE DECIMAL(%s,%s)',
+            column_name,
+            GREATEST(numeric_precision + GREATEST(4 - numeric_scale, 0), 22),
+            GREATEST(numeric_scale, 4)
+        ),
+        ', '
+        ORDER BY ordinal_position
+    )
+    INTO alter_clauses
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'subscription_plans'
+      AND column_name IN ('price', 'original_price')
+      AND (numeric_precision < 22 OR numeric_scale < 4);
+
+    IF alter_clauses IS NOT NULL THEN
+        EXECUTE 'ALTER TABLE subscription_plans ' || alter_clauses;
     END IF;
 END $$;
 

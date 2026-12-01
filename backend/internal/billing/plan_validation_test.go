@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -329,8 +330,10 @@ func TestNormalizePlanCurrency_NonLetter(t *testing.T) {
 }
 
 // TestValidatePlanCurrencyAmounts enforces zero-, two-, and three-decimal ISO
-// currency scales on plan sale and comparison prices. Fractional JPY and
-// three-decimal USD amounts must fail while three-decimal KWD prices succeed.
+// currency scales and the exclusive PlanPriceCeiling on plan sale and
+// comparison prices. Fractional JPY, three-decimal USD, and amounts reaching
+// PlanPriceCeiling must fail while three-decimal KWD prices below the ceiling
+// succeed.
 func TestValidatePlanCurrencyAmounts(t *testing.T) {
 	require.NoError(t, ValidatePlanCurrencyAmounts("JPY", 1500, ptrFloat(2000)))
 	require.Error(t, ValidatePlanCurrencyAmounts("JPY", 99.5, nil))
@@ -340,6 +343,22 @@ func TestValidatePlanCurrencyAmounts(t *testing.T) {
 	require.NoError(t, ValidatePlanCurrencyAmounts("KWD", 12.345, ptrFloat(15.675)))
 	require.Error(t, ValidatePlanCurrencyAmounts("KWD", 0.0004, nil))
 	require.NoError(t, ValidatePlanCurrencyAmounts("", 12.345, nil))
+	require.Error(t, ValidatePlanCurrencyAmounts("USD", PlanPriceCeiling, nil))
+	require.Error(t, ValidatePlanCurrencyAmounts("USD", 9.99, ptrFloat(PlanPriceCeiling)))
+	require.NoError(t, ValidatePlanCurrencyAmounts("KWD", PlanPriceCeiling-0.001, nil))
+}
+
+// TestValidatePlanRequiredAndPatch_RejectPriceCeilingAndNonFinite supplies
+// nonfinite prices and values at PlanPriceCeiling to creation and patch
+// validators. Both validators must reject out-of-range sale and comparison
+// prices before persistence opens a database transaction.
+func TestValidatePlanRequiredAndPatch_RejectPriceCeilingAndNonFinite(t *testing.T) {
+	for _, badPrice := range []float64{PlanPriceCeiling, math.Inf(1), math.NaN()} {
+		require.Error(t, ValidatePlanRequired("Pro", badPrice, 30, "days", nil))
+		require.Error(t, ValidatePlanRequired("Pro", 9.99, 30, "days", ptrFloat(badPrice)))
+		require.Error(t, ValidatePlanPatch(UpdatePlanRequest{Price: ptrFloat(badPrice)}))
+		require.Error(t, ValidatePlanPatch(UpdatePlanRequest{OriginalPrice: nullablePatchFloat(badPrice)}))
+	}
 }
 
 // ptrStr returns a pointer to the supplied string for optional plan patches.

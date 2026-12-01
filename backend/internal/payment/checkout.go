@@ -90,6 +90,11 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if plan != nil {
 		orderAmount = plan.Price
 		limitAmount = plan.Price
+		// Guard against legacy oversized plan prices even when FX conversion
+		// would reduce the gateway settlement principal below PaymentAmountCeiling.
+		if !IsValidPaymentAmount(orderAmount) {
+			return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount must be positive and less than 1000000000000")
+		}
 	} else if req.OrderType == OrderTypeBalance {
 		rates, err := ResolveBalanceRechargeRates(cfg.BalanceRechargeMultiplier, user.BalanceRechargeMultiplier)
 		if err != nil {
@@ -225,8 +230,9 @@ func (s *Checkout) GetBalanceRechargeRates(ctx context.Context, userID int64, gl
 
 // ValidateOrderInput rejects unsupported order types before selecting balance
 // or subscription rules. CreateOrder normalizes omitted types to balance;
-// balance purchases require finite positive principal within configured limits,
-// while subscriptions delegate sale-plan lookup using nonnil configuration.
+// balance purchases require finite positive principal below PaymentAmountCeiling
+// and within configured limits, while subscriptions delegate sale-plan lookup
+// using nonnil configuration.
 func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*SubscriptionPlan, error) {
 	if req.OrderType != OrderTypeBalance && req.OrderType != OrderTypeSubscription {
 		return nil, infraerrors.BadRequest("INVALID_CHECKOUT_ORDER_TYPE", "order_type must be balance or subscription")
@@ -239,6 +245,9 @@ func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderReques
 	}
 	if math.IsNaN(req.Amount) || math.IsInf(req.Amount, 0) || req.Amount <= 0 {
 		return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount must be a positive number")
+	}
+	if req.Amount >= PaymentAmountCeiling {
+		return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount must be less than 1000000000000")
 	}
 	if err := ValidateCreateOrderAmountCurrency(req.Amount, cfg.EffectiveBaseCurrency()); err != nil {
 		return nil, err
@@ -796,18 +805,22 @@ func (s *Checkout) ValidateSelectedCreateOrderInstance(ctx context.Context, req 
 	return nil
 }
 
-// CalculateCreateOrderPayAmount validates input currency precision, computes
-// configured fees and returns the formatted and float gateway charge. The fee
-// helper requires finite numeric inputs, while minor-unit conversion validates
+// CalculateCreateOrderPayAmount validates principal bounds and input currency
+// precision, computes configured fees, and returns the formatted and float
+// gateway charge. Both the settlement principal and the fee-inclusive gateway
+// charge must satisfy IsValidPaymentAmount before minor-unit conversion checks
 // the formatted representation.
 //
-// Input precision is checked before fee rounding, so unsupported fractional
-// base input is rejected rather than silently reduced. The completed fee
-// charge is formatted using currency precision, then checked for API
-// conversion before ParseFloat produces the response value. No independent
-// positive-business-amount or int64-overflow validation is added here;
-// checkout input and downstream participants retain those obligations.
+// Input range and precision are checked before fee rounding, so oversized or
+// unsupported fractional inputs are rejected rather than silently reduced or
+// persisted beyond safe storage precision. The completed fee charge is
+// formatted using currency precision, checked for API conversion, and parsed
+// back before verifying the upper bound again.
 func CalculateCreateOrderPayAmount(limitAmount float64, methodFee FeeConfig, currency string) (FeeBreakdown, string, float64, error) {
+	if !IsValidPaymentAmount(limitAmount) {
+		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "payment amount must be positive and less than 1000000000000").
+			WithMetadata(map[string]string{"currency": currency})
+	}
 	if err := ValidateCreateOrderAmountCurrency(limitAmount, currency); err != nil {
 		return FeeBreakdown{}, "", 0, err
 	}
@@ -820,6 +833,10 @@ func CalculateCreateOrderPayAmount(limitAmount float64, methodFee FeeConfig, cur
 	payAmount, err := strconv.ParseFloat(payAmountStr, 64)
 	if err != nil {
 		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "invalid payment amount").
+			WithMetadata(map[string]string{"currency": currency})
+	}
+	if !IsValidPaymentAmount(payAmount) {
+		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "payment amount must be positive and less than 1000000000000").
 			WithMetadata(map[string]string{"currency": currency})
 	}
 	return feeBreakdown, payAmountStr, payAmount, nil

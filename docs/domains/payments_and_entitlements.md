@@ -81,6 +81,7 @@
 
 - 缺汇率拦截：计价币种与渠道结算币种相同时直接按目标币种精度取整，不依赖汇率表。跨币种结算缺少任一侧正数汇率时，买方结账页置灰该支付方式并提示缺失币种，后端 `CreateOrder` 在落库和调用上游前返回 `400 PAYMENT_CURRENCY_RATE_MISSING`。切换 `PAYMENT_BASE_CURRENCY` 但未同时提交新汇率表时，系统自动清空旧基准下的外币汇率，防止将旧基准汇率误当作新基准使用。
 - 极小金额保护：正数计价本金折算后若按结算币种精度四舍五入为 `0`，或跨币种余额订单发起极小比例部分退款导致渠道应退金额四舍五入为 `0`，均直接返回 `400 INVALID_AMOUNT`。
+- 金额上界保护：余额下单本金、渠道实付金额（含手续费）及订阅套餐价格（含原价）均须小于 1 万亿（`1000000000000`），超出时在落库前返回 `400 INVALID_AMOUNT` 或套餐价格校验错误。
 - 快照与标题：`plan_snapshot.currency` 始终记录解析后的计价币种，`provider_snapshot` 同步保存 `pricing_currency`、`pricing_amount`、`settlement_base_amount`、`exchange_rate`、`base_currency` 和 `base_amount`。余额订单未自定义前后缀时，默认商品标题使用折算后的结算本金与结算币种，与上游收银台账单一致。
 - 跨币种每日限额：全局 `DAILY_RECHARGE_LIMIT` 按 `PAYMENT_BASE_CURRENCY` 核算。当日已付订单优先累加快照中同基准币种的 `base_amount`；缺少同基准快照的历史或改基准前订单按订单币种与当前汇率折算回基准币种，缺失对应汇率时返回 `400 PAYMENT_CURRENCY_RATE_MISSING` 拒绝下单。
 

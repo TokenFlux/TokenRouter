@@ -654,3 +654,26 @@ func TestPaymentSubjectAndPrepareExchangeRates(t *testing.T) {
 	_, err = PreparePaymentConfig(UpdatePaymentConfigRequest{ExchangeRates: negative})
 	require.Equal(t, "INVALID_PAYMENT_EXCHANGE_RATES", apperror.Reason(err))
 }
+
+// TestCheckoutRejectsPaymentAmountsAtOrAboveCeiling supplies balance principals
+// and fee-inclusive gateway charges that reach or exceed PaymentAmountCeiling.
+// Both order input validation and pay-amount calculation must reject them with
+// INVALID_AMOUNT before persisting order rows.
+func TestCheckoutRejectsPaymentAmountsAtOrAboveCeiling(t *testing.T) {
+	t.Parallel()
+
+	svc := NewCheckout(nil, nil, nil, nil, CheckoutRuntime{})
+	_, err := svc.ValidateOrderInput(t.Context(), CreateOrderRequest{
+		OrderType: OrderTypeBalance,
+		Amount:    PaymentAmountCeiling,
+	}, &PaymentConfig{})
+	require.Equal(t, "INVALID_AMOUNT", apperror.Reason(err))
+
+	_, _, _, err = CalculateCreateOrderPayAmount(PaymentAmountCeiling, FeeConfig{}, "CNY")
+	require.Equal(t, "INVALID_AMOUNT", apperror.Reason(err))
+
+	// A principal just below the ceiling that crosses PaymentAmountCeiling after
+	// channel fees must also be rejected before checkout persistence.
+	_, _, _, err = CalculateCreateOrderPayAmount(PaymentAmountCeiling-1, FeeConfig{FixedFee: 1}, "CNY")
+	require.Equal(t, "INVALID_AMOUNT", apperror.Reason(err))
+}

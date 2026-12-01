@@ -54,10 +54,10 @@ func (SubscriptionPlan) Fields() []ent.Field {
 		// trimmed and uppercased by that service helper.
 		// Listed product amount.
 		field.Float("price").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}),
+			SchemaType(map[string]string{dialect.Postgres: "decimal(22,4)"}),
 		// Optional comparison amount.
 		field.Float("original_price").
-			SchemaType(map[string]string{dialect.Postgres: "decimal(20,4)"}).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(22,4)"}).
 			Optional().
 			Nillable(),
 		// Product currency code.

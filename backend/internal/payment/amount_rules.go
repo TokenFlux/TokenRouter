@@ -25,15 +25,19 @@ import (
 // Currency-specific precision governs that channel result, while
 // reasoning-point credits retain their own two-decimal rounding.
 
-// Amount defaults govern recharge scaling and legacy payment comparison
-// tolerance, while currency helpers select finer margins for three-decimal
-// API amounts.
+// Amount defaults govern recharge scaling, legacy payment comparison
+// tolerance, and exclusive upper bounds for credited and gateway money, while
+// currency helpers select finer margins for three-decimal API amounts.
 const (
 	DefaultBalanceRechargeMultiplier = 1.0  // one-to-one recharge credit
 	ProviderAmountTolerance          = 0.01 // legacy absolute payment margin
 	// BalanceCreditCeiling is exclusive because redemption values and wallet
 	// balances use numeric(20,8), leaving twelve integer digits for credited units.
 	BalanceCreditCeiling = 1e12
+	// PaymentAmountCeiling is exclusive for checkout principals and gateway
+	// charges, keeping three-decimal currency amounts exact in float64 and well
+	// inside DECIMAL(22,4) storage and int64 minor-unit scaling.
+	PaymentAmountCeiling = BalanceCreditCeiling
 )
 
 // BalanceRechargeRates carries the default, personal, and effective checkout rates.
@@ -49,6 +53,12 @@ type BalanceRechargeRates struct {
 // and redemption storage amounts.
 func IsValidCreditedBalance(amount float64) bool {
 	return amount > 0 && amount < BalanceCreditCeiling && !math.IsNaN(amount) && !math.IsInf(amount, 0)
+}
+
+// IsValidPaymentAmount reports whether a checkout principal or gateway charge
+// is finite, positive, and below PaymentAmountCeiling.
+func IsValidPaymentAmount(amount float64) bool {
+	return amount > 0 && amount < PaymentAmountCeiling && !math.IsNaN(amount) && !math.IsInf(amount, 0)
 }
 
 // ResolveBalanceRechargeRates selects an account override or the normalized
