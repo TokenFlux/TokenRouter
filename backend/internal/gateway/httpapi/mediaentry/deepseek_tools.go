@@ -65,6 +65,7 @@ func (p *deepSeekToolRun) Run(ctx context.Context) error {
 	}
 	selection, err := p.selectProvider(ctx)
 	if err != nil {
+		p.log.Warn("deepseek_tool.select_failed", zap.String("tool", string(p.input.Spec.Tool)), zap.Error(err))
 		return err
 	}
 	if selection == nil || selection.Provider == nil {
