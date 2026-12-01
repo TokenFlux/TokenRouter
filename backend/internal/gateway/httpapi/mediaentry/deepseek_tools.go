@@ -205,9 +205,12 @@ func (p *deepSeekToolRun) settle(ctx context.Context, body []byte) {
 	if p.selection == nil || p.selection.Provider == nil {
 		return
 	}
+	// The vendor model name, not the bare tool suffix, is what a pricing card lists,
+	// so settlement matches the configured per-request card for this tool.
+	toolModel := "deepseek-" + string(p.input.Spec.Tool)
 	value := &forward.OpenAIResult{
-		Model:         string(p.input.Spec.Tool),
-		UpstreamModel: string(p.input.Spec.Tool),
+		Model:         toolModel,
+		UpstreamModel: toolModel,
 		ToolUnits:     float64(units),
 	}
 	key, _ := keyhttp.GetAPIKeyFromContext(p.c)
