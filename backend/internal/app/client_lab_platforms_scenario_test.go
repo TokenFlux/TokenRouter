@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,11 +47,11 @@ const (
 )
 
 // TestClientLabAntigravityAndQoderScenarios executes real Codex, Claude Code,
-// and pi CLI subprocesses against Antigravity OAuth (Claude and Gemini
-// v1internal) and Qoder COSY upstreams when TOKENROUTER_CLIENTLAB=1 is enabled
-// in scripted mode. Every subtest asserts strict upstream envelope compliance,
-// zero gateway 5xx responses, real CLI workspace side effects, and exact
-// per-request UsageLog settlement.
+// pi, and DeepSeek Harness (dsh) CLI subprocesses against Antigravity OAuth
+// (Claude and Gemini v1internal) and Qoder COSY upstreams when
+// TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode. Every subtest asserts
+// strict upstream envelope compliance, zero gateway 5xx responses, real CLI
+// workspace side effects, and exact per-request UsageLog settlement.
 func TestClientLabAntigravityAndQoderScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -71,7 +73,7 @@ func TestClientLabAntigravityAndQoderScenarios(t *testing.T) {
 	// non-reasoning CLI invocations map cleanly to thinkingBudget=0.
 	agGeminiSpec.upstreamModel = "gemini-2.5-flash"
 	qoderSpec := stage6QoderLabProviderSpec()
-	cliSlugs := []string{"claude_default", "codex", "pi_chat"}
+	cliSlugs := []string{"claude_default", "codex", "pi_chat", "dsh"}
 
 	t.Run(clientLabScenarioAntigravityCore, func(t *testing.T) {
 		for _, agSpec := range []labProviderKindSpec{agClaudeSpec, agGeminiSpec} {
@@ -146,6 +148,7 @@ func TestClientLabAntigravityAndQoderScenarios(t *testing.T) {
 			{name: "json_pi_chat", profSlug: "pi_chat", format: "json"},
 			{name: "dsml_claude_default", profSlug: "claude_default", format: "dsml"},
 			{name: "dsml_pi_chat", profSlug: "pi_chat", format: "dsml"},
+			{name: "dsml_dsh", profSlug: "dsh", format: "dsml"},
 		}
 		for _, tc := range textToolCases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -198,12 +201,12 @@ func TestClientLabCloudAndOAuthExtendedScenarios(t *testing.T) {
 		providerKind string   // labProviderKindSpec.kind from stage7RemainingClientLabRoutes
 		profiles     []string // CLI profile slugs exercised on this platform
 	}{
-		{providerKind: "anthropic_bedrock", profiles: []string{"codex", "claude_default"}},
+		{providerKind: "anthropic_bedrock", profiles: []string{"codex", "claude_default", "dsh"}},
 		{providerKind: "anthropic_vertex", profiles: []string{"codex", "claude_default"}},
 		{providerKind: "anthropic_oauth", profiles: []string{"codex", "pi_chat"}},
 		{providerKind: "openai_oauth", profiles: []string{"claude_default", "pi_chat"}},
 		{providerKind: "gemini_oauth", profiles: []string{"codex", "claude_default"}},
-		{providerKind: "kimi_responses", profiles: []string{"claude_default", "pi_chat"}},
+		{providerKind: "kimi_responses", profiles: []string{"claude_default", "pi_chat", "dsh"}},
 		{providerKind: "zhipu_messages", profiles: []string{"codex", "pi_chat"}},
 	}
 
@@ -241,12 +244,9 @@ func runAntigravityClaude400RecoveryCell(t *testing.T, labRoot string, route cli
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioAntigravitySwitch)
 	doneToken := "AG_400_OK_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > ag_rec.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > ag_rec.txt", token))
 
-	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_ag400_1", route.profile.shellToolName, string(argsBytes))
+	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_ag400_1", route.profile.shellToolName, argsJSON)
 	turn2SSE := buildUpstreamTextSSE(protocol.ProtocolGeminiGenerateContent, route.provider.upstreamModel, "ag400_2", "Antigravity recovery ok: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(protocol.ProtocolGeminiGenerateContent, route.provider.upstreamModel, "ag400_bg", "Background")
 
@@ -402,9 +402,7 @@ func runQoderCoreClientLabCell(t *testing.T, labRoot string, route clientLabRout
 	doneToken := "QODER_DONE_" + token
 
 	marshalCmd := func(cmd string) string {
-		raw, err := json.Marshal(map[string]string{route.profile.shellCommandField: cmd})
-		require.NoError(t, err)
-		return string(raw)
+		return route.profile.marshalShellToolArgs(cmd)
 	}
 
 	var qUp *protocolLabQoderUpstream
@@ -534,20 +532,33 @@ func runQoderTextToolClientLabCell(t *testing.T, labRoot string, route clientLab
 			if toolResCount >= 1 {
 				sseBytes = buildQoderTextSSE("Qoder text-tool done: " + doneToken)
 			} else if wireShell != "" {
+				argsMap := route.profile.shellToolArgs(shellCmd)
+				argKeys := slices.Sorted(maps.Keys(argsMap))
 				var textPayload string
 				switch format {
 				case "xml":
-					textPayload = fmt.Sprintf("Running shell: <tool_call>%s<arg_key>%s</arg_key><arg_value>%s</arg_value></tool_call>",
-						wireShell, route.profile.shellCommandField, shellCmd)
+					var b strings.Builder
+					_, _ = b.WriteString("Running shell: <tool_call>")
+					_, _ = b.WriteString(wireShell)
+					for _, k := range argKeys {
+						_, _ = fmt.Fprintf(&b, "<arg_key>%s</arg_key><arg_value>%s</arg_value>", k, argsMap[k])
+					}
+					_, _ = b.WriteString("</tool_call>")
+					textPayload = b.String()
 				case "json":
 					argsJSON, _ := json.Marshal(map[string]any{
 						"name":      wireShell,
-						"arguments": map[string]string{route.profile.shellCommandField: shellCmd},
+						"arguments": argsMap,
 					})
 					textPayload = "Running shell: <tool_call>" + string(argsJSON) + "</tool_call>"
 				case "dsml":
-					textPayload = fmt.Sprintf("Running shell: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name=%q><｜｜DSML｜｜parameter name=%q>%s</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>",
-						wireShell, route.profile.shellCommandField, shellCmd)
+					var b strings.Builder
+					_, _ = fmt.Fprintf(&b, "Running shell: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name=%q>", wireShell)
+					for _, k := range argKeys {
+						_, _ = fmt.Fprintf(&b, "<｜｜DSML｜｜parameter name=%q>%s</｜｜DSML｜｜parameter>", k, argsMap[k])
+					}
+					_, _ = b.WriteString("</｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>")
+					textPayload = b.String()
 				}
 				// Split across two chunks so the streaming text-tool tag parser
 				// exercises cross-chunk buffering on every format.
@@ -613,10 +624,7 @@ func runQoderToNativeSwitchCell(
 	token := generateClientLabMarker(t, clientLabModeScripted, slug, clientLabScenarioQoderTextTools)
 	doneToken := "QODER_SW_OK_" + token
 
-	cmdArgs, err := json.Marshal(map[string]string{
-		prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > qoder_sw.txt", token),
-	})
-	require.NoError(t, err)
+	cmdArgs := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > qoder_sw.txt", token))
 
 	var qUp *protocolLabQoderUpstream
 	qUp = &protocolLabQoderUpstream{
@@ -627,7 +635,7 @@ func runQoderToNativeSwitchCell(
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			if wireShell != "" && countQoderToolResults(raw) == 0 {
-				_, _ = w.Write(buildQoderToolCallSSE("call_qsw_1", wireShell, string(cmdArgs),
+				_, _ = w.Write(buildQoderToolCallSSE("call_qsw_1", wireShell, cmdArgs,
 					"Qoder reasoning before switching to native provider."))
 				return
 			}

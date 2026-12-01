@@ -4,8 +4,9 @@
   "private": true,
   "description": "Pinned CLI agent clients for TokenRouter T6 protocol conversion laboratory tests.",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.330",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@openai/codex": "0.171.0"
+    "@anthropic-ai/claude-code": "2.1.333",
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@openai/codex": "0.172.0"
   }
 }

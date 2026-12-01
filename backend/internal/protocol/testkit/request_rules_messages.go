@@ -53,7 +53,9 @@ var messagesAllowedTopLevelKeys = map[string]bool{
 // strictly below max_tokens.
 //
 // Setting opts.StrictTopLevel rejects unknown root fields, and including
-// "passback" in opts.DialectRules permits unsigned historical thinking blocks.
+// "passback" in opts.DialectRules permits unsigned historical thinking blocks
+// and omitted thinking.budget_tokens on enabled thinking (as sent by DeepSeek
+// Harness native Messages requests).
 func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleViolation {
 	var violations []RuleViolation
 	add := func(ruleID, path, msg string) {
@@ -90,6 +92,7 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 		add("MSG-MAX-TOKENS", "$.max_tokens", "max_tokens must be a positive integer")
 	}
 
+	passback := opts.HasDialect("passback")
 	thinkingEnabled := false
 	if thObj, hasTh, okTh := nodeObjectField(root, "thinking"); hasTh {
 		if !okTh {
@@ -100,7 +103,14 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 			case "enabled":
 				thinkingEnabled = true
 				budget, hasB, okB := nodeIntField(thObj, "budget_tokens")
-				if !hasB || !okB || budget <= 0 {
+				if !hasB {
+					// Strict Anthropic Messages requires a positive budget_tokens when thinking
+					// is enabled, whereas passback dialects (such as DeepSeek Messages) accept
+					// effort-driven enabled thinking without a token budget.
+					if !passback {
+						add("MSG-MAX-TOKENS", "$.thinking.budget_tokens", "thinking.budget_tokens must be a positive integer when thinking.type is \"enabled\"")
+					}
+				} else if !okB || budget <= 0 {
 					add("MSG-MAX-TOKENS", "$.thinking.budget_tokens", "thinking.budget_tokens must be a positive integer when thinking.type is \"enabled\"")
 				} else if hasMax && okMax && maxTokens > 0 && budget >= maxTokens {
 					add("MSG-MAX-TOKENS", "$.thinking.budget_tokens", fmt.Sprintf("thinking.budget_tokens (%d) must be strictly less than max_tokens (%d)", budget, maxTokens))
@@ -139,7 +149,6 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 		return violations
 	}
 
-	passback := opts.HasDialect("passback")
 	prevRole := ""
 	var pendingToolUseIDs []string
 	pendingFromMsg := -1

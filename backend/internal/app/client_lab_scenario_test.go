@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,18 +40,18 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// client_lab_scenario_test.go drives real Codex CLI, Claude Code, and pi coding
-// agent subprocesses against registered gateway routes in http_routes.go,
-// gateway_middleware.go, gateway_selection.go, gateway_openai_text_http.go,
-// gateway_openai_text_execution.go, gateway_openai_attempts.go,
-// gateway_response_output.go, gateway_grok_execution.go,
-// gateway_openai_ws_http.go, gateway_ws_connections.go,
-// gateway_messages_http.go, gateway_messages_execution.go,
-// gateway_message_attempts.go, gateway_google.go, gateway_count_tokens.go,
-// gateway_openai_tokens.go, and gateway_models.go. Pure self-consistency laws
-// cannot expose shared protocol misunderstandings between an encoder and
-// decoder, so T6 pairs real CLI request builders and SSE consumers with strict
-// mockupstream validators.
+// client_lab_scenario_test.go drives real Codex CLI, Claude Code, pi coding
+// agent, and DeepSeek Harness (dsh) subprocesses against registered gateway
+// routes in http_routes.go, gateway_middleware.go, gateway_selection.go,
+// gateway_openai_text_http.go, gateway_openai_text_execution.go,
+// gateway_openai_attempts.go, gateway_response_output.go,
+// gateway_grok_execution.go, gateway_openai_ws_http.go,
+// gateway_ws_connections.go, gateway_messages_http.go,
+// gateway_messages_execution.go, gateway_message_attempts.go,
+// gateway_google.go, gateway_count_tokens.go, gateway_openai_tokens.go, and
+// gateway_models.go. Pure self-consistency laws cannot expose shared protocol
+// misunderstandings between an encoder and decoder, so T6 pairs real CLI
+// request builders and SSE consumers with strict mockupstream validators.
 //
 // Scripted runs execute inside isolated temporary directories with synthetic
 // lab API keys and deterministic or per-run random markers, verifying native
@@ -85,9 +86,10 @@ const (
 
 	// Pinned npm package versions match tools/clientlab/package.json so corpus
 	// metadata and template assertions stay aligned with the lockfile.
-	pinnedCodexVersion      = "0.171.0" // locked @openai/codex version
-	pinnedClaudeCodeVersion = "2.1.330" // locked @anthropic-ai/claude-code version
-	pinnedPiVersion         = "1.6.0"   // locked @earendil-works/pi-coding-agent version
+	pinnedCodexVersion      = "0.172.0"    // locked @openai/codex version
+	pinnedClaudeCodeVersion = "2.1.333"    // locked @anthropic-ai/claude-code version
+	pinnedPiVersion         = "1.7.0"      // locked @earendil-works/pi-coding-agent version
+	pinnedDshVersion        = "0.2.2-rc.5" // locked @deepseek-ai/dsh version
 
 	// T6 law, scenario slugs, and synthetic auth constants identify client
 	// laboratory cells and local gateway credentials.
@@ -104,7 +106,7 @@ const (
 	clientLabAPIKeyEnvName          = "TOKENROUTER_LAB_API_KEY"      // env var carrying the synthetic gateway key
 	clientLabSyntheticAPIKey        = "lab-api-key"                  // synthetic bearer/API key value for local routes
 	clientLabRecordedTokenSeed      = "tr_clientlab_recorded_marker" // deterministic marker prefix in record mode
-	clientLabCaptureDate            = "2026-11-21"                   // capture date recorded in corpus meta.json
+	clientLabCaptureDate            = "2026-12-01"                   // capture date recorded in corpus meta.json
 
 	// Subprocess execution budgets bound scripted and live CLI invocations so
 	// malformed streams fail promptly instead of hanging test suites.
@@ -127,6 +129,7 @@ const (
 	clientDriverCodex      clientDriverKind = "codex"       // OpenAI Codex CLI adapter
 	clientDriverClaudeCode clientDriverKind = "claude-code" // Anthropic Claude Code CLI adapter
 	clientDriverPi         clientDriverKind = "pi"          // pi coding agent CLI adapter
+	clientDriverDsh        clientDriverKind = "dsh"         // DeepSeek Harness CLI adapter
 )
 
 var (
@@ -163,8 +166,9 @@ var (
 		"WINDIR",
 	}
 
-	// clientLabProfiles defines the seven CLI configurations covering Codex,
-	// Claude Code (--bare and default), and pi across its four wire APIs.
+	// clientLabProfiles defines the eight CLI configurations covering Codex,
+	// Claude Code (--bare and default), pi across its four wire APIs, and
+	// DeepSeek Harness (native llm-deepseek Messages adapter).
 	clientLabProfiles = []clientLabProfile{
 		{
 			slug:                 "codex",
@@ -263,6 +267,22 @@ var (
 			nativeProviderKind:   "gemini",
 			providerKinds:        []string{"gemini"},
 		},
+		{
+			slug:              "dsh",
+			driver:            clientDriverDsh,
+			corpusClient:      "dsh",
+			version:           pinnedDshVersion,
+			clientProtocol:    protocol.ProtocolAnthropicMessages,
+			clientModel:       "deepseek-flash",
+			shellToolName:     "bash",
+			shellCommandField: "command",
+			shellDefaultArgs: map[string]string{
+				"description": "Run lab verification command",
+			},
+			corpusScenarioSuffix: "",
+			nativeProviderKind:   "deepseek_anthropic",
+			providerKinds:        []string{"deepseek_anthropic", "openai", "openai_chat", "gemini"},
+		},
 	}
 )
 
@@ -276,23 +296,27 @@ type clientDriverKind string
 
 // clientLabProfile describes one CLI agent configuration and its target upstreams.
 type clientLabProfile struct {
-	slug   string           // unique route prefix such as "claude_bare" or "pi_chat"
+	slug   string           // unique route prefix such as "claude_bare", "pi_chat", or "dsh"
 	driver clientDriverKind // CLI driver implementation kind
 	// claudeBare adds --bare when driver is clientDriverClaudeCode so T6 covers
 	// both minimal-tool and full-beta Claude Code request surfaces.
 	claudeBare bool // enables Claude Code minimal --bare mode
 	// piAPI names the model-level wire API selected in models.json when driver
 	// is clientDriverPi; non-pi profiles leave it empty.
-	piAPI                string              // pi model API identifier in models.json
-	corpusClient         string              // corpus/clients/<client> directory name
-	version              string              // pinned npm package version
-	clientProtocol       protocol.ProtocolID // wire protocol spoken to the gateway
-	clientModel          string              // model ID sent by the CLI client
-	shellToolName        string              // built-in shell tool name declared by this CLI
-	shellCommandField    string              // JSON property name carrying the shell command string
-	corpusScenarioSuffix string              // scenario slug suffix distinguishing recorded variants
-	nativeProviderKind   string              // provider kind serving native passthrough control
-	providerKinds        []string            // ordered provider kinds tested with this profile
+	piAPI             string              // pi model API identifier in models.json
+	corpusClient      string              // corpus/clients/<client> directory name
+	version           string              // pinned npm package version
+	clientProtocol    protocol.ProtocolID // wire protocol spoken to the gateway
+	clientModel       string              // model ID sent by the CLI client
+	shellToolName     string              // built-in shell tool name declared by this CLI
+	shellCommandField string              // JSON property name carrying the shell command string
+	// shellDefaultArgs supplies extra required string properties merged into
+	// shell tool calls alongside shellCommandField (such as DeepSeek Harness
+	// bash's required description field); profiles needing only the command leave it nil.
+	shellDefaultArgs     map[string]string // extra required shell tool arguments
+	corpusScenarioSuffix string            // scenario slug suffix distinguishing recorded variants
+	nativeProviderKind   string            // provider kind serving native passthrough control
+	providerKinds        []string          // ordered provider kinds tested with this profile
 }
 
 // clientLabRoute pairs one clientLabProfile with one upstream labProviderKindSpec.
@@ -505,6 +529,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.Equal(t, pinnedCodexVersion, gjson.GetBytes(pkgBytes, `dependencies.@openai/codex`).String())
 		require.Equal(t, pinnedClaudeCodeVersion, gjson.GetBytes(pkgBytes, `dependencies.@anthropic-ai/claude-code`).String())
 		require.Equal(t, pinnedPiVersion, gjson.GetBytes(pkgBytes, `dependencies.@earendil-works/pi-coding-agent`).String())
+		require.Equal(t, pinnedDshVersion, gjson.GetBytes(pkgBytes, `dependencies.@deepseek-ai/dsh`).String())
 
 		lockBytes, err := os.ReadFile(filepath.Join(labRoot, "package-lock.json"))
 		require.NoError(t, err)
@@ -512,6 +537,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.Equal(t, pinnedCodexVersion, gjson.GetBytes(lockBytes, `packages.node_modules/@openai/codex.version`).String())
 		require.Equal(t, pinnedClaudeCodeVersion, gjson.GetBytes(lockBytes, `packages.node_modules/@anthropic-ai/claude-code.version`).String())
 		require.Equal(t, pinnedPiVersion, gjson.GetBytes(lockBytes, `packages.node_modules/@earendil-works/pi-coding-agent.version`).String())
+		require.Equal(t, pinnedDshVersion, gjson.GetBytes(lockBytes, `packages.node_modules/@deepseek-ai/dsh.version`).String())
 	})
 
 	t.Run("templates render cleanly without unreplaced placeholders", func(t *testing.T) {
@@ -538,6 +564,12 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 				require.NoError(t, readErr)
 				query := fmt.Sprintf(`providers.lab.models.#(id==%q).api`, prof.clientModel)
 				require.Equal(t, prof.piAPI, gjson.GetBytes(modelsRaw, query).String())
+			}
+			if prof.driver == clientDriverDsh {
+				patchRaw, readErr := os.ReadFile(filepath.Join(inv.configDir, "patch.yml"))
+				require.NoError(t, readErr)
+				require.Contains(t, string(patchRaw), "baseURL: "+gwURL)
+				require.Contains(t, string(patchRaw), "model: "+prof.clientModel)
 			}
 		}
 	})
@@ -646,6 +678,42 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.Equal(t, "s1", piSilentErr.sessionID)
 		require.NotEmpty(t, piSilentErr.errorMessages)
 		require.Contains(t, piSilentErr.errorMessages[0], "400 invalid schema")
+
+		dshOK := parseDshJSONLOutput(strings.Join([]string{
+			`{"type":"session","sessionId":"session-dsh-1","cwd":"/tmp/work"}`,
+			`{"type":"status","phase":"turn_start","turn":1}`,
+			`{"type":"tool_call","callId":"call_1","tool":"bash","input":{"description":"Write marker","command":"printf ok > result.txt"}}`,
+			`{"type":"tool_result","callId":"call_1","status":"completed","result":"(no output)"}`,
+			`{"type":"text","text":"done dsh_ok"}`,
+			`{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"completed"}}`,
+			`{"type":"final","sessionId":"session-dsh-1","reason":{"kind":"completed"},"text":"done dsh_ok"}`,
+		}, "\n"))
+		require.True(t, dshOK.completed)
+		require.Equal(t, "session-dsh-1", dshOK.sessionID)
+		require.Equal(t, 1, dshOK.toolExecutions)
+		require.Equal(t, "done dsh_ok", dshOK.finalText)
+		require.Empty(t, dshOK.errorMessages)
+		require.Empty(t, dshOK.toolErrors)
+
+		dshToolFail := parseDshJSONLOutput(strings.Join([]string{
+			`{"type":"session","sessionId":"session-dsh-2","cwd":"/tmp/work"}`,
+			`{"type":"tool_result","callId":"call_1","status":"completed","result":"[stderr]\nmissing\n[exit code: 1]"}`,
+			`{"type":"tool_result","callId":"call_2","status":"error","result":"invalid args","error":{"code":"INVALID_ARGS"}}`,
+			`{"type":"final","sessionId":"session-dsh-2","reason":{"kind":"completed"},"text":"recovered"}`,
+		}, "\n"))
+		require.True(t, dshToolFail.completed)
+		require.Empty(t, dshToolFail.errorMessages)
+		require.Equal(t, 2, dshToolFail.toolExecutions)
+		require.Len(t, dshToolFail.toolErrors, 2)
+
+		dshErr := parseDshJSONLOutput(strings.Join([]string{
+			`{"type":"session","sessionId":"session-dsh-3","cwd":"/tmp/work"}`,
+			`{"type":"status","phase":"turn_end","turn":1,"reason":{"kind":"error","error":{"message":"bad request","code":"INVALID_REQUEST","status":400}}}`,
+			`{"type":"final","sessionId":"session-dsh-3","reason":{"kind":"error","error":{"message":"bad request","code":"INVALID_REQUEST","status":400}},"text":""}`,
+		}, "\n"))
+		require.False(t, dshErr.completed)
+		require.NotEmpty(t, dshErr.errorMessages)
+		require.Contains(t, dshErr.errorMessages[0], "bad request")
 	})
 
 	t.Run("concurrency resolver and extended invocation options build expected CLI arguments", func(t *testing.T) {
@@ -713,6 +781,22 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		require.Contains(t, piInv.args, "--extension")
 		require.Contains(t, piInv.args, "--session")
 		require.Contains(t, piInv.args, "@"+imgFile)
+
+		dshInv := prepareClientLabInvocationWithOptions(t, labRoot, findClientLabProfile("dsh"), "http://127.0.0.1:18080", "Verify", clientLabInvocationOptions{
+			reasoningEffort: "high",
+			mcpConfigPath:   "/tmp/mock_mcp_server.mjs",
+			resumeSessionID: "session-dsh-123",
+		})
+		require.Contains(t, dshInv.args, "--profile")
+		require.Contains(t, dshInv.args, "headless")
+		require.Contains(t, dshInv.args, "--json")
+		require.Contains(t, dshInv.args, "--session-id")
+		require.Contains(t, dshInv.args, "session-dsh-123")
+		dshPatchBytes, err := os.ReadFile(filepath.Join(dshInv.configDir, "patch.yml"))
+		require.NoError(t, err)
+		require.Contains(t, string(dshPatchBytes), "thinking: enabled")
+		require.Contains(t, string(dshPatchBytes), "reasoningEffort: high")
+		require.Contains(t, string(dshPatchBytes), "@deepseek-ai/dsh-mcp-client")
 	})
 
 	t.Run("gateway ingress recorder captures client requests without 5xx", func(t *testing.T) {
@@ -750,7 +834,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hello from /Users/alice"}]}`))
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer sk-proj-1234567890abcdefghijklmnop")
-		req.Header.Set("User-Agent", "pi/1.6.0")
+		req.Header.Set("User-Agent", "pi/"+pinnedPiVersion)
 		chatResp, err := srv.Client().Do(req)
 		require.NoError(t, err)
 		_, _ = io.Copy(io.Discard, chatResp.Body)
@@ -786,13 +870,13 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			}
 			require.Empty(t, testkit.ValidateRequestRules(f.Protocol, f.Data, valOpts), "recorded client request %s violated strict rules", f.Path)
 		}
-		for _, wantClient := range []string{"codex", "claude-code", "pi"} {
+		for _, wantClient := range []string{"codex", "claude-code", "pi", "dsh"} {
 			require.True(t, seenClients[wantClient], "corpus/clients must include %s recordings", wantClient)
 		}
 
 		routes := buildClientLabRoutes()
-		require.Len(t, routes, 25)
-		require.Equal(t, 50, len(routes)*len(clientLabScenarios))
+		require.Len(t, routes, 29)
+		require.Equal(t, 58, len(routes)*len(clientLabScenarios))
 		seenSlugs := make(map[string]bool, len(routes))
 		nativeCount := 0
 		conversionCount := 0
@@ -808,8 +892,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 				require.NotEqual(t, r.profile.clientProtocol, r.provider.upstreamProtocol, r.slug)
 			}
 		}
-		require.Equal(t, 7, nativeCount)
-		require.Equal(t, 18, conversionCount)
+		require.Equal(t, 8, nativeCount)
+		require.Equal(t, 21, conversionCount)
 	})
 
 	t.Run("stage 7 live canary config parser and router assembly validate all five groups", func(t *testing.T) {
@@ -1245,7 +1329,7 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 			})
 		}
 	}
-	require.Len(t, routes, 8)
+	require.Len(t, routes, 10)
 
 	for _, route := range routes {
 		for _, scenario := range clientLabScenarios {
@@ -1263,11 +1347,11 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 // TestClientLabIRStage2ExtendedScenarios exercises all seven Section 5.7
 // extended T6 scenarios (lab_tool_parallel, lab_reasoning_tool,
 // lab_switch_provider, lab_failover, lab_truncated, lab_custom_tool, and
-// lab_long_stream) with real Codex CLI, Claude Code, and pi subprocesses across
-// Stage 2's three upstream protocol families plus native passthrough controls
-// when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode. Every non-truncated
-// scenario must complete with zero gateway 5xx responses, zero upstream
-// validation violations, and exact per-turn UsageLog settlement parity.
+// lab_long_stream) with real Codex CLI, Claude Code, pi, and DeepSeek Harness
+// subprocesses across Stage 2's three upstream protocol families plus native
+// passthrough controls when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode.
+// Every non-truncated scenario must complete with zero gateway 5xx responses,
+// zero upstream validation violations, and exact per-turn UsageLog settlement parity.
 func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1329,6 +1413,7 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 			makeCustomClientLabRoute("pi_responses", deepseekChatSpec),
 			makeCustomClientLabRoute("pi_chat", grokOAuthSpec),
 			makeCustomClientLabRoute("pi_messages", deepseekChatSpec),
+			makeCustomClientLabRoute("dsh", deepseekChatSpec),
 		)
 		for _, route := range reasoningRoutes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -1451,12 +1536,11 @@ func TestClientLabIRStage2ExtendedScenarios(t *testing.T) {
 }
 
 // TestClientLabIRGeminiUpstreamScenarios runs real Codex CLI, Claude Code
-// (--bare and default), and pi (Chat, Responses, Messages, and native Gemini)
-// CLI subprocesses against Google Gemini, Vertex Gemini, and OpenCode Gemini
-// GenerateContent upstreams when
-// TOKENROUTER_CLIENTLAB=1 is set. Every base lab_text and lab_tool cell must
-// pass with zero gateway 5xx responses, zero upstream validation violations,
-// and exact usage settlement parity.
+// (--bare and default), pi (Chat, Responses, Messages, and native Gemini), and
+// DeepSeek Harness CLI subprocesses against Google Gemini, Vertex Gemini, and
+// OpenCode Gemini GenerateContent upstreams when TOKENROUTER_CLIENTLAB=1 is
+// set. Every base lab_text and lab_tool cell must pass with zero gateway 5xx
+// responses, zero upstream validation violations, and exact usage settlement parity.
 func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1472,16 +1556,18 @@ func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 	verifyInstalledClientBinaries(t, labRoot)
 
 	geminiRoutes := stage3ClientLabGeminiRoutes()
-	require.Len(t, geminiRoutes, 7)
+	require.Len(t, geminiRoutes, 8)
 
-	// Pair non-reasoning CLI runs that inject disabled-thinking controls (Codex
-	// and Claude Code) with toggle-capable Vertex gemini-2.5-flash, and pair pi
-	// profiles (which omit disabled-thinking fields) with OpenCode gemini-3-flash.
+	// Pair non-reasoning CLI runs that inject disabled-thinking controls (Codex,
+	// Claude Code, and DeepSeek Harness) with toggle-capable Vertex
+	// gemini-2.5-flash, and pair pi profiles (which omit disabled-thinking
+	// fields) with OpenCode gemini-3-flash.
 	openCodeSpec := openCodeGeminiLabSpec()
 	vertexFlashSpec := vertexGeminiFlashLabSpec()
 	routes := append(slices.Clone(geminiRoutes),
 		makeCustomClientLabRoute("codex", vertexFlashSpec),
 		makeCustomClientLabRoute("claude_bare", vertexFlashSpec),
+		makeCustomClientLabRoute("dsh", vertexFlashSpec),
 		makeCustomClientLabRoute("pi_chat", openCodeSpec),
 		makeCustomClientLabRoute("pi_responses", openCodeSpec),
 		makeCustomClientLabRoute("pi_messages", openCodeSpec),
@@ -1505,9 +1591,9 @@ func TestClientLabIRGeminiUpstreamScenarios(t *testing.T) {
 // gemini-signature and CallMemory verification, bidirectional
 // lab_switch_provider with Stage 2 providers, lab_failover, lab_truncated,
 // lab_custom_tool Codex apply_patch lowering/raising, and lab_long_stream)
-// across all seven Gemini upstream CLI profiles plus Vertex and OpenCode Gemini
+// across all eight Gemini upstream CLI profiles plus Vertex and OpenCode Gemini
 // when TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode. Every applicable
-// Gemini cell runs without skipping claude_bare, claude_default, or pi_responses.
+// Gemini cell runs without skipping claude_bare, claude_default, pi_responses, or dsh.
 func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -1554,7 +1640,7 @@ func TestClientLabIRStage3GeminiExtendedScenarios(t *testing.T) {
 	openCodeSpec := openCodeGeminiLabSpec()
 
 	stage3Routes := stage3ClientLabGeminiRoutes()
-	require.Len(t, stage3Routes, 7)
+	require.Len(t, stage3Routes, 8)
 
 	t.Run(clientLabScenarioToolParallel, func(t *testing.T) {
 		for _, route := range stage3Routes {
@@ -1877,19 +1963,41 @@ func resolveClientLabIncomingDir(mode clientLabMode) string {
 }
 
 // verifyInstalledClientBinaries checks that npm ci has populated codex, claude,
-// and pi executables under tools/clientlab/node_modules/.bin before running T6.
-// Missing executables or directory collisions fail tb immediately with the
-// required installation command.
+// pi, and dsh executables under tools/clientlab/node_modules/.bin before
+// running T6. Missing executables or directory collisions fail tb immediately
+// with the required installation command.
 func verifyInstalledClientBinaries(tb testing.TB, labRoot string) {
 	tb.Helper()
 	binDir := filepath.Join(labRoot, "node_modules", ".bin")
-	for _, binName := range []string{"codex", "claude", "pi"} {
+	for _, binName := range []string{"codex", "claude", "pi", "dsh"} {
 		binPath := clientBinaryPath(binDir, binName)
 		info, err := os.Stat(binPath)
 		if err != nil || info.IsDir() {
 			tb.Fatalf("missing clientlab binary %s; run `cd tools/clientlab && npm ci` first", binPath)
 		}
 	}
+}
+
+// shellToolArgs builds a fresh shell tool argument map for p containing command
+// under p.shellCommandField merged over any required defaults in
+// p.shellDefaultArgs so callers can safely serialize JSON or text-tool syntax.
+func (p clientLabProfile) shellToolArgs(command string) map[string]string {
+	args := make(map[string]string, len(p.shellDefaultArgs)+1)
+	maps.Copy(args, p.shellDefaultArgs)
+	args[p.shellCommandField] = command
+	return args
+}
+
+// marshalShellToolArgs encodes a shell tool JSON argument object for p with
+// command under p.shellCommandField merged over any required defaults in
+// p.shellDefaultArgs. Marshaling errors panic immediately because all keys and
+// values are plain strings.
+func (p clientLabProfile) marshalShellToolArgs(command string) string {
+	raw, err := json.Marshal(p.shellToolArgs(command))
+	if err != nil {
+		panic(fmt.Sprintf("marshal shell tool args for %s: %v", p.slug, err))
+	}
+	return string(raw)
 }
 
 // clientBinaryPath joins binDir and name into the platform-specific npm shim
@@ -2466,6 +2574,7 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 		makeCustomClientLabRoute("pi_responses", deepseekChatSpec),
 		makeCustomClientLabRoute("pi_chat", grokOAuthSpec),
 		makeCustomClientLabRoute("pi_messages", deepseekChatSpec),
+		makeCustomClientLabRoute("dsh", deepseekChatSpec),
 	} {
 		bind("internal/app:TestClientLabIRStage2ExtendedScenarios", r)
 	}
@@ -2483,6 +2592,7 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 		makeCustomClientLabRoute("pi_chat", openCodeGem),
 		makeCustomClientLabRoute("pi_responses", openCodeGem),
 		makeCustomClientLabRoute("pi_messages", openCodeGem),
+		makeCustomClientLabRoute("dsh", vertexFlash),
 	} {
 		bind("internal/app:TestClientLabIRGeminiUpstreamScenarios", r)
 	}
@@ -2510,12 +2620,12 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 		providerKind string
 		profiles     []string
 	}{
-		{providerKind: "anthropic_bedrock", profiles: []string{"codex", "claude_default"}},
+		{providerKind: "anthropic_bedrock", profiles: []string{"codex", "claude_default", "dsh"}},
 		{providerKind: "anthropic_vertex", profiles: []string{"codex", "claude_default"}},
 		{providerKind: "anthropic_oauth", profiles: []string{"codex", "pi_chat"}},
 		{providerKind: "openai_oauth", profiles: []string{"claude_default", "pi_chat"}},
 		{providerKind: "gemini_oauth", profiles: []string{"codex", "claude_default"}},
-		{providerKind: "kimi_responses", profiles: []string{"claude_default", "pi_chat"}},
+		{providerKind: "kimi_responses", profiles: []string{"claude_default", "pi_chat", "dsh"}},
 		{providerKind: "zhipu_messages", profiles: []string{"codex", "pi_chat"}},
 	} {
 		if spec, ok := stage7ByKind[entry.providerKind]; ok {
@@ -2524,7 +2634,7 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 			}
 		}
 	}
-	for _, profSlug := range []string{"claude_default", "codex", "pi_chat"} {
+	for _, profSlug := range []string{"claude_default", "codex", "pi_chat", "dsh"} {
 		for _, agSpec := range antigravityLabProviderSpecs() {
 			bind("internal/app:TestClientLabAntigravityAndQoderScenarios", makeCustomClientLabRoute(profSlug, agSpec))
 		}
@@ -3221,16 +3331,10 @@ func buildClientLabScenarioScript(route clientLabRoute, scenario, token string) 
 	}
 
 	shellCmd := fmt.Sprintf("printf '%%s' '%s' > result.txt", token)
-	argsObj := map[string]string{
-		route.profile.shellCommandField: shellCmd,
-	}
-	argsBytes, err := json.Marshal(argsObj)
-	if err != nil {
-		panic(fmt.Sprintf("marshal shell tool args: %v", err))
-	}
+	argsJSON := route.profile.marshalShellToolArgs(shellCmd)
 
 	doneToken := "TOOL_DONE_" + token
-	turn1SSE := buildUpstreamToolCallSSE(upProto, upModel, "call_clientlab_1", route.profile.shellToolName, string(argsBytes))
+	turn1SSE := buildUpstreamToolCallSSE(upProto, upModel, "call_clientlab_1", route.profile.shellToolName, argsJSON)
 	turn2SSE := buildUpstreamTextSSE(upProto, upModel, "lab_tool_2", "Completed write: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(upProto, upModel, "lab_bg", "Background acknowledgment")
 
@@ -3711,6 +3815,74 @@ func prepareClientLabInvocationWithOptions(
 			homeDir:    homeDir,
 		}
 
+	case clientDriverDsh:
+		thinkingMode := "disabled"
+		dshEffort := "off"
+		switch effort {
+		case "none", "off":
+		case "":
+			if opts.enableReasoning {
+				thinkingMode = "enabled"
+				dshEffort = "high"
+			}
+		case "minimal", "low":
+			thinkingMode = "enabled"
+			dshEffort = "low"
+		case "medium", "high":
+			thinkingMode = "enabled"
+			dshEffort = "high"
+		case "xhigh", "max":
+			thinkingMode = "enabled"
+			dshEffort = "max"
+		default:
+			thinkingMode = "enabled"
+			dshEffort = effort
+		}
+		rendered := renderClientTemplateFile(tb, filepath.Join(tmplRoot, "dsh", "patch.yml.tmpl"), map[string]string{
+			"{{BASE_URL}}":         strings.TrimRight(gatewayBaseURL, "/"),
+			"{{API_KEY_ENV}}":      clientLabAPIKeyEnvName,
+			"{{THINKING_MODE}}":    thinkingMode,
+			"{{REASONING_EFFORT}}": dshEffort,
+			"{{MODEL}}":            prof.clientModel,
+		})
+		if opts.mcpConfigPath != "" {
+			mcpArgs := append([]string{opts.mcpConfigPath}, opts.mcpScriptArgs...)
+			mcpArgsJSON, err := json.Marshal(mcpArgs)
+			require.NoError(tb, err)
+			rendered += fmt.Sprintf("\n- insert:\n    - id: mcp-labmcp\n      name: \"@deepseek-ai/dsh-mcp-client\"\n      config:\n        serverName: labmcp\n        transport: stdio\n        command: node\n        args: %s\n        failOnStartupError: true\n", string(mcpArgsJSON))
+		}
+		patchPath := filepath.Join(configDir, "patch.yml")
+		require.NoError(tb, os.WriteFile(patchPath, []byte(rendered), 0o600))
+		dshHome := filepath.Join(configDir, "dsh-home")
+		require.NoError(tb, os.MkdirAll(dshHome, 0o755))
+		env = append(env,
+			"DSH_HOME="+dshHome,
+			"DSH_TELEMETRY_MODE=DISABLED",
+			"DSH_TELEMETRY_DISABLED=1",
+			clientLabAPIKeyEnvName+"="+clientLabSyntheticAPIKey,
+		)
+		env = append(env, opts.extraEnv...)
+		args := []string{
+			"--profile", "headless",
+			"--patch", patchPath,
+			"--json",
+			"--permission-mode", "danger-full-access",
+			"--approval-policy", "never",
+		}
+		if opts.resumeSessionID != "" {
+			args = append(args, "--session-id", opts.resumeSessionID)
+		}
+		args = append(args, opts.extraArgs...)
+		args = append(args, prompt)
+		return clientLabInvocation{
+			executable: clientBinaryPath(binDir, "dsh"),
+			args:       args,
+			env:        env,
+			workDir:    workDir,
+			configDir:  configDir,
+			homeDir:    homeDir,
+		}
+
 	default:
 		tb.Fatalf("unsupported client driver %q", prof.driver)
 		return clientLabInvocation{}
@@ -3894,6 +4066,8 @@ func runClientLabSubprocessWithHook(
 		parsed = parseClaudeStreamJSONOutput(stdoutStr)
 	case strings.HasPrefix(baseName, "pi"):
 		parsed = parsePiJSONOutput(stdoutStr)
+	case strings.HasPrefix(baseName, "dsh"):
+		parsed = parseDshJSONLOutput(stdoutStr)
 	}
 	parsed.exitCode = exitCode
 	parsed.runErr = runErr
@@ -4081,6 +4255,94 @@ func parsePiJSONOutput(stdout string) clientLabProcessResult {
 		}
 	}
 	return out
+}
+
+// parseDshJSONLOutput extracts session ID, final assistant text, tool_result
+// counts, tool-level errors, completion status, and fatal error events from
+// `dsh --profile headless --json` stdout. Blank or non-JSON lines are skipped,
+// and non-zero bash exit markers reported with status "completed" record
+// toolErrors alongside explicit tool_result errors without failing completion.
+func parseDshJSONLOutput(stdout string) clientLabProcessResult {
+	var out clientLabProcessResult
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed[0] != '{' {
+			continue
+		}
+		evType := gjson.Get(trimmed, "type").String()
+		switch evType {
+		case "session":
+			if sid := gjson.Get(trimmed, "sessionId").String(); sid != "" && out.sessionID == "" {
+				out.sessionID = sid
+			}
+		case "text":
+			if txt := gjson.Get(trimmed, "text").String(); txt != "" {
+				out.finalText = txt
+			}
+		case "tool_result":
+			out.toolExecutions++
+			status := gjson.Get(trimmed, "status").String()
+			resTxt := gjson.Get(trimmed, "result").String()
+			if status == "error" {
+				errDetail := gjson.Get(trimmed, "error.message").String()
+				if errDetail == "" {
+					errDetail = resTxt
+				}
+				if errDetail == "" {
+					errDetail = "dsh tool_result status=error"
+				}
+				out.toolErrors = append(out.toolErrors, errDetail)
+			} else if dshResultHasNonZeroExitCode(resTxt) {
+				out.toolErrors = append(out.toolErrors, "dsh bash non-zero exit: "+resTxt)
+			}
+		case "final":
+			if sid := gjson.Get(trimmed, "sessionId").String(); sid != "" && out.sessionID == "" {
+				out.sessionID = sid
+			}
+			resTxt := gjson.Get(trimmed, "text").String()
+			if resTxt != "" && (out.finalText == "" || !strings.Contains(out.finalText, resTxt)) {
+				out.finalText = resTxt
+			}
+			kind := gjson.Get(trimmed, "reason.kind").String()
+			if kind == "completed" {
+				out.completed = true
+			} else {
+				msg := gjson.Get(trimmed, "reason.error.message").String()
+				if msg == "" {
+					msg = gjson.Get(trimmed, "reason.error.code").String()
+				}
+				if msg == "" {
+					msg = "final reason.kind=" + kind
+				}
+				out.errorMessages = append(out.errorMessages, msg)
+			}
+		case "error":
+			msg := gjson.Get(trimmed, "message").String()
+			if msg == "" {
+				msg = "dsh error"
+			}
+			out.errorMessages = append(out.errorMessages, msg)
+		}
+	}
+	return out
+}
+
+// dshResultHasNonZeroExitCode reports whether a DeepSeek Harness bash
+// tool_result payload contains a non-zero `[exit code: N]` status suffix.
+// DeepSeek Harness emits non-zero shell exits as normal completed tool output
+// for model recovery rather than setting tool_result status to "error".
+func dshResultHasNonZeroExitCode(result string) bool {
+	const prefix = "[exit code: "
+	_, rest, ok := strings.CutLast(result, prefix)
+	if !ok {
+		return false
+	}
+	codeStr, _, ok := strings.Cut(rest, "]")
+	if !ok || codeStr == "" {
+		return false
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(codeStr))
+	return err == nil && code != 0
 }
 
 // assertClientLabUsageRow verifies exact settled token counters, optional TTL
@@ -4350,8 +4612,8 @@ func summarizeLiveProxyExchanges(reqs []mockupstream.RecordedRequest) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// stage2ClientLabExtendedRoutes returns all 18 Stage 2 client-to-upstream
-// matrix cells (6 native controls and 12 cross-protocol conversion routes)
+// stage2ClientLabExtendedRoutes returns all 21 Stage 2 client-to-upstream
+// matrix cells (7 native controls and 14 cross-protocol conversion routes)
 // from buildClientLabRoutes(). Gemini client and Gemini upstream cells are
 // covered separately by TestClientLabIRStage3GeminiExtendedScenarios.
 func stage2ClientLabExtendedRoutes() []clientLabRoute {
@@ -4381,8 +4643,8 @@ func isStage2TextUpstream(proto protocol.ProtocolID) bool {
 	}
 }
 
-// stage3ClientLabGeminiRoutes returns all seven Gemini GenerateContent T6
-// cells (six cross-protocol conversion routes plus the pi_gemini_via_gemini
+// stage3ClientLabGeminiRoutes returns all eight Gemini GenerateContent T6
+// cells (seven cross-protocol conversion routes plus the pi_gemini_via_gemini
 // native control) from buildClientLabRoutes() in deterministic profile order.
 // Each cell targets toggle-capable gemini-2.5-flash so non-reasoning CLI runs
 // configured with effort="none" or MAX_THINKING_TOKENS=0 encode thinkingBudget=0
@@ -4447,14 +4709,8 @@ func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRo
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioToolParallel)
 	doneToken := "PAR_DONE_" + token
 
-	argsA, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s_a' > part_a.txt", token),
-	})
-	require.NoError(t, err)
-	argsB, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s_b' > part_b.txt", token),
-	})
-	require.NoError(t, err)
+	argsA := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s_a' > part_a.txt", token))
+	argsB := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s_b' > part_b.txt", token))
 
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
@@ -4464,8 +4720,8 @@ func runExtendedParallelToolCell(t *testing.T, labRoot string, route clientLabRo
 		"call_par_1",
 		"call_par_2",
 		route.profile.shellToolName,
-		string(argsA),
-		string(argsB),
+		argsA,
+		argsB,
 	)
 	turn2SSE := buildUpstreamTextSSE(upProto, upModel, "lab_par_2", "Parallel complete: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(upProto, upModel, "lab_par_bg", "Background acknowledgment")
@@ -4553,12 +4809,9 @@ func runExtendedReasoningToolCell(t *testing.T, labRoot string, route clientLabR
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioReasoningTool)
 	doneToken := "RSN_DONE_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > result.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > result.txt", token))
 
-	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_rsn_1", route.profile.shellToolName, string(argsBytes))
+	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_rsn_1", route.profile.shellToolName, argsJSON)
 	turn2SSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_rsn_2", "Reasoning verified: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "lab_rsn_bg", "Background acknowledgment")
 
@@ -4666,12 +4919,9 @@ func runExtendedSwitchProviderCell(
 	token := generateClientLabMarker(t, clientLabModeScripted, slug, clientLabScenarioSwitchProvider)
 	doneToken := "SW_DONE_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > result.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > result.txt", token))
 
-	turn1SSE := buildUpstreamReasoningToolCallSSE(turn1Spec, "call_sw_1", prof.shellToolName, string(argsBytes))
+	turn1SSE := buildUpstreamReasoningToolCallSSE(turn1Spec, "call_sw_1", prof.shellToolName, argsJSON)
 	turn1Bg := buildUpstreamTextSSE(turn1Spec.upstreamProtocol, turn1Spec.upstreamModel, "sw_bg1", "Background")
 	turn2SSE := buildUpstreamTextSSE(turn2Spec.upstreamProtocol, turn2Spec.upstreamModel, "sw_t2", "Switched provider ok: "+doneToken)
 	turn2Bg := buildUpstreamTextSSE(turn2Spec.upstreamProtocol, turn2Spec.upstreamModel, "sw_bg2", "Background")
@@ -5145,10 +5395,7 @@ func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRout
 	longPrefix := strings.Repeat("LONGSEG_", 256)
 	expectedFilePayload := longPrefix + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > large.txt", expectedFilePayload),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > large.txt", expectedFilePayload))
 
 	var textChunks []string
 	for i := range 32 {
@@ -5158,7 +5405,7 @@ func runExtendedLongStreamCell(t *testing.T, labRoot string, route clientLabRout
 
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
-	turn1SSE := buildUpstreamFragmentedToolCallSSE(upProto, upModel, "call_long_1", route.profile.shellToolName, string(argsBytes), 16)
+	turn1SSE := buildUpstreamFragmentedToolCallSSE(upProto, upModel, "call_long_1", route.profile.shellToolName, argsJSON, 16)
 	turn2SSE := buildUpstreamFragmentedTextSSE(upProto, upModel, "lab_long_2", textChunks)
 	bgSSE := buildUpstreamTextSSE(upProto, upModel, "lab_long_bg", "Background")
 

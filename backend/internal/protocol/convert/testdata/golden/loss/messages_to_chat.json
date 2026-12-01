@@ -746,6 +746,381 @@
       ]
     },
     {
+      "fixture": "corpus/clients/dsh/0.2.2-rc.5/lab_text/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[12]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[13]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[14]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[15]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[16]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[17]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[18]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[19]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[20]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[21]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[22]",
+          "detail": "strict"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/dsh/0.2.2-rc.5/lab_tool/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[12]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[13]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[14]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[15]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[16]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[17]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[18]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[19]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[20]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[21]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[22]",
+          "detail": "strict"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/dsh/0.2.2-rc.5/lab_tool/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[12]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[13]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[14]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[15]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[16]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[17]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[18]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[19]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[20]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[21]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[22]",
+          "detail": "strict"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
       "fixture": "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
       "kind": "request",
       "losses": [

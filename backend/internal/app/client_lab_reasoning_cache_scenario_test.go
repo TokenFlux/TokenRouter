@@ -49,10 +49,11 @@ const (
 )
 
 // TestClientLabReasoningCacheRecoveryScenarios runs real Codex CLI, Claude
-// Code, and pi subprocesses across reasoning carrier edge cases, effort
-// adaptation matrices, same-protocol cross-account switching, HTTP 400 recovery
-// retries, and non-zero cache usage plus diagnostic parity checks when
-// TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode.
+// Code, pi, and DeepSeek Harness (dsh) subprocesses across reasoning carrier
+// edge cases, effort adaptation matrices, same-protocol cross-account
+// switching, HTTP 400 recovery retries, and non-zero cache usage plus
+// diagnostic parity checks when TOKENROUTER_CLIENTLAB=1 is enabled in scripted
+// mode.
 func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -95,7 +96,7 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 	})
 
 	t.Run(clientLabScenarioEmptySummaryEnc, func(t *testing.T) {
-		for _, profSlug := range []string{"claude_default", "pi_messages"} {
+		for _, profSlug := range []string{"claude_default", "pi_messages", "dsh"} {
 			route := makeCustomClientLabRoute(profSlug, findLabProviderKind("openai"))
 			t.Run(route.slug, func(t *testing.T) {
 				enableClientLabParallel(t, mode)
@@ -105,7 +106,7 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 	})
 
 	t.Run(clientLabScenarioGeminiTextSig, func(t *testing.T) {
-		for _, profSlug := range []string{"codex", "claude_default"} {
+		for _, profSlug := range []string{"codex", "claude_default", "dsh"} {
 			route := makeCustomClientLabRoute(profSlug, geminiPro)
 			t.Run(route.slug, func(t *testing.T) {
 				enableClientLabParallel(t, mode)
@@ -187,6 +188,37 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 				},
 			},
 			{
+				name:   "dsh_high_to_openai_responses",
+				route:  makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
+				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					gotEffort := gjson.GetBytes(body, "reasoning.effort").String()
+					require.Contains(t, []string{"medium", "high", "xhigh"}, gotEffort,
+						"DeepSeek Harness thinking config must map onto a positive OpenAI Responses reasoning.effort")
+				},
+			},
+			{
+				name:   "dsh_low_to_gemini_pro",
+				route:  makeCustomClientLabRoute("dsh", geminiPro),
+				effort: "low",
+				check: func(t *testing.T, body []byte) {
+					tc := gjson.GetBytes(body, "generationConfig.thinkingConfig")
+					require.True(t, tc.Get("thinkingBudget").Int() > 0 || tc.Get("thinkingLevel").String() != "",
+						"Gemini Pro low effort should emit positive thinkingBudget or thinkingLevel: %s", tc.Raw)
+				},
+			},
+			{
+				name:   "dsh_high_to_deepseek_chat",
+				route:  makeCustomClientLabRoute("dsh", deepseekChat),
+				effort: "high",
+				check: func(t *testing.T, body []byte) {
+					require.True(t,
+						gjson.GetBytes(body, "thinking.type").String() == "enabled" ||
+							gjson.GetBytes(body, "reasoning_effort").String() != "",
+						"DeepSeek Chat high effort should enable thinking or reasoning_effort: %s", string(body))
+				},
+			},
+			{
 				name:   "codex_none_to_gemini_flash",
 				route:  makeCustomClientLabRoute("codex", geminiFlash),
 				effort: "none",
@@ -221,6 +253,12 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 			{
 				name:      "claude_converted_openai_acct101_to_acct202",
 				profSlug:  "claude_default",
+				spec:      findLabProviderKind("openai"),
+				cipherTag: "gAAAA_acct101_secret",
+			},
+			{
+				name:      "dsh_converted_openai_acct101_to_acct202",
+				profSlug:  "dsh",
 				spec:      findLabProviderKind("openai"),
 				cipherTag: "gAAAA_acct101_secret",
 			},
@@ -262,6 +300,10 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 			enableClientLabParallel(t, mode)
 			runGemini400SignatureRecoveryCell(t, labRoot, makeCustomClientLabRoute("claude_default", geminiPro))
 		})
+		t.Run("gemini_converted_dsh_400_placeholder_retry", func(t *testing.T) {
+			enableClientLabParallel(t, mode)
+			runGemini400SignatureRecoveryCell(t, labRoot, makeCustomClientLabRoute("dsh", geminiPro))
+		})
 		t.Run("grok_converted_claude_400_ciphertext_retry", func(t *testing.T) {
 			enableClientLabParallel(t, mode)
 			runGrok400CiphertextRecoveryCell(t, labRoot, makeCustomClientLabRoute("claude_default", grokAPIKey))
@@ -289,6 +331,10 @@ func TestClientLabReasoningCacheRecoveryScenarios(t *testing.T) {
 			enableClientLabParallel(t, mode)
 			runCacheUsageAndDiagCell(t, labRoot, makeCustomClientLabRoute("codex", deepseekChat), "deepseek_alias")
 		})
+		t.Run("deepseek_hit_miss_cache/dsh_converted", func(t *testing.T) {
+			enableClientLabParallel(t, mode)
+			runCacheUsageAndDiagCell(t, labRoot, makeCustomClientLabRoute("dsh", deepseekChat), "deepseek_alias")
+		})
 		t.Run("gemini_cached_content/claude_default_converted", func(t *testing.T) {
 			enableClientLabParallel(t, mode)
 			runCacheUsageAndDiagCell(t, labRoot, makeCustomClientLabRoute("claude_default", geminiFlash), "gemini_cached")
@@ -310,11 +356,8 @@ func runReasoningRedactedThinkingCell(t *testing.T, labRoot string, route client
 	doneToken := "REDACTED_DONE_" + token
 	const redactedPayload = "EvQBCgIYAhIMcmVkYWN0ZWRfMDE="
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > redacted.txt", token),
-	})
-	require.NoError(t, err)
-	argsQ, _ := json.Marshal(string(argsBytes))
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > redacted.txt", token))
+	argsQ, _ := json.Marshal(argsJSON)
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 	nameQ, _ := json.Marshal(route.profile.shellToolName)
 
@@ -426,11 +469,8 @@ func runReasoningEmptySummaryEncryptedCell(t *testing.T, labRoot string, route c
 	doneToken := "EMPTY_SUM_DONE_" + token
 	const encCipher = "gAAAA_empty_summary_cipher_01"
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > empty_sum.txt", token),
-	})
-	require.NoError(t, err)
-	argsQ, _ := json.Marshal(string(argsBytes))
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > empty_sum.txt", token))
+	argsQ, _ := json.Marshal(argsJSON)
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 	nameQ, _ := json.Marshal(route.profile.shellToolName)
 
@@ -519,17 +559,14 @@ func runReasoningGeminiTextSignatureCell(t *testing.T, labRoot string, route cli
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioGeminiTextSig)
 	doneToken := "GEM_TEXTSIG_DONE_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > textsig.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > textsig.txt", token))
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 	nameQ, _ := json.Marshal(route.profile.shellToolName)
 
 	turn1SSE := strings.Join([]string{
 		fmt.Sprintf(`data: {"responseId":"gem_tsig_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Preparing file write.","thoughtSignature":"CpEBCgIIAxgT"}]}}]}`, modelQ),
 		"",
-		fmt.Sprintf(`data: {"responseId":"gem_tsig_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_tsig_1","name":%s,"args":%s},"thoughtSignature":"CpEBCgQIAxgU"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":18,"thoughtsTokenCount":6,"totalTokenCount":74}}`, modelQ, nameQ, string(argsBytes)),
+		fmt.Sprintf(`data: {"responseId":"gem_tsig_1","modelVersion":%s,"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_tsig_1","name":%s,"args":%s},"thoughtSignature":"CpEBCgQIAxgU"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":18,"thoughtsTokenCount":6,"totalTokenCount":74}}`, modelQ, nameQ, argsJSON),
 		"",
 		"",
 	}, "\n")
@@ -651,11 +688,8 @@ func runSameProtocolCrossAccountSwitchCell(
 	token := generateClientLabMarker(t, clientLabModeScripted, slug, clientLabScenarioCrossAccountSwitch)
 	doneToken := "ACCT_SW_DONE_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > acct_switch.txt", token),
-	})
-	require.NoError(t, err)
-	argsQ, _ := json.Marshal(string(argsBytes))
+	argsJSON := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > acct_switch.txt", token))
+	argsQ, _ := json.Marshal(argsJSON)
 	modelQ, _ := json.Marshal(spec.upstreamModel)
 	nameQ, _ := json.Marshal(prof.shellToolName)
 	thoughtQ, _ := json.Marshal("Account 101 reasoning.")
@@ -783,9 +817,7 @@ func runAnthropic400SignatureRecoveryCell(t *testing.T, labRoot string, route cl
 	const badSig = "EqQBLabRejectSig400"
 
 	marshalCmd := func(cmd string) string {
-		raw, err := json.Marshal(map[string]string{route.profile.shellCommandField: cmd})
-		require.NoError(t, err)
-		return string(raw)
+		return route.profile.marshalShellToolArgs(cmd)
 	}
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 	nameQ, _ := json.Marshal(route.profile.shellToolName)
@@ -939,12 +971,9 @@ func runGemini400SignatureRecoveryCell(t *testing.T, labRoot string, route clien
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioRecovery400)
 	doneToken := "GEM_400_OK_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > gem_rec.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > gem_rec.txt", token))
 
-	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_g400_1", route.profile.shellToolName, string(argsBytes))
+	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_g400_1", route.profile.shellToolName, argsJSON)
 	turn2SSE := buildUpstreamTextSSE(protocol.ProtocolGeminiGenerateContent, route.provider.upstreamModel, "g400_2", "Gemini recovery ok: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(protocol.ProtocolGeminiGenerateContent, route.provider.upstreamModel, "g400_bg", "Background")
 
@@ -1026,12 +1055,9 @@ func runGrok400CiphertextRecoveryCell(t *testing.T, labRoot string, route client
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioRecovery400)
 	doneToken := "GROK_400_OK_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > grok_rec.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > grok_rec.txt", token))
 
-	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_x400_1", route.profile.shellToolName, string(argsBytes))
+	turn1SSE := buildUpstreamReasoningToolCallSSE(route.provider, "call_x400_1", route.profile.shellToolName, argsJSON)
 	turn2SSE := buildUpstreamTextSSE(protocol.ProtocolOpenAIResponses, route.provider.upstreamModel, "x400_2", "Grok recovery ok: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(protocol.ProtocolOpenAIResponses, route.provider.upstreamModel, "x400_bg", "Background")
 

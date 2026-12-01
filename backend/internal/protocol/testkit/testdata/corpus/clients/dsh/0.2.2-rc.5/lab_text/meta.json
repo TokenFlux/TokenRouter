@@ -1,0 +1,13 @@
+{
+  "protocol": "anthropic_messages",
+  "client": "dsh",
+  "version": "0.2.2-rc.5",
+  "model": "deepseek-flash",
+  "captured_at": "2026-12-01",
+  "stream": true,
+  "scenario": "lab_text",
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "user-agent": "deepseek-harness/0.2.2-rc.5 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/headless"
+  }
+}

@@ -4,11 +4,12 @@ These pinned CLI coding agents connect to the in-process TokenRouter gateway acr
 
 Pinned packages in `package.json`:
 
-- `@openai/codex` `0.171.0` (OpenAI Responses client)
-- `@anthropic-ai/claude-code` `2.1.330` (Anthropic Messages client, tested in `--bare` and default modes)
-- `@earendil-works/pi-coding-agent` `1.6.0` (`openai-completions`, `openai-responses`, `anthropic-messages`, and `google-generative-ai` modes)
+- `@openai/codex` `0.172.0` (OpenAI Responses client)
+- `@anthropic-ai/claude-code` `2.1.333` (Anthropic Messages client, tested in `--bare` and default modes)
+- `@earendil-works/pi-coding-agent` `1.7.0` (`openai-completions`, `openai-responses`, `anthropic-messages`, and `google-generative-ai` modes)
+- `@deepseek-ai/dsh` `0.2.2-rc.5` (DeepSeek Harness, Anthropic Messages client via `llm-deepseek`)
 
-Configuration templates live under `templates/codex/`, `templates/claude-code/`, and `templates/pi/`. Local test helpers live under `scripts/` (including `scripts/mock_mcp_server.mjs`, a zero-dependency Node.js stdio MCP server used for >64-byte tool-name truncation and deferred `ToolSearch` / `tool_reference` round-trips). Each test renders its config into `t.TempDir()` with isolated home, config, and working directories.
+Configuration templates live under `templates/codex/`, `templates/claude-code/`, `templates/pi/`, and `templates/dsh/`. Local test helpers live under `scripts/` (including `scripts/mock_mcp_server.mjs`, a zero-dependency Node.js stdio MCP server used for >64-byte tool-name truncation and deferred `ToolSearch` / `tool_reference` round-trips). Each test renders its config into `t.TempDir()` with isolated home, config, and working directories.
 
 ## Scripted mode
 

@@ -33,9 +33,10 @@ import (
 // deferred tool_reference blocks, multimodal media parts, structured output
 // schemas, and multi-byte UTF-8 delta chunking.
 //
-// Each subtest drives pinned Codex CLI, Claude Code, or pi subprocesses inside
-// isolated temporary workspaces under bounded concurrency and asserts strict
-// upstream wire validity, disk side effects, and settled usage parity.
+// Each subtest drives pinned Codex CLI, Claude Code, pi, or DeepSeek Harness
+// (dsh) subprocesses inside isolated temporary workspaces under bounded
+// concurrency and asserts strict upstream wire validity, disk side effects,
+// and settled usage parity.
 
 const (
 	// Workflow scenario slugs identify expanded T6 agent workflow cells and
@@ -89,6 +90,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_bare", geminiFlash),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_responses", findLabProviderKind("openai_chat")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -104,6 +106,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_default", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_messages", findLabProviderKind("openai")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -122,6 +125,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_responses", geminiFlash),
 			makeCustomClientLabRoute("pi_messages", findLabProviderKind("openai_chat")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -139,6 +143,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_default", findLabProviderKind("openai_chat")),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_messages", geminiFlash),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai_chat")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -156,6 +161,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_default", findLabProviderKind("openai_chat")),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_responses", findLabProviderKind("anthropic")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -166,7 +172,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 	})
 
 	t.Run(clientLabScenarioResponsesQuirk, func(t *testing.T) {
-		for _, profSlug := range []string{"claude_default", "pi_chat", "codex"} {
+		for _, profSlug := range []string{"claude_default", "pi_chat", "codex", "dsh"} {
 			route := makeCustomClientLabRoute(profSlug, findLabProviderKind("openai"))
 			t.Run(route.slug, func(t *testing.T) {
 				enableClientLabParallel(t, mode)
@@ -176,7 +182,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 	})
 
 	t.Run(clientLabScenarioGeminiTrailing, func(t *testing.T) {
-		for _, profSlug := range []string{"codex", "claude_default", "pi_chat"} {
+		for _, profSlug := range []string{"codex", "claude_default", "pi_chat", "dsh"} {
 			route := makeCustomClientLabRoute(profSlug, geminiFlash)
 			t.Run(route.slug, func(t *testing.T) {
 				enableClientLabParallel(t, mode)
@@ -193,6 +199,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("codex", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("codex", findLabProviderKind("openai_chat")),
 			makeCustomClientLabRoute("codex", geminiFlash),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -226,6 +233,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_default", geminiFlash),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_messages", findLabProviderKind("openai")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range inputRoutes {
 			t.Run("input/"+route.slug, func(t *testing.T) {
@@ -267,6 +275,7 @@ func TestClientLabAgentWorkflowScenarios(t *testing.T) {
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_messages", geminiFlash),
 			makeCustomClientLabRoute("pi_responses", findLabProviderKind("openai_chat")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai_chat")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -286,11 +295,7 @@ func runWorkflowMultiTurnChainCell(t *testing.T, labRoot string, route clientLab
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioMultiTurnChain)
 	doneToken := "CHAIN_DONE_" + token
 
-	marshalCmd := func(cmd string) string {
-		raw, err := json.Marshal(map[string]string{route.profile.shellCommandField: cmd})
-		require.NoError(t, err)
-		return string(raw)
-	}
+	marshalCmd := route.profile.marshalShellToolArgs
 
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
@@ -452,6 +457,9 @@ func runWorkflowSessionResumeCell(t *testing.T, labRoot string, route clientLabR
 		opts2.resumeSessionID = res1.sessionID
 	case clientDriverPi:
 		opts2.sessionPath = piSessionFile
+	case clientDriverDsh:
+		require.NotEmpty(t, res1.sessionID, "DeepSeek Harness invocation 1 did not emit sessionId")
+		opts2.resumeSessionID = res1.sessionID
 	}
 	inv2 := prepareClientLabInvocationWithOptions(t, labRoot, route.profile, gwSrv.URL,
 		"SECOND_FOLLOWUP_PROMPT: Repeat the seed marker from the previous turn.", opts2)
@@ -491,9 +499,7 @@ func runWorkflowToolErrorRecoveryCell(t *testing.T, labRoot string, route client
 	doneToken := "RECOVER_DONE_" + token
 
 	marshalCmd := func(cmd string) string {
-		raw, err := json.Marshal(map[string]string{route.profile.shellCommandField: cmd})
-		require.NoError(t, err)
-		return string(raw)
+		return route.profile.marshalShellToolArgs(cmd)
 	}
 
 	upProto := route.provider.upstreamProtocol
@@ -558,17 +564,14 @@ func runWorkflowCommentaryAndToolCell(t *testing.T, labRoot string, route client
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioCommentaryTool)
 	doneToken := "COMMENTARY_DONE_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > commentary.txt", token),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > commentary.txt", token))
 
 	turn1SSE := buildUpstreamCommentaryToolCallSSE(
 		route.provider,
 		"call_cmt_1",
 		"I will write the verification marker file now.",
 		route.profile.shellToolName,
-		string(argsBytes),
+		argsJSON,
 	)
 	turn2SSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "cmt_2", "Done: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(route.provider.upstreamProtocol, route.provider.upstreamModel, "cmt_bg", "Background")
@@ -625,19 +628,13 @@ func runWorkflowInterleavedParallelToolsCell(t *testing.T, labRoot string, route
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioInterleaved)
 	doneToken := "INTERLEAVED_DONE_" + token
 
-	argsA, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s_a' > part_a.txt", token),
-	})
-	require.NoError(t, err)
-	argsB, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s_b' > part_b.txt", token),
-	})
-	require.NoError(t, err)
+	argsA := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s_a' > part_a.txt", token))
+	argsB := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s_b' > part_b.txt", token))
 
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
 	turn1SSE := buildUpstreamInterleavedParallelToolCallsSSE(
-		upProto, upModel, "call_ilv_1", "call_ilv_2", route.profile.shellToolName, string(argsA), string(argsB),
+		upProto, upModel, "call_ilv_1", "call_ilv_2", route.profile.shellToolName, argsA, argsB,
 	)
 	turn2SSE := buildUpstreamTextSSE(upProto, upModel, "ilv_2", "Interleaved complete: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(upProto, upModel, "ilv_bg", "Background")
@@ -698,11 +695,8 @@ func runWorkflowResponsesStreamQuirksCell(t *testing.T, labRoot string, route cl
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioResponsesQuirk)
 	doneToken := "QUIRK_DONE_" + token
 
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > quirk.txt", token),
-	})
-	require.NoError(t, err)
-	argsQ, _ := json.Marshal(string(argsBytes))
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > quirk.txt", token))
+	argsQ, _ := json.Marshal(argsJSON)
 	modelQ, _ := json.Marshal(route.provider.upstreamModel)
 	nameQ, _ := json.Marshal(route.profile.shellToolName)
 	doneQ, _ := json.Marshal("Backfilled reply: " + doneToken)
@@ -1119,8 +1113,9 @@ func runWorkflowClaudeToolReferenceCell(t *testing.T, labRoot string, route clie
 }
 
 // runWorkflowMultimodalInputCell verifies base64 PNG media conversion from real
-// CLI image inputs (Codex -i, pi @image, and Claude Code Read tool image
-// tool_result) across Anthropic, OpenAI Responses, Chat, and Gemini upstreams.
+// CLI image inputs (Codex -i, pi @image, Claude Code Read tool image
+// tool_result, and DeepSeek Harness read_image tool_result) across Anthropic,
+// OpenAI Responses, Chat, and Gemini upstreams.
 func runWorkflowMultimodalInputCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioMultimodal)
@@ -1165,12 +1160,20 @@ func runWorkflowMultimodalInputCell(t *testing.T, labRoot string, route clientLa
 			return
 		}
 
-		// Claude Code reads local PNG files via its built-in Read tool, emitting
-		// an image content block inside Turn 2's tool_result.
-		if route.profile.driver == clientDriverClaudeCode && insp.ToolResults == 0 && insp.HasTools {
-			argsBytes, _ := json.Marshal(map[string]string{"file_path": imgPath})
-			_, _ = io.WriteString(w, buildUpstreamToolCallSSE(upProto, upModel, "call_read_img", "Read", string(argsBytes)))
-			return
+		// Claude Code reads local PNG files via its built-in Read tool and
+		// DeepSeek Harness reads them via its built-in read_image tool, each
+		// emitting an image content block inside Turn 2's tool_result.
+		if insp.ToolResults == 0 && insp.HasTools {
+			switch route.profile.driver {
+			case clientDriverClaudeCode:
+				argsBytes, _ := json.Marshal(map[string]string{"file_path": imgPath})
+				_, _ = io.WriteString(w, buildUpstreamToolCallSSE(upProto, upModel, "call_read_img", "Read", string(argsBytes)))
+				return
+			case clientDriverDsh:
+				argsBytes, _ := json.Marshal(map[string]string{"file_path": imgPath})
+				_, _ = io.WriteString(w, buildUpstreamToolCallSSE(upProto, upModel, "call_read_img", "read_image", string(argsBytes)))
+				return
+			}
 		}
 
 		_, _ = io.WriteString(w, buildUpstreamTextSSE(upProto, upModel, "img_bg", "Background"))
@@ -1186,9 +1189,12 @@ func runWorkflowMultimodalInputCell(t *testing.T, labRoot string, route clientLa
 
 	opts := clientLabInvocationOptions{workDir: workDir}
 	prompt := "Describe the attached image and confirm."
-	if route.profile.driver == clientDriverClaudeCode {
+	switch route.profile.driver {
+	case clientDriverClaudeCode:
 		prompt = "Use your Read tool to inspect pixel.png and confirm."
-	} else {
+	case clientDriverDsh:
+		prompt = "Use your read_image tool to inspect pixel.png and confirm."
+	default:
 		opts.imageFiles = []string{imgPath}
 	}
 
@@ -1384,16 +1390,13 @@ func runWorkflowUnicodeEdgeCell(t *testing.T, labRoot string, route clientLabRou
 
 	// Use single-quoted POSIX shell literal so backslashes and double quotes
 	// survive verbatim on disk without shell re-interpretation.
-	argsBytes, err := json.Marshal(map[string]string{
-		route.profile.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > unicode.txt", unicodePayload),
-	})
-	require.NoError(t, err)
+	argsJSON := route.profile.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > unicode.txt", unicodePayload))
 
 	upProto := route.provider.upstreamProtocol
 	upModel := route.provider.upstreamModel
 	// Split JSON along rune boundaries so multi-byte UTF-8 characters arrive across
 	// separate SSE delta frames without producing invalid UTF-8 JSON literals.
-	turn1SSE := buildUpstreamRuneFragmentedToolCallSSE(upProto, upModel, "call_uni_1", route.profile.shellToolName, string(argsBytes), 12)
+	turn1SSE := buildUpstreamRuneFragmentedToolCallSSE(upProto, upModel, "call_uni_1", route.profile.shellToolName, argsJSON, 12)
 	turn2SSE := buildUpstreamFragmentedTextSSE(upProto, upModel, "uni_2", []string{
 		"中文前缀：", "🚀", "🧪", ` "引号" \反斜杠 `, doneToken,
 	})
@@ -1901,18 +1904,44 @@ func findDeclaredToolName(body []byte, upProto protocol.ProtocolID, substr strin
 }
 
 // requestContainsConvertedImage reports whether raw in upProto contains a
-// protocol-native base64 PNG media part inside user messages or tool results.
+// protocol-native base64 image media part (PNG, WebP, or JPEG; DeepSeek
+// Harness normalizes PNG inputs to WebP/JPEG before inline emission) inside
+// user messages or tool results.
 func requestContainsConvertedImage(upProto protocol.ProtocolID, raw []byte) bool {
 	s := string(raw)
+	hasAny := func(substrs ...string) bool {
+		for _, sub := range substrs {
+			if strings.Contains(s, sub) {
+				return true
+			}
+		}
+		return false
+	}
 	switch upProto {
 	case protocol.ProtocolAnthropicMessages:
-		return strings.Contains(s, `"type":"image"`) && strings.Contains(s, `"media_type":"image/png"`)
+		return strings.Contains(s, `"type":"image"`) && hasAny(
+			`"media_type":"image/png"`,
+			`"media_type":"image/webp"`,
+			`"media_type":"image/jpeg"`,
+		)
 	case protocol.ProtocolOpenAIResponses:
-		return strings.Contains(s, `"type":"input_image"`) && strings.Contains(s, "data:image/png;base64,")
+		return strings.Contains(s, `"type":"input_image"`) && hasAny(
+			"data:image/png;base64,",
+			"data:image/webp;base64,",
+			"data:image/jpeg;base64,",
+		)
 	case protocol.ProtocolOpenAIChatCompletions:
-		return strings.Contains(s, `"type":"image_url"`) && strings.Contains(s, "data:image/png;base64,")
+		return strings.Contains(s, `"type":"image_url"`) && hasAny(
+			"data:image/png;base64,",
+			"data:image/webp;base64,",
+			"data:image/jpeg;base64,",
+		)
 	case protocol.ProtocolGeminiGenerateContent:
-		return strings.Contains(s, `"inlineData"`) && strings.Contains(s, `"mimeType":"image/png"`)
+		return strings.Contains(s, `"inlineData"`) && hasAny(
+			`"mimeType":"image/png"`,
+			`"mimeType":"image/webp"`,
+			`"mimeType":"image/jpeg"`,
+		)
 	default:
 		return false
 	}

@@ -1271,10 +1271,14 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 					require.Empty(t, violations, "grok Q3 violations on %s: %v", fix.Path, violations)
 					srcIR, err := DecodeRequest(srcProto, fix.Data)
 					require.NoError(t, err)
+					var top map[string]jsontext.Value
+					require.NoError(t, json.Unmarshal(up1, &top), "grok request must be a JSON object on %s", fix.Path)
 					if srcIR.Store == nil {
-						require.False(t, bytes.Contains(up1, []byte(`"store":`)), "grok request must omit default store on %s", fix.Path)
+						_, hasStore := top["store"]
+						require.False(t, hasStore, "grok request must omit default store on %s", fix.Path)
 					}
-					require.False(t, bytes.Contains(up1, []byte(`"include":`)), "grok request must omit include on %s", fix.Path)
+					_, hasInclude := top["include"]
+					require.False(t, hasInclude, "grok request must omit include on %s", fix.Path)
 
 					dstIR, err := DecodeRequest(protocol.ProtocolOpenAIResponses, up1)
 					require.NoError(t, err)

@@ -30,10 +30,10 @@ import (
 // cancellation without provider health penalties, Claude JSON output mode, and
 // extended Codex Responses WebSocket bridge scenarios.
 //
-// Each subtest drives pinned Codex CLI, Claude Code, or pi subprocesses against
-// the in-process protocolLabRouter under bounded concurrency and verifies
-// protocol-native error delivery, clean subprocess exit without hangs, health
-// isolation, and settled UsageLog parity.
+// Each subtest drives pinned Codex CLI, Claude Code, pi, or DeepSeek Harness
+// (dsh) subprocesses against the in-process protocolLabRouter under bounded
+// concurrency and verifies protocol-native error delivery, clean subprocess
+// exit without hangs, health isolation, and settled UsageLog parity.
 
 const (
 	// Transport and fault scenario slugs identify T6 subtests and verification markers.
@@ -107,11 +107,12 @@ func (w *clientLabStatusCaptureWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-// TestClientLabTransportAndFaultScenarios runs real Codex CLI, Claude Code, and
-// pi subprocesses across HTTP error envelopes, finish reasons, pre-semantic SSE
-// failover, keepalive-committed SSE errors, mid-stream client cancellation,
-// Claude JSON output mode, and extended Codex WebSocket bridge workflows when
-// TOKENROUTER_CLIENTLAB=1 is enabled in scripted mode.
+// TestClientLabTransportAndFaultScenarios runs real Codex CLI, Claude Code,
+// pi, and DeepSeek Harness (dsh) subprocesses across HTTP error envelopes,
+// finish reasons, pre-semantic SSE failover, keepalive-committed SSE errors,
+// mid-stream client cancellation, Claude JSON output mode, and extended Codex
+// WebSocket bridge workflows when TOKENROUTER_CLIENTLAB=1 is enabled in
+// scripted mode.
 func TestClientLabTransportAndFaultScenarios(t *testing.T) {
 	if !clientLabEnabled() {
 		return
@@ -142,6 +143,8 @@ func TestClientLabTransportAndFaultScenarios(t *testing.T) {
 			{name: "pi_chat_via_anthropic_500", route: makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")), status: http.StatusInternalServerError},
 			{name: "pi_responses_via_chat_429", route: makeCustomClientLabRoute("pi_responses", findLabProviderKind("openai_chat")), status: http.StatusTooManyRequests},
 			{name: "pi_messages_via_gemini_400", route: makeCustomClientLabRoute("pi_messages", geminiFlash), status: http.StatusBadRequest},
+			{name: "dsh_via_gemini_400", route: makeCustomClientLabRoute("dsh", geminiFlash), status: http.StatusBadRequest},
+			{name: "dsh_via_openai_chat_429", route: makeCustomClientLabRoute("dsh", findLabProviderKind("openai_chat")), status: http.StatusTooManyRequests},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -158,6 +161,7 @@ func TestClientLabTransportAndFaultScenarios(t *testing.T) {
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_responses", findLabProviderKind("openai_chat")),
 			makeCustomClientLabRoute("pi_messages", geminiFlash),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			for _, kind := range []string{"max_tokens", "refusal"} {
@@ -175,6 +179,7 @@ func TestClientLabTransportAndFaultScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_default", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_messages", findLabProviderKind("openai")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -190,6 +195,7 @@ func TestClientLabTransportAndFaultScenarios(t *testing.T) {
 			makeCustomClientLabRoute("claude_default", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("pi_messages", geminiFlash),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -204,6 +210,7 @@ func TestClientLabTransportAndFaultScenarios(t *testing.T) {
 			makeCustomClientLabRoute("codex", findLabProviderKind("anthropic")),
 			makeCustomClientLabRoute("claude_default", findLabProviderKind("openai")),
 			makeCustomClientLabRoute("pi_chat", findLabProviderKind("anthropic")),
+			makeCustomClientLabRoute("dsh", findLabProviderKind("openai")),
 		}
 		for _, route := range routes {
 			t.Run(route.slug, func(t *testing.T) {
@@ -612,12 +619,12 @@ func runTransportCodexWSToolCell(t *testing.T, labRoot string, provSpec labProvi
 	wantTools := 1
 	if parallel {
 		wantTools = 2
-		argsA, _ := json.Marshal(map[string]string{prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s_a' > ws_a.txt", token)})
-		argsB, _ := json.Marshal(map[string]string{prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s_b' > ws_b.txt", token)})
-		turn1SSE = buildUpstreamParallelToolCallsSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "call_ws_1", "call_ws_2", prof.shellToolName, string(argsA), string(argsB))
+		argsA := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s_a' > ws_a.txt", token))
+		argsB := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s_b' > ws_b.txt", token))
+		turn1SSE = buildUpstreamParallelToolCallsSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "call_ws_1", "call_ws_2", prof.shellToolName, argsA, argsB)
 	} else {
-		args, _ := json.Marshal(map[string]string{prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > ws_result.txt", token)})
-		turn1SSE = buildUpstreamToolCallSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "call_ws_1", prof.shellToolName, string(args))
+		args := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > ws_result.txt", token))
+		turn1SSE = buildUpstreamToolCallSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "call_ws_1", prof.shellToolName, args)
 	}
 	turn2SSE := buildUpstreamTextSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "ws_t2", "WS complete: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "ws_bg", "Background")
@@ -691,10 +698,8 @@ func runTransportCodexWSReasoningCell(t *testing.T, labRoot string, provSpec lab
 	token := generateClientLabMarker(t, clientLabModeScripted, slug, clientLabScenarioCodexWSExtended)
 	doneToken := "WS_RSN_DONE_" + token
 
-	argsBytes, _ := json.Marshal(map[string]string{
-		prof.shellCommandField: fmt.Sprintf("printf '%%s' '%s' > ws_rsn.txt", token),
-	})
-	turn1SSE := buildUpstreamReasoningToolCallSSE(provSpec, "call_ws_rsn_1", prof.shellToolName, string(argsBytes))
+	argsJSON := prof.marshalShellToolArgs(fmt.Sprintf("printf '%%s' '%s' > ws_rsn.txt", token))
+	turn1SSE := buildUpstreamReasoningToolCallSSE(provSpec, "call_ws_rsn_1", prof.shellToolName, argsJSON)
 	turn2SSE := buildUpstreamTextSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "ws_rsn_2", "WS reasoning ok: "+doneToken)
 	bgSSE := buildUpstreamTextSSE(provSpec.upstreamProtocol, provSpec.upstreamModel, "ws_rsn_bg", "Background")
 

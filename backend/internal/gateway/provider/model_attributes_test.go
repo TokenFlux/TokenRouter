@@ -65,6 +65,122 @@ func TestApplyModelAttributeParameters(t *testing.T) {
 	}
 }
 
+// TestApplyModelAttributeParametersAnthropicEnabledThinkingBudget feeds
+// budgetless enabled thinking payloads across Anthropic Messages, Bedrock, and
+// DeepSeek targets. It verifies non-adaptive Anthropic routes inject a positive
+// budget_tokens strictly below max_tokens while explicit budgets and DeepSeek
+// native targets remain unchanged.
+func TestApplyModelAttributeParametersAnthropicEnabledThinkingBudget(t *testing.T) {
+	cases := []struct {
+		name     string            // budget synthesis scenario label
+		target   modelrules.Target // resolved provider and protocol target
+		body     string            // inbound request JSON
+		expected string            // expected rewritten request JSON
+	}{
+		{
+			name:     "bedrock sonnet high effort",
+			target:   modelrules.Target{Platform: "anthropic", ProviderType: "bedrock", Model: "us.anthropic.claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			body:     `{"max_tokens":32768,"thinking":{"type":"enabled"},"output_config":{"effort":"high"}}`,
+			expected: `{"max_tokens":32768,"thinking":{"type":"enabled","budget_tokens":10240},"output_config":{"effort":"high"}}`,
+		},
+		{
+			name:     "anthropic low effort",
+			target:   modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			body:     `{"max_tokens":8192,"thinking":{"type":"enabled"},"output_config":{"effort":"low"}}`,
+			expected: `{"max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":1024},"output_config":{"effort":"low"}}`,
+		},
+		{
+			name:     "clamps below tight max_tokens",
+			target:   modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			body:     `{"max_tokens":4096,"thinking":{"type":"enabled"},"output_config":{"effort":"high"}}`,
+			expected: `{"max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":4095},"output_config":{"effort":"high"}}`,
+		},
+		{
+			name:     "raises tiny max_tokens above floor",
+			target:   modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			body:     `{"max_tokens":1024,"thinking":{"type":"enabled"},"output_config":{"effort":"low"}}`,
+			expected: `{"max_tokens":2048,"thinking":{"type":"enabled","budget_tokens":1024},"output_config":{"effort":"low"}}`,
+		},
+		{
+			name:     "preserves explicit budget_tokens",
+			target:   modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			body:     `{"max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":2048},"output_config":{"effort":"high"}}`,
+			expected: `{"max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":2048},"output_config":{"effort":"high"}}`,
+		},
+		{
+			name:     "deepseek messages stays budgetless",
+			target:   modelrules.Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-reasoner", UpstreamProtocol: "anthropic_messages"},
+			body:     `{"max_tokens":32768,"thinking":{"type":"enabled"},"output_config":{"effort":"high"}}`,
+			expected: `{"max_tokens":32768,"thinking":{"type":"enabled"},"output_config":{"effort":"high"}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved := testkit.OfflineView().Resolve(tc.target, modelcatalog.Attributes{})
+			body, err := ApplyModelAttributeParameters([]byte(tc.body), resolved)
+			require.NoError(t, err)
+			require.JSONEq(t, tc.expected, string(body))
+		})
+	}
+
+	t.Run("skips models with reasoning disabled", func(t *testing.T) {
+		no := false
+		resolved := modelrules.Resolution{
+			Target: modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-3-5-haiku", UpstreamProtocol: "anthropic_messages"},
+			Attributes: modelcatalog.Attributes{
+				Reasoning: &no,
+			},
+		}
+		input := `{"max_tokens":8192,"thinking":{"type":"enabled"},"output_config":{"effort":"high"}}`
+		body, err := ApplyModelAttributeParameters([]byte(input), resolved)
+		require.NoError(t, err)
+		require.JSONEq(t, input, string(body))
+	})
+
+	t.Run("caps max effort budget and raised max_tokens within OutputLimit", func(t *testing.T) {
+		limit := 16384
+		resolved := modelrules.Resolution{
+			Target: modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			Attributes: modelcatalog.Attributes{
+				OutputLimit: &limit,
+			},
+		}
+		input := `{"max_tokens":1024,"thinking":{"type":"enabled"},"output_config":{"effort":"max"}}`
+		body, err := ApplyModelAttributeParameters([]byte(input), resolved)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"max_tokens":16384,"thinking":{"type":"enabled","budget_tokens":16383},"output_config":{"effort":"max"}}`, string(body))
+	})
+
+	t.Run("honors pre-DropFields output_config.effort", func(t *testing.T) {
+		resolved := modelrules.Resolution{
+			Target: modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-haiku-4-5", UpstreamProtocol: "anthropic_messages"},
+			Rules: modelrules.ExecutionRules{
+				DropFields: []string{"output_config.effort"},
+			},
+		}
+		input := `{"max_tokens":8192,"thinking":{"type":"enabled"},"output_config":{"effort":"low"}}`
+		body, err := ApplyModelAttributeParameters([]byte(input), resolved)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":1024},"output_config":{}}`, string(body))
+	})
+
+	t.Run("raises max_tokens instead of dipping below model minimum budget", func(t *testing.T) {
+		minBudget := 4096
+		opts := []modelcatalog.ReasoningOption{{Type: "budget_tokens", Min: &minBudget}}
+		resolved := modelrules.Resolution{
+			Target: modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-4-6", UpstreamProtocol: "anthropic_messages"},
+			Attributes: modelcatalog.Attributes{
+				ReasoningOptions: &opts,
+			},
+		}
+		input := `{"max_tokens":2048,"thinking":{"type":"enabled"},"output_config":{"effort":"low"}}`
+		body, err := ApplyModelAttributeParameters([]byte(input), resolved)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"max_tokens":5120,"thinking":{"type":"enabled","budget_tokens":4096},"output_config":{"effort":"low"}}`, string(body))
+	})
+}
+
 // TestApplyModelAttributeParametersOllamaOverrides resolves nonpositive and
 // positive Ollama output caps plus an explicit output attribute. Positive
 // limits clamp selected fields, nonpositive caps retain output values, and the

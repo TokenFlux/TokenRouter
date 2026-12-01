@@ -1,4 +1,4 @@
-# Unmodeled field census for anthropic_messages (9 corpus requests)
+# Unmodeled field census for anthropic_messages (12 corpus requests)
 [summary]
 extra	$.tools[*].eager_input_streaming
 
@@ -18,6 +18,15 @@ extra	$.tools[*].eager_input_streaming
 (none)
 
 [corpus/clients/claude-code/2.1.330/lab_tool_bare/2.request.json]
+(none)
+
+[corpus/clients/dsh/0.2.2-rc.5/lab_text/1.request.json]
+(none)
+
+[corpus/clients/dsh/0.2.2-rc.5/lab_tool/1.request.json]
+(none)
+
+[corpus/clients/dsh/0.2.2-rc.5/lab_tool/2.request.json]
 (none)
 
 [corpus/clients/pi/1.6.0/lab_text_messages/1.request.json]

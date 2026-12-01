@@ -3508,6 +3508,7 @@ func makeLabProviderSpec(id int64, priority int, baseURL string, prov labProvide
 	mapping := map[string]string{
 		"claude-sonnet-4-5":          prov.upstreamModel,
 		"claude-sonnet-4-5-20250929": prov.upstreamModel,
+		"deepseek-flash":             prov.upstreamModel,
 		"deepseek-reasoner":          prov.upstreamModel,
 		"gpt-5":                      prov.upstreamModel,
 		"gpt-5.4":                    prov.upstreamModel,

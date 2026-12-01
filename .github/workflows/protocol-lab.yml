@@ -32,6 +32,11 @@ on:
         required: false
         type: string
         default: ''
+      dsh_version:
+        description: 'Optional @deepseek-ai/dsh version or dist-tag for latest job (defaults to latest; use pinned for lockfile)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -80,6 +85,7 @@ jobs:
           CODEX_VERSION: ${{ inputs.codex_version || 'latest' }}
           CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version || 'latest' }}
           PI_VERSION: ${{ inputs.pi_version || 'latest' }}
+          DSH_VERSION: ${{ inputs.dsh_version || 'latest' }}
         run: |
           validate_spec() {
             case "$1" in
@@ -103,12 +109,17 @@ jobs:
             validate_spec "$PI_VERSION"
             PKGS+=("@earendil-works/pi-coding-agent@$PI_VERSION")
           fi
+          if [ "$DSH_VERSION" != "pinned" ]; then
+            validate_spec "$DSH_VERSION"
+            PKGS+=("@deepseek-ai/dsh@$DSH_VERSION")
+          fi
           if [ "${#PKGS[@]}" -gt 0 ]; then
             npm install --no-save --no-package-lock --no-audit --no-fund "${PKGS[@]}"
           fi
           ./node_modules/.bin/codex --version
           ./node_modules/.bin/claude --version
           ./node_modules/.bin/pi --version
+          ./node_modules/.bin/dsh --version
       - name: Run client laboratory scenarios
         env:
           TOKENROUTER_CLIENTLAB: '1'

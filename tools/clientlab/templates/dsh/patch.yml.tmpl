@@ -1,0 +1,26 @@
+- id: llm-deepseek
+  config:
+    baseURL: {{BASE_URL}}
+    apiKeyEnv: {{API_KEY_ENV}}
+    thinking: {{THINKING_MODE}}
+    reasoningEffort: {{REASONING_EFFORT}}
+    retryPolicy:
+      mode: normal
+      maxRetries: 0
+
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: {{MODEL}}
+
+- id: session-title-llm
+  disabled: true
+
+- id: session-log-deepseek
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: session-telemetry-otel
+  disabled: true

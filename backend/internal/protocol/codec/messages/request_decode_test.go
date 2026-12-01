@@ -208,8 +208,8 @@ func TestDecodeRequestValidationErrorsAndInvalidUTF8Tolerance(t *testing.T) {
 			body: `{"model":"a","max_tokens":10,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"fn","input":{"k":1,"k":2}}]}]}`,
 		},
 		{
-			name: "enabled_thinking_missing_budget",
-			body: `{"model":"a","max_tokens":100,"thinking":{"type":"enabled"},"messages":[{"role":"user","content":"hi"}]}`,
+			name: "enabled_thinking_nonpositive_budget",
+			body: `{"model":"a","max_tokens":100,"thinking":{"type":"enabled","budget_tokens":0},"messages":[{"role":"user","content":"hi"}]}`,
 		},
 		{
 			name: "disabled_thinking_with_budget",
@@ -247,6 +247,16 @@ func TestDecodeRequestValidationErrorsAndInvalidUTF8Tolerance(t *testing.T) {
 			require.Error(t, decErr)
 		})
 	}
+
+	// Enabled thinking without budget_tokens (emitted by DeepSeek Harness
+	// llm-deepseek alongside output_config.effort) decodes into Mode="enabled"
+	// with nil BudgetTokens so downstream encoders can synthesize target controls.
+	effortOnlyReq, err := DecodeRequest([]byte(`{"model":"deepseek-flash","max_tokens":1024,"thinking":{"type":"enabled"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`))
+	require.NoError(t, err)
+	require.NotNil(t, effortOnlyReq.Reasoning)
+	require.Equal(t, "enabled", effortOnlyReq.Reasoning.Mode)
+	require.Equal(t, "high", effortOnlyReq.Reasoning.Effort)
+	require.Nil(t, effortOnlyReq.Reasoning.BudgetTokens)
 }
 
 // TestDecodeAndEncodeSubObjectUnknownFieldsAndDisabledThinkingEffort verifies

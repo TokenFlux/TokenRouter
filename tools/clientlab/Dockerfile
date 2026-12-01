@@ -4,7 +4,7 @@
 # refuses live execution unless TOKENROUTER_CLIENTLAB_CONTAINER=1 is set by ENTRYPOINT here.
 
 ARG GOLANG_IMAGE=golang:1.27.4-bookworm
-ARG NODE_IMAGE=node:24-bookworm-slim
+ARG NODE_IMAGE=node:26-bookworm-slim
 
 FROM ${GOLANG_IMAGE} AS go-toolchain
 
@@ -32,6 +32,7 @@ RUN go -C /workspace/backend mod download
 
 COPY --chown=clientlab:clientlab .dockerignore ./.dockerignore
 COPY --chown=clientlab:clientlab tools/clientlab/Dockerfile ./tools/clientlab/Dockerfile
+COPY --chown=clientlab:clientlab tools/clientlab/scripts ./tools/clientlab/scripts
 COPY --chown=clientlab:clientlab tools/clientlab/templates ./tools/clientlab/templates
 COPY --chown=clientlab:clientlab plugin-sdk/go ./plugin-sdk/go
 COPY --chown=clientlab:clientlab backend ./backend

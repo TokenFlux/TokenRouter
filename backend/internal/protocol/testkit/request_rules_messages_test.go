@@ -65,6 +65,12 @@ func TestValidateMessagesRequest(t *testing.T) {
 	require.NotEmpty(t, ValidateMessagesRequest(unsignedThinking, RequestValidationOptions{}))
 	require.Empty(t, ValidateMessagesRequest(unsignedThinking, RequestValidationOptions{DialectRules: []string{"passback"}}))
 
+	// Enabled thinking without budget_tokens (used by DeepSeek Harness) fails
+	// strict Anthropic Messages but passes the passback dialect.
+	effortOnlyThinking := []byte(`{"model":"deepseek-flash","max_tokens":1024,"thinking":{"type":"enabled"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`)
+	require.NotEmpty(t, ValidateMessagesRequest(effortOnlyThinking, RequestValidationOptions{StrictTopLevel: true}))
+	require.Empty(t, ValidateMessagesRequest(effortOnlyThinking, RequestValidationOptions{StrictTopLevel: true, DialectRules: []string{"passback"}}))
+
 	// Top-level cache_control is a valid Anthropic Messages field under StrictTopLevel.
 	withTopCacheControl := []byte(`{"model":"claude-sonnet-4-5","max_tokens":100,"cache_control":{"type":"ephemeral"},"messages":[{"role":"user","content":"hi"}]}`)
 	require.Empty(t, ValidateMessagesRequest(withTopCacheControl, RequestValidationOptions{StrictTopLevel: true}))

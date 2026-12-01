@@ -276,8 +276,9 @@ func decodeSystemField(raw jsontext.Value) ([]ir.Part, error) {
 
 // decodeThinkingField parses the top-level Messages thinking object into mode,
 // optional positive budget_tokens, and any unmodeled thinking members such as display.
-// Enabled mode requires a positive budget, whereas adaptive and disabled modes
-// reject budget_tokens fields.
+// Enabled mode accepts an omitted budget_tokens (used by DeepSeek Harness
+// Messages clients paired with output_config.effort) while rejecting explicit
+// non-positive values; adaptive and disabled modes reject budget_tokens fields.
 func decodeThinkingField(raw jsontext.Value) (string, *int64, jsontext.Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -293,7 +294,13 @@ func decodeThinkingField(raw jsontext.Value) (string, *int64, jsontext.Value, er
 	}
 	switch wt.Type {
 	case "enabled":
-		if wt.BudgetTokens == nil || *wt.BudgetTokens <= 0 {
+		// DeepSeek Harness and compatible Messages clients emit thinking.type="enabled"
+		// paired with output_config.effort and no budget_tokens; accept nil here so
+		// downstream encoders and adapters can synthesize target controls.
+		if wt.BudgetTokens == nil {
+			return "enabled", nil, extraRaw, nil
+		}
+		if *wt.BudgetTokens <= 0 {
 			return "", nil, nil, errors.New("decode thinking: enabled mode requires positive budget_tokens")
 		}
 		b := *wt.BudgetTokens

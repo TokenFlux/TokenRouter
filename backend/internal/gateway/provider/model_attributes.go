@@ -737,12 +737,21 @@ func isForeignOpenAIModel(model string) bool {
 // Known unsupported OpenAI none effort is removed when the route has no toggle
 // option; GLM conversion uses the resolved allowed effort set, distinguishing
 // unknown options from an explicitly empty set. Adaptive Anthropic modes
-// remove explicit budgets after encoding adaptive. Grok conversion runs last
-// with these same resolved attributes. Field-edit errors can return nil, while
-// final adaptive edits can return partial bytes with an error; callers adopt
-// the result only when successful.
+// remove explicit budgets after encoding adaptive, whereas non-adaptive
+// Anthropic Messages targets synthesize a positive budget_tokens bounded below
+// max_tokens when enabled thinking omits a budget (as sent by DeepSeek
+// Harness). Grok conversion runs last with these same resolved attributes.
+// Field-edit errors can return nil, while final thinking or adaptive edits can
+// return partial bytes with an error; callers adopt the result only when
+// successful.
 func ApplyModelAttributeParameters(body []byte, result modelrules.Resolution) ([]byte, error) {
 	result = result.ForRequest(ModelRequestState(body))
+	// Capture the inbound Messages effort before DropFields removes output_config
+	// so non-adaptive Anthropic budget synthesis still reflects client intent.
+	inboundAnthropicEffort := gjson.GetBytes(body, "output_config.effort").String()
+	if mapped := result.Rules.EffortAliases[inboundAnthropicEffort]; mapped != "" {
+		inboundAnthropicEffort = mapped
+	}
 	remove := append([]string(nil), result.Rules.DropFields...)
 	if value := result.Attributes.Temperature; value != nil && !*value {
 		remove = append(remove, "temperature")
@@ -809,6 +818,8 @@ func ApplyModelAttributeParameters(body []byte, result modelrules.Resolution) ([
 		if err == nil {
 			body, err = sjson.DeleteBytes(body, "thinking.budget_tokens")
 		}
+	} else if err == nil {
+		body, err = ensureAnthropicEnabledThinkingBudget(body, result, inboundAnthropicEffort)
 	}
 	if err == nil && (result.Target.Platform == "grok" || result.Target.ServiceID() == "xai") {
 		codec := GrokBodyCodec()
@@ -819,6 +830,103 @@ func ApplyModelAttributeParameters(body []byte, result modelrules.Resolution) ([
 		return codec.NormalizeGrokResponsesReasoningEffort(body, result.Target.Model)
 	}
 	return body, err
+}
+
+// ensureAnthropicEnabledThinkingBudget supplies a positive thinking.budget_tokens
+// on non-adaptive Anthropic Messages targets when a client sends
+// thinking.type="enabled" without a budget (as DeepSeek Harness does with
+// output_config.effort). Non-Anthropic targets, models that explicitly disallow
+// reasoning, adaptive modes, and requests that already include
+// thinking.budget_tokens pass through unchanged. The caller passes effort read
+// before DropFields so dropped output_config fields still inform the initial
+// budget; catalog budget limits, OutputLimit headroom, and max_tokens bounds
+// clamp budget_tokens strictly below max_tokens or raise max_tokens within
+// OutputLimit when the client limit falls at or below the budget floor.
+func ensureAnthropicEnabledThinkingBudget(body []byte, result modelrules.Resolution, effort string) ([]byte, error) {
+	if result.Target.Platform != "anthropic" || result.Target.UpstreamProtocol != string(protocol.ProtocolAnthropicMessages) {
+		return body, nil
+	}
+	if result.Attributes.Reasoning != nil && !*result.Attributes.Reasoning {
+		return body, nil
+	}
+	if gjson.GetBytes(body, "thinking.type").String() != "enabled" || gjson.GetBytes(body, "thinking.budget_tokens").Exists() {
+		return body, nil
+	}
+
+	if effort == "" {
+		effort = gjson.GetBytes(body, "output_config.effort").String()
+	}
+
+	// Non-adaptive Anthropic, Bedrock, and Vertex Messages endpoints reject
+	// thinking.type="enabled" when budget_tokens is omitted, so map effort onto
+	// the same default token budgets used by the Messages IR request encoder.
+	var budget int64
+	switch effort {
+	case "minimal", "low":
+		budget = 1024
+	case "medium":
+		budget = 4096
+	case "xhigh", "max":
+		budget = 32768
+	default:
+		budget = 10240
+	}
+
+	const minAnthropicBudgetTokens int64 = 1024
+	floor := minAnthropicBudgetTokens
+	minimum, maximum := result.Attributes.ReasoningBudget()
+	if minimum != nil && *minimum > 0 {
+		floor = max(floor, int64(*minimum))
+		budget = max(budget, floor)
+	}
+	if maximum != nil && *maximum > 0 {
+		budget = min(budget, int64(*maximum))
+	}
+
+	var outputLimit int64
+	if result.Attributes.OutputLimit != nil && *result.Attributes.OutputLimit > 0 {
+		outputLimit = int64(*result.Attributes.OutputLimit)
+		// Cap synthesized budgets beneath the model's OutputLimit (reserving
+		// BudgetPadding when configured) so budget_tokens never exceeds output room.
+		maxBudgetForOutput := outputLimit - 1
+		if result.Rules.BudgetPadding > 0 && outputLimit-int64(result.Rules.BudgetPadding) > 0 {
+			maxBudgetForOutput = outputLimit - int64(result.Rules.BudgetPadding)
+		}
+		if maxBudgetForOutput > 0 {
+			budget = min(budget, maxBudgetForOutput)
+			if floor > maxBudgetForOutput {
+				floor = maxBudgetForOutput
+			}
+		}
+	}
+
+	maxTokensField := gjson.GetBytes(body, "max_tokens")
+	if maxTokensField.Exists() && maxTokensField.Int() > 0 {
+		maxTokens := maxTokensField.Int()
+		if budget >= maxTokens {
+			// Anthropic requires budget_tokens to stay both at or above the model
+			// floor and strictly below max_tokens; clamp within max_tokens when room
+			// exists, or raise tiny max_tokens values up to OutputLimit.
+			if maxTokens > floor {
+				budget = maxTokens - 1
+			} else {
+				newMax := budget + minAnthropicBudgetTokens
+				if outputLimit > 0 && newMax > outputLimit {
+					newMax = outputLimit
+					if budget >= newMax && newMax > 1 {
+						budget = newMax - 1
+					}
+				}
+				var err error
+				body, err = sjson.SetBytes(body, "max_tokens", newMax)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	return sjson.SetBytes(body, "thinking.budget_tokens", budget)
 }
 
 // ModelRequestState reads reasoning controls used to evaluate conditional

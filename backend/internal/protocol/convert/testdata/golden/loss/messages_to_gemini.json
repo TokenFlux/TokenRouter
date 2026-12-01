@@ -801,6 +801,373 @@
       ]
     },
     {
+      "fixture": "corpus/clients/dsh/0.2.2-rc.5/lab_text/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[12]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[13]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[14]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[15]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[16]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[17]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[18]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[19]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[20]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[21]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[22]",
+          "detail": "gemini"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/dsh/0.2.2-rc.5/lab_tool/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[12]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[13]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[14]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[15]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[16]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[17]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[18]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[19]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[20]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[21]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[22]",
+          "detail": "gemini"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/dsh/0.2.2-rc.5/lab_tool/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].call_id"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[4]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[5]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[6]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[7]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[8]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[9]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[10]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[11]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[12]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[13]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[14]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[15]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[16]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[17]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[18]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[19]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[20]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[21]",
+          "detail": "gemini"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[22]",
+          "detail": "gemini"
+        }
+      ]
+    },
+    {
       "fixture": "corpus/clients/pi/1.6.0/lab_text_messages/1.request.json",
       "kind": "request",
       "losses": [
