@@ -165,6 +165,7 @@ import {
   defaultNumberLocale,
   formatPriceNumber,
   pricingKind,
+  requestPricingEntries,
   videoPricingEntries,
 } from '@/utils/marketplacePricing'
 import type {
@@ -462,6 +463,17 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
   })
 }
 
+// requestPricingRows emits per-request unit amounts, including finite zero values.
+// A unit without a label bills by request context and takes the shared default
+// caption. Amounts already include the group multiplier.
+function requestPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
+  return requestPricingEntries(pricing).map((item) => ({
+    key: item.key,
+    label: item.label ?? t('marketplace.perRequestDefaultUnit'),
+    value: `${formatPrice(item.price)} ${t('marketplace.perUnit')}`,
+  }))
+}
+
 // Quote availability gates the whole disclosure; interval indexes refer to the
 // server's ordered context ranges and are clamped again before selecting a source.
 const hasDisplayPricing = computed(() => pricingKind(props.model.pricing) !== 'unpriced')
@@ -493,6 +505,9 @@ const standardRows = computed<PricingRow[]>(() => {
   }
   if (pricingKind(props.model.pricing) === 'image') {
     return imagePricingRows(props.model.pricing)
+  }
+  if (pricingKind(props.model.pricing) === 'per_request') {
+    return requestPricingRows(props.model.pricing)
   }
 
   const rows = tokenPricingRowsFromValues(activeSource.value)

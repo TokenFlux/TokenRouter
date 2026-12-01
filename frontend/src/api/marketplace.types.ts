@@ -8,7 +8,7 @@ import type { ModelModality } from '@/api/models.types'
 // through each advertised group.
 
 // MarketplacePricingMode identifies the unit selected for a public model quote.
-export type MarketplacePricingMode = 'token' | 'image' | 'video' | 'unknown'
+export type MarketplacePricingMode = 'token' | 'image' | 'video' | 'per_request' | 'unknown'
 
 // MarketplacePriceStatus distinguishes an available public price from an unpriced model.
 export type MarketplacePriceStatus = 'priced' | 'unpriced'
@@ -68,6 +68,14 @@ export interface MarketplaceTimePricing {
   }> // Configured pricing intervals.
 }
 
+// MarketplaceRequestUnit carries one quoted per-request unit amount. The label
+// names the billed unit; an absent label marks an amount priced by request
+// context.
+export interface MarketplaceRequestUnit {
+  label?: string // Configured tier label, absent for context pricing.
+  usd_per_unit: number // USD per request unit with the group multiplier.
+}
+
 // MarketplaceModelPricing carries group-adjusted prices and optional token pricing
 // modifiers.
 export interface MarketplaceModelPricing {
@@ -77,6 +85,10 @@ export interface MarketplaceModelPricing {
   // video_price_per_second is the explicit default for unlisted resolutions; absence
   // means unavailable and zero remains a valid free default.
   video_price_per_second?: number // Video price per second.
+  // request_units lists quoted per-request units in card order; a missing label
+  // marks an amount priced by request context. Each amount already includes the
+  // group multiplier.
+  request_units?: MarketplaceRequestUnit[] // Per-request unit prices.
   pricing_mode: MarketplacePricingMode // Public quote billing unit.
   price_status: MarketplacePriceStatus // Public quote availability.
   input_price_per_token?: number // Input price per token.

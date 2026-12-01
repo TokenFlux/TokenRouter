@@ -230,6 +230,19 @@ type ModelDisplayPricing struct {
 	ImagePrice1K    float64  // USD per 1K output image
 	ImagePrice2K    float64  // USD per 2K output image
 	ImagePrice4K    float64  // USD per 4K output image
+	// RequestUnits carries every quoted per-request unit amount with its tier
+	// label. The empty label marks an unlabeled amount priced by request context.
+	// Amounts already include the caller's display rate, and a zero value is a
+	// declared free unit.
+	RequestUnits []ModelDisplayRequestUnit // USD per matched request unit
+}
+
+// ModelDisplayRequestUnit holds one quoted per-request unit amount. Label keeps
+// the card's tier label verbatim after trimming so callers can present the
+// billed unit; the empty label marks the unlabeled default amount.
+type ModelDisplayRequestUnit struct {
+	Label      string  // configured tier label, empty for the unlabeled amount
+	USDPerUnit float64 // USD per request unit including the display rate
 }
 
 // ModelDisplayPricingInterval contains one (MinTokens,MaxTokens] displayed

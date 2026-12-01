@@ -4,6 +4,7 @@ import {
   formatPriceNumber,
   getCachedNumberFormat,
   pricingKind,
+  requestPricingEntries,
   resolveDefaultNumberLocale,
   videoPricingEntries,
 } from '../marketplacePricing'
@@ -51,6 +52,38 @@ describe('video marketplace prices', () => {
     expect(pricingKind({ ...base, price_status: 'unpriced', video_price_per_second: 1 })).toBe(
       'unpriced',
     )
+  })
+
+  /**
+   * Per-request quotes list labeled units and a context-priced unit without a label.
+   * Valid amounts, including a free unit, become rows; invalid amounts and an
+   * unavailable status leave the quote unpriced.
+   */
+  it('classifies per-request units and keeps context pricing distinct', () => {
+    const quote = {
+      pricing_mode: 'per_request' as const,
+      price_status: 'priced' as const,
+      request_units: [
+        { label: 'page', usd_per_unit: 0.0015 },
+        { label: 'call', usd_per_unit: 0 },
+        { usd_per_unit: 0.005 },
+      ],
+    }
+    expect(pricingKind(quote)).toBe('per_request')
+    const entries = requestPricingEntries(quote)
+    expect(entries).toHaveLength(3)
+    expect(entries[0]).toMatchObject({ label: 'page', price: 0.0015 })
+    expect(entries[1]).toMatchObject({ label: 'call', price: 0 })
+    expect(entries[2].label).toBeUndefined()
+    expect(new Set(entries.map((item) => item.key)).size).toBe(3)
+
+    expect(pricingKind({ ...quote, request_units: [] })).toBe('unpriced')
+    expect(pricingKind({ ...quote, request_units: [{ label: 'x', usd_per_unit: -1 }] })).toBe(
+      'unpriced',
+    )
+    expect(
+      pricingKind({ ...quote, price_status: 'unpriced', request_units: quote.request_units }),
+    ).toBe('unpriced')
   })
 
   /**
