@@ -194,6 +194,7 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 	if v == nil {
 		return nil
 	}
+	println("[project] model="+v.Model+" toolUnits=", v.ToolUnits)
 	out := &completion.Result{
 		RequestID:                   v.RequestID,
 		ResponseID:                  v.ResponseID,
