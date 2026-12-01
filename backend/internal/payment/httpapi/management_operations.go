@@ -236,7 +236,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ID:     "payment.providers.test.create",
 		Module: "payment",
 		Title:  "Test Provider",
-		Description: "TestProvider binds an unsaved EasyPay draft and delegates its query-only connectivity probe " +
+		Description: "TestProvider binds an unsaved EasyPay or Infini draft and delegates its query-only connectivity probe " +
 			"to ConfigService. It returns diagnostic result or shared HTTP error; no provider instance is " +
 			"saved by this endpoint. Omitted body fields follow the HTTP handler defaults; explicit null " +
 			"and empty collections retain their documented meanings. Browser confirmation by the token " +

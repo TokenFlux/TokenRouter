@@ -703,4 +703,48 @@ describe('PaymentStatusPanel', () => {
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
     if (originalHidden) Object.defineProperty(document, 'hidden', originalHidden)
   })
+
+  // A pending Infini order has not received a webhook when its retry interval elapses.
+  // Polling must supplement local status with bounded upstream verification by out_trade_no
+  // and transition to success when verifyOrder returns COMPLETED.
+  it('recovers pending Infini orders via upstream verifyOrder and shows unconfirmed hint without payUrl', async () => {
+    pollOrderStatus.mockResolvedValue({
+      ...orderFactory('PENDING'),
+      payment_type: 'infini',
+      out_trade_no: 'tr_20261201INF42',
+      currency: 'USD',
+    })
+    verifyOrder.mockResolvedValue({
+      data: {
+        ...orderFactory('COMPLETED'),
+        payment_type: 'infini',
+        out_trade_no: 'tr_20261201INF42',
+        pay_amount: 50,
+        currency: 'USD',
+      },
+    })
+
+    const wrapper = mount(PaymentStatusPanel, {
+      props: {
+        orderId: 42,
+        outTradeNo: 'tr_20261201INF42',
+        paymentType: 'infini',
+        qrCode: '',
+        expiresAt: '2099-01-01T12:30:00Z',
+        payAmount: 50,
+        currency: 'USD',
+      },
+      global: { stubs: { Icon: true } },
+    })
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('payment.crypto.creationUnconfirmed')
+
+    await vi.advanceTimersByTimeAsync(16000)
+    await flushPromises()
+
+    expect(verifyOrder).toHaveBeenCalledWith('tr_20261201INF42')
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    wrapper.unmount()
+  })
 })

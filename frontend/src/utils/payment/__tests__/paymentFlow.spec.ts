@@ -751,3 +751,43 @@ it('launches EPUSDT hosted checkout and retains fiat recovery data', () => {
     expect(decision.recovery.payAmount).toBe(88)
   }
 })
+
+// Infini Acquiring v2 returns an HTTPS hosted checkout URL with popup mode and USD currency.
+// Visible method normalization and launch decisions must keep Infini distinct on desktop and
+// mobile while preserving the merchant reference for status recovery.
+it('normalizes Infini as a visible method and launches Hosted Checkout waiting state', () => {
+  const visible = getVisibleMethods({
+    infini: methodLimit({ currency: 'USD', single_min: 5, fee_rate: 1.5 }),
+  })
+  expect(visible.infini).toEqual(methodLimit({ currency: 'USD', single_min: 5, fee_rate: 1.5 }))
+
+  const payload = buildCreateOrderPayload({
+    amount: 50,
+    paymentType: ' infini ',
+    orderType: 'subscription',
+    planId: 7,
+    origin: 'https://console.example.com/',
+    isMobile: false,
+    isWechatBrowser: false,
+  })
+  expect(payload.payment_type).toBe('infini')
+  expect(payload.return_url).toBe('https://console.example.com/payment/result')
+
+  for (const isMobile of [false, true]) {
+    const decision = decidePaymentLaunch(
+      createOrderResult({
+        payment_type: 'infini',
+        payment_mode: 'popup',
+        pay_url: 'https://checkout.infini.money/pay/ord_101',
+        currency: 'USD',
+        out_trade_no: 'tr_20261201INF101',
+      }),
+      { visibleMethod: 'infini', orderType: 'subscription', isMobile },
+    )
+    expect(decision.kind).toBe('redirect_waiting')
+    expect(decision.recovery.paymentType).toBe('infini')
+    expect(decision.recovery.payUrl).toBe('https://checkout.infini.money/pay/ord_101')
+    expect(decision.recovery.currency).toBe('USD')
+    expect(decision.recovery.outTradeNo).toBe('tr_20261201INF101')
+  }
+})

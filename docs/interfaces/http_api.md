@@ -60,7 +60,7 @@ RequestLogger
 | `/api/v1/admin/mcp/oauth/*` | 管理员 JWT | MCP OAuth 浏览器授权与应用管理，见 [MCP OAuth 应用授权](mcp_management.md#oauth_authorization) |
 | `/api/v1/payment/*` | 用户 JWT | `payment`：配置和套餐查询、下单、查单、取消、invoice 和申请退款 |
 | `/api/v1/payment/public/*` | 签名 resume token 或旧订单验证约束 | `payment`：恢复已知订单的支付结果，禁止匿名列举订单 |
-| `/api/v1/payment/webhook/*` | 提供商验签（按原始 body、query 和 Header） | `payment`：EasyPay、Alipay、WeChat Pay、Stripe、Airwallex、EPUSDT 异步回调 |
+| `/api/v1/payment/webhook/*` | 提供商验签（按原始 body、query 和 Header） | `payment`：EasyPay、Alipay、WeChat Pay、Stripe、Airwallex、EPUSDT、Infini 异步回调 |
 | `/v1/*` 及兼容裸路径别名 | TokenRouter API Key | `gateway`：Anthropic、OpenAI 兼容的消息、Responses、Chat、图片、视频、模型、用量、批任务及 `/v1/systemone` |
 | `/v1beta/*` | TokenRouter API Key | `gateway`：Gemini 原生模型 URL、生成、流式生成和 token 统计 |
 | `/antigravity/*` | TokenRouter API Key（强制平台） | `gateway`：Antigravity 专用 Claude 和 Gemini 入口及管理自省接口 |
@@ -228,9 +228,9 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 <a id="payment_admin_recovery"></a>
 ### 支付管理恢复
 
-`GET/POST /api/v1/payment/webhook/epusdt` 接收 EPay（易支付）MD5 签名的 query 或 form，成功返回 HTTP 200 和纯文本 `success`，通过商户验签、收银台付款查询和订单绑定授权。
+`GET/POST /api/v1/payment/webhook/epusdt` 接收 EPay（易支付）MD5 签名的 query 或 form，成功返回 HTTP 200 和纯文本 `success`，通过商户验签、收银台付款查询和订单绑定授权。`POST /api/v1/payment/webhook/infini` 接收 Infini Acquiring v2 的 HMAC-SHA256 签名 JSON，校验 5 分钟时间戳窗口与签名后返回 HTTP 200 和 `{"status":"ok"}`。
 
-下单返回 `503 PAYMENT_CREATE_UNCONFIRMED` 时，`metadata` 提供 `order_id`、`out_trade_no`、`amount`、`pay_amount`、`currency` 和 `expires_at` 供购买页继续查单，规则见 [EPUSDT 加密货币支付（EPay 协议）](../domains/payments_and_entitlements.md#epusdt_payments)。
+下单返回 `503 PAYMENT_CREATE_UNCONFIRMED` 时，`metadata` 提供 `order_id`、`out_trade_no`、`amount`、`pay_amount`、`currency` 和 `expires_at` 供购买页继续查单，规则见 [EPUSDT 加密货币支付（EPay 协议）](../domains/payments_and_entitlements.md#epusdt_payments) 和 [Infini 托管收银台（Acquiring v2）](../domains/payments_and_entitlements.md#infini_payments)。
 
 以下管理员支付接口均经过管理员认证、面板限流和审计中间件：
 
@@ -238,7 +238,7 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 | --- | --- |
 | `POST /api/v1/admin/payment/orders/{id}/refund`<br>`POST /api/v1/admin/payment/orders/{id}/refund/query` | 响应含 `status`（`succeeded`、`pending`、`failed`、`requires_force`），同时保留 `success`、`warning`、`require_force`。订阅金额按订单价格币种校验，部分退款返回 `SUBSCRIPTION_REFUND_FULL_ONLY`；`deduct_balance` 表示是否暂停并撤销原订阅。查单同时接受 `REFUND_PENDING` 和带有效准备记录的 `REFUNDING`，只查已发起退款、不重复发起渠道退款；请求体可省略，收到 `REFUND_REFERENCE_REQUIRED` 后可传 `{"refund_id":"re_…"}` 由 Stripe 核验所属支付、金额、币种和创建时间（仅限待恢复且缺渠道参考的 Stripe 退款，已存退款 ID 禁止替换）。恢复记录不完整、矛盾或渠道无法确认时返回要求人工核实的错误。 |
 | `POST /api/v1/admin/payment/orders/{id}/force-expire` | 必填 `reason`（1 到 500 字符）。仅 `PENDING` 订单可改为 `EXPIRED`，不调用上游，成功返回 `data.message=force_expired`。不存在返回 `NOT_FOUND`，并发变更返回 `409 ORDER_STATUS_CHANGED`。迟到付款仍可通过正常 webhook 恢复。 |
-| `POST /api/v1/admin/payment/providers/test` | 接受 `provider_key`、`config` 和可选 `instance_id`（目前仅支持 `easypay`）。带 `instance_id` 时按更新规则合并未回传的敏感字段，再用随机订单号做只读查单。不保存草稿、不建单，成功仅返回 `data.reachable=true`，不暴露上游 body、URL 细节或凭据。 |
+| `POST /api/v1/admin/payment/providers/test` | 接受 `provider_key`、`config` 和可选 `instance_id`（支持 `easypay` 和 `infini`）。带 `instance_id` 时按更新规则合并未回传的敏感字段，再用随机订单标识做只读查单。不保存草稿、不建单，成功仅返回 `data.reachable=true`，不暴露上游 body、URL 细节或凭据。 |
 | `POST /api/v1/admin/payment/plans`<br>`PUT /api/v1/admin/payment/plans/{id}` | 请求中的 `group_ids` 必须全指向现存分组，否则返回 `404 GROUP_NOT_FOUND` 且不写入；更新省略 `group_ids` 时保留原分组且不查分组。 |
 
 其他支付保护约束：普通取消无法确认上游支付状态时返回 `503 PAYMENT_STATUS_UNAVAILABLE`。当某 provider instance 仍存在强制过期且尚未恢复的订单时，删除返回 `409 FORCED_EXPIRED_ORDERS`，管理员应停用并保留该实例以接收迟到回调。

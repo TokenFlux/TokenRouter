@@ -1045,6 +1045,7 @@ export default {
       providerStripe: 'Stripe',
       providerAirwallex: 'Airwallex',
       providerEPUSDT: 'EPUSDT / GMPay (EPay protocol)',
+      providerInfini: 'Infini',
       field_epusdtApiBaseHint:
         'Enter the EPUSDT HTTPS base URL, such as https://pay.example.com. Uses the EPay submit.php flow with MD5 signatures and the merchant API key secret.',
       typeDisabled: 'type disabled',
@@ -1071,6 +1072,7 @@ export default {
       testConnection: 'Test Connection',
       testingConnection: 'Testing...',
       connectionTestSuccess: 'EasyPay connection test succeeded',
+      infiniConnectionTestSuccess: 'Infini connection test succeeded',
       field_apiBase: 'API Base URL',
       field_notifyUrl: 'Notify URL',
       field_returnUrl: 'Return URL',
@@ -1124,6 +1126,35 @@ export default {
         'When creating an Airwallex scoped API key, select Read and Write for Payment Acceptance under account-level permissions.',
       airwallexGuideNote:
         'Do not grant unrelated permissions such as Spend, Payouts, Transfers, Funds Splits, or POS Terminals unless you explicitly need them. For webhooks, select at least payment_intent.succeeded, preferably also payment_intent.cancelled, and use the account default or latest stable API version.',
+      field_keyId: 'Key ID',
+      field_merchantAlias: 'Merchant Alias',
+      field_payMethods: 'Allowed Checkout Channels',
+      field_infiniApiBaseHint:
+        'Match the API key environment: use https://openapi.infini.money for production and https://openapi-sandbox.infini.money for sandbox.',
+      field_infiniKeyIdHint:
+        'Enter the 32-character Base58 Key ID issued in the Infini developer console.',
+      field_infiniPrivateKeyHint:
+        'Paste the unencrypted Ed25519 PKCS#8 PEM private key (-----BEGIN PRIVATE KEY-----) paired with the public key uploaded to Infini.',
+      field_infiniCurrencyHint:
+        'Defaults to USD. Infini Acquiring v2 supports USD, EUR, GBP, CAD, SGD, AUD, HKD, JPY, and KRW (JPY and KRW use whole-unit amounts).',
+      field_infiniMerchantAliasHint:
+        'Merchant name shown on Infini Hosted Checkout. Leave empty to use your account default.',
+      field_infiniPayMethodsHint:
+        'Restrict which payment channels appear on checkout. Leave all unselected to inherit your Infini merchant console defaults.',
+      infiniPayMethodCrypto: 'Crypto',
+      infiniPayMethodCard: 'Card',
+      infiniPayMethodBinancePay: 'Binance Pay',
+      infiniPayMethodApplePay: 'Apple Pay',
+      infiniPayMethodGooglePay: 'Google Pay',
+      infiniAcceptLatePayment: 'Recover late payments after expiry',
+      infiniAcceptLatePaymentHint:
+        'When enabled, confirmed full payments that settle after local expiry (order.late_payment) still recover the order and grant entitlements. Disable this option if Automatic Refund for Abnormal Payments is turned on in the Infini merchant console.',
+      infiniWebhookHint:
+        'Configure the following URL as a Webhook endpoint in the Infini merchant console and subscribe to order.processing, order.completed, and order.late_payment:',
+      infiniGuideSummary:
+        'Calls Infini Acquiring v2 Hosted Checkout with Ed25519 PKCS#8 request signatures and verifies webhook deliveries with HMAC-SHA256.',
+      infiniGuideNote:
+        'Infini does not expose an automated refund API; issue refunds from the Infini merchant console when needed. Turn off late-payment recovery below if Automatic Refund for Abnormal Payments is enabled in Infini.',
       limitsTitle: 'Limits',
       limitSingleMin: 'Min per order',
       limitSingleMax: 'Max per order',

@@ -121,10 +121,10 @@ func PsSnapshotIntValue(value any) int {
 // selects no comparison branch.
 //
 // Recorded attributes generally compare trimmed text case-insensitively.
-// EPUSDT requires an exact nonempty PID and compares fiat currency
-// case-insensitively. The checked fields depend on the provider, and supplied
-// WeChat or Airwallex success-status metadata is checked when present.
-// Callers separately establish notification
+// EPUSDT requires an exact nonempty PID, and Infini requires an exact nonempty
+// Base58 key_id; both compare currency case-insensitively. The checked fields
+// depend on the provider, and supplied WeChat or Airwallex success-status
+// metadata is checked when present. Callers separately establish notification
 // signatures, provider binding, and paid-amount validity before applying
 // any payment transition.
 func ValidateProviderSnapshotMetadata(order *Order, providerKey string, metadata map[string]string) error {
@@ -185,6 +185,17 @@ func ValidateProviderSnapshotMetadata(order *Order, providerKey string, metadata
 		}
 		if metadata["currency"] == "" || !strings.EqualFold(metadata["currency"], snapshot.Currency) {
 			return fmt.Errorf("epusdt fiat currency does not match the order")
+		}
+	case TypeInfini:
+		expectedKeyID := strings.TrimSpace(snapshot.MerchantID)
+		actualKeyID := strings.TrimSpace(metadata["key_id"])
+		if expectedKeyID == "" || actualKeyID == "" || actualKeyID != expectedKeyID {
+			return fmt.Errorf("infini merchant key_id does not match the order")
+		}
+		expectedCurrency := strings.TrimSpace(snapshot.Currency)
+		actualCurrency := strings.ToUpper(strings.TrimSpace(metadata["currency"]))
+		if expectedCurrency == "" || actualCurrency == "" || !strings.EqualFold(actualCurrency, expectedCurrency) {
+			return fmt.Errorf("infini order currency does not match the order")
 		}
 	case TypeEasyPay:
 		if expected := strings.TrimSpace(snapshot.MerchantID); expected != "" {

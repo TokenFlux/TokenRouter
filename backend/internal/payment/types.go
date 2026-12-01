@@ -42,6 +42,8 @@ const (
 	TypeEPUSDT      PaymentType = "epusdt"  // EPUSDT EPay cryptocurrency checkout
 	// Airwallex checkout adapter identity.
 	TypeAirwallex PaymentType = "airwallex"
+	// Infini hosted checkout adapter identity.
+	TypeInfini PaymentType = "infini"
 
 	// Order states distinguish external payment progress, entitlement delivery,
 	// closing, and refund recovery; persisted orders and conditional updates use these labels.
@@ -414,8 +416,8 @@ type EncryptionKey []byte
 
 // GetBasePaymentType maps canonical and compatibility method text to its base
 // identity. Exact stripe, card, and link become stripe; text beginning with
-// alipay or wxpay becomes that method, while exact easypay and airwallex
-// retain their names.
+// alipay or wxpay becomes that method, while exact easypay, airwallex, and
+// infini retain their names.
 //
 // Other input, including an empty value or a custom method name, is returned
 // as supplied. The helper performs no trimming, case conversion, or
@@ -431,6 +433,8 @@ func GetBasePaymentType(t string) string {
 		return TypeEasyPay
 	case t == TypeAirwallex:
 		return TypeAirwallex
+	case t == TypeInfini:
+		return TypeInfini
 	case t == TypeStripe || t == TypeCard || t == TypeLink:
 		return TypeStripe
 	case len(t) >= len(TypeAlipay) && t[:len(TypeAlipay)] == TypeAlipay:

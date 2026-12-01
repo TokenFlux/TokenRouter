@@ -44,8 +44,8 @@ import {
  * carries selection in its return URL, and its resume query is removed before
  * another create request. Mobile gateway failures can create a desktop QR order;
  * only a QR reply becomes the displayed recovery state for that attempt.
- * Unconfirmed GMPay creation keeps the committed order in the waiting panel
- * with no cashier link until its signed callback resolves payment.
+ * Unconfirmed GMPay or Infini creation keeps the committed order in the waiting
+ * panel with no cashier link until its signed callback resolves payment.
  */
 
 /** CheckoutInputs supplies reactive selection and billing data owned by the page. */
@@ -582,7 +582,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
             currency: String(metadata?.currency || ''),
             outTradeNo: String(metadata?.out_trade_no || ''),
             expiresAt: String(metadata?.expires_at || ''),
-            paymentType: 'epusdt',
+            paymentType: normalizeVisibleMethod(requestType) || requestType,
             orderType,
             paymentMode: 'popup',
             createdAt: Date.now(),

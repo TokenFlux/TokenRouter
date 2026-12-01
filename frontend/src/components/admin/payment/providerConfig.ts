@@ -1,10 +1,10 @@
 import type { LocalizedUpdate } from '@/i18n/content'
 
 // providerConfig.ts defines the administrator's provider fields, method choices, callback
-// paths, and EasyPay configuration conversions. Field metadata tells the dialog which
-// values are sensitive, optional, clearable, or initialized with defaults. Callback paths
-// are composed with editable origins, while Stripe and Airwallex webhooks are configured
-// through their provider dashboards.
+// paths, and EasyPay or Infini configuration conversions. Field metadata tells the dialog
+// which values are sensitive, optional, clearable, or initialized with defaults. Callback
+// paths are composed with editable origins, while Stripe, Airwallex, and Infini webhooks
+// are configured through their provider dashboards.
 //
 // EasyPay methods travel through a JSON string inside the provider configuration. Parsing
 // retains identifiers and localization alongside display and upstream method codes, and
@@ -82,6 +82,7 @@ export const PROVIDER_SUPPORTED_TYPES: Record<string, string[]> = {
   stripe: ['stripe'],
   airwallex: ['airwallex'],
   epusdt: ['epusdt'],
+  infini: ['infini'],
 }
 
 // PAYMENT_CURRENCY_OPTIONS lists the currency codes exposed by provider currency
@@ -100,6 +101,32 @@ export const PAYMENT_CURRENCY_OPTIONS: TypeOption[] = [
   { value: 'NZD', label: 'NZD' },
 ]
 
+// INFINI_CURRENCY_OPTIONS lists the fiat currency codes supported by Infini Acquiring v2.
+export const INFINI_CURRENCY_OPTIONS: TypeOption[] = [
+  { value: 'USD', label: 'USD' },
+  { value: 'EUR', label: 'EUR' },
+  { value: 'GBP', label: 'GBP' },
+  { value: 'CAD', label: 'CAD' },
+  { value: 'SGD', label: 'SGD' },
+  { value: 'AUD', label: 'AUD' },
+  { value: 'HKD', label: 'HKD' },
+  { value: 'JPY', label: 'JPY' },
+  { value: 'KRW', label: 'KRW' },
+]
+
+// INFINI_PAY_METHOD_OPTIONS maps Infini acquiring pay_methods numeric codes to their
+// locale translation keys for optional checkout channel filtering.
+export const INFINI_PAY_METHOD_OPTIONS: Array<{
+  value: string /* Infini numeric pay_methods code */
+  labelKey: string /* i18n translation key for this payment channel */
+}> = [
+  { value: '1', labelKey: 'admin.settings.payment.infiniPayMethodCrypto' },
+  { value: '2', labelKey: 'admin.settings.payment.infiniPayMethodCard' },
+  { value: '3', labelKey: 'admin.settings.payment.infiniPayMethodBinancePay' },
+  { value: '5', labelKey: 'admin.settings.payment.infiniPayMethodApplePay' },
+  { value: '6', labelKey: 'admin.settings.payment.infiniPayMethodGooglePay' },
+]
+
 // STRIPE_SDK_API_VERSION supplies the webhook guidance version shown beside Stripe
 // configuration, matching the integrated backend SDK API version.
 export const STRIPE_SDK_API_VERSION = '2026-03-25.dahlia'
@@ -113,6 +140,7 @@ export const WEBHOOK_PATHS: Record<string, string> = {
   stripe: '/api/v1/payment/webhook/stripe',
   airwallex: '/api/v1/payment/webhook/airwallex',
   epusdt: '/api/v1/payment/webhook/epusdt',
+  infini: '/api/v1/payment/webhook/infini',
 }
 
 // RETURN_PATH identifies the browser result page appended to configured return origins for
@@ -213,6 +241,48 @@ export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
       hintKey: 'admin.settings.payment.field_accountIdHint',
     },
   ],
+  infini: [
+    {
+      key: 'apiBase',
+      label: '',
+      sensitive: false,
+      defaultValue: 'https://openapi.infini.money',
+      hintKey: 'admin.settings.payment.field_infiniApiBaseHint',
+    },
+    {
+      key: 'keyId',
+      label: '',
+      sensitive: false,
+      hintKey: 'admin.settings.payment.field_infiniKeyIdHint',
+    },
+    {
+      key: 'privateKey',
+      label: '',
+      sensitive: true,
+      hintKey: 'admin.settings.payment.field_infiniPrivateKeyHint',
+    },
+    {
+      key: 'webhookSecret',
+      label: '',
+      sensitive: true,
+    },
+    {
+      key: 'currency',
+      label: '',
+      sensitive: false,
+      defaultValue: 'USD',
+      hintKey: 'admin.settings.payment.field_infiniCurrencyHint',
+      options: INFINI_CURRENCY_OPTIONS,
+    },
+    {
+      key: 'merchantAlias',
+      label: '',
+      sensitive: false,
+      optional: true,
+      clearable: true,
+      hintKey: 'admin.settings.payment.field_infiniMerchantAliasHint',
+    },
+  ],
 }
 
 // resolveTypeLabel finds a method option by its exact value in allTypes. Missing options
@@ -289,6 +359,29 @@ export function serializeEasyPayCustomMethods(methods: EasyPayCustomMethod[]): s
     }))
     .filter((method) => method.type && method.upstreamType)
   return clean.length ? JSON.stringify(clean) : ''
+}
+
+// parseInfiniPayMethods extracts unique supported Infini payment method codes in canonical
+// ascending order from a comma-separated configuration string. Unrecognized or blank
+// segments are discarded so UI chip selection starts from valid codes.
+export function parseInfiniPayMethods(raw: string | undefined): string[] {
+  if (!raw || !raw.trim()) return []
+  const allowed = new Set(INFINI_PAY_METHOD_OPTIONS.map((option) => option.value))
+  const seen = new Set<string>()
+  for (const part of raw.split(',')) {
+    const code = part.trim()
+    if (allowed.has(code)) {
+      seen.add(code)
+    }
+  }
+  return INFINI_PAY_METHOD_OPTIONS.map((option) => option.value).filter((code) => seen.has(code))
+}
+
+// serializeInfiniPayMethods normalizes selected Infini acquiring channel codes into a
+// deduplicated ascending comma-separated string. Unrecognized entries are discarded, and
+// an empty selection returns an empty string to inherit merchant console defaults.
+export function serializeInfiniPayMethods(codes: string[]): string {
+  return parseInfiniPayMethods(codes.join(',')).join(',')
 }
 
 // extractBaseUrl derives an editable callback origin from a stored URL. A recognized path

@@ -23,11 +23,11 @@ import (
 // classes rather than assuming every attempt changed state. Processing and
 // unfinished-fulfillment scans rotate copied ID pages under shared cursor
 // coordination, advancing selection before later reads or work succeed.
-// Pending reconciliation uses the store's bounded oldest unexpired
-// Alipay/WeChat/GMPay candidates instead. Cancellation-failure history adds an
-// updated_at cooldown, while stale processing is audited after a longer age.
-// Provider references retain merchant/session/invoice/payment identities
-// according to adapter query needs.
+// Pending reconciliation uses the store's bounded oldest unexpired Alipay,
+// WeChat, GMPay, and trade-bound Infini candidates instead. Cancellation-failure
+// history adds an updated_at cooldown, while stale processing is audited after
+// a longer age. Provider references retain merchant/session/invoice/payment
+// identities according to adapter query needs.
 
 // Lifecycle result labels distinguish provider payment/cancellation
 // observations, while limits and ages bound recovery page selection, retry
@@ -573,12 +573,12 @@ func (s *OrderLifecycle) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 // context is checked between rows, returning the count observed before
 // cancellation.
 //
-// The PostgreSQL candidate query chooses oldest unexpired Alipay/WeChat/GMPay method
-// or provider labels. Per-order application errors are logged and skipped;
-// CheckPaid itself can convert query failures to empty,nil. Only already-paid
-// outcomes with nil error increase the count, which is an outcome observation
-// rather than proof of a newly completed grant. No rotating pending cursor is
-// used here.
+// The PostgreSQL candidate query chooses oldest unexpired Alipay, WeChat,
+// GMPay, and trade-bound Infini method or provider labels. Per-order
+// application errors are logged and skipped; CheckPaid itself can convert query
+// failures to empty,nil. Only already-paid outcomes with nil error increase the
+// count, which is an outcome observation rather than proof of a newly completed
+// grant. No rotating pending cursor is used here.
 func (s *OrderLifecycle) ReconcilePendingPaymentOrders(ctx context.Context) (int, error) {
 	now := s.runtime.Now()
 	orders, err := s.store.PendingReconciliation(ctx, now, LifecyclePendingPaymentReconcileLimit)

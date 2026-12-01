@@ -33,12 +33,13 @@ const VISIBLE_METHOD_ALIASES = {
   stripe: 'stripe',
   airwallex: 'airwallex',
   epusdt: 'epusdt',
+  infini: 'infini',
 } as const
 
 /**
  * VisiblePaymentMethod names the built-in methods presented to checkout users.
  */
-export type VisiblePaymentMethod = 'alipay' | 'wxpay' | 'stripe' | 'airwallex' | 'epusdt'
+export type VisiblePaymentMethod = 'alipay' | 'wxpay' | 'stripe' | 'airwallex' | 'epusdt' | 'infini'
 /**
  * StripeVisibleMethod identifies a wallet preselected inside Stripe Payment Element.
  */

@@ -75,17 +75,19 @@ export function usePaymentSettings(
   const { t } = useI18n()
   const appStore = useAppStore()
 
-  // paymentGuideHref and fee choices provide the payment panel with
-  // documentation and visible method labels.
+  // paymentGuideHref links the payment panel to the repository configuration guide.
   const paymentGuideHref =
     'https://github.com/TokenFlux/TokenRouter/blob/main/docs/guides/payments/configuration.md'
 
-  const paymentMethodFeeOptions = [
+  // paymentMethodFeeOptions lists the visible payment methods with reactive localized
+  // labels for per-method fee override rows.
+  const paymentMethodFeeOptions = computed(() => [
     { value: 'stripe', label: 'Stripe' },
     { value: 'alipay', label: '支付宝' },
     { value: 'wxpay', label: '微信支付' },
     { value: 'epusdt', label: t('admin.settings.payment.providerEPUSDT') },
-  ] as const
+    { value: 'infini', label: t('admin.settings.payment.providerInfini') },
+  ])
 
   /**
    * defaultPaymentMethodFee creates a fresh zero-valued fee configuration for
@@ -191,6 +193,7 @@ export function usePaymentSettings(
     { value: 'stripe', label: t('payment.methods.stripe') },
     { value: 'airwallex', label: t('payment.methods.airwallex') },
     { value: 'epusdt', label: t('payment.methods.epusdt') },
+    { value: 'infini', label: t('payment.methods.infini') },
   ])
 
   /**
@@ -335,6 +338,7 @@ export function usePaymentSettings(
     { value: 'stripe', label: t('admin.settings.payment.providerStripe') },
     { value: 'airwallex', label: t('admin.settings.payment.providerAirwallex') },
     { value: 'epusdt', label: t('admin.settings.payment.providerEPUSDT') },
+    { value: 'infini', label: t('admin.settings.payment.providerInfini') },
   ])
 
   const enabledProviderKeyOptions = computed(() => {
@@ -595,7 +599,11 @@ export function usePaymentSettings(
     try {
       const result = await adminAPI.payment.testProviderDraft(payload)
       if (result.data?.reachable) {
-        appStore.showSuccess(t('admin.settings.payment.connectionTestSuccess'))
+        const successKey =
+          payload.provider_key === 'infini'
+            ? 'admin.settings.payment.infiniConnectionTestSuccess'
+            : 'admin.settings.payment.connectionTestSuccess'
+        appStore.showSuccess(t(successKey))
         return
       }
       appStore.showError(t('payment.errors.PAYMENT_PROVIDER_TEST_FAILED'))

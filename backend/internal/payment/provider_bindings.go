@@ -18,12 +18,13 @@ import (
 //
 // Callback lookup can use the stored merchant number to narrow candidates, but
 // an initial order read failure falls through to enabled candidate/registry
-// handling. Official WeChat may need several candidates before signed
-// decryption identifies its account. Other registry fallback checks the
-// current enabled instance count. Registry initialization and refresh share
-// one mutex: complete successful loads replace its table, list failures keep
-// initialization retryable, and individual unusable instances can be skipped
-// from a successful replacement.
+// handling. Official WeChat and Infini may need several enabled candidates
+// when encrypted payloads or shared account-level events omit a local order
+// reference. Other registry fallback checks the current enabled instance
+// count. Registry initialization and refresh share one mutex: complete
+// successful loads replace its table, list failures keep initialization
+// retryable, and individual unusable instances can be skipped from a
+// successful replacement.
 
 // GetWebhookProviders returns provider candidates for HTTP signature
 // verification, narrowing by exact merchant order number when that read
@@ -31,12 +32,12 @@ import (
 // construction errors instead of switching accounts.
 //
 // Unbound orders can resolve a unique legacy instance, including disabled
-// historical rows. Otherwise official WeChat enumerates current enabled
-// instances because verification/decryption can need account trials. Other
-// providers require a nonambiguous current enabled count before registry key
-// lookup. An initial exact order read error is suppressed and proceeds to that
-// candidate handling; the unsigned merchant hint only chooses verification
-// candidates and does not itself authenticate a callback.
+// historical rows. Otherwise official WeChat and Infini enumerate current
+// enabled instances so signature or decryption trials can authenticate account
+// callbacks. Other providers require a nonambiguous current enabled count
+// before registry key lookup. An initial exact order read error is suppressed
+// and proceeds to that candidate handling; the unsigned merchant hint only
+// chooses verification candidates and does not itself authenticate a callback.
 func (s *ProviderBindings) GetWebhookProviders(ctx context.Context, providerKey, outTradeNo string) ([]Provider, error) {
 	if outTradeNo != "" {
 		// Use the unsigned merchant hint only to narrow verification candidates. A
@@ -62,10 +63,10 @@ func (s *ProviderBindings) GetWebhookProviders(ctx context.Context, providerKey,
 				}
 				return []Provider{prov}, nil
 			}
-			// Official WeChat can need several account decryptors before merchant
-			// identity is known. Enumerate enabled candidates when historical
-			// resolution is absent, then let HTTP verify their notifications.
-			if strings.TrimSpace(providerKey) == TypeWxpay {
+			// Official WeChat decryption and Infini shared-account HMAC callbacks can
+			// require trying enabled merchant configurations when historical binding is
+			// absent, leaving HTTP verification to authenticate the matching account.
+			if webhookEnumeratesEnabledCandidates(providerKey) {
 				return s.GetEnabledWebhookProvidersByKey(ctx, providerKey)
 			}
 			if !s.WebhookRegistryFallbackAllowed(ctx, providerKey) {
@@ -80,10 +81,11 @@ func (s *ProviderBindings) GetWebhookProviders(ctx context.Context, providerKey,
 		}
 	}
 
-	// With no usable exact order observation, official WeChat still needs its
-	// enabled verification candidates. Other keys proceed through the current
+	// With no usable exact order observation, official WeChat and Infini still
+	// enumerate enabled verification candidates so encrypted or non-order account
+	// events can be authenticated. Other keys proceed through the current
 	// enabled-count check before registry key lookup.
-	if strings.TrimSpace(providerKey) == TypeWxpay {
+	if webhookEnumeratesEnabledCandidates(providerKey) {
 		return s.GetEnabledWebhookProvidersByKey(ctx, providerKey)
 	}
 
@@ -97,6 +99,19 @@ func (s *ProviderBindings) GetWebhookProviders(ctx context.Context, providerKey,
 		return nil, err
 	}
 	return []Provider{prov}, nil
+}
+
+// webhookEnumeratesEnabledCandidates reports whether unbound or non-order
+// callbacks for providerKey try signature verification across all enabled
+// instances. Official WeChat requires per-account payload decryption, and
+// Infini delivers shared account-level webhooks without client_reference.
+func webhookEnumeratesEnabledCandidates(providerKey string) bool {
+	switch strings.TrimSpace(providerKey) {
+	case TypeWxpay, TypeInfini:
+		return true
+	default:
+		return false
+	}
 }
 
 // GetPinnedOrderProvider resolves the supplied nonnil order's saved instance

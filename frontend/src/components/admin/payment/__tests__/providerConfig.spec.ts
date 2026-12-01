@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import {
+  INFINI_CURRENCY_OPTIONS,
+  INFINI_PAY_METHOD_OPTIONS,
   PAYMENT_CURRENCY_OPTIONS,
   PROVIDER_CONFIG_FIELDS,
   PROVIDER_SUPPORTED_TYPES,
+  WEBHOOK_PATHS,
   getAvailableTypes,
   parseEasyPayCustomMethods,
+  parseInfiniPayMethods,
   serializeEasyPayCustomMethods,
+  serializeInfiniPayMethods,
 } from '@/components/admin/payment/providerConfig'
 import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/utils/payment/paymentMethods'
 
 // providerConfig.spec.ts checks credential field metadata, provider currency choices, and
-// EasyPay method conversions. Direct assertions exercise the definitions consumed by the
-// dialog and the serialized configuration representation, including malformed input and
-// exact built-in payment aliases.
+// EasyPay and Infini method conversions. Direct assertions exercise the definitions consumed
+// by the dialog and the serialized configuration representation, including malformed input
+// and exact built-in payment aliases.
 
 // findField retrieves a provider field definition by its configuration key. A missing
 // definition returns undefined, allowing assertions to report absent or incorrectly
@@ -159,5 +164,39 @@ describe('built-in payment method helpers', () => {
     expect(isBuiltInWxpayMethod('wxpay')).toBe(true)
     expect(isBuiltInWxpayMethod('wxpay_direct')).toBe(true)
     expect(isBuiltInWxpayMethod('card_wxpay')).toBe(false)
+  })
+})
+
+describe('PROVIDER_CONFIG_FIELDS.infini and channel helpers', () => {
+  // Infini configuration metadata drives credential sensitivity, production defaults, and
+  // supported acquiring currencies. Private signing and webhook secrets must be sensitive,
+  // currency must default to USD, and merchantAlias must remain optional and clearable.
+  it('defines Infini credentials, USD default currency, and clearable merchantAlias', () => {
+    expect(PROVIDER_SUPPORTED_TYPES.infini).toEqual(['infini'])
+    expect(WEBHOOK_PATHS.infini).toBe('/api/v1/payment/webhook/infini')
+
+    expect(findField('infini', 'apiBase')?.defaultValue).toBe('https://openapi.infini.money')
+    expect(findField('infini', 'keyId')?.sensitive).toBe(false)
+    expect(findField('infini', 'privateKey')?.sensitive).toBe(true)
+    expect(findField('infini', 'webhookSecret')?.sensitive).toBe(true)
+
+    const currency = findField('infini', 'currency')
+    expect(currency?.defaultValue).toBe('USD')
+    expect(currency?.options).toBe(INFINI_CURRENCY_OPTIONS)
+    expect(INFINI_CURRENCY_OPTIONS.map((opt) => opt.value)).not.toContain('CNY')
+
+    const merchantAlias = findField('infini', 'merchantAlias')
+    expect(merchantAlias?.optional).toBe(true)
+    expect(merchantAlias?.clearable).toBe(true)
+  })
+
+  // Infini acquiring channel codes can be entered out of order or contain unsupported values.
+  // Parsing and serialization must deduplicate supported codes in ascending order and return
+  // an empty string when no channels remain selected.
+  it('normalizes and serializes Infini payMethods codes in canonical order', () => {
+    expect(INFINI_PAY_METHOD_OPTIONS.map((opt) => opt.value)).toEqual(['1', '2', '3', '5', '6'])
+    expect(parseInfiniPayMethods(' 6, 2, 99, 1, 2 ')).toEqual(['1', '2', '6'])
+    expect(serializeInfiniPayMethods(['5', '1', 'invalid', '5'])).toBe('1,5')
+    expect(serializeInfiniPayMethods([])).toBe('')
   })
 })

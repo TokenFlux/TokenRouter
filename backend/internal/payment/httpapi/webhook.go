@@ -50,6 +50,10 @@ const (
 	// to that acknowledgement rather than order status.
 	WebhookWxpaySuccessCode    = "SUCCESS" // protocol success code
 	WebhookWxpaySuccessMessage = "成功"      // protocol success message
+
+	// WebhookInfiniSuccessStatus is the literal acknowledgement status written in
+	// HTTP 200 JSON responses for verified Infini webhook deliveries.
+	WebhookInfiniSuccessStatus = "ok" // Infini webhook acknowledgement status
 )
 
 // PaymentWebhookHandler adapts public provider callbacks into verified payment
@@ -63,6 +67,12 @@ type PaymentWebhookHandler struct {
 type WebhookWxpaySuccessResponse struct {
 	Code    string `json:"code"`    // protocol acknowledgement code
 	Message string `json:"message"` // protocol acknowledgement message
+}
+
+// WebhookInfiniSuccessResponse is the JSON acknowledgement written for verified
+// Infini webhook callbacks.
+type WebhookInfiniSuccessResponse struct {
+	Status string `json:"status"` // protocol acknowledgement status
 }
 
 // NewPaymentWebhookHandler binds the payment runtime for callback verification
@@ -119,6 +129,13 @@ func (h *PaymentWebhookHandler) StripeWebhook(c *gin.Context) {
 // policy.
 func (h *PaymentWebhookHandler) AirwallexWebhook(c *gin.Context) {
 	h.handleNotify(c, payment.TypeAirwallex)
+}
+
+// InfiniWebhook delegates Infini HMAC-signed events to common candidate
+// verification and notification handling. Accepted or verified irrelevant
+// events receive a 200 JSON status acknowledgement under the shared policy.
+func (h *PaymentWebhookHandler) InfiniWebhook(c *gin.Context) {
+	h.handleNotify(c, payment.TypeInfini)
 }
 
 // handleNotify reads callback text, resolves candidate providers, and
@@ -241,8 +258,9 @@ func WebhookShouldAcknowledgeWebhookProviderLookupError(err error) bool {
 // official WeChat return empty text, so candidate verification must establish
 // the notification's identity.
 //
-// EasyPay/Alipay read out_trade_no, Stripe reads object metadata orderId, and
-// Airwallex reads its nested merchant_order_id. EPUSDT EPay uses out_trade_no.
+// EasyPay/Alipay read out_trade_no, Stripe reads object metadata orderId,
+// Airwallex reads its nested merchant_order_id, and Infini reads its flat
+// client_reference field. EPUSDT EPay uses out_trade_no.
 // These representations select
 // candidate accounts before authentication; no returned value authorizes
 // fulfillment on its own. Trimming is applied to the JSON hints, while form
@@ -269,6 +287,15 @@ func WebhookExtractOutTradeNo(rawBody, providerKey string) string {
 		}
 		if err := json.Unmarshal([]byte(rawBody), &payload); err == nil {
 			return strings.TrimSpace(payload.Data.Object.MerchantOrderID)
+		}
+	case payment.TypeInfini:
+		var payload struct {
+			// ClientReference is an unsigned merchant order hint for selecting
+			// candidate Infini accounts before HMAC signature verification.
+			ClientReference string `json:"client_reference"`
+		}
+		if err := json.Unmarshal([]byte(rawBody), &payload); err == nil {
+			return strings.TrimSpace(payload.ClientReference)
 		}
 	}
 	// Absent or unreadable supported hints leave candidate verification
@@ -334,9 +361,9 @@ func WebhookVerifyNotificationWithProviders(ctx context.Context, providers []pay
 }
 
 // WebhookWriteSuccessResponse writes the accepted callback acknowledgement for
-// the resolved provider key. Official WeChat receives code/message JSON;
-// Stripe/Airwallex receive empty 200 text, and other providers receive
-// plain-text success according to their callback protocol.
+// the resolved provider key. Official WeChat receives code/message JSON, Infini
+// receives status JSON, Stripe/Airwallex receive empty 200 text, and other
+// providers receive plain-text success according to their callback protocol.
 func WebhookWriteSuccessResponse(c *gin.Context, providerKey string) {
 	// Write the resolved adapter's expected acknowledgement shape after
 	// acceptance so its retry policy sees protocol success. WeChat uses
@@ -344,6 +371,8 @@ func WebhookWriteSuccessResponse(c *gin.Context, providerKey string) {
 	switch providerKey {
 	case payment.TypeWxpay:
 		c.JSON(http.StatusOK, WebhookWxpaySuccessResponse{Code: WebhookWxpaySuccessCode, Message: WebhookWxpaySuccessMessage})
+	case payment.TypeInfini:
+		c.JSON(http.StatusOK, WebhookInfiniSuccessResponse{Status: WebhookInfiniSuccessStatus})
 	case payment.TypeStripe, payment.TypeAirwallex:
 		c.String(http.StatusOK, "")
 	default:

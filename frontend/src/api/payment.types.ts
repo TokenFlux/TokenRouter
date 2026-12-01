@@ -42,6 +42,7 @@ export type PaymentType =
   | 'link'
   | 'airwallex'
   | 'epusdt'
+  | 'infini'
 
 // OrderType distinguishes a wallet recharge from a subscription plan purchase.
 export type OrderType = 'balance' | 'subscription'

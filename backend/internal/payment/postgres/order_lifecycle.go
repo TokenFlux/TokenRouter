@@ -19,7 +19,7 @@ import (
 // processing rows, so status changes can remove candidates before provider
 // queries. Fulfillment candidates require payment confirmation time and an
 // elapsed retry or stale-lease delay, while pending reconciliation chooses
-// older unexpired Alipay/WeChat/GMPay references.
+// older unexpired Alipay, WeChat, EPUSDT, or Infini references.
 //
 // Ordinary timeout handling reads expired pending rows and lets the lifecycle
 // query upstream before closing. Administrator force expiration instead owns a
@@ -89,10 +89,11 @@ func (s *OrderStore) ExpiredPending(ctx context.Context, now time.Time) ([]*paym
 	return orderValues(rows), err
 }
 
-// PendingReconciliation reads unexpired pending Alipay/WeChat/GMPay method or
-// provider rows, oldest creation first and bounded by the supplied limit.
-// Canonical or underscore-prefixed labels qualify; lifecycle queries each
-// candidate before deciding payment progress.
+// PendingReconciliation reads unexpired pending Alipay, WeChat, EPUSDT, or
+// trade-bound Infini method or provider rows, oldest creation first and
+// bounded by the supplied limit. Infini candidates require a saved upstream
+// trade reference because its acquiring query API rejects local merchant
+// numbers, keeping unconfirmed drafts from occupying reconciliation slots.
 func (s *OrderStore) PendingReconciliation(ctx context.Context, now time.Time, limit int) ([]*payment.Order, error) {
 	rows, err := s.client.PaymentOrder.Query().
 		Where(
@@ -101,6 +102,13 @@ func (s *OrderStore) PendingReconciliation(ctx context.Context, now time.Time, l
 			paymentorder.Or(
 				paymentorder.ProviderKeyEQ(payment.TypeEPUSDT),
 				paymentorder.PaymentTypeEQ(payment.TypeEPUSDT),
+				paymentorder.And(
+					paymentorder.PaymentTradeNoNEQ(""),
+					paymentorder.Or(
+						paymentorder.ProviderKeyEQ(payment.TypeInfini),
+						paymentorder.PaymentTypeEQ(payment.TypeInfini),
+					),
+				),
 				paymentorder.PaymentTypeEQ(payment.TypeWxpay),
 				paymentorder.PaymentTypeHasPrefix(payment.TypeWxpay+"_"),
 				paymentorder.ProviderKeyEQ(payment.TypeWxpay),

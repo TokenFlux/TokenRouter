@@ -39,7 +39,7 @@
           @toggle="form.enabled = !form.enabled"
         />
         <ToggleSwitch
-          v-if="form.provider_key !== 'epusdt'"
+          v-if="providerSupportsRefunds(form.provider_key)"
           :label="t('admin.settings.payment.refundEnabled')"
           :checked="form.refund_enabled"
           @toggle="
@@ -48,7 +48,7 @@
           "
         />
         <ToggleSwitch
-          v-if="form.refund_enabled"
+          v-if="providerSupportsRefunds(form.provider_key) && form.refund_enabled"
           :label="t('admin.settings.payment.allowUserRefund')"
           :checked="form.allow_user_refund"
           @toggle="form.allow_user_refund = !form.allow_user_refund"
@@ -263,6 +263,33 @@
               {{ t(field.hintKey) }}
             </p>
           </div>
+          <div v-if="form.provider_key === 'infini'">
+            <label class="input-label">
+              {{ t('admin.settings.payment.field_payMethods') }}
+              <span class="text-xs text-gray-400">({{ t('common.optional') }})</span>
+            </label>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="method in INFINI_PAY_METHOD_OPTIONS"
+                :key="method.value"
+                type="button"
+                :data-testid="`infini-pay-method-${method.value}`"
+                :aria-pressed="isInfiniPayMethodSelected(method.value)"
+                @click="toggleInfiniPayMethod(method.value)"
+                :class="[
+                  'rounded-control border px-2.5 py-1 text-xs font-medium transition',
+                  isInfiniPayMethodSelected(method.value)
+                    ? 'border-primary-500/60 bg-primary-50 text-primary-700 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
+                    : 'border-gray-300 bg-white text-gray-600 hover:border-gray-400 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-950 dark:text-gray-300 dark:hover:border-dark-500',
+                ]"
+              >
+                {{ t(method.labelKey) }}
+              </button>
+            </div>
+            <p class="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              {{ t('admin.settings.payment.field_infiniPayMethodsHint') }}
+            </p>
+          </div>
         </div>
 
         <div v-if="callbackPaths" class="mt-4 space-y-3">
@@ -339,6 +366,17 @@
         :hint="t('admin.settings.payment.easypayMerchantOrderNoCompatibilityHint')"
         :model-value="config.allowMerchantOrderNoAsTradeNo === 'true'"
         @update:model-value="config.allowMerchantOrderNoAsTradeNo = String($event)"
+      />
+
+      <SettingToggleRow
+        v-if="form.provider_key === 'infini'"
+        id="infini-accept-late-payment"
+        testid="infini-accept-late-payment"
+        class="!items-center [&_[role=switch]]:align-top"
+        :label="t('admin.settings.payment.infiniAcceptLatePayment')"
+        :hint="t('admin.settings.payment.infiniAcceptLatePaymentHint')"
+        :model-value="config.acceptLatePayment !== 'false'"
+        @update:model-value="config.acceptLatePayment = String($event)"
       />
 
       <div v-if="limitableTypes.length" class="border-t border-gray-200 pt-4 dark:border-dark-700">
@@ -432,7 +470,7 @@
           {{ t('common.cancel') }}
         </button>
         <button
-          v-if="form.provider_key === 'easypay'"
+          v-if="form.provider_key === 'easypay' || form.provider_key === 'infini'"
           type="button"
           :disabled="saving || testing"
           class="btn btn-secondary"
@@ -482,10 +520,13 @@ import {
   PROVIDER_CALLBACK_PATHS,
   WEBHOOK_PATHS,
   STRIPE_SDK_API_VERSION,
+  INFINI_PAY_METHOD_OPTIONS,
   getAvailableTypes,
   extractBaseUrl,
   parseEasyPayCustomMethods,
   serializeEasyPayCustomMethods,
+  parseInfiniPayMethods,
+  serializeInfiniPayMethods,
 } from './providerConfig'
 import {
   PAYMENT_MODE_QRCODE,
@@ -499,8 +540,9 @@ import {
 // public configuration, so absent sensitive values remain blank and are omitted from the
 // emitted configuration. Fields marked clearable retain an empty string when the
 // administrator clears them.
-// EasyPay compatibility is submitted as an explicit string boolean so disabling
-// the switch replaces its persisted value during partial configuration merging.
+// EasyPay compatibility and Infini late-payment and channel-filter options are submitted
+// as explicit strings so clearing or disabling them replaces persisted values during
+// partial configuration merging.
 //
 // Callback URLs are split into independently editable origins and fixed provider paths,
 // then recombined for submission. EasyPay custom methods keep their identifiers and
@@ -510,10 +552,10 @@ import {
 // requests.
 
 // defaultPaymentMode returns the initial mode for the selected provider key. EasyPay
-// starts with QR checkout, GMPay uses hosted checkout, and other providers use the
-// empty mode interpreted by their own checkout implementation.
+// starts with QR checkout, GMPay and Infini use hosted popup checkout, and other
+// providers use the empty mode interpreted by their own checkout implementation.
 function defaultPaymentMode(providerKey: string): string {
-  if (providerKey === 'epusdt') return PAYMENT_MODE_POPUP
+  if (providerKey === 'epusdt' || providerKey === 'infini') return PAYMENT_MODE_POPUP
   if (providerKey === 'easypay') return PAYMENT_MODE_QRCODE
   return ''
 }
@@ -524,11 +566,18 @@ function providerSupportsPaymentMode(providerKey: string): boolean {
   return providerKey === 'easypay' || providerKey === 'alipay'
 }
 
+// providerSupportsRefunds reports whether the selected provider supports automated API
+// refunds. GMPay and Infini hide refund toggles and clear both refund flags on selection
+// and submission.
+function providerSupportsRefunds(providerKey: string): boolean {
+  return providerKey !== 'epusdt' && providerKey !== 'infini'
+}
+
 // isValidPaymentMode checks a stored mode against the selected provider's supported
-// choices. Empty mode is accepted for Alipay and providers without mode controls, while
-// EasyPay requires a named mode, while GMPay always uses hosted popup mode.
+// choices. Empty mode is accepted for Alipay and providers without mode controls,
+// EasyPay requires a named mode, and GMPay and Infini always use hosted popup mode.
 function isValidPaymentMode(providerKey: string, mode: string): boolean {
-  if (providerKey === 'epusdt') return mode === PAYMENT_MODE_POPUP
+  if (providerKey === 'epusdt' || providerKey === 'infini') return mode === PAYMENT_MODE_POPUP
   if (providerKey === 'easypay') {
     return mode === PAYMENT_MODE_QRCODE || mode === PAYMENT_MODE_POPUP
   }
@@ -646,6 +695,7 @@ const defaultBaseUrl = typeof window !== 'undefined' ? window.location.origin : 
 const providerWebhookHintMap: Record<string, string> = {
   stripe: 'admin.settings.payment.stripeWebhookHint',
   airwallex: 'admin.settings.payment.airwallexWebhookHint',
+  infini: 'admin.settings.payment.infiniWebhookHint',
 }
 
 // providerWebhookUrl displays a current-origin webhook URL only for providers with an
@@ -779,6 +829,14 @@ const paymentGuide = computed<PaymentGuide | null>(() => {
     }
   }
 
+  if (form.provider_key === 'infini') {
+    return {
+      summary: t('admin.settings.payment.infiniGuideSummary'),
+      note: t('admin.settings.payment.infiniGuideNote'),
+      items: [],
+    }
+  }
+
   return null
 })
 
@@ -809,6 +867,20 @@ function toggleType(type: string) {
   } else {
     form.supported_types = [...form.supported_types, type]
   }
+}
+
+// isInfiniPayMethodSelected reports whether the Infini draft includes this acquiring channel code.
+function isInfiniPayMethodSelected(code: string): boolean {
+  return parseInfiniPayMethods(config.payMethods).includes(code)
+}
+
+// toggleInfiniPayMethod toggles an Infini acquiring channel code inside reactive
+// config.payMethods. Selected codes are stored in canonical ascending order, and clearing
+// every choice writes an empty string so checkout inherits merchant console defaults.
+function toggleInfiniPayMethod(code: string) {
+  const current = parseInfiniPayMethods(config.payMethods)
+  const next = current.includes(code) ? current.filter((item) => item !== code) : [...current, code]
+  config.payMethods = serializeInfiniPayMethods(next)
 }
 
 // normalizedEasyPayCustomMethods creates trimmed method entries while retaining
@@ -849,12 +921,16 @@ function removeEasyPayCustomMethod(index: number) {
   easyPayCustomMethods.splice(index, 1)
 }
 
-// onKeyChange initializes method choices and mode for the selected provider key. It clears
-// credentials, callbacks, limits, and custom methods before applying that provider's field
-// defaults.
+// onKeyChange initializes method choices, payment mode, and refund capability for the
+// selected provider key. It clears credentials, callbacks, limits, and custom methods
+// before applying that provider's field defaults.
 function onKeyChange() {
   form.supported_types = [...(PROVIDER_SUPPORTED_TYPES[form.provider_key] || [])]
   form.payment_mode = defaultPaymentMode(form.provider_key)
+  if (!providerSupportsRefunds(form.provider_key)) {
+    form.refund_enabled = false
+    form.allow_user_refund = false
+  }
   // Provider selection resets credential, method, and limit state before defaults are
   // applied, preventing the previous provider draft from populating the new configuration.
   clearConfig()
@@ -960,6 +1036,7 @@ function handleSave() {
   if (!validateRequiredProviderConfig()) return
 
   const filteredConfig = buildProviderConfig()
+  const refundAllowed = providerSupportsRefunds(form.provider_key)
 
   emit('save', {
     provider_key: form.provider_key,
@@ -967,23 +1044,23 @@ function handleSave() {
     supported_types: form.supported_types,
     enabled: form.enabled,
     payment_mode:
-      form.provider_key === 'epusdt'
+      form.provider_key === 'epusdt' || form.provider_key === 'infini'
         ? PAYMENT_MODE_POPUP
         : supportsPaymentMode.value
           ? form.payment_mode
           : '',
-    refund_enabled: form.refund_enabled,
-    allow_user_refund: form.refund_enabled ? form.allow_user_refund : false,
+    refund_enabled: refundAllowed ? form.refund_enabled : false,
+    allow_user_refund: refundAllowed && form.refund_enabled ? form.allow_user_refund : false,
     config: filteredConfig,
     limits: serializeLimits(),
   })
 }
 
-// handleTest emits an EasyPay connection-test draft after required configuration
+// handleTest emits an EasyPay or Infini connection-test draft after required configuration
 // validation. Existing instances include their identifier so the parent can test against
 // stored credentials alongside the current edits.
 function handleTest() {
-  if (form.provider_key !== 'easypay') return
+  if (form.provider_key !== 'easypay' && form.provider_key !== 'infini') return
   if (!validateRequiredProviderConfig()) return
   emit('test', {
     provider_key: form.provider_key,
@@ -1039,6 +1116,12 @@ function buildProviderConfig(): Record<string, string> {
     filteredConfig.customMethods = serializeEasyPayCustomMethods(normalizedEasyPayCustomMethods())
     filteredConfig.allowMerchantOrderNoAsTradeNo =
       config.allowMerchantOrderNoAsTradeNo === 'true' ? 'true' : 'false'
+  }
+  if (form.provider_key === 'infini') {
+    // Emit explicit string values for optional Infini filters and switches so partial
+    // backend configuration merging replaces previously persisted selections cleanly.
+    filteredConfig.payMethods = serializeInfiniPayMethods(parseInfiniPayMethods(config.payMethods))
+    filteredConfig.acceptLatePayment = config.acceptLatePayment === 'false' ? 'false' : 'true'
   }
 
   const paths = PROVIDER_CALLBACK_PATHS[form.provider_key]
@@ -1157,8 +1240,10 @@ function loadProvider(provider: ProviderInstance) {
   form.payment_mode = isValidPaymentMode(provider.provider_key, provider.payment_mode || '')
     ? provider.payment_mode || ''
     : defaultPaymentMode(provider.provider_key)
-  form.refund_enabled = provider.refund_enabled
-  form.allow_user_refund = provider.allow_user_refund
+  const refundAllowed = providerSupportsRefunds(provider.provider_key)
+  form.refund_enabled = refundAllowed ? provider.refund_enabled : false
+  form.allow_user_refund =
+    refundAllowed && provider.refund_enabled ? provider.allow_user_refund : false
   clearConfig()
   if (provider.config) {
     for (const [k, v] of Object.entries(provider.config)) {

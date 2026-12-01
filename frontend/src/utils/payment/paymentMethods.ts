@@ -2,6 +2,7 @@ import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
 import stripeIcon from '@/assets/icons/stripe.svg'
 import airwallexIcon from '@/assets/icons/airwallex.svg'
+import infiniIcon from '@/assets/icons/infini.svg'
 import paymentIcon from '@/assets/icons/payment.svg'
 
 /**
@@ -19,6 +20,7 @@ export const METHOD_ORDER = [
   'wxpay_direct',
   'stripe',
   'airwallex',
+  'infini',
   'epusdt',
 ] as const
 
@@ -43,6 +45,7 @@ const METHOD_ICONS = new Map([
   ['wxpay', wxpayIcon],
   ['stripe', stripeIcon],
   ['airwallex', airwallexIcon],
+  ['infini', infiniIcon],
 ])
 
 /**

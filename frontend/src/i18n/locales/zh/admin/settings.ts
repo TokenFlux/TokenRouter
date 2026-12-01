@@ -977,6 +977,7 @@ export default {
       providerStripe: 'Stripe',
       providerAirwallex: 'Airwallex',
       providerEPUSDT: 'EPUSDT / GMPay（EPay 协议）',
+      providerInfini: 'Infini',
       field_epusdtApiBaseHint:
         '填写 EPUSDT HTTPS 基础地址，例如 https://pay.example.com。使用 EPay submit.php 跳转协议和 MD5 签名，密钥填写商户 API Key 的 secret。',
       typeDisabled: '类型已禁用',
@@ -1001,6 +1002,7 @@ export default {
       testConnection: '测试连接',
       testingConnection: '测试中...',
       connectionTestSuccess: '易支付连接测试成功',
+      infiniConnectionTestSuccess: 'Infini 连接测试成功',
       field_apiBase: 'API 基础地址',
       field_notifyUrl: '异步通知地址',
       field_returnUrl: '同步跳转地址',
@@ -1054,6 +1056,33 @@ export default {
         '创建 Airwallex Scoped API 密钥时，建议只在账户级权限中为 Payment Acceptance 勾选读取和写入。',
       airwallexGuideNote:
         '不需要勾选 Spend、Payouts、Transfers、Funds Splits、POS 终端等与在线收款无关的权限。Webhook 事件至少选择 payment_intent.succeeded，建议同时选择 payment_intent.cancelled；API version 选择账户默认或最新稳定版本。',
+      field_keyId: 'Key ID',
+      field_merchantAlias: '商户显示别名',
+      field_payMethods: '允许的收银台渠道',
+      field_infiniApiBaseHint:
+        '必须与 API Key 环境一致：生产环境填写 https://openapi.infini.money，沙盒环境填写 https://openapi-sandbox.infini.money。',
+      field_infiniKeyIdHint: '填写 Infini 开发者控制台生成的 32 位 Base58 Key ID。',
+      field_infiniPrivateKeyHint:
+        '填写未加密的 Ed25519 PKCS#8 PEM 私钥（-----BEGIN PRIVATE KEY-----），Infini 仅接受公钥上传。',
+      field_infiniCurrencyHint:
+        '默认 USD。Infini Acquiring v2 支持 USD、EUR、GBP、CAD、SGD、AUD、HKD、JPY 和 KRW（JPY、KRW 为整数金额）。',
+      field_infiniMerchantAliasHint: '在 Infini 托管收银台展示的商户名称，留空使用账户默认名称。',
+      field_infiniPayMethodsHint:
+        '限制本次收银台可选的支付渠道，全部取消勾选时继承 Infini 商户后台默认渠道。',
+      infiniPayMethodCrypto: '加密货币',
+      infiniPayMethodCard: '银行卡',
+      infiniPayMethodBinancePay: 'Binance Pay',
+      infiniPayMethodApplePay: 'Apple Pay',
+      infiniPayMethodGooglePay: 'Google Pay',
+      infiniAcceptLatePayment: '允许超时到账自动恢复',
+      infiniAcceptLatePaymentHint:
+        '开启后，链上延迟确认的足额付款（order.late_payment）仍会将已过期订单恢复并发放权益。若您已在 Infini 后台开启异常订单自动退款，请关闭此开关以免重复入账。',
+      infiniWebhookHint:
+        '请在 Infini 商户后台将以下地址配置为 Webhook 端点，事件请勾选 order.processing、order.completed 和 order.late_payment：',
+      infiniGuideSummary:
+        '使用 Ed25519 PKCS#8 密钥对调用 Infini Acquiring v2 托管收银台，并通过 HMAC-SHA256 校验 Webhook 回调。',
+      infiniGuideNote:
+        'Infini 暂不提供自动退款 API，如需退款请在 Infini 商户后台操作。若在 Infini 后台开启了异常付款自动退款，请关闭下方的超时到账自动恢复开关。',
       limitsTitle: '限额配置',
       limitSingleMin: '单笔最低',
       limitSingleMax: '单笔最高',

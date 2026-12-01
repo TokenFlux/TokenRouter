@@ -348,7 +348,11 @@
           {{ displayPaymentAmount }}
         </p>
         <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
-          {{ t('payment.qr.payInNewWindowHint') }}
+          {{
+            isInfini && !payUrl
+              ? t('payment.crypto.creationUnconfirmed')
+              : t('payment.qr.payInNewWindowHint')
+          }}
         </p>
         <button v-if="payUrl" class="btn btn-secondary mt-5 text-sm" @click="reopenPopup">
           {{ t('payment.qr.openPayWindow') }}
@@ -520,6 +524,7 @@ const VERIFY_RETRY_MAX_ATTEMPTS = 6
 // Wallet identity controls instruction text and artwork, while the deep-link marker decides
 // when a mobile Alipay QR becomes visible.
 const isEPUSDT = computed(() => props.paymentType === 'epusdt')
+const isInfini = computed(() => props.paymentType === 'infini')
 const isAlipay = computed(() => isBuiltInAlipayMethod(props.paymentType))
 const isWxpay = computed(() => isBuiltInWxpayMethod(props.paymentType))
 const isMobileAlipayDeepLink = computed(
@@ -609,12 +614,12 @@ function upstreamVerificationOutTradeNo(): string {
 
 /**
  * reopenPopup opens the configured checkout destination for the current order.
- * Mobile GMPay checkout navigates in the current browser. Other presentations use
- * the shared payment popup, with current-page navigation when that popup is blocked.
+ * Mobile GMPay and Infini checkouts navigate in the current browser. Other presentations
+ * use the shared payment popup, with current-page navigation when that popup is blocked.
  */
 function reopenPopup() {
   if (props.payUrl) {
-    if (isEPUSDT.value && isMobileDevice()) {
+    if ((isEPUSDT.value || isInfini.value) && isMobileDevice()) {
       // Mobile buyers continue in the current browser so returning from their wallet
       // retains the existing checkout recovery record and its merchant order identity.
       window.location.href = props.payUrl
@@ -791,14 +796,15 @@ async function verifyOrderWithUpstream(outTradeNo: string): Promise<PaymentOrder
 
 /**
  * tryRecoverPendingOrder supplements a local pending wallet order with upstream
- * verification. It accepts Alipay, WeChat, and GMPay methods with a trade reference, applies both
+ * verification. It accepts Alipay, WeChat, GMPay, and Infini methods with a trade reference, applies both
  * a time interval and a maximum attempt count, and records the attempt before awaiting the
  * provider. A failed or empty verification retains the local order. This bounds recovery
  * traffic while allowing a missing callback to be observed through provider status without
  * discarding the server state already fetched.
  */
 async function tryRecoverPendingOrder(order: PaymentOrder | null): Promise<PaymentOrder | null> {
-  if (!order || (!isWxpay.value && !isAlipay.value && !isEPUSDT.value)) return order
+  if (!order || (!isWxpay.value && !isAlipay.value && !isEPUSDT.value && !isInfini.value))
+    return order
   const outTradeNo = String(order.out_trade_no || props.outTradeNo || '').trim()
   if (!outTradeNo) return order
   if (

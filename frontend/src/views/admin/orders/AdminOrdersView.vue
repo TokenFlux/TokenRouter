@@ -711,6 +711,7 @@ const paymentTypeFilterOptions = computed(() => [
   { value: 'wxpay', label: t('payment.methods.wxpay') },
   { value: 'stripe', label: t('payment.methods.stripe') },
   { value: 'airwallex', label: t('payment.methods.airwallex') },
+  { value: 'infini', label: t('payment.methods.infini') },
 ])
 
 // orderTypeFilterOptions offers balance and subscription purchase filters with an empty

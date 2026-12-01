@@ -3,6 +3,8 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import PaymentProviderDialog from '@/components/admin/payment/PaymentProviderDialog.vue'
 import { STRIPE_SDK_API_VERSION } from '@/components/admin/payment/providerConfig'
+import Select from '@/components/common/Select.vue'
+import ToggleSwitch from '@/components/payment/ToggleSwitch.vue'
 import type { ProviderInstance } from '@/api/payment.types'
 
 // PaymentProviderDialog.spec.ts exercises provider guidance, saved-draft hydration,
@@ -27,10 +29,14 @@ const messages: Record<string, string> = {
   'admin.settings.payment.wxpayGuideSummary':
     'Desktop prefers Native QR; mobile routes to JSAPI or H5 based on browser context.',
   'admin.settings.payment.airwallexGuideSummary': 'Use Payment Acceptance read/write only.',
+  'admin.settings.payment.infiniGuideSummary':
+    'Calls Infini Acquiring v2 Hosted Checkout with Ed25519 PKCS#8 request signatures.',
   'admin.settings.payment.stripeWebhookHint': 'Configure Stripe webhook.',
   'admin.settings.payment.stripeWebhookApiVersionHint': 'Use Stripe API version {version}.',
   'admin.settings.payment.airwallexWebhookHint':
     'Select payment_intent.succeeded and use the latest stable API version.',
+  'admin.settings.payment.infiniWebhookHint':
+    'Configure Infini webhook for order.processing, order.completed, and order.late_payment.',
   'admin.settings.payment.testConnection': 'Test Connection',
   'admin.settings.payment.testingConnection': 'Testing...',
 }
@@ -86,12 +92,14 @@ function mountDialog(
         { value: 'wxpay', label: 'WeChat Pay' },
         { value: 'stripe', label: 'Stripe' },
         { value: 'airwallex', label: 'Airwallex' },
+        { value: 'infini', label: 'Infini' },
       ],
       enabledKeyOptions: [
         { value: 'easypay', label: 'EasyPay' },
         { value: 'alipay', label: 'Alipay' },
         { value: 'wxpay', label: 'WeChat Pay' },
         { value: 'airwallex', label: 'Airwallex' },
+        { value: 'infini', label: 'Infini' },
       ],
       allPaymentTypes: [
         { value: 'alipay', label: 'Alipay' },
@@ -133,6 +141,7 @@ describe('PaymentProviderDialog payment guide', () => {
     ['alipay', 'admin.settings.payment.alipayGuideSummary'],
     ['wxpay', 'admin.settings.payment.wxpayGuideSummary'],
     ['airwallex', 'admin.settings.payment.airwallexGuideSummary'],
+    ['infini', 'admin.settings.payment.infiniGuideSummary'],
   ])('shows the payment guide summary for %s', async (providerKey, summaryKey) => {
     const wrapper = mountDialog()
 
@@ -491,6 +500,146 @@ describe('PaymentProviderDialog merchant order number compatibility', () => {
     editor.reset('stripe')
     await nextTick()
     expect(wrapper.find('[data-testid="easypay-merchant-order-number"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('PaymentProviderDialog Infini configuration and connection test', () => {
+  // Editing an existing Infini instance hydrates public settings while omitting masked
+  // privateKey and webhookSecret values. Toggling payMethods chips, disabling late-payment
+  // recovery, clearing merchantAlias, testing connectivity, and saving must emit popup mode,
+  // refund_enabled false, and explicit config strings without overwriting omitted secrets.
+  it('hydrates Infini options, emits connection-test drafts, and preserves masked secrets', async () => {
+    const provider = providerFactory({
+      id: 77,
+      provider_key: 'infini',
+      name: 'Infini Acquiring',
+      supported_types: ['infini'],
+      payment_mode: 'popup',
+      refund_enabled: false,
+      config: {
+        apiBase: 'https://openapi.infini.money',
+        keyId: '123456789ABCDEFGHJKLMNPQRSTUVWXY',
+        currency: 'USD',
+        merchantAlias: 'TokenRouter',
+        payMethods: '1,2',
+      },
+    })
+    const wrapper = mountDialog({ editing: provider })
+    ;(
+      wrapper.vm as unknown as {
+        loadProvider: (provider: ProviderInstance) => void /* existing draft hydration */
+      }
+    ).loadProvider(provider)
+    await nextTick()
+
+    expect(wrapper.text()).toContain(messages['admin.settings.payment.infiniWebhookHint'])
+    expect(wrapper.text()).toContain('/api/v1/payment/webhook/infini')
+
+    const lateToggle = wrapper.get('[data-testid="infini-accept-late-payment"]')
+    expect(lateToggle.attributes('aria-checked')).toBe('true')
+    await lateToggle.trigger('click')
+
+    const method2Btn = wrapper.get('[data-testid="infini-pay-method-2"]')
+    expect(method2Btn.attributes('aria-pressed')).toBe('true')
+    await method2Btn.trigger('click')
+    expect(method2Btn.attributes('aria-pressed')).toBe('false')
+    await wrapper.get('[data-testid="infini-pay-method-5"]').trigger('click')
+
+    const aliasInput = wrapper
+      .findAll('input[type="text"]')
+      .find((input) => (input.element as HTMLInputElement).value === 'TokenRouter')
+    if (!aliasInput) throw new Error('merchantAlias input not found')
+    await aliasInput.setValue('')
+
+    const testButton = wrapper
+      .findAll('button')
+      .find((btn) => btn.text() === messages['admin.settings.payment.testConnection'])
+    if (!testButton) throw new Error('testConnection button not found')
+    await testButton.trigger('click')
+
+    const testPayload = wrapper.emitted('test')?.[0]?.[0] as {
+      provider_key: string /* tested provider key */
+      instance_id?: number /* tested saved instance id */
+      config: Record<string, string> /* tested configuration draft */
+    }
+    expect(testPayload).toMatchObject({
+      provider_key: 'infini',
+      instance_id: 77,
+    })
+    expect(testPayload.config.payMethods).toBe('1,5')
+    expect(testPayload.config.acceptLatePayment).toBe('false')
+    expect(testPayload.config).not.toHaveProperty('privateKey')
+    expect(testPayload.config).not.toHaveProperty('webhookSecret')
+
+    await wrapper.find('form').trigger('submit.prevent')
+    const savePayload = wrapper.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(savePayload).toMatchObject({
+      provider_key: 'infini',
+      payment_mode: 'popup',
+      supported_types: ['infini'],
+      refund_enabled: false,
+      allow_user_refund: false,
+    })
+    expect(savePayload.config).toMatchObject({
+      apiBase: 'https://openapi.infini.money',
+      keyId: '123456789ABCDEFGHJKLMNPQRSTUVWXY',
+      currency: 'USD',
+      merchantAlias: '',
+      payMethods: '1,5',
+      acceptLatePayment: 'false',
+    })
+    expect(savePayload.config).not.toHaveProperty('privateKey')
+    expect(savePayload.config).not.toHaveProperty('webhookSecret')
+    wrapper.unmount()
+  })
+
+  // Switching a draft from a refund-capable provider to Infini must clear hidden refund
+  // flags so saving does not emit refund_enabled=true and trigger REFUND_UNSUPPORTED.
+  it('clears hidden refund flags when switching provider key to infini', async () => {
+    const wrapper = mountDialog()
+    ;(
+      wrapper.vm as unknown as {
+        reset: (defaultKey: string) => void /* new-provider draft reset */
+      }
+    ).reset('stripe')
+    await nextTick()
+
+    const switches = wrapper.findAllComponents(ToggleSwitch)
+    expect(switches).toHaveLength(2)
+    // Toggle refund_enabled and allow_user_refund ON while Stripe is selected.
+    switches[1].vm.$emit('toggle')
+    await nextTick()
+    const switchesWithUserRefund = wrapper.findAllComponents(ToggleSwitch)
+    expect(switchesWithUserRefund).toHaveLength(3)
+    switchesWithUserRefund[2].vm.$emit('toggle')
+    await nextTick()
+
+    // Switch provider_key to Infini via the provider Select component.
+    const providerSelect = wrapper.findAllComponents(Select)[0]
+    providerSelect.vm.$emit('update:modelValue', 'infini')
+    providerSelect.vm.$emit('change', 'infini')
+    await nextTick()
+
+    // Only the enabled ToggleSwitch remains mounted; both refund switches are hidden.
+    expect(wrapper.findAllComponents(ToggleSwitch)).toHaveLength(1)
+
+    const textInputs = wrapper.findAll('input[type="text"]')
+    await textInputs[0].setValue('Infini Switched')
+    await textInputs[2].setValue('123456789ABCDEFGHJKLMNPQRSTUVWXY')
+    await wrapper
+      .get('textarea')
+      .setValue('-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----')
+    await wrapper.get('input[type="password"]').setValue('whsec_switched')
+
+    await wrapper.find('form').trigger('submit.prevent')
+    const savePayload = wrapper.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(savePayload).toMatchObject({
+      provider_key: 'infini',
+      refund_enabled: false,
+      allow_user_refund: false,
+      payment_mode: 'popup',
+    })
     wrapper.unmount()
   })
 })

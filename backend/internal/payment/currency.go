@@ -26,8 +26,12 @@ import (
 
 // DefaultPaymentCurrency selects CNY when currency input is empty or
 // provider configuration supplies no usable currency choice for its
-// implementation.
-const DefaultPaymentCurrency = "CNY"
+// implementation. DefaultInfiniPaymentCurrency selects USD for Infini orders
+// omitting an explicit currency code.
+const (
+	DefaultPaymentCurrency       = "CNY" // general default payment currency
+	DefaultInfiniPaymentCurrency = "USD" // Infini default order currency
+)
 
 // Currency-unit presets and their lookup table separate API exponents
 // from accepted fractional digits, including the retained legacy
@@ -208,11 +212,20 @@ func FenToYuan(fen int64) float64 {
 }
 
 // ProviderConfigCurrency reads the configured currency for the trimmed
-// Stripe, Airwallex or EPUSDT provider key. Other keys use CNY; empty or invalid
-// configuration also selects CNY, allowing order snapshots and payment
-// formatting to use the compatibility default.
+// Stripe, Airwallex, EPUSDT, or Infini provider key. Infini selects USD when
+// its currency field is empty or invalid; other keys use CNY so order
+// snapshots and payment formatting retain their compatibility default.
 func ProviderConfigCurrency(providerKey string, cfg map[string]string) string {
 	switch strings.TrimSpace(providerKey) {
+	case TypeInfini:
+		if raw := strings.TrimSpace(cfg["currency"]); raw != "" {
+			if currency, err := NormalizePaymentCurrency(raw); err == nil {
+				return currency
+			}
+		}
+		// Infini acquiring defaults omitted order currency to USD rather than CNY,
+		// keeping snapshot and fee formatting aligned with the upstream order unit.
+		return DefaultInfiniPaymentCurrency
 	case TypeStripe, TypeAirwallex, TypeEPUSDT:
 		currency, err := NormalizePaymentCurrency(cfg["currency"])
 		if err == nil {

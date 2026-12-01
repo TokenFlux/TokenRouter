@@ -621,9 +621,9 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 	response.Created(c, inst)
 }
 
-// TestProvider binds an unsaved EasyPay draft and delegates its query-only
-// connectivity probe to ConfigService. It returns diagnostic result or shared
-// HTTP error; no provider instance is saved by this endpoint.
+// TestProvider binds an unsaved EasyPay or Infini draft and delegates its
+// query-only connectivity probe to ConfigService. It returns diagnostic result
+// or shared HTTP error; no provider instance is saved by this endpoint.
 func (h *AdminHandler) TestProvider(c *gin.Context) {
 	var req payment.TestProviderDraftRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

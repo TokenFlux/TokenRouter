@@ -118,6 +118,7 @@ func RegisterRoutes(
 		webhook.POST("/wxpay", webhookHandler.WxpayNotify)
 		webhook.POST("/stripe", webhookHandler.StripeWebhook)
 		webhook.POST("/airwallex", webhookHandler.AirwallexWebhook)
+		webhook.POST("/infini", webhookHandler.InfiniWebhook)
 	}
 
 	adminGroup := v1.Group("/admin/payment")

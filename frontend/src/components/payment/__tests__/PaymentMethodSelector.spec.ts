@@ -5,6 +5,7 @@ import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
 import stripeIcon from '@/assets/icons/stripe.svg'
 import airwallexIcon from '@/assets/icons/airwallex.svg'
+import infiniIcon from '@/assets/icons/infini.svg'
 import paymentIcon from '@/assets/icons/payment.svg'
 
 /**
@@ -102,6 +103,7 @@ describe('PaymentMethodSelector', () => {
     ['wxpay_direct', wxpayIcon],
     ['stripe', stripeIcon],
     ['airwallex', airwallexIcon],
+    ['infini', infiniIcon],
     ['card_alipay', paymentIcon],
   ])('shows the correct icon and green check for %s', (type, icon) => {
     const wrapper = mount(PaymentMethodSelector, {

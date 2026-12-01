@@ -17,18 +17,20 @@ import (
 	sqlitetest "github.com/TokenFlux/TokenRouter/internal/testutil/sqlite"
 )
 
-// Historical orders can identify an instance through a saved pin, snapshot or
-// a unique compatible provider observation. SQLite fixtures retain disabled
-// rows in ambiguity checks and reject missing explicit pins, while webhook
-// selection permits multiple WeChat candidates but rejects ambiguous
-// non-WeChat selection.
+// provider_selection_scenario_test.go exercises historical order binding,
+// visible-method routing, and webhook candidate selection across
+// provider_bindings.go, visible_methods.go, load_balancer.go, and
+// postgres/instances.go. Historical orders identify an instance through a saved
+// pin, snapshot, or unique compatible provider observation; SQLite fixtures
+// retain disabled rows in ambiguity checks, enumerate enabled official WeChat
+// and Infini webhook candidates, and reject ambiguous selection for other keys.
 //
 // Visible-method fixtures distinguish the customer label from its official or
 // EasyPay provider source. CaptureLoadBalancer records the resolved provider
 // key, including the empty key used when no source is configured across
 // several eligible provider kinds. The registry double supplies identity and
 // methods while panicking on channel operations, so these fixtures inspect
-// binding and selection rather than execute payment, notification or refund
+// binding and selection without executing payment, notification, or refund
 // requests. SQLite observations do not establish PostgreSQL locking or
 // concurrent selection guarantees.
 
@@ -387,6 +389,49 @@ func TestGetWebhookProviderRejectsAmbiguousRegistryFallback(t *testing.T) {
 	svc := payment.NewProviderBindings(paymentpostgres.NewInstanceStore(client), payment.NewRegistry(), paymenttestkit.LegacyLoadBalancer(client), payment.BindingRuntime{Factory: paymentadapter.CreateProvider, RegistryFactory: paymentadapter.CreateProvider}, true)
 
 	providers, err := svc.GetWebhookProviders(ctx, payment.TypeWxpay, "")
+	require.NoError(t, err)
+	require.Len(t, providers, 2)
+}
+
+// TestGetWebhookProvidersEnumeratesEnabledInfiniCandidates stores two enabled
+// Infini instances and requests callback candidates without an order hint. It
+// expects both candidates so shared account-level webhooks can verify HMAC
+// signatures across configured Infini merchants.
+func TestGetWebhookProvidersEnumeratesEnabledInfiniCandidates(t *testing.T) {
+	ctx := context.Background()
+	client := sqlitetest.NewClient(t)
+	_, err := client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeInfini).
+		SetName("infini-a").
+		SetConfig("{}").
+		SetSupportedTypes(payment.TypeInfini).
+		SetEnabled(true).
+		Save(ctx)
+	require.NoError(t, err)
+	_, err = client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeInfini).
+		SetName("infini-b").
+		SetConfig("{}").
+		SetSupportedTypes(payment.TypeInfini).
+		SetEnabled(true).
+		Save(ctx)
+	require.NoError(t, err)
+
+	factory := func(providerKey, _ string, _ map[string]string) (payment.Provider, error) {
+		return webhookProviderTestDouble{
+			key:   providerKey,
+			types: []payment.PaymentType{payment.TypeInfini},
+		}, nil
+	}
+	svc := payment.NewProviderBindings(
+		paymentpostgres.NewInstanceStore(client),
+		payment.NewRegistry(),
+		paymenttestkit.LegacyLoadBalancer(client),
+		payment.BindingRuntime{Factory: factory, RegistryFactory: factory},
+		true,
+	)
+
+	providers, err := svc.GetWebhookProviders(ctx, payment.TypeInfini, "")
 	require.NoError(t, err)
 	require.Len(t, providers, 2)
 }

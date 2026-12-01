@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 )
@@ -32,12 +34,15 @@ import (
 // recovery. Registry refresh belongs to the HTTP/settings caller after
 // persistence.
 
-// EasyPay configuration keys identify explicit instance-level compatibility
-// choices shared by administrator validation and the payment adapter.
+// Provider option keys identify explicit instance-level behavior choices shared
+// by administrator validation and their payment adapters.
 const (
 	// ConfigEasyPayAllowMerchantOrderNoAsTradeNo enables correction of an echoed
 	// merchant number during the first verified payment confirmation only.
 	ConfigEasyPayAllowMerchantOrderNoAsTradeNo = "allowMerchantOrderNoAsTradeNo"
+	// ConfigInfiniAcceptLatePayment controls whether full late-payment observations
+	// on expired Infini orders resume local entitlement fulfillment.
+	ConfigInfiniAcceptLatePayment = "acceptLatePayment"
 )
 
 // Provider configuration tables define recognized secret fields, in-progress
@@ -56,6 +61,7 @@ var (
 		TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}},
 		TypeStripe:    {"secretkey": {}, "webhooksecret": {}},
 		TypeAirwallex: {"apikey": {}, "webhooksecret": {}},
+		TypeInfini:    {"privatekey": {}, "webhooksecret": {}},
 	}
 
 	// ConfigProviderPendingOrderProtectedConfigFields lists credentials and
@@ -70,12 +76,14 @@ var (
 		TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}, "appid": {}, "mpappid": {}, "mchid": {}, "publickeyid": {}, "certserial": {}},
 		TypeStripe:    {"secretkey": {}, "webhooksecret": {}, "currency": {}},
 		TypeAirwallex: {"clientid": {}, "apikey": {}, "webhooksecret": {}, "apibase": {}, "accountid": {}, "currency": {}},
+		TypeInfini:    {"keyid": {}, "privatekey": {}, "webhooksecret": {}, "apibase": {}, "currency": {}},
 	}
 
 	// ConfigValidProviderKeys contains exact provider labels accepted by creation
 	// request validation and the configured adapter factory choices.
 	ConfigValidProviderKeys = map[string]bool{
-		TypeEasyPay: true, TypeAlipay: true, TypeWxpay: true, TypeStripe: true, TypeAirwallex: true, TypeEPUSDT: true,
+		TypeEasyPay: true, TypeAlipay: true, TypeWxpay: true, TypeStripe: true,
+		TypeAirwallex: true, TypeEPUSDT: true, TypeInfini: true,
 	}
 
 	// ConfigEasyPayCustomMethodCodePattern accepts nonempty lowercase ASCII
@@ -243,8 +251,8 @@ func (s *ConfigService) ConfigCountPendingOrders(ctx context.Context, providerIn
 // CreateProviderInstance validates an administrator draft and persists its
 // instance fields with plaintext JSON configuration. Exact provider key and
 // nonblank name are required; disabled drafts skip provider construction.
-// EPUSDT requires its cryptocurrency method, selects hosted popup checkout,
-// and rejects requests enabling automatic or buyer-initiated refunds.
+// EPUSDT and Infini require their single hosted methods, select hosted popup
+// checkout, and reject requests enabling automatic or buyer-initiated refunds.
 //
 // EasyPay name preparation mutates the supplied config map before custom
 // mapping validation. Enabled requests construct an adapter, which can defer
@@ -260,6 +268,15 @@ func (s *ConfigService) CreateProviderInstance(ctx context.Context, req CreatePr
 	if req.ProviderKey == TypeEPUSDT {
 		if req.RefundEnabled || req.AllowUserRefund {
 			return nil, infraerrors.BadRequest("REFUND_UNSUPPORTED", "epusdt automatic refunds are not supported")
+		}
+		req.PaymentMode = "popup"
+	}
+	if req.ProviderKey == TypeInfini {
+		if req.RefundEnabled || req.AllowUserRefund {
+			return nil, infraerrors.BadRequest("REFUND_UNSUPPORTED", "infini automatic refunds are not supported")
+		}
+		if err := ConfigValidateInfiniOptions(req.Config); err != nil {
+			return nil, err
 		}
 		req.PaymentMode = "popup"
 	}
@@ -304,8 +321,8 @@ func (s *ConfigService) CreateProviderInstance(ctx context.Context, req CreatePr
 	})
 }
 
-// TestProviderDraft constructs an unsaved exact EasyPay draft and calls
-// QueryOrder with a newly supplied merchant candidate to report connectivity.
+// TestProviderDraft constructs an unsaved EasyPay or Infini draft and calls
+// QueryOrder with a newly supplied reference candidate to report connectivity.
 // Other provider keys are rejected; optional saved instance identity must have
 // the same key.
 //
@@ -318,7 +335,7 @@ func (s *ConfigService) CreateProviderInstance(ctx context.Context, req CreatePr
 // through the adapter when invoked.
 func (s *ConfigService) TestProviderDraft(ctx context.Context, req TestProviderDraftRequest) (*ProviderDraftTestResult, error) {
 	providerKey := strings.TrimSpace(req.ProviderKey)
-	if providerKey != TypeEasyPay {
+	if providerKey != TypeEasyPay && providerKey != TypeInfini {
 		return nil, infraerrors.BadRequest("UNSUPPORTED_PROVIDER_TEST", "payment provider test is not supported")
 	}
 
@@ -348,15 +365,23 @@ func (s *ConfigService) TestProviderDraft(ctx context.Context, req TestProviderD
 	if err != nil {
 		return nil, infraerrors.BadRequest("PAYMENT_PROVIDER_TEST_INVALID_CONFIG", "payment provider test configuration is invalid").WithCause(err)
 	}
-	if _, err := prov.QueryOrder(ctx, s.runtime.NewTradeNo()); err != nil && !errors.Is(err, ErrProviderOrderNotFound) {
+	var queryRef string
+	if providerKey == TypeInfini {
+		// Infini order queries address upstream UUID order identifiers rather than
+		// tr_ merchant numbers, so supply a random UUID for the synthetic probe.
+		queryRef = uuid.NewString()
+	} else {
+		queryRef = s.runtime.NewTradeNo()
+	}
+	if _, err := prov.QueryOrder(ctx, queryRef); err != nil && !errors.Is(err, ErrProviderOrderNotFound) {
 		return nil, infraerrors.ServiceUnavailable("PAYMENT_PROVIDER_TEST_FAILED", "payment provider test failed").WithCause(err)
 	}
 	return &ProviderDraftTestResult{Reachable: true}, nil
 }
 
 // ConfigValidateProviderRequest requires a trimmed nonblank display name and
-// exact key in ConfigValidProviderKeys. EPUSDT requires its single hosted
-// cryptocurrency method; other provider support rules are validated by their
+// exact key in ConfigValidProviderKeys. EPUSDT and Infini require their single
+// hosted payment methods; other provider support rules are validated by their
 // configuration-specific paths before persistence.
 func ConfigValidateProviderRequest(providerKey, name, supportedTypes string) error {
 	if strings.TrimSpace(name) == "" {
@@ -364,6 +389,9 @@ func ConfigValidateProviderRequest(providerKey, name, supportedTypes string) err
 	}
 	if providerKey == TypeEPUSDT && supportedTypes != TypeEPUSDT {
 		return infraerrors.BadRequest("VALIDATION_ERROR", "epusdt supports only the cryptocurrency payment method")
+	}
+	if providerKey == TypeInfini && supportedTypes != TypeInfini {
+		return infraerrors.BadRequest("VALIDATION_ERROR", "infini supports only the infini payment method")
 	}
 	if !ConfigValidProviderKeys[providerKey] {
 		return infraerrors.BadRequest("VALIDATION_ERROR", fmt.Sprintf("invalid provider key: %s", providerKey))
@@ -440,8 +468,8 @@ func ConfigEasyPayCustomMethodTypeConflictsWithBuiltin(methodType string) bool {
 // UpdateProviderInstance applies supplied fields after current-instance,
 // merged-config and in-progress observations. Omitted pointers/maps/slices
 // generally retain stored fields, while a supplied empty collection participates
-// in its corresponding update rules. EPUSDT always selects hosted popup mode
-// and rejects requests enabling automatic or buyer-initiated refunds.
+// in its corresponding update rules. EPUSDT and Infini always select hosted
+// popup mode and reject requests enabling automatic or buyer-initiated refunds.
 //
 // One successful in-progress count is memoized for protected credential
 // changes, disabling and support removal checks. Config merging rereads the
@@ -460,6 +488,12 @@ func (s *ConfigService) UpdateProviderInstance(ctx context.Context, id int64, re
 	if current.ProviderKey == TypeEPUSDT {
 		if req.RefundEnabled != nil && *req.RefundEnabled || req.AllowUserRefund != nil && *req.AllowUserRefund {
 			return nil, infraerrors.BadRequest("REFUND_UNSUPPORTED", "epusdt automatic refunds are not supported")
+		}
+		req.PaymentMode = configPointer("popup")
+	}
+	if current.ProviderKey == TypeInfini {
+		if req.RefundEnabled != nil && *req.RefundEnabled || req.AllowUserRefund != nil && *req.AllowUserRefund {
+			return nil, infraerrors.BadRequest("REFUND_UNSUPPORTED", "infini automatic refunds are not supported")
 		}
 		req.PaymentMode = configPointer("popup")
 	}
@@ -488,6 +522,9 @@ func (s *ConfigService) UpdateProviderInstance(ctx context.Context, id int64, re
 	}
 	if current.ProviderKey == TypeEPUSDT && nextSupportedTypes != TypeEPUSDT {
 		return nil, infraerrors.BadRequest("VALIDATION_ERROR", "epusdt requires its cryptocurrency payment method")
+	}
+	if current.ProviderKey == TypeInfini && nextSupportedTypes != TypeInfini {
+		return nil, infraerrors.BadRequest("VALIDATION_ERROR", "infini requires its infini payment method")
 	}
 	if err := s.ConfigValidateVisibleMethodEnablementConflicts(ctx, id, current.ProviderKey, nextSupportedTypes, nextEnabled); err != nil {
 		return nil, err
@@ -538,6 +575,11 @@ func (s *ConfigService) UpdateProviderInstance(ctx context.Context, id int64, re
 			return nil, err
 		}
 		if err := ConfigValidateEasyPayCustomMethods(configToValidate, nextSupportedTypes); err != nil {
+			return nil, err
+		}
+	}
+	if current.ProviderKey == TypeInfini {
+		if err := ConfigValidateInfiniOptions(configToValidate); err != nil {
 			return nil, err
 		}
 	}
@@ -656,6 +698,54 @@ func ConfigValidateEasyPayTradeNumberCompatibility(config map[string]string) err
 	default:
 		return infraerrors.BadRequest("VALIDATION_ERROR", "allowMerchantOrderNoAsTradeNo must be true or false")
 	}
+}
+
+// ConfigValidateInfiniOptions validates optional Infini configuration settings
+// shared by administrator draft persistence and adapter construction. Missing
+// or empty acceptLatePayment enables recovery by default, and optional
+// payMethods must list supported Infini acquiring method codes.
+func ConfigValidateInfiniOptions(config map[string]string) error {
+	switch config[ConfigInfiniAcceptLatePayment] {
+	case "", "true", "false":
+	default:
+		return infraerrors.BadRequest("VALIDATION_ERROR", "acceptLatePayment must be true or false")
+	}
+	if _, err := ParseInfiniPayMethods(config["payMethods"]); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ParseInfiniPayMethods parses comma-separated Infini acquiring payment method
+// codes into canonical ascending order. Blank input returns nil so Infini uses
+// the merchant console defaults, while empty segments or unsupported codes
+// return a validation error.
+func ParseInfiniPayMethods(raw string) ([]int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	seen := make(map[int]bool, 5)
+	for part := range strings.SplitSeq(trimmed, ",") {
+		token := strings.TrimSpace(part)
+		code, err := strconv.Atoi(token)
+		if err != nil {
+			return nil, infraerrors.BadRequest("VALIDATION_ERROR", "infini payMethods must contain supported numeric codes")
+		}
+		switch code {
+		case 1, 2, 3, 5, 6:
+			seen[code] = true
+		default:
+			return nil, infraerrors.BadRequest("VALIDATION_ERROR", "infini payMethods only supports codes 1, 2, 3, 5, and 6")
+		}
+	}
+	methods := make([]int, 0, len(seen))
+	for _, code := range []int{1, 2, 3, 5, 6} {
+		if seen[code] {
+			methods = append(methods, code)
+		}
+	}
+	return methods, nil
 }
 
 // GetUserRefundEligibleInstanceIDs returns decimal instance IDs from the

@@ -46,9 +46,9 @@ import (
 // retains validated billing information; other providers discard it.
 // OAuth-required output returns before local creation. Otherwise the store
 // commits the draft before InvokeProvider initiates payment and persists its
-// response. Unconfirmed EPUSDT EPay initiation retains its pending order and returns
-// its identity for recovery. Other invocation errors trigger best-effort
-// FailCheckout, retaining the original error for the caller.
+// response. Unconfirmed EPUSDT or Infini initiation retains its pending order
+// and returns its identity for recovery. Other invocation errors trigger
+// best-effort FailCheckout, retaining the original error for the caller.
 func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*CreateOrderResponse, error) {
 	req.Locale = locale.Negotiate(req.Locale, locale.FromContext(ctx))
 	ctx = locale.WithLanguage(ctx, req.Locale)
@@ -167,8 +167,8 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if err != nil {
 		appErr := new(infraerrors.ApplicationError)
 		if errors.As(err, &appErr) && appErr.Reason == CodePaymentCreateUnconfirmed {
-			// EPUSDT EPay may have committed a checkout before its response was lost. Keep
-			// this merchant number pending so a later signed callback can complete it.
+			// Hosted gateway initiation may have committed a checkout before its response
+			// was saved. Keep this merchant number pending so a later signed callback can complete it.
 			return nil, appErr.WithMetadata(map[string]string{
 				"order_id": strconv.FormatInt(order.ID, 10), "out_trade_no": order.OutTradeNo,
 				"amount":     strconv.FormatFloat(order.Amount, 'f', -1, 64),
@@ -256,9 +256,9 @@ func (s *Checkout) CreateOrderInTx(ctx context.Context, req CreateOrderRequest, 
 // merchant/currency values are added to a newly allocated map.
 //
 // Official WeChat app identity follows the payer/OpenID mode, Alipay stores
-// appId, EasyPay/EPUSDT store pid, and Airwallex stores accountId. Currency for
-// EPUSDT, Stripe and Airwallex comes from selected configuration; WeChat records
-// CNY. Secret
+// appId, EasyPay/EPUSDT store pid, Airwallex stores accountId, and Infini
+// stores keyId. Currency for EPUSDT, Stripe, Airwallex, and Infini comes from
+// selected configuration; WeChat records CNY. Secret
 // credentials remain outside this snapshot and are read from current instance
 // configuration during provider construction. A map containing only
 // schema_version is discarded as no usable binding data.
@@ -311,6 +311,12 @@ func BuildPaymentOrderProviderSnapshot(sel *InstanceSelection, req CreateOrderRe
 	if providerKey == TypeAirwallex {
 		if accountID := strings.TrimSpace(sel.Config["accountId"]); accountID != "" {
 			snapshot["merchant_id"] = accountID
+		}
+		snapshot["currency"] = ProviderConfigCurrency(providerKey, sel.Config)
+	}
+	if providerKey == TypeInfini {
+		if keyID := strings.TrimSpace(sel.Config["keyId"]); keyID != "" {
+			snapshot["merchant_id"] = keyID
 		}
 		snapshot["currency"] = ProviderConfigCurrency(providerKey, sel.Config)
 	}
@@ -508,7 +514,7 @@ func (s *Checkout) InvokeProvider(ctx context.Context, order *Order, req CreateO
 	SanitizeCreatePaymentResponseDetails(pr)
 	order, err = s.PersistCreatePaymentResponse(ctx, order.ID, sel, pr)
 	if err != nil {
-		if sel.ProviderKey == TypeEPUSDT {
+		if sel.ProviderKey == TypeEPUSDT || sel.ProviderKey == TypeInfini {
 			// The cashier already exists even if its detail write failed. Preserve the
 			// pending merchant order for a later signed callback instead of failure marking.
 			return nil, infraerrors.ServiceUnavailable(CodePaymentCreateUnconfirmed, "payment details could not be saved")
