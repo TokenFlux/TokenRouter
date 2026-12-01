@@ -341,5 +341,111 @@
         "image"
       ]
     }
+  },
+  "deepseek-ocr": {
+    "provider": "deepseek",
+    "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+    "verified_at": "2026-12-01",
+    "attributes": {
+      "display_name": "DeepSeek OCR",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "reasoning": false,
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": false,
+      "attachment": true,
+      "context": 65536,
+      "output_limit": 8192
+    }
+  },
+  "deepseek-asr": {
+    "provider": "deepseek",
+    "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+    "verified_at": "2026-12-01",
+    "attributes": {
+      "display_name": "DeepSeek ASR",
+      "input_modalities": [
+        "audio"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "reasoning": false,
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": false,
+      "attachment": true,
+      "context": 65536,
+      "output_limit": 8192
+    }
+  },
+  "deepseek-tts": {
+    "provider": "deepseek",
+    "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+    "verified_at": "2026-12-01",
+    "attributes": {
+      "display_name": "DeepSeek TTS",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "audio"
+      ],
+      "reasoning": false,
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": false,
+      "attachment": false,
+      "context": 65536,
+      "output_limit": 8192
+    }
+  },
+  "deepseek-search": {
+    "provider": "deepseek",
+    "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+    "verified_at": "2026-12-01",
+    "attributes": {
+      "display_name": "DeepSeek Search",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "reasoning": false,
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": false,
+      "attachment": false,
+      "context": 65536,
+      "output_limit": 8192
+    }
+  },
+  "deepseek-fetch": {
+    "provider": "deepseek",
+    "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+    "verified_at": "2026-12-01",
+    "attributes": {
+      "display_name": "DeepSeek Fetch",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "reasoning": false,
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": false,
+      "attachment": false,
+      "context": 65536,
+      "output_limit": 8192
+    }
   }
 }
