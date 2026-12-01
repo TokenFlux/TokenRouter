@@ -6,6 +6,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
@@ -56,12 +57,13 @@ type UsageAccumulator struct {
 	rawCacheWriteTotal   int                      // raw outer cache-write token observation
 	rawCacheWriteDetails *CacheWriteTokensDetails // raw nested TTL write observation
 
-	// imageInputTokens, imageOutputTokens, and imageCacheReadTokens retain categories absent
-	// from the typed client model. Sparse observations preserve each bucket until
-	// an explicit replacement or complete zero snapshot arrives.
-	imageCacheReadTokens int // explicit cached image token subset
-	imageInputTokens     int // observed image-input subset
-	imageOutputTokens    int // observed image-output subset
+	// imageInputTokens, imageOutputTokens, imageCacheReadTokens, and serverToolUse
+	// retain categories absent from the typed client model. Sparse observations
+	// preserve each bucket until an explicit replacement or complete zero snapshot arrives.
+	imageCacheReadTokens int                    // explicit cached image token subset
+	imageInputTokens     int                    // observed image-input subset
+	imageOutputTokens    int                    // observed image-output subset
+	serverToolUse        protocol.ServerToolUse // observed server-side web tool calls
 }
 
 // UnmarshalJSON decodes Chat usage through the shared Responses compatibility
@@ -181,6 +183,7 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 	if hasInput && hasOutput && current.InputTokens == 0 && current.OutputTokens == 0 &&
 		current.TotalTokens == 0 && current.CacheCreationInputTokens == 0 && !counters.CacheWriteDetails.HasTokens() &&
 		counters.ImageInputTokens == 0 && counters.ImageOutputTokens == 0 &&
+		!counters.ServerToolUse.HasCalls() &&
 		(current.InputTokensDetails == nil || current.InputTokensDetails.CachedTokens == 0) {
 		// A complete explicit zero snapshot represents a reset rather than a sparse
 		// tail; retaining earlier cache buckets would contradict its zero prompt total.
@@ -190,7 +193,11 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 		a.imageInputTokens = 0
 		a.imageCacheReadTokens = 0
 		a.imageOutputTokens = 0
+		a.serverToolUse = protocol.ServerToolUse{}
 		return a.Snapshot()
+	}
+	if value.Get("server_tool_use").IsObject() {
+		a.serverToolUse = counters.ServerToolUse
 	}
 	if counters.ImageInputTokens != 0 || usageHasAny(value, "input_tokens_details.image_tokens", "prompt_tokens_details.image_tokens") {
 		a.imageInputTokens = counters.ImageInputTokens
@@ -309,6 +316,7 @@ func (a *UsageAccumulator) ForwardUsage() ForwardUsage {
 	usage.ImageInputTokens = a.imageInputTokens
 	usage.ImageCacheReadTokens = a.imageCacheReadTokens
 	usage.ImageOutputTokens = a.imageOutputTokens
+	usage.ServerToolUse = a.serverToolUse
 	return usage
 }
 

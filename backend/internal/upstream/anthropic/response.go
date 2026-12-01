@@ -96,6 +96,9 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 		response.Usage.CacheCreation5mTokens = int(cc5m.Int())
 		response.Usage.CacheCreation1hTokens = int(cc1h.Int())
 	}
+	// TokenUsage.ServerToolUse is excluded from JSON tags so downstream
+	// re-marshaling does not synthesize it; extract it from raw JSON for billing.
+	wire.ApplyAnthropicServerToolUse(gjson.GetBytes(body, "usage"), &response.Usage)
 
 	// Compatible responses can name cache reads cached_tokens. A positive alias
 	// fills an empty canonical count before billing and client JSON use the

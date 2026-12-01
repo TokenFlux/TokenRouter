@@ -1,7 +1,11 @@
 package anthropic
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,14 +13,20 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// Buffered usage fixtures can expose a canonical cache-read count or a
-// compatible cached_tokens alias. These tests check JSON presentation after
-// input reclassification and the inlined reconciliation cases, distinguishing
-// those helper assertions from full response-reader execution.
+// response_test.go tests buffered Messages usage presentation, cache-read
+// alias reconciliation, and server_tool_use extraction.
+// Buffered usage fixtures can expose a canonical cache-read count, a
+// compatible cached_tokens alias, or usage.server_tool_use counters; these
+// tests check JSON reclassification, inlined reconciliation helpers, and
+// NonStreamResponse execution.
+
+// noopResponseSink discards emitted response headers and bytes in response tests.
+type noopResponseSink struct{}
 
 // TestForceCacheBilling_TokenConversion checks helper-level downstream usage
 // presentation for enabled, disabled, and zero-input cases. It reparses the
@@ -212,4 +222,37 @@ func TestNonStreamingReconcile_NoCachedTokens(t *testing.T) {
 
 	assert.Equal(t, 0, response.Usage.CacheReadInputTokens)
 	assert.Equal(t, int64(0), gjson.GetBytes(body, "usage.cache_read_input_tokens").Int())
+}
+
+// Begin accepts response head metadata without writing to an HTTP transport.
+func (noopResponseSink) Begin(upstream.OutputHead) error { return nil }
+
+// Emit accepts response payload bytes without writing to an HTTP transport.
+func (noopResponseSink) Emit(upstream.OutputEvent) error { return nil }
+
+// TestNonStreamResponse_ExtractsServerToolUse exercises NonStreamResponse with
+// a buffered Messages payload carrying usage.server_tool_use counters. It
+// verifies that NonStreamResponse returns populated ServerToolUse counts even
+// though TokenUsage excludes ServerToolUse from JSON tags.
+func TestNonStreamResponse_ExtractsServerToolUse(t *testing.T) {
+	payload := `{"id":"msg_1","type":"message","usage":{"input_tokens":120,"output_tokens":45,"server_tool_use":{"tool_search":2,"tool_fetch":1,"tool_image_search":3}}}`
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(bytes.NewBufferString(payload)),
+	}
+	out := upstream.NewOutputContext(noopResponseSink{})
+	opts := ResponseOptions{
+		ReadBody: io.ReadAll,
+		InvalidJSON: func(_ context.Context, _ *http.Response, _ []byte, err error) error {
+			return err
+		},
+	}
+
+	usage, err := NonStreamResponse(context.Background(), resp, out, opts, "deepseek-chat", "deepseek-chat")
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Equal(t, 120, usage.InputTokens)
+	require.Equal(t, 45, usage.OutputTokens)
+	require.Equal(t, protocol.ServerToolUse{Search: 2, Fetch: 1, ImageSearch: 3}, usage.ServerToolUse)
 }

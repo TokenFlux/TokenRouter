@@ -226,12 +226,15 @@ func IsGrokVideoTaskRead(method, path string) bool {
 	return strings.HasPrefix(cleanPath, "/v1/videos/") || strings.HasPrefix(cleanPath, "/videos/")
 }
 
-// IsCompositeKeyUnsupportedEndpoint identifies realtime endpoints that can use multiple models per connection.
+// IsCompositeKeyUnsupportedEndpoint identifies realtime or model-less tool
+// endpoints that cannot select a single composite group from a prefixed model.
 // Callers supply the matched route template as well as the request path so a
 // Codex sideband GET can be distinguished from ordinary requests sharing its prefix.
 func IsCompositeKeyUnsupportedEndpoint(method, path, routePath string) bool {
 	cleanPath := strings.TrimSuffix(path, "/")
-	if cleanPath == "/v1/live" || cleanPath == "/backend-api/codex/realtime/calls" {
+	if cleanPath == "/v1/live" || cleanPath == "/backend-api/codex/realtime/calls" ||
+		cleanPath == "/v1/tools/search" || cleanPath == "/tools/search" ||
+		cleanPath == "/v1/tools/fetch" || cleanPath == "/tools/fetch" {
 		return true
 	}
 	// Codex Live sideband shares its prefix with ordinary HTTP endpoints. The
@@ -674,6 +677,7 @@ func IsOpenAICompositeEndpoint(path string) bool {
 	return strings.Contains(path, "/chat/completions") || strings.Contains(path, "/responses") ||
 		strings.Contains(path, "/embeddings") || strings.Contains(path, "/images/") ||
 		strings.Contains(path, "/videos/") || strings.Contains(path, "/alpha/search") ||
+		strings.Contains(path, "/tools/search") || strings.Contains(path, "/tools/fetch") ||
 		strings.Contains(path, "/live") || strings.Contains(path, "/realtime/") ||
 		strings.HasPrefix(path, "/backend-api/codex/")
 }

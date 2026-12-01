@@ -190,7 +190,7 @@ internal/protocol/wirejson internal/routing internal/routing/accessview internal
 internal/routing/modelmap internal/scheduler internal/scheduler/policy internal/scheduler/rediscache
 internal/search internal/search/contract internal/server/clientip internal/server/httpx
 internal/settings internal/upstream internal/upstream/anthropic internal/upstream/antigravity
-internal/upstream/bedrock internal/upstream/gemini internal/upstream/gemini/codeassist
+internal/upstream/bedrock internal/upstream/deepseek internal/upstream/gemini internal/upstream/gemini/codeassist
 internal/upstream/grok internal/upstream/jev internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
 internal/upstream/openai/liveattestation internal/upstream/openai/ws/... internal/upstream/qoder
 internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/billing/provider internal/config internal/moderation/provider internal/protocol/testkit internal/routing/testkit
@@ -388,7 +388,8 @@ internal/protocol/google internal/protocol/ir internal/protocol/openai internal/
 internal/protocol/wirejson internal/upstream internal/upstream/antigravity/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/bedrock": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/telemetry/... internal/protocol internal/protocol/anthropic internal/upstream
 internal/upstream/bedrock/...`, Tests: ""},
-		"internal/upstream/deepseek": {Production: `internal/upstream/deepseek/... internal/upstream/internal/usageclient
+		"internal/upstream/deepseek": {Production: `internal/infra/httpclient/... internal/protocol internal/protocol/wirejson internal/upstream
+internal/upstream/deepseek/... internal/upstream/internal/usageclient
 internal/upstream/usagecontract internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/gemini": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini

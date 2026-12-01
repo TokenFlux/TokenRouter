@@ -18,7 +18,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 - 路由校验与稳定性：路由层只规范化别名前缀，各文本入口按原生错误格式和动作校验，Compact 在 Responses 子路径校验后检查。内部路由元数据不出现在管理员 API 响应中，协议 ID、JSON 字段和持久化格式保持稳定。
 - 前端加载状态：表单共用目录的加载、错误和重试状态。创建分组时，默认准入集合和转换映射在目录加载完成后一起初始化；编辑时回显值和管理员明确清空的集合在加载完成后保持原样。目录不可用时禁止提交分组，任一协议选择器重试成功后共享状态恢复。目录测试在普通运行中核对前端 JSON 夹具与 `ProtocolID` 联合类型；表单测试按需准备目录，不依赖全局预热。
 
-### 客户端协议控制项（22 项）
+### 客户端协议控制项（24 项）
 
 | ID | 界面名称 | 主要入口 | 候选提供商的适配器范围 |
 | --- | --- | --- | --- |
@@ -41,7 +41,9 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 | `openai_responses_websocket` | Responses WebSocket | `GET /v1/responses`，WebSocket | OpenAI、Grok |
 | `openai_live` | OpenAI Live | `POST /v1/live` | OpenAI |
 | `openai_responses_compact` | Responses Compact | `POST /v1/responses/compact` | OpenAI；Grok 使用现有的兼容实现 |
-| `openai_alpha_search` | Alpha Search | `POST /v1/alpha/search` | OpenAI |
+| `openai_alpha_search` | Alpha Search | `POST /v1/alpha/search` | OpenAI、DeepSeek |
+| `deepseek_search` | DeepSeek Search | `POST /v1/tools/search` | DeepSeek |
+| `deepseek_fetch` | DeepSeek Fetch | `POST /v1/tools/fetch` | DeepSeek |
 | `grok_web_search` | 网页搜索 | `POST /v1/web_search` | Grok |
 | `grok_x_search` | X 搜索 | `POST /v1/x_search` | Grok |
 
@@ -51,7 +53,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 
 ### 上游专用协议（3 项）
 
-以下三项仅出现在提供商原生支持集合中，无公共客户端 URL，与上述 22 项合计组成 25 项能力目录：
+以下三项仅出现在提供商原生支持集合中，无公共客户端 URL，与上述 24 项合计组成 27 项能力目录：
 
 | ID | 界面名称 | 实际的上游接口 | 适用的提供商 |
 | --- | --- | --- | --- |

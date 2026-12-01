@@ -21,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
@@ -136,12 +135,12 @@ func (h *Runtime) recordAlphaSearchUsage(
 	})
 }
 
-// SelectAlpha selects and retains an OpenAI AlphaSearch target under the
+// SelectAlpha selects and retains an AlphaSearch-capable provider under the
 // current Key group and session hash. Missing selection or provider returns
 // false with any error; successful results include that target's configured
 // same-provider retry allowance.
 func (p *alphaRequestAdapter) SelectAlpha(ctx context.Context, excluded map[int64]struct{}) (gatewaymedia.AlphaSelection, bool, error) {
-	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.requestedModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityAlphaSearch, false, false, capability.PlatformOpenAI)
+	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.requestedModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityAlphaSearch, false, false, "")
 	p.selection = selected
 	if selected == nil || selected.Provider == nil {
 		return gatewaymedia.AlphaSelection{}, false, err
@@ -278,7 +277,7 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 			if f.Err != nil && p.h.bindings.Common.Support.HandleOpenAISelectionBusinessError(p.c, f.Err, *p.streamStarted) {
 				return
 			}
-			cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestedModel, p.requestedModel, capability.PlatformOpenAI)
+			cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestedModel, p.requestedModel, "")
 			if !cls.ModelNotFound {
 				gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(p.c, f.Err)
 			}
@@ -319,35 +318,41 @@ func alphaResultView(result *forwardcore.OpenAIResult) *gatewaymedia.AlphaResult
 		return nil
 	}
 	return &gatewaymedia.AlphaResult{
-		RequestAttempt:   result.RequestAttempt,
-		RequestID:        result.RequestID,
-		Model:            result.Model,
-		UpstreamModel:    result.UpstreamModel,
-		UpstreamEndpoint: result.UpstreamEndpoint,
-		Headers:          http.Header(result.UpstreamHeaders).Clone(),
-		ResponseHeaders:  http.Header(result.ResponseHeaders).Clone(),
-		Duration:         result.Duration,
-		Calls:            result.WebSearchCalls,
+		RequestAttempt:         result.RequestAttempt,
+		RequestID:              result.RequestID,
+		Model:                  result.Model,
+		UpstreamModel:          result.UpstreamModel,
+		UpstreamEndpoint:       result.UpstreamEndpoint,
+		Headers:                http.Header(result.UpstreamHeaders).Clone(),
+		ResponseHeaders:        http.Header(result.ResponseHeaders).Clone(),
+		Duration:               result.Duration,
+		Calls:                  result.WebSearchCalls,
+		DeepSeekSearchCalls:    result.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:     result.DeepSeekFetchCalls,
+		DeepSeekToolStandalone: result.DeepSeekToolStandalone,
 	}
 }
 
 // legacyAlphaResult copies media search observations into forwarding fields
 // used by scheduling and completion. Nil input returns nil; both header maps
-// are cloned while identities, duration and WebSearchCalls remain copied
+// are cloned while identities, duration and search call counts remain copied
 // values.
 func legacyAlphaResult(result *gatewaymedia.AlphaResult) *forwardcore.OpenAIResult {
 	if result == nil {
 		return nil
 	}
 	return &forwardcore.OpenAIResult{
-		RequestAttempt:   result.RequestAttempt,
-		RequestID:        result.RequestID,
-		Model:            result.Model,
-		UpstreamModel:    result.UpstreamModel,
-		UpstreamEndpoint: result.UpstreamEndpoint,
-		UpstreamHeaders:  http.Header(result.Headers).Clone(),
-		ResponseHeaders:  http.Header(result.ResponseHeaders).Clone(),
-		Duration:         result.Duration,
-		WebSearchCalls:   result.Calls,
+		RequestAttempt:         result.RequestAttempt,
+		RequestID:              result.RequestID,
+		Model:                  result.Model,
+		UpstreamModel:          result.UpstreamModel,
+		UpstreamEndpoint:       result.UpstreamEndpoint,
+		UpstreamHeaders:        http.Header(result.Headers).Clone(),
+		ResponseHeaders:        http.Header(result.ResponseHeaders).Clone(),
+		Duration:               result.Duration,
+		WebSearchCalls:         result.Calls,
+		DeepSeekSearchCalls:    result.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:     result.DeepSeekFetchCalls,
+		DeepSeekToolStandalone: result.DeepSeekToolStandalone,
 	}
 }

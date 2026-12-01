@@ -38,6 +38,10 @@ const (
 	// OpenAIEndpointCapabilityRemoteCompactionV2 identifies native remote_compaction_v2 support.
 	// It requires ordinary Responses capability and the provider's V2 switch.
 	OpenAIEndpointCapabilityRemoteCompactionV2 OpenAIEndpointCapability = "remote_compaction_v2"
+	// OpenAIEndpointCapabilityDeepSeekSearch identifies DeepSeek standalone web search.
+	OpenAIEndpointCapabilityDeepSeekSearch OpenAIEndpointCapability = "deepseek_search"
+	// OpenAIEndpointCapabilityDeepSeekFetch identifies DeepSeek standalone webpage fetch.
+	OpenAIEndpointCapabilityDeepSeekFetch OpenAIEndpointCapability = "deepseek_fetch"
 )
 
 // OpenAIEndpointCapability identifies an operation requested during compatible
@@ -94,6 +98,14 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 			if !has(capability.ProtocolAlphaSearch) && (!r.IsOpenAIPersonalAccessToken() || !has(capability.ProtocolOpenAIResponses)) {
 				return false
 			}
+		case OpenAIEndpointCapabilityDeepSeekSearch:
+			if !has(capability.ProtocolDeepSeekSearch) {
+				return false
+			}
+		case OpenAIEndpointCapabilityDeepSeekFetch:
+			if !has(capability.ProtocolDeepSeekFetch) {
+				return false
+			}
 		}
 	}
 	if r.IsGrok() {
@@ -137,11 +149,16 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 		// an explicitly disabled text workload also rejects the Responses operation.
 		requested = OpenAIEndpointCapabilityTextGeneration
 	case OpenAIEndpointCapabilityAlphaSearch:
-		// Alpha Search requires OAuth or API Key authentication before workload
-		// admission; the execution adapter chooses its endpoint and handles rejection.
+		// Alpha Search requires OAuth or API Key authentication on OpenAI, or API Key
+		// authentication on DeepSeek; the execution adapter chooses its endpoint and handles rejection.
+		if r.Platform == PlatformDeepseek {
+			return r.Type == ProviderTypeAPIKey
+		}
 		if r.Type != ProviderTypeOAuth && r.Type != ProviderTypeAPIKey {
 			return false
 		}
+	case OpenAIEndpointCapabilityDeepSeekSearch, OpenAIEndpointCapabilityDeepSeekFetch:
+		return r.Platform == PlatformDeepseek && r.Type == ProviderTypeAPIKey
 	case OpenAIEndpointCapabilityEmbeddings:
 		if r.Type != ProviderTypeAPIKey {
 			return false

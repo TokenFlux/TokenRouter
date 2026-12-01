@@ -52,6 +52,9 @@ func (s *Recorder) CalculateRecordUsageCost(
 	if opts == nil {
 		opts = &PricingOptions{}
 	}
+	if result.DeepSeekToolStandalone {
+		return s.calculateDeepSeekToolCost(result, apiKey, imageMultiplier)
+	}
 	// The configured mode determines whether counts or measured tokens are charged;
 	// retain image units only after the token-card and catalogue-evidence decisions decline.
 	if result.ImageCount > 0 {
@@ -112,6 +115,16 @@ func (s *Recorder) CalculateRecordUsageCost(
 			}
 			tokenCost.TotalCost += searchCost.TotalCost
 			tokenCost.ActualCost += searchCost.ActualCost
+		}
+	}
+	if deepSeekModelToolBillingEnabledFromAPIKey(apiKey) && (result.DeepSeekSearchCalls > 0 || result.DeepSeekFetchCalls > 0) {
+		toolCost := s.calculateDeepSeekToolCost(result, apiKey, imageMultiplier)
+		if toolCost != nil && (toolCost.TotalCost > 0 || toolCost.ActualCost > 0) {
+			if tokenCost == nil {
+				return toolCost
+			}
+			tokenCost.TotalCost += toolCost.TotalCost
+			tokenCost.ActualCost += toolCost.ActualCost
 		}
 	}
 	return tokenCost
@@ -321,6 +334,12 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		// absent defaults are warned and yield zero rather than a fixed built-in rate.
 		return s.billingService.CalculateWebSearchCost(result.WebSearchCalls, webSearchPricePerCallFromAPIKey(apiKey), webSearchMultiplier), nil
 	}
+	if result != nil && result.DeepSeekToolStandalone {
+		// Standalone DeepSeek Search/Fetch and DeepSeek Alpha Search calls bill
+		// per successful tool operation using the non-peak base multiplier, returning
+		// a zero per-request breakdown when no billable operations occurred.
+		return s.calculateDeepSeekToolCost(result, apiKey, webSearchMultiplier), nil
+	}
 	if IsGrokVideoUsageResult(result, billingModels) {
 		if resolved := s.ResolveConfigPricing(ctx, billingModel, apiKey); resolved == nil || resolved.Mode != BillingModeToken {
 			return s.CalculateOpenAIVideoCost(ctx, billingModel, apiKey, result, videoMultiplier)
@@ -410,13 +429,44 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		}
 		return nil, fmt.Errorf("calculate OpenAI usage cost failed for billing models %s: %w", strings.Join(billingModels, ","), lastErr)
 	}
-	if searchCost == nil || (searchCost.TotalCost == 0 && searchCost.ActualCost == 0) {
-		return tokenCost, nil
+	if searchCost != nil && (searchCost.TotalCost > 0 || searchCost.ActualCost > 0) {
+		tokenCost.TotalCost += searchCost.TotalCost
+		tokenCost.ActualCost += searchCost.ActualCost
 	}
-
-	tokenCost.TotalCost += searchCost.TotalCost
-	tokenCost.ActualCost += searchCost.ActualCost
+	if result != nil && deepSeekModelToolBillingEnabledFromAPIKey(apiKey) && (result.DeepSeekSearchCalls > 0 || result.DeepSeekFetchCalls > 0) {
+		toolCost := s.calculateDeepSeekToolCost(result, apiKey, webSearchMultiplier)
+		if toolCost != nil && (toolCost.TotalCost > 0 || toolCost.ActualCost > 0) {
+			tokenCost.TotalCost += toolCost.TotalCost
+			tokenCost.ActualCost += toolCost.ActualCost
+		}
+	}
 	return tokenCost, nil
+}
+
+// calculateDeepSeekToolCost combines DeepSeek Search and Fetch operation charges
+// using configured per-1K overrides or catalog defaults and the supplied non-peak
+// multiplier. Zero billable calls still return a per-request breakdown with zero
+// cost so model-free empty-result responses never trigger missing-model errors.
+func (s *Recorder) calculateDeepSeekToolCost(result *Result, apiKey *KeySnapshot, multiplier float64) *CostBreakdown {
+	out := &CostBreakdown{BillingMode: string(BillingModePerRequest)}
+	if result == nil {
+		return out
+	}
+	if result.DeepSeekSearchCalls > 0 {
+		searchCost := s.billingService.CalculateDeepSeekSearchCost(result.DeepSeekSearchCalls, groupDeepSeekSearchPricePer1kFromAPIKey(apiKey), multiplier)
+		if searchCost != nil {
+			out.TotalCost += searchCost.TotalCost
+			out.ActualCost += searchCost.ActualCost
+		}
+	}
+	if result.DeepSeekFetchCalls > 0 {
+		fetchCost := s.billingService.CalculateDeepSeekFetchCost(result.DeepSeekFetchCalls, groupDeepSeekFetchPricePer1kFromAPIKey(apiKey), multiplier)
+		if fetchCost != nil {
+			out.TotalCost += fetchCost.TotalCost
+			out.ActualCost += fetchCost.ActualCost
+		}
+	}
+	return out
 }
 
 // IsGrokVideoUsageResult reports whether a nonnil result has positive VideoCount.

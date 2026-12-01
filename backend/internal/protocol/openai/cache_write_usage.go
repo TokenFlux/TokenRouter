@@ -156,7 +156,8 @@ func IsExplicitZeroOpenAIUsage(raw gjson.Result, counts ForwardUsage) bool {
 		counts.InputTokens == 0 && counts.OutputTokens == 0 &&
 		counts.CacheCreationInputTokens == 0 && !counts.CacheWriteDetails.HasTokens() &&
 		counts.CacheReadInputTokens == 0 &&
-		counts.ImageInputTokens == 0 && counts.ImageCacheReadTokens == 0 && counts.ImageOutputTokens == 0
+		counts.ImageInputTokens == 0 && counts.ImageCacheReadTokens == 0 && counts.ImageOutputTokens == 0 &&
+		!counts.ServerToolUse.HasCalls()
 }
 
 // applyObservedCacheWriteDetails joins sparse writes before stream terminal selection.

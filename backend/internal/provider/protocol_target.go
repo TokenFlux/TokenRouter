@@ -108,8 +108,31 @@ func (a ProtocolTarget) BaseURL() string {
 		if _, unified := a.Credentials[UpstreamProtocolsKey]; a.UsesResponsesEndpointSlots() && (unified || a.ConfiguredAPIProtocol() == APIProtocolAdaptive) {
 			return a.GetTextAPIKeyProtocolBaseURL(APIProtocolResponses)
 		}
+	case protocolcore.ProtocolDeepSeekSearch, protocolcore.ProtocolDeepSeekFetch, protocolcore.ProtocolAlphaSearch:
+		if a.Platform == PlatformDeepseek {
+			return a.DeepSeekToolsBaseURL()
+		}
 	}
 	return a.GetOpenAIBaseURL()
+}
+
+// DeepSeekToolsBaseURL resolves the root URL for DeepSeek standalone Search,
+// Fetch, and Alpha Search endpoints. Non-DeepSeek or nil records return empty.
+// Configured Responses, Chat, and legacy base_url values take precedence in
+// that order before falling back to DefaultDeepseekBaseURL.
+func (a ProtocolTarget) DeepSeekToolsBaseURL() string {
+	if a.Record == nil || a.Platform != PlatformDeepseek {
+		return ""
+	}
+	for _, slot := range []string{APIProtocolResponses, APIProtocolChatCompletions} {
+		if baseURL := a.protocolSlotBaseURL(slot); baseURL != "" {
+			return baseURL
+		}
+	}
+	if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" {
+		return baseURL
+	}
+	return DefaultDeepseekBaseURL
 }
 
 // GetOpenAIBaseURL returns the provider's ordinary OpenAI-compatible base. The

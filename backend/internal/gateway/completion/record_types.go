@@ -89,6 +89,12 @@ type Result struct {
 	// estimate; video duration and dimensions are normalized before cost calculation.
 	ImageFrameCount                                                           int // encoded output frame billing units
 	ImageCount, VideoCount, VideoDurationSeconds, WebSearchCalls, SearchCount int
+	// DeepSeekSearchCalls and DeepSeekFetchCalls record billable DeepSeek Search
+	// and Fetch counts. DeepSeekToolStandalone identifies standalone tool and
+	// DeepSeek Alpha Search calls that bypass model token pricing.
+	DeepSeekSearchCalls    int  // billable DeepSeek search operations
+	DeepSeekFetchCalls     int  // billable DeepSeek fetch operations
+	DeepSeekToolStandalone bool // true for standalone DeepSeek tool or Alpha Search calls
 	// ImageSize: current billing tier. ImageInputSize: caller dimension evidence.
 	// ImageOutputSize: selected output dimensions. ImageSizeSource: chosen dimension source.
 	// VideoResolution: producer video resolution. Normalization can replace the image
@@ -205,9 +211,15 @@ type GroupSnapshot struct {
 	Location *time.Location
 	// WebSearchPricePerCall: Alpha search dollars per call.
 	// SearchPricePer1k: search dollars per thousand operations.
-	// These optional prices distinguish inherited defaults from an explicitly free
-	// zero amount; SnapshotKey copies them and settlement reloads shared settings.
-	WebSearchPricePerCall, SearchPricePer1k *float64
+	// DeepSeekSearchPricePer1k and DeepSeekFetchPricePer1k: DeepSeek tool dollars
+	// per thousand operations. These optional prices distinguish inherited defaults
+	// from an explicitly free zero amount; SnapshotKey copies them and settlement
+	// reloads shared settings.
+	WebSearchPricePerCall, SearchPricePer1k           *float64
+	DeepSeekSearchPricePer1k, DeepSeekFetchPricePer1k *float64
+	// DeepSeekModelToolBillingEnabled enables per-call Search/Fetch surcharges for
+	// DeepSeek model API server-side tool usage when true; defaults to false.
+	DeepSeekModelToolBillingEnabled bool
 	// AudioPrice holds optional rates cloned by SnapshotKey. Recorder entrypoints
 	// replace it from current settings, while direct cost helpers read this captured value.
 	AudioPrice *pricing.AudioPriceConfig // shared audio operation prices

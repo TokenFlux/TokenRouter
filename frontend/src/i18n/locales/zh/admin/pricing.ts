@@ -368,11 +368,15 @@ export default {
       audio_realtime_price_per_min: '实时语音（美元/分钟）',
       audio_tts_price_per_million_chars: 'TTS（美元/百万字符）',
       audio_stt_price_per_hour: 'STT（美元/小时）',
+      deepseek_search_price_per_1k: 'DeepSeek 搜索（美元/千次）',
+      deepseek_fetch_price_per_1k: 'DeepSeek 抓取（美元/千次）',
+      deepseek_model_tool_billing_enabled: 'DeepSeek 模型内服务端联网工具额外按次计费',
       platforms: {
         general: '通用',
         openai: 'OpenAI / Codex',
         gemini: 'Gemini / Vertex',
         grok: 'Grok / xAI',
+        deepseek: 'DeepSeek',
       },
       hints: {
         long_context_pricing_enabled:
@@ -389,6 +393,12 @@ export default {
         audio_realtime_price_per_min: '用于 Grok Voice 实时语音，按实际语音会话时长折算。',
         audio_tts_price_per_million_chars: '用于 Grok 文本转语音，按实际输入字符数折算。',
         audio_stt_price_per_hour: '用于 Grok 语音转文本，按输入音频时长折算。',
+        deepseek_search_price_per_1k:
+          '用于独立 DeepSeek 搜索（/v1/tools/search）及 DeepSeek Codex Alpha Search 查询，按有效返回结果次数折算，默认 $0.75/千次。',
+        deepseek_fetch_price_per_1k:
+          '用于独立 DeepSeek 网页抓取（/v1/tools/fetch）及 DeepSeek Codex Alpha Search 网页打开，按有效提取内容次数折算，默认 $0.75/千次。',
+        deepseek_model_tool_billing_enabled:
+          '默认关闭，因为 DeepSeek 官方已对模型 API 内置联网工具免收工具费。开启后，除模型 token 费用外，还会按下方单价对响应中的 server_tool_use 调用次数额外计费。',
       },
     },
     noGroupsSelected: '请至少关联一个分组',

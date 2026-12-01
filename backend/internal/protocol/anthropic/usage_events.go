@@ -129,6 +129,30 @@ func ParseSSEUsagePassthrough(data string, usage *protocol.TokenUsage) {
 		usageNode = parsed.Get("message.usage")
 	}
 	NormalizeAnthropicCompatiblePromptUsage(usageNode, usage)
+	ApplyAnthropicServerToolUse(usageNode, usage)
+}
+
+// ApplyAnthropicServerToolUse reads successful server-side tool counters from a
+// Messages usage node. It updates Search, Fetch, and ImageSearch only when
+// server_tool_use is present as an object, ignoring attempt-only counters that
+// include failed searches or fetches.
+func ApplyAnthropicServerToolUse(usageNode gjson.Result, usage *protocol.TokenUsage) {
+	if usage == nil || !usageNode.Exists() {
+		return
+	}
+	node := usageNode.Get("server_tool_use")
+	if !node.Exists() || !node.IsObject() {
+		return
+	}
+	if v := node.Get("tool_search"); v.Exists() {
+		usage.ServerToolUse.Search = max(int(v.Int()), 0)
+	}
+	if v := node.Get("tool_fetch"); v.Exists() {
+		usage.ServerToolUse.Fetch = max(int(v.Int()), 0)
+	}
+	if v := node.Get("tool_image_search"); v.Exists() {
+		usage.ServerToolUse.ImageSearch = max(int(v.Int()), 0)
+	}
 }
 
 // NormalizeAnthropicCompatiblePromptUsage converts compatible prompt totals
@@ -247,5 +271,6 @@ func ParseClaudeUsageFromResponseBody(body []byte) *protocol.TokenUsage {
 		}
 	}
 	NormalizeAnthropicCompatiblePromptUsage(usageNode, usage)
+	ApplyAnthropicServerToolUse(usageNode, usage)
 	return usage
 }

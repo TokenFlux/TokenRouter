@@ -34,6 +34,8 @@ const (
 	EndpointSystemOne            = "/v1/systemone"              // SystemOne decision endpoint
 	EndpointEmbeddings           = "/v1/embeddings"             // vector embedding endpoint
 	EndpointAlphaSearch          = "/v1/alpha/search"           // Alpha search endpoint
+	EndpointDeepSeekSearch       = "/v1/tools/search"           // DeepSeek standalone search endpoint
+	EndpointDeepSeekFetch        = "/v1/tools/fetch"            // DeepSeek standalone fetch endpoint
 	EndpointResponses            = "/v1/responses"              // Responses inference endpoint
 	EndpointResponsesInputTokens = "/v1/responses/input_tokens" // Responses token preflight
 	EndpointResponsesCompact     = "/v1/responses/compact"      // legacy compaction endpoint
@@ -94,6 +96,10 @@ func NormalizeInboundEndpoint(path string) string {
 		return EndpointEmbeddings
 	case strings.Contains(path, EndpointAlphaSearch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/alpha/search") || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/backend-api/codex/alpha/search"):
 		return EndpointAlphaSearch
+	case strings.Contains(path, EndpointDeepSeekSearch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/search"):
+		return EndpointDeepSeekSearch
+	case strings.Contains(path, EndpointDeepSeekFetch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/fetch"):
+		return EndpointDeepSeekFetch
 	case strings.Contains(path, EndpointChatCompletions):
 		return EndpointChatCompletions
 	case strings.Contains(path, EndpointMessages):
@@ -184,7 +190,7 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 
 	switch platform {
 	case capability.PlatformOpenAI, capability.PlatformGrok:
-		if inbound == EndpointSystemOne || inbound == EndpointEmbeddings || inbound == EndpointAlphaSearch || inbound == EndpointResponsesInputTokens || inbound == EndpointImagesGenerations || inbound == EndpointImagesEdits || inbound == EndpointVideosGenerations || inbound == EndpointVideosEdits || inbound == EndpointVideosExtensions || inbound == EndpointVideos {
+		if inbound == EndpointSystemOne || inbound == EndpointEmbeddings || inbound == EndpointAlphaSearch || inbound == EndpointDeepSeekSearch || inbound == EndpointDeepSeekFetch || inbound == EndpointResponsesInputTokens || inbound == EndpointImagesGenerations || inbound == EndpointImagesEdits || inbound == EndpointVideosGenerations || inbound == EndpointVideosEdits || inbound == EndpointVideosExtensions || inbound == EndpointVideos {
 			return inbound
 		}
 		// Other OpenAI and Grok requests default to the Responses observation.

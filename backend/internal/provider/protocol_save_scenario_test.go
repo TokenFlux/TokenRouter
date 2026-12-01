@@ -62,6 +62,16 @@ func TestKimiZhipuDeepSeekProviderProtocolPersistence(t *testing.T) {
 					if tc.platform == capability.PlatformZhipu {
 						wantProtocols = []protocolcore.ProtocolID{protocolcore.ProtocolAnthropicMessages, protocolcore.ProtocolOpenAIChatCompletions}
 					}
+					if tc.platform == capability.PlatformDeepseek {
+						wantProtocols = []protocolcore.ProtocolID{
+							protocolcore.ProtocolAnthropicMessages,
+							protocolcore.ProtocolOpenAIResponses,
+							protocolcore.ProtocolOpenAIChatCompletions,
+							protocolcore.ProtocolAlphaSearch,
+							protocolcore.ProtocolDeepSeekSearch,
+							protocolcore.ProtocolDeepSeekFetch,
+						}
+					}
 				}
 				wantCredentials[provider.UpstreamProtocolsKey] = wantProtocols
 				if protocol != provider.APIProtocolAdaptive {

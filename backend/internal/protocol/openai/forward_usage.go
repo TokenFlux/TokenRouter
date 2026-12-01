@@ -3,6 +3,7 @@ package openai
 import (
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
@@ -33,6 +34,7 @@ type ForwardUsage struct {
 	CacheCreationInputTokens int                      `json:"cache_creation_input_tokens,omitempty"` // reported cache-write tokens
 	CacheReadInputTokens     int                      `json:"cache_read_input_tokens,omitempty"`     // reported cache-read tokens
 	ImageOutputTokens        int                      `json:"image_output_tokens,omitempty"`         // reported image-output tokens
+	ServerToolUse            protocol.ServerToolUse   `json:"-"`                                     // reported server-side web tool calls
 }
 
 // CopyForwardUsage copies Responses input, output, and canonical cache-write
@@ -74,6 +76,9 @@ func AddForwardUsage(dst *ForwardUsage, usage ForwardUsage) {
 	)
 	dst.CacheReadInputTokens += usage.CacheReadInputTokens
 	dst.ImageOutputTokens += usage.ImageOutputTokens
+	dst.ServerToolUse.Search += usage.ServerToolUse.Search
+	dst.ServerToolUse.Fetch += usage.ServerToolUse.Fetch
+	dst.ServerToolUse.ImageSearch += usage.ServerToolUse.ImageSearch
 }
 
 // ExtractEmbeddingsUsage reads a top-level usage object into forwarded counters.

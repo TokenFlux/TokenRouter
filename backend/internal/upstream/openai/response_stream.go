@@ -775,7 +775,9 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 				return
 			}
 			imageCounter.AddSSEData(dataBytes)
-			searchCounter += options.CountSearch(dataBytes, streamSearchSeen)
+			if options.CountSearch != nil {
+				searchCounter += options.CountSearch(dataBytes, streamSearchSeen)
+			}
 
 			// Observe native image/search counters before tool repair, then apply
 			// Codex names/arguments before client tool and namespace restoration sees

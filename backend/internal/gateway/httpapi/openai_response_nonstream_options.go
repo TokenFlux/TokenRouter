@@ -70,7 +70,7 @@ func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gi
 // reading and output, owns response-body closure, and may receive a terminal
 // failover error before any final response is written.
 func (p *OpenAIResponseOutput) NonStreamOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider) openai.NonStreamOptions {
-	return openai.NonStreamOptions{
+	options := openai.NonStreamOptions{
 		OAuthProvider:       provider != nil && provider.Record.Type == capability.ProviderTypeOAuth,
 		GrokCompact:         provider != nil && provider.View().IsGrok() && IsOpenAIResponsesCompactPath(c),
 		PreserveContentType: p.Options.Configured && !p.Options.ResponseHeadersEnabled,
@@ -92,8 +92,6 @@ func (p *OpenAIResponseOutput) NonStreamOptions(ctx context.Context, c *gin.Cont
 		WriteCompactBridge: func(status int, body []byte) bool {
 			return WriteOpenAICompactSSEBridge(c, status, body, MarkOpsStreamError)
 		},
-		CountJSONSearch: grok.CountGrokNativeSearchCallsFromJSONBytes,
-		CountSSESearch:  grok.CountGrokNativeSearchCallsFromSSEBody,
 		ExtractError:    openai.ExtractOpenAISSEErrorMessage,
 		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
 		TerminalFailover: func(resp *http.Response, event string, body []byte, message, model string) error {
@@ -115,4 +113,11 @@ func (p *OpenAIResponseOutput) NonStreamOptions(ctx context.Context, c *gin.Cont
 			return responseprotocol.SupplementCompactionItemFromSSE(IsOpenAIResponsesCompactPath(c), body, stream)
 		},
 	}
+	if provider != nil && provider.View().IsGrok() {
+		// Restrict Grok's web_search_call item counter to Grok providers so
+		// non-Grok Responses search items are never miscounted as Grok searches.
+		options.CountJSONSearch = grok.CountGrokNativeSearchCallsFromJSONBytes
+		options.CountSSESearch = grok.CountGrokNativeSearchCallsFromSSEBody
+	}
+	return options
 }

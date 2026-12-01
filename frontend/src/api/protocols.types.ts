@@ -26,6 +26,8 @@ export type ProtocolID =
   | 'openai_live'
   | 'openai_responses_compact'
   | 'openai_alpha_search'
+  | 'deepseek_search'
+  | 'deepseek_fetch'
   | 'grok_web_search'
   | 'grok_x_search'
   | 'qoder_chat'

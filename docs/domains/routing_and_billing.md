@@ -233,6 +233,21 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 - 搜索：按 `search_price_per_1k` 与调用次数计费，附加在 token 费用上；独立 `/web_search` 与 `/x_search` 纯工具请求可单独结算。
 - 语音：Realtime、TTS、STT 分别按每分钟、每百万字符、每小时计价。Realtime 握手和纯文本会话不收费，任一方向出现非空音频后按连接会话时长结算。
 
+<a id="deepseek_tools_pricing"></a>
+### DeepSeek Search、Fetch 与模型内服务端工具
+
+价格配置提供三项独立设置：`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`（目录默认均为 `$0.75/1K`，`null` 继承默认，`0` 表示免费）与 `deepseek_model_tool_billing_enabled`（默认 `false`）。
+
+| 入口或场景 | 计费计数口径 | 费用与倍率规则 |
+| --- | --- | --- |
+| 独立 Search（`POST /v1/tools/search`、`/tools/search`） | 仅 HTTP 200 且响应 `results` 非空时计 1 次 Search，空结果计 0 次 | 按 `deepseek_search_price_per_1k` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-search` |
+| 独立 Fetch（`POST /v1/tools/fetch`、`/tools/fetch`） | 仅 HTTP 200 且响应 `content` 非空时计 1 次 Fetch，空内容计 0 次 | 按 `deepseek_fetch_price_per_1k` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-fetch` |
+| DeepSeek Codex Alpha Search（`POST /v1/alpha/search` 等） | 优先取响应 `usage.server_tool_use`（`tool_search + tool_image_search` 计 Search，`tool_fetch` 计 Fetch）；缺省时按请求 `commands.search_query` / `open` / `find` 结合非空响应计数 | 按 DeepSeek Search/Fetch 单价与非高峰基础倍率结算，不走 OpenAI `web_search_price_per_call` |
+| DeepSeek 模型 API 内置联网工具（Responses / Chat / Messages） | 从响应 `usage.server_tool_use` 提取 `tool_search + tool_image_search` 与 `tool_fetch` | `deepseek_model_tool_billing_enabled=false` 时不叠加工具费（仅按 token 计费）；开启后按同一 DeepSeek 单价与非高峰基础倍率附加在模型 token 费用上 |
+
+- 错误与故障转移边界：独立工具与 DeepSeek Alpha Search 对 `400/403/404/413` 原样透传且不计费、不扣提供商健康分；`402` 触发 DeepSeek 余额冷却并切换提供商；`429` 允许故障转移但不触发模型级全局冷却，避免工具 QPS 或单域名抓取限流影响同 Key 的模型推理。
+- 复合 Key 边界：`/v1/tools/search`、`/tools/search`、`/v1/tools/fetch`、`/tools/fetch` 不含 `model` 字段，复合 Key 入口直接拒绝；无自定义提供商统计规则时，独立调用的 `provider_stats_cost` 回退至目录默认 `$0.75/1K` 基准成本。
+
 <a id="missing_model_pricing"></a>
 ### 缺价处理
 

@@ -119,7 +119,6 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 		EmptyCompleted: func(requestID string) error {
 			return NewOpenAIResponsesEmptyCompletedFailoverError(c, ExecutionErrorProvider(provider), requestID)
 		},
-		CountSearch: grok.CountGrokNativeSearchCallsInSSEDataDedup,
 		StreamTimeout: func(model string) {
 			if p.Observer != nil {
 				p.Observer.Core.HandleStreamTimeout(ctx, gatewayprovider.ExecutionRecord(provider), model)
@@ -142,6 +141,11 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 	}
 	if provider != nil {
 		options.ProviderID = provider.Record.ID
+		if provider.View().IsGrok() {
+			// Restrict Grok's web_search_call item counter to Grok providers so
+			// DeepSeek or OpenAI Responses search items are never billed under Grok's rate.
+			options.CountSearch = grok.CountGrokNativeSearchCallsInSSEDataDedup
+		}
 	}
 	if options.NativeOpenAI {
 		options.FirstOutputTimeout = p.FirstOutputTimeout(reasoningEffort)

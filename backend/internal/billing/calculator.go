@@ -495,6 +495,46 @@ func (s *Calculator) CalculateSearchCost(numCalls int, groupPricePer1k *float64,
 	return purepricing.CalculateSearchCost(numCalls, operationPrice("search", groupPricePer1k, s.operationPrices().SearchPricePer1k), rateMultiplier)
 }
 
+// CalculateDeepSeekSearchCost charges DeepSeek search calls using a configured
+// or catalog USD-per-thousand-call amount. Explicit zero produces a zero-cost
+// breakdown; missing rates log an unavailability warning and return empty.
+func (s *Calculator) CalculateDeepSeekSearchCost(numCalls int, groupPricePer1k *float64, rateMultiplier float64) *CostBreakdown {
+	return purepricing.CalculateSearchCost(numCalls, operationPrice("deepseek_search", groupPricePer1k, s.operationPrices().DeepSeekSearchPricePer1k), rateMultiplier)
+}
+
+// CalculateDeepSeekFetchCost charges DeepSeek fetch calls using a configured
+// or catalog USD-per-thousand-call amount. Explicit zero produces a zero-cost
+// breakdown; missing rates log an unavailability warning and return empty.
+func (s *Calculator) CalculateDeepSeekFetchCost(numCalls int, groupPricePer1k *float64, rateMultiplier float64) *CostBreakdown {
+	return purepricing.CalculateSearchCost(numCalls, operationPrice("deepseek_fetch", groupPricePer1k, s.operationPrices().DeepSeekFetchPricePer1k), rateMultiplier)
+}
+
+// DefaultDeepSeekToolBaseCost computes the catalog base USD cost for standalone
+// DeepSeek search and fetch operations without applying group overrides or user
+// multipliers. Returns nil when neither catalog default is available for positive
+// counts, or zero when catalog defaults explicitly declare free usage.
+func (s *Calculator) DefaultDeepSeekToolBaseCost(searchCalls, fetchCalls int) *float64 {
+	if searchCalls <= 0 && fetchCalls <= 0 {
+		zero := 0.0
+		return &zero
+	}
+	defaults := s.operationPrices()
+	total := 0.0
+	priced := false
+	if searchCalls > 0 && defaults.DeepSeekSearchPricePer1k != nil {
+		total += purepricing.CalculateSearchCost(searchCalls, defaults.DeepSeekSearchPricePer1k, 1).TotalCost
+		priced = true
+	}
+	if fetchCalls > 0 && defaults.DeepSeekFetchPricePer1k != nil {
+		total += purepricing.CalculateSearchCost(fetchCalls, defaults.DeepSeekFetchPricePer1k, 1).TotalCost
+		priced = true
+	}
+	if !priced {
+		return nil
+	}
+	return &total
+}
+
 // CalculateAudioCost charges selected realtime minutes, TTS millions of
 // characters or STT hours. Configured mode rates precede catalog defaults;
 // unknown modes, nonpositive usage or nonpositive selected prices return an

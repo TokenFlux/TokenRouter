@@ -138,5 +138,10 @@ const sections = [
       'audio_stt_price_per_hour',
     ],
   },
+  {
+    id: 'deepseek',
+    toggles: ['deepseek_model_tool_billing_enabled'],
+    prices: ['deepseek_search_price_per_1k', 'deepseek_fetch_price_per_1k'],
+  },
 ] as const
 </script>

@@ -74,6 +74,8 @@ export default {
       openai_live: 'Live',
       openai_responses_compact: 'Responses Compact',
       openai_alpha_search: 'Alpha Search',
+      deepseek_search: 'DeepSeek 搜索',
+      deepseek_fetch: 'DeepSeek 抓取',
       grok_web_search: '网页搜索',
       grok_x_search: 'X 搜索',
     },

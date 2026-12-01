@@ -63,7 +63,7 @@ func TestProtocolNativeMatrixAndSave(t *testing.T) {
 		{capability.PlatformOpenAI, capability.ProviderTypeOAuth, "", 5},
 		{capability.PlatformOpenAI, capability.ProviderTypeOAuth, providercore.OpenAIAuthModePersonalAccessToken, 3},
 		{capability.PlatformOpenAI, capability.ProviderTypeOAuth, providercore.OpenAIAuthModeAgentIdentity, 4},
-		{capability.PlatformDeepseek, capability.ProviderTypeAPIKey, "", 3},
+		{capability.PlatformDeepseek, capability.ProviderTypeAPIKey, "", 6},
 		{capability.PlatformKimi, capability.ProviderTypeAPIKey, "", 3},
 		{capability.PlatformZhipu, capability.ProviderTypeAPIKey, "", 2},
 		{capability.PlatformGemini, capability.ProviderTypeAPIKey, "", 2},

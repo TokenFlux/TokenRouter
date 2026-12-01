@@ -26,6 +26,15 @@ type AudioUsage struct {
 	DurationOrUnits float64 // mode-specific billable quantity
 }
 
+// ServerToolUse records provider-reported successful server-side web tool
+// operations within one model response. Each counter represents completed
+// billable tool invocations rather than failed attempts or token quantities.
+type ServerToolUse struct {
+	Search      int `json:"tool_search,omitempty"`       // successful web search operations
+	Fetch       int `json:"tool_fetch,omitempty"`        // successful webpage fetch operations
+	ImageSearch int `json:"tool_image_search,omitempty"` // successful image search operations
+}
+
 // TokenUsage holds input, output, and cache token counts.
 type TokenUsage struct {
 	InputTokens              int `json:"input_tokens"`                // reported input tokens
@@ -42,6 +51,13 @@ type TokenUsage struct {
 	// Speed records Claude's processing mode. Completion's ClaudeServiceTier
 	// maps a trimmed, case-insensitive "fast" value to the internal priority billing tier.
 	Speed string `json:"speed,omitempty"`
+	// ServerToolUse holds upstream server-side tool counts excluded from wire serialization.
+	ServerToolUse ServerToolUse `json:"-"`
+}
+
+// HasCalls reports whether any server-side tool counter is positive.
+func (s ServerToolUse) HasCalls() bool {
+	return s.Search > 0 || s.Fetch > 0 || s.ImageSearch > 0
 }
 
 // ApplyCacheTTLOverride moves cache-write detail into the requested TTL bucket

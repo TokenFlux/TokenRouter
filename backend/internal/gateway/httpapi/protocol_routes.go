@@ -38,6 +38,8 @@ const (
 	ProtocolLive                  = protocol.ProtocolLive                  // Live session creation protocol
 	ProtocolResponsesCompact      = protocol.ProtocolResponsesCompact      // Responses compact request protocol
 	ProtocolAlphaSearch           = protocol.ProtocolAlphaSearch           // Alpha search request protocol
+	ProtocolDeepSeekSearch        = protocol.ProtocolDeepSeekSearch        // DeepSeek standalone search protocol
+	ProtocolDeepSeekFetch         = protocol.ProtocolDeepSeekFetch         // DeepSeek standalone fetch protocol
 	ProtocolWebSearch             = protocol.ProtocolWebSearch             // Web search request protocol
 	ProtocolXSearch               = protocol.ProtocolXSearch               // X search request protocol
 	ProtocolQoderChat             = protocol.ProtocolQoderChat             // Qoder upstream chat protocol
@@ -68,6 +70,8 @@ var protocolEndpoints = []ProtocolEndpoint{
 	httpProtocol(ProtocolLive, ProtocolRoute{Method: http.MethodPost, Path: "/live"}, ProtocolRoute{Method: http.MethodPost, Path: "/realtime/calls"}),
 	httpProtocol(ProtocolResponsesCompact, ProtocolRoute{Method: http.MethodPost, Path: "/responses/compact"}),
 	httpProtocol(ProtocolAlphaSearch, ProtocolRoute{Method: http.MethodPost, Path: "/alpha/search"}),
+	httpProtocol(ProtocolDeepSeekSearch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/search"}),
+	httpProtocol(ProtocolDeepSeekFetch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/fetch"}),
 	httpProtocol(ProtocolWebSearch, ProtocolRoute{Method: http.MethodPost, Path: "/web_search"}),
 	httpProtocol(ProtocolXSearch, ProtocolRoute{Method: http.MethodPost, Path: "/x_search"}),
 	{ID: ProtocolQoderChat, Endpoint: "agent_chat_generation (SSE)"},

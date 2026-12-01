@@ -48,14 +48,18 @@ type billingSettingsRequest struct {
 	BatchImageDiscountMultiplier *float64 `json:"batch_image_discount_multiplier"` // batch settlement discount factor
 	BatchImageHoldMultiplier     *float64 `json:"batch_image_hold_multiplier"`     // batch reservation amount factor
 	// WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
-	// AudioTTSPricePerMillionChars, and AudioSTTPricePerHour retain
-	// supplied-field presence. Omission keeps the existing override, null clears
-	// it, and numeric zero supplies free operation pricing.
-	WebSearchPricePerCall        optionalBillingPrice `json:"web_search_price_per_call"`         // USD per web-search call
-	SearchPricePer1k             optionalBillingPrice `json:"search_price_per_1k"`               // USD per thousand search calls
-	AudioRealtimePricePerMin     optionalBillingPrice `json:"audio_realtime_price_per_min"`      // USD per Realtime minute
-	AudioTTSPricePerMillionChars optionalBillingPrice `json:"audio_tts_price_per_million_chars"` // USD per million TTS characters
-	AudioSTTPricePerHour         optionalBillingPrice `json:"audio_stt_price_per_hour"`          // USD per STT hour
+	// AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
+	// and DeepSeekFetchPricePer1k retain supplied-field presence. Omission keeps
+	// the existing override, null clears it, and numeric zero supplies free
+	// operation pricing.
+	WebSearchPricePerCall           optionalBillingPrice `json:"web_search_price_per_call"`           // USD per web-search call
+	SearchPricePer1k                optionalBillingPrice `json:"search_price_per_1k"`                 // USD per thousand search calls
+	AudioRealtimePricePerMin        optionalBillingPrice `json:"audio_realtime_price_per_min"`        // USD per Realtime minute
+	AudioTTSPricePerMillionChars    optionalBillingPrice `json:"audio_tts_price_per_million_chars"`   // USD per million TTS characters
+	AudioSTTPricePerHour            optionalBillingPrice `json:"audio_stt_price_per_hour"`            // USD per STT hour
+	DeepSeekSearchPricePer1k        optionalBillingPrice `json:"deepseek_search_price_per_1k"`        // USD per thousand DeepSeek search calls
+	DeepSeekFetchPricePer1k         optionalBillingPrice `json:"deepseek_fetch_price_per_1k"`         // USD per thousand DeepSeek fetch calls
+	DeepSeekModelToolBillingEnabled *bool                `json:"deepseek_model_tool_billing_enabled"` // charge DeepSeek model server-side tool calls
 }
 
 // UnmarshalJSON records that an operation price was supplied and decodes its
@@ -78,17 +82,20 @@ func (p *optionalBillingPrice) UnmarshalJSON(data []byte) error {
 // or zero override.
 func (r billingSettingsRequest) patch() routing.BillingSettingsPatch {
 	return routing.BillingSettingsPatch{
-		PeakRateEnabled:              r.PeakRateEnabled,
-		PeakStart:                    r.PeakStart,
-		PeakEnd:                      r.PeakEnd,
-		PeakRateMultiplier:           r.PeakRateMultiplier,
-		LongContextPricingEnabled:    r.LongContextPricingEnabled,
-		BatchImageDiscountMultiplier: r.BatchImageDiscountMultiplier,
-		BatchImageHoldMultiplier:     r.BatchImageHoldMultiplier,
-		WebSearchPricePerCall:        r.WebSearchPricePerCall.PriceUpdate,
-		SearchPricePer1k:             r.SearchPricePer1k.PriceUpdate,
-		AudioRealtimePricePerMin:     r.AudioRealtimePricePerMin.PriceUpdate,
-		AudioTTSPricePerMillionChars: r.AudioTTSPricePerMillionChars.PriceUpdate,
-		AudioSTTPricePerHour:         r.AudioSTTPricePerHour.PriceUpdate,
+		PeakRateEnabled:                 r.PeakRateEnabled,
+		PeakStart:                       r.PeakStart,
+		PeakEnd:                         r.PeakEnd,
+		PeakRateMultiplier:              r.PeakRateMultiplier,
+		LongContextPricingEnabled:       r.LongContextPricingEnabled,
+		BatchImageDiscountMultiplier:    r.BatchImageDiscountMultiplier,
+		BatchImageHoldMultiplier:        r.BatchImageHoldMultiplier,
+		WebSearchPricePerCall:           r.WebSearchPricePerCall.PriceUpdate,
+		SearchPricePer1k:                r.SearchPricePer1k.PriceUpdate,
+		AudioRealtimePricePerMin:        r.AudioRealtimePricePerMin.PriceUpdate,
+		AudioTTSPricePerMillionChars:    r.AudioTTSPricePerMillionChars.PriceUpdate,
+		AudioSTTPricePerHour:            r.AudioSTTPricePerHour.PriceUpdate,
+		DeepSeekSearchPricePer1k:        r.DeepSeekSearchPricePer1k.PriceUpdate,
+		DeepSeekFetchPricePer1k:         r.DeepSeekFetchPricePer1k.PriceUpdate,
+		DeepSeekModelToolBillingEnabled: r.DeepSeekModelToolBillingEnabled,
 	}
 }

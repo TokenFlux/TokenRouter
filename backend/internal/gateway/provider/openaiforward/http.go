@@ -99,6 +99,11 @@ type Result struct {
 
 	ClientDisconnect bool // observed client disconnect
 	SearchCount      int  // observed search operations
+	// DeepSeekSearchCalls, DeepSeekFetchCalls, and DeepSeekToolStandalone carry
+	// DeepSeek search/fetch counts and standalone-tool classification into completion.
+	DeepSeekSearchCalls    int  // billable DeepSeek search operations
+	DeepSeekFetchCalls     int  // billable DeepSeek fetch operations
+	DeepSeekToolStandalone bool // true for standalone DeepSeek tool or Alpha Search calls
 	// RequestID is the vendor request identifier; ResponseID is the generated
 	// response identifier.
 	RequestID, ResponseID string

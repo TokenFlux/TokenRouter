@@ -281,6 +281,33 @@ func groupSearchPricePer1kFromAPIKey(apiKey *KeySnapshot) *float64 {
 	return apiKey.Group.SearchPricePer1k
 }
 
+// groupDeepSeekSearchPricePer1kFromAPIKey reads a group's optional DeepSeek
+// Search price per thousand operations. Missing key or group returns nil so
+// the calculator falls back to catalog defaults.
+func groupDeepSeekSearchPricePer1kFromAPIKey(apiKey *KeySnapshot) *float64 {
+	if apiKey == nil || apiKey.Group == nil {
+		return nil
+	}
+	return apiKey.Group.DeepSeekSearchPricePer1k
+}
+
+// groupDeepSeekFetchPricePer1kFromAPIKey reads a group's optional DeepSeek
+// Fetch price per thousand operations. Missing key or group returns nil so
+// the calculator falls back to catalog defaults.
+func groupDeepSeekFetchPricePer1kFromAPIKey(apiKey *KeySnapshot) *float64 {
+	if apiKey == nil || apiKey.Group == nil {
+		return nil
+	}
+	return apiKey.Group.DeepSeekFetchPricePer1k
+}
+
+// deepSeekModelToolBillingEnabledFromAPIKey reports whether the key's group
+// enables per-call surcharges on DeepSeek model API server-side tool usage.
+// Missing key or group defaults to false.
+func deepSeekModelToolBillingEnabledFromAPIKey(apiKey *KeySnapshot) bool {
+	return apiKey != nil && apiKey.Group != nil && apiKey.Group.DeepSeekModelToolBillingEnabled
+}
+
 // groupAudioPriceConfigFromAPIKey returns the captured group's audio price config.
 // Missing key or group returns nil; callers treat the returned config as shared
 // with that captured key and let the calculator resolve absent prices.
@@ -480,6 +507,8 @@ func (s *Recorder) keyWithBillingSettings(ctx context.Context, key *KeySnapshot)
 	settings := s.resolver.BillingSettings(ctx, &g.ID)
 	g.PeakRateEnabled, g.PeakStart, g.PeakEnd, g.PeakRateMultiplier = settings.PeakRateEnabled, settings.PeakStart, settings.PeakEnd, settings.PeakRateMultiplier
 	g.WebSearchPricePerCall, g.SearchPricePer1k = settings.WebSearchPricePerCall, settings.SearchPricePer1k
+	g.DeepSeekSearchPricePer1k, g.DeepSeekFetchPricePer1k = settings.DeepSeekSearchPricePer1k, settings.DeepSeekFetchPricePer1k
+	g.DeepSeekModelToolBillingEnabled = settings.DeepSeekModelToolBillingEnabled
 	g.AudioPrice = &pricing.AudioPriceConfig{RealtimePerMin: settings.AudioRealtimePricePerMin, TTSPerMChars: settings.AudioTTSPricePerMillionChars, STTPerHour: settings.AudioSTTPricePerHour}
 	return key
 }

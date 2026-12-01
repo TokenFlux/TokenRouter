@@ -26,6 +26,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -52,6 +53,8 @@ type Options struct {
 type PlatformPorts struct {
 	// selected-provider SystemOne request execution
 	SystemOne func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte) (upstream.AttemptResult, error)
+	// selected-provider DeepSeek standalone Search and Fetch execution
+	DeepSeekTools func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, deepseek.ToolKind, []byte) (deepseek.ToolResult, error)
 	// Images capability provider selection
 	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}, provider.OpenAIImagesCapability) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error)
 	// selected-provider image request execution

@@ -917,7 +917,16 @@ describe('EditProviderModal', () => {
         upstream_protocols:
           testCase.platform === 'zhipu'
             ? ['anthropic_messages', 'openai_chat_completions']
-            : ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
+            : testCase.platform === 'deepseek'
+              ? [
+                  'anthropic_messages',
+                  'openai_responses',
+                  'openai_chat_completions',
+                  'openai_alpha_search',
+                  'deepseek_search',
+                  'deepseek_fetch',
+                ]
+              : ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
         base_url: testCase.expectedBaseUrl,
         api_base_urls: testCase.expectedProtocolUrls,
       })

@@ -60,6 +60,10 @@ type SseUsagePatch struct {
 	// string, including any surrounding whitespace, for the caller's usage record.
 	Speed    string // upstream processing mode
 	HasSpeed bool   // speed replacement flag
+	// ServerToolUse replaces provider-reported server-side tool counts when
+	// HasServerToolUse is true (positive observed counts).
+	ServerToolUse    protocol.ServerToolUse // server-side web tool counts
+	HasServerToolUse bool                   // server_tool_use presence flag
 }
 
 // ParseSSEUsage decodes a Messages event and merges its recognized usage fields
@@ -164,6 +168,20 @@ func ExtractSSEUsagePatch(event map[string]any) *SseUsagePatch {
 			patch.HasCacheCreation1h = true
 		}
 	}
+	if stu, ok := usageObj["server_tool_use"].(map[string]any); ok {
+		if v, exists := ParseSSEUsageInt(stu["tool_search"]); exists && v > 0 {
+			patch.ServerToolUse.Search = v
+			patch.HasServerToolUse = true
+		}
+		if v, exists := ParseSSEUsageInt(stu["tool_fetch"]); exists && v > 0 {
+			patch.ServerToolUse.Fetch = v
+			patch.HasServerToolUse = true
+		}
+		if v, exists := ParseSSEUsageInt(stu["tool_image_search"]); exists && v > 0 {
+			patch.ServerToolUse.ImageSearch = v
+			patch.HasServerToolUse = true
+		}
+	}
 	return patch
 }
 
@@ -195,6 +213,17 @@ func MergeSSEUsagePatch(usage *protocol.TokenUsage, patch *SseUsagePatch) {
 	}
 	if patch.HasCacheCreation1h {
 		usage.CacheCreation1hTokens = patch.CacheCreation1hTokens
+	}
+	if patch.HasServerToolUse {
+		if patch.ServerToolUse.Search > 0 {
+			usage.ServerToolUse.Search = patch.ServerToolUse.Search
+		}
+		if patch.ServerToolUse.Fetch > 0 {
+			usage.ServerToolUse.Fetch = patch.ServerToolUse.Fetch
+		}
+		if patch.ServerToolUse.ImageSearch > 0 {
+			usage.ServerToolUse.ImageSearch = patch.ServerToolUse.ImageSearch
+		}
 	}
 }
 

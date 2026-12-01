@@ -168,6 +168,10 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		c.Data(resp.StatusCode, contentType, body)
 	}
 
+	searchCount := 0
+	if options.CountJSONSearch != nil {
+		searchCount = options.CountJSONSearch(body)
+	}
 	return &NonStreamingResult{
 		Served: wire.ResponseBodyHasVisibleOutput(body),
 
@@ -176,7 +180,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		ImageCount:       wire.CountOpenAIResponseImageOutputsFromJSONBytes(body),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromJSON(body),
 		ImageOutputSizes: wire.CollectOpenAIResponseImageOutputSizesFromJSONBytes(body),
-		SearchCount:      options.CountJSONSearch(body),
+		SearchCount:      searchCount,
 	}, nil
 }
 
@@ -292,6 +296,10 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 		}
 	})
 
+	sseSearchCount := 0
+	if options.CountSSESearch != nil {
+		sseSearchCount = options.CountSSESearch(bodyText)
+	}
 	return &NonStreamingResult{
 		Served: served,
 
@@ -300,7 +308,7 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 		ImageCount:       wire.CountOpenAIImageOutputsFromSSEBody(bodyText),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromSSE(bodyText),
 		ImageOutputSizes: wire.CollectOpenAIImageOutputSizesFromSSEBody(bodyText),
-		SearchCount:      options.CountSSESearch(bodyText),
+		SearchCount:      sseSearchCount,
 	}, nil
 }
 

@@ -108,6 +108,17 @@ func MergeAnthropicUsage(dst *protocol.TokenUsage, src AnthropicUsage) {
 	if strings.TrimSpace(src.Speed) != "" {
 		dst.Speed = src.Speed
 	}
+	if src.ServerToolUse != nil {
+		if src.ServerToolUse.ToolSearch > 0 {
+			dst.ServerToolUse.Search = src.ServerToolUse.ToolSearch
+		}
+		if src.ServerToolUse.ToolFetch > 0 {
+			dst.ServerToolUse.Fetch = src.ServerToolUse.ToolFetch
+		}
+		if src.ServerToolUse.ToolImageSearch > 0 {
+			dst.ServerToolUse.ImageSearch = src.ServerToolUse.ToolImageSearch
+		}
+	}
 }
 
 // UsageFromTokens projects observed disjoint token buckets into Messages usage.

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -27,6 +29,7 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -89,6 +92,11 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 ) (*forwardcore.OpenAIResult, error) {
 	if s == nil || c == nil || provider == nil {
 		return nil, fmt.Errorf("service, context, and provider are required")
+	}
+	// DeepSeek API-key providers execute Codex Alpha Search directly without
+	// Codex identity headers, OpenAI model normalization, or PAT conversion.
+	if provider.Record.Platform == capability.PlatformDeepseek {
+		return s.forwardDeepSeekAlphaSearch(ctx, c, provider, body, tlsRouterMatch...)
 	}
 	if _, err := PrepareCodexIdentity(ctx, c, s.Requests.Providers, provider); err != nil {
 		return nil, err
@@ -211,6 +219,138 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 		WebSearchCalls:  1,
 	}
 	return output, nil
+}
+
+// forwardDeepSeekAlphaSearch forwards a Codex Alpha Search request to a
+// selected DeepSeek API-key provider, bills successful sub-operations under
+// DeepSeek Search/Fetch counters, and applies DeepSeek tool error policy.
+func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
+	ctx context.Context,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
+) (*forwardcore.OpenAIResult, error) {
+	modelResult := gjson.GetBytes(body, "model")
+	requestedModel := strings.TrimSpace(modelResult.String())
+	if modelResult.Type != gjson.String || requestedModel == "" {
+		return nil, fmt.Errorf("model is required")
+	}
+	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).Mapped(requestedModel)
+	if upstreamModel != "" && upstreamModel != requestedModel {
+		body = openaiprotocol.ReplaceModelInBody(body, upstreamModel)
+	}
+	sanitizedBody, err := openai.SanitizeOpenAIAlphaSearchBody(body)
+	if err != nil {
+		return nil, fmt.Errorf("sanitize alpha search request body: %w", err)
+	}
+	body = sanitizedBody
+	token, _, err := s.Requests.Credentials.Resolve(ctx, gatewayprovider.ExecutionRecord(provider))
+	if err != nil {
+		return nil, err
+	}
+	baseURL := (providercore.ProtocolTarget{Record: provider.View(), Protocol: protocol.ProtocolAlphaSearch}).BaseURL()
+	validatedURL, err := s.Requests.ValidateBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	targetURL := deepseek.AlphaSearchEndpointURL(validatedURL)
+	SetOpsUpstreamModel(c, upstreamModel)
+	SetActualUpstreamEndpoint(c, EndpointAlphaSearch)
+
+	proxyURL := ""
+	if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
+		proxyURL = provider.Record.Proxy.URL()
+	}
+	target := &deepseek.ToolTarget{
+		ProviderID: provider.Record.ID,
+		URL:        targetURL,
+		Token:      token,
+		ReadLimit:  s.Output.Options.ReadLimit,
+		Enter:      s.Enter,
+		ApplyHeaders: func(h http.Header) {
+			gatewayprovider.BindExecutionHeaders(provider)(h)
+			gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), h)
+		},
+		Do: func(req *http.Request) (*http.Response, error) {
+			return s.Requests.Transport.DoWithTLS(req, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))
+		},
+		WriteHeaders: func(dst, src http.Header) {
+			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
+		},
+	}
+
+	result, err := (deepseek.AlphaSearchExecutor{}).Execute(ctx, target, body, requestedModel, upstreamModel, ResponseSink{Writer: c.Writer})
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, result.Duration.Milliseconds())
+	if result.Served {
+		return &forwardcore.OpenAIResult{
+			RequestAttempt:         result.RequestAttempt,
+			RequestID:              result.RequestID,
+			UpstreamHeaders:        result.UpstreamHeaders,
+			ResponseHeaders:        result.UpstreamHeaders.Clone(),
+			Model:                  requestedModel,
+			UpstreamModel:          upstreamModel,
+			UpstreamEndpoint:       EndpointAlphaSearch,
+			Duration:               result.Duration,
+			DeepSeekSearchCalls:    result.SearchCount,
+			DeepSeekFetchCalls:     result.FetchCount,
+			DeepSeekToolStandalone: true,
+		}, nil
+	}
+	if failure, ok := errors.AsType[*deepseek.HTTPError](err); ok {
+		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			Platform:           provider.Record.Platform,
+			ProviderID:         provider.Record.ID,
+			ProviderName:       provider.Record.Name,
+			UpstreamStatusCode: failure.Status,
+			UpstreamRequestID:  failure.Header.Get("x-request-id"),
+			Kind:               "upstream_error",
+			Message:            failure.Error(),
+		})
+		decision := deepseek.ClassifyToolHTTPError(failure.Status)
+		shouldDisable := false
+		if decision.RecordHealth {
+			resp := &http.Response{
+				StatusCode: failure.Status,
+				Header:     failure.Header,
+				Body:       io.NopCloser(bytes.NewReader(failure.Body)),
+			}
+			shouldDisable = s.Output.ApplyHTTPFailure(ctx, resp, provider, failure.Body, openAIAlphaSearchSchedulingModel(provider, requestedModel)).StopScheduling
+		}
+		if decision.Failover {
+			retryable := !shouldDisable &&
+				!decision.BalanceCooldown &&
+				provider.View().IsPoolMode() &&
+				provider.View().IsPoolModeRetryableStatus(failure.Status)
+			return nil, &forwardcore.UpstreamFailoverError{
+				Platform:                provider.Record.Platform,
+				StatusCode:              failure.Status,
+				ResponseBody:            failure.Body,
+				ResponseHeaders:         failure.Header.Clone(),
+				RetryableOnSameProvider: retryable,
+			}
+		}
+		// Terminal client/target errors pass through directly without billing or failover.
+		if !c.Writer.Written() {
+			WriteOpenAIPassthroughResponseHeaders(c.Writer.Header(), failure.Header, s.Output.Headers)
+			if status, kind, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, failure.Status, failure.Body, failure.Status, "upstream_error", "Upstream request failed"); matched {
+				c.Header("Content-Type", "application/json; charset=utf-8")
+				c.Writer.Header().Del("Content-Encoding")
+				DefaultOpenAIErrorOutput().WriteError(c, status, kind, message)
+			} else {
+				contentType := failure.Header.Get("Content-Type")
+				if contentType == "" {
+					contentType = "application/json"
+				}
+				c.Data(failure.Status, contentType, failure.Body)
+			}
+		}
+		return nil, nil
+	}
+	if result.FailureClass == "transport" {
+		return nil, s.Requests.Failure.Handle(ctx, c, provider, err, true)
+	}
+	return nil, err
 }
 
 // forwardAlphaSearchViaResponsesWebSearch executes a PAT search through

@@ -18,11 +18,17 @@ describe('shared billing settings', () => {
     expect(settings.long_context_pricing_enabled).toBe(true)
     expect(settings.batch_image_discount_multiplier).toBe(0.5)
     expect(settings.batch_image_hold_multiplier).toBe(0.6)
+    expect(settings.deepseek_model_tool_billing_enabled).toBe(false)
     settings.search_price_per_1k = 0
     settings.web_search_price_per_call = '' as unknown as number
+    settings.deepseek_search_price_per_1k = 0
+    settings.deepseek_fetch_price_per_1k = '' as unknown as number
     expect(billingSettingsToAPI(settings)).toMatchObject({
       search_price_per_1k: 0,
       web_search_price_per_call: null,
+      deepseek_search_price_per_1k: 0,
+      deepseek_fetch_price_per_1k: null,
+      deepseek_model_tool_billing_enabled: false,
     })
   })
 
@@ -43,5 +49,13 @@ describe('shared billing settings', () => {
     expect(validateBillingSettings(settings)).toBeNull()
     settings.audio_stt_price_per_hour = -1
     expect(validateBillingSettings(settings)).toBe('invalidNumber')
+    settings.audio_stt_price_per_hour = null
+    settings.deepseek_search_price_per_1k = -0.5
+    expect(validateBillingSettings(settings)).toBe('invalidNumber')
+    settings.deepseek_search_price_per_1k = 0.75
+    settings.deepseek_fetch_price_per_1k = -1
+    expect(validateBillingSettings(settings)).toBe('invalidNumber')
+    settings.deepseek_fetch_price_per_1k = 0
+    expect(validateBillingSettings(settings)).toBeNull()
   })
 })

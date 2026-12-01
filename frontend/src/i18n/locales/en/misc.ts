@@ -78,6 +78,8 @@ export default {
       openai_live: 'Live',
       openai_responses_compact: 'Responses Compact',
       openai_alpha_search: 'Alpha Search',
+      deepseek_search: 'DeepSeek Search',
+      deepseek_fetch: 'DeepSeek Fetch',
       grok_web_search: 'Web search',
       grok_x_search: 'X search',
     },

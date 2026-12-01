@@ -65,6 +65,10 @@ const (
 	ProtocolAlphaSearch = protocol.ProtocolAlphaSearch
 	ProtocolWebSearch   = protocol.ProtocolWebSearch // Grok web search entry
 	ProtocolXSearch     = protocol.ProtocolXSearch   // Grok X search entry
+	// DeepSeek standalone web search entry identity.
+	ProtocolDeepSeekSearch = protocol.ProtocolDeepSeekSearch
+	// DeepSeek standalone webpage fetch entry identity.
+	ProtocolDeepSeekFetch = protocol.ProtocolDeepSeekFetch
 	// dedicated Qoder upstream identity.
 	ProtocolQoderChat = protocol.ProtocolQoderChat
 	// dedicated Gemini batch identity.
@@ -122,7 +126,9 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolResponsesWebSocket, Name: "Responses WebSocket", Platforms: both},
 		{ID: ProtocolLive, Name: "OpenAI Live", Platforms: openai},
 		{ID: ProtocolResponsesCompact, Name: "Responses Compact", Platforms: both},
-		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: openai},
+		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: []string{PlatformOpenAI, PlatformDeepseek}},
+		{ID: ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekFetch, Name: "DeepSeek Fetch", Platforms: []string{PlatformDeepseek}},
 		{ID: ProtocolWebSearch, Name: "Web Search", Platforms: grok},
 		{ID: ProtocolXSearch, Name: "X Search", Platforms: grok},
 		{ID: ProtocolQoderChat, Name: "Qoder Chat", Platforms: []string{PlatformQoder}, UpstreamOnly: true},
@@ -169,7 +175,7 @@ func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID
 		}
 	case PlatformDeepseek:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses}
+			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses, ProtocolAlphaSearch, ProtocolDeepSeekSearch, ProtocolDeepSeekFetch}
 		}
 	case PlatformZhipu:
 		if providerType == ProviderTypeAPIKey {
@@ -238,8 +244,12 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 		if platform == PlatformOpenAI {
 			targets = []ProtocolID{ProtocolOpenAIResponses}
 		}
-	case ProtocolResponsesWebSocket, ProtocolAlphaSearch, ProtocolWebSearch, ProtocolXSearch:
+	case ProtocolResponsesWebSocket, ProtocolWebSearch, ProtocolXSearch:
 		targets = []ProtocolID{ProtocolOpenAIResponses}
+	case ProtocolAlphaSearch:
+		if platform == PlatformOpenAI {
+			targets = []ProtocolID{ProtocolOpenAIResponses}
+		}
 	case ProtocolResponsesCompact:
 		if platform == PlatformGrok {
 			targets = []ProtocolID{ProtocolOpenAIResponses}

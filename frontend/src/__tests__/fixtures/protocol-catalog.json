@@ -171,7 +171,21 @@
       "name": "Alpha Search",
       "endpoint": "POST /v1/alpha/search",
       "upstream_only": false,
-      "platforms": ["openai"]
+      "platforms": ["openai", "deepseek"]
+    },
+    {
+      "id": "deepseek_search",
+      "name": "DeepSeek Search",
+      "endpoint": "POST /v1/tools/search",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_fetch",
+      "name": "DeepSeek Fetch",
+      "endpoint": "POST /v1/tools/fetch",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
     },
     {
       "id": "grok_web_search",
@@ -582,7 +596,14 @@
       "platform": "deepseek",
       "type": "apikey",
       "auth_mode": "",
-      "protocols": ["anthropic_messages", "openai_responses", "openai_chat_completions"]
+      "protocols": [
+        "anthropic_messages",
+        "openai_responses",
+        "openai_chat_completions",
+        "openai_alpha_search",
+        "deepseek_search",
+        "deepseek_fetch"
+      ]
     },
     {
       "platform": "deepseek",
@@ -730,6 +751,8 @@
         "openai_live",
         "openai_responses_compact",
         "openai_alpha_search",
+        "deepseek_search",
+        "deepseek_fetch",
         "grok_web_search",
         "grok_x_search"
       ],
@@ -741,6 +764,8 @@
           "gemini_generate_content",
           "qoder_chat"
         ],
+        "deepseek_fetch": [],
+        "deepseek_search": [],
         "gemini_generate_content": [],
         "grok_custom_voices": [],
         "grok_stt": [],

@@ -121,6 +121,13 @@ type OpenAIResult struct {
 	// SearchCount records native or emulated search-call observations. Completion
 	// applies its per-thousand-search calculation to this separate quantity when positive.
 	SearchCount int
+	// DeepSeekSearchCalls and DeepSeekFetchCalls track billable DeepSeek Search
+	// and Fetch operations for standalone tools, Codex Alpha Search, or optional
+	// model-API tool surcharges. DeepSeekToolStandalone marks model-free tool and
+	// DeepSeek Alpha Search calls that bypass token pricing.
+	DeepSeekSearchCalls    int  // billable DeepSeek search operations
+	DeepSeekFetchCalls     int  // billable DeepSeek fetch operations
+	DeepSeekToolStandalone bool // true for standalone DeepSeek tool or Alpha Search calls
 	// AudioUsage carries mode-specific audio pricing quantities when present.
 	// Assigning the result retains this pointer, so consumers clone the pointed-to
 	// value before mutating it independently.

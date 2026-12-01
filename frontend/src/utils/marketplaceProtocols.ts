@@ -13,7 +13,10 @@ import type { ProviderBrandKey } from '@/utils/providerBrand'
  */
 export interface MarketplaceProtocol {
   id: ProtocolID // client protocol identifier
-  brand: Extract<ProviderBrandKey, 'anthropic' | 'openai' | 'google' | 'xai' | 'typesafe'> // request format brand
+  brand: Extract<
+    ProviderBrandKey,
+    'anthropic' | 'openai' | 'google' | 'xai' | 'deepseek' | 'typesafe'
+  > // request format brand
   endpoint: string // displayed HTTP endpoint
 }
 
@@ -46,6 +49,8 @@ export const MARKETPLACE_PROTOCOLS: readonly MarketplaceProtocol[] = [
   { id: 'openai_live', brand: 'openai', endpoint: 'POST /v1/live' },
   { id: 'openai_responses_compact', brand: 'openai', endpoint: 'POST /v1/responses/compact' },
   { id: 'openai_alpha_search', brand: 'openai', endpoint: 'POST /v1/alpha/search' },
+  { id: 'deepseek_search', brand: 'deepseek', endpoint: 'POST /v1/tools/search' },
+  { id: 'deepseek_fetch', brand: 'deepseek', endpoint: 'POST /v1/tools/fetch' },
   { id: 'grok_web_search', brand: 'xai', endpoint: 'POST /v1/web_search' },
   { id: 'grok_x_search', brand: 'xai', endpoint: 'POST /v1/x_search' },
 ]

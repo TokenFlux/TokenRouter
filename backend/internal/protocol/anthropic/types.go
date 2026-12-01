@@ -179,6 +179,20 @@ type AnthropicUsage struct {
 	// PromptCacheMissTokens is authoritative when present, including zero.
 	// MergeAnthropicUsage uses that uncached bucket directly rather than subtracting cache reads again.
 	PromptCacheMissTokens *int `json:"prompt_cache_miss_tokens,omitempty"` // observed uncached tokens
+	// ServerToolUse records server-side web tool counters reported by compatible providers.
+	ServerToolUse *AnthropicServerToolUse `json:"server_tool_use,omitempty"`
+}
+
+// AnthropicServerToolUse carries provider-reported server-side tool counters on
+// Messages usage payloads. Only tool_search, tool_fetch, and tool_image_search
+// count successful operations; web_search_requests and web_fetch_requests can
+// include failed attempts and are not treated as billable counts.
+type AnthropicServerToolUse struct {
+	WebSearchRequests int `json:"web_search_requests,omitempty"` // total search attempts including errors
+	WebFetchRequests  int `json:"web_fetch_requests,omitempty"`  // total fetch attempts including errors
+	ToolSearch        int `json:"tool_search,omitempty"`         // successful text web searches
+	ToolFetch         int `json:"tool_fetch,omitempty"`          // successful webpage fetches
+	ToolImageSearch   int `json:"tool_image_search,omitempty"`   // successful image searches
 }
 
 // AnthropicCacheCreation retains the independently reported cache-write lifetimes

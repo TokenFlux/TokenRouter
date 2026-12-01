@@ -35,9 +35,11 @@ const (
 	ProtocolResponsesWebSocket    ProtocolID = "openai_responses_websocket"    // Responses WebSocket transport
 	ProtocolLive                  ProtocolID = "openai_live"                   // OpenAI Live sessions
 	ProtocolResponsesCompact      ProtocolID = "openai_responses_compact"      // Responses history compaction
-	ProtocolAlphaSearch           ProtocolID = "openai_alpha_search"           // OpenAI alpha search
+	ProtocolAlphaSearch           ProtocolID = "openai_alpha_search"           // OpenAI and DeepSeek alpha search
 	ProtocolWebSearch             ProtocolID = "grok_web_search"               // standalone web search
 	ProtocolXSearch               ProtocolID = "grok_x_search"                 // standalone X search
+	ProtocolDeepSeekSearch        ProtocolID = "deepseek_search"               // DeepSeek standalone web search
+	ProtocolDeepSeekFetch         ProtocolID = "deepseek_fetch"                // DeepSeek standalone webpage fetch
 	ProtocolQoderChat             ProtocolID = "qoder_chat"                    // provider-native Qoder chat
 	ProtocolGeminiBatch           ProtocolID = "gemini_batch_generate_content" // Gemini batch generation
 	ProtocolVertexBatch           ProtocolID = "vertex_batch_prediction"       // Vertex batch prediction

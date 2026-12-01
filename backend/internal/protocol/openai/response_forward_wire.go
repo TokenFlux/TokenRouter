@@ -305,6 +305,11 @@ func ParseSSEUsageBytes(data []byte, usage *ForwardUsage) {
 	// including zero fields; merging here would keep stale categories from earlier events.
 	applyObservedCacheWriteDetails(usage, &parsedUsage, usageObject)
 	if OpenAIStreamEventTypeIsTerminal(strings.TrimSpace(gjson.GetBytes(data, "type").String())) {
+		// Preserve earlier server_tool_use counts when a terminal usage object
+		// omits the server_tool_use block entirely rather than resetting it.
+		if !parsedUsage.ServerToolUse.HasCalls() && !usageObject.Get("server_tool_use").IsObject() && usage.ServerToolUse.HasCalls() {
+			parsedUsage.ServerToolUse = usage.ServerToolUse
+		}
 		*usage = parsedUsage
 		return
 	}
@@ -341,6 +346,15 @@ func MergeOpenAIUsageNonZero(dst *ForwardUsage, src ForwardUsage) {
 	}
 	if src.ImageOutputTokens > 0 {
 		dst.ImageOutputTokens = src.ImageOutputTokens
+	}
+	if src.ServerToolUse.Search > 0 {
+		dst.ServerToolUse.Search = src.ServerToolUse.Search
+	}
+	if src.ServerToolUse.Fetch > 0 {
+		dst.ServerToolUse.Fetch = src.ServerToolUse.Fetch
+	}
+	if src.ServerToolUse.ImageSearch > 0 {
+		dst.ServerToolUse.ImageSearch = src.ServerToolUse.ImageSearch
 	}
 }
 
@@ -527,7 +541,29 @@ func OpenAIUsageFromGJSON(value gjson.Result) (ForwardUsage, bool) {
 		CacheWriteDetails:        cacheWriteDetails,
 		CacheReadInputTokens:     cacheReadTokens,
 		ImageOutputTokens:        int(imageOutputTokens),
+		ServerToolUse:            extractOpenAIServerToolUse(value),
 	}, true
+}
+
+// extractOpenAIServerToolUse reads successful server-side tool counters from a
+// usage object's nested server_tool_use node. Absent, non-object, or negative
+// values yield zero counts.
+func extractOpenAIServerToolUse(value gjson.Result) protocol.ServerToolUse {
+	node := value.Get("server_tool_use")
+	if !node.Exists() || !node.IsObject() {
+		return protocol.ServerToolUse{}
+	}
+	var out protocol.ServerToolUse
+	if n, ok := BoundedJSONNonNegativeInt(node.Get("tool_search")); ok {
+		out.Search = n
+	}
+	if n, ok := BoundedJSONNonNegativeInt(node.Get("tool_fetch")); ok {
+		out.Fetch = n
+	}
+	if n, ok := BoundedJSONNonNegativeInt(node.Get("tool_image_search")); ok {
+		out.ImageSearch = n
+	}
+	return out
 }
 
 // OpenAICacheReadTokensFromUsage selects an existing input-details cached
@@ -1139,7 +1175,16 @@ func ParseSSEUsageBytesWithType(data []byte, eventType string, usage *ForwardUsa
 		// A terminal object can be an all-zero placeholder after progressive usage.
 		// Keep earlier counters until a positive terminal observation can replace the complete aggregate.
 		if OpenAIUsageHasTokens(&parsedUsage) {
+			// Retain earlier server_tool_use counts when the terminal usage object
+			// carries tokens but omits the server_tool_use block.
+			if !parsedUsage.ServerToolUse.HasCalls() && !usageObject.Get("server_tool_use").IsObject() && usage.ServerToolUse.HasCalls() {
+				parsedUsage.ServerToolUse = usage.ServerToolUse
+			}
 			*usage = parsedUsage
+		} else if parsedUsage.ServerToolUse.HasCalls() {
+			// Merge server_tool_use from a zero-token terminal frame without clearing
+			// progressive token counters already accumulated on earlier events.
+			MergeOpenAIUsageNonZero(usage, parsedUsage)
 		}
 		return true
 	}

@@ -488,6 +488,8 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 		usageLog.RateMultiplier = videoMultiplier
 	} else if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = imageMultiplier
+	} else if result.DeepSeekToolStandalone {
+		usageLog.RateMultiplier = baseMultiplier
 	} else {
 		usageLog.RateMultiplier = multiplier
 	}
@@ -545,6 +547,11 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 		s.applyProviderStatsCost(ctx, usageLog,
 			provider.ID, *apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
 			tokens, rateNow)
+	}
+	// Standalone DeepSeek tool and Alpha Search requests have no token model card;
+	// fall back to catalog per-1K base cost when no custom provider-stats rule matched.
+	if result.DeepSeekToolStandalone && usageLog.ProviderStatsCost == nil && s.billingService != nil {
+		usageLog.ProviderStatsCost = s.billingService.DefaultDeepSeekToolBaseCost(result.DeepSeekSearchCalls, result.DeepSeekFetchCalls)
 	}
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(

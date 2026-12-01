@@ -117,6 +117,8 @@ func SnapshotKey(in *KeySnapshot) *KeySnapshot {
 		g := *in.Group
 		g.WebSearchPricePerCall = cloneFloat(g.WebSearchPricePerCall)
 		g.SearchPricePer1k = cloneFloat(g.SearchPricePer1k)
+		g.DeepSeekSearchPricePer1k = cloneFloat(g.DeepSeekSearchPricePer1k)
+		g.DeepSeekFetchPricePer1k = cloneFloat(g.DeepSeekFetchPricePer1k)
 		if g.AudioPrice != nil {
 			a := *g.AudioPrice
 			a.RealtimePerMin = cloneFloat(a.RealtimePerMin)

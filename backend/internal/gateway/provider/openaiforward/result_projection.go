@@ -37,7 +37,13 @@ func AnthropicUsageToOpenAI(u *upstream.TokenUsage) protocolopenai.ForwardUsage 
 	if u == nil {
 		return protocolopenai.ForwardUsage{}
 	}
-	return protocolopenai.ForwardUsage{InputTokens: u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens, OutputTokens: u.OutputTokens, CacheCreationInputTokens: u.CacheCreationInputTokens, CacheReadInputTokens: u.CacheReadInputTokens}
+	return protocolopenai.ForwardUsage{
+		InputTokens:              u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+		OutputTokens:             u.OutputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		CacheReadInputTokens:     u.CacheReadInputTokens,
+		ServerToolUse:            u.ServerToolUse,
+	}
 }
 
 // ToForwardResult converts a package result into gateway completion data,
@@ -68,6 +74,9 @@ func ToForwardResult(result *Result) *forwardcore.OpenAIResult {
 		AudioUsage:                  result.AudioUsage,
 		ClientDisconnect:            result.ClientDisconnect,
 		SearchCount:                 result.SearchCount,
+		DeepSeekSearchCalls:         result.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:          result.DeepSeekFetchCalls,
+		DeepSeekToolStandalone:      result.DeepSeekToolStandalone,
 		RequestID:                   result.RequestID,
 		ResponseID:                  result.ResponseID,
 		UpstreamHeaders:             result.Headers,
@@ -142,6 +151,9 @@ func FromForwardResult(r *forwardcore.OpenAIResult) *Result {
 		ProtocolConversion:          r.ProtocolConversion,
 		ClientDisconnect:            r.ClientDisconnect,
 		SearchCount:                 r.SearchCount,
+		DeepSeekSearchCalls:         r.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:          r.DeepSeekFetchCalls,
+		DeepSeekToolStandalone:      r.DeepSeekToolStandalone,
 		ImageCount:                  r.ImageCount,
 		ImageFrameCount:             r.ImageFrameCount,
 		ImageSize:                   r.ImageSize,

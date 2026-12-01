@@ -46,6 +46,7 @@ var gatewayExecutionProviders = wire.NewSet(
 	provideOpenAIResponses,
 	provideOpenAIAuxiliary,
 	provideSystemOneExecutor,
+	provideDeepSeekToolsExecutor,
 	provideOpenAIImages,
 	provideGatewayBillingRates,
 	provideCreativeExecutor,

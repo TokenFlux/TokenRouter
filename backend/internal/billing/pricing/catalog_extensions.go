@@ -72,9 +72,9 @@ type CatalogRules struct {
 
 // OperationPrices contains optional USD prices and provenance for operation
 // billing. WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
-// AudioTTSPricePerMillionChars, and AudioSTTPricePerHour preserve availability:
-// nil is missing, while a pointer to zero declares free usage in that operation
-// unit.
+// AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
+// and DeepSeekFetchPricePer1k preserve availability: nil is missing, while a
+// pointer to zero declares free usage in that operation unit.
 type OperationPrices struct {
 	// USD per web-search call
 	WebSearchPricePerCall *float64 `json:"web_search_price_per_call,omitempty"`
@@ -86,6 +86,10 @@ type OperationPrices struct {
 	AudioTTSPricePerMillionChars *float64 `json:"audio_tts_price_per_million_chars,omitempty"`
 	// USD per STT hour
 	AudioSTTPricePerHour *float64 `json:"audio_stt_price_per_hour,omitempty"`
+	// USD per thousand DeepSeek search calls
+	DeepSeekSearchPricePer1k *float64 `json:"deepseek_search_price_per_1k,omitempty"`
+	// USD per thousand DeepSeek fetch calls
+	DeepSeekFetchPricePer1k *float64 `json:"deepseek_fetch_price_per_1k,omitempty"`
 	// per-operation provenance label map
 	Sources map[string]string `json:"sources,omitempty"`
 	// operation-price verification date text
@@ -179,6 +183,8 @@ func (p OperationPrices) Clone() OperationPrices {
 	p.AudioRealtimePricePerMin = copyOptional(p.AudioRealtimePricePerMin)
 	p.AudioTTSPricePerMillionChars = copyOptional(p.AudioTTSPricePerMillionChars)
 	p.AudioSTTPricePerHour = copyOptional(p.AudioSTTPricePerHour)
+	p.DeepSeekSearchPricePer1k = copyOptional(p.DeepSeekSearchPricePer1k)
+	p.DeepSeekFetchPricePer1k = copyOptional(p.DeepSeekFetchPricePer1k)
 	p.Sources = maps.Clone(p.Sources)
 	return p
 }
@@ -187,7 +193,15 @@ func (p OperationPrices) Clone() OperationPrices {
 // Omitted values and explicit zero are valid for partial records. Map iteration
 // determines which invalid field is reported first when several fields fail.
 func (p OperationPrices) Validate() error {
-	for name, value := range map[string]*float64{"web_search_price_per_call": p.WebSearchPricePerCall, "search_price_per_1k": p.SearchPricePer1k, "audio_realtime_price_per_min": p.AudioRealtimePricePerMin, "audio_tts_price_per_million_chars": p.AudioTTSPricePerMillionChars, "audio_stt_price_per_hour": p.AudioSTTPricePerHour} {
+	for name, value := range map[string]*float64{
+		"web_search_price_per_call":         p.WebSearchPricePerCall,
+		"search_price_per_1k":               p.SearchPricePer1k,
+		"audio_realtime_price_per_min":      p.AudioRealtimePricePerMin,
+		"audio_tts_price_per_million_chars": p.AudioTTSPricePerMillionChars,
+		"audio_stt_price_per_hour":          p.AudioSTTPricePerHour,
+		"deepseek_search_price_per_1k":      p.DeepSeekSearchPricePer1k,
+		"deepseek_fetch_price_per_1k":       p.DeepSeekFetchPricePer1k,
+	} {
 		if value != nil && !validAmount(*value) {
 			return fmt.Errorf("invalid %s", name)
 		}
