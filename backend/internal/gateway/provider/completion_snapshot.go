@@ -212,6 +212,7 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 		Timings:                     v.Timings,
 		ProtocolConversion:          v.ProtocolConversion,
 		ImageCount:                  v.ImageCount,
+		ToolUnits:                   v.ToolUnits,
 		ImageFrameCount:             v.ImageFrameCount,
 		ImageSize:                   v.ImageSize,
 		ImageInputSize:              v.ImageInputSize,
