@@ -984,3 +984,31 @@ it('shows and filters custom video prices', async () => {
   expect(wrapper.text()).not.toContain('Text Model')
   wrapper.unmount()
 })
+
+// A unit-billed card summarises its unit amounts on the card itself, not only in
+// the expanded panel, so an operator reading the grid sees the billed unit.
+it('summarises per-request unit prices on the card', async () => {
+  getAvailableMarketplaceModels.mockResolvedValueOnce([
+    marketplaceGroup(1, 'Tools', [
+      marketplaceModel('deepseek-ocr', 'DeepSeek OCR', {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ label: '页', usd_per_unit: 0.0009 }],
+      } as never),
+      marketplaceModel('deepseek-tts', 'DeepSeek TTS', {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ label: null, usd_per_unit: 0.0002 }],
+      } as never),
+    ]),
+  ])
+  const wrapper = await mountMarketplace()
+  const rows = wrapper.findAll('[data-testid="compact-pricing-rows"]')
+  expect(rows.length).toBeGreaterThan(0)
+  const text = rows.map((row) => row.text()).join(' ')
+  expect(text).toContain('页')
+  expect(text).toContain('marketplace.perUnit')
+  expect(text).toContain('marketplace.perRequestDefaultUnit')
+  expect(wrapper.text()).not.toContain('marketplace.pricingUnavailable')
+  wrapper.unmount()
+})

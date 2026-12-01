@@ -40,6 +40,21 @@ function isUnitPrice(value: unknown): value is number {
 }
 
 /**
+ * requestPricingEntries lists per-request units with a valid amount in card order. A
+ * unit without a label bills by request context. Negative, missing, and nonfinite
+ * amounts are omitted so a quote without a usable unit stays unpriced.
+ */
+export function requestPricingEntries(
+  pricing: MarketplaceModelPricing,
+): { key: string; label?: string; price: number }[] {
+  return (pricing.request_units ?? []).flatMap((unit, index) =>
+    isUnitPrice(unit.usd_per_unit)
+      ? [{ key: unit.label ?? `context-${index}`, label: unit.label, price: unit.usd_per_unit }]
+      : [],
+  )
+}
+
+/**
  * videoPricingEntries lists valid named resolutions followed by the optional default
  * quote. It retains zero prices, rejects blank resolution labels, and sorts surviving
  * labels with numeric locale comparison.
@@ -72,14 +87,18 @@ export function videoPricingEntries(pricing: MarketplaceModelPricing): VideoPric
  * Image and video modes additionally require at least one finite nonnegative unit
  * price. This distinguishes zero-cost quotes from missing or invalid amounts: a free
  * media unit is priced, while a media mode with no usable quote remains unpriced.
- * Unknown modes also remain unpriced.
+ * Per-request mode requires at least one finite nonnegative unit amount for the same
+ * reason. Unknown modes also remain unpriced.
  */
 export function pricingKind(
   pricing: MarketplaceModelPricing,
-): 'token' | 'image' | 'video' | 'unpriced' {
+): 'token' | 'image' | 'video' | 'per_request' | 'unpriced' {
   if (pricing.price_status !== 'priced') return 'unpriced'
   if (pricing.pricing_mode === 'video' && videoPricingEntries(pricing).length > 0) return 'video'
   if (pricing.pricing_mode === 'image' && hasImagePricing(pricing)) return 'image'
+  if (pricing.pricing_mode === 'per_request' && requestPricingEntries(pricing).length > 0) {
+    return 'per_request'
+  }
   if (pricing.pricing_mode === 'token') return 'token'
   return 'unpriced'
 }

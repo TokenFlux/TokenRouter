@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
@@ -34,12 +36,13 @@ func provideMediaRuntime(
 	keys *apikey.APIKeyService,
 	funding *admission.FundingAdmission,
 	systemOne *gatewayhttp.SystemOneExecutor,
+	deepSeekTools *gatewayhttp.DeepSeekToolForwarder,
 	common openaiattempt.Bindings,
 	resources *gatewayhttp.OpenAIHTTPResources,
 	prober *provider.GrokQuotaService,
 	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *media.VideoTasks, auxiliary *gatewayhttp.OpenAIAuxiliary, images *gatewayhttp.OpenAIImagesExecutor, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
 ) *mediaentry.Runtime {
-	return mediaentry.New(mediaBindings(source, credentials, keys, funding, common, resources, prober, cfg, grok, video, auxiliary, images, planner, cache, systemOne))
+	return mediaentry.New(mediaBindings(source, credentials, keys, funding, common, resources, prober, cfg, grok, video, auxiliary, images, planner, cache, systemOne, deepSeekTools))
 }
 
 // provideMediaHTTP obtains the runtime's media handler and attaches request
@@ -74,6 +77,7 @@ func mediaBindings(
 	prober *provider.GrokQuotaService,
 	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *media.VideoTasks, auxiliary *gatewayhttp.OpenAIAuxiliary, images *gatewayhttp.OpenAIImagesExecutor, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
 	systemOne *gatewayhttp.SystemOneExecutor,
+	deepSeekTools *gatewayhttp.DeepSeekToolForwarder,
 ) mediaentry.Bindings {
 	b := mediaentry.Bindings{
 		Common:    common,
@@ -115,6 +119,11 @@ func mediaBindings(
 		b.Platform.GrokMedia = grok.ForwardGrokMedia
 		b.Platform.Embeddings = auxiliary.ForwardEmbeddings
 		b.Platform.SystemOne = systemOne.Forward
+		if deepSeekTools != nil {
+			b.Platform.DeepSeekTool = func(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, input gatewayhttp.DeepSeekToolInput) ([]byte, error) {
+				return deepSeekTools.Forward(ctx, c, target, input)
+			}
+		}
 		b.Platform.AlphaSearch = auxiliary.ForwardAlphaSearch
 		b.Platform.Voice = grok.ForwardGrokVoice
 		b.Platform.OpenRealtime = func(ctx context.Context, a *gatewayadapter.ExecutionProvider, token, model string) (upstream.FrameConn, error) {

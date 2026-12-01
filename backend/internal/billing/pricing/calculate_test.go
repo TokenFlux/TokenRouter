@@ -213,19 +213,82 @@ func TestDefaultBillingModeIgnoresModelSpelling(t *testing.T) {
 	}
 }
 
-// TestPerRequestDisplayRequiresDeclaredImageDimensions compares generic
-// per-request prices with an explicitly labeled free image tier. Display keeps
-// unit evidence separate from model spelling and accepts case-insensitive labels.
-func TestPerRequestDisplayRequiresDeclaredImageDimensions(t *testing.T) {
+// TestPerRequestDisplayQuotesLabeledUnits covers unit-priced cards. A labeled
+// per-request card displays each fixed unit, an unlabeled amount appears only
+// when an explicit default exists and every unlabeled amount equals it, a
+// default repeating a single labeled amount does not duplicate that row, and
+// explicit image dimensions keep the image display so existing dimension quotes
+// are unchanged.
+func TestPerRequestDisplayQuotesLabeledUnits(t *testing.T) {
 	zero := 0.0
-	generic := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig, DefaultPerRequestPricePresent: true}
-	if _, ok := DisplayPricingFromResolved("gpt-image-unregistered", 1, generic); ok {
-		t.Fatal("a model name converted an unlabeled per-request price into image units")
+	page := 0.0015
+	call := 0.005
+	generic := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig,
+		RequestTiers: []PricingInterval{
+			{TierLabel: " 页 ", PerRequestPrice: &page},
+			{TierLabel: "次", PerRequestPrice: &call},
+		}}
+	result, ok := DisplayPricingFromResolved("deepseek-ocr", 1, generic)
+	if !ok || result.PricingMode != "per_request" || result.PriceStatus != "priced" {
+		t.Fatalf("labeled per-request card lost its display: %+v", result)
 	}
+	if len(result.RequestUnits) != 2 {
+		t.Fatalf("expected two units, got %+v", result.RequestUnits)
+	}
+	if result.RequestUnits[0].Label != "页" || result.RequestUnits[0].USDPerUnit != page {
+		t.Fatalf("label was not trimmed and priced: %+v", result.RequestUnits[0])
+	}
+
+	scaled, ok := DisplayPricingFromResolved("deepseek-ocr", 0.5, generic)
+	if !ok || scaled.RequestUnits[0].USDPerUnit != page*0.5 {
+		t.Fatalf("display rate was not applied: %+v", scaled.RequestUnits)
+	}
+
+	// A card that also sets the default to the single labeled amount describes
+	// one unit, so the labeled row is the only one displayed.
+	only := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig,
+		DefaultPerRequestPrice: page, DefaultPerRequestPricePresent: true,
+		RequestTiers: []PricingInterval{{TierLabel: "页", PerRequestPrice: &page}}}
+	deduped, ok := DisplayPricingFromResolved("deepseek-ocr", 1, only)
+	if !ok || len(deduped.RequestUnits) != 1 || deduped.RequestUnits[0].Label != "页" {
+		t.Fatalf("a default repeating the labeled amount produced a duplicate row: %+v", deduped.RequestUnits)
+	}
+
 	image := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig, RequestTiers: []PricingInterval{{TierLabel: "1k", PerRequestPrice: &zero}}}
-	result, ok := DisplayPricingFromResolved("canvas", 1, image)
-	if !ok || result.PriceStatus != "priced" || len(result.ImagePriceSizes) != 1 || result.ImagePriceSizes[0] != "1K" || result.ImagePrice1K != 0 {
-		t.Fatalf("explicit free image tier lost its dimension or zero price: %+v", result)
+	imageResult, ok := DisplayPricingFromResolved("canvas", 1, image)
+	if !ok || imageResult.PricingMode != "image" || len(imageResult.ImagePriceSizes) != 1 || imageResult.ImagePriceSizes[0] != "1K" || imageResult.ImagePrice1K != 0 {
+		t.Fatalf("explicit free image tier lost its dimension or zero price: %+v", imageResult)
+	}
+
+	unpriced := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig}
+	if _, ok := DisplayPricingFromResolved("deepseek-ocr", 1, unpriced); ok {
+		t.Fatal("a card without any unit amount reported a priced display")
+	}
+}
+
+// TestPerRequestDisplayKeepsContextAmountsSeparate covers the fixed-quote rule
+// for unlabeled amounts. A default that every unlabeled tier matches is
+// presentable, while tiers that vary by context advertise no single unit price
+// even when a default exists.
+func TestPerRequestDisplayKeepsContextAmountsSeparate(t *testing.T) {
+	base, low, high := 0.05, 0.03, 0.10
+	maxTokens := 128000
+	matching := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig,
+		DefaultPerRequestPrice: base, DefaultPerRequestPricePresent: true,
+		RequestTiers: []PricingInterval{{MinTokens: 0, PerRequestPrice: &base}}}
+	result, ok := DisplayPricingFromResolved("flat-unit", 1, matching)
+	if !ok || len(result.RequestUnits) != 1 || result.RequestUnits[0].Label != "" || result.RequestUnits[0].USDPerUnit != base {
+		t.Fatalf("a default matching every unlabeled tier was not presentable: %+v", result)
+	}
+
+	varying := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig,
+		DefaultPerRequestPrice: base, DefaultPerRequestPricePresent: true,
+		RequestTiers: []PricingInterval{
+			{MinTokens: 0, MaxTokens: &maxTokens, PerRequestPrice: &low},
+			{MinTokens: maxTokens, PerRequestPrice: &high},
+		}}
+	if _, ok := DisplayPricingFromResolved("context-unit", 1, varying); ok {
+		t.Fatal("context-dependent unlabeled amounts reported a fixed unit price")
 	}
 }
 

@@ -306,7 +306,7 @@
                 <!-- Compact quotes stay visible above the independently expandable full pricing panel. -->
                 <div class="mt-4">
                   <template v-if="card.compactRows.length > 0">
-                    <dl class="space-y-2">
+                    <dl class="space-y-2" data-testid="compact-pricing-rows">
                       <div
                         v-for="row in card.compactRows"
                         :key="row.key"
@@ -375,6 +375,7 @@ import {
   formatPriceNumber,
   getCachedNumberFormat,
   pricingKind,
+  requestPricingEntries,
   videoPricingEntries,
 } from '@/utils/marketplacePricing'
 import { compareMarketplaceGroups, groupBrandSource } from '@/utils/marketplaceCatalog'
@@ -1154,7 +1155,23 @@ function compactPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
   if (kind === 'video') {
     return videoPricingRows(pricing)
   }
+  if (kind === 'per_request') {
+    return compactPerRequestPricingRows(pricing)
+  }
   return []
+}
+
+/**
+ * compactPerRequestPricingRows formats a unit-billed quote for the card summary.
+ * Each row names the billed unit and its amount, including explicit zero values,
+ * and an unlabeled unit takes the shared default caption.
+ */
+function compactPerRequestPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
+  return requestPricingEntries(pricing).map((item) => ({
+    key: item.key,
+    label: item.label ?? t('marketplace.perRequestDefaultUnit'),
+    value: `${formatPrice(item.price)} ${t('marketplace.perUnit')}`,
+  }))
 }
 
 /**

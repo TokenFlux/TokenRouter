@@ -89,11 +89,16 @@ type OpenAIResult struct {
 	// ImageCount carries the producer's image quantity for completion billing.
 	// Native protocol conversion can pass a model-derived estimate, while image
 	// response readers can supply counted output objects.
-	ImageCount      int    // producer image quantity
-	ImageFrameCount int    // encoded output frame billing units
-	ImageSize       string // image billing size hint
-	ImageInputSize  string // input image size hint
-	ImageOutputSize string // output image size hint
+	ImageCount      int // producer image quantity
+	ImageFrameCount int // encoded output frame billing units
+	// ToolUnits carries the billable quantity a standalone tool reported, for a
+	// page-, duration-, or character-billed response. Zero means the producer did
+	// not bill a tool quantity, and a call-billed tool leaves it zero because one
+	// request is one unit.
+	ToolUnits       float64 // standalone tool billable quantity
+	ImageSize       string  // image billing size hint
+	ImageInputSize  string  // input image size hint
+	ImageOutputSize string  // output image size hint
 	// ImageOutputSizes and ImageSizeBreakdown retain output resolution details
 	// for completion. Their slice and map storage can remain shared through result
 	// projections; mutable consumers create their own copies.

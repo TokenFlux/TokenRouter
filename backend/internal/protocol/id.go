@@ -37,6 +37,11 @@ const (
 	ProtocolResponsesCompact      ProtocolID = "openai_responses_compact"      // Responses history compaction
 	ProtocolAlphaSearch           ProtocolID = "openai_alpha_search"           // OpenAI alpha search
 	ProtocolWebSearch             ProtocolID = "grok_web_search"               // standalone web search
+	ProtocolDeepSeekOCR           ProtocolID = "deepseek_tools_ocr"            // DeepSeek document and image OCR
+	ProtocolDeepSeekSearch        ProtocolID = "deepseek_tools_search"         // DeepSeek web search index
+	ProtocolDeepSeekFetch         ProtocolID = "deepseek_tools_fetch"          // DeepSeek page fetch
+	ProtocolDeepSeekTTS           ProtocolID = "deepseek_tools_tts"            // DeepSeek speech synthesis
+	ProtocolDeepSeekASR           ProtocolID = "deepseek_tools_asr"            // DeepSeek speech recognition
 	ProtocolXSearch               ProtocolID = "grok_x_search"                 // standalone X search
 	ProtocolQoderChat             ProtocolID = "qoder_chat"                    // provider-native Qoder chat
 	ProtocolGeminiBatch           ProtocolID = "gemini_batch_generate_content" // Gemini batch generation

@@ -87,12 +87,25 @@ type ModelMarketplacePricing struct {
 	// availability. A nil pointer omits an unavailable size; a nonnil zero
 	// encodes a known free image.
 	ImagePrice1K *float64 `json:"image_price_1k,omitempty"` // USD per 1K output image
-	ImagePrice2K *float64 `json:"image_price_2k,omitempty"` // USD per 2K output image
-	ImagePrice4K *float64 `json:"image_price_4k,omitempty"` // USD per 4K output image
+	// RequestUnits lists every quoted per-request unit with its tier label. The
+	// empty label marks an amount priced by request context, and each amount
+	// already includes the group multiplier. The list is empty for token, image,
+	// and video quotes.
+	RequestUnits []ModelMarketplaceRequestUnit `json:"request_units,omitempty"`  // USD per matched request unit
+	ImagePrice2K *float64                      `json:"image_price_2k,omitempty"` // USD per 2K output image
+	ImagePrice4K *float64                      `json:"image_price_4k,omitempty"` // USD per 4K output image
 }
 
 // ModelMarketplacePricingInterval exposes quoted token amounts within one
 // context-length range.
+// ModelMarketplaceRequestUnit carries one quoted per-request unit amount. Label
+// keeps the card's tier label so a client can name the billed unit, and the
+// empty label marks an amount priced by request context.
+type ModelMarketplaceRequestUnit struct {
+	Label      string  `json:"label,omitempty"` // configured tier label, empty for context pricing
+	USDPerUnit float64 `json:"usd_per_unit"`    // USD per request unit with the group multiplier
+}
+
 type ModelMarketplacePricingInterval struct {
 	// MinTokens and MaxTokens describe the quoted (MinTokens, MaxTokens] range.
 	// Token amounts apply to that context interval and already include the group
@@ -412,7 +425,22 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		ImagePrice1K:                   imagePriceValue(pricing, "1K", pricing.ImagePrice1K),
 		ImagePrice2K:                   imagePriceValue(pricing, "2K", pricing.ImagePrice2K),
 		ImagePrice4K:                   imagePriceValue(pricing, "4K", pricing.ImagePrice4K),
+		RequestUnits:                   modelMarketplaceRequestUnits(pricing.RequestUnits),
 	}
+}
+
+// modelMarketplaceRequestUnits copies quoted per-request units into DTO storage.
+// An empty input stays nil so the JSON field stays absent for other billing
+// modes, and a declared free unit keeps its zero amount.
+func modelMarketplaceRequestUnits(units []pricing.ModelDisplayRequestUnit) []ModelMarketplaceRequestUnit {
+	if len(units) == 0 {
+		return nil
+	}
+	result := make([]ModelMarketplaceRequestUnit, 0, len(units))
+	for _, unit := range units {
+		result = append(result, ModelMarketplaceRequestUnit{Label: unit.Label, USDPerUnit: unit.USDPerUnit})
+	}
+	return result
 }
 
 // modelMarketplaceTimePricingFromRouting copies the daily schedule into new

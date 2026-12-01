@@ -638,35 +638,124 @@ func DisplayPricingFromResolvedAt(model string, rateMultiplier float64, resolved
 			return withTokenDisplayModifiers(BuildTokenIntervalDisplayPricing(intervals), resolved), true
 		}
 		return ModelDisplayPricing{}, false
-	case BillingModeImage, BillingModePerRequest:
+	case BillingModeImage:
 		if resolved.Source != PricingSourceConfig {
 			return ModelDisplayPricing{}, false
 		}
-		if resolved.Mode == BillingModePerRequest {
-			imageDimensions := false
-			for _, tier := range resolved.RequestTiers {
-				if slices.ContainsFunc([]string{"512", "1K", "2K", "4K"}, func(size string) bool { return strings.EqualFold(strings.TrimSpace(tier.TierLabel), size) }) {
-					imageDimensions = true
-				}
-			}
-			if !imageDimensions {
-				return ModelDisplayPricing{}, false
-			}
+		return buildImageDisplayPricing(resolved, rateMultiplier)
+	case BillingModePerRequest:
+		if resolved.Source != PricingSourceConfig {
+			return ModelDisplayPricing{}, false
 		}
-		result := ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}
-		prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K}
-		for i, size := range []string{"1K", "2K", "4K"} {
-			value, found := ConfiguredImageUnitPrice(resolved, size)
-			if !found {
-				continue
-			}
-			*prices[i] = value * rateMultiplier
-			result.ImagePriceSizes = append(result.ImagePriceSizes, size)
+		// Cards that label image dimensions keep quoting those dimensions so
+		// existing image price displays stay unchanged.
+		if hasImageDimensionTier(resolved.RequestTiers) {
+			return buildImageDisplayPricing(resolved, rateMultiplier)
 		}
-		return result, len(result.ImagePriceSizes) > 0
+		return BuildPerRequestDisplayPricing(resolved, rateMultiplier)
 	default:
 		return ModelDisplayPricing{}, false
 	}
+}
+
+// hasImageDimensionTier reports whether any request tier labels an image
+// dimension. Labels compare case-insensitively against the canonical sizes.
+func hasImageDimensionTier(tiers []PricingInterval) bool {
+	sizes := []string{"512", "1K", "2K", "4K"}
+	for _, tier := range tiers {
+		label := strings.TrimSpace(tier.TierLabel)
+		if slices.ContainsFunc(sizes, func(size string) bool { return strings.EqualFold(label, size) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildImageDisplayPricing quotes the available 1K, 2K, and 4K dimensions from
+// a configured image or per-request card. Only configured amounts appear, and a
+// displayed zero stays a declared free dimension.
+func buildImageDisplayPricing(resolved *ResolvedPricing, rateMultiplier float64) (ModelDisplayPricing, bool) {
+	result := ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}
+	prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K}
+	for i, size := range []string{"1K", "2K", "4K"} {
+		value, found := ConfiguredImageUnitPrice(resolved, size)
+		if !found {
+			continue
+		}
+		*prices[i] = value * rateMultiplier
+		result.ImagePriceSizes = append(result.ImagePriceSizes, size)
+	}
+	return result, len(result.ImagePriceSizes) > 0
+}
+
+// BuildPerRequestDisplayPricing returns a priced per-request display for cards
+// that bill work by unit instead of by token, image dimension, or video second.
+//
+// A tier with a label fixes its own unit price and always appears, in card order
+// and with the first occurrence of a label winning so the display matches
+// ResolveRequestUnitPrice. Unlabeled tiers are priced by request context, so
+// they only contribute a fixed display amount when an explicit default is
+// supplied and every unlabeled amount equals it. A card whose unlabeled tiers
+// vary by context advertises no single unit price, matching the resolver rule
+// that unknown context cannot be quoted. Nil resolution, or a card left with no
+// displayable unit, returns false.
+func BuildPerRequestDisplayPricing(resolved *ResolvedPricing, rateMultiplier float64) (ModelDisplayPricing, bool) {
+	if resolved == nil {
+		return ModelDisplayPricing{}, false
+	}
+	units := make([]ModelDisplayRequestUnit, 0, len(resolved.RequestTiers)+1)
+	seen := make(map[string]struct{}, len(resolved.RequestTiers)+1)
+	for _, tier := range resolved.RequestTiers {
+		if tier.PerRequestPrice == nil {
+			continue
+		}
+		label := strings.TrimSpace(tier.TierLabel)
+		if label == "" {
+			continue
+		}
+		if _, duplicate := seen[label]; duplicate {
+			continue
+		}
+		seen[label] = struct{}{}
+		units = append(units, ModelDisplayRequestUnit{Label: label, USDPerUnit: *tier.PerRequestPrice * rateMultiplier})
+	}
+	if defaultPrice, present := requestDisplayDefault(resolved); present {
+		defaultContextPriced := false
+		for _, tier := range resolved.RequestTiers {
+			if strings.TrimSpace(tier.TierLabel) != "" || tier.PerRequestPrice == nil {
+				continue
+			}
+			if *tier.PerRequestPrice != defaultPrice {
+				defaultContextPriced = true
+			}
+		}
+		// A default that repeats a single labeled amount describes the same unit, so
+		// the labeled row already names and prices it.
+		redundant := len(units) == 1 && units[0].USDPerUnit == defaultPrice*rateMultiplier
+		if !defaultContextPriced && !redundant {
+			units = append(units, ModelDisplayRequestUnit{USDPerUnit: defaultPrice * rateMultiplier})
+		}
+	}
+	if len(units) == 0 {
+		return ModelDisplayPricing{}, false
+	}
+	return ModelDisplayPricing{PricingMode: "per_request", PriceStatus: "priced", RequestUnits: units}, true
+}
+
+// requestDisplayDefault returns the card's explicit default unit amount and
+// whether it is supplied. Presence, not positivity, marks a supplied default so
+// a declared free unit stays visible.
+func requestDisplayDefault(resolved *ResolvedPricing) (float64, bool) {
+	if resolved == nil {
+		return 0, false
+	}
+	if resolved.DefaultPerRequestPricePresent {
+		return resolved.DefaultPerRequestPrice, true
+	}
+	if resolved.ConfigPricing != nil && resolved.ConfigPricing.PerRequestPrice != nil {
+		return *resolved.ConfigPricing.PerRequestPrice, true
+	}
+	return 0, false
 }
 
 // withTokenDisplayModifiers adds the base effort factor and card schedules with
