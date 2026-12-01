@@ -40,6 +40,11 @@ const (
 	ProtocolAlphaSearch           = protocol.ProtocolAlphaSearch           // Alpha search request protocol
 	ProtocolWebSearch             = protocol.ProtocolWebSearch             // Web search request protocol
 	ProtocolXSearch               = protocol.ProtocolXSearch               // X search request protocol
+	ProtocolDeepSeekOCR           = protocol.ProtocolDeepSeekOCR           // DeepSeek OCR request protocol
+	ProtocolDeepSeekSearch        = protocol.ProtocolDeepSeekSearch        // DeepSeek search request protocol
+	ProtocolDeepSeekFetch         = protocol.ProtocolDeepSeekFetch         // DeepSeek fetch request protocol
+	ProtocolDeepSeekTTS           = protocol.ProtocolDeepSeekTTS           // DeepSeek TTS request protocol
+	ProtocolDeepSeekASR           = protocol.ProtocolDeepSeekASR           // DeepSeek ASR request protocol
 	ProtocolQoderChat             = protocol.ProtocolQoderChat             // Qoder upstream chat protocol
 	ProtocolGeminiBatch           = protocol.ProtocolGeminiBatch           // Gemini upstream batch protocol
 	ProtocolVertexBatch           = protocol.ProtocolVertexBatch           // Vertex upstream batch protocol
@@ -70,6 +75,11 @@ var protocolEndpoints = []ProtocolEndpoint{
 	httpProtocol(ProtocolAlphaSearch, ProtocolRoute{Method: http.MethodPost, Path: "/alpha/search"}),
 	httpProtocol(ProtocolWebSearch, ProtocolRoute{Method: http.MethodPost, Path: "/web_search"}),
 	httpProtocol(ProtocolXSearch, ProtocolRoute{Method: http.MethodPost, Path: "/x_search"}),
+	httpProtocol(ProtocolDeepSeekOCR, ProtocolRoute{Method: http.MethodPost, Path: "/tools/ocr"}),
+	httpProtocol(ProtocolDeepSeekSearch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/search"}),
+	httpProtocol(ProtocolDeepSeekFetch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/fetch"}),
+	httpProtocol(ProtocolDeepSeekTTS, ProtocolRoute{Method: http.MethodPost, Path: "/tools/tts"}),
+	httpProtocol(ProtocolDeepSeekASR, ProtocolRoute{Method: http.MethodPost, Path: "/tools/asr"}),
 	{ID: ProtocolQoderChat, Endpoint: "agent_chat_generation (SSE)"},
 	{ID: ProtocolGeminiBatch, Endpoint: "POST /v1beta/models/{model}:batchGenerateContent"},
 	{ID: ProtocolVertexBatch, Endpoint: "POST /v1/projects/{project}/locations/{location}/batchPredictionJobs"},

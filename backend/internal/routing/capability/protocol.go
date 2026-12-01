@@ -65,6 +65,12 @@ const (
 	ProtocolAlphaSearch = protocol.ProtocolAlphaSearch
 	ProtocolWebSearch   = protocol.ProtocolWebSearch // Grok web search entry
 	ProtocolXSearch     = protocol.ProtocolXSearch   // Grok X search entry
+	// DeepSeek tool entries billed by page, call, duration, or characters.
+	ProtocolDeepSeekOCR    = protocol.ProtocolDeepSeekOCR
+	ProtocolDeepSeekSearch = protocol.ProtocolDeepSeekSearch
+	ProtocolDeepSeekFetch  = protocol.ProtocolDeepSeekFetch
+	ProtocolDeepSeekTTS    = protocol.ProtocolDeepSeekTTS
+	ProtocolDeepSeekASR    = protocol.ProtocolDeepSeekASR
 	// dedicated Qoder upstream identity.
 	ProtocolQoderChat = protocol.ProtocolQoderChat
 	// dedicated Gemini batch identity.
@@ -125,6 +131,11 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: openai},
 		{ID: ProtocolWebSearch, Name: "Web Search", Platforms: grok},
 		{ID: ProtocolXSearch, Name: "X Search", Platforms: grok},
+		{ID: ProtocolDeepSeekOCR, Name: "DeepSeek OCR", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekFetch, Name: "DeepSeek Fetch", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekTTS, Name: "DeepSeek TTS", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekASR, Name: "DeepSeek ASR", Platforms: []string{PlatformDeepseek}},
 		{ID: ProtocolQoderChat, Name: "Qoder Chat", Platforms: []string{PlatformQoder}, UpstreamOnly: true},
 		{ID: ProtocolGeminiBatch, Name: "Gemini Batch GenerateContent", Platforms: []string{PlatformGemini}, UpstreamOnly: true},
 		{ID: ProtocolVertexBatch, Name: "Vertex Batch Prediction", Platforms: []string{PlatformGemini}, UpstreamOnly: true},

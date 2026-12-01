@@ -1,0 +1,201 @@
+package mediaentry
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/deepseektools"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
+)
+
+// deepseek_tools.go adapts the DeepSeek tool endpoints to shared selection,
+// moderation and settlement.
+// A tool request names its tool through the path and carries no model, so the
+// adapter selects a provider by text-generation capability instead of a
+// requested model name. The billed quantity is the unit the vendor reports or
+// the text the caller submits, which keeps pages, audio duration, characters
+// and calls on their documented quantities rather than charging one call each.
+
+// deepSeekToolRun retains the admitted tool request and its selected provider.
+type deepSeekToolRun struct {
+	h     *Runtime                      // shared media runtime
+	c     *gin.Context                  // active HTTP request
+	input gatewayhttp.DeepSeekToolInput // admitted tool bytes and specification
+	key   *apikey.APIKey                // middleware key supplying group and funding
+	log   *zap.Logger                   // request diagnostic logger
+	// selection is installed by selectProvider and read by forwarding and
+	// settlement, which require a successful selection.
+	selection *gatewayprovider.SelectionResult
+}
+
+// NewDeepSeekTool captures the middleware key and admitted tool input for one
+// exchange. Selection installs the provider the run then forwards through.
+func (p mediaHTTPAdapter) NewDeepSeekTool(c *gin.Context, input gatewayhttp.DeepSeekToolInput, log *zap.Logger) gatewayhttp.DeepSeekToolExecution {
+	key, _ := keyhttp.GetAPIKeyFromContext(c)
+	return &deepSeekToolRun{h: p.h, c: c, input: input, key: key, log: log}
+}
+
+// Run moderates submitted text, selects a provider, forwards the vendor bytes,
+// and settles the reported units.
+//
+// Moderation applies to the search query and the synthesized text, which are
+// the operator-visible content a tool submits. A blocked request returns
+// without selecting a provider, and a selection or forwarding failure returns
+// its error so the caller presents the endpoint envelope. A delivered response
+// keeps its output even when settlement then fails, because bytes already sent
+// cannot be retracted.
+func (p *deepSeekToolRun) Run(ctx context.Context) error {
+	if p.blockedByModeration() {
+		return nil
+	}
+	selection, err := p.selectProvider(ctx)
+	if err != nil {
+		return err
+	}
+	if selection == nil || selection.Provider == nil {
+		p.log.Warn("deepseek_tool.no_provider", zap.String("tool", string(p.input.Spec.Tool)))
+		gatewayhttp.WriteSystemOneError(p.c, http.StatusServiceUnavailable, "upstream_error", "", "", "No available providers for this tool")
+		return nil
+	}
+	forwarder := p.h.bindings.Platform.DeepSeekTool
+	if forwarder == nil {
+		gatewayhttp.WriteSystemOneError(p.c, http.StatusServiceUnavailable, "api_error", "", "", "Tool execution is not configured")
+		return nil
+	}
+	body, err := forwarder(ctx, p.c, selection.Provider, p.input)
+	if err != nil {
+		return err
+	}
+	p.settle(ctx, body)
+	return nil
+}
+
+// blockedByModeration checks the content a tool submits and presents the
+// rejection itself.
+// Only Search and TTS carry operator-visible text: the search query and the
+// synthesized text. OCR and ASR submit files, and Fetch submits a URL, so those
+// tools have no text to inspect and pass through unchanged.
+func (p *deepSeekToolRun) blockedByModeration() bool {
+	text := p.submittedText()
+	if text == "" {
+		return false
+	}
+	key, _ := keyhttp.GetAPIKeyFromContext(p.c)
+	subject, _ := authctx.GetAuthSubjectFromContext(p.c)
+	audit, err := json.Marshal(struct {
+		Messages []map[string]string `json:"messages"`
+	}{Messages: []map[string]string{{"role": "user", "content": text}}})
+	if err != nil {
+		return false
+	}
+	decision := p.h.checkContentModeration(p.c, p.log, key, subject, moderation.ContentModerationProtocolOpenAIChat, string(p.input.Spec.Tool), audit)
+	if decision == nil || !decision.Blocked {
+		return false
+	}
+	gatewayhttp.WriteSystemOneError(p.c, gatewayhttp.ContentModerationStatus(decision), gatewayhttp.ContentModerationErrorCode(decision), "", "", decision.Message)
+	return true
+}
+
+// submittedText returns the text a tool submits for moderation. A character
+// billed tool names its text field, a search tool sends a query, and other
+// tools return an empty string because they submit files or URLs.
+func (p *deepSeekToolRun) submittedText() string {
+	var payload struct {
+		Query string `json:"query"`
+		Text  string `json:"text"`
+	}
+	if err := json.Unmarshal(p.input.Body, &payload); err != nil {
+		return ""
+	}
+	if p.input.Spec.TextField != "" {
+		return payload.Text
+	}
+	return payload.Query
+}
+
+// selectProvider resolves one provider for the tool under the current key group.
+// Text-generation capability admits a provider, because a relay serves the
+// tools from the same upstream account as its models. A failed selection
+// returns its error, which the caller presents as an upstream failure.
+func (p *deepSeekToolRun) selectProvider(ctx context.Context) (*gatewayprovider.SelectionResult, error) {
+	selection, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", "", nil, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, "")
+	if err != nil {
+		return nil, err
+	}
+	p.selection = selection
+	if selection == nil || selection.Provider == nil {
+		return selection, nil
+	}
+	gatewayhttp.SetOpsSelectedProvider(p.c, gatewayprovider.ExecutionSnapshot(selection.Provider))
+	return selection, nil
+}
+
+// settle records the billable quantity for a delivered response.
+// A page-billed tool charges the reported page count and a duration-billed tool
+// charges the reported audio length; a call-billed tool charges one call. A
+// response that reports no usable quantity keeps its delivered output and logs
+// the gap, since the vendor answered without stating what to bill.
+func (p *deepSeekToolRun) settle(ctx context.Context, body []byte) {
+	units := p.billableUnits(body)
+	if units <= 0 {
+		p.log.Warn("deepseek_tool.missing_units", zap.String("tool", string(p.input.Spec.Tool)))
+		return
+	}
+	if p.selection == nil || p.selection.Provider == nil {
+		return
+	}
+	value := &forward.OpenAIResult{
+		Model:         string(p.input.Spec.Tool),
+		UpstreamModel: string(p.input.Spec.Tool),
+		ToolUnits:     float64(units),
+	}
+	key, _ := keyhttp.GetAPIKeyFromContext(p.c)
+	subscription, _ := gatewayhttp.SubscriptionFromContext(p.c)
+	input := gatewayprovider.CaptureOpenAI(ctx, &gatewayprovider.OpenAICapture{
+		RequestPayloadHash: billing.HashUsageRequestPayload(p.input.Body),
+		Result:             value,
+		APIKey:             key,
+		User:               key.User,
+		Provider:           gatewayprovider.ExecutionCompletionRecord(p.selection.Provider),
+		Subscription:       subscription,
+		InboundEndpoint:    p.input.Spec.EndpointPath(),
+		UpstreamEndpoint:   p.input.Spec.EndpointPath(),
+		UserAgent:          p.c.GetHeader("User-Agent"),
+		IPAddress:          clientip.GetClientIP(p.c),
+		APIKeyService:      p.h.bindings.Quota,
+	})
+	recorder, log := p.h.bindings.Common.Recorder, p.log
+	p.h.submitOpenAIUsageRecordTask(p.c, value, func(completionContext context.Context) {
+		if err := recorder.Record(completionContext, input, true); err != nil {
+			log.Error("deepseek_tool.record_usage_failed", zap.Error(err))
+		}
+	})
+}
+
+// billableUnits returns the quantity a delivered response bills. Call-billed
+// tools report one unit; page-billed and duration-billed tools read the count
+// the vendor reports, and a duration converts from milliseconds into the hours
+// the operator prices.
+func (p *deepSeekToolRun) billableUnits(body []byte) int {
+	if p.input.Spec.BillsPages() {
+		return deepseektools.BillableUnits(p.input.Spec, body)
+	}
+	if p.input.Spec.BillsHours() {
+		return 0 // duration billing is settled by the dedicated audio path
+	}
+	return deepseektools.BillableUnits(p.input.Spec, body)
+}

@@ -320,6 +320,16 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	r.POST("/x_search", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, func(c *gin.Context) {
 		searchHTTP.XSearch(c)
 	})
+	// DeepSeek serves its tools outside chat completions, so each one names its
+	// tool through the path and forwards the vendor format unchanged.
+	deepSeekTool := func(tool string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			auxiliaryHTTP.DeepSeekTools(c, tool)
+		}
+	}
+	for _, tool := range []string{"ocr", "search", "fetch", "tts", "asr"} {
+		r.POST("/tools/"+tool, bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, deepSeekTool(tool))
+	}
 
 	r.GET("/antigravity/models", options.ForceAntigravity, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, modelsHTTP.AntigravityModels)
 

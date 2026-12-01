@@ -52,6 +52,10 @@ type Options struct {
 type PlatformPorts struct {
 	// selected-provider SystemOne request execution
 	SystemOne func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte) (upstream.AttemptResult, error)
+	// selected-provider DeepSeek tool execution. The tool specification supplies
+	// the vendor path and billed unit, while the returned bytes let the caller
+	// count pages or audio duration before settlement.
+	DeepSeekTool func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, gatewayhttp.DeepSeekToolInput) ([]byte, error)
 	// Images capability provider selection
 	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}, provider.OpenAIImagesCapability) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error)
 	// selected-provider image request execution

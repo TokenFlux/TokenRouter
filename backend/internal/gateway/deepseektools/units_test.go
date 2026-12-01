@@ -51,6 +51,54 @@ func TestBillableUnitsChargesOneCallForJSONTools(t *testing.T) {
 	}
 }
 
+// TestBilledHoursConvertsReportedDuration covers the duration-billed ASR tool.
+// DeepSeek reports milliseconds while the operator prices per hour, so a
+// reported length converts before pricing and an unusable length reports zero.
+func TestBilledHoursConvertsReportedDuration(t *testing.T) {
+	spec, ok := SpecFor(ToolASR)
+	if !ok {
+		t.Fatal("asr is not served")
+	}
+	if !spec.BillsHours() {
+		t.Fatal("asr must bill hours")
+	}
+	cases := []struct {
+		name string
+		body string
+		want float64
+	}{
+		{"one hour", `{"duration_ms":3600000}`, 1},
+		{"measured sample", `{"duration_ms":2760}`, 2760.0 / 3600000.0},
+		{"numeric string", `{"duration_ms":"1800000"}`, 0.5},
+		{"absent", `{"text":"hi"}`, 0},
+		{"zero", `{"duration_ms":0}`, 0},
+		{"negative", `{"duration_ms":-5}`, 0},
+		{"malformed", `not json`, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := BilledHours(spec, []byte(tc.body))
+			if diff := got - tc.want; diff > 1e-12 || diff < -1e-12 {
+				t.Fatalf("BilledHours(%s) = %v, want %v", tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBilledHoursIgnoresOtherTools keeps the duration conversion on ASR alone,
+// so a page-billed or call-billed response cannot be charged as audio length.
+func TestBilledHoursIgnoresOtherTools(t *testing.T) {
+	for _, tool := range []Tool{ToolOCR, ToolSearch, ToolFetch, ToolTTS} {
+		spec, ok := SpecFor(tool)
+		if !ok {
+			t.Fatalf("%s is not served", tool)
+		}
+		if got := BilledHours(spec, []byte(`{"duration_ms":3600000}`)); got != 0 {
+			t.Fatalf("%s billed %v hours", tool, got)
+		}
+	}
+}
+
 // TestSpecForRejectsUnknownTool keeps an unserved suffix from reaching a
 // provider. Surrounding whitespace resolves, because route suffixes arrive
 // already trimmed but a caller may pass configuration text verbatim.

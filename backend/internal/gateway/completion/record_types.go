@@ -100,6 +100,11 @@ type Result struct {
 	ImageOutputSizes   []string       // observed output dimensions
 	ImageSizeBreakdown map[string]int // counts by billing size
 	AudioUsage         *AudioUsage    // observed continuous audio units
+	// ToolUnits carries the billable quantity a standalone tool reported for a
+	// page-, duration-, or character-billed response. Zero means no tool quantity
+	// was observed, and a call-billed tool leaves it zero because one request is
+	// one unit.
+	ToolUnits float64 // standalone tool billable quantity
 }
 
 // TokenUsage carries protocol usage buckets. Entrypoints determine whether

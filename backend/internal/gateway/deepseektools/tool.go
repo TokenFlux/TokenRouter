@@ -22,6 +22,10 @@ const (
 	ToolSearch Tool = "search"
 	// ToolFetch retrieves one web page as Markdown.
 	ToolFetch Tool = "fetch"
+	// ToolTTS synthesizes speech from text and returns audio bytes.
+	ToolTTS Tool = "tts"
+	// ToolASR transcribes one uploaded audio file into text.
+	ToolASR Tool = "asr"
 )
 
 // Unit names the billable quantity a tool reports.
@@ -32,6 +36,11 @@ const (
 	UnitCall Unit = "call"
 	// UnitPage bills one processed page, which OCR reports as page_count.
 	UnitPage Unit = "page"
+	// UnitHour bills audio duration in hours, which ASR reports as duration_ms.
+	UnitHour Unit = "hour"
+	// UnitCharacter bills synthesized text length, which TTS derives from the
+	// submitted text because the vendor returns audio rather than a count.
+	UnitCharacter Unit = "character"
 )
 
 // Spec describes how one tool is forwarded and billed.
@@ -48,8 +57,12 @@ type Spec struct {
 	// handler must not decode as JSON and must forward with its original content type.
 	Multipart bool
 	// CountField names the JSON response field that reports billable units for a
-	// page-billed tool. An empty value bills one call.
+	// page-billed or duration-billed tool. An empty value bills one call.
 	CountField string
+	// TextField names the JSON request field holding the text a character-billed
+	// tool synthesizes. The vendor returns audio, so the submitted length is the
+	// only available quantity.
+	TextField string
 }
 
 // Specs lists every served tool keyed by its route suffix.
@@ -70,6 +83,19 @@ var Specs = map[Tool]Spec{
 		Tool:         ToolFetch,
 		UpstreamPath: "/v1/tools/fetch",
 		Unit:         UnitCall,
+	},
+	ToolTTS: {
+		Tool:         ToolTTS,
+		UpstreamPath: "/v1/tools/tts",
+		Unit:         UnitCharacter,
+		TextField:    "text",
+	},
+	ToolASR: {
+		Tool:         ToolASR,
+		UpstreamPath: "/v1/tools/asr",
+		Unit:         UnitHour,
+		Multipart:    true,
+		CountField:   "duration_ms",
 	},
 }
 
